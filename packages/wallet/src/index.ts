@@ -97,8 +97,10 @@ export {
   CeremonySupersededError,
   CeremonyCancelledError,
   UserActivationMissingError,
+  InvalidWalletNameError,
   classifyWebAuthnError,
 } from './passkey/errors';
+export { WALLET_NAME_MAX_LENGTH, normalizeWalletName } from './passkey/wallet-name';
 export type { WebAuthnErrorKind } from './passkey/errors';
 export { CredentialCache } from './passkey/credential-cache';
 export type { CachedPasskeyCredential, CredentialStorage } from './passkey/credential-cache';

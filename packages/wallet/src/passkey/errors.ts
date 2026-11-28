@@ -66,6 +66,16 @@ export class UserActivationMissingError extends PasskeyError {
   }
 }
 
+/**
+ * The wallet name given for a new passkey is not usable: after trimming it must be 1..64 code points without
+ * control characters, line/paragraph separators, lone surrogates or bidi controls. Thrown before any ceremony.
+ */
+export class InvalidWalletNameError extends WalletError {
+  constructor(reason: string) {
+    super('invalid-wallet-name', `Invalid wallet name: ${reason}`);
+  }
+}
+
 /** Classification of raw WebAuthn failures for the UI. */
 export type WebAuthnErrorKind = 'cancel' | 'timeout' | 'exists' | 'unsupported' | 'security' | 'generic';
 

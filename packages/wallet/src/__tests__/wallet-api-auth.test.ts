@@ -6,6 +6,7 @@ import { KeyRing } from '../derivation/keyring';
 import { PasskeyCeremonies } from '../passkey/ceremonies';
 import type { CeremonyCredentials, CeremonyWindow } from '../passkey/ceremonies';
 import { CredentialCache } from '../passkey/credential-cache';
+import { InvalidWalletNameError } from '../passkey/errors';
 import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
 
@@ -211,6 +212,55 @@ describe('WalletApiAuth.register', () => {
     ]);
     expect(signalUnknown).not.toHaveBeenCalled();
     expect(api.config).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the passkey with the default label when no wallet name is given', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = fakeCredential(PRF);
+
+    await flow.register({});
+
+    const created = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(created.user.name).toMatch(/^DFX Wallet \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(created.user.displayName).toBe(created.user.name);
+    expect(base64url(new Uint8Array(created.user.id as ArrayBuffer))).toBe(USER_HANDLE);
+  });
+
+  it('names the passkey with the trimmed wallet name and keeps the server user handle', async () => {
+    const { api, credentials, flow } = setup();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = fakeCredential(PRF);
+
+    const result = await flow.register({ walletName: '  Holiday savings  ' });
+
+    expect(result.state).toBe('unlocked');
+    const created = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(created.user.name).toBe('Holiday savings');
+    expect(created.user.displayName).toBe('Holiday savings');
+    expect(base64url(new Uint8Array(created.user.id as ArrayBuffer))).toBe(USER_HANDLE);
+    expect(api.registerFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', '   '],
+    ['too long', 'x'.repeat(65)],
+    ['a control character', 'Wallet\u0007'],
+    ['a line separator', 'Wallet two'],
+    ['a bidi override', '‮tellaw'],
+  ])('refuses a wallet name that is %s before wallet-api and the ceremony', async (_label, walletName) => {
+    const { api, credentials, flow, signalUnknown } = setup();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = fakeCredential(PRF);
+
+    const result = flow.register({ walletName });
+
+    await expect(result).rejects.toBeInstanceOf(InvalidWalletNameError);
+    await expect(result).rejects.toMatchObject({ code: 'invalid-wallet-name' });
+    expect(api.registerBegin).not.toHaveBeenCalled();
+    expect(credentials.created).toHaveLength(0);
+    expect(signalUnknown).not.toHaveBeenCalled();
   });
 
   it('registers EVM and Spark addresses only when their families are on', async () => {
