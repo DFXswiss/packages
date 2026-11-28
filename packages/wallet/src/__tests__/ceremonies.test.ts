@@ -165,10 +165,10 @@ describe('createCredential', () => {
     ['a line feed', 'My\nWallet'],
     ['a NUL', 'My\u0000Wallet'],
     ['a C1 control', 'My\u0085Wallet'],
-    ['a line separator', 'My Wallet'],
-    ['a paragraph separator', 'My Wallet'],
-    ['an RLO override', 'My‮Wallet'],
-    ['an RLI isolate', 'My⁧Wallet'],
+    ['a line separator', 'My\u2028Wallet'],
+    ['a paragraph separator', 'My\u2029Wallet'],
+    ['an RLO override', 'My\u202eWallet'],
+    ['an RLI isolate', 'My\u2067Wallet'],
     ['a right-to-left mark', 'My‏Wallet'],
     ['an Arabic letter mark', 'My؜Wallet'],
     ['a lone surrogate', 'My\uD800Wallet'],

@@ -7,7 +7,7 @@ export const WALLET_NAME_MAX_LENGTH = 64;
  * Characters a wallet name must not contain: control characters (C0, DEL, C1), line and paragraph separators,
  * lone surrogates and the bidi controls (ALM, LRM, RLM, LRE/RLE/PDF/LRO/RLO, LRI/RLI/FSI/PDI).
  */
-const FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}؜‎‏‪-‮⁦-⁩]/u;
+const FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}؜‎‏\u202a-\u202e\u2066-\u2069]/u;
 
 /**
  * Validates a wallet name for the passkey `user.name` / `user.displayName` and returns it trimmed. Throws

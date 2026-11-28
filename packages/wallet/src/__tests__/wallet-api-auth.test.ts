@@ -247,8 +247,8 @@ describe('WalletApiAuth.register', () => {
     ['whitespace only', '   '],
     ['too long', 'x'.repeat(65)],
     ['a control character', 'Wallet\u0007'],
-    ['a line separator', 'Wallet two'],
-    ['a bidi override', '‮tellaw'],
+    ['a line separator', 'Wallet\u2028two'],
+    ['a bidi override', '\u202etellaw'],
   ])('refuses a wallet name that is %s before wallet-api and the ceremony', async (_label, walletName) => {
     const { api, credentials, flow, signalUnknown } = setup();
     credentials.nextCreate = fakeCredential(PRF);
