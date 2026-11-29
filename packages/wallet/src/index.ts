@@ -1,4 +1,4 @@
-// Public API. This package does not depend on the Breez or WalletConnect SDKs.
+// Public API. The Breez SDK is loaded lazily through `spark/loader.ts` only; nothing here imports it eagerly.
 
 // Environment
 export {
@@ -146,3 +146,76 @@ export { IdleLock } from './session/idle-lock';
 export type { IdleDelay, IdleLockOptions } from './session/idle-lock';
 export { TabLock } from './session/tab-lock';
 export type { LockManagerLike } from './session/tab-lock';
+
+// Spark (Breez SDK Spark on the device; mainnet in every environment, D28)
+export { SparkSdkLoader, sharedSparkSdkLoader, importBreezSdk } from './spark/loader';
+export type { SparkSdkImport } from './spark/loader';
+export {
+  SPARK_SDK_NETWORK,
+  SPARK_STORAGE_PREFIX,
+  SPARK_HISTORY_LIMIT,
+  SparkSdk,
+  toSats,
+  toWalletPayment,
+  toSparkDeposit,
+  targetFromParsed,
+  onchainQuotes,
+  preparedFromResponse,
+  feeOf,
+  newIdempotencyKey,
+} from './spark/spark-sdk';
+export type {
+  WalletPayment,
+  WalletPaymentMethod,
+  SendTarget,
+  UnsupportedReason,
+  OnchainSpeed,
+  OnchainQuotes,
+  PreparedSend,
+  SparkSdkLoaderLike,
+  SparkConnectOptions,
+  SparkInfo,
+  SparkDeposit,
+  SparkLightningAddress,
+  SparkSendOptions,
+} from './spark/spark-sdk';
+export {
+  SPARK_CONNECT_DEADLINE_MS,
+  SPARK_RETRY_BASE_MS,
+  SPARK_RETRY_MAX_MS,
+  SPARK_RETRY_JITTER,
+  SPARK_SEND_TIMEOUT_MS,
+  SPARK_LATE_SENT_CHECK_MS,
+  SPARK_KNOWN_PAYMENTS,
+  SparkWallet,
+  browserEnvironment,
+  classifySparkError,
+  sparkRetryDelay,
+} from './spark/spark-wallet';
+export type {
+  SparkErrorClass,
+  ClassifiedSparkError,
+  SparkConnectStage,
+  SparkReport,
+  SparkEnvironment,
+  BrowserScope,
+  SparkWalletStatus,
+  SparkWalletState,
+  SparkSendOutcome,
+  SparkWalletEvents,
+  SparkWalletOptions,
+} from './spark/spark-wallet';
+export type {
+  BreezSdkModule,
+  BreezSdkInstance,
+  SdkAmount,
+  SdkConfig,
+  SdkDepositInfo,
+  SdkEvent,
+  SdkInputType,
+  SdkLnurlPayRequestDetails,
+  SdkOnchainFeeQuote,
+  SdkPayment,
+  SdkPrepareLnurlPayResponse,
+  SdkPrepareSendPaymentResponse,
+} from './spark/sdk-types';

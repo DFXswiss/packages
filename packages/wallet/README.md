@@ -12,8 +12,30 @@ device; the DFX API never receives them and cannot sign.
 npm install @dfx.swiss/wallet
 ```
 
-The package ships ES2020 ES modules for browsers and needs no Node polyfills. It does not depend on the Breez SDK or
-WalletConnect.
+The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
+(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use, through the dynamic import in
+`src/spark/loader.ts`; it does not depend on WalletConnect.
+
+## Spark wallet (Breez SDK Spark on the device)
+
+`SparkWallet` runs the Spark wallet in the browser, modelled on the 21gifts client. It is always on mainnet (D28).
+
+- **Mnemonic:** `connect(keys)` passes `keys.mnemonic()` to the SDK in memory. Nothing is written by this
+  package; the SDK keeps its own state in IndexedDB (`dfx-wallet-spark-mainnet-<identity>`).
+- **Identity check:** after connecting, the SDK identity must equal `keys.sparkIdentity()`, which is account 1,
+  `m/8797555'/1'/0'`. Otherwise the wallet stops with `identity-mismatch`.
+- **Breez API key:** the app build passes it as `apiKey`. It is never part of this package. If it is empty, the
+  wallet stops with `not-configured`.
+- **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
+  60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
+  wins.
+- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced.
+- **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`), and Spark transfers carry an idempotency key.
+  A send times out after 30 s; one that still goes through is announced as `sentAnyway`.
+- **Private mode:** Spark private mode is turned on at every connect, never off.
+- **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
+  include a seed, a preimage or SDK error text.
+- **Login proofs:** `signMessage` refuses DFX login texts.
 
 ## Environments
 
