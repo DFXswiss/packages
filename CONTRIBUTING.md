@@ -44,7 +44,7 @@ npm run lint           # eslint src
 npm run lint:fix       # eslint src --fix
 npm run format         # prettier --write src
 npm run format:check   # prettier --check src
-npm run test           # jest (all packages except react-components)
+npm run test           # jest; core, react and wallet run jest --coverage (gate below)
 npm run clean          # remove dist/ and build info
 ```
 
@@ -78,6 +78,32 @@ Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and 
 `@dfx.swiss/react-components` defines a `test` script; add or extend tests when you change
 or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
 (`isolatedModules`); its `npm run build` does the type checking.
+
+### Coverage gate
+
+`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
+branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
+CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
+when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
+and is meant for quick local iteration only.
+
+- **Scope:** every `src/**/*.ts` (and `*.tsx` in react) file counts, including files no test
+  imports. Excluded are tests and modules that only re-export: every package's `src/index.ts`,
+  core's `src/client/index.ts` and `src/definitions/index.ts`, and react's `src/definitions/`,
+  `src/utils.ts` and `src/validations.ts` (re-exports of `@dfx.swiss/core`, gated there).
+  The settings live in each package's `jest.config.js`.
+- **New and changed code:** a new file is gated from its first commit. When you touch an
+  exempt file, cover it fully and remove it from the list if you can.
+- **Exemptions:** `coverage-exemptions.js` in each package lists files that predate the gate
+  and have not been shown to reach 100 % yet. They still show in the coverage table but do
+  not count towards the threshold. The list may only shrink: remove a file as soon as its
+  tests cover it fully, and never add one. Each entry must name an existing file; Jest fails
+  the run on an entry it cannot find.
+- **Ignores:** only for branches that cannot be reached, with an `/* istanbul ignore next */`
+  (or `else`/`if`) comment that states why on the same line, e.g.
+  `/* istanbul ignore next -- the reduce seed is always an object */`. Do not use ignores to
+  skip code that is merely hard to test; mock the dependency instead.
+- Prefer a dedicated test file per source file under `src/__tests__/`.
 
 ## A38
 
