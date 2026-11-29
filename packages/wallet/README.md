@@ -94,8 +94,9 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
 
 `register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
-`DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be 1..64 code points without control characters,
-line/paragraph separators, lone surrogates or bidi controls (`normalizeWalletName`); otherwise `register()` throws
+`DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
+WebAuthn guarantees for `user.name`, e.g. 16 emoji), without control characters, line/paragraph separators, lone
+surrogates or bidi controls (`normalizeWalletName`); otherwise `register()` throws
 `InvalidWalletNameError` (code `invalid-wallet-name`) before wallet-api or the authenticator is called.
 `PasskeyCeremonies.createCredential` takes the same name as `userName`. The user handle is still the one wallet-api
 chooses.

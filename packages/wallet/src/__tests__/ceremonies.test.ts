@@ -161,7 +161,11 @@ describe('createCredential', () => {
   it.each([
     ['empty', ''],
     ['whitespace only', ' \t '],
-    ['65 code points', 'a'.repeat(65)],
+    ['65 ASCII bytes', 'a'.repeat(65)],
+    ['17 four-byte emoji (68 bytes)', '😀'.repeat(17)],
+    ['16 emoji plus one ASCII byte (65 bytes)', `${'😀'.repeat(16)}a`],
+    ['22 three-byte characters (66 bytes)', '€'.repeat(22)],
+    ['32 two-byte characters plus one ASCII byte (65 bytes)', `${'ä'.repeat(32)}a`],
     ['a line feed', 'My\nWallet'],
     ['a NUL', 'My\u0000Wallet'],
     ['a C1 control', 'My\u0085Wallet'],
@@ -194,15 +198,35 @@ describe('createCredential', () => {
     expect(credentials.created).toHaveLength(0);
   });
 
-  it('accepts 64 code points even when they need more UTF-16 units', async () => {
+  it('refuses a name of 64 code points that exceeds 64 UTF-8 bytes', async () => {
     const credentials = new FakeCredentials();
     credentials.nextCreate = attestationCredential({ prf: PRF_A });
-    const name = '😀'.repeat(64);
 
-    await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32), userName: name });
+    const result = ceremonies(credentials).createCredential({
+      challenge: new Uint8Array(32),
+      userName: '😀'.repeat(64),
+    });
+
+    await expect(result).rejects.toThrow('must be at most 64 bytes in UTF-8');
+    expect(credentials.created).toHaveLength(0);
+  });
+
+  it.each([
+    ['64 ASCII bytes', 'a'.repeat(64)],
+    ['16 four-byte emoji (64 bytes)', '😀'.repeat(16)],
+    ['21 three-byte characters plus one ASCII byte (64 bytes)', `${'€'.repeat(21)}a`],
+    ['32 two-byte characters (64 bytes)', 'ä'.repeat(32)],
+    ['64 bytes after trimming', `  ${'😀'.repeat(16)}  `],
+  ])('accepts a user name of exactly %s', async (_label, userName) => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+
+    await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32), userName });
 
     const options = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
-    expect(options.user.name).toBe(name);
+    expect(options.user.name).toBe(userName.trim());
+    expect(options.user.displayName).toBe(userName.trim());
+    expect(new TextEncoder().encode(options.user.name).byteLength).toBe(64);
   });
 
   it('keeps a cross-platform credential and confirms it', async () => {

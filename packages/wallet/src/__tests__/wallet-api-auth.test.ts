@@ -246,6 +246,7 @@ describe('WalletApiAuth.register', () => {
     ['empty', ''],
     ['whitespace only', '   '],
     ['too long', 'x'.repeat(65)],
+    ['more than 64 UTF-8 bytes', '😀'.repeat(17)],
     ['a control character', 'Wallet\u0007'],
     ['a line separator', 'Wallet\u2028two'],
     ['a bidi override', '\u202etellaw'],
