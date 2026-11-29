@@ -17,7 +17,6 @@ module.exports = [
   'src/passkey/ceremony-gate.ts',
   'src/passkey/credential-cache.ts',
   'src/passkey/diagnostics.ts',
-  'src/passkey/errors.ts',
   'src/passkey/platform.ts',
   'src/passkey/webauthn-json.ts',
   'src/providers/blocklist.ts',
