@@ -74,7 +74,9 @@ interface Setup {
   states: SparkWalletState[];
 }
 
-function setup(options: Partial<SparkWalletOptions> & { instances?: FakeSdkInstance[]; env?: FakeEnvironment } = {}): Setup {
+function setup(
+  options: Partial<SparkWalletOptions> & { instances?: FakeSdkInstance[]; env?: FakeEnvironment } = {},
+): Setup {
   const { instances = [fakeInstance()], env = fakeEnvironment(), ...rest } = options;
   const module = fakeModule(...instances);
   const loader = fakeLoader(module);
@@ -191,7 +193,9 @@ describe('classifySparkError', () => {
   });
 
   it('matches the message of a wallet error with another code', () => {
-    expect(classifySparkError(new WalletError('spark-not-connected', 'insufficient'))).toEqual({ kind: 'insufficient' });
+    expect(classifySparkError(new WalletError('spark-not-connected', 'insufficient'))).toEqual({
+      kind: 'insufficient',
+    });
   });
 
   it.each([42, null, undefined, { message: 5 }, {}])('classifies %p as unknown', (error) => {
@@ -398,7 +402,12 @@ describe('SparkWallet connect', () => {
     loader.load.mockRejectedValueOnce(error);
     const connecting = wallet.connect(katKeys());
     await settle();
-    expect(reports[0]).toMatchObject({ event: 'wallet-not-opened', stage: 'connect', errorClass: 'unknown', ...expected });
+    expect(reports[0]).toMatchObject({
+      event: 'wallet-not-opened',
+      stage: 'connect',
+      errorClass: 'unknown',
+      ...expected,
+    });
     expectNoSecrets(reports, 'secret');
     await wallet.disconnect();
     await connecting;
@@ -636,7 +645,10 @@ describe('SparkWallet events', () => {
     instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'old' }) });
     instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'new' }) });
     instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'new' }) });
-    instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'token', method: 'token', details: undefined }) });
+    instance.emit({
+      type: 'paymentSucceeded',
+      payment: sdkPayment({ id: 'token', method: 'token', details: undefined }),
+    });
     await settle();
 
     expect(announced).toEqual(['new']);
@@ -740,7 +752,10 @@ describe('SparkWallet send', () => {
     instance.sendPayment.mockResolvedValue({ payment: sentPayment() });
 
     const outcome = await wallet.send(sparkSend(), { idempotencyKey: 'key-1' });
-    expect(outcome).toEqual({ outcome: 'paid', payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }) });
+    expect(outcome).toEqual({
+      outcome: 'paid',
+      payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }),
+    });
     expect(instance.sendPayment).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: 'key-1' }));
 
     instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
@@ -873,7 +888,9 @@ describe('SparkWallet send', () => {
     await wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
     const lightning = (id: string, invoice: string) =>
       sentPayment({ id, method: 'lightning', details: { type: 'lightning', invoice, paymentHash: 'h' } });
-    instance.listPayments.mockResolvedValue({ payments: [lightning('other', 'lnbc1other'), lightning('hit', 'lnbc1target')] });
+    instance.listPayments.mockResolvedValue({
+      payments: [lightning('other', 'lnbc1other'), lightning('hit', 'lnbc1target')],
+    });
     await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
     expect(sentAnyway.mock.calls.map(([payment]) => payment.id)).toEqual(['hit']);
   });

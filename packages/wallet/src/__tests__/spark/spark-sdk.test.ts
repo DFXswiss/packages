@@ -262,7 +262,12 @@ describe('targetFromParsed', () => {
 
   describe('Spark', () => {
     it('is a payment request for a mainnet Spark address', () => {
-      const input = { type: 'sparkAddress', address: 'spark1abc', identityPublicKey: OTHER_IDENTITY, network: 'mainnet' };
+      const input = {
+        type: 'sparkAddress',
+        address: 'spark1abc',
+        identityPublicKey: OTHER_IDENTITY,
+        network: 'mainnet',
+      };
       expect(targetFromParsed(input as SdkInputType, NOW)).toEqual({
         kind: 'request',
         method: 'spark',
@@ -271,7 +276,12 @@ describe('targetFromParsed', () => {
     });
 
     it('refuses a regtest Spark address', () => {
-      const input = { type: 'sparkAddress', address: 'sparkrt1abc', identityPublicKey: OTHER_IDENTITY, network: 'regtest' };
+      const input = {
+        type: 'sparkAddress',
+        address: 'sparkrt1abc',
+        identityPublicKey: OTHER_IDENTITY,
+        network: 'regtest',
+      };
       expect(targetFromParsed(input as SdkInputType, NOW)).toEqual({ kind: 'unsupported', reason: 'network' });
     });
 
@@ -342,7 +352,10 @@ describe('targetFromParsed', () => {
     });
 
     it('rounds the limits inward', () => {
-      const target = targetFromParsed({ type: 'lnurlPay', ...PAY_REQUEST, minSendable: 1_001, maxSendable: 5_999 }, NOW);
+      const target = targetFromParsed(
+        { type: 'lnurlPay', ...PAY_REQUEST, minSendable: 1_001, maxSendable: 5_999 },
+        NOW,
+      );
       expect(target).toMatchObject({ minSats: 2, maxSats: 5 });
     });
 
@@ -462,7 +475,10 @@ describe('fees and prepared sends', () => {
       thrown(() => preparedFromResponse('spark1a', byResponse)),
       'spark-token-unsupported',
     );
-    const byMethod = { paymentMethod: { type: 'sparkAddress', address: 'a', fee: 0, tokenIdentifier: 'btkn1' }, amount: 1 };
+    const byMethod = {
+      paymentMethod: { type: 'sparkAddress', address: 'a', fee: 0, tokenIdentifier: 'btkn1' },
+      amount: 1,
+    };
     expectCode(
       thrown(() => preparedFromResponse('spark1a', byMethod as never)),
       'spark-token-unsupported',
@@ -502,8 +518,9 @@ describe('fees and prepared sends', () => {
       claimable: true,
     });
     expect(toSparkDeposit({ txid: 't', vout: 0, amountSats: 1, claimError: null })).toMatchObject({ claimable: true });
-    expect(toSparkDeposit({ txid: 't', vout: 0, amountSats: 1, claimError: { type: 'maxDepositClaimFeeExceeded' } }))
-      .toMatchObject({ claimable: false });
+    expect(
+      toSparkDeposit({ txid: 't', vout: 0, amountSats: 1, claimError: { type: 'maxDepositClaimFeeExceeded' } }),
+    ).toMatchObject({ claimable: false });
   });
 });
 
@@ -755,7 +772,10 @@ describe('SparkSdk', () => {
       instance.sendPayment.mockResolvedValue({ payment: sent });
       const prepared = preparedFromResponse('spark1a', sparkPrepareResponse());
       await sdk.send(prepared, { idempotencyKey: 'key-1' });
-      expect(instance.sendPayment).toHaveBeenCalledWith({ prepareResponse: prepared.response, idempotencyKey: 'key-1' });
+      expect(instance.sendPayment).toHaveBeenCalledWith({
+        prepareResponse: prepared.response,
+        idempotencyKey: 'key-1',
+      });
     });
 
     it('pays a Spark transfer with a fresh idempotency key by default', async () => {
@@ -825,14 +845,22 @@ describe('SparkSdk', () => {
       instance.listUnclaimedDeposits.mockResolvedValue({
         deposits: [{ txid: 'a', vout: 0, amountSats: 10_000, claimError: { type: 'maxDepositClaimFeeExceeded' } }],
       });
-      await expect(sdk.unclaimedDeposits()).resolves.toEqual([{ txid: 'a', vout: 0, amountSats: 10_000, claimable: false }]);
+      await expect(sdk.unclaimedDeposits()).resolves.toEqual([
+        { txid: 'a', vout: 0, amountSats: 10_000, claimable: false },
+      ]);
       expect(instance.listUnclaimedDeposits).toHaveBeenCalledWith({});
     });
 
     it('claims a deposit with a fixed fee ceiling', async () => {
-      instance.claimDeposit.mockResolvedValue({ payment: sdkPayment({ method: 'deposit', details: { type: 'deposit', txId: 'a' } }) });
+      instance.claimDeposit.mockResolvedValue({
+        payment: sdkPayment({ method: 'deposit', details: { type: 'deposit', txId: 'a' } }),
+      });
       await expect(sdk.claimDeposit('a', 1, 500)).resolves.toMatchObject({ method: 'deposit', txId: 'a' });
-      expect(instance.claimDeposit).toHaveBeenCalledWith({ txid: 'a', vout: 1, maxFee: { type: 'fixed', amount: 500 } });
+      expect(instance.claimDeposit).toHaveBeenCalledWith({
+        txid: 'a',
+        vout: 1,
+        maxFee: { type: 'fixed', amount: 500 },
+      });
     });
 
     it('refuses a claim without a fee ceiling', async () => {

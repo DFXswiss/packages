@@ -163,7 +163,13 @@ const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtes
 const own = [keys.bitcoinAddress(0, 0).address];
 try {
   const { txid } = await send.send(
-    { addresses: own, changeAddress: keys.bitcoinAddress(1, 0).address, destination, amount: 10_000, feeRate: 'normal' },
+    {
+      addresses: own,
+      changeAddress: keys.bitcoinAddress(1, 0).address,
+      destination,
+      amount: 10_000,
+      feeRate: 'normal',
+    },
     (prepared) => confirmOnScreen(prepared.summary), // shows destination, amount and summary.fee
   );
 } catch (error) {

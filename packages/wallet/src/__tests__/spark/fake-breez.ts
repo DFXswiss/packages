@@ -26,7 +26,10 @@ export type FakeSdkInstance = { [K in keyof BreezSdkInstance]: jest.Mock } & {
 };
 
 /** A connected SDK instance whose every method is a jest mock with harmless defaults. */
-export function fakeInstance(identityPubkey: string = KAT_IDENTITY, balanceSats: number | bigint = 1000): FakeSdkInstance {
+export function fakeInstance(
+  identityPubkey: string = KAT_IDENTITY,
+  balanceSats: number | bigint = 1000,
+): FakeSdkInstance {
   const listeners = new Map<string, SdkEventListener>();
   let next = 0;
   return {

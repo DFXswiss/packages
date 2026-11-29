@@ -533,20 +533,20 @@ export class SparkWallet {
   private waitUntilActive(): Promise<void> {
     return new Promise<void>((resolve) => {
       let finished = false;
-      let unsubscribe: (() => void) | undefined;
+      const subscription: { unsubscribe?: () => void } = {};
       const done = () => {
         if (finished) return;
         finished = true;
-        unsubscribe?.();
+        subscription.unsubscribe?.();
         this.wakers.delete(done);
         resolve();
       };
       this.wakers.add(done);
-      unsubscribe = this.environment.subscribe(() => {
+      subscription.unsubscribe = this.environment.subscribe(() => {
         if (this.active()) done();
       });
       // The environment may have changed (or called back synchronously) while subscribing.
-      if (finished) unsubscribe();
+      if (finished) subscription.unsubscribe?.();
       else if (this.active()) done();
     });
   }
