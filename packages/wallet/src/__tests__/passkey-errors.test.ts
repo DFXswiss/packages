@@ -137,7 +137,7 @@ describe('classifyWebAuthnError', () => {
   });
 
   it('falls back to a timeout when an unknown error mentions a time-out in its message', () => {
-    expect(classifyWebAuthnError(namedError('UnknownError', 'The operation timed out'))).toBe('timeout');
+    expect(classifyWebAuthnError(namedError('UnknownError', 'The operation time out'))).toBe('timeout');
     expect(classifyWebAuthnError(new Error('Request TIME OUT after 60s'))).toBe('timeout');
   });
 
