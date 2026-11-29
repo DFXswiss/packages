@@ -97,8 +97,11 @@ and is meant for quick local iteration only.
 - **Exemptions:** `coverage-exemptions.js` in each package lists files that predate the gate
   and have not been shown to reach 100 % yet. They still show in the coverage table but do
   not count towards the threshold. The list may only shrink: remove a file as soon as its
-  tests cover it fully, and never add one. Each entry must name an existing file; Jest fails
-  the run on an entry it cannot find.
+  tests cover it fully, and never add one. Each entry must name an existing file with runtime
+  code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
+  coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
+  exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
+  gated as soon as they gain runtime code.
 - **Ignores:** only for branches that cannot be reached, with an `/* istanbul ignore next */`
   (or `else`/`if`) comment that states why on the same line, e.g.
   `/* istanbul ignore next -- the reduce seed is always an object */`. Do not use ignores to

@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const exemptions = require('./coverage-exemptions');
 
@@ -6,6 +7,10 @@ const exemptions = require('./coverage-exemptions');
 const FULL = { statements: 100, branches: 100, functions: 100, lines: 100 };
 // Exempt files keep their own threshold group so that they are reported but not counted in `global`.
 const REPORTED_ONLY = { statements: 0, branches: 0, functions: 0, lines: 0 };
+
+// An exemption must name an existing source file; fail with a clear message instead of a Jest "not found".
+const missing = exemptions.filter((file) => !fs.existsSync(path.join(__dirname, file)));
+if (missing.length) throw new Error(`coverage-exemptions.js names missing files: ${missing.join(', ')}`);
 
 module.exports = {
   preset: 'ts-jest',
