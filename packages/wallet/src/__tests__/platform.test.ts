@@ -78,10 +78,13 @@ describe('checkPasskeyPlatform', () => {
     expect(await checkPasskeyPlatform('prd', host({ navigator: { userAgent: 'TelegramBot' } }))).toMatchObject({
       reason: 'in-app-browser',
     });
-    expect(await checkPasskeyPlatform('prd', host({ location: { hostname: 'dev.app.dfx.swiss' } }))).toMatchObject({
+    expect(await checkPasskeyPlatform('prd', host({ location: { hostname: 'dev-app.dfx.swiss' } }))).toMatchObject({
       reason: 'wrong-origin',
     });
     expect(await checkPasskeyPlatform('dev', host({ location: { hostname: 'dev.app.dfx.swiss' } }))).toMatchObject({
+      reason: 'wrong-origin',
+    });
+    expect(await checkPasskeyPlatform('dev', host({ location: { hostname: 'dev-app.dfx.swiss' } }))).toMatchObject({
       available: true,
     });
     expect(await checkPasskeyPlatform('prd', host({ top: {}, self: {} }))).toMatchObject({ reason: 'embedded' });

@@ -10,7 +10,7 @@ import { InvalidWalletNameError } from '../passkey/errors';
 import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
 
-const RP_ID = 'stg.app.dfx.swiss';
+const RP_ID = 'stg-app.dfx.swiss';
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
 const OTHER_PRF = hexToBytes(fixture.vectors[1].prfOutput);
 const CREDENTIAL_ID = new Uint8Array([9, 9, 9]);
