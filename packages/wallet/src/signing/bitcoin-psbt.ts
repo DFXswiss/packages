@@ -228,9 +228,12 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * transaction whose hash is not the input's txid (`previous-transaction-mismatch`), or a witness UTXO that differs
  * from output `vout` of the previous transaction in script or amount, or a `vout` the previous transaction does not
  * have (`previous-output-mismatch`). The two mismatch checks run on the raw PSBT before `@scure/btc-signer` decodes
- * it, so they keep their codes although the library refuses such a PSBT as well. A PSBT that cannot be decoded, has
- * no inputs or outputs, or pays out more than its inputs is `invalid-psbt`. The input amounts, and so the fee, are
- * those of the previous transactions.
+ * it and again on the decoded one. The library refuses a witness UTXO that differs from its previous transaction as
+ * well (as an unparsable PSBT), so the raw check keeps that refusal's code; it does not check the txid of a previous
+ * transaction at all, which only this module does. A PSBT that cannot be decoded, has no inputs or outputs, or pays
+ * out more than its inputs is `invalid-psbt`; a malformed PSBT may also be refused with one of the mismatch codes
+ * (e.g. a version 2 input without its txid). The input amounts, and so the fee, are those of the previous
+ * transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -303,8 +306,9 @@ const PSBT_MAGIC = Uint8Array.of(0x70, 0x73, 0x62, 0x74, 0xff);
 /**
  * Runs the previous-transaction checks of {@link provenAmount} on every input of the raw PSBT that carries both a
  * witness UTXO and a previous transaction, so that a witness UTXO that differs from the spent output is refused with
- * `previous-output-mismatch` (and a previous transaction of another txid with `previous-transaction-mismatch`) before
- * `@scure/btc-signer` refuses the same PSBT as unparsable. Inputs that lack either are left to {@link ownInputs}
+ * `previous-output-mismatch` before `@scure/btc-signer` refuses the same PSBT as unparsable. A previous transaction of
+ * another txid, which the library accepts, is refused here with `previous-transaction-mismatch` and, should this
+ * reader miss it, by {@link ownInputs} on the decoded PSBT. Inputs that lack either are left to {@link ownInputs}
  * (`missing-previous-transaction`, `foreign-input`); a PSBT this reader cannot read is left to the library.
  */
 function checkPreviousOutputs(psbt: Uint8Array): void {

@@ -193,6 +193,8 @@ describe('signBitcoinPsbt', () => {
     // Same outputs, other locktime: another transaction than the one the outpoint names.
     const other = fundingTransaction([{ script: script(RECEIVE1), amount: 30_000n }], { seed: 0x22, lockTime: 1 });
     const swapped = replaceBytes(ownPsbt(), FUND_B.raw, other.raw);
+    // @scure/btc-signer does not compare the hash with the txid: this check is the wallet's own.
+    expect(Transaction.fromPSBT(swapped).inputsLength).toBe(2);
     expectWalletError(() => signBitcoinPsbt(regtestRing(), swapped), 'previous-transaction-mismatch');
 
     // The attack: witness UTXO understated by 10 000 sat and a made-up previous transaction that agrees with it.
@@ -459,9 +461,15 @@ describe('buildBitcoinSendPsbt', () => {
     expectWalletError(() => build({ rawTransaction: '' }), 'invalid-utxo');
     // Hex, but not a transaction.
     expectWalletError(() => build({ rawTransaction: '00' }), 'invalid-utxo');
-    // A transaction, but not the one the outpoint names.
-    const foreign = { txid: BUILD_B.txid, vout: 0, address: RECEIVE1, rawTransaction: BUILD_A.hex };
-    expect(() => build(foreign)).toThrow(WalletError);
+    // A transaction with the same outputs, but not the one the outpoint names (other inputs, so another hash).
+    const lookalike = fundingTransaction(
+      [
+        { script: FOREIGN_SCRIPT, amount: 1_000n },
+        { script: script(RECEIVE0), amount: 40_000n },
+      ],
+      { seed: 0x45 },
+    );
+    expectWalletError(() => build({ rawTransaction: lookalike.hex }), 'previous-transaction-mismatch');
     // The previous transaction pays another amount than the UTXO claims.
     expectWalletError(() => build({ value: 30_000 }), 'previous-output-mismatch');
   });
