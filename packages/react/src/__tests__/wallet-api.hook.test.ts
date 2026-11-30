@@ -88,6 +88,34 @@ describe('useWalletApi', () => {
     expect(lastCall()[0]).toMatch(/\/v1\/wallet\/credentials$/);
   });
 
+  it('loads the prices and the BTC price history without any token', async () => {
+    const api = useWalletApi('wallet-session');
+
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ bitcoin: { chf: 72000 } }) });
+    await expect(api.getPrices()).resolves.toEqual({ bitcoin: { chf: 72000 } });
+    let [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/prices$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => [{ time: 1, price: 2 }] });
+    await expect(api.getBtcPriceHistory('chf', '1w')).resolves.toEqual([{ time: 1, price: 2 }]);
+    [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/prices\/btc\/history\?currency=chf&period=1w$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+  });
+
+  it('posts the Bitcoin balance history with the wallet session', async () => {
+    const request = { addresses: ['bcrt1q…'], currency: 'eur' as const, period: 'all' as const };
+    await useWalletApi('wallet-session').getBitcoinBalanceHistory('BitcoinRegtest', request);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/balance-history$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(request);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
   it('does not clear the customer session on a wallet 401', async () => {
     mockFetch.mockResolvedValue({
       ok: false,

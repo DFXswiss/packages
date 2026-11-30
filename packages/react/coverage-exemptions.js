@@ -33,6 +33,5 @@ module.exports = [
   'src/hooks/swap.hook.ts',
   'src/hooks/transaction.hook.ts',
   'src/hooks/user.hook.ts',
-  'src/hooks/wallet-api.hook.ts',
   'src/support-messages.ts',
 ];

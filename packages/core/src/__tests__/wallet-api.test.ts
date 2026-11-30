@@ -4,6 +4,7 @@ import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
 import { SellApi } from '../client/SellApi';
 import { WalletApi } from '../client/WalletApi';
 import { ApiException } from '../definitions/error';
+import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
 
 function createMockHttpClient(resolve?: unknown) {
   const request = jest.fn().mockImplementation(() => Promise.resolve(resolve));
@@ -125,6 +126,48 @@ describe('WalletApi addresses, config and data', () => {
     api.setSessionToken('s');
     await api.diagnostics({ stage: 'Registration' });
     expect(lastCall(mock)).toMatchObject({ token: 's' });
+    await api.diagnostics({ stage: 'Registration' }, 'explicit');
+    expect(lastCall(mock)).toMatchObject({ token: 'explicit' });
+  });
+});
+
+describe('WalletApi prices', () => {
+  it('loads the BTC price history publicly with currency and period in the query', async () => {
+    const points = [{ time: 1764460800, price: 72000.5 }];
+    const mock = createMockHttpClient(points);
+    const api = new WalletApi(mock);
+    api.setSessionToken('s');
+
+    await expect(api.btcPriceHistory('chf', '1w')).resolves.toEqual(points);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/prices/btc/history?currency=chf&period=1w',
+      method: 'GET',
+      token: false,
+    });
+
+    await api.btcPriceHistory('usd', 'all');
+    expect(lastCall(mock).url).toBe('wallet/prices/btc/history?currency=usd&period=all');
+  });
+
+  it('reaches /v1/wallet/prices/btc/history on the API host and surfaces its error code', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([{ time: 1, price: 2 }]))
+      .mockResolvedValueOnce(
+        jsonResponse({ statusCode: 503, code: 'PriceSourceNotConfigured', message: 'No price source' }, 503),
+      );
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+    client.setToken('customer-token');
+
+    await expect(client.wallet.btcPriceHistory('eur', '1d')).resolves.toEqual([{ time: 1, price: 2 }]);
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://stg.api.dfx.swiss/v1/wallet/prices/btc/history?currency=eur&period=1d');
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+
+    await expect(client.wallet.btcPriceHistory('eur', '1y')).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'PriceSourceNotConfigured',
+    });
   });
 });
 
@@ -167,6 +210,79 @@ describe('WalletApi Bitcoin', () => {
       data: { prepareId: 'p', transactionHex: '00' },
       token: 'other',
     });
+  });
+
+  it('types the mainnet balance history with period and testValue false', async () => {
+    const history: WalletBitcoinBalanceHistory = {
+      blockchain: 'Bitcoin',
+      currency: 'usd',
+      period: '1m',
+      points: [{ time: 1764460800, btc: '150000', fiat: 108.5 }],
+      complete: true,
+      testValue: false,
+    };
+    const mock = createMockHttpClient(history);
+    const api = new WalletApi(mock);
+    api.setSessionToken('s');
+
+    const result = await api.bitcoinBalanceHistory('Bitcoin', {
+      addresses: ['bc1q…'],
+      currency: 'usd',
+      period: '1m',
+    });
+    expect(result).toEqual(history);
+    expect(result.period).toBe('1m');
+    expect(result.testValue).toBe(false);
+  });
+
+  it('types the Testnet4 balance history with testValue true', async () => {
+    const history: WalletBitcoinBalanceHistory = {
+      blockchain: 'BitcoinTestnet4',
+      currency: 'eur',
+      period: 'all',
+      points: [],
+      complete: false,
+      testValue: true,
+    };
+    const mock = createMockHttpClient(history);
+    const api = new WalletApi(mock);
+
+    const result = await api.bitcoinBalanceHistory(
+      'BitcoinTestnet4',
+      { addresses: ['tb1q…'], currency: 'eur', period: 'all' },
+      's',
+    );
+    expect(result.period).toBe('all');
+    expect(result.testValue).toBe(true);
+  });
+
+  it('posts the balance history request with the session, explicit token first', async () => {
+    const history: WalletBitcoinBalanceHistory = {
+      blockchain: 'BitcoinRegtest',
+      currency: 'chf',
+      period: '1m',
+      points: [{ time: 1764460800, btc: '150000', fiat: 108.5 }],
+      complete: true,
+      testValue: true,
+    };
+    const mock = createMockHttpClient(history);
+    const api = new WalletApi(mock);
+    const request = { addresses: ['a', 'b'], currency: 'chf' as const, period: '1m' as const };
+
+    await expect(api.bitcoinBalanceHistory('BitcoinRegtest', request)).resolves.toEqual(history);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/balance-history',
+      method: 'POST',
+      data: request,
+      token: false,
+    });
+
+    api.setSessionToken('s');
+    await api.bitcoinBalanceHistory('Bitcoin', request);
+    expect(lastCall(mock)).toMatchObject({ url: 'wallet/bitcoin/Bitcoin/balance-history', token: 's' });
+
+    await api.bitcoinBalanceHistory('BitcoinTestnet4', request, 'other');
+    expect(lastCall(mock)).toMatchObject({ url: 'wallet/bitcoin/BitcoinTestnet4/balance-history', token: 'other' });
   });
 });
 

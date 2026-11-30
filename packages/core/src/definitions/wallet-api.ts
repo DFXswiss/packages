@@ -11,6 +11,12 @@ export type WalletBitcoinBlockchain = 'Bitcoin' | 'BitcoinTestnet4' | 'BitcoinRe
 /** Chains of `PUT /wallet/addresses` (`UpsertAddressDto.chain`). */
 export type WalletChainId = 'bitcoin' | 'ethereum' | 'spark';
 
+/** Fiat currencies of the wallet-api history endpoints (lowercase, as on the wire). */
+export type WalletFiatCurrency = 'chf' | 'eur' | 'usd';
+
+/** Periods of the wallet-api history endpoints. */
+export type WalletHistoryPeriod = '1d' | '1w' | '1m' | '1y' | 'all';
+
 /** Routes of wallet-api, relative to the versioned DFX API URL (`/v1`). */
 export const WalletApiUrl = {
   registerBegin: 'wallet/register/begin',
@@ -25,6 +31,8 @@ export const WalletApiUrl = {
   chains: 'wallet/chains',
   list: (id: string) => `wallet/lists/${encodeURIComponent(id)}`,
   prices: 'wallet/prices',
+  btcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+    `wallet/prices/btc/history?currency=${encodeURIComponent(currency)}&period=${encodeURIComponent(period)}`,
   ensAddress: 'wallet/ens/address',
   ensName: 'wallet/ens/name',
   lnurl: 'wallet/lnurl',
@@ -37,6 +45,7 @@ export const WalletApiUrl = {
   bitcoinFees: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/fees`,
   bitcoinPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/prepare`,
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/submit`,
+  bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/balance-history`,
 };
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */
@@ -74,7 +83,10 @@ export type WalletApiErrorCode =
   | 'PrepareNotFound'
   | 'PrepareExpired'
   | 'TransactionMismatch'
-  | 'BroadcastRejected';
+  | 'BroadcastRejected'
+  | 'CurrencyInvalid'
+  | 'PeriodInvalid'
+  | 'PriceSourceNotConfigured';
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
 
@@ -220,6 +232,25 @@ export interface WalletFamilies {
 /** `GET /wallet/config` (public). */
 export interface WalletConfig {
   families: WalletFamilies;
+}
+
+// --- Prices -------------------------------------------------------------------------------------------------
+
+/**
+ * `GET /wallet/prices` (public): the JSON of the configured price source, passed through. Its shape depends on
+ * the source; on STG it is `{ bitcoin: { chf, eur, usd } }`.
+ */
+export type WalletApiPrices = Record<string, Record<string, number>>;
+
+/**
+ * One point of `GET /wallet/prices/btc/history?currency=&period=` (public, at most 120 points). Errors: 400
+ * `CurrencyInvalid`/`PeriodInvalid`, 503 `PriceSourceNotConfigured`, 502 `OutboundRequestFailed`.
+ */
+export interface WalletBtcPricePoint {
+  /** Unix seconds. */
+  time: number;
+  /** Price of 1 BTC in the requested currency. */
+  price: number;
 }
 
 // --- Diagnostics --------------------------------------------------------------------------------------------
@@ -373,6 +404,35 @@ export interface WalletBitcoinSubmitResponse {
   prepareId: string;
   /** `true` for a repeat of an already submitted transaction (no second broadcast). */
   alreadySubmitted: boolean;
+}
+
+/** `POST /wallet/bitcoin/:blockchain/balance-history` (bearer). */
+export interface WalletBitcoinBalanceHistoryRequest {
+  /** 1..50 own addresses of the network. */
+  addresses: string[];
+  currency: WalletFiatCurrency;
+  period: WalletHistoryPeriod;
+}
+
+export interface WalletBitcoinBalanceHistoryPoint {
+  /** Unix seconds. */
+  time: number;
+  /** Balance in integer satoshis as a decimal string. */
+  btc: string;
+  /** Balance valued in the requested currency at `time`. */
+  fiat: number;
+}
+
+export interface WalletBitcoinBalanceHistory {
+  blockchain: WalletBitcoinBlockchain;
+  currency: WalletFiatCurrency;
+  period: WalletHistoryPeriod;
+  /** At most 120 points. */
+  points: WalletBitcoinBalanceHistoryPoint[];
+  /** `false` when the history behind the points is incomplete. */
+  complete: boolean;
+  /** `false` on `Bitcoin`; `true` on `BitcoinTestnet4` and `BitcoinRegtest`, where the fiat values are test values. */
+  testValue: boolean;
 }
 
 // --- Proxies ------------------------------------------------------------------------------------------------

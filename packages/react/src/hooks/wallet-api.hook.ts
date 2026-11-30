@@ -1,17 +1,23 @@
 import { useCallback, useMemo } from 'react';
 import {
   WalletAddress,
+  WalletApiPrices,
   WalletApiUrl,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
+  WalletBitcoinBalanceHistory,
+  WalletBitcoinBalanceHistoryRequest,
   WalletBitcoinBlockchain,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletBtcPricePoint,
   WalletConfig,
   WalletCredential,
+  WalletFiatCurrency,
+  WalletHistoryPeriod,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, useApi } from './api.hook';
@@ -20,6 +26,10 @@ import { CallConfig, useApi } from './api.hook';
 export interface WalletApiInterface {
   /** The families the app shows (`GET wallet/config`, public). */
   getConfig: () => Promise<WalletConfig>;
+  /** Current prices of the configured source (`GET wallet/prices`, public), e.g. `{ bitcoin: { chf, eur, usd } }`. */
+  getPrices: () => Promise<WalletApiPrices>;
+  /** BTC price series, at most 120 points (`GET wallet/prices/btc/history`, public). */
+  getBtcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletBtcPricePoint[]>;
   getCredentials: () => Promise<WalletCredential[]>;
   getAddresses: () => Promise<WalletAddress[]>;
   upsertAddress: (request: WalletUpsertAddressRequest) => Promise<WalletAddress>;
@@ -28,6 +38,11 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinAccountRequest,
   ) => Promise<WalletBitcoinAccount>;
+  /** Balance of up to 50 own addresses over a period, in sats and fiat, at most 120 points. */
+  getBitcoinBalanceHistory: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinBalanceHistoryRequest,
+  ) => Promise<WalletBitcoinBalanceHistory>;
   getBitcoinFees: (blockchain: WalletBitcoinBlockchain) => Promise<WalletBitcoinFees>;
   /** Server-side coin selection; verify and sign the PSBT on the device (`@dfx.swiss/wallet` `BitcoinSend`). */
   prepareBitcoinSend: (
@@ -65,6 +80,17 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [publicCall],
   );
 
+  const getPrices = useCallback(
+    () => publicCall<WalletApiPrices>({ url: WalletApiUrl.prices, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getBtcPriceHistory = useCallback(
+    (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      publicCall<WalletBtcPricePoint[]>({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' }),
+    [publicCall],
+  );
+
   const getCredentials = useCallback(
     () => sessionCall<WalletCredential[]>({ url: WalletApiUrl.credentials, method: 'GET' }),
     [sessionCall],
@@ -85,6 +111,16 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinAccountRequest) =>
       sessionCall<WalletBitcoinAccount>({
         url: WalletApiUrl.bitcoinAccount(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getBitcoinBalanceHistory = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinBalanceHistoryRequest) =>
+      sessionCall<WalletBitcoinBalanceHistory>({
+        url: WalletApiUrl.bitcoinBalanceHistory(blockchain),
         method: 'POST',
         data: request,
       }),
@@ -120,20 +156,26 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   return useMemo(
     () => ({
       getConfig,
+      getPrices,
+      getBtcPriceHistory,
       getCredentials,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,
+      getBitcoinBalanceHistory,
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
     }),
     [
       getConfig,
+      getPrices,
+      getBtcPriceHistory,
       getCredentials,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,
+      getBitcoinBalanceHistory,
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
