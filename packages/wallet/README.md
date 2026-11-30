@@ -44,7 +44,9 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
   invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
   never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
   the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
-  `sentAnyway`, several are each announced once as `payment`. Payments held on a closed connection are never
+  `sentAnyway`, unless the last readable history showed several sends it could be; otherwise each held payment is
+  announced once as `payment`. A send reported as failed that the SDK later announces as failed by invoice or
+  payment hash is final: no later payment is taken for it. Payments held on a closed connection are never
   announced on another one.
 - **Private mode:** Spark private mode is turned on at every connect, never off.
 - **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never

@@ -1424,6 +1424,29 @@ describe('SparkWallet send', () => {
     expect(events).toEqual(['payment:other-device:completed']);
   });
 
+  it('takes no payment for a send reported as failed once its exact match fails', async () => {
+    const { wallet, instance } = await ready();
+    instance.sendPayment.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    // The SDK announces the send as failed after it was reported as failed: that failure is final.
+    instance.emit({ type: 'paymentFailed', payment: lightningSent('sent-1', 'lnbc1target') });
+    expect(events).toEqual([]);
+
+    // No late check runs, so a payment of the same invoice in the history is not taken for this send.
+    instance.listPayments.mockClear();
+    instance.listPayments.mockResolvedValue({ payments: [lightningSent('other-device', 'lnbc1target')] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(instance.listPayments).not.toHaveBeenCalledWith(expect.objectContaining({ limit: 20 }));
+    expect(events).toEqual([]);
+
+    // A later payment of the same invoice (e.g. by another device with the same seed) is not this send.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('other-device', 'lnbc1target') });
+    expect(events).toEqual(['payment:other-device:completed']);
+  });
+
   it('takes a payment a failed send and a send in flight could be once the other returns its own', async () => {
     const { wallet, instance } = await ready();
     const second = deferred<{ payment: SdkPayment }>();
@@ -1647,6 +1670,28 @@ describe('SparkWallet send', () => {
 
     instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
     expect(events).toEqual(['sentAnyway:x:completed']);
+  });
+
+  it('announces a held same-amount payment as a payment when the history shows several candidates', async () => {
+    const { wallet, instance } = await ready();
+    instance.sendPayment.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const events = record(wallet);
+
+    await expect(wallet.send(sparkSend())).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    // Another device with the same seed completes a send of the same amount: it is held for this send.
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    expect(events).toEqual([]);
+
+    // The history shows this send's own payment still pending next to it: two candidates, so neither is taken, and
+    // the held payment is not announced as sentAnyway on release either.
+    instance.listPayments.mockResolvedValue({
+      payments: [sentPayment({ id: 'p', status: 'pending' }), sentPayment({ id: 'x' })],
+    });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['payment:x:completed']);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    expect(events).toEqual(['payment:x:completed']);
   });
 
   it('takes a same-amount event of a failed send only through an unambiguous history, once', async () => {

@@ -290,6 +290,11 @@ interface OutgoingSend {
   /** The late check has run once more. */
   rechecked: boolean;
   /**
+   * The last history the late check could read showed more than one send that likely matches this one, so no held
+   * payment may be taken for it on release.
+   */
+  historyAmbiguous: boolean;
+  /**
    * The payment of this send is known (the SDK returned it, it matched exactly, or it was announced as
    * `sentAnyway`): nothing else is taken for this send, and it is no longer in `outgoing`.
    */
@@ -453,6 +458,7 @@ export class SparkWallet {
       checked: false,
       recheck: false,
       rechecked: false,
+      historyAmbiguous: false,
       resolved: false,
     };
     // Registered before the SDK is called, so that its events for this send are recognised as this wallet's own.
@@ -570,8 +576,10 @@ export class SparkWallet {
   /**
    * Announces the completed payments still held for a send that has left `outgoing` without being resolved, each
    * exactly once: the one held payment that nothing else has taken is announced as `sentAnyway` (the rule of the late
-   * check, with an unambiguous candidate), otherwise every held payment is announced like any other payment. A
-   * resolved send has released its payments already; payments held on a closed connection are not announced.
+   * check, with an unambiguous candidate) unless the last readable history showed several candidates, otherwise every
+   * held payment is announced like any other payment. When the history could not be read, the held payment is the
+   * only candidate. A resolved send has released its payments already; payments held on a closed connection are not
+   * announced.
    */
   private settleHeld(entry: OutgoingSend): void {
     if (entry.resolved || entry.run !== this.run) return;
@@ -582,7 +590,7 @@ export class SparkWallet {
         !this.seen.has(payment.id) &&
         !this.ambiguous.has(payment.id),
     );
-    if (candidates.length === 1) this.announceSentAnyway(candidates[0].payment, entry);
+    if (candidates.length === 1 && !entry.historyAmbiguous) this.announceSentAnyway(candidates[0].payment, entry);
     else this.releaseLikely(entry);
   }
 
@@ -612,7 +620,7 @@ export class SparkWallet {
   /**
    * Recognises an SDK event for a send of this wallet that is in flight or was reported as failed: a send in flight
    * reports its own outcome, and one reported as failed that completed is announced as `sentAnyway` when it matches
-   * exactly. Returns whether the payment belongs to such a send.
+   * exactly, or is resolved when it failed and matches exactly. Returns whether the payment belongs to such a send.
    */
   private claimOwnSend(payment: WalletPayment): boolean {
     const entries = Array.from(this.outgoing);
@@ -638,8 +646,11 @@ export class SparkWallet {
       return true;
     }
     this.seen.add(payment.id);
+    // SDK events are completed or failed. An exact failure of a send reported as failed is final, as if the SDK had
+    // announced it before its call failed: no later event, SDK answer or late check takes a payment for it.
     if (entry.state === 'sending') entry.settled.set(payment.id, { payment, kind });
     else if (payment.status === 'completed') this.announceSentAnyway(payment, entry);
+    else if (kind === 'exact') this.resolve(entry, payment.id);
     return true;
   }
 
@@ -786,6 +797,8 @@ export class SparkWallet {
     );
     const exact = candidates.find((payment) => matchSend(payment, entry.prepared, entry.since) === 'exact');
     const likely = candidates.filter((payment) => matchSend(payment, entry.prepared, entry.since) === 'likely');
+    // Several candidates also bar a payment held for this send from being taken for it on release.
+    entry.historyAmbiguous = likely.length > 1;
     // Without an invoice or payment hash, only an unambiguous candidate is taken.
     const match = exact ?? (likely.length === 1 ? likely[0] : undefined);
     if (match) this.lateSendResult(entry, match);
