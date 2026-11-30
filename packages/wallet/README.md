@@ -34,8 +34,10 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
 - **Amounts:** an amount from a BIP-21 URI (`amountFromUri`) is sent with the payment for addresses and
   amountless invoices; only an invoice that encodes its own amount is prepared without one.
 - **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
-  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment, including one the
-  SDK announced as completed before its call answered. A payment the SDK still has in flight is reported as
+  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment of this send,
+  including one the SDK announced as completed before its call answered. If the call fails or times out, only a
+  payment that matches by invoice or payment hash is `paid`; one that matches only by method and amount may be
+  another device's send and is left to the history check. A payment the SDK still has in flight is reported as
   `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
   lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
   times out after 30 s; one that still completes is announced once as `sentAnyway`. The history check matches by

@@ -1220,6 +1220,75 @@ describe('SparkWallet send', () => {
     expect(events).toEqual(['payment:elsewhere:completed', 'payment:other-amount:completed']);
   });
 
+  it('never reports a same-amount send of another device as paid when the own send is refused', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    sending.reject(new Error('Insufficient funds'));
+    await expect(outcome).resolves.toEqual({ outcome: 'insufficient' });
+    // Nothing was sent: the payment is another device's and is announced as such, once.
+    expect(events).toEqual(['payment:foreign:completed']);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    expect(events).toEqual(['payment:foreign:completed']);
+  });
+
+  it('never reports a same-amount send of another device as paid after a network error', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentFailed', payment: sentPayment({ id: 'foreign-failed', status: 'failed' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    sending.reject(new Error('Failed to fetch'));
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    expect(events).toEqual([]);
+
+    // The late check decides whether the payment is this send.
+    instance.listPayments.mockResolvedValue({
+      payments: [sentPayment({ id: 'foreign-failed', status: 'failed' }), sentPayment({ id: 'foreign' })],
+    });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['sentAnyway:foreign:completed']);
+  });
+
+  it('reports a send as paid whose payment hash completed before its call failed', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const response = bolt11PrepareResponse();
+    (response.paymentMethod as { invoiceDetails: unknown }).invoiceDetails = { paymentHash: 'target-hash' };
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', response));
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('sent-1', 'lnbc1renamed', 'target-hash') });
+    sending.reject(new Error('Failed to fetch'));
+    await expect(outcome).resolves.toEqual({
+      outcome: 'paid',
+      payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }),
+    });
+    expect(events).toEqual([]);
+  });
+
+  it('reports a send as failed whose exact match failed before its call failed', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    instance.emit({ type: 'paymentFailed', payment: lightningSent('sent-1', 'lnbc1target') });
+    sending.reject(new Error('route not found'));
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual([]);
+  });
+
   it('does not look for a late send after an invalid request', async () => {
     const { wallet, instance } = await ready();
     instance.sendPayment.mockResolvedValue({ payment: sentPayment({ method: 'token', details: undefined }) });
