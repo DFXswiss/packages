@@ -623,7 +623,7 @@ describe('BitcoinSend', () => {
     expect(prepared.summary.fee).toBe(442n);
   });
 
-  it('waits between submit attempts, by default 500 ms doubling', async () => {
+  it('waits between submit attempts, by default 500 ms doubling up to 8 s', async () => {
     const prepare = serverPrepare();
     const api = fakeApi(prepare);
     api.bitcoinSubmit
@@ -642,7 +642,30 @@ describe('BitcoinSend', () => {
     await expect(send.send(PARAMS, CONFIRM)).resolves.toMatchObject({ alreadySubmitted: true });
     expect(waits).toEqual([0]);
 
-    // Default backoff: the first retry would wait 500 ms, which no longer fits 400 ms before the expiry.
+    // Default backoff: 500 ms doubling, at most 8 s (setTimeout runs its callback at once, recording the delay).
+    const delays: (number | undefined)[] = [];
+    const timer = jest.spyOn(global, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+      delays.push(ms);
+      callback();
+      return 0;
+    }) as never);
+    try {
+      const failing = fakeApi(prepare);
+      failing.bitcoinSubmit.mockRejectedValue(new ApiException(503, 'Unavailable'));
+      const retrying = new BitcoinSend({
+        api: failing as unknown as WalletApi,
+        keys: ring(),
+        now: NOW,
+        submitAttempts: 7,
+      });
+      expect((await submitError(retrying.send(PARAMS, CONFIRM))).code).toBe('submit-unknown');
+      expect(failing.bitcoinSubmit).toHaveBeenCalledTimes(7);
+      expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 8000]);
+    } finally {
+      timer.mockRestore();
+    }
+
+    // The first default retry would wait 500 ms, which no longer fits 400 ms before the expiry.
     const expiring = fakeApi(prepare);
     expiring.bitcoinSubmit.mockRejectedValue(new ApiException(503, 'Unavailable'));
     const late = new BitcoinSend({

@@ -360,6 +360,28 @@ describe('signBitcoinPsbt', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), tx.toPSBT(0)), 'unsupported-sighash');
   });
 
+  it('refuses an input that already carries signature data', () => {
+    // A signature of another key would end up in the witness and the wallet's own signature would be dropped.
+    const ring = regtestRing();
+    const signed = Transaction.fromPSBT(base64.decode(signBitcoinPsbt(ring, ownPsbt()).psbt));
+    const foreignKey = KeyRing.fromMnemonic('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong', {
+      bitcoinNetwork: 'regtest',
+      env: 'dev',
+    }).bitcoinAddress(0, 0).publicKey;
+    const witness = signed.getInput(0).finalScriptWitness as Uint8Array[];
+    const fields = [
+      { partialSig: [[foreignKey, witness[0]]] },
+      { finalScriptWitness: witness },
+      { finalScriptSig: Uint8Array.of(0x00) },
+    ];
+    for (const field of fields) {
+      const tx = Transaction.fromPSBT(ownPsbt());
+      tx.updateInput(1, field as never);
+      expectWalletError(() => signBitcoinPsbt(ring, tx.toPSBT(0)), 'invalid-psbt');
+      expectWalletError(() => describeBitcoinPsbt(ring, tx.toPSBT(0)), 'invalid-psbt');
+    }
+  });
+
   it('reports an input the signer could not sign', () => {
     jest.spyOn(Transaction.prototype, 'signIdx').mockReturnValueOnce(false);
     expectWalletError(() => signBitcoinPsbt(regtestRing(), ownPsbt()), 'signing-failed');

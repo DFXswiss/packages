@@ -238,8 +238,9 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * differs from its previous transaction, a `vout` the previous transaction does not have, and a previous transaction
  * of another txid if it is final (every input has a scriptSig or a witness, as in every confirmed transaction; it
  * accepts one that is not). Such a refusal is checked again on the raw PSBT, so that it keeps its code. Any other PSBT
- * that cannot be decoded, a PSBT of version 2, one without inputs or outputs, or one that pays out more than its
- * inputs is `invalid-psbt`. The input amounts, and so the fee, are those of the previous transactions.
+ * that cannot be decoded, a PSBT of version 2, one without inputs or outputs, one with an input that already carries
+ * signature data (`partialSig`, `finalScriptSig` or `finalScriptWitness`), or one that pays out more than its inputs
+ * is `invalid-psbt`. The input amounts, and so the fee, are those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -472,6 +473,11 @@ function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
     if (input.sighashType !== undefined && input.sighashType !== SigHash.ALL) {
       throw new WalletError('unsupported-sighash', `Input ${i} asks for sighash type ${input.sighashType}`);
     }
+    // Signature data of someone else would end up in the witness instead of the wallet's own signature. A version 0
+    // PSBT decodes the empty scriptSig of the unsigned transaction as an empty `finalScriptSig`.
+    if (nonEmpty(input.partialSig) || nonEmpty(input.finalScriptSig) || nonEmpty(input.finalScriptWitness)) {
+      throw new WalletError('invalid-psbt', `Input ${i} already carries signature data`);
+    }
     const witnessUtxo = input.witnessUtxo;
     if (!witnessUtxo || !isP2wpkhScript(witnessUtxo.script)) {
       throw new WalletError('foreign-input', `Input ${i} is not a P2WPKH output with a witness UTXO`);
@@ -539,6 +545,10 @@ function previousTxid(tx: PreviousTransaction): Uint8Array {
   }
   parts.push(uint32(tx.lockTime));
   return sha256(sha256(concatBytes(...parts))).reverse();
+}
+
+function nonEmpty(value: { length: number } | undefined): boolean {
+  return (value?.length ?? 0) > 0;
 }
 
 function isP2wpkhScript(script: Uint8Array): boolean {
