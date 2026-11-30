@@ -351,10 +351,10 @@ function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
             break;
           }
           case '0e':
-            // PSBT_IN_PREVIOUS_TXID (version 2). BIP-370 puts it in internal (little-endian) order, but
-            // @scure/btc-signer reads and writes it without reversing and uses the bytes as the display-order txid,
-            // the order its version 0 decoding yields. Taken unchanged here, so this check compares the same txid
-            // the library signs, for both versions.
+            // PSBT_IN_PREVIOUS_TXID (version 2). BIP-370 specifies internal (little-endian) byte order, but
+            // @scure/btc-signer writes and reads the 32 bytes unreversed, i.e. in display (big-endian) order, and
+            // uses them as the display-order txid its version 0 decoding yields as well. Taken unchanged here, so
+            // this check compares the same txid the library signs, for both versions.
             input.txid = value;
             break;
           case '0f': // PSBT_IN_OUTPUT_INDEX (version 2)

@@ -67,7 +67,30 @@ interface OwnPsbtOptions {
   version?: 0 | 2;
 }
 
-/** A PSBT the way wallet-api builds it with this fix: every input with witness UTXO and previous transaction. */
+/**
+ * The serialized PSBT_IN_WITNESS_UTXO entry of a P2WPKH output: key length 1, key type 0x01, value length 31, then
+ * the value (amount as 8 bytes little-endian, script with its length).
+ */
+function witnessUtxoEntry(amount: bigint, outputScript: Uint8Array): Uint8Array {
+  const value = Buffer.alloc(8);
+  value.writeBigUInt64LE(amount);
+  return Buffer.concat([
+    Buffer.of(0x01, 0x01, 8 + 1 + outputScript.length),
+    value,
+    Buffer.of(outputScript.length),
+    outputScript,
+  ]);
+}
+
+/**
+ * A PSBT the way wallet-api builds it with this fix: every input with witness UTXO and previous transaction.
+ *
+ * The PSBT is always built with the true witness UTXO of input 1; a manipulated one (`witnessAmountB`,
+ * `witnessScriptB`, same script length) is patched into the serialized bytes afterwards. `@scure/btc-signer` refuses
+ * a witness UTXO that differs from its previous transaction not only when decoding, but for version 2 already in
+ * `toPSBT` (`validateInput: witnessUtxo different from nonWitnessUtxo`), so building the manipulated input directly
+ * would throw in this helper instead of reaching the code under test.
+ */
 function ownPsbt(options: OwnPsbtOptions = {}): Uint8Array {
   const network = btcSignerNetwork('regtest');
   const tx = new Transaction();
@@ -82,12 +105,19 @@ function ownPsbt(options: OwnPsbtOptions = {}): Uint8Array {
     txid: FUND_B.txid,
     index: 0,
     sequence: RBF,
-    witnessUtxo: { script: options.witnessScriptB ?? script(RECEIVE1), amount: options.witnessAmountB ?? 30_000n },
+    witnessUtxo: { script: script(RECEIVE1), amount: 30_000n },
     ...(options.omitPreviousB ? {} : { nonWitnessUtxo: FUND_B.raw }),
   });
   tx.addOutputAddress(DESTINATION, 60_000n, network);
   tx.addOutputAddress(CHANGE0, options.change ?? 19_000n, network);
-  return tx.toPSBT(options.version ?? 0);
+  const psbt = tx.toPSBT(options.version ?? 0);
+  if (options.witnessAmountB === undefined && options.witnessScriptB === undefined) return psbt;
+  // The entry with its key prefix is unique: the same output inside FUND_B.raw is preceded by other bytes.
+  return replaceBytes(
+    psbt,
+    witnessUtxoEntry(30_000n, script(RECEIVE1)),
+    witnessUtxoEntry(options.witnessAmountB ?? 30_000n, options.witnessScriptB ?? script(RECEIVE1)),
+  );
 }
 
 /** A one-input PSBT spending output 0 of `previous`, paying 49 000 sat to the destination (1 000 sat fee). */
@@ -200,8 +230,12 @@ describe('signBitcoinPsbt', () => {
   });
 
   it('checks PSBT version 2 (BIP-370, outpoints in the input maps) the same way', () => {
-    // @scure/btc-signer writes PSBT_IN_PREVIOUS_TXID unreversed, in display order; the raw check reads it unchanged.
-    const summary = describeBitcoinPsbt(regtestRing(), ownPsbt({ version: 2 }));
+    // BIP-370 specifies PSBT_IN_PREVIOUS_TXID in internal (little-endian) order, but @scure/btc-signer writes it
+    // unreversed, i.e. in display (big-endian) order: entry key 0x0e, value length 32, then the display-order txid.
+    // The raw check takes the value unchanged and so compares the same txid the library decodes and signs.
+    const v2 = Buffer.from(ownPsbt({ version: 2 }));
+    expect(v2.includes(Buffer.concat([Buffer.of(0x01, 0x0e, 0x20), Buffer.from(FUND_B.txid, 'hex')]))).toBe(true);
+    const summary = describeBitcoinPsbt(regtestRing(), v2);
     expect(summary.fee).toBe(1000n);
     expect(summary.inputs.map((input) => input.amount)).toEqual([50_000n, 30_000n]);
     expectWalletError(
