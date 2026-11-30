@@ -1387,8 +1387,82 @@ describe('SparkWallet send', () => {
     instance.emit({ type: 'paymentFailed', payment: lightningSent('sent-1', 'lnbc1target') });
     sending.reject(new Error('route not found'));
     await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
+
+    // The failure is final: no late check runs for it.
+    instance.listPayments.mockClear();
+    instance.listPayments.mockResolvedValue({ payments: [lightningSent('other-device', 'lnbc1target')] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(instance.listPayments).not.toHaveBeenCalledWith(expect.objectContaining({ limit: 20 }));
+    expect(events).toEqual([]);
+
+    // A later payment of the same invoice (e.g. by another device with the same seed) is not this send.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('other-device', 'lnbc1target') });
+    expect(events).toEqual(['payment:other-device:completed']);
+  });
+
+  it('takes a payment a failed send and a send in flight could be once the other returns its own', async () => {
+    const { wallet, instance } = await ready();
+    const second = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockImplementationOnce(() => second.promise);
+    const events = record(wallet);
+
+    await expect(wallet.send(sparkSend())).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    const inFlight = wallet.send(sparkSend());
+    // Both sends could be this payment: neither takes it yet.
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    expect(events).toEqual([]);
+
+    second.resolve({ payment: sentPayment({ id: 'y' }) });
+    await expect(inFlight).resolves.toEqual({ outcome: 'paid', payment: expect.objectContaining({ id: 'y' }) });
+    expect(events).toEqual([]);
+
+    // Only the failed send can be the payment now, and the history shows it unambiguously.
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'x' }), sentPayment({ id: 'y' })] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['sentAnyway:x:completed']);
+  });
+
+  it('takes no payment for a failed send that a send in flight could still be', async () => {
+    const { wallet, instance } = await ready();
+    const second = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockImplementationOnce(() => second.promise);
+    const events = record(wallet);
+
+    await wallet.send(sparkSend());
+    const inFlight = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+
+    // The late check runs while the other send is in flight: the payment may be that send's.
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'x' })] });
     await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
     expect(events).toEqual([]);
+
+    // The other send returns its own payment: no send is left that the payment could be.
+    second.resolve({ payment: sentPayment({ id: 'y' }) });
+    await expect(inFlight).resolves.toEqual({ outcome: 'paid', payment: expect.objectContaining({ id: 'y' }) });
+    expect(events).toEqual(['payment:x:completed']);
+  });
+
+  it('announces a payment that several sends could be once each of them returned another', async () => {
+    const { wallet, instance } = await ready();
+    const first = deferred<{ payment: SdkPayment }>();
+    const second = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    const events = record(wallet);
+
+    const outcomes = Promise.all([wallet.send(sparkSend()), wallet.send(sparkSend())]);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    first.resolve({ payment: sentPayment({ id: 'a' }) });
+    second.resolve({ payment: sentPayment({ id: 'b' }) });
+    await outcomes;
+    expect(events).toEqual(['payment:foreign:completed']);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    expect(events).toEqual(['payment:foreign:completed']);
   });
 
   it('does not look for a late send after an invalid request', async () => {

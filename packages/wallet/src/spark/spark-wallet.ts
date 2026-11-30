@@ -311,6 +311,11 @@ export class SparkWallet {
   /** Sends in flight, or reported as failed and not checked yet; their SDK events are never announced as new. */
   private readonly outgoing = new Set<OutgoingSend>();
   /**
+   * Payments several sends in `outgoing` could be, by id: none of them takes it, it is neither seen nor announced,
+   * and no late check takes it. It is looked at again whenever a send leaves `outgoing`.
+   */
+  private readonly ambiguous = new Map<string, WalletPayment>();
+  /**
    * Sends followed until they settle, by payment id, with the outcome `send` reported for them. They belong to
    * `pendingIdentity` and are kept across reconnects of that identity, so that every one is announced once.
    */
@@ -447,11 +452,11 @@ export class SparkWallet {
       const returned = await withTimeout(sending, SPARK_SEND_TIMEOUT_MS, 'The payment');
       entry.sdkSettled = true;
       // The SDK may have announced the final state of the payment before its call answered.
-      const payment = entry.settled.get(returned.id)?.payment ?? returned;
+      const payment = entry.settled.get(returned.id)?.payment ?? this.ambiguous.get(returned.id) ?? returned;
       this.seen.add(payment.id);
       // The SDK named the payment of this send, so its outcome is final and no other payment can be this send.
       entry.resolved = true;
-      this.outgoing.delete(entry);
+      this.dropOutgoing(entry);
       let outcome: SparkSendOutcome;
       if (payment.status === 'failed') {
         outcome = this.sendFailed(entry, { kind: 'unknown' }, true);
@@ -476,6 +481,16 @@ export class SparkWallet {
         return this.sendPaid(completed.payment);
       }
       const classified = classifySparkError(error);
+      // The SDK announced the send as failed before its call failed: that failure is final, so no late check runs
+      // and no later payment is taken for this send.
+      const failed = Array.from(entry.settled.values()).find(
+        ({ payment, kind }) => kind === 'exact' && payment.status === 'failed',
+      );
+      if (failed) {
+        entry.sdkSettled = true;
+        this.resolve(entry, failed.payment.id);
+        return this.sendFailed(entry, classified, true);
+      }
       if (classified.kind === 'timeout') {
         const settled = () => {
           entry.sdkSettled = true;
@@ -520,7 +535,20 @@ export class SparkWallet {
 
   /** Forgets an outgoing send once its SDK call has settled and its late check has run. */
   private release(entry: OutgoingSend): void {
-    if (entry.sdkSettled && entry.checked) this.outgoing.delete(entry);
+    if (entry.sdkSettled && entry.checked) this.dropOutgoing(entry);
+  }
+
+  /**
+   * Removes a send from `outgoing` and looks at the payments several sends could be again: one that now matches a
+   * single send is claimed by it (or held for its late check), one that matches none is handled like any other
+   * payment, and one that still matches several stays ambiguous. Looking again is harmless when nothing changed.
+   */
+  private dropOutgoing(entry: OutgoingSend): void {
+    this.outgoing.delete(entry);
+    for (const payment of Array.from(this.ambiguous.values())) {
+      this.ambiguous.delete(payment.id);
+      this.onPayment(payment);
+    }
   }
 
   /**
@@ -529,7 +557,7 @@ export class SparkWallet {
    */
   private resolve(entry: OutgoingSend, own: string): void {
     entry.resolved = true;
-    this.outgoing.delete(entry);
+    this.dropOutgoing(entry);
     // Payments held on a closed connection are not announced on another one.
     if (entry.run === this.run) this.releaseLikely(entry, own);
   }
@@ -547,16 +575,20 @@ export class SparkWallet {
     const kind = exact.length > 0 ? 'exact' : 'likely';
     const matches = kind === 'exact' ? exact : match('likely');
     if (matches.length === 0) return false;
+    if (matches.length > 1) {
+      // Several sends could be this one: none takes it while they could. It is looked at again once one of them
+      // leaves `outgoing`, so that a failed send can still take it once it is the only one left.
+      this.ambiguous.set(payment.id, payment);
+      return true;
+    }
     const [entry] = matches;
-    if (matches.length === 1 && entry.state === 'failed' && kind === 'likely' && payment.status === 'completed') {
+    if (entry.state === 'failed' && kind === 'likely' && payment.status === 'completed') {
       // It may be a same-amount send of another device: the late check takes it only as the one candidate, and a
       // payment the SDK returns for this send takes precedence. Until then it is held, neither seen nor announced.
       entry.settled.set(payment.id, { payment, kind });
       return true;
     }
     this.seen.add(payment.id);
-    // Several sends could be this one: each of them reports its own outcome, so none takes it.
-    if (matches.length > 1) return true;
     if (entry.state === 'sending') entry.settled.set(payment.id, { payment, kind });
     else if (payment.status === 'completed') this.announceSentAnyway(payment, entry);
     return true;
@@ -652,7 +684,8 @@ export class SparkWallet {
   }
 
   /**
-   * Reports a failed send. Unless it is `definitive` (the SDK returned the send as failed) or was refused before
+   * Reports a failed send. Unless it is `definitive` (the SDK returned the send as failed, or announced it as failed
+   * by payment hash or invoice before its call failed) or was refused before
    * anything was sent, the late check looks for it in the history after {@link SPARK_LATE_SENT_CHECK_MS}.
    */
   private sendFailed(entry: OutgoingSend, classified: ClassifiedSparkError, definitive = false): SparkSendOutcome {
@@ -661,7 +694,7 @@ export class SparkWallet {
       classified.kind === 'insufficient' || classified.kind === 'expired' || classified.kind === 'invalid';
     if (definitive || refused) {
       // Final: there is nothing to look for later.
-      this.outgoing.delete(entry);
+      this.dropOutgoing(entry);
     } else {
       entry.state = 'failed';
       const checked = () => {
@@ -686,9 +719,14 @@ export class SparkWallet {
     // A resolved send needs no check; one resolved while the history is read is skipped by `lateSendResult`.
     if (entry.resolved || entry.run !== this.run || !opened) return;
     const payments = await opened.sdk.listPayments({ limit: 20 });
-    // Payments known at connect, sent or announced by this wallet are never taken for this send.
+    // Payments known at connect, sent or announced by this wallet, or that another send in flight could still be, are
+    // never taken for this send.
     const candidates = payments.filter(
-      (payment) => payment.direction === 'send' && payment.status !== 'failed' && !this.seen.has(payment.id),
+      (payment) =>
+        payment.direction === 'send' &&
+        payment.status !== 'failed' &&
+        !this.seen.has(payment.id) &&
+        !this.ambiguous.has(payment.id),
     );
     const exact = candidates.find((payment) => matchSend(payment, entry.prepared, entry.since) === 'exact');
     const likely = candidates.filter((payment) => matchSend(payment, entry.prepared, entry.since) === 'likely');
@@ -802,6 +840,7 @@ export class SparkWallet {
     this.seen.clear();
     this.announced.clear();
     this.outgoing.clear();
+    this.ambiguous.clear();
     if (!opened) return;
     await opened.unsubscribe().catch(ignore);
     await opened.sdk.disconnect().catch(ignore);

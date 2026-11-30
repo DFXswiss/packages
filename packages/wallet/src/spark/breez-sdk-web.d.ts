@@ -1,3 +1,4 @@
-// Fallback declaration for the Breez SDK's `web` entry. TypeScript uses it only when the installed package does
-// not resolve under this package's `moduleResolution`; `loader.ts` casts the module to `BreezSdkModule` either way.
+// Shorthand ambient declaration for the Breez SDK's `web` entry. It always applies, also when the package's own
+// declarations are installed, and deliberately types the module as `any`: `loader.ts` casts it to
+// `BreezSdkModule`, and `start()` checks its shape at runtime.
 declare module '@breeztech/breez-sdk-spark/web';
