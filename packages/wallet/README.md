@@ -120,10 +120,11 @@ Input amounts are not taken on wallet-api's word: every PSBT input must carry it
 Both checks run on the PSBT as `@scure/btc-signer` decodes it, for every previous transaction. The library refuses
 a `witnessUtxo` that differs from the spent output, and a final previous transaction (every input with a scriptSig
 or witness) of another txid, but only as an undecodable PSBT; the wallet then compares the raw PSBT so that such a
-refusal keeps its own code. Only PSBT version 0 is accepted. `invalid-psbt` means any other PSBT that cannot be decoded, a PSBT of version 2, one without inputs or
-outputs, or one that pays out more than its inputs. The fee checks below thus run on proven amounts. (A segwit v0
-signature commits only to its own input's amount; without this, two prepares of the same transaction that each
-understate another input would yield signatures that combine into one transaction with a far higher real fee.)
+refusal keeps its own code. Only PSBT version 0 is accepted. `invalid-psbt` means any other PSBT that cannot be
+decoded, a PSBT of version 2, one without inputs or outputs, or one that pays out more than its inputs. The fee
+checks below thus run on proven amounts. (A segwit v0 signature commits only to its own input's amount; without
+this, two prepares of the same transaction that each understate another input would yield signatures that combine
+into one transaction with a far higher real fee.)
 
 The device also bounds the fee: it estimates the vsize from the PSBT (P2WPKH inputs, outputs from their scripts;
 `ceil(weight / 4)` for both the smallest and the largest signature size) and refuses when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` (a dropped change below 294 sat) or is

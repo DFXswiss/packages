@@ -323,12 +323,11 @@ export interface BitcoinPrepareExpectation {
  * Checks a wallet-api prepare answer before anything is signed and returns the PSBT summary. Refuses (code
  * `prepare-mismatch`, or the PSBT codes of `describeBitcoinPsbt`, e.g. `missing-previous-transaction`,
  * `previous-transaction-mismatch` or `previous-output-mismatch` for an input amount its outpoint does not prove)
- * when the PSBT spends anything but the listed
- * own outputs, pays anything but the destination and the own change address, when its amounts or fee differ
- * from the reported ones or from the request, when the reported `feeRate`, `vsize` or `changeAddedToFee` do not
- * fit the PSBT and the request (the reported rate must be a whole number of sat/vB, at least 1), when the fee exceeds
- * `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated on this device or
- * `ceil(rate × (reported vsize + 1)) + changeAddedToFee`, or when it is below
+ * when the PSBT spends anything but the listed own outputs, pays anything but the destination and the own change
+ * address, when its amounts or fee differ from the reported ones or from the request, when the reported `feeRate`,
+ * `vsize` or `changeAddedToFee` do not fit the PSBT and the request (the reported rate must be a whole number of
+ * sat/vB, at least 1), when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated
+ * on this device or `ceil(rate × (reported vsize + 1)) + changeAddedToFee`, or when it is below
  * `floor(rate × (vsize − 1)) + changeAddedToFee` with the smallest estimated and with the reported vsize (tolerance
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
  * remainder that is not in the fee is refused.

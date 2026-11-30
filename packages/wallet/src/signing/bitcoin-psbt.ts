@@ -18,8 +18,8 @@ import { WalletError } from '../util/errors';
 
 /**
  * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0; version 2 is refused),
- * on mainnet, testnet4 and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
- * signed with SIGHASH_ALL only. The app shows {@link describeBitcoinPsbt} to the user before it signs.
+ * on mainnet, testnet4 and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain;
+ * inputs are signed with SIGHASH_ALL only. The app shows {@link describeBitcoinPsbt} to the user before it signs.
  *
  * Every input must carry its full previous transaction (`nonWitnessUtxo`) besides the `witnessUtxo`: its hash must
  * be the input's txid, and its output `vout` must equal the `witnessUtxo` in script and amount. Input amounts, and
