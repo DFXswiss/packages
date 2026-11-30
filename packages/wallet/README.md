@@ -63,13 +63,15 @@ const esplora =
 
 const address = regtest.bitcoinAddress(0, 0).address; // bcrt1q…
 const proof = signBitcoinMessageBip322(regtest, address, 'confirmed by the user'); // BIP-322 simple
-// Every UTXO needs its full previous transaction (raw hex, e.g. Esplora `GET /tx/:txid/hex`): it goes into the PSBT
+// Every UTXO needs its full previous transaction (raw hex, Esplora `GET /tx/:txid/hex`): it goes into the PSBT
 // as nonWitnessUtxo, and signBitcoinPsbt refuses an input whose amount it does not prove.
+const rawTransaction = (txid: string) =>
+  esplora instanceof EsploraClient ? esplora.rawTransaction(txid) : esplora.transactionHex(txid);
 const utxos = await Promise.all(
   (await esplora.utxos(address)).map(async (utxo) => ({
     ...utxo,
     address,
-    rawTransaction: await fetchRawTransaction(utxo.txid), // the app's own lookup
+    rawTransaction: await rawTransaction(utxo.txid),
   })),
 );
 const { psbt } = buildBitcoinSendPsbt(regtest, { to, amount: 10_000, feeRate: 1, utxos, changeIndex: 0 });

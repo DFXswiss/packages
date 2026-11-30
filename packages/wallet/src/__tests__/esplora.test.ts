@@ -79,6 +79,22 @@ describe('EsploraClient', () => {
     await expect(client.broadcast('xyz')).rejects.toThrow(WalletError);
   });
 
+  it('reads the raw hex of a transaction and checks txid and answer', async () => {
+    const { fetch, calls } = mockFetch(() => ({ body: '0200AbCd\n' }));
+    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'dev', fetch });
+    await expect(client.rawTransaction(TXID.toUpperCase())).resolves.toBe('0200AbCd');
+    expect(calls.map((call) => call.url)).toEqual([`https://e.example/api/tx/${TXID}/hex`]);
+
+    await expect(client.rawTransaction('../fee-estimates')).rejects.toMatchObject({ code: 'provider-invalid' });
+    expect(calls).toHaveLength(1);
+
+    for (const body of ['', '020', 'xyz0', '{"error":"not found"}']) {
+      const garbage = mockFetch(() => ({ body }));
+      const other = new EsploraClient('https://e.example', { network: 'testnet4', fetch: garbage.fetch });
+      await expect(other.rawTransaction(TXID)).rejects.toMatchObject({ code: 'provider-invalid' });
+    }
+  });
+
   it('calls the global fetch with the global object as receiver', async () => {
     const original = (globalThis as { fetch?: unknown }).fetch;
     const receivers: unknown[] = [];

@@ -123,6 +123,16 @@ export class EsploraClient {
     return height;
   }
 
+  /**
+   * Full transaction as raw hex (`GET /tx/:txid/hex`), e.g. `BitcoinUtxo.rawTransaction`. Only the hex format is
+   * checked here; that it hashes to `txid` is checked by the signer.
+   */
+  async rawTransaction(txid: string): Promise<string> {
+    const hex = (await this.text(`/tx/${checkTxid(txid)}/hex`)).trim();
+    if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) throw new WalletError('provider-invalid', 'Raw transaction is not hex');
+    return hex;
+  }
+
   /** Broadcasts a raw transaction (hex) and returns the txid the endpoint reports. */
   async broadcast(rawTransactionHex: string): Promise<string> {
     if (typeof rawTransactionHex !== 'string' || !/^(?:[0-9a-f]{2})+$/i.test(rawTransactionHex)) {
