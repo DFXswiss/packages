@@ -93,6 +93,14 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 `seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
 
+`register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
+`DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
+WebAuthn guarantees for `user.name`, e.g. 16 emoji), without control characters, line/paragraph separators, lone
+surrogates or bidi controls (`normalizeWalletName`); otherwise `register()` throws
+`InvalidWalletNameError` (code `invalid-wallet-name`) before wallet-api or the authenticator is called.
+`PasskeyCeremonies.createCredential` takes the same name as `userName`. The user handle is still the one wallet-api
+chooses.
+
 `BitcoinSend` sends Bitcoin on-chain: `prepare` on the server, verify the PSBT against the request and the reported
 inputs, outputs and fee (`verifyBitcoinPrepare`), show `prepared.summary`, sign input `i` with the key of
 `inputs[i].address` (`signBitcoinPsbt`), then `submit`. The signed txid must equal the prepared txid.

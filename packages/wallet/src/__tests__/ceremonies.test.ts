@@ -1,8 +1,14 @@
 import type { WalletEnv } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
 import { CeremonyCredentials, CeremonyWindow, PasskeyCeremonies } from '../passkey/ceremonies';
-import { CeremonySupersededError, PrfMismatchError, PrfUnavailableError } from '../passkey/errors';
+import {
+  CeremonySupersededError,
+  InvalidWalletNameError,
+  PrfMismatchError,
+  PrfUnavailableError,
+} from '../passkey/errors';
 import { bytesToBase64Url, credentialToJSON } from '../passkey/webauthn-json';
+import { WalletError } from '../util/errors';
 
 const HOSTNAME = 'app.dfx.swiss';
 const CREDENTIAL_ID = new Uint8Array([1, 2, 3, 4]);
@@ -115,6 +121,112 @@ describe('createCredential', () => {
     expect(options.timeout).toBe(300_000);
     expect(options.excludeCredentials).toEqual([{ type: 'public-key', id: new Uint8Array([5]) }]);
     expect((options.extensions as { prf: { eval: { first: Uint8Array } } }).prf.eval.first).toEqual(prfInputV1());
+  });
+
+  it('names the passkey with the given user name, trimmed', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+
+    await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32), userName: '  My Wallet 😀 ' });
+
+    const options = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(options.user.name).toBe('My Wallet 😀');
+    expect(options.user.displayName).toBe('My Wallet 😀');
+  });
+
+  it('keeps the user id handling unchanged with a user name', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+    const userId = new Uint8Array([4, 5, 6]);
+    const pending = await ceremonies(credentials).createCredential({
+      challenge: new Uint8Array(32),
+      userId,
+      userName: 'Savings',
+    });
+    const options = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(new Uint8Array(options.user.id as Uint8Array)).toEqual(userId);
+
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    const created = await pending.confirm();
+    expect(new Uint8Array(created.userHandle)).toEqual(userId);
+
+    const randomCredentials = new FakeCredentials();
+    randomCredentials.nextCreate = attestationCredential({ prf: PRF_A });
+    await ceremonies(randomCredentials).createCredential({ challenge: new Uint8Array(32), userName: 'Savings' });
+    const randomOptions = randomCredentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(new Uint8Array(randomOptions.user.id as Uint8Array)).toHaveLength(32);
+    expect(randomOptions.user.name).toBe('Savings');
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', ' \t '],
+    ['65 ASCII bytes', 'a'.repeat(65)],
+    ['17 four-byte emoji (68 bytes)', '😀'.repeat(17)],
+    ['16 emoji plus one ASCII byte (65 bytes)', `${'😀'.repeat(16)}a`],
+    ['22 three-byte characters (66 bytes)', '€'.repeat(22)],
+    ['32 two-byte characters plus one ASCII byte (65 bytes)', `${'ä'.repeat(32)}a`],
+    ['a line feed', 'My\nWallet'],
+    ['a NUL', 'My\u0000Wallet'],
+    ['a C1 control', 'My\u0085Wallet'],
+    ['a line separator', 'My\u2028Wallet'],
+    ['a paragraph separator', 'My\u2029Wallet'],
+    ['an RLO override', 'My\u202eWallet'],
+    ['an RLI isolate', 'My\u2067Wallet'],
+    ['a right-to-left mark', 'My‏Wallet'],
+    ['an Arabic letter mark', 'My؜Wallet'],
+    ['a lone surrogate', 'My\uD800Wallet'],
+  ])('refuses a user name with %s before the ceremony', async (_label, userName) => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+
+    const result = ceremonies(credentials).createCredential({ challenge: new Uint8Array(32), userName });
+
+    await expect(result).rejects.toBeInstanceOf(InvalidWalletNameError);
+    await expect(result).rejects.toBeInstanceOf(WalletError);
+    await expect(result).rejects.toMatchObject({ code: 'invalid-wallet-name' });
+    expect(credentials.created).toHaveLength(0);
+  });
+
+  it('refuses a non-string user name before the ceremony', async () => {
+    const credentials = new FakeCredentials();
+    const result = ceremonies(credentials).createCredential({
+      challenge: new Uint8Array(32),
+      userName: 42 as unknown as string,
+    });
+    await expect(result).rejects.toMatchObject({ code: 'invalid-wallet-name' });
+    expect(credentials.created).toHaveLength(0);
+  });
+
+  it('refuses a name of 64 code points that exceeds 64 UTF-8 bytes', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+
+    const result = ceremonies(credentials).createCredential({
+      challenge: new Uint8Array(32),
+      userName: '😀'.repeat(64),
+    });
+
+    await expect(result).rejects.toThrow('must be at most 64 bytes in UTF-8');
+    expect(credentials.created).toHaveLength(0);
+  });
+
+  it.each([
+    ['64 ASCII bytes', 'a'.repeat(64)],
+    ['16 four-byte emoji (64 bytes)', '😀'.repeat(16)],
+    ['21 three-byte characters plus one ASCII byte (64 bytes)', `${'€'.repeat(21)}a`],
+    ['32 two-byte characters (64 bytes)', 'ä'.repeat(32)],
+    ['64 bytes after trimming', `  ${'😀'.repeat(16)}  `],
+  ])('accepts a user name of exactly %s', async (_label, userName) => {
+    const credentials = new FakeCredentials();
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+
+    await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32), userName });
+
+    const options = credentials.created[0].publicKey as PublicKeyCredentialCreationOptions;
+    expect(options.user.name).toBe(userName.trim());
+    expect(options.user.displayName).toBe(userName.trim());
+    expect(new TextEncoder().encode(options.user.name).byteLength).toBe(64);
   });
 
   it('keeps a cross-platform credential and confirms it', async () => {

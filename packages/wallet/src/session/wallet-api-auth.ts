@@ -17,6 +17,7 @@ import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
 import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey, SeedAssertion } from '../passkey/ceremonies';
+import { normalizeWalletName } from '../passkey/wallet-name';
 import { base64UrlDecode, base64UrlEncode, equalBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import type { WalletState } from './passkey-auth';
@@ -83,8 +84,13 @@ export class WalletApiAuth {
    * Registers a new passkey wallet: options from wallet-api, the 2-tap ceremony, finish, then the addresses. When
    * the finish is recovered by a login, the account's stored addresses are read first; an address of another seed
    * is a `seed-mismatch` and nothing is registered.
+   *
+   * `params.walletName` names the passkey (`user.name` / `user.displayName`); it is trimmed and validated first,
+   * an invalid name throws `InvalidWalletNameError` before wallet-api or the authenticator is called. Without it the
+   * passkey is named `DFX Wallet <yyyy-mm-dd hh:mm>`. The user handle stays the one wallet-api chooses.
    */
-  async register(): Promise<WalletApiAuthResult> {
+  async register(params?: { walletName?: string }): Promise<WalletApiAuthResult> {
+    const walletName = params?.walletName === undefined ? undefined : normalizeWalletName(params.walletName);
     // In parallel: the WebAuthn call must still run inside the user gesture's activation window.
     const [families, options] = await Promise.all([this.families(), this.deps.api.registerBegin()]);
     this.checkRpId(options.rpId);
@@ -100,6 +106,7 @@ export class WalletApiAuth {
       userId: userHandle ? base64UrlDecode(userHandle) : undefined,
       excludeCredentialIds: [...exclude].map((id) => base64UrlDecode(id)),
       authenticatorAttachment: options.authenticatorSelection?.authenticatorAttachment,
+      ...(walletName !== undefined ? { userName: walletName } : {}),
     });
     const created = await this.confirmOrAbort(pending);
 

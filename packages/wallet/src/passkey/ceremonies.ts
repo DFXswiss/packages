@@ -14,6 +14,7 @@ import {
   WrongOriginError,
 } from './errors';
 import { isIpadDesktopMode } from './platform';
+import { normalizeWalletName } from './wallet-name';
 import { PrfClientInputs, PrfClientResults, WebAuthnJson, bytesToBase64Url, credentialToJSON } from './webauthn-json';
 
 /** Credentials surface the ceremonies drive (the browser's, or a fake in tests). */
@@ -144,11 +145,17 @@ export class PasskeyCeremonies {
     userId?: Uint8Array;
     /** Restricts the authenticator, e.g. `platform` as wallet-api requires; unrestricted when omitted. */
     authenticatorAttachment?: AuthenticatorAttachment;
+    /**
+     * `user.name` and `user.displayName` of the passkey, e.g. the wallet name the customer chose; trimmed and
+     * validated ({@link normalizeWalletName}), an invalid name throws `InvalidWalletNameError` before the ceremony.
+     * Defaults to `DFX Wallet <yyyy-mm-dd hh:mm>` when omitted.
+     */
+    userName?: string;
   }): Promise<PendingSeedPasskey> {
+    const label = input.userName === undefined ? userHandleLabel() : normalizeWalletName(input.userName);
     this.requireTopLevelOrigin();
     this.requireActivation();
 
-    const label = userHandleLabel();
     const userId = source(input.userId && input.userId.length > 0 ? input.userId : randomBytes(32));
     const options: CredentialCreationOptions = {
       publicKey: {
