@@ -5,17 +5,22 @@ import {
   WalletAuthenticateFinishRequest,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
+  WalletBitcoinBalanceHistory,
+  WalletBitcoinBalanceHistoryRequest,
   WalletBitcoinBlockchain,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletBtcPricePoint,
   WalletConfig,
   WalletCredential,
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEvmRpcRequest,
+  WalletFiatCurrency,
+  WalletHistoryPeriod,
   WalletRegisterBeginResponse,
   WalletRegisterFinishRequest,
   WalletRevokeBeginResponse,
@@ -111,6 +116,11 @@ export class WalletApi {
     return this.publicCall({ url: WalletApiUrl.prices, method: 'GET' });
   }
 
+  /** BTC price series of `period` in `currency` (at most 120 points); public. */
+  btcPriceHistory(currency: WalletFiatCurrency, period: WalletHistoryPeriod): Promise<WalletBtcPricePoint[]> {
+    return this.publicCall({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' });
+  }
+
   ensAddress<T = unknown>(name: string): Promise<T> {
     return this.publicCall({ url: `${WalletApiUrl.ensAddress}${Utils.buildQuery({ name })}`, method: 'GET' });
   }
@@ -178,6 +188,18 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletBitcoinSubmitResponse> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinSubmit(blockchain), method: 'POST', data: request }, token);
+  }
+
+  /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */
+  bitcoinBalanceHistory(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinBalanceHistoryRequest,
+    token?: string,
+  ): Promise<WalletBitcoinBalanceHistory> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinBalanceHistory(blockchain), method: 'POST', data: request },
+      token,
+    );
   }
 
   // ----------------------------------------------------------------------------------------------------------
