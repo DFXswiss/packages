@@ -29,17 +29,22 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
 - **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
   60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
   wins.
-- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced.
+- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced,
+  and neither are the wallet's own sends (their SDK events are matched to the running or failed `send`).
+- **Amounts:** an amount from a BIP-21 URI (`amountFromUri`) is sent with the payment for addresses and
+  amountless invoices; only an invoice that encodes its own amount is prepared without one.
 - **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
-  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment. A payment the SDK
-  still has in flight is reported as `pending` and followed (SDK events and `getPayment`) until it is announced
-  once as `pendingCompleted` or `pendingFailed`. A send times out after 30 s; one that still completes is
-  announced once as `sentAnyway`. The history check matches by invoice or payment hash where known, otherwise
-  only an unambiguous send of the same method and amount, and never a payment the wallet already knew or
-  announced.
+  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment, including one the
+  SDK announced as completed before its call answered. A payment the SDK still has in flight is reported as
+  `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
+  lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
+  times out after 30 s; one that still completes is announced once as `sentAnyway`. The history check matches by
+  invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
+  never a payment the wallet already knew or announced.
 - **Private mode:** Spark private mode is turned on at every connect, never off.
 - **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
-  include a seed, a preimage or SDK error text.
+  include a seed, a preimage or SDK error text. A failed SDK load throws `SparkSdkUnavailableError` with only the
+  kind of the cause (`causeKind`), never the original error.
 - **Login proofs:** `signMessage` refuses DFX login texts.
 
 ## Environments

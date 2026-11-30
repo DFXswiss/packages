@@ -148,7 +148,7 @@ export { TabLock } from './session/tab-lock';
 export type { LockManagerLike } from './session/tab-lock';
 
 // Spark (Breez SDK Spark on the device; mainnet in every environment, D28)
-export { SparkSdkLoader, sharedSparkSdkLoader, importBreezSdk } from './spark/loader';
+export { SparkSdkLoader, SparkSdkUnavailableError, sharedSparkSdkLoader, importBreezSdk } from './spark/loader';
 export type { SparkSdkImport } from './spark/loader';
 export {
   SPARK_SDK_NETWORK,

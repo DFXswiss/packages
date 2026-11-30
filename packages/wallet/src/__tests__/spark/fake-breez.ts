@@ -20,6 +20,11 @@ export function katKeys(): KeyRing {
   return KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' });
 }
 
+/** Keys of the second vector, whose Spark identity is {@link OTHER_IDENTITY}. */
+export function otherKeys(): KeyRing {
+  return KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'mainnet' });
+}
+
 export type FakeSdkInstance = { [K in keyof BreezSdkInstance]: jest.Mock } & {
   listeners: Map<string, SdkEventListener>;
   emit(event: SdkEvent): void;

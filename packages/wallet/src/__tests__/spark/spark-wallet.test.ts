@@ -1,3 +1,4 @@
+import { SparkSdkUnavailableError } from '../../spark/loader';
 import type { SdkPayment } from '../../spark/sdk-types';
 import { preparedFromResponse, PreparedSend, SparkSdk } from '../../spark/spark-sdk';
 import {
@@ -30,6 +31,7 @@ import {
   katKeys,
   onchainPrepareResponse,
   OTHER_IDENTITY,
+  otherKeys,
   sdkPayment,
   sparkPrepareResponse,
 } from './fake-breez';
@@ -395,14 +397,14 @@ describe('SparkWallet connect', () => {
 
   it('reports a failed SDK download as the load stage and retries', async () => {
     const { wallet, loader, reports } = setup();
-    const unavailable = new WalletError('spark-sdk-unavailable', 'x', { cause: new TypeError('Failed to fetch') });
-    loader.load.mockRejectedValueOnce(unavailable);
+    loader.load.mockRejectedValueOnce(new SparkSdkUnavailableError('TypeError'));
 
     const connecting = wallet.connect(katKeys());
     await settle();
     expect(reports[0]).toMatchObject({
       stage: 'load',
       errorClass: 'sdk-unavailable',
+      errorName: 'SparkSdkUnavailableError',
       code: 'spark-sdk-unavailable',
       causeKind: 'TypeError',
     });
@@ -899,6 +901,125 @@ describe('SparkWallet send', () => {
     expect(events).toEqual([]);
   });
 
+  it('reads pending sends again on every sync after the regular reads have ended', async () => {
+    const { wallet, instance } = await ready();
+    const events = record(wallet);
+    instance.sendPayment.mockResolvedValue({ payment: sentPayment({ status: 'pending' }) });
+    instance.getPayment.mockResolvedValue({ payment: sentPayment({ status: 'pending' }) });
+
+    await wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_PENDING_CHECK_MS * (SPARK_PENDING_CHECKS + 1));
+    instance.emit({ type: 'synced' });
+    await settle();
+    expect(instance.getPayment).toHaveBeenCalledTimes(SPARK_PENDING_CHECKS + 1);
+    expect(events).toEqual([]);
+
+    instance.getPayment.mockResolvedValue({ payment: sentPayment() });
+    instance.emit({ type: 'synced' });
+    await settle();
+    expect(events).toEqual(['pendingCompleted:sent-1:completed']);
+
+    instance.emit({ type: 'synced' });
+    await settle();
+    expect(instance.getPayment).toHaveBeenCalledTimes(SPARK_PENDING_CHECKS + 2);
+  });
+
+  it('keeps following pending sends after a reconnect of the same identity', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const events = record(wallet);
+    first.sendPayment
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-1', status: 'pending' }) })
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-2', status: 'pending' }) });
+    await wallet.send(sparkSend());
+    await wallet.send(sparkSend());
+
+    // The history of the new connection holds both sends; they are still announced once they settle.
+    second.listPayments.mockResolvedValue({
+      payments: [sentPayment({ id: 'sent-1', status: 'pending' }), sentPayment({ id: 'sent-2', status: 'pending' })],
+    });
+    second.getPayment
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-1' }) })
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-2', status: 'pending' }) })
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-2', status: 'failed' }) });
+    await wallet.disconnect();
+    await wallet.connect(katKeys());
+    await settle();
+    expect(events).toEqual(['pendingCompleted:sent-1:completed']);
+    expect(second.getPayment.mock.calls).toEqual([[{ paymentId: 'sent-1' }], [{ paymentId: 'sent-2' }]]);
+
+    await jest.advanceTimersByTimeAsync(SPARK_PENDING_CHECK_MS);
+    expect(events).toEqual(['pendingCompleted:sent-1:completed', 'pendingFailed:sent-2:failed']);
+    // The reads of the closed connection have ended.
+    expect(first.getPayment).not.toHaveBeenCalled();
+  });
+
+  it('follows a send that the SDK returns as pending while the wallet reconnects', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const events = record(wallet);
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment.mockImplementationOnce(() => sending.promise);
+    second.getPayment.mockResolvedValue({ payment: sentPayment() });
+
+    const outcome = wallet.send(sparkSend());
+    const reconnecting = wallet.connect(katKeys());
+    sending.resolve({ payment: sentPayment({ status: 'pending' }) });
+    await expect(outcome).resolves.toMatchObject({ outcome: 'pending' });
+    await reconnecting;
+    await jest.advanceTimersByTimeAsync(SPARK_PENDING_CHECK_MS);
+    expect(events).toEqual(['pendingCompleted:sent-1:completed']);
+  });
+
+  it('reads a send that completes after a disconnect again on the next connection and announces it', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment.mockImplementationOnce(() => sending.promise);
+    second.getPayment.mockResolvedValue({ payment: sentPayment() });
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    await wallet.disconnect();
+    sending.resolve({ payment: sentPayment() });
+    await settle();
+    expect(events).toEqual([]);
+
+    await wallet.connect(katKeys());
+    await settle();
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('does not carry pending sends over to another identity', async () => {
+    const first = fakeInstance();
+    const other = fakeInstance(OTHER_IDENTITY);
+    const { wallet } = await ready({ instances: [first, other] });
+    const events = record(wallet);
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'sent-1', status: 'pending' }) })
+      .mockImplementationOnce(() => sending.promise);
+    other.getPayment.mockResolvedValue({ payment: sentPayment() });
+
+    await wallet.send(sparkSend());
+    const outcome = wallet.send(sparkSend());
+    await wallet.connect(otherKeys());
+    expect(wallet.client().identityPublicKey).toBe(OTHER_IDENTITY);
+    sending.resolve({ payment: sentPayment({ id: 'sent-2', status: 'pending' }) });
+    await expect(outcome).resolves.toMatchObject({ outcome: 'pending' });
+
+    await jest.advanceTimersByTimeAsync(SPARK_PENDING_CHECK_MS * 2);
+    other.emit({ type: 'synced' });
+    await settle();
+    expect(other.getPayment).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
   it('follows a send that turns up pending after the timeout and announces its completion once', async () => {
     const { wallet, instance } = await ready();
     const sending = deferred<{ payment: SdkPayment }>();
@@ -949,7 +1070,48 @@ describe('SparkWallet send', () => {
     expect(instance.getPayment).not.toHaveBeenCalled();
   });
 
-  it('does not announce a late send again that was already announced as a new payment', async () => {
+  it('announces a timed-out send whose completion event arrives later as sentAnyway, once', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+
+    sending.resolve({ payment: sentPayment() });
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment()] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('does not follow a send already announced as sentAnyway that the SDK then returns as pending', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    instance.getPayment.mockResolvedValue({ payment: sentPayment() });
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await outcome;
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    sending.resolve({ payment: sentPayment({ status: 'pending' }) });
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment({ status: 'pending' })] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS + SPARK_PENDING_CHECK_MS * 2);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    instance.emit({ type: 'synced' });
+    await settle();
+
+    expect(instance.getPayment).not.toHaveBeenCalled();
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('announces nothing for a timed-out send whose failure event arrives later', async () => {
     const { wallet, instance } = await ready();
     const sending = deferred<{ payment: SdkPayment }>();
     instance.sendPayment.mockImplementationOnce(() => sending.promise);
@@ -958,11 +1120,104 @@ describe('SparkWallet send', () => {
     const outcome = wallet.send(sparkSend());
     await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
     await outcome;
-    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
-    sending.resolve({ payment: sentPayment() });
+    instance.emit({ type: 'paymentFailed', payment: sentPayment({ status: 'failed' }) });
     instance.listPayments.mockResolvedValue({ payments: [sentPayment()] });
     await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
-    expect(events).toEqual(['payment:sent-1:completed']);
+    expect(events).toEqual([]);
+  });
+
+  it('reports a send as paid whose completion event arrives before the SDK answers', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(events).toEqual([]);
+    sending.resolve({ payment: sentPayment() });
+    await expect(outcome).resolves.toEqual({
+      outcome: 'paid',
+      payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }),
+    });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(events).toEqual([]);
+  });
+
+  it('reports a send as paid whose completion event came first, even if the SDK returns it pending', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ status: 'pending' }) });
+    sending.resolve({ payment: sentPayment({ status: 'pending' }) });
+    await expect(outcome).resolves.toEqual({
+      outcome: 'paid',
+      payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }),
+    });
+    await jest.advanceTimersByTimeAsync(SPARK_PENDING_CHECK_MS * 2);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(instance.getPayment).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it('reports a send as failed whose failure event came first, even if the SDK returns it pending', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentFailed', payment: sentPayment({ status: 'failed' }) });
+    sending.resolve({ payment: sentPayment({ status: 'pending' }) });
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
+    expect(events).toEqual([]);
+  });
+
+  it('reports a BOLT11 send as paid whose completion event arrived before it timed out', async () => {
+    const { wallet, instance, reports } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    // A foreign Lightning send with another invoice is not this one.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('foreign', 'lnbc1other') });
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('sent-1', 'lnbc1target') });
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({
+      outcome: 'paid',
+      payment: expect.objectContaining({ id: 'sent-1', status: 'completed' }),
+    });
+
+    sending.resolve({ payment: lightningSent('sent-1', 'lnbc1target') });
+    instance.listPayments.mockResolvedValue({ payments: [lightningSent('sent-1', 'lnbc1target')] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['payment:foreign:completed']);
+    expect(reports).toEqual([]);
+  });
+
+  it('announces a send of another device, but not a payment several own sends could be', async () => {
+    const { wallet, instance } = await ready();
+    const first = deferred<{ payment: SdkPayment }>();
+    const second = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    const events = record(wallet);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'elsewhere' }) });
+    const outcomes = Promise.all([wallet.send(sparkSend()), wallet.send(sparkSend())]);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'other-amount', amount: 999 }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'a' }) });
+    first.resolve({ payment: sentPayment({ id: 'a' }) });
+    second.resolve({ payment: sentPayment({ id: 'b' }) });
+
+    await expect(outcomes).resolves.toEqual([
+      { outcome: 'paid', payment: expect.objectContaining({ id: 'a' }) },
+      { outcome: 'paid', payment: expect.objectContaining({ id: 'b' }) },
+    ]);
+    expect(events).toEqual(['payment:elsewhere:completed', 'payment:other-amount:completed']);
   });
 
   it('does not look for a late send after an invalid request', async () => {

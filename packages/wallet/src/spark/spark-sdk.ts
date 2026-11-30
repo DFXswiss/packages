@@ -140,8 +140,16 @@ export type SendTarget =
       kind: 'request';
       method: 'bolt11' | 'spark';
       paymentRequest: string;
-      /** Fixed by the request; `undefined` when the payer chooses the amount. */
+      /**
+       * Fixed by the request, or asked for by the BIP-21 URI it came from (then `amountFromUri` is set);
+       * `undefined` when the payer chooses the amount.
+       */
       amountSats?: number;
+      /**
+       * `amountSats` comes from a BIP-21 URI, not from the request itself: it is sent with the payment unless the
+       * caller passes another amount.
+       */
+      amountFromUri?: true;
       description?: string;
       /** Milliseconds since the epoch. */
       expiresAt?: number;
@@ -155,7 +163,13 @@ export type SendTarget =
       domain: string;
       lightningAddress?: string;
     }
-  | { kind: 'onchain'; paymentRequest: string; amountSats?: number }
+  | {
+      kind: 'onchain';
+      paymentRequest: string;
+      /** Asked for by the BIP-21 URI; an address never fixes an amount, so it is always sent with the payment. */
+      amountSats?: number;
+      amountFromUri?: true;
+    }
   | { kind: 'unsupported'; reason: UnsupportedReason };
 
 const unsupported = (reason: UnsupportedReason): SendTarget => ({ kind: 'unsupported', reason });
@@ -234,7 +248,8 @@ export function targetFromParsed(input: SdkInputType, now: number = Date.now()):
         payable.amountSats === undefined &&
         input.amountSat
       ) {
-        return { ...payable, amountSats: input.amountSat };
+        // The inner request does not carry this amount, so `prepare` must send it.
+        return { ...payable, amountSats: input.amountSat, amountFromUri: true };
       }
       return payable;
     }
@@ -486,7 +501,10 @@ export class SparkSdk {
     return targetFromParsed(await this.sdk.parse(input), now);
   }
 
-  /** Reads the fee before anything is sent. `amountSats` is needed when the target does not fix the amount. */
+  /**
+   * Reads the fee before anything is sent. `amountSats` is needed when the target has no amount; it replaces an
+   * amount asked for by a BIP-21 URI and is ignored for a request that fixes its own amount.
+   */
   async prepare(target: SendTarget, request: { amountSats?: number; comment?: string } = {}): Promise<PreparedSend> {
     switch (target.kind) {
       case 'lnurl': {
@@ -508,7 +526,10 @@ export class SparkSdk {
       }
       case 'request':
       case 'onchain': {
-        const amount = target.amountSats === undefined ? BigInt(checkAmount(request.amountSats)) : undefined;
+        // Only an invoice that encodes its own amount is prepared without one; addresses, amountless invoices and
+        // BIP-21 amounts need it in the request.
+        const fixed = target.kind === 'request' && target.amountSats !== undefined && !target.amountFromUri;
+        const amount = fixed ? undefined : BigInt(checkAmount(request.amountSats ?? target.amountSats));
         const response = await this.sdk.prepareSendPayment({
           paymentRequest: { type: 'input', input: target.paymentRequest },
           ...(amount !== undefined ? { amount } : {}),

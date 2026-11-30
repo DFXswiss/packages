@@ -439,12 +439,20 @@ describe('targetFromParsed', () => {
         kind: 'onchain',
         paymentRequest: 'bc1qexample',
         amountSats: 4200,
+        amountFromUri: true,
       });
+    });
+
+    it('marks the URI amount of an amountless invoice as coming from the URI', () => {
+      const amountless = bolt11Input({ amountMsat: undefined });
+      const input = { type: 'bip21', uri: 'x', amountSat: 77, paymentMethods: [amountless] } as SdkInputType;
+      expect(targetFromParsed(input, NOW)).toMatchObject({ kind: 'request', amountSats: 77, amountFromUri: true });
     });
 
     it('keeps the amount of the invoice and leaves an amountless URI open', () => {
       const withInvoice = { type: 'bip21', uri: 'x', amountSat: 9, paymentMethods: [bolt11Input()] } as SdkInputType;
       expect(targetFromParsed(withInvoice, NOW)).toMatchObject({ amountSats: 1000 });
+      expect(targetFromParsed(withInvoice, NOW)).not.toHaveProperty('amountFromUri');
       const amountless = { type: 'bip21', uri: 'x', paymentMethods: [onchain] } as SdkInputType;
       expect(targetFromParsed(amountless, NOW)).not.toHaveProperty('amountSats');
     });
@@ -768,6 +776,46 @@ describe('SparkSdk', () => {
         paymentRequest: { type: 'input', input: 'bc1q' },
         amount: BigInt(20_000),
       });
+    });
+
+    it('sends the BIP-21 amount of an on-chain address with the payment', async () => {
+      instance.prepareSendPayment.mockResolvedValue(onchainPrepareResponse(4200));
+      const onchain = { type: 'bitcoinAddress', address: 'bc1qexample', network: 'bitcoin' } as SdkInputType;
+      const uri = 'bitcoin:bc1qexample?amount=0.000042';
+      const target = targetFromParsed({ type: 'bip21', uri, amountSat: 4200, paymentMethods: [onchain] }, NOW);
+      await expect(sdk.prepare(target)).resolves.toMatchObject({ kind: 'onchain', amountSats: 4200 });
+      expect(instance.prepareSendPayment).toHaveBeenCalledWith({
+        paymentRequest: { type: 'input', input: 'bc1qexample' },
+        amount: BigInt(4200),
+      });
+    });
+
+    it('sends the BIP-21 amount of a Spark address or amountless invoice, or the chosen one', async () => {
+      instance.prepareSendPayment.mockResolvedValue(sparkPrepareResponse(0, BigInt(300)));
+      const spark = { type: 'sparkAddress', address: 'spark1abc', network: 'bitcoin' } as SdkInputType;
+      const sparkTarget = targetFromParsed(
+        { type: 'bip21', uri: 'bitcoin:?spark=spark1abc', amountSat: 300, paymentMethods: [spark] } as SdkInputType,
+        NOW,
+      );
+      await sdk.prepare(sparkTarget);
+      await sdk.prepare(sparkTarget, { amountSats: 350 });
+
+      const invoiceTarget = targetFromParsed(
+        {
+          type: 'bip21',
+          uri: 'bitcoin:?lightning=lnbc1',
+          amountSat: 400,
+          paymentMethods: [bolt11Input({ amountMsat: undefined })],
+        } as SdkInputType,
+        NOW,
+      );
+      await sdk.prepare(invoiceTarget);
+
+      expect(instance.prepareSendPayment.mock.calls).toEqual([
+        [{ paymentRequest: { type: 'input', input: 'spark1abc' }, amount: BigInt(300) }],
+        [{ paymentRequest: { type: 'input', input: 'spark1abc' }, amount: BigInt(350) }],
+        [{ paymentRequest: { type: 'input', input: 'lnbc10u1pinvoice' }, amount: BigInt(400) }],
+      ]);
     });
 
     it.each([undefined, -1, 1.5, '10'])('refuses an amountless request without a valid amount (%p)', async (amount) => {

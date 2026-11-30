@@ -1,4 +1,10 @@
-import { importBreezSdk, sharedSparkSdkLoader, SparkSdkLoader } from '../../spark/loader';
+import {
+  errorKind,
+  importBreezSdk,
+  sharedSparkSdkLoader,
+  SparkSdkLoader,
+  SparkSdkUnavailableError,
+} from '../../spark/loader';
 import { WalletError } from '../../util/errors';
 
 // The real package is never loaded in unit tests; the loader's default import resolves to this mock.
@@ -67,8 +73,13 @@ describe('SparkSdkLoader', () => {
     const loader = new SparkSdkLoader(importSdk);
 
     const error = await expectUnavailable(loader.load());
-    expect((error as Error & { cause?: unknown }).cause).toBe(download);
+    // Only the kind of the failure is kept; the raw text never travels with the error.
+    expect(error).toBeInstanceOf(SparkSdkUnavailableError);
+    expect((error as SparkSdkUnavailableError).causeKind).toBe('TypeError');
+    expect(error).not.toHaveProperty('cause');
     expect(error.message).not.toContain('Failed to fetch');
+    expect(JSON.stringify(error)).not.toContain('Failed to fetch');
+    expect(String(error.stack)).not.toContain('Failed to fetch');
 
     await expect(loader.load()).resolves.toBe(module);
     expect(importSdk).toHaveBeenCalledTimes(2);
@@ -79,7 +90,10 @@ describe('SparkSdkLoader', () => {
     module.default.mockRejectedValueOnce(new Error('wasm instantiate failed'));
     const loader = new SparkSdkLoader(async () => module);
 
-    await expectUnavailable(loader.load());
+    const error = await expectUnavailable(loader.load());
+    expect(error).toMatchObject({ causeKind: 'Error' });
+    expect(error).not.toHaveProperty('cause');
+    expect(error.message).not.toContain('wasm');
     await expect(loader.load()).resolves.toBe(module);
     expect(module.default).toHaveBeenCalledTimes(2);
   });
@@ -96,5 +110,22 @@ describe('SparkSdkLoader', () => {
     ['no defaultConfig', { connect: jest.fn() }],
   ])('refuses a module with an unexpected shape (%s)', async (_label, module) => {
     await expectUnavailable(new SparkSdkLoader(async () => module).load());
+  });
+
+  it('keeps only the kind of a failure that is not an error', async () => {
+    const importSdk = jest.fn().mockRejectedValue('secret sdk text');
+    const error = await expectUnavailable(new SparkSdkLoader(importSdk).load());
+    expect(error).toMatchObject({ causeKind: 'string' });
+    expect(JSON.stringify({ ...error, message: error.message })).not.toContain('secret');
+  });
+});
+
+describe('errorKind', () => {
+  it('names an error by its constructor and anything else by its type, never by its text', () => {
+    expect(errorKind(new TypeError('secret'))).toBe('TypeError');
+    expect(errorKind(Object.assign(new Error('secret'), { name: 'Bad Name!' }))).toBe('Error');
+    expect(errorKind(null)).toBe('null');
+    expect(errorKind({ reason: 'secret' })).toBe('object');
+    expect(errorKind('secret')).toBe('string');
   });
 });

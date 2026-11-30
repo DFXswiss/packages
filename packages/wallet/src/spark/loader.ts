@@ -10,6 +10,24 @@ export type SparkSdkImport = () => Promise<unknown>;
  */
 export const importBreezSdk: SparkSdkImport = () => import('@breeztech/breez-sdk-spark/web');
 
+const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/** Constructor name of an error (e.g. `TypeError`) or the type of another value; never its message. */
+export function errorKind(value: unknown): string {
+  if (value instanceof Error) return SAFE_NAME.test(value.name) ? value.name : 'Error';
+  return value === null ? 'null' : typeof value;
+}
+
+/**
+ * The SDK could not be downloaded or started. The original error is deliberately not attached as `cause`, so that
+ * logging this error never passes an SDK, import or WebAssembly text on; only its kind is kept.
+ */
+export class SparkSdkUnavailableError extends WalletError {
+  constructor(readonly causeKind: string) {
+    super('spark-sdk-unavailable', 'The Breez SDK could not be loaded');
+  }
+}
+
 /**
  * Loads and starts the SDK once and shares the started module. A failed download or WebAssembly start is not
  * cached: the next `load()` tries again.
@@ -39,7 +57,7 @@ export class SparkSdkLoader {
       if (typeof module.default === 'function') await module.default();
       return module;
     } catch (error) {
-      throw new WalletError('spark-sdk-unavailable', 'The Breez SDK could not be loaded', { cause: error });
+      throw new SparkSdkUnavailableError(errorKind(error));
     }
   }
 }
