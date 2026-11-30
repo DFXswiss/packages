@@ -338,7 +338,7 @@ function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
     }
     const inputs: RawPsbtInput[] = [];
     for (let i = 0; i < count; i++) {
-      const input: RawPsbtInput = { txid: new Uint8Array(), index: -1, ...outpoints[i] };
+      const input: RawPsbtInput = { txid: outpoints[i]?.txid ?? new Uint8Array(), index: outpoints[i]?.index ?? -1 };
       for (const [key, value] of reader.map()) {
         switch (key) {
           case '00': // PSBT_IN_NON_WITNESS_UTXO
@@ -350,8 +350,12 @@ function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
             input.witnessUtxo = { amount: utxo.u64(), script: utxo.varBytes() };
             break;
           }
-          case '0e': // PSBT_IN_PREVIOUS_TXID (version 2), serialized little-endian
-            input.txid = Uint8Array.from(value).reverse();
+          case '0e':
+            // PSBT_IN_PREVIOUS_TXID (version 2). BIP-370 puts it in internal (little-endian) order, but
+            // @scure/btc-signer reads and writes it without reversing and uses the bytes as the display-order txid,
+            // the order its version 0 decoding yields. Taken unchanged here, so this check compares the same txid
+            // the library signs, for both versions.
+            input.txid = value;
             break;
           case '0f': // PSBT_IN_OUTPUT_INDEX (version 2)
             input.index = new ByteReader(value).uint(4);

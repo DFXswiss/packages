@@ -200,6 +200,7 @@ describe('signBitcoinPsbt', () => {
   });
 
   it('checks PSBT version 2 (BIP-370, outpoints in the input maps) the same way', () => {
+    // @scure/btc-signer writes PSBT_IN_PREVIOUS_TXID unreversed, in display order; the raw check reads it unchanged.
     const summary = describeBitcoinPsbt(regtestRing(), ownPsbt({ version: 2 }));
     expect(summary.fee).toBe(1000n);
     expect(summary.inputs.map((input) => input.amount)).toEqual([50_000n, 30_000n]);
