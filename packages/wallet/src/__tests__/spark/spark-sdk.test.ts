@@ -177,7 +177,9 @@ describe('toWalletPayment', () => {
   });
 
   it('reads the payment hash from the HTLC details and omits it when there are none', () => {
-    const withHash = sdkPayment({ details: { type: 'lightning', invoice: 'lnbc1', htlcDetails: { paymentHash: 'ee' } } });
+    const withHash = sdkPayment({
+      details: { type: 'lightning', invoice: 'lnbc1', htlcDetails: { paymentHash: 'ee' } },
+    });
     expect(toWalletPayment(withHash)).toMatchObject({ paymentHash: 'ee' });
     expect(toWalletPayment(sdkPayment({ details: { type: 'lightning', invoice: 'lnbc1' } }))).not.toHaveProperty(
       'paymentHash',
@@ -941,7 +943,10 @@ describe('SparkSdk', () => {
         { outcome: 'deferred', reason: 'max-fee-exceeded', requiredFeeSats: 900 },
       ],
       [{ type: 'noEarlyClaimAvailable' }, { outcome: 'deferred', reason: 'no-early-claim' }],
-      [{ type: 'providerDeclined', message: 'busy' }, { outcome: 'deferred', reason: 'provider-declined' }],
+      [
+        { type: 'providerDeclined', message: 'busy' },
+        { outcome: 'deferred', reason: 'provider-declined' },
+      ],
       [{ type: 'somethingNew' }, { outcome: 'deferred', reason: 'unknown' }],
     ])('reports a deferred claim (%p)', async (reason, expected) => {
       instance.claimDeposit.mockResolvedValue({ outcome: { type: 'deferred', reason } });
