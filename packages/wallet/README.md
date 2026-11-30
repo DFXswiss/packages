@@ -117,10 +117,10 @@ Input amounts are not taken on wallet-api's word: every PSBT input must carry it
 (`nonWitnessUtxo`) next to the `witnessUtxo`. Its hash must be the input's txid and its output `vout` must equal the
 `witnessUtxo` in script and amount; otherwise `describeBitcoinPsbt` and `signBitcoinPsbt` refuse with
 `missing-previous-transaction`, `previous-transaction-mismatch` or `previous-output-mismatch`, and nothing is signed.
-Both checks run on the PSBT as `@scure/btc-signer` decodes it; the library does not check the txid of a previous
-transaction itself. It refuses a `witnessUtxo` that differs from the spent output, but only as an undecodable PSBT,
-so the wallet then compares the raw PSBT to name that refusal `previous-output-mismatch`. Only PSBT version 0 is
-accepted. `invalid-psbt` means any other PSBT that cannot be decoded, a PSBT of version 2, one without inputs or
+Both checks run on the PSBT as `@scure/btc-signer` decodes it, for every previous transaction. The library refuses
+a `witnessUtxo` that differs from the spent output, and a final previous transaction (every input with a scriptSig
+or witness) of another txid, but only as an undecodable PSBT; the wallet then compares the raw PSBT so that such a
+refusal keeps its own code. Only PSBT version 0 is accepted. `invalid-psbt` means any other PSBT that cannot be decoded, a PSBT of version 2, one without inputs or
 outputs, or one that pays out more than its inputs. The fee checks below thus run on proven amounts. (A segwit v0
 signature commits only to its own input's amount; without this, two prepares of the same transaction that each
 understate another input would yield signatures that combine into one transaction with a far higher real fee.)

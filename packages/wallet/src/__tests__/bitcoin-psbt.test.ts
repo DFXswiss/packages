@@ -33,6 +33,20 @@ const RBF = 0xfffffffd;
 const BITCOINJS_WITNESS_ONLY =
   'cHNidP8BAKYCAAAAAhERERERERERERERERERERERERERERERERERERERERERAAAAAAD9////IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIDAAAAAP3///8CYOoAAAAAAAAiUSA7grKyqRhTFdpvgNpfBtBEDYpeFFf6kzh8LZGchuyHhjhKAAAAAAAAFgAULzSqHPAKU7BVopGgOn1F8KaYi1IAAAAAAAEBH1DDAAAAAAAAFgAU0MSj7wnpl7bpnjl+UY/j5BoRjKEiBgLnqyU3tdSelwMJquBunknzbOHJ/rvUTsjg0cygtPnDGRhzxdoKVAAAgAEAAIAAAACAAAAAAAAAAAAAAQEfMHUAAAAAAAAWABRvoBZQCjxqc367Jg4t3KeLqSNFWCIGA+7tIFppAi/tSmKgJFfzaZsZwGv3S/gBrMbZroS8FqnhGHPF2gpUAACAAQAAgAAAAIAAAAAAAQAAAAAAAA==';
 
+/**
+ * The signed transaction of `ownPsbt()`, signed and finalized with bitcoinjs-lib 6 (tiny-secp256k1 2, RFC 6979), not
+ * with `@scure/btc-signer`: keys m/84'/1'/0'/0/0 and m/84'/1'/0'/0/1 of ABANDON, SIGHASH_ALL (BIP-143).
+ */
+const OWN_PSBT_SIGNED_BY_BITCOINJS =
+  '020000000001024163f0eff77245de6a69545295f465e3d31cefd52c96f84dceda409f8cd67e530100000000fdffffff3122313d77c737d6' +
+  '1805a7cdfa4ed2377099a7a3241f1cd6e025447e315f98ff0000000000fdffffff0260ea0000000000002251203b82b2b2a9185315da6f80' +
+  'da5f06d0440d8a5e1457fa93387c2d919c86ec8786384a0000000000001600142f34aa1cf00a53b055a291a03a7d45f0a6988b5202483045' +
+  '022100ced7bc94a73e201870137b5c18bc4937e97ce51cd1dbf01ffd86bbbd66fd12e902203bedcde68c3062b54ab041f516ad7d9dd9adc6' +
+  'cdc811bf08571309074a3780cd012102e7ab2537b5d49e970309aae06e9e49f36ce1c9febbd44ec8e0d1cca0b4f9c31902483045022100c7' +
+  '4d7cdb83f1fe4b52efde166b58ac1d4166b4888e3812067fa6623ee01a4996022031593097497ad68bddc91dfad873dacee32872eb551a2b' +
+  '955632e1ae13f2aebd012103eeed205a69022fed4a62a02457f3699b19c06bf74bf801acc6d9ae84bc16a9e100000000';
+const OWN_PSBT_TXID = '8340e12e07c45e914dcad401562c41dfd77d85b912c1654c626d03475c2fe48e';
+
 const script = (address: string) => bitcoinOutputScript(address, 'regtest');
 
 /** Pays 50 000 sat to receive 0 in output 1 (output 0 belongs to someone else). */
@@ -146,6 +160,9 @@ describe('signBitcoinPsbt', () => {
 
   it('signs a PSBT whose inputs carry their previous transactions', () => {
     const signed = signBitcoinPsbt(regtestRing(), ownPsbt());
+    // Byte for byte what an independent signer produces: same sighashes, amounts, keys and signatures.
+    expect(signed.hex).toBe(OWN_PSBT_SIGNED_BY_BITCOINJS);
+    expect(signed.txid).toBe(OWN_PSBT_TXID);
     expect(signed.fee).toBe(1000n);
     expect(signed.inputs).toEqual([
       { txid: FUND_A.txid, vout: 1, amount: 50_000n, path: "m/84'/1'/0'/0/0" },
@@ -193,7 +210,8 @@ describe('signBitcoinPsbt', () => {
     // Same outputs, other locktime: another transaction than the one the outpoint names.
     const other = fundingTransaction([{ script: script(RECEIVE1), amount: 30_000n }], { seed: 0x22, lockTime: 1 });
     const swapped = replaceBytes(ownPsbt(), FUND_B.raw, other.raw);
-    // @scure/btc-signer does not compare the hash with the txid: this check is the wallet's own.
+    // @scure/btc-signer compares the hash with the txid only for a final previous transaction (every input with a
+    // scriptSig or witness); this one has an empty scriptSig and no witness, so the decoded PSBT reaches the wallet.
     expect(Transaction.fromPSBT(swapped).inputsLength).toBe(2);
     expectWalletError(() => signBitcoinPsbt(regtestRing(), swapped), 'previous-transaction-mismatch');
 
@@ -203,6 +221,27 @@ describe('signBitcoinPsbt', () => {
     const lying = replaceBytes(understated, FUND_B.raw, forged.raw);
     expectWalletError(() => signBitcoinPsbt(regtestRing(), lying), 'previous-transaction-mismatch');
     expectWalletError(() => describeBitcoinPsbt(regtestRing(), lying), 'previous-transaction-mismatch');
+  });
+
+  it('refuses a final previous transaction of another txid, which the library refuses as well', () => {
+    // A confirmed transaction is final (here: witnesses on every input). The library refuses another final one as
+    // undecodable; the raw check names the refusal.
+    const real = fundingTransaction([{ script: script(RECEIVE0), amount: 50_000n }], { seed: 0x77, witness: true });
+    const other = fundingTransaction([{ script: script(RECEIVE0), amount: 50_000n }], {
+      seed: 0x77,
+      witness: true,
+      lockTime: 1,
+    });
+    const swapped = replaceBytes(singleInputPsbt(real), real.raw, other.raw);
+    expect(() => Transaction.fromPSBT(swapped)).toThrow(/wrong txid/);
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), swapped), 'previous-transaction-mismatch');
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), swapped), 'previous-transaction-mismatch');
+
+    // The attack with a final made-up previous transaction that agrees with an understated witness UTXO.
+    const forged = fundingTransaction([{ script: script(RECEIVE0), amount: 40_000n }], { seed: 0x77, witness: true });
+    const lying = replaceBytes(singleInputPsbt(real, 40_000n), real.raw, forged.raw);
+    expect(() => Transaction.fromPSBT(lying)).toThrow(/wrong txid/);
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), lying), 'previous-transaction-mismatch');
   });
 
   it('refuses a witness UTXO that understates the amount of the spent output', () => {

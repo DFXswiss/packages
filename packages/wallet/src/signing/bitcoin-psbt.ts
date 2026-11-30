@@ -17,8 +17,8 @@ import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../uti
 import { WalletError } from '../util/errors';
 
 /**
- * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0; version 2 is refused), on
- * mainnet, testnet4 and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
+ * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0; version 2 is refused),
+ * on mainnet, testnet4 and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
  * signed with SIGHASH_ALL only. The app shows {@link describeBitcoinPsbt} to the user before it signs.
  *
  * Every input must carry its full previous transaction (`nonWitnessUtxo`) besides the `witnessUtxo`: its hash must
@@ -41,8 +41,8 @@ export interface BitcoinSpendableUtxo {
   /**
    * The full transaction that created the output, raw hex (with or without witness data, e.g. Esplora
    * `tx/:txid/hex`). It goes into the PSBT as `nonWitnessUtxo`; its hash must be `txid` and its output `vout`
-   * must pay `value` to `address`, otherwise {@link buildBitcoinSendPsbt} already refuses the UTXO, like
-   * {@link signBitcoinPsbt} the PSBT.
+   * must pay `value` to `address`, otherwise {@link buildBitcoinSendPsbt} already refuses the UTXO if the coin
+   * selection spends it, like {@link signBitcoinPsbt} the PSBT. Of an unspent candidate only the hex format is checked.
    */
   rawTransaction: string;
 }
@@ -120,10 +120,11 @@ export function bitcoinOutputScript(address: string, network: BitcoinNetwork): U
 /**
  * Builds the unsigned PSBT of a payment: coin selection over `utxos`, one output to `to`, the change (if it is
  * above the dust limit) to change index `changeIndex`. Inputs and the change output carry their BIP-32
- * derivation, so hardware signers and {@link signBitcoinPsbt} find the keys without searching. A UTXO without a
- * readable raw previous transaction is `invalid-utxo`; one whose previous transaction does not hash to its txid is
- * `previous-transaction-mismatch`, and one whose output `vout` there does not pay `value` to `address` is
- * `previous-output-mismatch` (the checks of {@link describeBitcoinPsbt}).
+ * derivation, so hardware signers and {@link signBitcoinPsbt} find the keys without searching. A UTXO whose raw
+ * previous transaction is not hex is `invalid-utxo`. Of the UTXOs the coin selection spends, one whose previous
+ * transaction cannot be decoded is `invalid-utxo` as well, one whose previous transaction does not hash to its txid
+ * is `previous-transaction-mismatch`, and one whose output `vout` there does not pay `value` to `address` is
+ * `previous-output-mismatch` (the checks of {@link describeBitcoinPsbt}); the other candidates never reach the PSBT.
  */
 export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest): BitcoinSendPsbt {
   const network = keys.bitcoinNetwork;
@@ -231,11 +232,12 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * (`unsupported-sighash`), an input without its previous transaction (`missing-previous-transaction`), a previous
  * transaction whose hash is not the input's txid (`previous-transaction-mismatch`), or a witness UTXO that differs
  * from output `vout` of the previous transaction in script or amount, or a `vout` the previous transaction does not
- * have (`previous-output-mismatch`). Both checks run on the PSBT as `@scure/btc-signer` decodes it; the library does
- * not check the txid of a previous transaction itself. It does refuse a witness UTXO that differs from its previous
- * transaction, but only as an undecodable PSBT: such a refusal is checked again on the raw PSBT, so that it keeps the
- * code `previous-output-mismatch` (or `previous-transaction-mismatch`, if the raw PSBT shows that as well). Any other
- * PSBT that cannot be decoded, a PSBT of version 2, one without inputs or outputs, or one that pays out more than its
+ * have (`previous-output-mismatch`). Both checks run on the PSBT as `@scure/btc-signer` decodes it, for every
+ * previous transaction. The library refuses some of these PSBTs itself, but only as undecodable: a witness UTXO that
+ * differs from its previous transaction, a `vout` the previous transaction does not have, and a previous transaction
+ * of another txid if it is final (every input has a scriptSig or a witness, as in every confirmed transaction; it
+ * accepts one that is not). Such a refusal is checked again on the raw PSBT, so that it keeps its code. Any other PSBT
+ * that cannot be decoded, a PSBT of version 2, one without inputs or outputs, or one that pays out more than its
  * inputs is `invalid-psbt`. The input amounts, and so the fee, are those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
@@ -267,8 +269,9 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
 
 /**
  * Decodes the PSBT (version 0) with `@scure/btc-signer`. `Transaction.fromPSBT` refuses an input whose `witnessUtxo`
- * differs from output `vout` of its `nonWitnessUtxo` like any malformed PSBT; when it refuses, {@link
- * checkPreviousOutputs} looks for that mismatch on the raw bytes, so that it is not reported as `invalid-psbt`.
+ * differs from output `vout` of its `nonWitnessUtxo`, or whose final `nonWitnessUtxo` does not hash to its txid, like
+ * any malformed PSBT; when it refuses, {@link checkPreviousOutputs} looks for these mismatches on the raw bytes, so
+ * that they are not reported as `invalid-psbt`.
  *
  * Version 2 (BIP-370) is refused: `@scure/btc-signer` reads PSBT_IN_PREVIOUS_TXID in display order instead of the
  * internal byte order BIP-370 specifies, so it would sign another outpoint than a conforming builder names, and it
@@ -316,9 +319,10 @@ const PSBT_MAGIC = Uint8Array.of(0x70, 0x73, 0x62, 0x74, 0xff);
 
 /**
  * Runs the previous-transaction checks of {@link provenAmount} on every input of a raw PSBT that `@scure/btc-signer`
- * refused, if it carries both a witness UTXO and a previous transaction, so that a witness UTXO that differs from the
- * spent output is refused with `previous-output-mismatch` instead of `invalid-psbt`. A PSBT this reader cannot read
- * passes without a refusal and stays `invalid-psbt`.
+ * refused, if it carries both a witness UTXO and a previous transaction, so that a previous transaction of another
+ * txid is refused with `previous-transaction-mismatch` and a witness UTXO that differs from the spent output with
+ * `previous-output-mismatch` instead of `invalid-psbt`. A PSBT this reader cannot read passes without a refusal and
+ * stays `invalid-psbt`.
  */
 function checkPreviousOutputs(psbt: Uint8Array): void {
   readPsbtInputs(psbt).forEach((input, i) => {
