@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2';
 import { Address, OutScript, selectUTXO, SigHash, Transaction, bip32Path } from '@scure/btc-signer';
 import type { BTC_NETWORK } from '@scure/btc-signer/utils';
 import { base64 } from '@scure/base';
@@ -12,13 +13,20 @@ import {
 } from '../derivation/bitcoin-keys';
 import type { OwnBitcoinKey } from '../derivation/keyring';
 import { findBitcoinKey, findBitcoinKeyByHash, KeyRing, withPrivateKey } from '../derivation/keyring';
-import { bytesToHex, equalBytes, isBytes } from '../util/bytes';
+import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
 /**
  * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0), on mainnet, testnet4
  * and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
  * signed with SIGHASH_ALL only. The app shows {@link describeBitcoinPsbt} to the user before it signs.
+ *
+ * Every input must carry its full previous transaction (`nonWitnessUtxo`) besides the `witnessUtxo`: its hash must
+ * be the input's txid, and its output `vout` must equal the `witnessUtxo` in script and amount. Input amounts, and
+ * with them the fee, therefore come from a transaction the outpoint commits to, not from a claim of whoever built
+ * the PSBT. A segwit v0 signature (BIP-143) commits only to the amount of its own input; without this binding, two
+ * PSBTs of the same transaction that each understate another input would yield signatures that combine into a
+ * valid transaction whose real fee is far above the confirmed one.
  */
 
 /** An unspent output of one of the wallet's own addresses (Esplora `address/:address/utxo` plus the address). */
@@ -30,6 +38,12 @@ export interface BitcoinSpendableUtxo {
   value: number | bigint;
   /** The wallet's own P2WPKH address that holds the output. */
   address: string;
+  /**
+   * The full transaction that created the output, raw hex (with or without witness data, e.g. Esplora
+   * `tx/:txid/hex`). It goes into the PSBT as `nonWitnessUtxo`; its hash must be `txid` and its output `vout`
+   * must pay `value` to `address`, otherwise signing refuses the PSBT.
+   */
+  rawTransaction: string;
 }
 
 export interface BitcoinSendRequest {
@@ -135,7 +149,7 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
   ) {
     throw new WalletError('invalid-address', 'The destination is a change address of this wallet');
   }
-  const outpoints = new Set<string>();
+  const previousTransactions = new Map<string, Uint8Array>();
   const inputs = request.utxos.map((utxo) => {
     const key = findBitcoinKey(keys, utxo?.address, request.scan);
     if (!key) throw new WalletError('unknown-address', `${utxo?.address} is not a Bitcoin address of this wallet`);
@@ -146,8 +160,13 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
       throw new WalletError('invalid-utxo', `Invalid output index: ${utxo.vout}`);
     }
     const outpoint = `${utxo.txid.toLowerCase()}:${utxo.vout}`;
-    if (outpoints.has(outpoint)) throw new WalletError('invalid-utxo', `Output ${outpoint} is listed twice`);
-    outpoints.add(outpoint);
+    if (previousTransactions.has(outpoint)) {
+      throw new WalletError('invalid-utxo', `Output ${outpoint} is listed twice`);
+    }
+    if (typeof utxo.rawTransaction !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(utxo.rawTransaction)) {
+      throw new WalletError('invalid-utxo', `Output ${outpoint} has no raw previous transaction`);
+    }
+    previousTransactions.set(outpoint, hexToBytes(utxo.rawTransaction));
     return {
       txid: utxo.txid.toLowerCase(),
       index: utxo.vout,
@@ -174,6 +193,19 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
   }
 
   const tx = selection.tx;
+  // The previous transactions are added after the coin selection, which only needs the witness UTXOs. Whether they
+  // prove the outpoints and amounts is checked below by summarize(), as for every PSBT that is signed.
+  for (let i = 0; i < tx.inputsLength; i++) {
+    const input = tx.getInput(i);
+    const outpoint = `${bytesToHex(input.txid as Uint8Array)}:${input.index as number}`;
+    try {
+      tx.updateInput(i, { nonWitnessUtxo: previousTransactions.get(outpoint) as Uint8Array });
+    } catch (error) {
+      throw new WalletError('invalid-utxo', `The raw previous transaction of ${outpoint} is invalid`, {
+        cause: error,
+      });
+    }
+  }
   const changeScript = p2wpkhScript(hash160(change.publicKey));
   for (let i = 0; i < tx.outputsLength; i++) {
     const script = tx.getOutput(i).script;
@@ -191,7 +223,11 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
 
 /**
  * What a PSBT spends and pays, for the confirmation screen. Throws for a PSBT this wallet would not sign:
- * an input that is not an own P2WPKH output with a witness UTXO, or a sighash type other than ALL.
+ * an input that is not an own P2WPKH output with a witness UTXO (`foreign-input`), a sighash type other than ALL
+ * (`unsupported-sighash`), an input without its previous transaction (`missing-previous-transaction`), a previous
+ * transaction whose hash is not the input's txid (`previous-transaction-mismatch`), or a witness UTXO that differs
+ * from output `vout` of the previous transaction in script or amount (`previous-output-mismatch`). The input
+ * amounts, and so the fee, are those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -206,7 +242,7 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
   const owned = ownInputs(keys, tx, scan);
   const summary = summarize(keys, tx, scan, owned);
 
-  owned.forEach((key, idx) => {
+  owned.forEach(({ key }, idx) => {
     withPrivateKey(keys, { family: 'bitcoin', chain: key.chain, index: key.index }, (privateKey) => {
       if (!tx.signIdx(privateKey, idx, [SigHash.ALL])) {
         throw new WalletError('signing-failed', `Input ${idx} could not be signed`);
@@ -228,28 +264,113 @@ function parsePsbt(psbt: string | Uint8Array): Transaction {
   }
 }
 
-/** The own key of every input, in input order. */
-function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnBitcoinKey[] {
+type PsbtInput = ReturnType<Transaction['getInput']>;
+type PreviousTransaction = NonNullable<PsbtInput['nonWitnessUtxo']>;
+
+/** An input of the PSBT: the own key that signs it and the amount proven by its previous transaction. */
+interface OwnInput {
+  key: OwnBitcoinKey;
+  amount: bigint;
+}
+
+/** The own key and the proven amount of every input, in input order. */
+function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
   if (tx.inputsLength === 0) throw new WalletError('invalid-psbt', 'The PSBT has no inputs');
   if (tx.outputsLength === 0) throw new WalletError('invalid-psbt', 'The PSBT has no outputs');
   const fingerprint = masterFingerprint(keys);
-  const owned: OwnBitcoinKey[] = [];
+  const owned: OwnInput[] = [];
   for (let i = 0; i < tx.inputsLength; i++) {
     const input = tx.getInput(i);
     if (input.sighashType !== undefined && input.sighashType !== SigHash.ALL) {
       throw new WalletError('unsupported-sighash', `Input ${i} asks for sighash type ${input.sighashType}`);
     }
-    const script = input.witnessUtxo?.script;
-    if (!script || script.length !== 22 || script[0] !== 0x00 || script[1] !== 0x14) {
+    const witnessUtxo = input.witnessUtxo;
+    if (!witnessUtxo || !isP2wpkhScript(witnessUtxo.script)) {
       throw new WalletError('foreign-input', `Input ${i} is not a P2WPKH output with a witness UTXO`);
     }
-    const keyHash = script.subarray(2);
+    const amount = provenAmount(input, i, witnessUtxo);
+    const keyHash = witnessUtxo.script.subarray(2);
     const key =
       fromDerivation(keys, input.bip32Derivation, keyHash, fingerprint) ?? findBitcoinKeyByHash(keys, keyHash, scan);
     if (!key) throw new WalletError('foreign-input', `Input ${i} does not belong to this wallet`);
-    owned.push(key);
+    owned.push({ key, amount });
   }
   return owned;
+}
+
+/**
+ * The amount of input `i`, proven by its previous transaction (`nonWitnessUtxo`): the transaction must hash to the
+ * input's txid, and its output `vout` must equal the witness UTXO in script and amount. The witness UTXO alone is a
+ * claim of whoever built the PSBT, and a segwit v0 signature commits to nothing but the amount of its own input.
+ */
+function provenAmount(input: PsbtInput, i: number, witnessUtxo: { script: Uint8Array; amount: bigint }): bigint {
+  const previous = input.nonWitnessUtxo;
+  if (!previous) {
+    throw new WalletError(
+      'missing-previous-transaction',
+      `Input ${i} carries no previous transaction (nonWitnessUtxo); its amount cannot be verified`,
+    );
+  }
+  // Display (big-endian) order, as the PSBT input txid.
+  const txid = input.txid as Uint8Array;
+  if (!equalBytes(previousTxid(previous), txid)) {
+    throw new WalletError(
+      'previous-transaction-mismatch',
+      `The previous transaction of input ${i} is not transaction ${bytesToHex(txid)}`,
+    );
+  }
+  const vout = input.index as number;
+  const output = previous.outputs[vout];
+  if (!output || !equalBytes(output.script, witnessUtxo.script) || output.amount !== witnessUtxo.amount) {
+    throw new WalletError(
+      'previous-output-mismatch',
+      `The witness UTXO of input ${i} differs from output ${vout} of its previous transaction`,
+    );
+  }
+  return output.amount;
+}
+
+/**
+ * The txid of a previous transaction in display order: double SHA-256 of its serialization without witness data
+ * (version, inputs, outputs, locktime), whether or not the PSBT carried it with witnesses.
+ */
+function previousTxid(tx: PreviousTransaction): Uint8Array {
+  const parts: Uint8Array[] = [uint32(tx.version), compactSize(tx.inputs.length)];
+  for (const input of tx.inputs) {
+    // The decoded txid is in display order; the serialization is little-endian.
+    parts.push(Uint8Array.from(input.txid).reverse(), uint32(input.index));
+    parts.push(compactSize(input.finalScriptSig.length), input.finalScriptSig, uint32(input.sequence));
+  }
+  parts.push(compactSize(tx.outputs.length));
+  for (const output of tx.outputs) {
+    parts.push(uint64(output.amount), compactSize(output.script.length), output.script);
+  }
+  parts.push(uint32(tx.lockTime));
+  return sha256(sha256(concatBytes(...parts))).reverse();
+}
+
+function isP2wpkhScript(script: Uint8Array): boolean {
+  return script.length === 22 && script[0] === 0x00 && script[1] === 0x14;
+}
+
+function uint32(value: number): Uint8Array {
+  const bytes = new Uint8Array(4);
+  // setUint32 takes the value modulo 2^32, so a version decoded as a signed integer is serialized unchanged.
+  new DataView(bytes.buffer).setUint32(0, value, true);
+  return bytes;
+}
+
+function uint64(value: bigint): Uint8Array {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, value, true);
+  return bytes;
+}
+
+/** Bitcoin's CompactSize; lengths in a PSBT never reach 2^32, so the 9-byte form is not needed. */
+function compactSize(value: number): Uint8Array {
+  if (value < 0xfd) return Uint8Array.of(value);
+  if (value <= 0xffff) return Uint8Array.of(0xfd, value & 0xff, value >>> 8);
+  return concatBytes(Uint8Array.of(0xfe), uint32(value));
 }
 
 function summarize(
@@ -262,12 +383,13 @@ function summarize(
   const btcNetwork = btcSignerNetwork(network);
   const fingerprint = masterFingerprint(keys);
 
-  const inputs = owned.map((key, i) => {
+  // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim.
+  const inputs = owned.map(({ key, amount }, i) => {
     const input = tx.getInput(i);
     return {
       txid: input.txid ? bytesToHex(input.txid) : '',
       vout: input.index ?? 0,
-      amount: input.witnessUtxo?.amount ?? 0n,
+      amount,
       path: bitcoinAddressPath(network, key.chain, key.index),
     };
   });

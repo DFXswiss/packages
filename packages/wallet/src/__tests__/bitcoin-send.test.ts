@@ -6,14 +6,28 @@ import { KeyRing } from '../derivation/keyring';
 import { BitcoinSend, BitcoinSubmitError, estimateBitcoinVsize, verifyBitcoinPrepare } from '../session/bitcoin-send';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
+import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECEIVE0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
 const RECEIVE1 = 'bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh';
 const CHANGE0 = 'bcrt1q9u62588spffmq4dzjxsr5l297znf3z6jkgnhsw';
 const DESTINATION = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
-const TXID_A = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-const TXID_B = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+/** The previous transaction of input A: output 1 pays `value` sat to receive 0 (output 0 is someone else's). */
+const fundA = (value: number) =>
+  fundingTransaction(
+    [
+      { script: FOREIGN_SCRIPT, amount: 1_000n },
+      { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: BigInt(value) },
+    ],
+    { seed: 0x11 },
+  );
+const FUND_A = fundA(40_000);
+/** The previous transaction of input B: output 0 pays 25 000 sat to receive 1. */
+const SCRIPT_B = bitcoinOutputScript(RECEIVE1, 'regtest');
+const FUND_B = fundingTransaction([{ script: SCRIPT_B, amount: 25_000n }], { seed: 0x22 });
+const TXID_A = FUND_A.txid;
+const TXID_B = FUND_B.txid;
 const TOTAL_INPUT = 65_000;
 /** Before the fixture's `expiresAt`. */
 const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
@@ -32,41 +46,57 @@ interface ServerPrepareOptions {
   changeAddedToFee?: number;
   /** Everything to the destination, no change output. */
   max?: boolean;
+  /**
+   * Satoshis by which the witness UTXO of input A or B (and the report) understates the real amount; the change
+   * shrinks by the same, so the claimed fee stays honest while the real fee grows. The previous transactions stay
+   * the real ones.
+   */
+  understate?: { a?: number; b?: number };
+  /** PSBT inputs with a witness UTXO only, without their previous transactions. */
+  omitPrevious?: boolean;
 }
 
 /**
- * A prepare answer the way wallet-api builds it: PSBT v0, tx v2, witnessUtxo, no BIP-32 paths. The default is
- * honest: 2 P2WPKH inputs, a P2TR destination and a P2WPKH change, 221 vB at 2 sat/vB = 442 sat (max: 190 vB,
- * 380 sat). Every other option keeps the report internally consistent with the PSBT.
+ * A prepare answer the way wallet-api builds it: PSBT v0, tx v2, witnessUtxo and nonWitnessUtxo, no BIP-32 paths.
+ * The default is honest: 2 P2WPKH inputs, a P2TR destination and a P2WPKH change, 221 vB at 2 sat/vB = 442 sat
+ * (max: 190 vB, 380 sat). Every other option keeps the report internally consistent with the PSBT.
  */
 function serverPrepare(options: ServerPrepareOptions = {}): WalletBitcoinPrepare {
   const network = btcSignerNetwork('regtest');
   const max = options.max ?? false;
   const fee = options.fee ?? (max ? 380 : 442);
-  const amount = max ? TOTAL_INPUT - fee : 50_000;
-  const change = max ? 0 : TOTAL_INPUT - amount - fee;
+  const valueA = 40_000 - (options.understate?.a ?? 0);
+  const valueB = 25_000 - (options.understate?.b ?? 0);
+  const totalInput = valueA + valueB;
+  const amount = max ? totalInput - fee : 50_000;
+  const change = max ? 0 : totalInput - amount - fee;
+  const previous = (raw: Uint8Array) => (options.omitPrevious ? {} : { nonWitnessUtxo: raw });
   const tx = new Transaction();
   tx.addInput({
     txid: TXID_A,
     index: 1,
     sequence: 0xfffffffd,
-    witnessUtxo: { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: 40_000n },
+    witnessUtxo: { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: BigInt(valueA) },
+    ...previous(FUND_A.raw),
   });
   tx.addInput({
     txid: TXID_B,
     index: 0,
     sequence: 0xfffffffd,
-    witnessUtxo: { script: bitcoinOutputScript(RECEIVE1, 'regtest'), amount: 25_000n },
+    witnessUtxo: { script: bitcoinOutputScript(RECEIVE1, 'regtest'), amount: BigInt(valueB) },
+    ...previous(FUND_B.raw),
   });
   tx.addOutputAddress(DESTINATION, BigInt(amount), network);
   if (!max) tx.addOutputAddress(options.changeTo ?? CHANGE0, BigInt(change), network);
   const psbt = base64.encode(tx.toPSBT(0));
+  // An unprovable PSBT is refused before signing, so its reported txid is never compared.
+  const provable = !options.understate && !options.omitPrevious;
   return {
     prepareId: '44444444-4444-4444-8444-444444444444',
     expiresAt: '2026-11-28T00:10:00.000Z',
     blockchain: 'BitcoinRegtest',
     psbt,
-    txid: signBitcoinPsbt(ring(), psbt).txid,
+    txid: provable ? signBitcoinPsbt(ring(), psbt).txid : 'ab'.repeat(32),
     destination: DESTINATION,
     amount,
     fee,
@@ -76,11 +106,11 @@ function serverPrepare(options: ServerPrepareOptions = {}): WalletBitcoinPrepare
     changeAddedToFee: options.changeAddedToFee ?? 0,
     vsize: options.vsize ?? (max ? 190 : 221),
     rbf: true,
-    totalInput: TOTAL_INPUT,
+    totalInput,
     uneconomicalUtxos: 0,
     inputs: [
-      { txid: TXID_A, vout: 1, value: 40_000, address: RECEIVE0 },
-      { txid: TXID_B, vout: 0, value: 25_000, address: RECEIVE1 },
+      { txid: TXID_A, vout: 1, value: valueA, address: RECEIVE0 },
+      { txid: TXID_B, vout: 0, value: valueB, address: RECEIVE1 },
     ],
     outputs: max
       ? [{ address: DESTINATION, value: amount, kind: 'destination' }]
@@ -106,12 +136,14 @@ function singlePrepare(options: SinglePrepareOptions): WalletBitcoinPrepare {
   const network = btcSignerNetwork('regtest');
   const input = options.input ?? 40_000;
   const amount = input - options.fee;
+  const fund = fundA(input);
   const tx = new Transaction();
   tx.addInput({
-    txid: TXID_A,
+    txid: fund.txid,
     index: 1,
     sequence: 0xfffffffd,
     witnessUtxo: { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: BigInt(input) },
+    nonWitnessUtxo: fund.raw,
   });
   tx.addOutputAddress(RECEIVE1, BigInt(amount), network);
   const psbt = base64.encode(tx.toPSBT(0));
@@ -132,7 +164,7 @@ function singlePrepare(options: SinglePrepareOptions): WalletBitcoinPrepare {
     rbf: true,
     totalInput: input,
     uneconomicalUtxos: 0,
-    inputs: [{ txid: TXID_A, vout: 1, value: input, address: RECEIVE0 }],
+    inputs: [{ txid: fund.txid, vout: 1, value: input, address: RECEIVE0 }],
     outputs: [{ address: RECEIVE1, value: amount, kind: 'destination' }],
   };
 }
@@ -321,6 +353,27 @@ describe('BitcoinSend', () => {
     await expect(send.send({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 2 }, confirm)).rejects.toMatchObject({
       code: 'prepare-mismatch',
     });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('refuses understated input amounts, so two prepares cannot yield combinable signatures', async () => {
+    // Each prepare understates another input by 10 000 sat and lowers the change by the same: claimed fee 442 sat,
+    // real fee 10 442 sat. Before the fix both passed every check with the same txid; witness 0 of one and witness 1
+    // of the other made a valid transaction paying 10 000 sat more than confirmed. Now neither is signed.
+    for (const understate of [{ b: 10_000 }, { a: 10_000 }]) {
+      const api = fakeApi(serverPrepare({ understate }));
+      const confirm = jest.fn(() => true);
+      await expect(sender(api).send(PARAMS, confirm)).rejects.toMatchObject({ code: 'previous-output-mismatch' });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses a prepared PSBT whose inputs do not carry their previous transactions', async () => {
+    const api = fakeApi(serverPrepare({ omitPrevious: true }));
+    const confirm = jest.fn(() => true);
+    await expect(sender(api).send(PARAMS, confirm)).rejects.toMatchObject({ code: 'missing-previous-transaction' });
     expect(confirm).not.toHaveBeenCalled();
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
@@ -538,6 +591,19 @@ describe('verifyBitcoinPrepare', () => {
     const summary = verifyBitcoinPrepare(ring(), serverPrepare({ max: true }), expected({ amount: 'max' }));
     expect(summary.fee).toBe(380n);
     expect(summary.outputs.map((output) => output.amount)).toEqual([64_620n]);
+  });
+
+  it('checks the values and the fee against the amounts proven by the previous transactions', () => {
+    const summary = verifyBitcoinPrepare(ring(), serverPrepare(), expected());
+    expect(summary.inputs.map((input) => input.amount)).toEqual([40_000n, 25_000n]);
+    expectCode(
+      () => verifyBitcoinPrepare(ring(), serverPrepare({ understate: { b: 10_000 } }), expected()),
+      'previous-output-mismatch',
+    );
+    expectCode(
+      () => verifyBitcoinPrepare(ring(), serverPrepare({ omitPrevious: true }), expected()),
+      'missing-previous-transaction',
+    );
   });
 
   it('refuses a PSBT that pays the change somewhere else than reported', () => {

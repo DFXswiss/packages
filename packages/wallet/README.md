@@ -63,7 +63,15 @@ const esplora =
 
 const address = regtest.bitcoinAddress(0, 0).address; // bcrt1q…
 const proof = signBitcoinMessageBip322(regtest, address, 'confirmed by the user'); // BIP-322 simple
-const utxos = (await esplora.utxos(address)).map((utxo) => ({ ...utxo, address }));
+// Every UTXO needs its full previous transaction (raw hex, e.g. Esplora `GET /tx/:txid/hex`): it goes into the PSBT
+// as nonWitnessUtxo, and signBitcoinPsbt refuses an input whose amount it does not prove.
+const utxos = await Promise.all(
+  (await esplora.utxos(address)).map(async (utxo) => ({
+    ...utxo,
+    address,
+    rawTransaction: await fetchRawTransaction(utxo.txid), // the app's own lookup
+  })),
+);
 const { psbt } = buildBitcoinSendPsbt(regtest, { to, amount: 10_000, feeRate: 1, utxos, changeIndex: 0 });
 const { hex } = signBitcoinPsbt(regtest, psbt); // after the user confirmed describeBitcoinPsbt(regtest, psbt)
 await esplora.broadcast(hex);
@@ -104,6 +112,14 @@ chooses.
 `BitcoinSend` sends Bitcoin on-chain: `prepare` on the server, verify the PSBT against the request and the reported
 inputs, outputs and fee (`verifyBitcoinPrepare`), show `prepared.summary`, sign input `i` with the key of
 `inputs[i].address` (`signBitcoinPsbt`), then `submit`. The signed txid must equal the prepared txid.
+
+Input amounts are not taken on wallet-api's word: every PSBT input must carry its previous transaction
+(`nonWitnessUtxo`) next to the `witnessUtxo`. Its hash must be the input's txid and its output `vout` must equal the
+`witnessUtxo` in script and amount; otherwise `describeBitcoinPsbt` and `signBitcoinPsbt` refuse with
+`missing-previous-transaction`, `previous-transaction-mismatch` or `previous-output-mismatch`, and nothing is signed.
+The fee checks below therefore run on proven amounts. (A segwit v0 signature commits only to its own input's amount;
+without this, two prepares of the same transaction that each understate another input would yield signatures that
+combine into one transaction with a far higher real fee.)
 
 The device also bounds the fee: it estimates the vsize from the PSBT (P2WPKH inputs, outputs from their scripts;
 `ceil(weight / 4)` for both the smallest and the largest signature size) and refuses when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` (a dropped change below 294 sat) or is
