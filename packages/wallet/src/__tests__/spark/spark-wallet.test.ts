@@ -818,6 +818,30 @@ describe('SparkWallet send', () => {
     await expect(wallet.send(sparkSend())).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
   });
 
+  it('never reports a same-amount send of another device as sent when the SDK returns failed', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    sending.resolve({ payment: sentPayment({ status: 'failed' }) });
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
+    // The send is final: the same-amount payment is another device's and is announced as such, once.
+    expect(events).toEqual(['payment:foreign:completed']);
+
+    // No late check takes another same-amount send for this one.
+    const listed = instance.listPayments.mock.calls.length;
+    instance.listPayments.mockResolvedValue({
+      payments: [sentPayment({ status: 'failed' }), sentPayment({ id: 'later' })],
+    });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    expect(instance.listPayments).toHaveBeenCalledTimes(listed);
+    expect(events).toEqual(['payment:foreign:completed']);
+  });
+
   it('reports a pending send as pending, never as paid, and announces its completion once', async () => {
     const { wallet, instance } = await ready();
     const events = record(wallet);
@@ -1174,6 +1198,13 @@ describe('SparkWallet send', () => {
     sending.resolve({ payment: sentPayment({ status: 'pending' }) });
     await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'unknown' });
     expect(events).toEqual([]);
+
+    // The failure is final: a later same-amount send is not taken for this one.
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'foreign' })] });
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual([]);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    expect(events).toEqual(['payment:foreign:completed']);
   });
 
   it('reports a BOLT11 send as paid whose completion event arrived before it timed out', async () => {
@@ -1218,6 +1249,30 @@ describe('SparkWallet send', () => {
       { outcome: 'paid', payment: expect.objectContaining({ id: 'b' }) },
     ]);
     expect(events).toEqual(['payment:elsewhere:completed', 'payment:other-amount:completed']);
+
+    // A same-amount send of another device while exactly one own send runs is announced once it has answered.
+    const third = deferred<{ payment: SdkPayment }>();
+    const fourth = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => third.promise).mockImplementationOnce(() => fourth.promise);
+    const paid = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    expect(events).toEqual(['payment:elsewhere:completed', 'payment:other-amount:completed']);
+    third.resolve({ payment: sentPayment({ id: 'c' }) });
+    await expect(paid).resolves.toEqual({ outcome: 'paid', payment: expect.objectContaining({ id: 'c' }) });
+
+    const pending = wallet.send(sparkSend());
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign-2' }) });
+    fourth.resolve({ payment: sentPayment({ id: 'd', status: 'pending' }) });
+    await expect(pending).resolves.toMatchObject({ outcome: 'pending' });
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'foreign-2' }) });
+    expect(events).toEqual([
+      'payment:elsewhere:completed',
+      'payment:other-amount:completed',
+      'payment:foreign:completed',
+      'payment:foreign-2:completed',
+    ]);
   });
 
   it('never reports a same-amount send of another device as paid when the own send is refused', async () => {
