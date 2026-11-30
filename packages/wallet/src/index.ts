@@ -178,6 +178,7 @@ export type {
   SparkDeposit,
   SparkLightningAddress,
   SparkSendOptions,
+  SparkClaimResult,
 } from './spark/spark-sdk';
 export {
   SPARK_CONNECT_DEADLINE_MS,

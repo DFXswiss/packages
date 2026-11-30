@@ -887,7 +887,7 @@ describe('SparkWallet send', () => {
 
     await wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
     const lightning = (id: string, invoice: string) =>
-      sentPayment({ id, method: 'lightning', details: { type: 'lightning', invoice, paymentHash: 'h' } });
+      sentPayment({ id, method: 'lightning', details: { type: 'lightning', invoice, htlcDetails: { paymentHash: 'h' } } });
     instance.listPayments.mockResolvedValue({
       payments: [lightning('other', 'lnbc1other'), lightning('hit', 'lnbc1target')],
     });

@@ -90,9 +90,14 @@ export function sdkPayment(overrides: Partial<SdkPayment> = {}): SdkPayment {
     details: {
       type: 'lightning',
       description: 'coffee',
-      preimage: 'aa'.repeat(32),
       invoice: 'lnbc10u1pfake',
-      paymentHash: 'bb'.repeat(32),
+      destinationPubkey: '02' + 'cc'.repeat(32),
+      htlcDetails: {
+        paymentHash: 'bb'.repeat(32),
+        preimage: 'aa'.repeat(32),
+        expiryTime: 1_700_003_600,
+        status: 'preimageShared',
+      },
     },
     ...overrides,
   };

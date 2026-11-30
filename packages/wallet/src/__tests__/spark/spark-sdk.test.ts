@@ -1,4 +1,10 @@
-import type { SdkInputType, SdkLnurlPayRequestDetails, SdkPayment } from '../../spark/sdk-types';
+import type {
+  SdkClaimDepositResponse,
+  SdkInputType,
+  SdkLightningAddressInfo,
+  SdkLnurlPayRequestDetails,
+  SdkPayment,
+} from '../../spark/sdk-types';
 import {
   feeOf,
   newIdempotencyKey,
@@ -64,7 +70,7 @@ function sparkInvoiceInput(overrides: Record<string, unknown> = {}): SdkInputTyp
     type: 'sparkInvoice',
     invoice: 'spark1invoice',
     identityPublicKey: OTHER_IDENTITY,
-    network: 'mainnet',
+    network: 'bitcoin',
     ...overrides,
   } as SdkInputType;
 }
@@ -151,7 +157,7 @@ describe('toWalletPayment', () => {
         details: {
           type: 'lightning',
           invoice: 'lnbc1',
-          paymentHash: 'dd',
+          htlcDetails: { paymentHash: 'dd' },
           lnurlPayInfo: { lnAddress: 'alice@ln.example' },
         },
       }),
@@ -162,9 +168,30 @@ describe('toWalletPayment', () => {
 
   it('omits the Lightning address when the LNURL info has none', () => {
     const payment = toWalletPayment(
-      sdkPayment({ details: { type: 'lightning', invoice: 'lnbc1', paymentHash: 'dd', lnurlPayInfo: {} } }),
+      sdkPayment({
+        details: { type: 'lightning', invoice: 'lnbc1', htlcDetails: { paymentHash: 'dd' }, lnurlPayInfo: {} },
+      }),
     );
     expect(payment).not.toHaveProperty('lightningAddress');
+  });
+
+  it('reads the payment hash from the HTLC details and omits it when there are none', () => {
+    const withHash = sdkPayment({ details: { type: 'lightning', invoice: 'lnbc1', htlcDetails: { paymentHash: 'ee' } } });
+    expect(toWalletPayment(withHash)).toMatchObject({ paymentHash: 'ee' });
+    expect(toWalletPayment(sdkPayment({ details: { type: 'lightning', invoice: 'lnbc1' } }))).not.toHaveProperty(
+      'paymentHash',
+    );
+  });
+
+  it('keeps the payment hash of a Spark HTLC transfer but not its preimage', () => {
+    const payment = toWalletPayment(
+      sdkPayment({
+        method: 'spark',
+        details: { type: 'spark', htlcDetails: { paymentHash: 'ff'.repeat(32), preimage: '11'.repeat(32) } },
+      }),
+    );
+    expect(payment).toMatchObject({ method: 'spark', paymentHash: 'ff'.repeat(32) });
+    expect(JSON.stringify(payment)).not.toContain('11'.repeat(32));
   });
 
   it.each([
@@ -261,12 +288,12 @@ describe('targetFromParsed', () => {
   });
 
   describe('Spark', () => {
-    it('is a payment request for a mainnet Spark address', () => {
+    it('is a payment request for a mainnet Spark address (network "bitcoin")', () => {
       const input = {
         type: 'sparkAddress',
         address: 'spark1abc',
         identityPublicKey: OTHER_IDENTITY,
-        network: 'mainnet',
+        network: 'bitcoin',
       };
       expect(targetFromParsed(input as SdkInputType, NOW)).toEqual({
         kind: 'request',
@@ -283,6 +310,20 @@ describe('targetFromParsed', () => {
         network: 'regtest',
       };
       expect(targetFromParsed(input as SdkInputType, NOW)).toEqual({ kind: 'unsupported', reason: 'network' });
+    });
+
+    it('does not take the SDK connect network name "mainnet" for a parsed Spark network', () => {
+      const address = {
+        type: 'sparkAddress',
+        address: 'spark1abc',
+        identityPublicKey: OTHER_IDENTITY,
+        network: 'mainnet',
+      };
+      expect(targetFromParsed(address as SdkInputType, NOW)).toEqual({ kind: 'unsupported', reason: 'network' });
+      expect(targetFromParsed(sparkInvoiceInput({ network: 'mainnet' }), NOW)).toEqual({
+        kind: 'unsupported',
+        reason: 'network',
+      });
     });
 
     it('is a payment request for a Spark invoice with amount, description and expiry', () => {
@@ -662,7 +703,7 @@ describe('SparkSdk', () => {
       instance.prepareLnurlPay.mockResolvedValue({ amountSats: 2000, feeSats: BigInt(3), payRequest: PAY_REQUEST });
       const prepared = await sdk.prepare(lnurl, { amountSats: 2000, comment: '  thanks  ' });
       expect(instance.prepareLnurlPay).toHaveBeenCalledWith({
-        amountSats: 2000,
+        amount: BigInt(2000),
         payRequest: PAY_REQUEST,
         comment: 'thanks',
         validateSuccessActionUrl: true,
@@ -697,7 +738,9 @@ describe('SparkSdk', () => {
       instance.prepareSendPayment.mockResolvedValue(bolt11PrepareResponse(3, 1000));
       const target = targetFromParsed(bolt11Input(), NOW);
       const prepared = await sdk.prepare(target, { amountSats: 5 });
-      expect(instance.prepareSendPayment).toHaveBeenCalledWith({ paymentRequest: 'lnbc10u1pinvoice' });
+      expect(instance.prepareSendPayment).toHaveBeenCalledWith({
+        paymentRequest: { type: 'input', input: 'lnbc10u1pinvoice' },
+      });
       expect(prepared).toMatchObject({ kind: 'request', method: 'bolt11', feeSats: 3 });
     });
 
@@ -705,13 +748,23 @@ describe('SparkSdk', () => {
       instance.prepareSendPayment.mockResolvedValue(sparkPrepareResponse(0, BigInt(800)));
       const target: SendTarget = { kind: 'request', method: 'spark', paymentRequest: 'spark1abc' };
       await expect(sdk.prepare(target, { amountSats: 800 })).resolves.toMatchObject({ amountSats: 800 });
-      expect(instance.prepareSendPayment).toHaveBeenCalledWith({ paymentRequest: 'spark1abc', amount: BigInt(800) });
+      expect(instance.prepareSendPayment).toHaveBeenCalledWith({
+        paymentRequest: { type: 'input', input: 'spark1abc' },
+        amount: BigInt(800),
+      });
     });
 
     it('prepares an on-chain send', async () => {
       instance.prepareSendPayment.mockResolvedValue(onchainPrepareResponse());
       const target: SendTarget = { kind: 'onchain', paymentRequest: 'bc1q' };
-      await expect(sdk.prepare(target, { amountSats: 20_000 })).resolves.toMatchObject({ kind: 'onchain' });
+      await expect(sdk.prepare(target, { amountSats: 20_000 })).resolves.toMatchObject({
+        kind: 'onchain',
+        paymentRequest: 'bc1q',
+      });
+      expect(instance.prepareSendPayment).toHaveBeenCalledWith({
+        paymentRequest: { type: 'input', input: 'bc1q' },
+        amount: BigInt(20_000),
+      });
     });
 
     it.each([undefined, -1, 1.5, '10'])('refuses an amountless request without a valid amount (%p)', async (amount) => {
@@ -821,9 +874,14 @@ describe('SparkSdk', () => {
     });
 
     it('registers and reads the Lightning address', async () => {
-      const info = { lightningAddress: 'alice@app.dfx.swiss', lnurl: 'lnurl1', username: 'alice', description: 'd' };
+      const info: SdkLightningAddressInfo = {
+        lightningAddress: 'alice@app.dfx.swiss',
+        lnurl: { url: 'https://app.dfx.swiss/.well-known/lnurlp/alice', bech32: 'lnurl1alice' },
+        username: 'alice',
+        description: 'd',
+      };
       instance.registerLightningAddress.mockResolvedValue(info);
-      const expected = { address: 'alice@app.dfx.swiss', lnurl: 'lnurl1', username: 'alice' };
+      const expected = { address: 'alice@app.dfx.swiss', lnurl: 'lnurl1alice', username: 'alice' };
       await expect(sdk.registerLightningAddress('alice', 'Alice')).resolves.toEqual(expected);
       expect(instance.registerLightningAddress).toHaveBeenLastCalledWith({ username: 'alice', description: 'Alice' });
       await sdk.registerLightningAddress('alice.b-2');
@@ -851,16 +909,43 @@ describe('SparkSdk', () => {
       expect(instance.listUnclaimedDeposits).toHaveBeenCalledWith({});
     });
 
-    it('claims a deposit with a fixed fee ceiling', async () => {
-      instance.claimDeposit.mockResolvedValue({
-        payment: sdkPayment({ method: 'deposit', details: { type: 'deposit', txId: 'a' } }),
+    it('claims a deposit with a fixed on-chain fee ceiling and maps a settled claim', async () => {
+      const payment = sdkPayment({ method: 'deposit', details: { type: 'deposit', txId: 'a' } });
+      const response: SdkClaimDepositResponse = { outcome: { type: 'settled', payment } };
+      instance.claimDeposit.mockResolvedValue(response);
+      await expect(sdk.claimDeposit('a', 1, 500)).resolves.toEqual({
+        outcome: 'settled',
+        payment: expect.objectContaining({ method: 'deposit', txId: 'a' }),
       });
-      await expect(sdk.claimDeposit('a', 1, 500)).resolves.toMatchObject({ method: 'deposit', txId: 'a' });
       expect(instance.claimDeposit).toHaveBeenCalledWith({
         txid: 'a',
         vout: 1,
-        maxFee: { type: 'fixed', amount: 500 },
+        maxFee: { onchain: { type: 'fixed', amount: 500 } },
       });
+    });
+
+    it('reports a submitted claim without a payment', async () => {
+      const response: SdkClaimDepositResponse = { outcome: { type: 'submitted' } };
+      instance.claimDeposit.mockResolvedValue(response);
+      await expect(sdk.claimDeposit('a', 1, 500)).resolves.toEqual({ outcome: 'submitted' });
+    });
+
+    it.each([
+      [
+        { type: 'maxFeeExceeded', requiredFeeSats: 900, maxFeeSats: 500 },
+        { outcome: 'deferred', reason: 'max-fee-exceeded', requiredFeeSats: 900 },
+      ],
+      [{ type: 'noEarlyClaimAvailable' }, { outcome: 'deferred', reason: 'no-early-claim' }],
+      [{ type: 'providerDeclined', message: 'busy' }, { outcome: 'deferred', reason: 'provider-declined' }],
+      [{ type: 'somethingNew' }, { outcome: 'deferred', reason: 'unknown' }],
+    ])('reports a deferred claim (%p)', async (reason, expected) => {
+      instance.claimDeposit.mockResolvedValue({ outcome: { type: 'deferred', reason } });
+      await expect(sdk.claimDeposit('a', 1, 500)).resolves.toEqual(expected);
+    });
+
+    it('refuses an unknown claim outcome', async () => {
+      instance.claimDeposit.mockResolvedValue({ outcome: { type: 'somethingNew' } });
+      expectCode(await rejection(sdk.claimDeposit('a', 1, 500)), 'spark-claim-unknown');
     });
 
     it('refuses a claim without a fee ceiling', async () => {

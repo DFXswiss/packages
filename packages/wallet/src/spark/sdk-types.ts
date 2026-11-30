@@ -46,16 +46,24 @@ export interface SdkLnurlPayInfo {
   domain?: string;
 }
 
+/** `SparkHtlcDetails`: the payment hash of Lightning and Spark HTLC payments lives here, next to the preimage. */
+export interface SdkHtlcDetails {
+  paymentHash: string;
+  preimage?: string;
+  /** Seconds since the epoch. */
+  expiryTime?: number;
+  status?: string;
+}
+
 export type SdkPaymentDetails =
-  | { type: 'spark'; invoiceDetails?: { description?: string; invoice?: string } }
+  | { type: 'spark'; invoiceDetails?: { description?: string; invoice?: string }; htlcDetails?: SdkHtlcDetails }
   | { type: 'token'; metadata?: unknown; txHash?: string }
   | {
       type: 'lightning';
       description?: string;
-      preimage?: string;
       invoice: string;
-      paymentHash: string;
       destinationPubkey?: string;
+      htlcDetails?: SdkHtlcDetails;
       lnurlPayInfo?: SdkLnurlPayInfo;
     }
   | { type: 'withdraw'; txId: string }
@@ -102,12 +110,12 @@ export interface SdkBolt11Details {
 export type SdkInputType =
   | ({ type: 'bolt11Invoice' } & SdkBolt11Details)
   | { type: 'bitcoinAddress'; address: string; network: SdkBitcoinNetwork }
-  | { type: 'sparkAddress'; address: string; identityPublicKey: string; network: string }
+  | { type: 'sparkAddress'; address: string; identityPublicKey: string; network: SdkBitcoinNetwork }
   | {
       type: 'sparkInvoice';
       invoice: string;
       identityPublicKey: string;
-      network: string;
+      network: SdkBitcoinNetwork;
       amount?: SdkAmount;
       tokenIdentifier?: string;
       description?: string;
@@ -164,9 +172,59 @@ export interface SdkDepositInfo {
   claimError?: unknown;
 }
 
+/** `LnurlInfo`: the LNURL of a registered Lightning address as URL and as bech32 string. */
+export interface SdkLnurlInfo {
+  url: string;
+  bech32: string;
+}
+
+/** `PaymentRequest` of `prepareSendPayment`; the wallet only uses the `input` form. */
+export type SdkPaymentRequest = { type: 'input'; input: string };
+
+export interface SdkPrepareSendPaymentRequest {
+  paymentRequest: SdkPaymentRequest;
+  amount?: bigint;
+}
+
+export interface SdkPrepareLnurlPayRequest {
+  amount: bigint;
+  payRequest: SdkLnurlPayRequestDetails;
+  comment?: string;
+  validateSuccessActionUrl?: boolean;
+}
+
+/** `MaxFee` of `claimDeposit`. */
+export interface SdkMaxFee {
+  onchain:
+    | { type: 'fixed'; amount: number }
+    | { type: 'rate'; satPerVbyte: number }
+    | { type: 'networkRecommended'; leewaySatPerVbyte: number };
+  proportionalPpm?: number;
+}
+
+export interface SdkClaimDepositRequest {
+  txid: string;
+  vout: number;
+  maxFee?: SdkMaxFee;
+}
+
+export type SdkClaimDeferredReason =
+  | { type: 'maxFeeExceeded'; requiredFeeSats: number; maxFeeSats: number }
+  | { type: 'noEarlyClaimAvailable' }
+  | { type: 'providerDeclined'; message: string };
+
+export type SdkClaimDepositOutcome =
+  | { type: 'settled'; payment: SdkPayment }
+  | { type: 'submitted' }
+  | { type: 'deferred'; reason: SdkClaimDeferredReason };
+
+export interface SdkClaimDepositResponse {
+  outcome: SdkClaimDepositOutcome;
+}
+
 export interface SdkLightningAddressInfo {
   lightningAddress: string;
-  lnurl: string;
+  lnurl: SdkLnurlInfo;
   username: string;
   description: string;
 }
@@ -199,18 +257,13 @@ export interface BreezSdkInstance {
   }): Promise<{ payments: SdkPayment[] }>;
   getPayment(request: { paymentId: string }): Promise<{ payment: SdkPayment }>;
   parse(input: string): Promise<SdkInputType>;
-  prepareSendPayment(request: { paymentRequest: string; amount?: bigint }): Promise<SdkPrepareSendPaymentResponse>;
+  prepareSendPayment(request: SdkPrepareSendPaymentRequest): Promise<SdkPrepareSendPaymentResponse>;
   sendPayment(request: {
     prepareResponse: SdkPrepareSendPaymentResponse;
     options?: SdkSendPaymentOptions;
     idempotencyKey?: string;
   }): Promise<{ payment: SdkPayment }>;
-  prepareLnurlPay(request: {
-    amountSats: number;
-    payRequest: SdkLnurlPayRequestDetails;
-    comment?: string;
-    validateSuccessActionUrl?: boolean;
-  }): Promise<SdkPrepareLnurlPayResponse>;
+  prepareLnurlPay(request: SdkPrepareLnurlPayRequest): Promise<SdkPrepareLnurlPayResponse>;
   lnurlPay(request: {
     prepareResponse: SdkPrepareLnurlPayResponse;
     idempotencyKey?: string;
@@ -224,11 +277,7 @@ export interface BreezSdkInstance {
   registerLightningAddress(request: { username: string; description?: string }): Promise<SdkLightningAddressInfo>;
   getLightningAddress(): Promise<SdkLightningAddressInfo | undefined | null>;
   listUnclaimedDeposits(request: Record<string, never>): Promise<{ deposits: SdkDepositInfo[] }>;
-  claimDeposit(request: {
-    txid: string;
-    vout: number;
-    maxFee?: { type: 'fixed'; amount: number };
-  }): Promise<{ payment: SdkPayment }>;
+  claimDeposit(request: SdkClaimDepositRequest): Promise<SdkClaimDepositResponse>;
   signMessage(request: { message: string; compact: boolean }): Promise<{ pubkey: string; signature: string }>;
   updateUserSettings(request: { sparkPrivateModeEnabled?: boolean }): Promise<void>;
 }

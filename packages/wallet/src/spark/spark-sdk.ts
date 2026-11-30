@@ -7,9 +7,11 @@ import type {
   BreezSdkInstance,
   BreezSdkModule,
   SdkAmount,
+  SdkClaimDeferredReason,
   SdkDepositInfo,
   SdkEvent,
   SdkInputType,
+  SdkLightningAddressInfo,
   SdkLnurlPayRequestDetails,
   SdkOnchainFeeQuote,
   SdkPayment,
@@ -106,11 +108,12 @@ export function toWalletPayment(payment: SdkPayment): WalletPayment | undefined 
     case 'lightning':
       if (details.description) result.description = details.description;
       result.invoice = details.invoice;
-      result.paymentHash = details.paymentHash;
+      if (details.htlcDetails?.paymentHash) result.paymentHash = details.htlcDetails.paymentHash;
       if (details.lnurlPayInfo?.lnAddress) result.lightningAddress = details.lnurlPayInfo.lnAddress;
       break;
     case 'spark':
       if (details.invoiceDetails?.description) result.description = details.invoiceDetails.description;
+      if (details.htlcDetails?.paymentHash) result.paymentHash = details.htlcDetails.paymentHash;
       break;
     case 'withdraw':
     case 'deposit':
@@ -185,12 +188,13 @@ export function targetFromParsed(input: SdkInputType, now: number = Date.now()):
         expiresAt,
       };
     }
+    // Parsed Spark inputs report a `BitcoinNetwork` ('bitcoin' on mainnet), not the SDK `Network` of `connect`.
     case 'sparkAddress':
-      if (input.network !== SPARK_SDK_NETWORK) return unsupported('network');
+      if (input.network !== BITCOIN_NETWORK) return unsupported('network');
       return { kind: 'request', method: 'spark', paymentRequest: input.address };
     case 'sparkInvoice': {
       if (input.tokenIdentifier) return unsupported('token');
-      if (input.network !== SPARK_SDK_NETWORK) return unsupported('network');
+      if (input.network !== BITCOIN_NETWORK) return unsupported('network');
       const expiresAt = input.expiryTime ? input.expiryTime * 1000 : undefined;
       if (expiresAt !== undefined && expiresAt <= now) return unsupported('expired');
       const amountSats = input.amount === undefined ? undefined : toSats(input.amount);
@@ -358,6 +362,16 @@ export interface SparkLightningAddress {
   username: string;
 }
 
+/**
+ * Outcome of a deposit claim: `settled` carries the claim payment, `submitted` means the claim is under way, and
+ * `deferred` means it was not claimed now (for example because the fee exceeds `maxFeeSats`).
+ */
+export type SparkClaimResult =
+  | { outcome: 'settled'; payment: WalletPayment }
+  | { outcome: 'submitted' }
+  | { outcome: 'deferred'; reason: 'max-fee-exceeded'; requiredFeeSats: number }
+  | { outcome: 'deferred'; reason: 'no-early-claim' | 'provider-declined' | 'unknown' };
+
 export interface SparkSendOptions {
   /** Confirmation speed of an on-chain send; default `medium`. */
   speed?: OnchainSpeed;
@@ -372,6 +386,24 @@ export function toSparkDeposit(deposit: SdkDepositInfo): SparkDeposit {
     amountSats: toSats(deposit.amountSats),
     claimable: deposit.claimError === undefined || deposit.claimError === null,
   };
+}
+
+/** The SDK reports the LNURL as `LnurlInfo { url, bech32 }`; the wallet exposes the bech32 form. */
+function toSparkLightningAddress(info: SdkLightningAddressInfo): SparkLightningAddress {
+  return { address: info.lightningAddress, lnurl: info.lnurl.bech32, username: info.username };
+}
+
+function deferredClaim(reason: SdkClaimDeferredReason | undefined): SparkClaimResult {
+  switch (reason?.type) {
+    case 'maxFeeExceeded':
+      return { outcome: 'deferred', reason: 'max-fee-exceeded', requiredFeeSats: toSats(reason.requiredFeeSats) };
+    case 'noEarlyClaimAvailable':
+      return { outcome: 'deferred', reason: 'no-early-claim' };
+    case 'providerDeclined':
+      return { outcome: 'deferred', reason: 'provider-declined' };
+    default:
+      return { outcome: 'deferred', reason: 'unknown' };
+  }
 }
 
 /**
@@ -461,7 +493,7 @@ export class SparkSdk {
           throw new WalletError('spark-comment-too-long', 'The receiver does not accept a comment this long');
         }
         const response = await this.sdk.prepareLnurlPay({
-          amountSats,
+          amount: BigInt(amountSats),
           payRequest: target.payRequest,
           ...(comment ? { comment } : {}),
           validateSuccessActionUrl: true,
@@ -472,7 +504,7 @@ export class SparkSdk {
       case 'onchain': {
         const amount = target.amountSats === undefined ? BigInt(checkAmount(request.amountSats)) : undefined;
         const response = await this.sdk.prepareSendPayment({
-          paymentRequest: target.paymentRequest,
+          paymentRequest: { type: 'input', input: target.paymentRequest },
           ...(amount !== undefined ? { amount } : {}),
         });
         return preparedFromResponse(target.paymentRequest, response);
@@ -529,12 +561,12 @@ export class SparkSdk {
       throw new WalletError('spark-username-invalid', 'Lightning address usernames are lower-case letters and digits');
     }
     const info = await this.sdk.registerLightningAddress({ username, ...(description ? { description } : {}) });
-    return { address: info.lightningAddress, lnurl: info.lnurl, username: info.username };
+    return toSparkLightningAddress(info);
   }
 
   async lightningAddress(): Promise<SparkLightningAddress | undefined> {
     const info = await this.sdk.getLightningAddress();
-    return info ? { address: info.lightningAddress, lnurl: info.lnurl, username: info.username } : undefined;
+    return info ? toSparkLightningAddress(info) : undefined;
   }
 
   async unclaimedDeposits(): Promise<SparkDeposit[]> {
@@ -543,10 +575,26 @@ export class SparkSdk {
   }
 
   /** Claims an on-chain deposit, paying at most `maxFeeSats`. */
-  async claimDeposit(txid: string, vout: number, maxFeeSats: number): Promise<WalletPayment | undefined> {
+  async claimDeposit(txid: string, vout: number, maxFeeSats: number): Promise<SparkClaimResult> {
     const maxFee = checkAmount(maxFeeSats);
-    const { payment } = await this.sdk.claimDeposit({ txid, vout, maxFee: { type: 'fixed', amount: maxFee } });
-    return toWalletPayment(payment);
+    const { outcome } = await this.sdk.claimDeposit({
+      txid,
+      vout,
+      maxFee: { onchain: { type: 'fixed', amount: maxFee } },
+    });
+    switch (outcome.type) {
+      case 'settled': {
+        const payment = toWalletPayment(outcome.payment);
+        if (!payment) throw tokenRefused();
+        return { outcome: 'settled', payment };
+      }
+      case 'submitted':
+        return { outcome: 'submitted' };
+      case 'deferred':
+        return deferredClaim(outcome.reason);
+      default:
+        throw new WalletError('spark-claim-unknown', 'The SDK returned an unknown deposit claim outcome');
+    }
   }
 
   /** Signs with the Spark identity key; DFX login texts are refused so this can never produce a login proof. */
