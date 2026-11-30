@@ -26,6 +26,11 @@ export const SPARK_RETRY_JITTER = 0.2;
 export const SPARK_SEND_TIMEOUT_MS = 30_000;
 /** Delay of the history check after a failed send ("was it sent anyway?"). */
 export const SPARK_LATE_SENT_CHECK_MS = 15_000;
+/**
+ * Longest wait, from the send call, for the SDK to answer a timed-out send: afterwards the send is released as if
+ * it had answered (after one more late check if needed). A later answer is still taken for it.
+ */
+export const SPARK_SEND_ANSWER_MAX_MS = SPARK_SEND_TIMEOUT_MS + 2 * SPARK_LATE_SENT_CHECK_MS;
 /** Interval at which a pending send is read again with `getPayment` (SDK events usually settle it first). */
 export const SPARK_PENDING_CHECK_MS = 5_000;
 /** Number of regular `getPayment` reads of a pending send; afterwards SDK payment and `synced` events settle it. */
@@ -224,8 +229,10 @@ export type SparkSendOutcome =
 export interface SparkWalletEvents {
   state: SparkWalletState;
   /**
-   * A payment that succeeded after connect and was not announced before; once per payment id. Never one of this
-   * wallet's own sends: those are reported by `send` and the events below.
+   * A payment that succeeded after connect and was not announced before; once per payment id. This wallet's own
+   * sends are reported by `send` and the events below, and are never announced as `payment` unless the history
+   * cannot tell one apart from another same-amount send; then each held payment is announced once as `payment`
+   * (see `settleHeld`).
    */
   payment: WalletPayment;
   /** A send that was reported as failed but turned out to be sent; once per payment id. */
@@ -442,7 +449,10 @@ export class SparkWallet {
    * next connection of the same identity (reconnect, lock/unlock). After {@link SPARK_SEND_TIMEOUT_MS} the outcome is
    * `failed` with `timeout`; a send that still completes, that an SDK event matches by payment hash or invoice, or
    * that the history (or, once the send is released, the payments held for it) shows unambiguously later, is
-   * announced once as `sentAnyway`. The wallet's own sends are never announced as `payment`.
+   * announced once as `sentAnyway`. A timed-out send is released after {@link SPARK_SEND_ANSWER_MAX_MS} even if the
+   * SDK has not answered; a later answer is still announced once as `sentAnyway`. The wallet's own sends are never
+   * announced as `payment` unless the history cannot tell one apart from another same-amount send; then each held
+   * payment is announced once as `payment` (see `settleHeld`).
    */
   async send(prepared: PreparedSend, options: SparkSendOptions = {}): Promise<SparkSendOutcome> {
     const opened = this.current;
@@ -510,10 +520,16 @@ export class SparkWallet {
         return this.sendFailed(entry, classified, true);
       }
       if (classified.kind === 'timeout') {
+        // The SDK may never answer (only BOLT11 has a completion limit of its own): the wait for it ends after
+        // SPARK_SEND_ANSWER_MAX_MS, so that the send still leaves `outgoing` and its held payments are announced. A
+        // later answer is still handled by `lateSendResult`.
         const settled = () => {
+          clearTimeout(cap);
+          if (entry.sdkSettled) return;
           entry.sdkSettled = true;
           this.release(entry);
         };
+        const cap = setTimeout(settled, SPARK_SEND_ANSWER_MAX_MS - SPARK_SEND_TIMEOUT_MS);
         sending.then((payment) => {
           this.lateSendResult(entry, payment);
           settled();

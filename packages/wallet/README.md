@@ -29,8 +29,10 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
 - **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
   60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
   wins.
-- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced,
-  and neither are the wallet's own sends (their SDK events are matched to the running or failed `send`).
+- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced.
+  The wallet's own sends (their SDK events are matched to the running or failed `send`) are never announced as
+  `payment` unless the history cannot tell one apart from another same-amount send; then each held payment is
+  announced once as `payment` (see **Sending**).
 - **Amounts:** an amount from a BIP-21 URI (`amountFromUri`) is sent with the payment for addresses and
   amountless invoices; only an invoice that encodes its own amount is prepared without one.
 - **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
@@ -40,7 +42,8 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
   another device's send and is left to the history check. A payment the SDK still has in flight is reported as
   `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
   lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
-  times out after 30 s; one that still completes is announced once as `sentAnyway`. The history check matches by
+  times out after 30 s; one that still completes is announced once as `sentAnyway`. If the SDK has not answered
+  60 s after the call, the send is released anyway; a later answer is still announced. The history check matches by
   invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
   never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
   the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
