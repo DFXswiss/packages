@@ -1,5 +1,12 @@
-import { Transaction } from '@scure/btc-signer';
+import { selectUTXO, Transaction } from '@scure/btc-signer';
 import { base64 } from '@scure/base';
+
+// Partial mock: everything stays the real library; selectUTXO is wrapped so that a test can make the coin
+// selection throw (its error path cannot be reached with valid inputs).
+jest.mock('@scure/btc-signer', () => {
+  const actual = jest.requireActual('@scure/btc-signer');
+  return { ...actual, selectUTXO: jest.fn(actual.selectUTXO) };
+});
 import { KeyRing } from '../derivation/keyring';
 import {
   bitcoinOutputScript,
@@ -389,6 +396,23 @@ describe('buildBitcoinSendPsbt', () => {
     expect(() => build(foreign)).toThrow(WalletError);
     // The previous transaction pays another amount than the UTXO claims.
     expectWalletError(() => build({ value: 30_000 }), 'previous-output-mismatch');
+  });
+
+  it('reports a failing coin selection as invalid-utxo', () => {
+    const cause = new Error('selection exploded');
+    (selectUTXO as jest.MockedFunction<typeof selectUTXO>).mockImplementationOnce(() => {
+      throw cause;
+    });
+    let error: unknown;
+    try {
+      buildBitcoinSendPsbt(regtestRing(), { to: DESTINATION, amount: 10_000, feeRate: 1, utxos, changeIndex: 0 });
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(WalletError);
+    expect((error as WalletError).code).toBe('invalid-utxo');
+    expect((error as WalletError).message).toBe('Coin selection failed');
+    expect((error as Error & { cause?: unknown }).cause).toBe(cause);
   });
 
   it('refuses addresses of other networks, unknown inputs and bad parameters', () => {

@@ -36,6 +36,5 @@ module.exports = [
   'src/signing/auto-signer.ts', // lines 62, 78 uncovered
   'src/signing/bip322.ts', // lines 142, 159-160 uncovered
   'src/signing/bitcoin-message.ts', // lines 18-21 uncovered
-  'src/signing/bitcoin-psbt.ts', // coin-selection error path (catch of selectUTXO) uncovered
   'src/util/kv-store.ts', // browser storage backends (lines 79-161) untested, ~40 % covered
 ];

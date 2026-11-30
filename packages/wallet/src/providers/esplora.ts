@@ -124,8 +124,8 @@ export class EsploraClient {
   }
 
   /**
-   * Full transaction as raw hex (`GET /tx/:txid/hex`), e.g. `BitcoinUtxo.rawTransaction`. Only the hex format is
-   * checked here; that it hashes to `txid` is checked by the signer.
+   * Full transaction as raw hex (`GET /tx/:txid/hex`), e.g. `BitcoinSpendableUtxo.rawTransaction`. Only the hex
+   * format is checked here; that it hashes to `txid` is checked by the signer.
    */
   async rawTransaction(txid: string): Promise<string> {
     const hex = (await this.text(`/tx/${checkTxid(txid)}/hex`)).trim();
