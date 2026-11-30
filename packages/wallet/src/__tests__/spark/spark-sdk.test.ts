@@ -979,6 +979,13 @@ describe('SparkSdk', () => {
       });
     });
 
+    it('refuses a settled claim whose payment is a token payment', async () => {
+      const payment = sdkPayment({ method: 'token', details: undefined });
+      const response: SdkClaimDepositResponse = { outcome: { type: 'settled', payment } };
+      instance.claimDeposit.mockResolvedValue(response);
+      expectCode(await rejection(sdk.claimDeposit('a', 1, 500)), 'spark-token-unsupported');
+    });
+
     it('reports a submitted claim without a payment', async () => {
       const response: SdkClaimDepositResponse = { outcome: { type: 'submitted' } };
       instance.claimDeposit.mockResolvedValue(response);
