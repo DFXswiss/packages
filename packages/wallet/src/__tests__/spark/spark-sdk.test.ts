@@ -12,6 +12,7 @@ import {
   PreparedSend,
   preparedFromResponse,
   SendTarget,
+  SPARK_BOLT11_COMPLETION_TIMEOUT_SECS,
   SPARK_HISTORY_LIMIT,
   SPARK_STORAGE_PREFIX,
   SparkSdk,
@@ -797,13 +798,17 @@ describe('SparkSdk', () => {
       expect(instance.lnurlPay).toHaveBeenCalledWith({ prepareResponse: response });
     });
 
-    it('pays BOLT11 over Lightning', async () => {
+    it('pays BOLT11 over Lightning and lets the SDK wait for completion', async () => {
       instance.sendPayment.mockResolvedValue({ payment: sent });
       const prepared = preparedFromResponse('lnbc1', bolt11PrepareResponse());
       await sdk.send(prepared, { idempotencyKey: 'ignored' });
       expect(instance.sendPayment).toHaveBeenCalledWith({
         prepareResponse: prepared.response,
-        options: { type: 'bolt11Invoice', preferSpark: false },
+        options: {
+          type: 'bolt11Invoice',
+          preferSpark: false,
+          completionTimeoutSecs: SPARK_BOLT11_COMPLETION_TIMEOUT_SECS,
+        },
       });
     });
 

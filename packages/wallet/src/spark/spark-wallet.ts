@@ -26,6 +26,10 @@ export const SPARK_RETRY_JITTER = 0.2;
 export const SPARK_SEND_TIMEOUT_MS = 30_000;
 /** Delay of the history check after a failed send ("was it sent anyway?"). */
 export const SPARK_LATE_SENT_CHECK_MS = 15_000;
+/** Interval at which a pending send is read again with `getPayment` (SDK events usually settle it first). */
+export const SPARK_PENDING_CHECK_MS = 5_000;
+/** Number of `getPayment` reads of a pending send; afterwards only the SDK events settle it. */
+export const SPARK_PENDING_CHECKS = 60;
 /** Payments the wallet held at connect (this many, newest first) are never announced as new. */
 export const SPARK_KNOWN_PAYMENTS = 100;
 /** How far before the send call a payment found by the late check may be dated (clock skew). */
@@ -216,7 +220,10 @@ export interface SparkWalletState {
 }
 
 export type SparkSendOutcome =
+  /** The payment completed. */
   | { outcome: 'paid'; payment: WalletPayment }
+  /** The SDK accepted the payment but it has not completed yet; see `pendingCompleted`/`pendingFailed`. */
+  | { outcome: 'pending'; payment: WalletPayment }
   | { outcome: 'insufficient' }
   | { outcome: 'expired' }
   | { outcome: 'failed'; error: SparkErrorClass; minimumSats?: number };
@@ -227,6 +234,10 @@ export interface SparkWalletEvents {
   payment: WalletPayment;
   /** A send that was reported as failed but turned out to be sent; once per payment id. */
   sentAnyway: WalletPayment;
+  /** A send that was reported as `pending` and has completed; once per payment id. */
+  pendingCompleted: WalletPayment;
+  /** A send that was reported as `pending` and has failed; once per payment id. */
+  pendingFailed: WalletPayment;
   /** Unclaimed on-chain deposits as the SDK reports them. */
   deposits: SparkDeposit[];
 }
@@ -271,8 +282,10 @@ export class SparkWallet {
   private run = 0;
   private current?: Opened;
   private stateValue: SparkWalletState = { status: 'idle', attempt: 0 };
+  /** Ids of payments held at connect, sent by this wallet or already announced; none is announced again. */
   private readonly seen = new Set<string>();
-  private readonly announcedSentAnyway = new Set<string>();
+  /** Sends still in flight, by payment id, with the outcome `send` reported for them. */
+  private readonly pendingSends = new Map<string, 'pending' | 'failed'>();
 
   constructor(private readonly options: SparkWalletOptions) {
     this.loader = options.loader ?? sharedSparkSdkLoader();
@@ -368,7 +381,9 @@ export class SparkWallet {
   }
 
   /**
-   * Pays a prepared send. After {@link SPARK_SEND_TIMEOUT_MS} the outcome is `failed` with `timeout`; a send that
+   * Pays a prepared send. Only a `completed` payment is `paid`. A payment the SDK returns as `pending` is reported
+   * as `pending` and followed through SDK events and `getPayment` until it is announced once as `pendingCompleted`
+   * or `pendingFailed`. After {@link SPARK_SEND_TIMEOUT_MS} the outcome is `failed` with `timeout`; a send that
    * still completes, or that the history shows later, is announced once as `sentAnyway`.
    */
   async send(prepared: PreparedSend, options: SparkSendOptions = {}): Promise<SparkSendOutcome> {
@@ -383,17 +398,70 @@ export class SparkWallet {
       this.seen.add(payment.id);
       if (payment.status === 'failed') return this.sendFailed(prepared, { kind: 'unknown' }, run, started);
       this.refresh().catch(ignore);
-      return { outcome: 'paid', payment };
+      if (payment.status === 'completed') return { outcome: 'paid', payment };
+      this.track(run, payment, 'pending');
+      return { outcome: 'pending', payment };
     } catch (error) {
       const classified = classifySparkError(error);
       if (classified.kind === 'timeout') {
-        sending.then((payment) => this.announceSentAnyway(run, payment), ignore);
+        sending.then((payment) => this.lateSendResult(run, payment), ignore);
       }
       return this.sendFailed(prepared, classified, run, started);
     }
   }
 
   // -------------------------------------------------------------------------------------------------------------
+  // Pending and late sends
+
+  /** Follows a send that is still in flight; `reported` is the outcome `send` gave for it. */
+  private track(run: number, payment: WalletPayment, reported: 'pending' | 'failed'): void {
+    if (run !== this.run) return;
+    this.seen.add(payment.id);
+    this.pendingSends.set(payment.id, reported);
+    this.followPending(payment.id).catch(ignore);
+  }
+
+  /** Reads a pending send again until it settles, the wallet closes, or {@link SPARK_PENDING_CHECKS} reads pass. */
+  private async followPending(id: string): Promise<void> {
+    for (let check = 0; check < SPARK_PENDING_CHECKS; check++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, SPARK_PENDING_CHECK_MS));
+      const opened = this.current;
+      if (!opened || !this.pendingSends.has(id)) return;
+      this.settlePending(await opened.sdk.getPayment(id).catch(ignore));
+    }
+  }
+
+  /**
+   * Settles a followed send once it is `completed` or `failed`: a send reported as `pending` is announced as
+   * `pendingCompleted`/`pendingFailed`, one reported as failed only as `sentAnyway` when it completed. Returns
+   * whether `payment` is a followed send.
+   */
+  private settlePending(payment: WalletPayment | undefined): boolean {
+    const reported = payment && this.pendingSends.get(payment.id);
+    if (!payment || !reported) return false;
+    if (payment.status === 'pending') return true;
+    this.pendingSends.delete(payment.id);
+    if (reported === 'pending') {
+      this.emitter.emit(payment.status === 'completed' ? 'pendingCompleted' : 'pendingFailed', payment);
+    } else if (payment.status === 'completed') {
+      this.emitter.emit('sentAnyway', payment);
+    }
+    this.refresh().catch(ignore);
+    return true;
+  }
+
+  /** A send reported as failed turned up: announce it if it completed, follow it if it is still pending. */
+  private lateSendResult(run: number, payment: WalletPayment): void {
+    if (payment.status === 'pending') this.track(run, payment, 'failed');
+    else this.announceSentAnyway(run, payment);
+  }
+
+  /** Announces a completed send once; never a payment the wallet already knew or announced. */
+  private announceSentAnyway(run: number, payment: WalletPayment): void {
+    if (run !== this.run || payment.status !== 'completed' || this.seen.has(payment.id)) return;
+    this.seen.add(payment.id);
+    this.emitter.emit('sentAnyway', payment);
+  }
 
   private sendFailed(
     prepared: PreparedSend,
@@ -420,15 +488,16 @@ export class SparkWallet {
     const opened = this.current;
     if (run !== this.run || !opened) return;
     const payments = await opened.sdk.listPayments({ limit: 20 });
-    const match = payments.find((payment) => matchesSend(payment, prepared, started - LATE_SENT_SKEW_MS));
-    if (match) this.announceSentAnyway(run, match);
-  }
-
-  private announceSentAnyway(run: number, payment: WalletPayment): void {
-    if (run !== this.run || payment.status === 'failed' || this.announcedSentAnyway.has(payment.id)) return;
-    this.announcedSentAnyway.add(payment.id);
-    this.seen.add(payment.id);
-    this.emitter.emit('sentAnyway', payment);
+    const since = started - LATE_SENT_SKEW_MS;
+    // Payments known at connect, sent or announced by this wallet are never taken for this send.
+    const candidates = payments.filter(
+      (payment) => payment.direction === 'send' && payment.status !== 'failed' && !this.seen.has(payment.id),
+    );
+    const exact = candidates.find((payment) => matchSend(payment, prepared, since) === 'exact');
+    const likely = candidates.filter((payment) => matchSend(payment, prepared, since) === 'likely');
+    // Without an invoice or payment hash, only an unambiguous candidate is taken.
+    const match = exact ?? (likely.length === 1 ? likely[0] : undefined);
+    if (match) this.lateSendResult(run, match);
   }
 
   private async open(run: number, keys: KeyRing, stage: { value: SparkConnectStage }): Promise<Opened> {
@@ -494,9 +563,16 @@ export class SparkWallet {
       case 'synced':
         this.refresh().catch(ignore);
         break;
-      case 'paymentSucceeded': {
+      case 'paymentSucceeded':
+      case 'paymentFailed': {
         const payment = toWalletPayment(event.payment);
-        if (payment && !this.seen.has(payment.id)) {
+        const succeeded = event.type === 'paymentSucceeded';
+        if (
+          payment &&
+          !this.settlePending({ ...payment, status: succeeded ? 'completed' : 'failed' }) &&
+          succeeded &&
+          !this.seen.has(payment.id)
+        ) {
           this.seen.add(payment.id);
           this.emitter.emit('payment', payment);
         }
@@ -519,7 +595,7 @@ export class SparkWallet {
     const opened = this.current;
     this.current = undefined;
     this.seen.clear();
-    this.announcedSentAnyway.clear();
+    this.pendingSends.clear();
     if (!opened) return;
     await opened.unsubscribe().catch(ignore);
     await opened.sdk.disconnect().catch(ignore);
@@ -614,13 +690,32 @@ const SEND_METHODS: Readonly<Record<ReturnType<typeof methodOf>, WalletPayment['
   onchain: 'withdraw',
 };
 
-/** Whether `payment` is the send of `prepared` made at or after `since`. */
-function matchesSend(payment: WalletPayment, prepared: PreparedSend, since: number): boolean {
-  if (payment.direction !== 'send' || payment.status === 'failed') return false;
-  if (prepared.kind === 'request' && prepared.method === 'bolt11') return payment.invoice === prepared.paymentRequest;
-  return (
+/** Payment hash of the invoice a BOLT11 or LNURL send pays, as the SDK reported it when preparing. */
+function invoiceHashOf(prepared: PreparedSend): string | undefined {
+  const details: unknown =
+    prepared.kind === 'lnurl'
+      ? prepared.response.invoiceDetails
+      : prepared.response.paymentMethod.type === 'bolt11Invoice'
+        ? prepared.response.paymentMethod.invoiceDetails
+        : undefined;
+  const hash = (details as { paymentHash?: unknown } | null | undefined)?.paymentHash;
+  return typeof hash === 'string' ? hash : undefined;
+}
+
+/**
+ * How `payment` (a send) matches `prepared`: `exact` by payment hash or BOLT11 invoice; `likely` by method, amount
+ * and a date at or after `since` when the send has no invoice to match by.
+ */
+function matchSend(payment: WalletPayment, prepared: PreparedSend, since: number): 'exact' | 'likely' | undefined {
+  const hash = invoiceHashOf(prepared);
+  if (hash !== undefined && payment.paymentHash === hash) return 'exact';
+  if (prepared.kind === 'request' && prepared.method === 'bolt11') {
+    return payment.invoice === prepared.paymentRequest ? 'exact' : undefined;
+  }
+  if (hash !== undefined) return undefined;
+  const likely =
     payment.method === SEND_METHODS[methodOf(prepared)] &&
     payment.amountSats === prepared.amountSats &&
-    payment.timestamp >= since
-  );
+    payment.timestamp >= since;
+  return likely ? 'likely' : undefined;
 }

@@ -28,6 +28,12 @@ export const SPARK_STORAGE_PREFIX = 'dfx-wallet-spark';
 /** Default page size of the payment history. */
 export const SPARK_HISTORY_LIMIT = 100;
 
+/**
+ * How long the SDK waits for a BOLT11 payment to complete before it returns it as `pending`. It stays below the
+ * wallet's 30 s send deadline so that the SDK answers in time.
+ */
+export const SPARK_BOLT11_COMPLETION_TIMEOUT_SECS = 20;
+
 const BITCOIN_NETWORK = 'bitcoin';
 const LIGHTNING_USERNAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -514,7 +520,11 @@ export class SparkSdk {
     }
   }
 
-  /** Pays a prepared send. BOLT11 goes over Lightning (`preferSpark: false`); Spark transfers are idempotent. */
+  /**
+   * Pays a prepared send. BOLT11 goes over Lightning (`preferSpark: false`) and the SDK waits up to
+   * {@link SPARK_BOLT11_COMPLETION_TIMEOUT_SECS} for it to complete; Spark transfers are idempotent. The returned
+   * payment may still be `pending` (on-chain and Spark sends are asynchronous; LNURL has no completion timeout).
+   */
   async send(prepared: PreparedSend, options: SparkSendOptions = {}): Promise<WalletPayment> {
     let payment: SdkPayment;
     if (prepared.kind === 'lnurl') {
@@ -527,7 +537,11 @@ export class SparkSdk {
     } else if (prepared.method === 'bolt11') {
       ({ payment } = await this.sdk.sendPayment({
         prepareResponse: prepared.response,
-        options: { type: 'bolt11Invoice', preferSpark: false },
+        options: {
+          type: 'bolt11Invoice',
+          preferSpark: false,
+          completionTimeoutSecs: SPARK_BOLT11_COMPLETION_TIMEOUT_SECS,
+        },
       }));
     } else {
       ({ payment } = await this.sdk.sendPayment({

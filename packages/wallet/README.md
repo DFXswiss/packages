@@ -30,8 +30,13 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
   60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
   wins.
 - **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced.
-- **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`), and Spark transfers carry an idempotency key.
-  A send times out after 30 s; one that still goes through is announced as `sentAnyway`.
+- **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
+  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment. A payment the SDK
+  still has in flight is reported as `pending` and followed (SDK events and `getPayment`) until it is announced
+  once as `pendingCompleted` or `pendingFailed`. A send times out after 30 s; one that still completes is
+  announced once as `sentAnyway`. The history check matches by invoice or payment hash where known, otherwise
+  only an unambiguous send of the same method and amount, and never a payment the wallet already knew or
+  announced.
 - **Private mode:** Spark private mode is turned on at every connect, never off.
 - **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
   include a seed, a preimage or SDK error text.
