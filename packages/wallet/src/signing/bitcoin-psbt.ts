@@ -17,8 +17,8 @@ import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../uti
 import { WalletError } from '../util/errors';
 
 /**
- * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0), on mainnet, testnet4
- * and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
+ * Bitcoin send transactions of the wallet's BIP-84 account as PSBT (BIP-174, version 0; version 2 is refused), on
+ * mainnet, testnet4 and regtest. Every input must be a P2WPKH output of the ring's own receive or change chain; inputs are
  * signed with SIGHASH_ALL only. The app shows {@link describeBitcoinPsbt} to the user before it signs.
  *
  * Every input must carry its full previous transaction (`nonWitnessUtxo`) besides the `witnessUtxo`: its hash must
@@ -41,7 +41,8 @@ export interface BitcoinSpendableUtxo {
   /**
    * The full transaction that created the output, raw hex (with or without witness data, e.g. Esplora
    * `tx/:txid/hex`). It goes into the PSBT as `nonWitnessUtxo`; its hash must be `txid` and its output `vout`
-   * must pay `value` to `address`, otherwise signing refuses the PSBT.
+   * must pay `value` to `address`, otherwise {@link buildBitcoinSendPsbt} already refuses the UTXO, like
+   * {@link signBitcoinPsbt} the PSBT.
    */
   rawTransaction: string;
 }
@@ -119,7 +120,10 @@ export function bitcoinOutputScript(address: string, network: BitcoinNetwork): U
 /**
  * Builds the unsigned PSBT of a payment: coin selection over `utxos`, one output to `to`, the change (if it is
  * above the dust limit) to change index `changeIndex`. Inputs and the change output carry their BIP-32
- * derivation, so hardware signers and {@link signBitcoinPsbt} find the keys without searching.
+ * derivation, so hardware signers and {@link signBitcoinPsbt} find the keys without searching. A UTXO without a
+ * readable raw previous transaction is `invalid-utxo`; one whose previous transaction does not hash to its txid is
+ * `previous-transaction-mismatch`, and one whose output `vout` there does not pay `value` to `address` is
+ * `previous-output-mismatch` (the checks of {@link describeBitcoinPsbt}).
  */
 export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest): BitcoinSendPsbt {
   const network = keys.bitcoinNetwork;
@@ -227,13 +231,12 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * (`unsupported-sighash`), an input without its previous transaction (`missing-previous-transaction`), a previous
  * transaction whose hash is not the input's txid (`previous-transaction-mismatch`), or a witness UTXO that differs
  * from output `vout` of the previous transaction in script or amount, or a `vout` the previous transaction does not
- * have (`previous-output-mismatch`). The two mismatch checks run on the raw PSBT before `@scure/btc-signer` decodes
- * it and again on the decoded one. The library refuses a witness UTXO that differs from its previous transaction as
- * well (as an unparsable PSBT), so the raw check keeps that refusal's code; it does not check the txid of a previous
- * transaction at all, which only this module does. A PSBT that cannot be decoded, has no inputs or outputs, or pays
- * out more than its inputs is `invalid-psbt`; a malformed PSBT may also be refused with one of the mismatch codes
- * (e.g. a version 2 input without its txid). The input amounts, and so the fee, are those of the previous
- * transactions.
+ * have (`previous-output-mismatch`). Both checks run on the PSBT as `@scure/btc-signer` decodes it; the library does
+ * not check the txid of a previous transaction itself. It does refuse a witness UTXO that differs from its previous
+ * transaction, but only as an undecodable PSBT: such a refusal is checked again on the raw PSBT, so that it keeps the
+ * code `previous-output-mismatch` (or `previous-transaction-mismatch`, if the raw PSBT shows that as well). Any other
+ * PSBT that cannot be decoded, a PSBT of version 2, one without inputs or outputs, or one that pays out more than its
+ * inputs is `invalid-psbt`. The input amounts, and so the fee, are those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -263,23 +266,32 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Decodes the PSBT with `@scure/btc-signer`. Before that, {@link checkPreviousOutputs} compares every input's witness
- * UTXO with its previous transaction on the raw bytes: `Transaction.fromPSBT` itself refuses an input whose
- * `witnessUtxo` differs from output `vout` of its `nonWitnessUtxo`, and that refusal would otherwise only surface as
- * `invalid-psbt`, indistinguishable from a malformed PSBT.
+ * Decodes the PSBT (version 0) with `@scure/btc-signer`. `Transaction.fromPSBT` refuses an input whose `witnessUtxo`
+ * differs from output `vout` of its `nonWitnessUtxo` like any malformed PSBT; when it refuses, {@link
+ * checkPreviousOutputs} looks for that mismatch on the raw bytes, so that it is not reported as `invalid-psbt`.
+ *
+ * Version 2 (BIP-370) is refused: `@scure/btc-signer` reads PSBT_IN_PREVIOUS_TXID in display order instead of the
+ * internal byte order BIP-370 specifies, so it would sign another outpoint than a conforming builder names, and it
+ * cannot write a signed version 2 transaction as version 0.
  */
 function parsePsbt(psbt: string | Uint8Array): Transaction {
-  const bytes = orInvalidPsbt(() => (isBytes(psbt) ? psbt : base64.decode(psbt)));
-  checkPreviousOutputs(bytes);
-  return orInvalidPsbt(() => Transaction.fromPSBT(bytes));
-}
-
-function orInvalidPsbt<T>(parse: () => T): T {
+  let bytes: Uint8Array;
+  let tx: Transaction;
   try {
-    return parse();
+    bytes = isBytes(psbt) ? psbt : base64.decode(psbt);
   } catch (error) {
     throw new WalletError('invalid-psbt', 'The PSBT could not be parsed', { cause: error });
   }
+  try {
+    tx = Transaction.fromPSBT(bytes);
+  } catch (error) {
+    checkPreviousOutputs(bytes);
+    throw new WalletError('invalid-psbt', 'The PSBT could not be parsed', { cause: error });
+  }
+  if (tx.opts.PSBTVersion !== 0) {
+    throw new WalletError('invalid-psbt', `PSBT version ${tx.opts.PSBTVersion} is not supported, only version 0`);
+  }
+  return tx;
 }
 
 /** The fields of a previous transaction (`nonWitnessUtxo`) the checks use; `@scure/btc-signer`'s decoding has them. */
@@ -293,9 +305,8 @@ interface PreviousTransaction {
 
 /** An input as read from the raw PSBT by {@link readPsbtInputs}. */
 interface RawPsbtInput {
-  /** Display (big-endian) order; empty if the PSBT does not name it. */
+  /** Display (big-endian) order. */
   txid: Uint8Array;
-  /** -1 if the PSBT does not name it. */
   index: number;
   witnessUtxo?: { script: Uint8Array; amount: bigint };
   previous?: PreviousTransaction;
@@ -304,12 +315,10 @@ interface RawPsbtInput {
 const PSBT_MAGIC = Uint8Array.of(0x70, 0x73, 0x62, 0x74, 0xff);
 
 /**
- * Runs the previous-transaction checks of {@link provenAmount} on every input of the raw PSBT that carries both a
- * witness UTXO and a previous transaction, so that a witness UTXO that differs from the spent output is refused with
- * `previous-output-mismatch` before `@scure/btc-signer` refuses the same PSBT as unparsable. A previous transaction of
- * another txid, which the library accepts, is refused here with `previous-transaction-mismatch` and, should this
- * reader miss it, by {@link ownInputs} on the decoded PSBT. Inputs that lack either are left to {@link ownInputs}
- * (`missing-previous-transaction`, `foreign-input`); a PSBT this reader cannot read is left to the library.
+ * Runs the previous-transaction checks of {@link provenAmount} on every input of a raw PSBT that `@scure/btc-signer`
+ * refused, if it carries both a witness UTXO and a previous transaction, so that a witness UTXO that differs from the
+ * spent output is refused with `previous-output-mismatch` instead of `invalid-psbt`. A PSBT this reader cannot read
+ * passes without a refusal and stays `invalid-psbt`.
  */
 function checkPreviousOutputs(psbt: Uint8Array): void {
   readPsbtInputs(psbt).forEach((input, i) => {
@@ -320,29 +329,22 @@ function checkPreviousOutputs(psbt: Uint8Array): void {
 }
 
 /**
- * The outpoints, witness UTXOs and previous transactions of the PSBT's inputs (BIP-174 version 0 and BIP-370
- * version 2), read without any validation beyond the encoding. Returns no inputs for bytes it cannot read.
+ * The outpoints, witness UTXOs and previous transactions of the inputs of a version 0 PSBT (BIP-174), read without
+ * any validation beyond the encoding. Returns no inputs for bytes it cannot read, and for a PSBT without an unsigned
+ * transaction (such as version 2).
  */
 function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
   try {
     const reader = new ByteReader(psbt);
     if (!equalBytes(reader.bytes(PSBT_MAGIC.length), PSBT_MAGIC)) return [];
     let outpoints: { txid: Uint8Array; index: number }[] = [];
-    let count = 0;
     for (const [key, value] of reader.map()) {
-      switch (key) {
-        case '00': // PSBT_GLOBAL_UNSIGNED_TX (version 0)
-          outpoints = decodeTransaction(value).inputs;
-          count = outpoints.length;
-          break;
-        case '04': // PSBT_GLOBAL_INPUT_COUNT (version 2)
-          count = new ByteReader(value).compactSize();
-          break;
-      }
+      // PSBT_GLOBAL_UNSIGNED_TX
+      if (key === '00') outpoints = decodeTransaction(value).inputs;
     }
     const inputs: RawPsbtInput[] = [];
-    for (let i = 0; i < count; i++) {
-      const input: RawPsbtInput = { txid: outpoints[i]?.txid ?? new Uint8Array(), index: outpoints[i]?.index ?? -1 };
+    for (const { txid, index } of outpoints) {
+      const input: RawPsbtInput = { txid, index };
       for (const [key, value] of reader.map()) {
         switch (key) {
           case '00': // PSBT_IN_NON_WITNESS_UTXO
@@ -354,16 +356,6 @@ function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
             input.witnessUtxo = { amount: utxo.u64(), script: utxo.varBytes() };
             break;
           }
-          case '0e':
-            // PSBT_IN_PREVIOUS_TXID (version 2). BIP-370 specifies internal (little-endian) byte order, but
-            // @scure/btc-signer writes and reads the 32 bytes unreversed, i.e. in display (big-endian) order, and
-            // uses them as the display-order txid its version 0 decoding yields as well. Taken unchanged here, so
-            // this check compares the same txid the library signs, for both versions.
-            input.txid = value;
-            break;
-          case '0f': // PSBT_IN_OUTPUT_INDEX (version 2)
-            input.index = new ByteReader(value).uint(4);
-            break;
         }
       }
       inputs.push(input);
@@ -406,7 +398,10 @@ function decodeTransaction(raw: Uint8Array): PreviousTransaction {
   return { version, inputs, outputs, lockTime: reader.uint(4) };
 }
 
-/** Sequential little-endian reads that throw at the end of the data. Every read consumes at least one byte. */
+/**
+ * Sequential little-endian reads that throw at the end of the data. `compactSize()`, `varBytes()` and `map()` consume
+ * at least one byte each, so every loop over the data that starts with one of them ends.
+ */
 class ByteReader {
   private readonly data: Uint8Array;
   private offset = 0;
@@ -575,9 +570,9 @@ function summarize(
   const btcNetwork = btcSignerNetwork(network);
   const fingerprint = masterFingerprint(keys);
 
-  // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim. A decoded PSBT
-  // always names each input's txid and index and each output's script and amount: version 0 takes them from the
-  // unsigned transaction, and for version 2 `Transaction.fromPSBT` refuses a map without them.
+  // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim. A decoded version 0
+  // PSBT always names each input's txid and index and each output's script and amount: `Transaction.fromPSBT` takes
+  // them from the unsigned transaction.
   const inputs = owned.map(({ key, amount }, i) => {
     const input = tx.getInput(i);
     return {
@@ -600,7 +595,7 @@ function summarize(
       change = own?.chain === 1;
     }
     outputs.push({
-      address: tx.getOutputAddress(i, btcNetwork),
+      address: outputAddress(tx, i, btcNetwork),
       script: bytesToHex(script),
       amount: output.amount as bigint,
       change,
@@ -611,6 +606,18 @@ function summarize(
   const totalOut = outputs.reduce((sum, output) => sum + output.amount, 0n);
   if (totalOut > totalIn) throw new WalletError('invalid-psbt', 'The outputs exceed the inputs');
   return { network, inputs, outputs, fee: totalIn - totalOut };
+}
+
+/**
+ * The address of output `i`, or `undefined` if its script has none. `getOutputAddress` throws for a script of a known
+ * type with an invalid content (e.g. a taproot key that is not on the curve), which has no address either.
+ */
+function outputAddress(tx: Transaction, i: number, network: BTC_NETWORK): string | undefined {
+  try {
+    return tx.getOutputAddress(i, network);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The key named by a BIP-32 derivation entry of this ring's master and BIP-84 account, verified by derivation. */

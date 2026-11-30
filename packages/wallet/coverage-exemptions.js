@@ -26,7 +26,6 @@ module.exports = [
   'src/providers/blocklist.ts', // line 33 (one function) uncovered
   'src/providers/chain-registry.ts', // lines 43, 79 uncovered
   'src/providers/dfx-data.ts', // line 30 and one function uncovered
-  'src/providers/esplora.ts', // branches in lines 84-101, 163 uncovered
   'src/providers/price.ts', // line 58 (one function) uncovered
   'src/session/bitcoin-send.ts', // ten lines (155-549) and several functions uncovered
   'src/session/idle-lock.ts', // lines 83-84 and some branches uncovered

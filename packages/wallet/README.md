@@ -117,13 +117,13 @@ Input amounts are not taken on wallet-api's word: every PSBT input must carry it
 (`nonWitnessUtxo`) next to the `witnessUtxo`. Its hash must be the input's txid and its output `vout` must equal the
 `witnessUtxo` in script and amount; otherwise `describeBitcoinPsbt` and `signBitcoinPsbt` refuse with
 `missing-previous-transaction`, `previous-transaction-mismatch` or `previous-output-mismatch`, and nothing is signed.
-The two mismatch checks run on the raw PSBT (version 0 or 2) before `@scure/btc-signer` decodes it, and the txid
-check again on the decoded PSBT: the library refuses a `witnessUtxo` that differs from the spent output as well, but
-only as an unparsable PSBT, and it does not check the txid of a previous transaction at all. `invalid-psbt` means a
-PSBT that cannot be decoded, has no inputs or outputs, or pays out more than its inputs; a malformed PSBT may also
-be refused with one of the mismatch codes. The fee checks below thus run on proven amounts. (A segwit v0 signature
-commits only to its own input's amount; without this, two prepares of the same transaction that each understate
-another input would yield signatures that combine into one transaction with a far higher real fee.)
+Both checks run on the PSBT as `@scure/btc-signer` decodes it; the library does not check the txid of a previous
+transaction itself. It refuses a `witnessUtxo` that differs from the spent output, but only as an undecodable PSBT,
+so the wallet then compares the raw PSBT to name that refusal `previous-output-mismatch`. Only PSBT version 0 is
+accepted. `invalid-psbt` means any other PSBT that cannot be decoded, a PSBT of version 2, one without inputs or
+outputs, or one that pays out more than its inputs. The fee checks below thus run on proven amounts. (A segwit v0
+signature commits only to its own input's amount; without this, two prepares of the same transaction that each
+understate another input would yield signatures that combine into one transaction with a far higher real fee.)
 
 The device also bounds the fee: it estimates the vsize from the PSBT (P2WPKH inputs, outputs from their scripts;
 `ceil(weight / 4)` for both the smallest and the largest signature size) and refuses when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` (a dropped change below 294 sat) or is

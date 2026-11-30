@@ -70,7 +70,7 @@ interface OwnPsbtOptions {
   omitPreviousB?: boolean;
   /** Change to change 0 (default 19 000 sat: 80 000 in, 60 000 to the destination, 1 000 sat fee). */
   change?: bigint;
-  /** PSBT version (default 0; 2 is BIP-370, outpoints per input instead of an unsigned transaction). */
+  /** PSBT version (default 0; 2 is BIP-370, which the wallet refuses). */
   version?: 0 | 2;
 }
 
@@ -209,7 +209,7 @@ describe('signBitcoinPsbt', () => {
     // Claimed: 70 000 in, 69 000 out, 1 000 sat fee. Real: 80 000 in, 11 000 sat fee.
     const understated = ownPsbt({ witnessAmountB: 20_000n, change: 9_000n });
     // @scure/btc-signer refuses this PSBT when decoding it, but without a code of its own (it would be invalid-psbt);
-    // the wallet compares the raw PSBT first, so the refusal keeps its own code.
+    // the wallet then compares the raw PSBT, so the refusal keeps its own code.
     expect(() => Transaction.fromPSBT(understated)).toThrow();
     expectWalletError(() => describeBitcoinPsbt(regtestRing(), understated), 'previous-output-mismatch');
     expectWalletError(() => signBitcoinPsbt(regtestRing(), understated), 'previous-output-mismatch');
@@ -238,27 +238,39 @@ describe('signBitcoinPsbt', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), psbt), 'previous-output-mismatch');
   });
 
-  it('checks PSBT version 2 (BIP-370, outpoints in the input maps) the same way', () => {
-    // BIP-370 specifies PSBT_IN_PREVIOUS_TXID in internal (little-endian) order, but @scure/btc-signer writes it
-    // unreversed, i.e. in display (big-endian) order: entry key 0x0e, value length 32, then the display-order txid.
-    // The raw check takes the value unchanged and so compares the same txid the library decodes and signs.
+  it('refuses PSBT version 2 (BIP-370)', () => {
+    // @scure/btc-signer writes PSBT_IN_PREVIOUS_TXID unreversed (display order: entry key 0x0e, value length 32, then
+    // the display-order txid), while BIP-370 specifies internal order; a conforming builder's PSBT would name
+    // another outpoint to the library than to its builder.
     const v2 = Buffer.from(ownPsbt({ version: 2 }));
     expect(v2.includes(Buffer.concat([Buffer.of(0x01, 0x0e, 0x20), Buffer.from(FUND_B.txid, 'hex')]))).toBe(true);
-    const summary = describeBitcoinPsbt(regtestRing(), v2);
-    expect(summary.fee).toBe(1000n);
-    expect(summary.inputs.map((input) => input.amount)).toEqual([50_000n, 30_000n]);
-    expectWalletError(
-      () => describeBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, witnessAmountB: 20_000n, change: 9_000n })),
-      'previous-output-mismatch',
-    );
-    expectWalletError(
-      () => signBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, witnessScriptB: script(RECEIVE0) })),
-      'previous-output-mismatch',
-    );
-    expectWalletError(
-      () => signBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, omitPreviousB: true })),
-      'missing-previous-transaction',
-    );
+    expect(Transaction.fromPSBT(v2).inputsLength).toBe(2);
+    let error: unknown;
+    try {
+      signBitcoinPsbt(regtestRing(), v2);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(WalletError);
+    expect((error as WalletError).code).toBe('invalid-psbt');
+    expect((error as WalletError).message).toBe('PSBT version 2 is not supported, only version 0');
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), v2), 'invalid-psbt');
+    // A version 2 PSBT the library refuses has no unsigned transaction to compare the raw inputs with.
+    const mismatch = ownPsbt({ version: 2, witnessAmountB: 20_000n, change: 9_000n });
+    expect(() => Transaction.fromPSBT(mismatch)).toThrow();
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), mismatch), 'invalid-psbt');
+  });
+
+  it('keeps invalid-psbt for an undecodable PSBT whose inputs agree with their previous transactions', () => {
+    // The witness UTXO of input 1 twice: the library refuses a map with a repeated key, the raw reader takes either.
+    // Input 0 agrees with its previous transaction, input 1 has none: nothing to refine, so it stays invalid-psbt.
+    const psbt = Buffer.from(ownPsbt({ omitPreviousB: true }));
+    const entry = Buffer.from(witnessUtxoEntry(30_000n, script(RECEIVE1)));
+    const at = psbt.indexOf(entry);
+    expect(at).toBeGreaterThan(0);
+    const repeated = Buffer.concat([psbt.subarray(0, at), entry, psbt.subarray(at)]);
+    expect(() => Transaction.fromPSBT(repeated)).toThrow();
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), repeated), 'invalid-psbt');
   });
 
   it('reads previous transactions serialized with witness data', () => {
@@ -277,18 +289,11 @@ describe('signBitcoinPsbt', () => {
       seed: 0x33,
       scriptSigs: [new Uint8Array(300).fill(0x51), new Uint8Array(70_000).fill(0x51)],
     });
-    const tx = new Transaction();
-    tx.addInput({
-      txid: long.txid,
-      index: 0,
-      sequence: RBF,
-      witnessUtxo: { script: script(RECEIVE0), amount: 50_000n },
-      nonWitnessUtxo: long.raw,
-    });
-    tx.addOutputAddress(DESTINATION, 49_000n, btcSignerNetwork('regtest'));
-    const signed = signBitcoinPsbt(regtestRing(), tx.toPSBT(0));
+    const signed = signBitcoinPsbt(regtestRing(), singleInputPsbt(long));
     expect(signed.fee).toBe(1000n);
     expect(signed.inputs[0].txid).toBe(long.txid);
+    // The raw reader reads the same lengths (the PSBT value of the previous transaction has a 5-byte length as well).
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), singleInputPsbt(long, 40_000n)), 'previous-output-mismatch');
   });
 
   it('refuses an input without a witness UTXO', () => {
@@ -330,9 +335,23 @@ describe('signBitcoinPsbt', () => {
       witnessUtxo: { script: script(RECEIVE0), amount: 50_000n },
       nonWitnessUtxo: FUND_A.raw,
     });
-    for (const version of [0, 2] as const) {
-      expectWalletError(() => signBitcoinPsbt(regtestRing(), noOutputs.toPSBT(version)), 'invalid-psbt');
-    }
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), noOutputs.toPSBT(0)), 'invalid-psbt');
+  });
+
+  it('describes an output whose script has no valid address without one', () => {
+    // A taproot output whose key is not on the curve (x = 2^256 - 1): a known script type without an address.
+    const destination = script(DESTINATION);
+    const invalidKey = Uint8Array.from([0x51, 0x20, ...new Array(32).fill(0xff)]);
+    const psbt = replaceBytes(ownPsbt(), destination, invalidKey);
+    expect(() => Transaction.fromPSBT(psbt).getOutputAddress(0, btcSignerNetwork('regtest'))).toThrow();
+    const summary = describeBitcoinPsbt(regtestRing(), psbt);
+    expect(summary.outputs[0]).toEqual({
+      address: undefined,
+      script: bytesToHex(invalidKey),
+      amount: 60_000n,
+      change: false,
+    });
+    expect(summary.outputs[1]).toMatchObject({ address: CHANGE0, change: true });
   });
 
   it('refuses a PSBT whose outputs exceed its proven inputs', () => {
