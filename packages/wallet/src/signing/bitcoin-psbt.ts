@@ -226,8 +226,11 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * an input that is not an own P2WPKH output with a witness UTXO (`foreign-input`), a sighash type other than ALL
  * (`unsupported-sighash`), an input without its previous transaction (`missing-previous-transaction`), a previous
  * transaction whose hash is not the input's txid (`previous-transaction-mismatch`), or a witness UTXO that differs
- * from output `vout` of the previous transaction in script or amount (`previous-output-mismatch`). The input
- * amounts, and so the fee, are those of the previous transactions.
+ * from output `vout` of the previous transaction in script or amount, or a `vout` the previous transaction does not
+ * have (`previous-output-mismatch`). The two mismatch checks run on the raw PSBT before `@scure/btc-signer` decodes
+ * it, so they keep their codes although the library refuses such a PSBT as well. A PSBT that cannot be decoded, has
+ * no inputs or outputs, or pays out more than its inputs is `invalid-psbt`. The input amounts, and so the fee, are
+ * those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -256,16 +259,193 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
 
 // ---------------------------------------------------------------------------------------------------------------
 
+/**
+ * Decodes the PSBT with `@scure/btc-signer`. Before that, {@link checkPreviousOutputs} compares every input's witness
+ * UTXO with its previous transaction on the raw bytes: `Transaction.fromPSBT` itself refuses an input whose
+ * `witnessUtxo` differs from output `vout` of its `nonWitnessUtxo`, and that refusal would otherwise only surface as
+ * `invalid-psbt`, indistinguishable from a malformed PSBT.
+ */
 function parsePsbt(psbt: string | Uint8Array): Transaction {
+  const bytes = orInvalidPsbt(() => (isBytes(psbt) ? psbt : base64.decode(psbt)));
+  checkPreviousOutputs(bytes);
+  return orInvalidPsbt(() => Transaction.fromPSBT(bytes));
+}
+
+function orInvalidPsbt<T>(parse: () => T): T {
   try {
-    return Transaction.fromPSBT(isBytes(psbt) ? psbt : base64.decode(psbt));
+    return parse();
   } catch (error) {
     throw new WalletError('invalid-psbt', 'The PSBT could not be parsed', { cause: error });
   }
 }
 
-type PsbtInput = ReturnType<Transaction['getInput']>;
-type PreviousTransaction = NonNullable<PsbtInput['nonWitnessUtxo']>;
+/** The fields of a previous transaction (`nonWitnessUtxo`) the checks use; `@scure/btc-signer`'s decoding has them. */
+interface PreviousTransaction {
+  version: number;
+  /** `txid` in display (big-endian) order. */
+  inputs: { txid: Uint8Array; index: number; finalScriptSig: Uint8Array; sequence: number }[];
+  outputs: { amount: bigint; script: Uint8Array }[];
+  lockTime: number;
+}
+
+/** An input as read from the raw PSBT by {@link readPsbtInputs}. */
+interface RawPsbtInput {
+  /** Display (big-endian) order; empty if the PSBT does not name it. */
+  txid: Uint8Array;
+  /** -1 if the PSBT does not name it. */
+  index: number;
+  witnessUtxo?: { script: Uint8Array; amount: bigint };
+  previous?: PreviousTransaction;
+}
+
+const PSBT_MAGIC = Uint8Array.of(0x70, 0x73, 0x62, 0x74, 0xff);
+
+/**
+ * Runs the previous-transaction checks of {@link provenAmount} on every input of the raw PSBT that carries both a
+ * witness UTXO and a previous transaction, so that a witness UTXO that differs from the spent output is refused with
+ * `previous-output-mismatch` (and a previous transaction of another txid with `previous-transaction-mismatch`) before
+ * `@scure/btc-signer` refuses the same PSBT as unparsable. Inputs that lack either are left to {@link ownInputs}
+ * (`missing-previous-transaction`, `foreign-input`); a PSBT this reader cannot read is left to the library.
+ */
+function checkPreviousOutputs(psbt: Uint8Array): void {
+  readPsbtInputs(psbt).forEach((input, i) => {
+    if (input.witnessUtxo && input.previous) {
+      provenAmount(i, input.txid, input.index, input.witnessUtxo, input.previous);
+    }
+  });
+}
+
+/**
+ * The outpoints, witness UTXOs and previous transactions of the PSBT's inputs (BIP-174 version 0 and BIP-370
+ * version 2), read without any validation beyond the encoding. Returns no inputs for bytes it cannot read.
+ */
+function readPsbtInputs(psbt: Uint8Array): RawPsbtInput[] {
+  try {
+    const reader = new ByteReader(psbt);
+    if (!equalBytes(reader.bytes(PSBT_MAGIC.length), PSBT_MAGIC)) return [];
+    let outpoints: { txid: Uint8Array; index: number }[] = [];
+    let count = 0;
+    for (const [key, value] of reader.map()) {
+      switch (key) {
+        case '00': // PSBT_GLOBAL_UNSIGNED_TX (version 0)
+          outpoints = decodeTransaction(value).inputs;
+          count = outpoints.length;
+          break;
+        case '04': // PSBT_GLOBAL_INPUT_COUNT (version 2)
+          count = new ByteReader(value).compactSize();
+          break;
+      }
+    }
+    const inputs: RawPsbtInput[] = [];
+    for (let i = 0; i < count; i++) {
+      const input: RawPsbtInput = { txid: new Uint8Array(), index: -1, ...outpoints[i] };
+      for (const [key, value] of reader.map()) {
+        switch (key) {
+          case '00': // PSBT_IN_NON_WITNESS_UTXO
+            input.previous = decodeTransaction(value);
+            break;
+          case '01': {
+            // PSBT_IN_WITNESS_UTXO: amount, then the script with its length
+            const utxo = new ByteReader(value);
+            input.witnessUtxo = { amount: utxo.u64(), script: utxo.varBytes() };
+            break;
+          }
+          case '0e': // PSBT_IN_PREVIOUS_TXID (version 2), serialized little-endian
+            input.txid = Uint8Array.from(value).reverse();
+            break;
+          case '0f': // PSBT_IN_OUTPUT_INDEX (version 2)
+            input.index = new ByteReader(value).uint(4);
+            break;
+        }
+      }
+      inputs.push(input);
+    }
+    return inputs;
+  } catch {
+    return [];
+  }
+}
+
+/** A raw transaction, with or without witness data (BIP-144); the witnesses are skipped. Trailing bytes are ignored. */
+function decodeTransaction(raw: Uint8Array): PreviousTransaction {
+  const reader = new ByteReader(raw);
+  const version = reader.uint(4);
+  let inputCount = reader.compactSize();
+  // BIP-144: an input count of zero is the segwit marker, followed by the flag byte and the real input count.
+  const segwit = inputCount === 0;
+  if (segwit) {
+    reader.bytes(1);
+    inputCount = reader.compactSize();
+  }
+  const inputs: PreviousTransaction['inputs'] = [];
+  for (let i = 0; i < inputCount; i++) {
+    inputs.push({
+      txid: Uint8Array.from(reader.bytes(32)).reverse(),
+      index: reader.uint(4),
+      finalScriptSig: reader.varBytes(),
+      sequence: reader.uint(4),
+    });
+  }
+  const outputs: PreviousTransaction['outputs'] = [];
+  const outputCount = reader.compactSize();
+  for (let i = 0; i < outputCount; i++) outputs.push({ amount: reader.u64(), script: reader.varBytes() });
+  if (segwit) {
+    for (let i = 0; i < inputCount; i++) {
+      const items = reader.compactSize();
+      for (let j = 0; j < items; j++) reader.varBytes();
+    }
+  }
+  return { version, inputs, outputs, lockTime: reader.uint(4) };
+}
+
+/** Sequential little-endian reads that throw at the end of the data. Every read consumes at least one byte. */
+class ByteReader {
+  private readonly data: Uint8Array;
+  private offset = 0;
+
+  constructor(data: Uint8Array) {
+    this.data = data;
+  }
+
+  bytes(length: number): Uint8Array {
+    const end = this.offset + length;
+    if (end > this.data.length) throw new Error('Unexpected end of data');
+    const bytes = this.data.subarray(this.offset, end);
+    this.offset = end;
+    return bytes;
+  }
+
+  uint(width: number): number {
+    const bytes = this.bytes(width);
+    let value = 0;
+    for (let i = width - 1; i >= 0; i--) value = value * 256 + bytes[i];
+    return value;
+  }
+
+  u64(): bigint {
+    const bytes = this.bytes(8);
+    return new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true);
+  }
+
+  /** Bitcoin's CompactSize: one byte below 0xfd, else 0xfd/0xfe/0xff followed by 2/4/8 bytes. */
+  compactSize(): number {
+    const first = this.uint(1);
+    return first < 0xfd ? first : this.uint(2 ** (first - 0xfc));
+  }
+
+  varBytes(): Uint8Array {
+    return this.bytes(this.compactSize());
+  }
+
+  /** A PSBT key-value map up to its 0x00 separator; keys as lowercase hex (one-byte key types are two digits). */
+  map(): [string, Uint8Array][] {
+    const entries: [string, Uint8Array][] = [];
+    for (let key = this.varBytes(); key.length > 0; key = this.varBytes()) {
+      entries.push([bytesToHex(key), this.varBytes()]);
+    }
+    return entries;
+  }
+}
 
 /** An input of the PSBT: the own key that signs it and the amount proven by its previous transaction. */
 interface OwnInput {
@@ -288,7 +468,7 @@ function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
     if (!witnessUtxo || !isP2wpkhScript(witnessUtxo.script)) {
       throw new WalletError('foreign-input', `Input ${i} is not a P2WPKH output with a witness UTXO`);
     }
-    const amount = provenAmount(input, i, witnessUtxo);
+    const amount = provenAmount(i, input.txid as Uint8Array, input.index as number, witnessUtxo, input.nonWitnessUtxo);
     const keyHash = witnessUtxo.script.subarray(2);
     const key =
       fromDerivation(keys, input.bip32Derivation, keyHash, fingerprint) ?? findBitcoinKeyByHash(keys, keyHash, scan);
@@ -302,24 +482,28 @@ function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
  * The amount of input `i`, proven by its previous transaction (`nonWitnessUtxo`): the transaction must hash to the
  * input's txid, and its output `vout` must equal the witness UTXO in script and amount. The witness UTXO alone is a
  * claim of whoever built the PSBT, and a segwit v0 signature commits to nothing but the amount of its own input.
+ * `txid` is in display (big-endian) order. Used on the raw PSBT by {@link checkPreviousOutputs} and on the decoded one
+ * by {@link ownInputs}.
  */
-function provenAmount(input: PsbtInput, i: number, witnessUtxo: { script: Uint8Array; amount: bigint }): bigint {
-  const previous = input.nonWitnessUtxo;
+function provenAmount(
+  i: number,
+  txid: Uint8Array,
+  vout: number,
+  witnessUtxo: { script: Uint8Array; amount: bigint },
+  previous: PreviousTransaction | undefined,
+): bigint {
   if (!previous) {
     throw new WalletError(
       'missing-previous-transaction',
       `Input ${i} carries no previous transaction (nonWitnessUtxo); its amount cannot be verified`,
     );
   }
-  // Display (big-endian) order, as the PSBT input txid.
-  const txid = input.txid as Uint8Array;
   if (!equalBytes(previousTxid(previous), txid)) {
     throw new WalletError(
       'previous-transaction-mismatch',
       `The previous transaction of input ${i} is not transaction ${bytesToHex(txid)}`,
     );
   }
-  const vout = input.index as number;
   const output = previous.outputs[vout];
   if (!output || !equalBytes(output.script, witnessUtxo.script) || output.amount !== witnessUtxo.amount) {
     throw new WalletError(

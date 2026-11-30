@@ -23,14 +23,18 @@ export interface FundingOptions {
   /** One input per entry, spending `seed + i`-filled txids; default one input with an empty scriptSig. */
   scriptSigs?: Uint8Array[];
   seed?: number;
+  /**
+   * Serialize with witness data (BIP-144 marker and flag, then a two-item witness per input: a 72-byte signature and
+   * a 33-byte public key, both filler). The txid stays the hash of the serialization without witness data.
+   */
+  witness?: boolean;
 }
 
-/** A version 2 transaction without witness data that pays `outputs`. */
+/** A version 2 transaction that pays `outputs`, without witness data unless `options.witness`. */
 export function fundingTransaction(outputs: FundingOutput[], options: FundingOptions = {}): FundingTransaction {
   const scriptSigs = options.scriptSigs ?? [new Uint8Array()];
   const seed = options.seed ?? 0x11;
-  const raw = concatBytes(
-    u32(2),
+  const body = concatBytes(
     compactSize(scriptSigs.length),
     ...scriptSigs.flatMap((scriptSig, i) => [
       new Uint8Array(32).fill(seed + i),
@@ -41,9 +45,19 @@ export function fundingTransaction(outputs: FundingOutput[], options: FundingOpt
     ]),
     compactSize(outputs.length),
     ...outputs.flatMap((output) => [u64(output.amount), compactSize(output.script.length), output.script]),
-    u32(options.lockTime ?? 0),
   );
-  return { raw, hex: bytesToHex(raw), txid: bytesToHex(sha256(sha256(raw)).reverse()) };
+  const lockTime = u32(options.lockTime ?? 0);
+  const stripped = concatBytes(u32(2), body, lockTime);
+  const witnesses = scriptSigs.flatMap(() => [
+    compactSize(2),
+    compactSize(72),
+    new Uint8Array(72).fill(0x30),
+    compactSize(33),
+    new Uint8Array(33).fill(0x02),
+  ]);
+  const markerAndFlag = Uint8Array.of(0x00, 0x01);
+  const raw = options.witness ? concatBytes(u32(2), markerAndFlag, body, ...witnesses, lockTime) : stripped;
+  return { raw, hex: bytesToHex(raw), txid: bytesToHex(sha256(sha256(stripped)).reverse()) };
 }
 
 /** A P2WPKH script of another owner, as a filler output of a funding transaction. */

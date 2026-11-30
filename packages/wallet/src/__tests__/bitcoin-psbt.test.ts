@@ -63,6 +63,8 @@ interface OwnPsbtOptions {
   omitPreviousB?: boolean;
   /** Change to change 0 (default 19 000 sat: 80 000 in, 60 000 to the destination, 1 000 sat fee). */
   change?: bigint;
+  /** PSBT version (default 0; 2 is BIP-370, outpoints per input instead of an unsigned transaction). */
+  version?: 0 | 2;
 }
 
 /** A PSBT the way wallet-api builds it with this fix: every input with witness UTXO and previous transaction. */
@@ -85,6 +87,20 @@ function ownPsbt(options: OwnPsbtOptions = {}): Uint8Array {
   });
   tx.addOutputAddress(DESTINATION, 60_000n, network);
   tx.addOutputAddress(CHANGE0, options.change ?? 19_000n, network);
+  return tx.toPSBT(options.version ?? 0);
+}
+
+/** A one-input PSBT spending output 0 of `previous`, paying 49 000 sat to the destination (1 000 sat fee). */
+function singleInputPsbt(previous: { txid: string; raw: Uint8Array }, witnessAmount = 50_000n): Uint8Array {
+  const tx = new Transaction();
+  tx.addInput({
+    txid: previous.txid,
+    index: 0,
+    sequence: RBF,
+    witnessUtxo: { script: script(RECEIVE0), amount: witnessAmount },
+    nonWitnessUtxo: previous.raw,
+  });
+  tx.addOutputAddress(DESTINATION, 49_000n, btcSignerNetwork('regtest'));
   return tx.toPSBT(0);
 }
 
@@ -153,6 +169,9 @@ describe('signBitcoinPsbt', () => {
   it('refuses a witness UTXO that understates the amount of the spent output', () => {
     // Claimed: 70 000 in, 69 000 out, 1 000 sat fee. Real: 80 000 in, 11 000 sat fee.
     const understated = ownPsbt({ witnessAmountB: 20_000n, change: 9_000n });
+    // @scure/btc-signer refuses this PSBT when decoding it, but without a code of its own (it would be invalid-psbt);
+    // the wallet compares the raw PSBT first, so the refusal keeps its own code.
+    expect(() => Transaction.fromPSBT(understated)).toThrow();
     expectWalletError(() => describeBitcoinPsbt(regtestRing(), understated), 'previous-output-mismatch');
     expectWalletError(() => signBitcoinPsbt(regtestRing(), understated), 'previous-output-mismatch');
     // Overstated as well: the amount must be exact.
@@ -165,6 +184,46 @@ describe('signBitcoinPsbt', () => {
   it('refuses a witness UTXO whose script is not the one of the spent output', () => {
     expectWalletError(
       () => signBitcoinPsbt(regtestRing(), ownPsbt({ witnessScriptB: script(RECEIVE0) })),
+      'previous-output-mismatch',
+    );
+  });
+
+  it('refuses an input that spends an output its previous transaction does not have', () => {
+    // FUND_B has output 0 only; the outpoint of input 1 in the unsigned transaction is patched to output 1.
+    const txid = Buffer.from(FUND_B.txid, 'hex').reverse();
+    const psbt = replaceBytes(
+      ownPsbt(),
+      Buffer.concat([txid, Buffer.of(0, 0, 0, 0)]),
+      Buffer.concat([txid, Buffer.of(1, 0, 0, 0)]),
+    );
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), psbt), 'previous-output-mismatch');
+  });
+
+  it('checks PSBT version 2 (BIP-370, outpoints in the input maps) the same way', () => {
+    const summary = describeBitcoinPsbt(regtestRing(), ownPsbt({ version: 2 }));
+    expect(summary.fee).toBe(1000n);
+    expect(summary.inputs.map((input) => input.amount)).toEqual([50_000n, 30_000n]);
+    expectWalletError(
+      () => describeBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, witnessAmountB: 20_000n, change: 9_000n })),
+      'previous-output-mismatch',
+    );
+    expectWalletError(
+      () => signBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, witnessScriptB: script(RECEIVE0) })),
+      'previous-output-mismatch',
+    );
+    expectWalletError(
+      () => signBitcoinPsbt(regtestRing(), ownPsbt({ version: 2, omitPreviousB: true })),
+      'missing-previous-transaction',
+    );
+  });
+
+  it('reads previous transactions serialized with witness data', () => {
+    const segwit = fundingTransaction([{ script: script(RECEIVE0), amount: 50_000n }], { seed: 0x66, witness: true });
+    const signed = signBitcoinPsbt(regtestRing(), singleInputPsbt(segwit));
+    expect(signed.fee).toBe(1000n);
+    expect(signed.inputs[0]).toMatchObject({ txid: segwit.txid, amount: 50_000n });
+    expectWalletError(
+      () => signBitcoinPsbt(regtestRing(), singleInputPsbt(segwit, 40_000n)),
       'previous-output-mismatch',
     );
   });
@@ -216,6 +275,9 @@ describe('signBitcoinPsbt', () => {
 
   it('refuses garbage', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), 'bm90IGEgcHNidA=='), 'invalid-psbt');
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), 'not base64!'), 'invalid-psbt');
+    // Starts like a PSBT and breaks off inside the unsigned transaction: unreadable for the wallet and the library.
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), ownPsbt().subarray(0, 60)), 'invalid-psbt');
   });
 });
 
