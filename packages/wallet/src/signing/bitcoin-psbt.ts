@@ -41,8 +41,9 @@ export interface BitcoinSpendableUtxo {
   /**
    * The full transaction that created the output, raw hex (with or without witness data, e.g. Esplora
    * `tx/:txid/hex`). It goes into the PSBT as `nonWitnessUtxo`; its hash must be `txid` and its output `vout`
-   * must pay `value` to `address`, otherwise {@link buildBitcoinSendPsbt} already refuses the UTXO if the coin
-   * selection spends it, like {@link signBitcoinPsbt} the PSBT. Of an unspent candidate only the hex format is checked.
+   * must pay `value` to `address`; otherwise {@link buildBitcoinSendPsbt} refuses the UTXO when the coin selection
+   * spends it, as {@link signBitcoinPsbt} refuses the PSBT. Of a candidate the coin selection does not spend, only
+   * the hex format is checked.
    */
   rawTransaction: string;
 }
