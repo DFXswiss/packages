@@ -46,7 +46,7 @@ describe('CredentialCache', () => {
     ).toEqual(['id-1', 'id-2']);
     expect(reloaded.list()[0].state).toBe('active');
 
-    const otherRp = new CredentialCache(storage, 'dfx.wallet.credentials.v1', 'dev.app.dfx.swiss');
+    const otherRp = new CredentialCache(storage, 'dfx.wallet.credentials.v1', 'dev-app.dfx.swiss');
     expect(otherRp.list()).toEqual([]);
   });
 

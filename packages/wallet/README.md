@@ -23,9 +23,12 @@ and the networks follow from it and are compiled-in constants:
 | Environment | RP ID               | Login message prefix | Bitcoin  | EVM chains | Spark   |
 | ----------- | ------------------- | -------------------- | -------- | ---------- | ------- |
 | `prd`       | `app.dfx.swiss`     | none                 | mainnet  | mainnets   | mainnet |
-| `dev`       | `dev.app.dfx.swiss` | `[dev]_`             | testnet4 | testnets   | mainnet |
-| `stg`       | `stg.app.dfx.swiss` | `[stg]_`             | testnet4 | testnets   | mainnet |
+| `dev`       | `dev-app.dfx.swiss` | `[dev]_`             | testnet4 | testnets   | mainnet |
+| `stg`       | `stg-app.dfx.swiss` | `[stg]_`             | testnet4 | testnets   | mainnet |
 | `loc`       | `localhost`         | `[loc]_`             | testnet4 | testnets   | mainnet |
+
+DEV and STG are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may run a ceremony for any registrable
+parent of its own host, so code served below `app.dfx.swiss` could request the PRF output of a PRD passkey.
 
 The Bitcoin column is the receive and change network. Linking a Bitcoin address, and the Bitcoin login
 address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies only a mainnet address,
