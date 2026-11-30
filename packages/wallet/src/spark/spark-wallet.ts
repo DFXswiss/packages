@@ -764,7 +764,10 @@ export class SparkWallet {
       if (readFailed) entry.recheck = true;
       this.release(entry);
     };
-    this.checkSentAnyway(entry).then(() => checked(), () => checked(true));
+    this.checkSentAnyway(entry).then(
+      () => checked(),
+      () => checked(true),
+    );
   }
 
   private async checkSentAnyway(entry: OutgoingSend): Promise<void> {
