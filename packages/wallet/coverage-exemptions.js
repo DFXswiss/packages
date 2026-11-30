@@ -27,7 +27,6 @@ module.exports = [
   'src/providers/chain-registry.ts', // lines 43, 79 uncovered
   'src/providers/dfx-data.ts', // line 30 and one function uncovered
   'src/providers/price.ts', // line 58 (one function) uncovered
-  'src/session/bitcoin-send.ts', // ten lines (155-549) and several functions uncovered
   'src/session/idle-lock.ts', // lines 83-84 and some branches uncovered
   'src/session/passkey-auth.ts', // lines 258, 324, 387, 442-443 uncovered
   'src/session/tab-lock.ts', // lines 35-36, 66-67, 71-72 (lock-contention paths) uncovered

@@ -234,6 +234,19 @@ function expectCode(run: () => unknown, code: string): void {
   throw new Error(`expected a WalletError with code ${code}, but nothing was thrown`);
 }
 
+/** A `prepare-mismatch` whose message names the check that refused. */
+function expectMismatch(run: () => unknown, message: RegExp): void {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(WalletError);
+    expect((error as WalletError).code).toBe('prepare-mismatch');
+    expect((error as WalletError).message).toMatch(message);
+    return;
+  }
+  throw new Error(`expected a prepare-mismatch matching ${message}, but nothing was thrown`);
+}
+
 async function submitError(run: Promise<unknown>): Promise<BitcoinSubmitError> {
   try {
     await run;
@@ -574,6 +587,82 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the account with and without a history limit', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = sender(api);
+    await send.account([RECEIVE0]);
+    await send.account([RECEIVE0, RECEIVE1], 10);
+    expect(api.bitcoinAccount.mock.calls).toEqual([
+      ['BitcoinRegtest', { addresses: [RECEIVE0] }, undefined],
+      ['BitcoinRegtest', { addresses: [RECEIVE0, RECEIVE1], historyLimit: 10 }, undefined],
+    ]);
+  });
+
+  it('passes the optional request flags and refuses an unknown fee rate choice before calling the server', async () => {
+    const api = fakeApi(serverPrepare());
+    await sender(api).prepare({ ...PARAMS, rbf: true, includeUnconfirmed: true, allowOwnDestination: false });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      expect.objectContaining({ rbf: true, includeUnconfirmed: true, allowOwnDestination: false }),
+      undefined,
+    );
+
+    const refused = fakeApi(serverPrepare());
+    await expect(sender(refused).prepare({ ...PARAMS, feeRate: 'turbo' as never })).rejects.toMatchObject({
+      code: 'invalid-fee-rate',
+    });
+    expect(refused.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  it('refuses a prepared fee above maxFee', async () => {
+    // The honest fee is 442 sat.
+    await expect(sender(fakeApi(serverPrepare())).prepare({ ...PARAMS, maxFee: 441 })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
+    const prepared = await sender(fakeApi(serverPrepare())).prepare({ ...PARAMS, maxFee: 442n });
+    expect(prepared.summary.fee).toBe(442n);
+  });
+
+  it('waits between submit attempts, by default 500 ms doubling', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit
+      .mockRejectedValueOnce(new ApiException(503, 'Unavailable'))
+      .mockResolvedValueOnce({ txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: true });
+    const waits: number[] = [];
+    const send = new BitcoinSend({
+      api: api as unknown as WalletApi,
+      keys: ring(),
+      now: NOW,
+      submitBackoffMs: (attempt) => {
+        waits.push(attempt);
+        return 1;
+      },
+    });
+    await expect(send.send(PARAMS, CONFIRM)).resolves.toMatchObject({ alreadySubmitted: true });
+    expect(waits).toEqual([0]);
+
+    // Default backoff: the first retry would wait 500 ms, which no longer fits 400 ms before the expiry.
+    const expiring = fakeApi(prepare);
+    expiring.bitcoinSubmit.mockRejectedValue(new ApiException(503, 'Unavailable'));
+    const late = new BitcoinSend({
+      api: expiring as unknown as WalletApi,
+      keys: ring(),
+      now: () => Date.parse(prepare.expiresAt) - 400,
+    });
+    const error = await submitError(late.send(PARAMS, CONFIRM));
+    expect(error.code).toBe('submit-unknown');
+    expect(expiring.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a submit failure that is not an API answer as unknown, without retrying', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinSubmit.mockRejectedValue(new Error('unexpected'));
+    const error = await submitError(sender(api).send(PARAMS, CONFIRM));
+    expect(error.code).toBe('submit-unknown');
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('picks the wallet-api blockchain from the ring network', () => {
     const testnet = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'testnet4' });
     const send = new BitcoinSend({ api: {} as WalletApi, keys: testnet });
@@ -820,6 +909,112 @@ describe('verifyBitcoinPrepare', () => {
     });
     expectCode(() => verifyBitcoinPrepare(other, serverPrepare(), expected()), 'prepare-mismatch');
   });
+
+  it('refuses reported inputs that differ from the PSBT in count, outpoint, value or total', () => {
+    const honest = serverPrepare();
+    const refuses = (prepare: WalletBitcoinPrepare, message: RegExp) =>
+      expectMismatch(() => verifyBitcoinPrepare(ring(), prepare, expected()), message);
+    refuses({ ...honest, inputs: [honest.inputs[0]] }, /inputs differ from the reported inputs/);
+    refuses({ ...honest, inputs: [honest.inputs[0], { ...honest.inputs[1], vout: 1 }] }, /Input 1 is not the reported/);
+    refuses({ ...honest, inputs: [{ ...honest.inputs[0], txid: TXID_B }, honest.inputs[1]] }, /Input 0 is not the/);
+    refuses({ ...honest, inputs: [{ ...honest.inputs[0], value: 39_999 }, honest.inputs[1]] }, /another value/);
+    refuses({ ...honest, totalInput: TOTAL_INPUT - 1 }, /input total differs/);
+  });
+
+  it('refuses reported outputs that differ from the PSBT in count, value, amount or change', () => {
+    const honest = serverPrepare();
+    const refuses = (prepare: WalletBitcoinPrepare, message: RegExp) =>
+      expectMismatch(() => verifyBitcoinPrepare(ring(), prepare, expected()), message);
+    refuses({ ...honest, outputs: [honest.outputs[0]] }, /outputs differ from the reported outputs/);
+    refuses(
+      { ...honest, outputs: [honest.outputs[0], { ...honest.outputs[1], value: honest.change - 1 }] },
+      /Output 1 has another value/,
+    );
+    refuses({ ...honest, amount: 49_999 }, /destination amount differs from the reported one/);
+    refuses({ ...honest, change: honest.change - 1 }, /change amount differs/);
+  });
+
+  it('refuses a PSBT that pays the destination not exactly once or the change more than once', () => {
+    // Input A only (40 000 sat); every output honestly reported, the checks stop at the counts.
+    const pays = (outputs: { address: string; value: number; kind: 'destination' | 'change' }[]) => {
+      const tx = new Transaction();
+      tx.addInput({
+        txid: TXID_A,
+        index: 1,
+        sequence: 0xfffffffd,
+        witnessUtxo: { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: 40_000n },
+        nonWitnessUtxo: FUND_A.raw,
+      });
+      for (const output of outputs)
+        tx.addOutputAddress(output.address, BigInt(output.value), btcSignerNetwork('regtest'));
+      return {
+        ...serverPrepare(),
+        psbt: base64.encode(tx.toPSBT(0)),
+        inputs: [{ txid: TXID_A, vout: 1, value: 40_000, address: RECEIVE0 }],
+        totalInput: 40_000,
+        outputs,
+      };
+    };
+    expectMismatch(
+      () => verifyBitcoinPrepare(ring(), pays([{ address: CHANGE0, value: 39_000, kind: 'change' }]), expected()),
+      /pay the destination exactly once/,
+    );
+    expectMismatch(
+      () =>
+        verifyBitcoinPrepare(
+          ring(),
+          pays([
+            { address: DESTINATION, value: 20_000, kind: 'destination' },
+            { address: DESTINATION, value: 19_000, kind: 'destination' },
+          ]),
+          expected(),
+        ),
+      /pay the destination exactly once/,
+    );
+    expectMismatch(
+      () =>
+        verifyBitcoinPrepare(
+          ring(),
+          pays([
+            { address: DESTINATION, value: 20_000, kind: 'destination' },
+            { address: CHANGE0, value: 10_000, kind: 'change' },
+            { address: CHANGE0, value: 9_000, kind: 'change' },
+          ]),
+          expected(),
+        ),
+      /more than one change output/,
+    );
+  });
+
+  it('refuses without a usable fee rate bound', () => {
+    for (const satPerVb of [Number.NaN, 0, -1]) {
+      expectMismatch(
+        () => verifyBitcoinPrepare(ring(), serverPrepare(), expected({ feeRate: { satPerVb, exact: false } })),
+        /No fee rate/,
+      );
+    }
+    expectMismatch(
+      () => verifyBitcoinPrepare(ring(), serverPrepare(), expected({ feeRate: undefined as never })),
+      /No fee rate/,
+    );
+  });
+
+  it('takes reported satoshi values as integers, decimal strings or bigints, and nothing else', () => {
+    const honest = serverPrepare();
+    const asStrings = {
+      ...honest,
+      fee: String(honest.fee),
+      totalInput: BigInt(honest.totalInput),
+      inputs: honest.inputs.map((input) => ({ ...input, value: String(input.value) })),
+    } as unknown as WalletBitcoinPrepare;
+    expect(verifyBitcoinPrepare(ring(), asStrings, expected()).fee).toBe(442n);
+    for (const fee of ['0442', '442.0', '-442', 442.5, null, 2_100_000_000_000_001n]) {
+      expectCode(
+        () => verifyBitcoinPrepare(ring(), { ...honest, fee } as unknown as WalletBitcoinPrepare, expected()),
+        'invalid-amount',
+      );
+    }
+  });
 });
 
 describe('estimateBitcoinVsize', () => {
@@ -836,5 +1031,22 @@ describe('estimateBitcoinVsize', () => {
       min: 220,
       max: 221,
     });
+  });
+
+  it('counts 3- and 5-byte CompactSize lengths of long output scripts and many outputs', () => {
+    const input = { txid: TXID_A, vout: 0, amount: 1n, path: '' };
+    // 300-byte script: 8 + 3 + 300 = 311 bytes; base 4 + 1 + 41 + 1 + 311 + 4 = 362 bytes, witness 109 / 110 WU.
+    expect(estimateBitcoinVsize({ inputs: [input], outputs: [{ script: 'ab'.repeat(300) }] as never })).toEqual({
+      min: 390,
+      max: 390,
+    });
+    // 70 000-byte script: 8 + 5 + 70 000 bytes; base 70 064 bytes: ceil(280 365 / 4) = ceil(280 366 / 4) = 70 092.
+    expect(estimateBitcoinVsize({ inputs: [input], outputs: [{ script: 'ab'.repeat(70_000) }] as never })).toEqual({
+      min: 70_092,
+      max: 70_092,
+    });
+    // 253 P2WPKH outputs: 3-byte count; 4 + 1 + 41 + 3 + 253 × 31 + 4 = 7 896 bytes.
+    const outputs = new Array(253).fill({ script: `0014${'00'.repeat(20)}` });
+    expect(estimateBitcoinVsize({ inputs: [input], outputs: outputs as never })).toEqual({ min: 7_924, max: 7_924 });
   });
 });
