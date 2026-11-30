@@ -426,12 +426,13 @@ export interface WalletBitcoinBalanceHistoryPoint {
 export interface WalletBitcoinBalanceHistory {
   blockchain: WalletBitcoinBlockchain;
   currency: WalletFiatCurrency;
+  period: WalletHistoryPeriod;
   /** At most 120 points. */
   points: WalletBitcoinBalanceHistoryPoint[];
   /** `false` when the history behind the points is incomplete. */
   complete: boolean;
-  /** Set for `BitcoinRegtest`: the fiat values are test values. */
-  testValue?: true;
+  /** `false` on `Bitcoin`; `true` on `BitcoinTestnet4` and `BitcoinRegtest`, where the fiat values are test values. */
+  testValue: boolean;
 }
 
 // --- Proxies ------------------------------------------------------------------------------------------------

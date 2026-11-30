@@ -4,6 +4,7 @@ import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
 import { SellApi } from '../client/SellApi';
 import { WalletApi } from '../client/WalletApi';
 import { ApiException } from '../definitions/error';
+import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
 
 function createMockHttpClient(resolve?: unknown) {
   const request = jest.fn().mockImplementation(() => Promise.resolve(resolve));
@@ -211,10 +212,55 @@ describe('WalletApi Bitcoin', () => {
     });
   });
 
+  it('types the mainnet balance history with period and testValue false', async () => {
+    const history: WalletBitcoinBalanceHistory = {
+      blockchain: 'Bitcoin',
+      currency: 'usd',
+      period: '1m',
+      points: [{ time: 1764460800, btc: '150000', fiat: 108.5 }],
+      complete: true,
+      testValue: false,
+    };
+    const mock = createMockHttpClient(history);
+    const api = new WalletApi(mock);
+    api.setSessionToken('s');
+
+    const result = await api.bitcoinBalanceHistory('Bitcoin', {
+      addresses: ['bc1q…'],
+      currency: 'usd',
+      period: '1m',
+    });
+    expect(result).toEqual(history);
+    expect(result.period).toBe('1m');
+    expect(result.testValue).toBe(false);
+  });
+
+  it('types the Testnet4 balance history with testValue true', async () => {
+    const history: WalletBitcoinBalanceHistory = {
+      blockchain: 'BitcoinTestnet4',
+      currency: 'eur',
+      period: 'all',
+      points: [],
+      complete: false,
+      testValue: true,
+    };
+    const mock = createMockHttpClient(history);
+    const api = new WalletApi(mock);
+
+    const result = await api.bitcoinBalanceHistory(
+      'BitcoinTestnet4',
+      { addresses: ['tb1q…'], currency: 'eur', period: 'all' },
+      's',
+    );
+    expect(result.period).toBe('all');
+    expect(result.testValue).toBe(true);
+  });
+
   it('posts the balance history request with the session, explicit token first', async () => {
-    const history = {
+    const history: WalletBitcoinBalanceHistory = {
       blockchain: 'BitcoinRegtest',
       currency: 'chf',
+      period: '1m',
       points: [{ time: 1764460800, btc: '150000', fiat: 108.5 }],
       complete: true,
       testValue: true,
