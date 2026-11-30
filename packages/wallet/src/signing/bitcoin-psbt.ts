@@ -571,12 +571,14 @@ function summarize(
   const btcNetwork = btcSignerNetwork(network);
   const fingerprint = masterFingerprint(keys);
 
-  // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim.
+  // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim. A decoded PSBT
+  // always names each input's txid and index and each output's script and amount: version 0 takes them from the
+  // unsigned transaction, and for version 2 `Transaction.fromPSBT` refuses a map without them.
   const inputs = owned.map(({ key, amount }, i) => {
     const input = tx.getInput(i);
     return {
-      txid: input.txid ? bytesToHex(input.txid) : '',
-      vout: input.index ?? 0,
+      txid: bytesToHex(input.txid as Uint8Array),
+      vout: input.index as number,
       amount,
       path: bitcoinAddressPath(network, key.chain, key.index),
     };
@@ -585,7 +587,7 @@ function summarize(
   const outputs: BitcoinPsbtOutput[] = [];
   for (let i = 0; i < tx.outputsLength; i++) {
     const output = tx.getOutput(i);
-    const script = output.script ?? new Uint8Array();
+    const script = output.script as Uint8Array;
     let change = false;
     if (script.length === 22 && script[0] === 0x00 && script[1] === 0x14) {
       const keyHash = script.subarray(2);
@@ -596,7 +598,7 @@ function summarize(
     outputs.push({
       address: tx.getOutputAddress(i, btcNetwork),
       script: bytesToHex(script),
-      amount: output.amount ?? 0n,
+      amount: output.amount as bigint,
       change,
     });
   }

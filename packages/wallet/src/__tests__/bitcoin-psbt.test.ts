@@ -315,6 +315,74 @@ describe('signBitcoinPsbt', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), ownPsbt()), 'signing-failed');
   });
 
+  it('refuses a PSBT without inputs or without outputs', () => {
+    const noInputs = new Transaction();
+    noInputs.addOutputAddress(DESTINATION, 49_000n, btcSignerNetwork('regtest'));
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), noInputs.toPSBT(0)), 'invalid-psbt');
+
+    const noOutputs = new Transaction();
+    noOutputs.addInput({
+      txid: FUND_A.txid,
+      index: 1,
+      sequence: RBF,
+      witnessUtxo: { script: script(RECEIVE0), amount: 50_000n },
+      nonWitnessUtxo: FUND_A.raw,
+    });
+    for (const version of [0, 2] as const) {
+      expectWalletError(() => signBitcoinPsbt(regtestRing(), noOutputs.toPSBT(version)), 'invalid-psbt');
+    }
+  });
+
+  it('refuses a PSBT whose outputs exceed its proven inputs', () => {
+    // 80 000 sat in, 60 000 + 20 001 out.
+    expectWalletError(() => describeBitcoinPsbt(regtestRing(), ownPsbt({ change: 20_001n })), 'invalid-psbt');
+    // Exactly the inputs: no fee, but not more than the inputs.
+    expect(describeBitcoinPsbt(regtestRing(), ownPsbt({ change: 20_000n })).fee).toBe(0n);
+  });
+
+  it('ignores BIP-32 derivations that do not name a key of this ring for the script', () => {
+    const ring = regtestRing();
+    const fingerprint = parseInt(ring.bitcoinAccount().fingerprint, 16);
+    const receive0 = ring.bitcoinAddress(0, 0).publicKey;
+    const receive1 = ring.bitcoinAddress(0, 1).publicKey;
+    const H = 0x80000000;
+    const entries: [string, Uint8Array, { fingerprint: number; path: number[] }][] = [
+      ['other master', receive1, { fingerprint: fingerprint ^ 1, path: [84 + H, 1 + H, H, 0, 1] }],
+      ['path too short', receive1, { fingerprint, path: [84 + H, 1 + H, H, 0] }],
+      ['mainnet account', receive1, { fingerprint, path: [84 + H, H, H, 0, 1] }],
+      ['other purpose', receive1, { fingerprint, path: [44 + H, 1 + H, H, 0, 1] }],
+      ['chain 2', receive1, { fingerprint, path: [84 + H, 1 + H, H, 2, 1] }],
+      ['hardened index', receive1, { fingerprint, path: [84 + H, 1 + H, H, 0, 1 + H] }],
+      ['key of another path', receive0, { fingerprint, path: [84 + H, 1 + H, H, 0, 1] }],
+      // A real key of the ring, but not the one the witness UTXO pays (receive 1).
+      ['key of another output', receive0, { fingerprint, path: [84 + H, 1 + H, H, 0, 0] }],
+    ];
+    for (const [label, publicKey, origin] of entries) {
+      const tx = Transaction.fromPSBT(ownPsbt());
+      tx.updateInput(1, { bip32Derivation: [[publicKey, origin]] });
+      tx.updateOutput(1, { bip32Derivation: [[publicKey, origin]] });
+      // The input's key and the change output are still found by scanning the ring's addresses.
+      const summary = describeBitcoinPsbt(ring, tx.toPSBT(0));
+      expect([label, summary.inputs[1].path]).toEqual([label, "m/84'/1'/0'/0/1"]);
+      expect([label, summary.outputs[1].change]).toEqual([label, true]);
+      // A scan of index 0 alone does not reach receive 1, so the ignored derivation leaves the input foreign.
+      expectWalletError(() => describeBitcoinPsbt(ring, tx.toPSBT(0), 1), 'foreign-input');
+    }
+
+    // The correct derivations find the keys outside the scan (index 1 of the receive chain).
+    const tx = Transaction.fromPSBT(ownPsbt());
+    for (let i = 0; i < 2; i++) {
+      const publicKey = i === 0 ? receive0 : receive1;
+      tx.updateInput(i, { bip32Derivation: [[publicKey, { fingerprint, path: [84 + H, 1 + H, H, 0, i] }]] });
+    }
+    tx.updateOutput(1, {
+      bip32Derivation: [[ring.bitcoinAddress(1, 0).publicKey, { fingerprint, path: [84 + H, 1 + H, H, 1, 0] }]],
+    });
+    const summary = signBitcoinPsbt(ring, tx.toPSBT(0), 1);
+    expect(summary.inputs.map((input) => input.path)).toEqual(["m/84'/1'/0'/0/0", "m/84'/1'/0'/0/1"]);
+    expect(summary.outputs[1].change).toBe(true);
+  });
+
   it('refuses garbage', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), 'bm90IGEgcHNidA=='), 'invalid-psbt');
     expectWalletError(() => signBitcoinPsbt(regtestRing(), 'not base64!'), 'invalid-psbt');
@@ -466,6 +534,42 @@ describe('buildBitcoinSendPsbt', () => {
         }),
       'unknown-address',
     );
+  });
+
+  it('takes amounts as bigint', () => {
+    const built = buildBitcoinSendPsbt(regtestRing(), {
+      to: DESTINATION,
+      amount: 30_000n,
+      feeRate: 1,
+      utxos: [{ ...utxos[0], value: 40_000n }],
+      changeIndex: 0,
+    });
+    expect(built.outputs.find((output) => !output.change)?.amount).toBe(30_000n);
+    expect(built.inputs[0].amount).toBe(40_000n);
+  });
+
+  it('applies the higher dust limit to outputs without a witness program', () => {
+    // P2PKH: (8 + 1 + 25 + 148) * 3 = 546 sat; a segwit output of the same amount would be above its limit.
+    const P2PKH = 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn';
+    const base = { feeRate: 1, utxos: [utxos[0]], changeIndex: 0 };
+    let error: unknown;
+    try {
+      buildBitcoinSendPsbt(regtestRing(), { ...base, to: P2PKH, amount: 545 });
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(WalletError);
+    expect((error as WalletError).code).toBe('amount-below-dust');
+    expect((error as WalletError).message).toBe('The amount is below the dust limit of 546 sat');
+    const built = buildBitcoinSendPsbt(regtestRing(), { ...base, to: P2PKH, amount: 546 });
+    expect(built.outputs.find((output) => !output.change)).toMatchObject({ address: P2PKH, amount: 546n });
+    expect(buildBitcoinSendPsbt(regtestRing(), { ...base, to: RECEIVE1, amount: 545 }).outputs).toContainEqual(
+      expect.objectContaining({ address: RECEIVE1, amount: 545n }),
+    );
+  });
+
+  it('refuses an unknown network', () => {
+    expectWalletError(() => btcSignerNetwork('signet' as Parameters<typeof btcSignerNetwork>[0]), 'invalid-network');
   });
 
   it('encodes every standard output type of the network', () => {
