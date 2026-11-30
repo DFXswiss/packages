@@ -1044,6 +1044,30 @@ describe('SparkWallet send', () => {
     expect(events).toEqual([]);
   });
 
+  it.each([
+    ['answers', false],
+    ['fails', true],
+  ])('never announces a payment held for a send on another identity when the call %s', async (_, fails) => {
+    const first = fakeInstance();
+    const other = fakeInstance(OTHER_IDENTITY);
+    const { wallet } = await ready({ instances: [first, other] });
+    const events = record(wallet);
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment.mockImplementationOnce(() => sending.promise);
+
+    const outcome = wallet.send(sparkSend());
+    // A same-amount payment of the first wallet arrives while its send is in flight and is held for the send.
+    first.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    await wallet.connect(otherKeys());
+    expect(wallet.client().identityPublicKey).toBe(OTHER_IDENTITY);
+
+    if (fails) sending.reject(new Error('Failed to fetch'));
+    else sending.resolve({ payment: sentPayment() });
+    await outcome;
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual([]);
+  });
+
   it('follows a send that turns up pending after the timeout and announces its completion once', async () => {
     const { wallet, instance } = await ready();
     const sending = deferred<{ payment: SdkPayment }>();
@@ -1557,7 +1581,7 @@ describe('SparkWallet send', () => {
     expect(events).toEqual(['payment:foreign:completed', 'payment:foreign-2:completed']);
   });
 
-  it('announces no same-amount event of a failed send at once, and none when the history is ambiguous', async () => {
+  it('announces no same-amount event of a failed send at once, and each as a payment when ambiguous', async () => {
     const { wallet, instance } = await ready();
     instance.sendPayment.mockRejectedValue(new Error('Failed to fetch'));
     const events = record(wallet);
@@ -1568,9 +1592,61 @@ describe('SparkWallet send', () => {
     instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'b' }) });
     expect(events).toEqual([]);
 
+    // Neither is taken for the send; once it is released, each held payment is announced once as a payment.
     instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'a' }), sentPayment({ id: 'b' })] });
     await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['payment:a:completed', 'payment:b:completed']);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'a' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'b' }) });
+    expect(events).toEqual(['payment:a:completed', 'payment:b:completed']);
+  });
+
+  it('announces a same-amount payment held after the late check once the timed-out call fails', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    // The late check finds nothing; then the payment arrives while the SDK call is still open and is held.
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
     expect(events).toEqual([]);
+
+    // The SDK call fails: the late check runs once more and takes the held payment.
+    instance.listPayments.mockClear();
+    instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'x' })] });
+    sending.reject(new Error('Failed to fetch'));
+    await settle();
+    expect(instance.listPayments).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['sentAnyway:x:completed']);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'y' }) });
+    expect(events).toEqual(['sentAnyway:x:completed', 'payment:y:completed']);
+  });
+
+  it('announces a same-amount payment held after a network error when the history cannot be read', async () => {
+    const { wallet, instance } = await ready();
+    instance.sendPayment.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const events = record(wallet);
+
+    await expect(wallet.send(sparkSend())).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    expect(events).toEqual([]);
+
+    // Neither the late check nor its one repetition can read the history: the held payment is the one candidate.
+    instance.listPayments.mockClear();
+    instance.listPayments.mockRejectedValue(new Error('offline'));
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(instance.listPayments).toHaveBeenCalledTimes(2);
+    expect(events).toEqual(['sentAnyway:x:completed']);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'x' }) });
+    expect(events).toEqual(['sentAnyway:x:completed']);
   });
 
   it('takes a same-amount event of a failed send only through an unambiguous history, once', async () => {

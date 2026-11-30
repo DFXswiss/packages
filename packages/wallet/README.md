@@ -42,7 +42,10 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
   lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
   times out after 30 s; one that still completes is announced once as `sentAnyway`. The history check matches by
   invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
-  never a payment the wallet already knew or announced.
+  never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
+  the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
+  `sentAnyway`, several are each announced once as `payment`. Payments held on a closed connection are never
+  announced on another one.
 - **Private mode:** Spark private mode is turned on at every connect, never off.
 - **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
   include a seed, a preimage or SDK error text. A failed SDK load throws `SparkSdkUnavailableError` with only the
