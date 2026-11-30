@@ -125,8 +125,18 @@ export type SdkInputType =
   | ({ type: 'lnurlPay' } & SdkLnurlPayRequestDetails)
   | { type: 'lightningAddress'; address: string; payRequest: SdkLnurlPayRequestDetails }
   | { type: 'bip21'; amountSat?: number; assetId?: string; uri: string; paymentMethods: SdkInputType[] }
-  // Kinds the wallet does not pay (LNURL-withdraw, LNURL-auth, BOLT12, URLs, …).
-  | { type: 'lnurlWithdraw' | 'lnurlAuth' | 'bolt12Offer' | 'bolt12Invoice' | 'url' | 'silentPaymentAddress' };
+  // Kinds the wallet does not pay (LNURL-withdraw, LNURL-auth, BOLT12, URLs, cross-chain addresses, …).
+  | {
+      type:
+        | 'lnurlWithdraw'
+        | 'lnurlAuth'
+        | 'bolt12Offer'
+        | 'bolt12Invoice'
+        | 'bolt12InvoiceRequest'
+        | 'url'
+        | 'silentPaymentAddress'
+        | 'crossChainAddress';
+    };
 
 export interface SdkOnchainSpeedFee {
   userFeeSat: SdkAmount;
@@ -237,7 +247,16 @@ export type SdkEvent =
   | { type: 'unclaimedDeposits'; unclaimedDeposits: SdkDepositInfo[] }
   | { type: 'claimedDeposits'; claimedDeposits: SdkDepositInfo[] }
   | { type: 'newDeposits'; newDeposits: SdkDepositInfo[] }
-  | { type: 'optimization' | 'lightningAddressChanged' };
+  | { type: 'lightningAddressChanged'; lightningAddress?: SdkLightningAddressInfo }
+  // Events the wallet ignores; their payloads (`payment`, `optimizationEvent`, `conversion`, …) are not read.
+  | {
+      type:
+        | 'paymentMetadataUpdated'
+        | 'autoOptimization'
+        | 'unilateralExitStateChanged'
+        | 'stableBalanceConversionFailed'
+        | 'recoverableFunds';
+    };
 
 export interface SdkEventListener {
   onEvent(event: SdkEvent): void;
