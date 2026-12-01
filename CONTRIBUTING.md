@@ -243,14 +243,18 @@ dispatched run stays `queued` without jobs), an npm owner of the packages releas
 same steps as the workflow:
 
 ```bash
-bash scripts/release-by-hand.sh build main   # or develop for a beta; publishes nothing
-bash scripts/release-by-hand.sh publish      # the npm owner confirms the printed links; ends with npm logout
+# from a clean checkout of develop; OUT defaults to ~/dfx-release-out and must be outside the checkout
+bash scripts/release-by-hand.sh build main            # or develop for a beta; publishes nothing
+bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
 ```
 
-`build` checks out `origin/<branch>`, runs `npm ci`, `lerna version --conventional-commits` (graduate on
-`main`, beta prerelease on `develop`) without commit, tag or push, the four Lerna tasks of CI, and
-`npm pack` for every package whose version changed. Check the tarballs in `release-out/` before
-publishing: no prerelease suffix under `latest`, dependent packages point to the new `core`.
+`build` first copies both scripts to `$OUT/tools`, because `main` does not contain them until the next
+release; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
+`lerna version --conventional-commits` (graduate on `main`, beta prerelease on `develop`) without
+commit, tag or push, the four Lerna tasks of CI, and `npm pack` for every package whose version changed.
+Check the tarballs in `$OUT` before publishing: no prerelease suffix under `latest`, dependent packages
+point to the new `core`. `publish` checks `SHA256SUMS`, publishes only the tarballs listed there and
+refuses a package it does not know, and logs out at the end.
 
 `publish` needs the npm owner at a browser for the whole run. Things to know:
 
@@ -264,6 +268,11 @@ publishing: no prerelease suffix under `latest`, dependent packages point to the
   owner, polls `doneUrl` with the login token until it returns a one-time token, and publishes with it.
   A one-time token covers one publish; npm may remember the confirmation for a few minutes, then the
   next package needs no further click. No token is printed.
+- **The manifest must be built as `npm publish` builds it.** Sending only the `package.json` from the
+  tarball leaves out `readme`, `description`, `homepage`, `bugs` and `gitHead`, and npmjs.com then
+  shows the version without README (this happened with core 0.10.0, react 1.11.0 and wallet 0.2.0).
+  The script reads the tarball with npm's own `pacote` and full metadata and sets `gitHead` to the
+  source commit.
 - **A new version can take up to six minutes to show on the registry**, even after the publish was
   accepted. Publish `core` first and wait until `https://registry.npmjs.org/@dfx.swiss%2fcore` lists
   it; only then publish `react` and `wallet`, which depend on it. Otherwise `react@latest` and
@@ -272,7 +281,7 @@ publishing: no prerelease suffix under `latest`, dependent packages point to the
 After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
 `npm i @dfx.swiss/wallet@latest` in an empty directory. Then record the release as the workflow would:
 
-1. A pull request into `develop` with the contents of `release-out/release.diff` only (versions,
+1. A pull request into `develop` with the contents of `$OUT/release.diff` only (versions,
    `CHANGELOG.md`, `package-lock.json`), as in #272 and #288.
 2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
    compares against older tags and bumps again.

@@ -1,27 +1,31 @@
-// Publishes the tarballs of release-out/ to npm through the registry's web 2FA flow, without a terminal.
-// Used by scripts/release-by-hand.sh after `npm login --auth-type=web`; see CONTRIBUTING.md.
+// Publishes the tarballs listed in $OUT/SHA256SUMS to npm through the registry's web 2FA flow, without a
+// terminal. Started by `release-by-hand.sh publish` after `npm login --auth-type=web`; see CONTRIBUTING.md.
 //
 // For each tarball, in dependency order (core first):
-//   1. publish without a one-time token; when npm still remembers a recent confirmation, this succeeds;
-//   2. on 401 (EOTP) print the confirmation page (authUrl) for the npm owner and poll doneUrl with the
+//   1. build the manifest as `npm publish <tarball>` does (pacote with full metadata: readme, description,
+//      homepage, bugs), plus _npmVersion and the gitHead of the source commit;
+//   2. publish without a one-time token; when npm still remembers a recent confirmation, this succeeds;
+//   3. on 401 (EOTP) print the confirmation page (authUrl) for the npm owner and poll doneUrl with the
 //      login token until it returns a one-time token, then publish again with it;
-//   3. wait until the registry lists the new version before the next package is published, so that no
-//      package goes out under latest while the version it depends on is not yet visible.
+//   4. wait until the registry lists the new version before the next package is published, so that no
+//      package goes out under the dist-tag while the version it depends on is not yet visible.
 // Tokens are never printed.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const npmRoot = execSync('npm root -g').toString().trim();
 const npmVersion = execSync('npm -v').toString().trim();
 const { publish } = require(`${npmRoot}/npm/node_modules/libnpmpublish`);
+const pacote = require(`${npmRoot}/npm/node_modules/pacote`);
 
-const OUT = process.env.OUT ?? join(process.cwd(), 'release-out');
+const OUT = process.env.OUT;
+if (!OUT) throw new Error('OUT is not set: run this through release-by-hand.sh publish');
 const TAG = readFileSync(join(OUT, 'dist-tag'), 'utf8').trim();
+const SOURCE_COMMIT = readFileSync(join(OUT, 'source-commit'), 'utf8').trim();
 const REGISTRY = 'https://registry.npmjs.org/';
 const CONFIRM_WAIT_MS = 25 * 60 * 1000; // the registry itself ends a confirmation after about five minutes
 const VISIBLE_WAIT_MS = 15 * 60 * 1000; // a new version took up to six minutes to show
@@ -33,28 +37,6 @@ if (!token) throw new Error('not logged in: run npm login --auth-type=web first'
 
 const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function manifestOf(data) {
-  const tar = gunzipSync(data);
-  for (let off = 0; off + 512 <= tar.length;) {
-    const name = tar
-      .subarray(off, off + 100)
-      .toString()
-      .replace(/\0.*$/s, '');
-    if (!name) break;
-    const size = parseInt(
-      tar
-        .subarray(off + 124, off + 136)
-        .toString()
-        .replace(/\0.*$/s, '')
-        .trim() || '0',
-      8,
-    );
-    if (name === 'package/package.json') return JSON.parse(tar.subarray(off + 512, off + 512 + size).toString());
-    off += 512 + Math.ceil(size / 512) * 512;
-  }
-  throw new Error('package/package.json not found in tarball');
-}
 
 async function visible(name, version) {
   const url = `${REGISTRY}${name.replace('/', '%2f')}?t=${Date.now()}`;
@@ -84,20 +66,29 @@ const opts = {
   access: 'public',
   defaultTag: TAG,
   provenance: false,
+  npmVersion,
   // the registry answers with authUrl/doneUrl only to requests that look like the npm CLI's publish
   authType: 'web',
   npmCommand: 'publish',
   userAgent: `npm/${npmVersion} node/${process.version} ${process.platform} ${process.arch} workspaces/false`,
 };
 
-const files = readdirSync(OUT).filter((f) => f.endsWith('.tgz'));
+// only the tarballs that build packed and checksummed, each a known package
+const files = readFileSync(join(OUT, 'SHA256SUMS'), 'utf8')
+  .split('\n')
+  .filter(Boolean)
+  .map((line) => line.replace(/^[0-9a-f]{64} +\*?(\.\/)?/, ''));
 const rank = (f) =>
   ORDER.findIndex((n) => f.startsWith(`dfx.swiss-${n}-`) && /^\d/.test(f.slice(`dfx.swiss-${n}-`.length)));
+const unknown = files.filter((f) => rank(f) < 0);
+if (unknown.length) throw new Error(`unknown tarballs, add the package to ORDER first: ${unknown.join(', ')}`);
 files.sort((a, b) => rank(a) - rank(b));
 
 for (const f of files) {
-  const data = readFileSync(join(OUT, f));
-  const manifest = manifestOf(data);
+  const path = join(OUT, f);
+  const data = readFileSync(path);
+  const manifest = await pacote.manifest(`file:${path}`, { fullMetadata: true, fullReadJson: true });
+  manifest.gitHead = SOURCE_COMMIT;
   const id = `${manifest.name}@${manifest.version}`;
   if (TAG === 'latest' && manifest.version.includes('-')) throw new Error(`prerelease ${id} under latest`);
   if (await visible(manifest.name, manifest.version)) {
@@ -112,16 +103,14 @@ for (const f of files) {
       log(`accepted by the registry: ${id}`);
       break;
     } catch (e) {
-      const body =
-        typeof e.body === 'string'
-          ? (() => {
-              try {
-                return JSON.parse(e.body);
-              } catch {
-                return e.body;
-              }
-            })()
-          : e.body;
+      let body = e.body;
+      if (typeof body === 'string') {
+        try {
+          body = JSON.parse(body);
+        } catch {
+          // keep the text
+        }
+      }
       if (e.code === 'EOTP' && body?.authUrl && body?.doneUrl && attempt <= 2) {
         log(`CONFIRM ${id}: ${body.authUrl}`);
         otp = await waitForOtp(body.doneUrl);
