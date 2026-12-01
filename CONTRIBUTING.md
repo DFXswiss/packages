@@ -90,7 +90,10 @@ never comes through the DFX API; the DFX login for buy and sell in the app is th
 exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic
 through wallet-api and the sync service). Until then `spark/loader.ts` is a known
-violation (C7), which that task removes.
+violation (C7), which that task removes. LNURL and Lightning-address lookups go through
+wallet-api, which answers from its database; only its sync service contacts the LNURL
+servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+`..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Tests
 

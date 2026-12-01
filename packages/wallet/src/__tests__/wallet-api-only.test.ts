@@ -22,15 +22,21 @@ const NETWORK_MODULES: RegExp[] = [
   /^@(reown|walletconnect)\//,
 ];
 
-/** Every client class of @dfx.swiss/core except WalletApi and its transport: they address other DFX API routes. */
+/**
+ * Every client class of @dfx.swiss/core except WalletApi. They address other DFX API routes; `DfxHttpClient` is one of
+ * them, since its `request` reaches any DFX API route and its `requestAbsolute` any URL. The wallet gets its WalletApi
+ * from the app and builds no client itself.
+ */
 export function otherDfxClients(): Set<string> {
   const names = readdirSync(CORE_CLIENTS)
     .filter((file) => file.endsWith('.ts'))
     .flatMap((file) =>
       [...readFileSync(join(CORE_CLIENTS, file), 'utf8').matchAll(/^export class (\w+)/gm)].map((match) => match[1]),
     );
-  return new Set(names.filter((name) => name !== 'WalletApi' && name !== 'DfxHttpClient'));
+  return new Set(names.filter((name) => name !== 'WalletApi'));
 }
+
+const CORE = '@dfx.swiss/core';
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -57,23 +63,49 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
     }
   };
 
+  const isCore = (specifier: ts.Expression | undefined) =>
+    Boolean(specifier && ts.isStringLiteralLike(specifier) && specifier.text === CORE);
+  const reportClients = (node: ts.Node, names: string[]) =>
+    names
+      .filter((name) => dfxClients.has(name))
+      .forEach((name) => report(node, `uses the DFX API client ${name} instead of WalletApi`));
+
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node)) {
       if (!node.importClause?.isTypeOnly) checkModule(node, node.moduleSpecifier);
-      const bindings = node.importClause?.namedBindings;
-      if (ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === '@dfx.swiss/core' && bindings) {
-        if (ts.isNamedImports(bindings)) {
-          bindings.elements
-            .map((element) => (element.propertyName ?? element.name).text)
-            .filter((name) => dfxClients.has(name))
-            .forEach((name) => report(node, `uses the DFX API client ${name} instead of WalletApi`));
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      if (isCore(node.moduleSpecifier) && clause) {
+        if (bindings && ts.isNamedImports(bindings)) {
+          reportClients(
+            node,
+            bindings.elements.map((element) => (element.propertyName ?? element.name).text),
+          );
+        }
+        // A namespace or default import of @dfx.swiss/core reaches every client; type-only ones open nothing.
+        if (!clause.isTypeOnly && (clause.name || (bindings && ts.isNamespaceImport(bindings)))) {
+          report(node, `imports all of ${CORE}, not only WalletApi`);
         }
       }
     } else if (ts.isExportDeclaration(node)) {
       if (!node.isTypeOnly) checkModule(node, node.moduleSpecifier);
+      if (isCore(node.moduleSpecifier)) {
+        const clause = node.exportClause;
+        if (clause && ts.isNamedExports(clause)) {
+          reportClients(
+            node,
+            clause.elements.map((element) => (element.propertyName ?? element.name).text),
+          );
+        } else if (!node.isTypeOnly) {
+          report(node, `re-exports all of ${CORE}, not only WalletApi`);
+        }
+      }
     } else if (ts.isCallExpression(node)) {
       const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
-      if (isRequire || node.expression.kind === ts.SyntaxKind.ImportKeyword) checkModule(node, node.arguments[0]);
+      if (isRequire || node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        checkModule(node, node.arguments[0]);
+        if (isCore(node.arguments[0])) report(node, `loads ${CORE} at runtime, not only WalletApi`);
+      }
     }
     if (ts.isIdentifier(node) && NETWORK_GLOBALS.has(node.text) && isGlobalReference(node)) {
       report(node, `uses the network global ${node.text}`);
@@ -168,6 +200,7 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     const clients = otherDfxClients();
     expect(clients.has('WalletDataApi')).toBe(true);
     expect(clients.has('ChainApi')).toBe(true);
+    expect(clients.has('DfxHttpClient')).toBe(true);
     expect(clients.has('WalletApi')).toBe(false);
   });
 
@@ -191,6 +224,19 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['const f = (globalThis as { fetch?: F }).fetch;', 'a.ts:1: uses the network global globalThis.fetch'],
     ['new WebSocket(url);', 'a.ts:1: uses the network global WebSocket'],
     ['navigator.sendBeacon(url, body);', 'a.ts:1: uses the network global navigator.sendBeacon'],
+    [
+      "import { DfxHttpClient } from '@dfx.swiss/core';",
+      'a.ts:1: uses the DFX API client DfxHttpClient instead of WalletApi',
+    ],
+    ["import * as core from '@dfx.swiss/core';", 'a.ts:1: imports all of @dfx.swiss/core, not only WalletApi'],
+    ["import core from '@dfx.swiss/core';", 'a.ts:1: imports all of @dfx.swiss/core, not only WalletApi'],
+    ["export { ChainApi } from '@dfx.swiss/core';", 'a.ts:1: uses the DFX API client ChainApi instead of WalletApi'],
+    ["export * from '@dfx.swiss/core';", 'a.ts:1: re-exports all of @dfx.swiss/core, not only WalletApi'],
+    ["const core = await import('@dfx.swiss/core');", 'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi'],
+    [
+      "const { ChainApi } = require('@dfx.swiss/core');",
+      'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi',
+    ],
   ])('reports %s', (text, violation) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toContain(violation);
   });
@@ -201,6 +247,8 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     'const options = { fetch: undefined };',
     'this.deps.api.fetch(url);',
     "import { sha256 } from '@noble/hashes/sha2';",
+    "import type * as core from '@dfx.swiss/core';",
+    "export type { WalletApi } from '@dfx.swiss/core';",
   ])('accepts %s', (text) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toEqual([]);
   });

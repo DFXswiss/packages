@@ -1,16 +1,21 @@
 import { DfxHttpClient, RequestConfig } from '../client/DfxHttpClient';
 import { WalletApi } from '../client/WalletApi';
-import { WalletApiUrl } from '../definitions/wallet-api';
+import { WalletApiUrl, walletEsploraPath, walletSegment } from '../definitions/wallet-api';
 
-// Wallet client rule (packages/wallet/README.md, "Wallet client rule"): the passkey wallet talks to wallet-api only. WalletApi is its
-// only client, so every one of its calls must address a path below `<api>/v1/wallet/` and nothing else: no absolute
-// URL, no other API version, no other route of the DFX API. `useWalletApi` of @dfx.swiss/react builds its calls from
-// the same WalletApiUrl table, which is checked here as well.
+// Wallet client rule (packages/wallet/README.md, "Wallet client rule"): the passkey wallet talks to wallet-api only.
+// WalletApi is its only client, so every one of its calls must address a path below `<api>/v1/wallet/` and nothing
+// else: no absolute URL, no other API version, no other route of the DFX API, also not with a caller-supplied path
+// that tries to leave `wallet/` (`..`, an encoded dot, `?`, `#`). `useWalletApi` of @dfx.swiss/react builds its calls
+// from the same WalletApiUrl table, which is checked here as well. A URL counts by its path after normalisation, the
+// way `fetch` resolves it.
 
 const API_URL = 'https://api.example/v1';
-const WALLET_BASE = 'https://api.example/v1/wallet/';
+const WALLET_PATH = '/v1/wallet/';
 
 const SESSION_METHODS = new Set(['setSessionToken', 'getSessionToken']);
+
+/** Caller-supplied values that try to leave `wallet/`. */
+const HOSTILE = ['../../user', 'a/../../user', '/../user', './x', '%2e%2e/%2e%2e/user', 'x?y=1#z', '..'];
 
 /** Every request method of WalletApi, found on its prototype, so a new method is checked without a change here. */
 function requestMethods(): string[] {
@@ -24,10 +29,13 @@ function requestMethods(): string[] {
   );
 }
 
-/** Arguments that pass the client side of every method: a blockchain id, a path, a request body, a token. */
-const ARGUMENTS = ['Bitcoin', 'blocks/tip/height', {}, 'token'];
+/** Whether `url`, resolved like `fetch` does, stays below `<api>/v1/wallet/`. */
+function staysInWallet(url: string): boolean {
+  const resolved = new URL(url);
+  return resolved.origin === new URL(API_URL).origin && resolved.pathname.startsWith(WALLET_PATH);
+}
 
-async function requestedUrls(fetchFn: jest.Mock): Promise<{ method: string; urls: string[] }[]> {
+async function requestedUrls(fetchFn: jest.Mock, args: unknown[]): Promise<{ method: string; urls: string[] }[]> {
   const http = new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch });
   const absolute = jest.spyOn(http, 'requestAbsolute');
   const api = new WalletApi(http);
@@ -35,8 +43,10 @@ async function requestedUrls(fetchFn: jest.Mock): Promise<{ method: string; urls
   const result: { method: string; urls: string[] }[] = [];
   for (const method of requestMethods()) {
     fetchFn.mockClear();
-    await (api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)
-      [method](...ARGUMENTS)
+    const call = (api as unknown as Record<string, (...rest: unknown[]) => Promise<unknown>>)[method].bind(api);
+    // A refused argument may throw before a promise exists; it counts like a rejection.
+    await Promise.resolve()
+      .then(() => call(...args))
       .catch(() => undefined);
     const urls = fetchFn.mock.calls.map(([url]) => String(url));
     absolute.mock.calls.forEach(([config]) => urls.push(`requestAbsolute ${(config as RequestConfig).url}`));
@@ -58,26 +68,68 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
   }));
 
   it('finds the request methods of WalletApi', () => {
-    expect(requestMethods()).toEqual(expect.arrayContaining(['registerBegin', 'bitcoinAccount', 'bitcoinSubmit']));
+    expect(requestMethods()).toEqual(expect.arrayContaining(['registerBegin', 'bitcoinAccount', 'esplora']));
   });
 
-  it('keeps every WalletApiUrl entry a relative path below wallet/', () => {
-    const outside = Object.entries(WalletApiUrl)
-      .map(([name, value]) => [
-        name,
-        typeof value === 'function' ? (value as (...args: string[]) => string)('Bitcoin', 'x') : value,
-      ])
-      .filter(([, url]) => !/^wallet\/[^?]/.test(url) || url.includes('..') || url.includes('://'))
-      .map(([name, url]) => `${name}: ${url}`);
+  it('keeps every WalletApiUrl entry below wallet/, also with hostile arguments', () => {
+    const outside: string[] = [];
+    for (const [name, value] of Object.entries(WalletApiUrl)) {
+      for (const argument of ['x', ...HOSTILE]) {
+        for (const args of [
+          ['Bitcoin', argument],
+          [argument, 'x'],
+          [argument, argument],
+        ]) {
+          let url: string;
+          try {
+            url = typeof value === 'function' ? (value as (...rest: string[]) => string)(...args) : value;
+          } catch {
+            continue; // refused
+          }
+          if (url.includes('://') || !staysInWallet(`${API_URL}/${url}`)) {
+            outside.push(`${name}(${args.join(', ')}): ${url}`);
+          }
+        }
+      }
+    }
     expect(outside).toEqual([]);
   });
 
-  it('sends every request below <api>/v1/wallet/', async () => {
-    const calls = await requestedUrls(fetchFn);
+  it('sends every request below <api>/v1/wallet/ and none with harmless arguments is silent', async () => {
+    const calls = await requestedUrls(fetchFn, ['Bitcoin', 'blocks/tip/height', {}, 'token']);
     const outside = calls.flatMap(({ method, urls }) =>
-      urls.filter((url) => !url.startsWith(WALLET_BASE) || url.includes('/../')).map((url) => `${method}: ${url}`),
+      urls.filter((url) => !staysInWallet(url)).map((url) => `${method}: ${url}`),
     );
     const silent = calls.filter(({ urls }) => urls.length === 0).map(({ method }) => method);
     expect({ outside, silent }).toEqual({ outside: [], silent: [] });
+  });
+
+  it.each(HOSTILE)('sends no request outside <api>/v1/wallet/ for the argument %s', async (argument) => {
+    const calls = [
+      ...(await requestedUrls(fetchFn, ['Bitcoin', argument, {}, 'token'])),
+      ...(await requestedUrls(fetchFn, [argument, argument, {}, 'token'])),
+    ];
+    const outside = calls.flatMap(({ method, urls }) =>
+      urls.filter((url) => url.startsWith('requestAbsolute') || !staysInWallet(url)).map((url) => `${method}: ${url}`),
+    );
+    expect(outside).toEqual([]);
+  });
+
+  it('refuses a dot segment in every form and encodes everything else', () => {
+    for (const value of ['.', '..', '%2e', '%2E%2e', '.%2e']) {
+      expect(() => walletSegment(decodeURIComponent(value))).toThrow('Path segment leaves wallet-api');
+    }
+    expect(walletSegment('user@x.example')).toBe('user%40x.example');
+    expect(walletSegment('%2e%2e')).toBe('%252e%252e');
+  });
+
+  it('refuses an Esplora path with a . or .. segment and encodes every other segment', async () => {
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch }));
+    fetchFn.mockClear();
+    await expect(api.esplora('Bitcoin', '../../user')).rejects.toThrow('Esplora path leaves wallet-api');
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(() => walletEsploraPath('a/./b')).toThrow('Esplora path leaves wallet-api');
+    expect(walletEsploraPath('//blocks/tip/height')).toBe('blocks/tip/height');
+    expect(walletEsploraPath('%2e%2e/x?y#z')).toBe('%252e%252e/x%3Fy%23z');
   });
 });

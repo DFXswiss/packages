@@ -14,14 +14,34 @@ service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Br
 API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
 
-The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api
-([docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/develop/docs/architecture-rule.md)). It is
-checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
-`packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`. Today's violations
-(`providers/esplora.ts`, `providers/dfx-data.ts`, `providers/price.ts`, `providers/blocklist.ts`,
-`session/passkey-auth.ts`, `spark/loader.ts`) are listed as known violations in the first test: it passes with exactly these, fails on any
-new one, and fails on a listed one that is gone, so the list only shrinks until the migration removes them. Nothing may
-be added to it.
+The rule in short (owner decision of 2026-12-01):
+
+1. The passkey wallet (the app and this package) talks to wallet-api only. The client calls no other service
+   directly: no Esplora, no mempool.space, no CoinGecko, no RPC.
+2. Every endpoint of wallet-api reads and writes only the internal database of wallet-api. No endpoint reaches an
+   external service or another program while it answers a request.
+3. Only a separate sync service reaches external providers and other programs, in both directions. What has to go
+   out, for example a signed transaction, the endpoint puts into the database, and the sync service takes it out.
+
+The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api,
+[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/staging/docs/architecture-rule.md) on its
+`staging` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
+`packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`.
+
+Today's violations are the list `KNOWN_VIOLATIONS` of the first test (stand of `develop` on 2026-12-01; inventory
+numbers of the wallet-api migration plan):
+
+| Place                       | Finding                                                   | Removed by        |
+| --------------------------- | --------------------------------------------------------- | ----------------- |
+| `providers/esplora.ts:83`   | `EsploraClient` uses the global `fetch` (C1)              | migration step 10 |
+| `providers/dfx-data.ts:1`   | `DfxData` uses `ChainApi` and `WalletDataApi` (C2)        | migration step 10 |
+| `providers/price.ts:1`      | `PricePolicy` uses `WalletDataApi` (C3)                   | migration step 10 |
+| `providers/blocklist.ts:1`  | `Blocklists` uses `WalletDataApi` (C4)                    | migration step 10 |
+| `session/passkey-auth.ts:1` | `PasskeyAuth` uses `DfxApiClient` (C5)                    | migration step 10 |
+| `spark/loader.ts:11`        | loads the Breez SDK, which opens its own connections (C7) | the Spark task    |
+
+The test passes with exactly these, fails on any new violation, and fails on a listed one that is gone, so the list
+only shrinks. Nothing may be added to it.
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
