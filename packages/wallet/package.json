@@ -28,6 +28,7 @@
     "pack": "npm pack"
   },
   "dependencies": {
+    "@breeztech/breez-sdk-spark": "0.27.2",
     "@dfx.swiss/core": "^0.10.0-beta.1",
     "@noble/curves": "~1.9.1",
     "@noble/hashes": "~1.8.0",

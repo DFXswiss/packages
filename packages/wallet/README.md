@@ -27,8 +27,55 @@ checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
 npm install @dfx.swiss/wallet
 ```
 
-The package ships ES2020 ES modules for browsers and needs no Node polyfills. It does not depend on the Breez SDK or
-WalletConnect.
+The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
+(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use, through the dynamic import in
+`src/spark/loader.ts`; it does not depend on WalletConnect.
+
+## Spark wallet (Breez SDK Spark on the device)
+
+`SparkWallet` runs the Spark wallet in the browser, modelled on the 21gifts client. It is always on mainnet (D28).
+
+- **Mnemonic:** `connect(keys)` passes `keys.mnemonic()` to the SDK in memory. Nothing is written by this
+  package; the SDK keeps its own state in IndexedDB (`dfx-wallet-spark-mainnet-<identity>`).
+- **Identity check:** after connecting, the SDK identity must equal `keys.sparkIdentity()`, which is account 1,
+  `m/8797555'/1'/0'`. Otherwise the wallet stops with `identity-mismatch`.
+- **Breez API key:** the app build passes it as `apiKey`. It is never part of this package. If it is empty, the
+  wallet stops with `not-configured`.
+- **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
+  60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
+  wins.
+- **Payments:** each new payment is announced once. Of the newest 100 payments held at connect, completed and failed
+  ones are never announced; pending ones are announced once they complete. Payments known or announced stay so
+  across reconnects of the same identity.
+  The wallet's own sends (their SDK events are matched to the running or failed `send`) are never announced as
+  `payment` unless the history cannot tell one apart from another same-amount send; then each held payment is
+  announced once as `payment` (see **Sending**).
+- **Amounts:** an amount from a BIP-21 URI (`amountFromUri`) is sent with the payment for addresses and
+  amountless invoices; only an invoice that encodes its own amount is prepared without one.
+- **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
+  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment of this send,
+  including one the SDK announced as completed before its call answered. If the call fails or times out, only a
+  payment that matches by invoice or payment hash is `paid`; one that matches only by method and amount may be
+  another device's send and is left to the history check. A payment the SDK still has in flight is reported as
+  `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
+  lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
+  times out after 30 s; one that still completes is announced once as `sentAnyway`. If the SDK has not answered
+  60 s after the call, the send is released anyway; a later answer, or an SDK event that matches it by invoice or
+  payment hash, is still announced. The history check matches by
+  invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
+  never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
+  the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
+  `sentAnyway`, unless the last readable history showed several sends it could be; otherwise each held payment is
+  announced once as `payment`. A send reported as failed that the SDK later announces as failed by invoice or
+  payment hash is final: no later payment is taken for it. A send still open when the connection closes (reconnect,
+  lock/unlock) moves to the next connection of the same identity: its history check runs there, and a completed
+  send it could be is not counted as held at connect. Nothing is announced while the wallet is disconnected, and
+  nothing of one identity is announced on another.
+- **Private mode:** Spark private mode is turned on at every connect, never off.
+- **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
+  include a seed, a preimage or SDK error text. A failed SDK load throws `SparkSdkUnavailableError` with only the
+  kind of the cause (`causeKind`), never the original error.
+- **Login proofs:** `signMessage` refuses DFX login texts.
 
 ## Environments
 
