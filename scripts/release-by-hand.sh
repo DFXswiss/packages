@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Release by hand: does what .github/workflows/publish.yaml does, for when the workflow cannot run.
+# See "When the workflow cannot run at all" in CONTRIBUTING.md.
+#
+#   scripts/release-by-hand.sh build main|develop   # version, lint, build, test and pack; publishes nothing
+#   scripts/release-by-hand.sh publish              # npm owner confirms the printed links; ends with npm logout
+#
+# build:   origin/<branch> in a clean tree, npm ci, lerna version (graduate on main, beta prerelease on
+#          develop) without commit, tag or push, lerna run lint/format:check/build/test, npm pack for every
+#          package whose version changed. Tarballs, checksums and the release diff land in ./release-out/.
+# publish: npm login --auth-type=web, then scripts/release-publish.mjs (core first, each package only after
+#          the previous one is visible on the registry), then npm logout.
+set -euo pipefail
+
+cmd=${1:-}
+export OUT=${OUT:-$PWD/release-out}
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+case "$cmd" in
+  build)
+    branch=${2:?branch main or develop}
+    node -v | grep -q '^v24' || { echo "use Node 24 (see .github/workflows/publish.yaml)" >&2; exit 1; }
+    test -z "$(git status --porcelain)" || { echo "working tree not clean" >&2; exit 1; }
+    git fetch --tags origin "$branch"
+    git checkout -B "$branch" "origin/$branch" # lerna version refuses a detached HEAD
+    rm -rf "$OUT" && mkdir -p "$OUT"
+    npm ci
+    if [ "$branch" = main ]; then
+      flags=(--conventional-graduate); tag=latest
+    else
+      flags=(--conventional-prerelease --preid beta); tag=beta
+    fi
+    npx lerna version --conventional-commits "${flags[@]}" --yes --no-git-tag-version --no-push
+    npx lerna run lint
+    npx lerna run format:check
+    npx lerna run build
+    npx lerna run test
+    git diff > "$OUT/release.diff"
+    for dir in $(git diff --name-only -- 'packages/*/package.json' | xargs -n1 dirname); do
+      (cd "$dir" && npm pack --pack-destination "$OUT")
+    done
+    echo "$tag" > "$OUT/dist-tag"
+    git rev-parse HEAD > "$OUT/source-commit"
+    (cd "$OUT" && sha256sum ./*.tgz > SHA256SUMS && cat SHA256SUMS)
+    for t in "$OUT"/*.tgz; do
+      v=$(tar -xOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
+      if [ "$tag" = latest ] && [[ "$v" == *-* ]]; then echo "prerelease $v in a latest release: $t" >&2; exit 1; fi
+    done
+    echo "Built from $(cat "$OUT/source-commit") for dist-tag $tag. Check the tarballs, then run: $0 publish"
+    ;;
+  publish)
+    (cd "$OUT" && sha256sum -c SHA256SUMS)
+    trap 'npm logout >/dev/null 2>&1 || true' EXIT
+    if ! npm whoami >/dev/null 2>&1; then
+      # prints a login link; the npm owner has about five minutes to confirm it
+      npm login --auth-type=web --registry=https://registry.npmjs.org/
+    fi
+    echo "logged in as $(npm whoami)"
+    node "$root/scripts/release-publish.mjs"
+    ;;
+  *)
+    sed -n '2,13p' "$0"; exit 1 ;;
+esac
