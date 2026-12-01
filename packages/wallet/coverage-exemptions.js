@@ -26,9 +26,7 @@ module.exports = [
   'src/providers/blocklist.ts', // line 33 (one function) uncovered
   'src/providers/chain-registry.ts', // lines 43, 79 uncovered
   'src/providers/dfx-data.ts', // line 30 and one function uncovered
-  'src/providers/esplora.ts', // branches in lines 84-101, 163 uncovered
   'src/providers/price.ts', // line 58 (one function) uncovered
-  'src/session/bitcoin-send.ts', // ten lines (155-549) and several functions uncovered
   'src/session/idle-lock.ts', // lines 83-84 and some branches uncovered
   'src/session/passkey-auth.ts', // lines 258, 324, 387, 442-443 uncovered
   'src/session/tab-lock.ts', // lines 35-36, 66-67, 71-72 (lock-contention paths) uncovered
@@ -36,6 +34,5 @@ module.exports = [
   'src/signing/auto-signer.ts', // lines 62, 78 uncovered
   'src/signing/bip322.ts', // lines 142, 159-160 uncovered
   'src/signing/bitcoin-message.ts', // lines 18-21 uncovered
-  'src/signing/bitcoin-psbt.ts', // lines 143, 146, 170, 212, 244 uncovered
   'src/util/kv-store.ts', // browser storage backends (lines 79-161) untested, ~40 % covered
 ];
