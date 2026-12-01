@@ -1,5 +1,8 @@
 import { useCallback, useMemo } from 'react';
+import { Utils } from '@dfx.swiss/core';
 import {
+  AccountMergeConfirmation,
+  AccountMergePreview,
   AuthUrl,
   AuthWalletType,
   LnurlAuth,
@@ -56,6 +59,9 @@ export interface AuthInterface {
   verify2fa: (token: string) => Promise<void>;
   createLnurlAuth: () => Promise<LnurlAuth>;
   getLnurlAuth: (k1: string) => Promise<LnurlAuthStatus>;
+  getMergePreview: (code: string) => Promise<AccountMergePreview>;
+  confirmMerge: (code: string) => Promise<AccountMergeConfirmation>;
+  rejectMerge: (code: string) => Promise<void>;
 }
 
 interface SignUpParams {
@@ -270,6 +276,27 @@ export function useAuth(): AuthInterface {
     [call],
   );
 
+  const getMergePreview = useCallback(
+    async (code: string): Promise<AccountMergePreview> => {
+      return call({ url: `${AuthUrl.merge}${Utils.buildQuery({ code })}`, method: 'GET', token: false });
+    },
+    [call],
+  );
+
+  const confirmMerge = useCallback(
+    async (code: string): Promise<AccountMergeConfirmation> => {
+      return call({ url: AuthUrl.mergeConfirm, method: 'POST', data: { code } });
+    },
+    [call],
+  );
+
+  const rejectMerge = useCallback(
+    async (code: string): Promise<void> => {
+      return call({ url: AuthUrl.mergeReject, method: 'POST', data: { code }, token: false });
+    },
+    [call],
+  );
+
   return useMemo(
     () => ({
       getSignMessage,
@@ -284,6 +311,9 @@ export function useAuth(): AuthInterface {
       verify2fa,
       createLnurlAuth,
       getLnurlAuth,
+      getMergePreview,
+      confirmMerge,
+      rejectMerge,
     }),
     [
       getSignMessage,
@@ -298,6 +328,9 @@ export function useAuth(): AuthInterface {
       verify2fa,
       createLnurlAuth,
       getLnurlAuth,
+      getMergePreview,
+      confirmMerge,
+      rejectMerge,
     ],
   );
 }

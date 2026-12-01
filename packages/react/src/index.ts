@@ -251,6 +251,10 @@ export {
   AuthUrl,
   AuthWalletType,
   SignMessage,
+  AccountMergeStatus,
+  AccountMergeReason,
+  AccountMergePreview,
+  AccountMergeConfirmation,
 } from './definitions/auth';
 export {
   FiatPaymentMethod,
