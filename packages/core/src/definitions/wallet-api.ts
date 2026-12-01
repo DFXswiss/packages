@@ -17,6 +17,34 @@ export type WalletFiatCurrency = 'chf' | 'eur' | 'usd';
 /** Periods of the wallet-api history endpoints. */
 export type WalletHistoryPeriod = '1d' | '1w' | '1m' | '1y' | 'all';
 
+/**
+ * One caller-supplied path segment of a wallet-api route, percent-encoded. A segment that a URL parser treats as `.` or
+ * `..` (also written `%2e`, in any case) is refused: once `fetch` resolves the URL it would lead out of `wallet/`.
+ */
+export function walletSegment(value: string): string {
+  const encoded = encodeURIComponent(value);
+  if (/^(?:\.|%2e){1,2}$/i.test(encoded)) {
+    throw new Error(`Path segment leaves wallet-api: ${value}`);
+  }
+  return encoded;
+}
+
+/**
+ * The Esplora path of `WalletApiUrl.esplora`, kept below `wallet/esplora/<blockchain>/`: leading slashes are dropped
+ * and every segment goes through {@link walletSegment}, so `..`, `?` and `#` cannot change the route.
+ */
+export function walletEsploraPath(path: string): string {
+  try {
+    return path
+      .replace(/^\/+/, '')
+      .split('/')
+      .map((segment) => walletSegment(segment))
+      .join('/');
+  } catch {
+    throw new Error(`Esplora path leaves wallet-api: ${path}`);
+  }
+}
+
 /** Routes of wallet-api, relative to the versioned DFX API URL (`/v1`). */
 export const WalletApiUrl = {
   registerBegin: 'wallet/register/begin',
@@ -29,23 +57,24 @@ export const WalletApiUrl = {
   addresses: 'wallet/addresses',
   config: 'wallet/config',
   chains: 'wallet/chains',
-  list: (id: string) => `wallet/lists/${encodeURIComponent(id)}`,
+  list: (id: string) => `wallet/lists/${walletSegment(id)}`,
   prices: 'wallet/prices',
   btcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
     `wallet/prices/btc/history?currency=${encodeURIComponent(currency)}&period=${encodeURIComponent(period)}`,
   ensAddress: 'wallet/ens/address',
   ensName: 'wallet/ens/name',
   lnurl: 'wallet/lnurl',
-  lightningAddress: (address: string) => `wallet/lightning-address/${encodeURIComponent(address)}`,
+  lightningAddress: (address: string) => `wallet/lightning-address/${walletSegment(address)}`,
   diagnostics: 'wallet/diagnostics',
   esplora: (blockchain: WalletBitcoinBlockchain, path: string) =>
-    `wallet/esplora/${blockchain}/${path.replace(/^\/+/, '')}`,
-  evmRpc: (chainId: number | string) => `wallet/evm/${encodeURIComponent(String(chainId))}/rpc`,
-  bitcoinAccount: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/account`,
-  bitcoinFees: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/fees`,
-  bitcoinPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/prepare`,
-  bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/submit`,
-  bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${blockchain}/balance-history`,
+    `wallet/esplora/${walletSegment(blockchain)}/${walletEsploraPath(path)}`,
+  evmRpc: (chainId: number | string) => `wallet/evm/${walletSegment(String(chainId))}/rpc`,
+  bitcoinAccount: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/account`,
+  bitcoinFees: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/fees`,
+  bitcoinPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/prepare`,
+  bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
+  bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
 };
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */

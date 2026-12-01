@@ -148,7 +148,8 @@ export class WalletApi {
   }
 
   /** Esplora GET passthrough, e.g. `esplora('BitcoinRegtest', 'blocks/tip/height')`; answered as text. */
-  esplora(blockchain: WalletBitcoinBlockchain, path: string): Promise<string> {
+  // async, so that a refused path (`walletEsploraPath`) rejects the returned promise instead of throwing.
+  async esplora(blockchain: WalletBitcoinBlockchain, path: string): Promise<string> {
     return this.publicCall({
       url: WalletApiUrl.esplora(blockchain, path),
       method: 'GET',

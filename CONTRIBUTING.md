@@ -82,9 +82,18 @@ client. The rule is binding; see
 [packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
 rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
-`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it; the first one is red
-until the places it lists today are removed, and no pull request may add a new one.
-Spark through the Breez SDK contradicts the rule; it waits for the owner's decision.
+`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
+Today's violations are listed as known violations in the first test: it passes with exactly
+these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
+an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
+never comes through the DFX API; the DFX login for buy and sell in the app is the only
+exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
+switched off by configuration, and made rule-conforming by its own task (its traffic
+through wallet-api and the sync service). Until then `spark/loader.ts` is a known
+violation (C7), which that task removes. LNURL and Lightning-address lookups go through
+wallet-api, which answers from its database; only its sync service contacts the LNURL
+servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+`..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Tests
 
