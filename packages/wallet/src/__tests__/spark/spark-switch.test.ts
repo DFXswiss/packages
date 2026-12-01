@@ -77,6 +77,19 @@ describe('Spark switch, off', () => {
     expect(mockSdkLoads.count).toBe(0);
   });
 
+  it('exports no way to load the SDK past the switch', () => {
+    // Only SparkWallet and SparkSdk.connect reach the SDK, and both check the switch first.
+    for (const name of ['SparkSdkLoader', 'sharedSparkSdkLoader', 'importBreezSdk']) {
+      expect(wallet).not.toHaveProperty(name);
+    }
+    const loaders = Object.entries(wallet).filter(([, value]) => {
+      const prototype = typeof value === 'function' ? (value as { prototype?: unknown }).prototype : undefined;
+      return typeof (prototype as { load?: unknown } | undefined)?.load === 'function';
+    });
+    expect(loaders.map(([name]) => name)).toEqual([]);
+    expect(mockSdkLoads.count).toBe(0);
+  });
+
   it.each([
     ['off by default', {}],
     ['switched off', { enabled: false }],
