@@ -15,15 +15,23 @@
 set -euo pipefail
 
 cmd=${1:-}
-export OUT=${OUT:-$HOME/dfx-release-out}
-here=$(cd "$(dirname "$0")" && pwd)
+OUT=${OUT:-$HOME/dfx-release-out}
+# absolute and without symlinks or .., so that the checks below compare real paths (portable, no realpath -m)
+mkdir -p "$(dirname "$OUT")"
+OUT="$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")"
+export OUT
+here=$(cd "$(dirname "$0")" && pwd -P)
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 case "$cmd" in
   build)
     branch=${2:?branch main or develop}
     node -v | grep -q '^v24' || { echo "use Node 24 (see .github/workflows/publish.yaml)" >&2; exit 1; }
     cd "$(git rev-parse --show-toplevel)"
-    case "$OUT/" in "$PWD"/*) echo "OUT must be outside the checkout: $OUT" >&2; exit 1 ;; esac
+    top=$(pwd -P)
+    # OUT is deleted and recreated: it must neither lie inside the checkout nor contain it
+    case "$OUT/" in "$top"/*) echo "OUT must be outside the checkout: $OUT" >&2; exit 1 ;; esac
+    case "$top/" in "$OUT"/*) echo "OUT must not contain the checkout: $OUT" >&2; exit 1 ;; esac
     test -z "$(git status --porcelain)" || { echo "working tree not clean" >&2; exit 1; }
     rm -rf "$OUT" && mkdir -p "$OUT/tools"
     cp "$here/release-by-hand.sh" "$here/release-publish.mjs" "$OUT/tools/"
@@ -46,7 +54,7 @@ case "$cmd" in
     done
     echo "$tag" > "$OUT/dist-tag"
     git rev-parse HEAD > "$OUT/source-commit"
-    (cd "$OUT" && sha256sum ./*.tgz > SHA256SUMS && cat SHA256SUMS)
+    (cd "$OUT" && sha256 ./*.tgz > SHA256SUMS && cat SHA256SUMS)
     for t in "$OUT"/*.tgz; do
       v=$(tar -xOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
       if [ "$tag" = latest ] && [[ "$v" == *-* ]]; then echo "prerelease $v in a latest release: $t" >&2; exit 1; fi
@@ -55,7 +63,7 @@ case "$cmd" in
     echo "Check the tarballs in $OUT, then run: bash \"$OUT/tools/release-by-hand.sh\" publish"
     ;;
   publish)
-    (cd "$OUT" && sha256sum -c SHA256SUMS)
+    (cd "$OUT" && sha256 -c SHA256SUMS)
     trap 'npm logout >/dev/null 2>&1 || true' EXIT
     if ! npm whoami >/dev/null 2>&1; then
       # prints a login link; the npm owner has about five minutes to confirm it

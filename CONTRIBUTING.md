@@ -243,7 +243,8 @@ dispatched run stays `queued` without jobs), an npm owner of the packages releas
 same steps as the workflow:
 
 ```bash
-# from a clean checkout of develop; OUT defaults to ~/dfx-release-out and must be outside the checkout
+# from a clean checkout of develop; OUT defaults to ~/dfx-release-out, is deleted and recreated, and
+# must neither lie inside the checkout nor contain it
 bash scripts/release-by-hand.sh build main            # or develop for a beta; publishes nothing
 bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
 ```
@@ -269,8 +270,9 @@ refuses a package it does not know, and logs out at the end.
   A one-time token covers one publish; npm may remember the confirmation for a few minutes, then the
   next package needs no further click. No token is printed.
 - **The manifest must be built as `npm publish` builds it.** Sending only the `package.json` from the
-  tarball leaves out `readme`, `description`, `homepage`, `bugs` and `gitHead`, and npmjs.com then
-  shows the version without README (this happened with core 0.10.0, react 1.11.0 and wallet 0.2.0).
+  tarball leaves out `readme`, `homepage`, `bugs`, `gitHead` and, where `package.json` has none, the
+  `description` taken from the README; npmjs.com then shows the version without README (this happened
+  with core 0.10.0, react 1.11.0 and wallet 0.2.0).
   The script reads the tarball with npm's own `pacote` and full metadata and sets `gitHead` to the
   source commit.
 - **A new version can take up to six minutes to show on the registry**, even after the publish was
