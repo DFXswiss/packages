@@ -83,9 +83,12 @@ client. The rule is binding; see
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
 rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
 `packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
-Today's violations are listed as known violations in the first test: it passes with exactly
-these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
-an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
+Today's violations have one place, `KNOWN_VIOLATIONS` in the first test, each as the exact
+`file:line: finding`. The test compares them as multisets: it passes with exactly these,
+fails on any new one (also a repeat of a listed kind), and fails on a listed one that is
+gone. The list only shrinks; an added entry is rejected. Subpaths of `@dfx.swiss/core` and
+`@dfx.swiss/react` count like the packages, and `import()` or `require` with a computed
+module name is reported. Wallet data (balances, history, prices, fees, the blocklist)
 never comes through the DFX API; the DFX login for buy and sell in the app is the only
 exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic

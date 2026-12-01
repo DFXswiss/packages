@@ -28,20 +28,11 @@ The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api
 `staging` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
 `packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`.
 
-Today's violations are the list `KNOWN_VIOLATIONS` of the first test (stand of `develop` on 2026-12-01; inventory
-numbers of the wallet-api migration plan):
-
-| Place                       | Finding                                                   | Removed by        |
-| --------------------------- | --------------------------------------------------------- | ----------------- |
-| `providers/esplora.ts:83`   | `EsploraClient` uses the global `fetch` (C1)              | migration step 10 |
-| `providers/dfx-data.ts:1`   | `DfxData` uses `ChainApi` and `WalletDataApi` (C2)        | migration step 10 |
-| `providers/price.ts:1`      | `PricePolicy` uses `WalletDataApi` (C3)                   | migration step 10 |
-| `providers/blocklist.ts:1`  | `Blocklists` uses `WalletDataApi` (C4)                    | migration step 10 |
-| `session/passkey-auth.ts:1` | `PasskeyAuth` uses `DfxApiClient` (C5)                    | migration step 10 |
-| `spark/loader.ts:11`        | loads the Breez SDK, which opens its own connections (C7) | the Spark task    |
-
-The test passes with exactly these, fails on any new violation, and fails on a listed one that is gone, so the list
-only shrinks. Nothing may be added to it.
+Today's violations have one place: the list `KNOWN_VIOLATIONS` in `src/__tests__/wallet-api-only.test.ts`. Each entry
+is the exact `file:line: finding` of the check, with the inventory number of the wallet-api migration plan (C1 to C5,
+removed by migration step 10; C7, removed by the Spark task). The test compares found and listed violations as
+multisets: it fails on any new violation, also a second one of a listed kind or a listed one on another line, and on a
+listed one that is gone, so the list only shrinks. Nothing may be added to it.
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`

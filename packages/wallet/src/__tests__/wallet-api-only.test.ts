@@ -38,6 +38,12 @@ export function otherDfxClients(): Set<string> {
 
 const CORE = '@dfx.swiss/core';
 
+/** `@dfx.swiss/core` and every subpath of it (`@dfx.swiss/core/dist/...` resolves, the package has no `exports`). */
+const CORE_MODULE = /^@dfx\.swiss\/core(\/|$)/;
+
+/** `@dfx.swiss/react` and every subpath: its hooks reach the DFX API; the wallet package uses no React. */
+const REACT_MODULE = /^@dfx\.swiss\/react(\/|$)/;
+
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
@@ -54,17 +60,17 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
     violations.push(`${file}:${line + 1}: ${finding}`);
   };
   const checkModule = (node: ts.Node, specifier: ts.Expression | undefined) => {
-    if (
-      specifier &&
-      ts.isStringLiteralLike(specifier) &&
-      NETWORK_MODULES.some((pattern) => pattern.test(specifier.text))
-    ) {
+    if (!specifier || !ts.isStringLiteralLike(specifier)) return;
+    if (NETWORK_MODULES.some((pattern) => pattern.test(specifier.text))) {
       report(node, `imports '${specifier.text}', which opens its own connections`);
+    }
+    if (REACT_MODULE.test(specifier.text)) {
+      report(node, `imports '${specifier.text}', whose hooks reach the DFX API`);
     }
   };
 
   const isCore = (specifier: ts.Expression | undefined) =>
-    Boolean(specifier && ts.isStringLiteralLike(specifier) && specifier.text === CORE);
+    Boolean(specifier && ts.isStringLiteralLike(specifier) && CORE_MODULE.test(specifier.text));
   const reportClients = (node: ts.Node, names: string[]) =>
     names
       .filter((name) => dfxClients.has(name))
@@ -103,8 +109,14 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
     } else if (ts.isCallExpression(node)) {
       const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
       if (isRequire || node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        checkModule(node, node.arguments[0]);
-        if (isCore(node.arguments[0])) report(node, `loads ${CORE} at runtime, not only WalletApi`);
+        const specifier = node.arguments[0];
+        if (!specifier || !ts.isStringLiteralLike(specifier)) {
+          // A computed name (a variable, a template with `${}`) could load any module; it cannot be checked.
+          report(node, 'loads a computed module');
+        } else {
+          checkModule(node, specifier);
+          if (isCore(specifier)) report(node, `loads ${CORE} at runtime, not only WalletApi`);
+        }
       }
     }
     if (ts.isIdentifier(node) && NETWORK_GLOBALS.has(node.text) && isGlobalReference(node)) {
@@ -152,48 +164,100 @@ function isGlobalReference(node: ts.Identifier): boolean {
 }
 
 /**
- * Today's violations (`<file>: <finding>`, without line numbers), with the inventory number of the migration plan in
- * DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5 and C7). Step 10 of that plan removes C1 to C5; the Spark
- * task makes Spark rule-conforming and removes C7 (Spark is off by configuration until then). The check fails on a
- * violation that is not listed, and on a listed one that is gone, so the list only shrinks. Nothing may be added.
+ * The one list of today's violations: each entry is the exact `file:line: finding` that `findViolations` returns, with
+ * the inventory number of the migration plan in DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5 and C7).
+ * Step 10 of that plan removes C1 to C5; the Spark task makes Spark rule-conforming and removes C7 (Spark is off by
+ * configuration until then). Found and listed violations are compared as multisets: the check fails on a violation
+ * that is not listed (also a second one of a listed kind, or the same one on another line) and on a listed one that is
+ * gone, so the list only shrinks. Nothing may be added; an edit that moves a listed line updates its entry.
  * `DfxData`, `PricePolicy` and `Blocklists` stay violations under the DFX login exception of the rule: wallet data
  * never comes through the DFX API.
  */
-export const KNOWN_VIOLATIONS: Readonly<Record<string, string>> = {
-  'providers/esplora.ts: uses the network global globalThis.fetch': 'C1',
-  'providers/dfx-data.ts: uses the DFX API client ChainApi instead of WalletApi': 'C2',
-  'providers/dfx-data.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C2',
-  'providers/price.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C3',
-  'providers/blocklist.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C4',
-  'session/passkey-auth.ts: uses the DFX API client DfxApiClient instead of WalletApi': 'C5',
+export const KNOWN_VIOLATIONS: ReadonlyArray<readonly [violation: string, inventory: string]> = [
+  ['providers/esplora.ts:83: uses the network global globalThis.fetch', 'C1'],
+  ['providers/dfx-data.ts:1: uses the DFX API client ChainApi instead of WalletApi', 'C2'],
+  ['providers/dfx-data.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C2'],
+  ['providers/price.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C3'],
+  ['providers/blocklist.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C4'],
+  ['session/passkey-auth.ts:1: uses the DFX API client DfxApiClient instead of WalletApi', 'C5'],
   // Spark (#275): switched off by configuration; its own task makes it rule-conforming, no exception.
-  "spark/loader.ts: imports '@breeztech/breez-sdk-spark/web', which opens its own connections": 'C7',
-};
+  ["spark/loader.ts:11: imports '@breeztech/breez-sdk-spark/web', which opens its own connections", 'C7'],
+];
 
-/** Drops the line number: `file.ts:12: finding` becomes `file.ts: finding`. */
-export function withoutLine(violation: string): string {
-  return violation.replace(/^([^:]+):\d+: /, '$1: ');
+/** Multiset difference: every entry of `from` that `minus` does not cover by count. */
+function multisetMinus(from: readonly string[], minus: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  minus.forEach((item) => counts.set(item, (counts.get(item) ?? 0) + 1));
+  return from.filter((item) => {
+    const left = counts.get(item) ?? 0;
+    if (left === 0) return true;
+    counts.set(item, left - 1);
+    return false;
+  });
+}
+
+/** Compares found and known violations as multisets. */
+export function compareWithKnown(
+  found: readonly string[],
+  known: readonly string[],
+): { newViolations: string[]; fixedButStillListed: string[] } {
+  return {
+    newViolations: multisetMinus(found, known).sort(),
+    fixedButStillListed: multisetMinus(known, found).sort(),
+  };
 }
 
 describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () => {
   it('has no source file that calls another service itself, except the known ones', () => {
     const clients = otherDfxClients();
-    const found = new Set(
-      sourceFiles(SRC).flatMap((path) =>
-        findViolations(relative(SRC, path).split(sep).join('/'), readFileSync(path, 'utf8'), clients).map(withoutLine),
-      ),
+    const found = sourceFiles(SRC).flatMap((path) =>
+      findViolations(relative(SRC, path).split(sep).join('/'), readFileSync(path, 'utf8'), clients),
     );
-    const known = new Set(Object.keys(KNOWN_VIOLATIONS));
-    expect({
-      newViolations: [...found].filter((item) => !known.has(item)).sort(),
-      fixedButStillListed: [...known].filter((item) => !found.has(item)).sort(),
-    }).toEqual({ newViolations: [], fixedButStillListed: [] });
+    expect(
+      compareWithKnown(
+        found,
+        KNOWN_VIOLATIONS.map(([violation]) => violation),
+      ),
+    ).toEqual({ newViolations: [], fixedButStillListed: [] });
   });
 
-  it('drops only the line number of a violation', () => {
-    expect(withoutLine('providers/esplora.ts:83: uses the network global globalThis.fetch')).toBe(
-      'providers/esplora.ts: uses the network global globalThis.fetch',
-    );
+  it('reports a second finding of a listed kind in a listed file as new', () => {
+    const known = ['providers/esplora.ts:83: uses the network global globalThis.fetch'];
+    const text = [
+      ...Array.from({ length: 82 }, () => ''),
+      'const a = (globalThis as { fetch?: F }).fetch;',
+      'const b = (globalThis as { fetch?: F }).fetch;',
+    ].join('\n');
+    const found = findViolations('providers/esplora.ts', text, otherDfxClients());
+    expect(compareWithKnown(found, known)).toEqual({
+      newViolations: ['providers/esplora.ts:84: uses the network global globalThis.fetch'],
+      fixedButStillListed: [],
+    });
+  });
+
+  it('reports a type-only import of a listed client turned into a value import as new', () => {
+    const known = ['providers/dfx-data.ts:1: uses the DFX API client ChainApi instead of WalletApi'];
+    const text = "import type { ChainApi } from '@dfx.swiss/core';\nimport { ChainApi as C } from '@dfx.swiss/core';";
+    expect(compareWithKnown(findViolations('providers/dfx-data.ts', text, otherDfxClients()), known)).toEqual({
+      newViolations: ['providers/dfx-data.ts:2: uses the DFX API client ChainApi instead of WalletApi'],
+      fixedButStillListed: [],
+    });
+  });
+
+  it('counts equal findings: one more is new, one fewer is fixed', () => {
+    const entry = 'a.ts:1: uses the network global fetch';
+    expect(compareWithKnown([entry, entry], [entry])).toEqual({ newViolations: [entry], fixedButStillListed: [] });
+    expect(compareWithKnown([entry], [entry, entry])).toEqual({ newViolations: [], fixedButStillListed: [entry] });
+    expect(compareWithKnown([entry], [entry])).toEqual({ newViolations: [], fixedButStillListed: [] });
+  });
+
+  it('reports a listed violation on another line as new and the listed one as fixed', () => {
+    expect(
+      compareWithKnown(['a.ts:2: uses the network global fetch'], ['a.ts:1: uses the network global fetch']),
+    ).toEqual({
+      newViolations: ['a.ts:2: uses the network global fetch'],
+      fixedButStillListed: ['a.ts:1: uses the network global fetch'],
+    });
   });
 
   it('knows the other DFX API clients of @dfx.swiss/core', () => {
@@ -237,6 +301,40 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
       "const { ChainApi } = require('@dfx.swiss/core');",
       'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi',
     ],
+    [
+      "import { ChainApi } from '@dfx.swiss/core/dist/client/ChainApi';",
+      'a.ts:1: uses the DFX API client ChainApi instead of WalletApi',
+    ],
+    [
+      "import { DfxHttpClient } from '@dfx.swiss/core/dist';",
+      'a.ts:1: uses the DFX API client DfxHttpClient instead of WalletApi',
+    ],
+    [
+      "export { ChainApi } from '@dfx.swiss/core/dist/client/ChainApi';",
+      'a.ts:1: uses the DFX API client ChainApi instead of WalletApi',
+    ],
+    ["import * as c from '@dfx.swiss/core/dist';", 'a.ts:1: imports all of @dfx.swiss/core, not only WalletApi'],
+    [
+      "const c = await import('@dfx.swiss/core/dist/client/ChainApi');",
+      'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi',
+    ],
+    ["const c = require('@dfx.swiss/core/dist');", 'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi'],
+    ["import { useApi } from '@dfx.swiss/react';", "a.ts:1: imports '@dfx.swiss/react', whose hooks reach the DFX API"],
+    [
+      "import { useApi } from '@dfx.swiss/react/dist/index';",
+      "a.ts:1: imports '@dfx.swiss/react/dist/index', whose hooks reach the DFX API",
+    ],
+    [
+      "export * from '@dfx.swiss/react/dist';",
+      "a.ts:1: imports '@dfx.swiss/react/dist', whose hooks reach the DFX API",
+    ],
+    [
+      "const r = await import('@dfx.swiss/react');",
+      "a.ts:1: imports '@dfx.swiss/react', whose hooks reach the DFX API",
+    ],
+    ['const m = await import(name);', 'a.ts:1: loads a computed module'],
+    ['const m = await import(`../providers/${name}`);', 'a.ts:1: loads a computed module'],
+    ["const m = require('../' + name);", 'a.ts:1: loads a computed module'],
   ])('reports %s', (text, violation) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toContain(violation);
   });
@@ -249,6 +347,8 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     "import { sha256 } from '@noble/hashes/sha2';",
     "import type * as core from '@dfx.swiss/core';",
     "export type { WalletApi } from '@dfx.swiss/core';",
+    "import type { WalletApi } from '@dfx.swiss/core/dist/client/WalletApi';",
+    'const m = await import(`./fixed-name`);',
   ])('accepts %s', (text) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toEqual([]);
   });
