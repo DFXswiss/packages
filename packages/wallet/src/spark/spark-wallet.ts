@@ -879,8 +879,13 @@ export class SparkWallet {
    */
   private sendFailed(entry: OutgoingSend, classified: ClassifiedSparkError, definitive = false): SparkSendOutcome {
     this.report({ event: 'payment-failed', method: methodOf(entry.prepared), errorClass: classified.kind });
+    // The SDK refused the send before anything was sent: an amount below its minimum is refused like one above the
+    // balance, so no later payment may be taken for it.
     const refused =
-      classified.kind === 'insufficient' || classified.kind === 'expired' || classified.kind === 'invalid';
+      classified.kind === 'insufficient' ||
+      classified.kind === 'expired' ||
+      classified.kind === 'invalid' ||
+      classified.kind === 'below-minimum';
     if (definitive || refused) {
       // Final: there is nothing to look for later.
       this.dropOutgoing(entry);
