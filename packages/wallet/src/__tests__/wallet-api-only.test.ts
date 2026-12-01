@@ -166,7 +166,9 @@ export const KNOWN_VIOLATIONS: Readonly<Record<string, string>> = {
   'providers/price.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C3',
   'providers/blocklist.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C4',
   'session/passkey-auth.ts: uses the DFX API client DfxApiClient instead of WalletApi': 'C5',
-  // Spark (#275): switched off by configuration; its own task makes it rule-conforming, no exception.
+  // Spark: switched off by configuration. The SDK itself runs in the sync service of wallet-api; the device loads the
+  // module only for its local signers (`defaultExternalSigners`), which compute and open no connection
+  // (`spark/spark-real-sdk.test.ts` proves it with the real SDK). The entry stays: the module is still imported.
   "spark/loader.ts: imports '@breeztech/breez-sdk-spark/web', which opens its own connections": 'C7',
 };
 

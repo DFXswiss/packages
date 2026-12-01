@@ -332,7 +332,7 @@ export type {
   WalletPrice,
 } from './definitions';
 
-// wallet-api (`/v1/wallet/*`): passkey wallet sessions, addresses, config and Bitcoin
+// wallet-api (`/v1/wallet/*`): passkey wallet sessions, addresses, config, Bitcoin and the Spark device signer
 export { WalletApi } from './client';
 export { WalletApiUrl } from './definitions';
 export type {
@@ -381,6 +381,25 @@ export type {
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
   WalletSessionResponse,
+  WalletSparkAnswerRequest,
+  WalletSparkCreateReceiveRequest,
+  WalletSparkCreateSendRequest,
+  WalletSparkJob,
+  WalletSparkPayment,
+  WalletSparkPayments,
+  WalletSparkPaymentsQuery,
+  WalletSparkReceive,
+  WalletSparkRefusalCode,
+  WalletSparkRefusalRequest,
+  WalletSparkSend,
+  WalletSparkSendSignatureRequest,
+  WalletSparkSendStatus,
+  WalletSparkSessionView,
+  WalletSparkSignerKind,
+  WalletSparkSignRequest,
+  WalletSparkSignRequests,
+  WalletSparkStartSessionRequest,
+  WalletSparkState,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from './definitions';
