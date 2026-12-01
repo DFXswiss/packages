@@ -6,6 +6,21 @@ device; the DFX API never receives them and cannot sign.
 
 > **Status:** under construction. The public API is not stable yet and changes without notice until `1.0.0`.
 
+## Wallet client rule (binding)
+
+**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (or
+`useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. No code of this package calls another
+service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
+API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
+its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
+
+The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api
+([docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/develop/docs/architecture-rule.md)). It is
+checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
+`packages/core/src/__tests__/wallet-api-base-url.test.ts`. The first check is red until the places it lists today
+(`providers/esplora.ts`, `providers/dfx-data.ts`, `providers/price.ts`, `providers/blocklist.ts`,
+`session/passkey-auth.ts`) are removed; a pull request must not add a new one.
+
 ## Installation
 
 ```bash
@@ -144,7 +159,13 @@ const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtes
 const own = [keys.bitcoinAddress(0, 0).address];
 try {
   const { txid } = await send.send(
-    { addresses: own, changeAddress: keys.bitcoinAddress(1, 0).address, destination, amount: 10_000, feeRate: 'normal' },
+    {
+      addresses: own,
+      changeAddress: keys.bitcoinAddress(1, 0).address,
+      destination,
+      amount: 10_000,
+      feeRate: 'normal',
+    },
     (prepared) => confirmOnScreen(prepared.summary), // shows destination, amount and summary.fee
   );
 } catch (error) {
