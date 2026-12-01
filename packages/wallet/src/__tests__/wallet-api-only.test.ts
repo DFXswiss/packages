@@ -6,7 +6,8 @@ import * as ts from 'typescript';
 // of @dfx.swiss/wallet may call another service itself: no network global (fetch, WebSocket, ...), no network module,
 // no third-party SDK that opens its own connections (Breez/Spark, WalletConnect), and no DFX API client other than
 // WalletApi of @dfx.swiss/core (ChainApi, WalletDataApi, EsploraApi, PasskeyApi, DfxApiClient, ...). Every wallet
-// call goes through WalletApi, which @dfx.swiss/core checks to address only `<api>/v1/wallet/`.
+// call goes through WalletApi, which @dfx.swiss/core checks to address only `<api>/v1/wallet/`. There is no exception
+// for Spark: the Breez SDK loader is reported like any other SDK with its own connections.
 
 const SRC = join(__dirname, '..');
 const CORE_CLIENTS = join(__dirname, '../../../core/src/client');
@@ -118,13 +119,46 @@ function isGlobalReference(node: ts.Identifier): boolean {
   return !(ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent) || ts.isQualifiedName(parent));
 }
 
+/**
+ * Today's violations (`<file>: <finding>`, without line numbers), with the inventory number of the migration plan in
+ * DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5). Step 10 of that plan removes them. The check fails on a
+ * violation that is not listed, and on a listed one that is gone, so the list only shrinks. Nothing may be added.
+ * `DfxData`, `PricePolicy` and `Blocklists` stay violations under the DFX login exception of the rule: wallet data
+ * never comes through the DFX API.
+ */
+export const KNOWN_VIOLATIONS: Readonly<Record<string, string>> = {
+  'providers/esplora.ts: uses the network global globalThis.fetch': 'C1',
+  'providers/dfx-data.ts: uses the DFX API client ChainApi instead of WalletApi': 'C2',
+  'providers/dfx-data.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C2',
+  'providers/price.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C3',
+  'providers/blocklist.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C4',
+  'session/passkey-auth.ts: uses the DFX API client DfxApiClient instead of WalletApi': 'C5',
+};
+
+/** Drops the line number: `file.ts:12: finding` becomes `file.ts: finding`. */
+export function withoutLine(violation: string): string {
+  return violation.replace(/^([^:]+):\d+: /, '$1: ');
+}
+
 describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () => {
-  it('has no source file that calls another service itself', () => {
+  it('has no source file that calls another service itself, except the known ones', () => {
     const clients = otherDfxClients();
-    const violations = sourceFiles(SRC).flatMap((path) =>
-      findViolations(relative(SRC, path).split(sep).join('/'), readFileSync(path, 'utf8'), clients),
+    const found = new Set(
+      sourceFiles(SRC).flatMap((path) =>
+        findViolations(relative(SRC, path).split(sep).join('/'), readFileSync(path, 'utf8'), clients).map(withoutLine),
+      ),
     );
-    expect(violations).toEqual([]);
+    const known = new Set(Object.keys(KNOWN_VIOLATIONS));
+    expect({
+      newViolations: [...found].filter((item) => !known.has(item)).sort(),
+      fixedButStillListed: [...known].filter((item) => !found.has(item)).sort(),
+    }).toEqual({ newViolations: [], fixedButStillListed: [] });
+  });
+
+  it('drops only the line number of a violation', () => {
+    expect(withoutLine('providers/esplora.ts:83: uses the network global globalThis.fetch')).toBe(
+      'providers/esplora.ts: uses the network global globalThis.fetch',
+    );
   });
 
   it('knows the other DFX API clients of @dfx.swiss/core', () => {

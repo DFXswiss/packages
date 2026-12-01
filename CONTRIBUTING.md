@@ -82,9 +82,15 @@ client. The rule is binding; see
 [packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
 rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
-`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it; the first one is red
-until the places it lists today are removed, and no pull request may add a new one.
-Spark through the Breez SDK contradicts the rule; it waits for the owner's decision.
+`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
+Today's violations are listed as known violations in the first test: it passes with exactly
+these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
+an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
+never comes through the DFX API; the DFX login for buy and sell in the app is the only
+exception and does not cover it. There is no exception for Spark: Spark client code is
+not merged while it contradicts the rule. #275 (the Breez SDK loader) reached `develop`
+on 2026-12-01 against this decision; the rule test reports `spark/loader.ts` as a new
+violation, and it is not added to the list of known violations.
 
 ## Tests
 
