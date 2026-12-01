@@ -804,6 +804,28 @@ describe('SparkWallet send', () => {
     expectNoSecrets(reports, message);
   });
 
+  it.each([['Insufficient funds'], ['Lightning quote expired'], ['Amount is below the minimum of 330 sats']])(
+    'runs no late check for a send the SDK refused with "%s"',
+    async (message) => {
+      const { wallet, instance } = await ready();
+      instance.sendPayment.mockRejectedValue(new Error(message));
+      const events = record(wallet);
+      await wallet.send(sparkSend());
+
+      // A same-method, same-amount send of another device in the history is never taken for the refused send.
+      const listed = instance.listPayments.mock.calls.length;
+      instance.listPayments.mockResolvedValue({ payments: [sentPayment({ id: 'other-device' })] });
+      await jest.advanceTimersByTimeAsync(SPARK_SEND_ANSWER_MAX_MS);
+      expect(instance.listPayments).toHaveBeenCalledTimes(listed);
+      expect(events).toEqual([]);
+
+      // When the SDK announces that send, it is another payment and is announced as such, once.
+      instance.emit({ type: 'paymentSucceeded', payment: sentPayment({ id: 'other-device' }) });
+      await settle();
+      expect(events).toEqual(['payment:other-device:completed']);
+    },
+  );
+
   it('reports the method of every kind of send', async () => {
     const { wallet, instance, reports } = await ready();
     instance.sendPayment.mockRejectedValue(new Error('x'));

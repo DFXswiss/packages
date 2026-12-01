@@ -20,7 +20,6 @@ module.exports = [
   'src/hooks/account-access.hook.ts',
   'src/hooks/api-session.hook.ts',
   'src/hooks/asset.hook.ts',
-  'src/hooks/auth.hook.ts',
   'src/hooks/bank-account.hook.ts',
   'src/hooks/buy.hook.ts',
   'src/hooks/fiat.hook.ts',

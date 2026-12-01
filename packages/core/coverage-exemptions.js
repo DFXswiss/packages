@@ -7,7 +7,6 @@
  * cover it fully, and never add a file to it. New files are gated from their first commit.
  */
 module.exports = [
-  'src/client/AuthApi.ts',
   'src/client/DfxApiClient.ts',
   'src/client/KycApi.ts',
   'src/client/PasskeyApi.ts',
@@ -17,7 +16,6 @@ module.exports = [
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
   'src/definitions/aml.ts',
-  'src/definitions/auth.ts',
   'src/definitions/compliance.ts',
   'src/definitions/kyc.ts',
   'src/definitions/passkey.ts',

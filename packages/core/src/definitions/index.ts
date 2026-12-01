@@ -15,8 +15,16 @@ export type {
 } from './compliance';
 export { AssetUrl, AssetType, AssetCategory } from './asset';
 export type { Asset } from './asset';
-export { AuthUrl, AuthWalletType } from './auth';
-export type { SignMessage, SignIn, LnurlAuth, LnurlAuthStatus, MailLoginCode } from './auth';
+export { AuthUrl, AuthWalletType, AccountMergeStatus, AccountMergeReason } from './auth';
+export type {
+  SignMessage,
+  SignIn,
+  LnurlAuth,
+  LnurlAuthStatus,
+  MailLoginCode,
+  AccountMergePreview,
+  AccountMergeConfirmation,
+} from './auth';
 export { BankUrl, ReceiveIbanStatus } from './bank';
 export type { Bank, ReceiveIbanCheck } from './bank';
 export { BankAccountUrl } from './bank-account';

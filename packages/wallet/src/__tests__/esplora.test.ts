@@ -60,12 +60,33 @@ describe('EsploraClient', () => {
 
     await expect(client.balance('bcrt1qx')).resolves.toEqual({ confirmed: 5000, unconfirmed: 100 });
     await expect(client.utxos('bcrt1qx')).resolves.toHaveLength(1);
-    await client.transactions('bcrt1qx', TXID);
+    await expect(client.transactions('bcrt1qx', TXID)).resolves.toEqual([]);
+    await expect(client.transactions('bcrt1qx')).resolves.toEqual([]);
     expect(calls.map((call) => call.url)).toEqual([
       'http://localhost:3002/address/bcrt1qx',
       'http://localhost:3002/address/bcrt1qx/utxo',
       `http://localhost:3002/address/bcrt1qx/txs/chain/${TXID}`,
+      'http://localhost:3002/address/bcrt1qx/txs',
     ]);
+    expect(() => client.transactions('bcrt1qx', '../utxo')).toThrow(/Not a transaction id/);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('needs a fetch implementation', () => {
+    const original = (globalThis as { fetch?: unknown }).fetch;
+    delete (globalThis as { fetch?: unknown }).fetch;
+    try {
+      let error: unknown;
+      try {
+        new EsploraClient('https://e.example', { network: 'testnet4' });
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toBeInstanceOf(WalletError);
+      expect((error as WalletError).code).toBe('provider-unavailable');
+    } finally {
+      (globalThis as { fetch?: unknown }).fetch = original;
+    }
   });
 
   it('broadcasts raw hex as text/plain and checks the returned txid', async () => {
@@ -77,6 +98,22 @@ describe('EsploraClient', () => {
       init: { method: 'POST', body: '0200', headers: { 'Content-Type': 'text/plain' } },
     });
     await expect(client.broadcast('xyz')).rejects.toThrow(WalletError);
+  });
+
+  it('reads the raw hex of a transaction and checks txid and answer', async () => {
+    const { fetch, calls } = mockFetch(() => ({ body: '0200AbCd\n' }));
+    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'dev', fetch });
+    await expect(client.transactionHex(TXID.toUpperCase())).resolves.toBe('0200AbCd');
+    expect(calls.map((call) => call.url)).toEqual([`https://e.example/api/tx/${TXID}/hex`]);
+
+    await expect(client.transactionHex('../fee-estimates')).rejects.toMatchObject({ code: 'provider-invalid' });
+    expect(calls).toHaveLength(1);
+
+    for (const body of ['', '020', 'xyz0', '{"error":"not found"}']) {
+      const garbage = mockFetch(() => ({ body }));
+      const other = new EsploraClient('https://e.example', { network: 'testnet4', fetch: garbage.fetch });
+      await expect(other.transactionHex(TXID)).rejects.toMatchObject({ code: 'provider-invalid' });
+    }
   });
 
   it('calls the global fetch with the global object as receiver', async () => {

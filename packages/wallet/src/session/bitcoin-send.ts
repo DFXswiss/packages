@@ -135,7 +135,9 @@ export interface BitcoinSendOptions {
  * sign input `i` with the key of `inputs[i].address`, then `submit`. The server never sees a key; the device
  * never signs a PSBT whose inputs, outputs or txid differ from what the server reported and the user asked, or
  * whose fee is above the requested rate (or the `fees()` rate of the chosen `fast`/`normal`/`slow`) times the
- * vsize estimated on this device, plus a reported dust remainder below 294 sat.
+ * vsize estimated on this device, plus a reported dust remainder below 294 sat. Input amounts (and so the fee) are
+ * never taken from wallet-api's word: every PSBT input must carry its previous transaction, which must hash to the
+ * input's txid and whose output must equal the witness UTXO (see `describeBitcoinPsbt`).
  *
  * A failed submit is never answered with a new prepare: `submit` retries the same `prepareId`, and when the
  * outcome stays unknown it throws {@link BitcoinSubmitError} with `prepared` and `signed`, so the app calls
@@ -319,12 +321,13 @@ export interface BitcoinPrepareExpectation {
 
 /**
  * Checks a wallet-api prepare answer before anything is signed and returns the PSBT summary. Refuses (code
- * `prepare-mismatch`, or the PSBT codes of `describeBitcoinPsbt`) when the PSBT spends anything but the listed
- * own outputs, pays anything but the destination and the own change address, when its amounts or fee differ
- * from the reported ones or from the request, when the reported `feeRate`, `vsize` or `changeAddedToFee` do not
- * fit the PSBT and the request (the reported rate must be a whole number of sat/vB, at least 1), when the fee exceeds
- * `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated on this device or
- * `ceil(rate × (reported vsize + 1)) + changeAddedToFee`, or when it is below
+ * `prepare-mismatch`, or the PSBT codes of `describeBitcoinPsbt`, e.g. `missing-previous-transaction`,
+ * `previous-transaction-mismatch` or `previous-output-mismatch` for an input amount its outpoint does not prove)
+ * when the PSBT spends anything but the listed own outputs, pays anything but the destination and the own change
+ * address, when its amounts or fee differ from the reported ones or from the request, when the reported `feeRate`,
+ * `vsize` or `changeAddedToFee` do not fit the PSBT and the request (the reported rate must be a whole number of
+ * sat/vB, at least 1), when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated
+ * on this device or `ceil(rate × (reported vsize + 1)) + changeAddedToFee`, or when it is below
  * `floor(rate × (vsize − 1)) + changeAddedToFee` with the smallest estimated and with the reported vsize (tolerance
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
  * remainder that is not in the fee is refused.
@@ -352,6 +355,9 @@ export function verifyBitcoinPrepare(
     fail('The prepared destination is not the requested one');
   }
 
+  // Every input amount of the summary is proven by the input's previous transaction (nonWitnessUtxo hashed to the
+  // txid, output equal to the witness UTXO); describeBitcoinPsbt refuses a PSBT where that does not hold. The value
+  // and fee checks below therefore compare wallet-api's report against amounts the outpoints commit to.
   const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
 
   // Inputs: same outpoints and values as reported, each signed with the key of its reported own address.
@@ -414,6 +420,7 @@ export function verifyBitcoinPrepare(
     fail('The change amount differs from the reported');
   }
 
+  // summary.fee = proven input amounts − outputs, so every fee bound below holds for the real fee.
   if (summary.fee !== toSats(prepare.fee, 'fee', true)) fail('The fee differs from the reported fee');
 
   // Fee rate: the reported rate must be the requested one, or at most the fees() rate of the chosen class.
