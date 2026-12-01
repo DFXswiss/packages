@@ -17,8 +17,10 @@ set -euo pipefail
 cmd=${1:-}
 OUT=${OUT:-$HOME/dfx-release-out}
 # absolute and without symlinks or .., so that the checks below compare real paths (portable, no realpath -m)
+case "$(basename "$OUT")" in /|.|..) echo "OUT must name a directory: $OUT" >&2; exit 1 ;; esac
 mkdir -p "$(dirname "$OUT")"
-OUT="$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")"
+parent=$(cd "$(dirname "$OUT")" && pwd -P)
+OUT="${parent%/}/$(basename "$OUT")"
 export OUT
 here=$(cd "$(dirname "$0")" && pwd -P)
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -32,6 +34,10 @@ case "$cmd" in
     # OUT is deleted and recreated: it must neither lie inside the checkout nor contain it
     case "$OUT/" in "$top"/*) echo "OUT must be outside the checkout: $OUT" >&2; exit 1 ;; esac
     case "$top/" in "$OUT"/*) echo "OUT must not contain the checkout: $OUT" >&2; exit 1 ;; esac
+    # only an empty directory or the output of an earlier build is replaced
+    if [ -n "$(ls -A "$OUT" 2>/dev/null)" ] && [ ! -f "$OUT/tools/release-by-hand.sh" ]; then
+      echo "OUT exists and is not the output of an earlier build: $OUT" >&2; exit 1
+    fi
     test -z "$(git status --porcelain)" || { echo "working tree not clean" >&2; exit 1; }
     rm -rf "$OUT" && mkdir -p "$OUT/tools"
     cp "$here/release-by-hand.sh" "$here/release-publish.mjs" "$OUT/tools/"

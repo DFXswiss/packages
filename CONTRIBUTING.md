@@ -243,8 +243,8 @@ dispatched run stays `queued` without jobs), an npm owner of the packages releas
 same steps as the workflow:
 
 ```bash
-# from a clean checkout of develop; OUT defaults to ~/dfx-release-out, is deleted and recreated, and
-# must neither lie inside the checkout nor contain it
+# from a clean checkout of develop; OUT defaults to ~/dfx-release-out, must neither lie inside the
+# checkout nor contain it, and is replaced only when it is empty or the output of an earlier build
 bash scripts/release-by-hand.sh build main            # or develop for a beta; publishes nothing
 bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
 ```
