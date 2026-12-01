@@ -69,7 +69,22 @@ under `packages/` also trigger a full run.
 - `@dfx.swiss/wallet` builds with its own TypeScript 5 from its `devDependencies` (the
   workspace root has TypeScript 4.9) and may load the Breez and WalletConnect SDKs only
   through a dynamic `import()` in `src/spark/loader.ts` and `src/walletconnect/loader.ts`
-  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`).
+  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs open
+  their own connections and are therefore subject to the wallet client rule below.
+
+## Wallet client rule
+
+The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
+`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` / `useWalletApi` below
+`<api>/v1/wallet/`. It calls no other service directly: no Esplora, no mempool.space, no
+CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
+client. The rule is binding; see
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
+architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
+rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
+`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it; the first one is red
+until the places it lists today are removed, and no pull request may add a new one.
+Spark through the Breez SDK contradicts the rule; it waits for the owner's decision.
 
 ## Tests
 
@@ -164,8 +179,9 @@ report on the current head.
 
   This is not just convention: releases are produced with
   `lerna version --conventional-commits`, so the commit type (`feat`, `fix`, `BREAKING
-  CHANGE`, …) directly determines the version bump. Use `feat!:` or a
+CHANGE`, …) directly determines the version bump. Use `feat!:` or a
   `BREAKING CHANGE:` footer for breaking changes.
+
 - Keep PRs small and focused. Describe what changed and why; note any breaking change
   for downstream consumers.
 
