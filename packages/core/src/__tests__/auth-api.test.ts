@@ -271,13 +271,6 @@ describe('AuthApi', () => {
       });
     });
 
-    it('returns a confirmation that waits for the other account', async () => {
-      const mockHttp = createMockHttpClient([{ resolve: { waitingForOtherAccount: true } }]);
-      const api = new AuthApi(mockHttp);
-
-      await expect(api.confirmMerge('merge-code')).resolves.toEqual({ waitingForOtherAccount: true });
-    });
-
     it('passes a confirm error through unchanged', async () => {
       const error = new ApiException(409, 'Merge request already used');
       const mockHttp = createMockHttpClient([{ reject: error }]);

@@ -58,17 +58,12 @@ export interface AccountMergePreview {
   addresses?: string[];
   /** Masked mail of the account the addresses are added to, left out when there is none. */
   accountMail?: string;
-  /** Present only when both accounts have to confirm; true when this code is confirmed and the other is missing. */
-  waitingForOtherAccount?: boolean;
 }
 
 export interface AccountMergeConfirmation {
-  /** Set once the accounts are merged. */
-  kycHash?: string;
+  kycHash: string;
   /** Set only when the caller's session belongs to one of the two accounts. */
   accessToken?: string;
-  /** True when the other account still has to confirm; nothing is merged yet. */
-  waitingForOtherAccount?: boolean;
 }
 
 export enum AuthWalletType {

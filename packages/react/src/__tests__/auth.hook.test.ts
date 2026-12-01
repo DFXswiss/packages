@@ -232,14 +232,6 @@ describe('useAuth', () => {
     expect(mockCall).toHaveBeenCalledWith({ url: 'auth/merge/confirm', method: 'POST', data: { code: 'merge-code' } });
   });
 
-  it('returns a merge confirmation that waits for the other account', async () => {
-    mockCall.mockResolvedValue({ waitingForOtherAccount: true });
-
-    const auth = useAuth();
-
-    await expect(auth.confirmMerge('merge-code')).resolves.toEqual({ waitingForOtherAccount: true });
-  });
-
   it('rejects a merge without an authentication token', async () => {
     mockCall.mockResolvedValue(undefined);
 
