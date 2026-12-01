@@ -238,9 +238,10 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * differs from its previous transaction, a `vout` the previous transaction does not have, and a previous transaction
  * of another txid if it is final (every input has a scriptSig or a witness, as in every confirmed transaction; it
  * accepts one that is not). Such a refusal is checked again on the raw PSBT, so that it keeps its code. Any other PSBT
- * that cannot be decoded, a PSBT of version 2, one without inputs or outputs, one with an input that already carries
- * signature data (`partialSig`, `finalScriptSig` or `finalScriptWitness`), or one that pays out more than its inputs
- * is `invalid-psbt`. The input amounts, and so the fee, are those of the previous transactions.
+ * that cannot be decoded, a PSBT of version 2, one without inputs or outputs, one with two inputs that spend the same
+ * output (txid and `vout`), one with an input that already carries signature data (`partialSig`, `finalScriptSig` or
+ * `finalScriptWitness`), or one that pays out more than its inputs is `invalid-psbt`. The input amounts, and so the
+ * fee, are those of the previous transactions.
  */
 export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
@@ -468,8 +469,16 @@ function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
   if (tx.outputsLength === 0) throw new WalletError('invalid-psbt', 'The PSBT has no outputs');
   const fingerprint = masterFingerprint(keys);
   const owned: OwnInput[] = [];
+  // Input index by outpoint: an output spent twice would be counted twice in the inputs and so in the fee.
+  const outpoints = new Map<string, number>();
   for (let i = 0; i < tx.inputsLength; i++) {
     const input = tx.getInput(i);
+    const outpoint = `${bytesToHex(input.txid as Uint8Array)}:${input.index as number}`;
+    const first = outpoints.get(outpoint);
+    if (first !== undefined) {
+      throw new WalletError('invalid-psbt', `Input ${i} spends output ${outpoint} like input ${first}`);
+    }
+    outpoints.set(outpoint, i);
     if (input.sighashType !== undefined && input.sighashType !== SigHash.ALL) {
       throw new WalletError('unsupported-sighash', `Input ${i} asks for sighash type ${input.sighashType}`);
     }

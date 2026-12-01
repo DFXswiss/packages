@@ -360,6 +360,61 @@ describe('signBitcoinPsbt', () => {
     expectWalletError(() => signBitcoinPsbt(regtestRing(), tx.toPSBT(0)), 'unsupported-sighash');
   });
 
+  it('refuses two inputs that spend the same output', () => {
+    // FUND_A:1 (50 000 sat) twice: the inputs would claim 100 000 sat and the fee 1 000 sat, while the transaction
+    // spends the output once and could never be valid. Each input is proven on its own, so only this check stops it.
+    const tx = new Transaction();
+    for (let i = 0; i < 2; i++) {
+      tx.addInput({
+        txid: FUND_A.txid,
+        index: 1,
+        sequence: RBF,
+        witnessUtxo: { script: script(RECEIVE0), amount: 50_000n },
+        nonWitnessUtxo: FUND_A.raw,
+      });
+    }
+    tx.addOutputAddress(DESTINATION, 99_000n, btcSignerNetwork('regtest'));
+    const psbt = tx.toPSBT(0);
+    expect(Transaction.fromPSBT(psbt).inputsLength).toBe(2);
+    let error: unknown;
+    try {
+      describeBitcoinPsbt(regtestRing(), psbt);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(WalletError);
+    expect((error as WalletError).code).toBe('invalid-psbt');
+    expect((error as WalletError).message).toBe(`Input 1 spends output ${FUND_A.txid}:1 like input 0`);
+    expectWalletError(() => signBitcoinPsbt(regtestRing(), psbt), 'invalid-psbt');
+
+    // The same txid with another vout is another output: input 1 (FUND_A:0) passes this check and is refused only
+    // because it belongs to someone else.
+    const other = new Transaction();
+    other.addInput({
+      txid: FUND_A.txid,
+      index: 1,
+      sequence: RBF,
+      witnessUtxo: { script: script(RECEIVE0), amount: 50_000n },
+      nonWitnessUtxo: FUND_A.raw,
+    });
+    other.addInput({
+      txid: FUND_A.txid,
+      index: 0,
+      sequence: RBF,
+      witnessUtxo: { script: FOREIGN_SCRIPT, amount: 1_000n },
+      nonWitnessUtxo: FUND_A.raw,
+    });
+    other.addOutputAddress(DESTINATION, 49_000n, btcSignerNetwork('regtest'));
+    let foreign: unknown;
+    try {
+      describeBitcoinPsbt(regtestRing(), other.toPSBT(0));
+    } catch (thrown) {
+      foreign = thrown;
+    }
+    expect((foreign as WalletError).code).toBe('foreign-input');
+    expect((foreign as WalletError).message).toBe('Input 1 does not belong to this wallet');
+  });
+
   it('refuses an input that already carries signature data', () => {
     // A signature of another key would end up in the witness and the wallet's own signature would be dropped.
     const ring = regtestRing();
