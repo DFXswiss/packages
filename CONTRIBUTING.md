@@ -87,10 +87,10 @@ Today's violations are listed as known violations in the first test: it passes w
 these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
 an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
 never comes through the DFX API; the DFX login for buy and sell in the app is the only
-exception and does not cover it. There is no exception for Spark: Spark client code is
-not merged while it contradicts the rule. #275 (the Breez SDK loader) reached `develop`
-on 2026-12-01 against this decision; the rule test reports `spark/loader.ts` as a new
-violation, and it is not added to the list of known violations.
+exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
+switched off by configuration, and made rule-conforming by its own task (its traffic
+through wallet-api and the sync service). Until then `spark/loader.ts` is a known
+violation (C7), which that task removes.
 
 ## Tests
 

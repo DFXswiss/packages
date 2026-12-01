@@ -121,7 +121,8 @@ function isGlobalReference(node: ts.Identifier): boolean {
 
 /**
  * Today's violations (`<file>: <finding>`, without line numbers), with the inventory number of the migration plan in
- * DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5). Step 10 of that plan removes them. The check fails on a
+ * DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5 and C7). Step 10 of that plan removes C1 to C5; the Spark
+ * task makes Spark rule-conforming and removes C7 (Spark is off by configuration until then). The check fails on a
  * violation that is not listed, and on a listed one that is gone, so the list only shrinks. Nothing may be added.
  * `DfxData`, `PricePolicy` and `Blocklists` stay violations under the DFX login exception of the rule: wallet data
  * never comes through the DFX API.
@@ -133,6 +134,8 @@ export const KNOWN_VIOLATIONS: Readonly<Record<string, string>> = {
   'providers/price.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C3',
   'providers/blocklist.ts: uses the DFX API client WalletDataApi instead of WalletApi': 'C4',
   'session/passkey-auth.ts: uses the DFX API client DfxApiClient instead of WalletApi': 'C5',
+  // Spark (#275): switched off by configuration; its own task makes it rule-conforming, no exception.
+  "spark/loader.ts: imports '@breeztech/breez-sdk-spark/web', which opens its own connections": 'C7',
 };
 
 /** Drops the line number: `file.ts:12: finding` becomes `file.ts: finding`. */

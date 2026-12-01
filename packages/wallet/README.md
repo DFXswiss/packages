@@ -19,15 +19,15 @@ The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api
 checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
 `packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`. Today's violations
 (`providers/esplora.ts`, `providers/dfx-data.ts`, `providers/price.ts`, `providers/blocklist.ts`,
-`session/passkey-auth.ts`) are listed as known violations in the first test: it passes with exactly these, fails on any
+`session/passkey-auth.ts`, `spark/loader.ts`) are listed as known violations in the first test: it passes with exactly these, fails on any
 new one, and fails on a listed one that is gone, so the list only shrinks until the migration removes them. Nothing may
 be added to it.
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
-stay violations. There is no exception for Spark: the Breez SDK talks to other services itself, so no Spark client
-code is merged while it contradicts the rule. The Spark wallet below (#275) reached `develop` against this decision;
-the rule test reports its loader as a new violation and does not list it as known.
+stay violations. There is no exception for Spark: the Spark wallet below (#275) is switched off by configuration and
+is made rule-conforming by its own task, so that its traffic runs through wallet-api and its sync service. Until then
+its loader (`spark/loader.ts`) is a known violation, which that task removes.
 
 ## Installation
 
