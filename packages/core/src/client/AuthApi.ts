@@ -6,6 +6,8 @@ import {
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
+  AccountMergePreview,
+  AccountMergeConfirmation,
 } from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 import { TfaLevel, TfaSetup } from '../definitions/kyc';
@@ -140,6 +142,22 @@ export class AuthApi {
       method: 'GET',
       token: false,
     });
+  }
+
+  /** Read-only preview of an account merge request; needs no login. */
+  async getMergePreview(code: string): Promise<AccountMergePreview> {
+    const query = Utils.buildQuery({ code });
+    return this.http.request<AccountMergePreview>({ url: `${AuthUrl.merge}${query}`, method: 'GET', token: false });
+  }
+
+  /** Confirms an account merge request; sends the session token when there is one. */
+  async confirmMerge(code: string): Promise<AccountMergeConfirmation> {
+    return this.http.request<AccountMergeConfirmation>({ url: AuthUrl.mergeConfirm, method: 'POST', data: { code } });
+  }
+
+  /** Rejects an account merge request; needs no login. */
+  async rejectMerge(code: string): Promise<void> {
+    return this.http.request({ url: AuthUrl.mergeReject, method: 'POST', data: { code }, token: false });
   }
 
   private buildSignUpParams(params: AuthenticateParams): SignUpRequest {

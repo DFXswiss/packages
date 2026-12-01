@@ -15,15 +15,23 @@ export type {
 } from './compliance';
 export { AssetUrl, AssetType, AssetCategory } from './asset';
 export type { Asset } from './asset';
-export { AuthUrl, AuthWalletType } from './auth';
-export type { SignMessage, SignIn, LnurlAuth, LnurlAuthStatus, MailLoginCode } from './auth';
+export { AuthUrl, AuthWalletType, AccountMergeStatus, AccountMergeReason } from './auth';
+export type {
+  SignMessage,
+  SignIn,
+  LnurlAuth,
+  LnurlAuthStatus,
+  MailLoginCode,
+  AccountMergePreview,
+  AccountMergeConfirmation,
+} from './auth';
 export { BankUrl, ReceiveIbanStatus } from './bank';
 export type { Bank, ReceiveIbanCheck } from './bank';
 export { BankAccountUrl } from './bank-account';
 export type { BankAccount } from './bank-account';
 export { Blockchain } from './blockchain';
 export { BuyUrl, PersonalIbanProvider, VirtualIbanStatus } from './buy';
-export type { Buy, BuyPaymentInfo, PdfDocument, VirtualIban } from './buy';
+export type { Buy, BuyPaymentInfo, PdfDocument, SimulateBankPayment, VirtualIban } from './buy';
 export { CountryUrl } from './country';
 export type { Country } from './country';
 export { ApiException } from './error';
@@ -247,6 +255,7 @@ export { WalletDataUrl } from './wallet-data';
 export type {
   BitcoinAddressStats,
   BitcoinFeeEstimates,
+  EsploraBlockchain,
   EsploraFeeEstimates,
   BitcoinTransactionStatus,
   BitcoinUtxo,
@@ -265,3 +274,53 @@ export type {
   WalletDataListId,
   WalletPrice,
 } from './wallet-data';
+export { WalletApiUrl } from './wallet-api';
+export type {
+  WalletAddress,
+  WalletApiErrorCode,
+  WalletApiPrices,
+  WalletAuthenticateBeginRequest,
+  WalletAuthenticateBeginResponse,
+  WalletAuthenticateFinishRequest,
+  WalletAuthenticatorTransport,
+  WalletBitcoinAccount,
+  WalletBitcoinAccountRequest,
+  WalletBitcoinAccountUtxo,
+  WalletBitcoinAddressSummary,
+  WalletBitcoinBalance,
+  WalletBitcoinBalanceHistory,
+  WalletBitcoinBalanceHistoryPoint,
+  WalletBitcoinBalanceHistoryRequest,
+  WalletBitcoinBlockchain,
+  WalletBitcoinDirection,
+  WalletBitcoinFeeRateChoice,
+  WalletBitcoinFees,
+  WalletBitcoinHistoryEntry,
+  WalletBitcoinPrepare,
+  WalletBitcoinPrepareInput,
+  WalletBitcoinPrepareOutput,
+  WalletBitcoinPrepareRequest,
+  WalletBitcoinSubmitRequest,
+  WalletBitcoinSubmitResponse,
+  WalletBtcPricePoint,
+  WalletChainId,
+  WalletConfig,
+  WalletCreationOptionsJSON,
+  WalletCredential,
+  WalletCredentialDescriptorJSON,
+  WalletDiagnostic,
+  WalletDiagnosticResponse,
+  WalletEvmRpcRequest,
+  WalletFamilies,
+  WalletFiatCurrency,
+  WalletHistoryPeriod,
+  WalletRegisterBeginResponse,
+  WalletRegisterFinishRequest,
+  WalletRequestOptionsJSON,
+  WalletRevokeBeginResponse,
+  WalletRevokeFinishRequest,
+  WalletRevokeFinishResponse,
+  WalletSessionResponse,
+  WalletUpsertAddressRequest,
+  WalletWebAuthnResponseJSON,
+} from './wallet-api';

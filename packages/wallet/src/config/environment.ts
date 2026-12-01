@@ -12,15 +12,17 @@ export function isWalletEnv(value: unknown): value is WalletEnv {
 
 /**
  * WebAuthn relying-party ID per environment. The RP ID is the app host, never the apex `dfx.swiss`. DEV and
- * STG are the existing Pages hosts under `app.dfx.swiss`: WebAuthn RP scope only grows downward, so a
- * passkey of `dev.app.dfx.swiss` or `stg.app.dfx.swiss` can never satisfy a PRD ceremony, which pins
- * `app.dfx.swiss`, and every ceremony always passes its own environment's RP ID. A passkey is bound to its
- * RP ID forever, so these values must never change for an existing environment.
+ * STG deliberately are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may request a ceremony for its
+ * own host or any registrable parent of it, so script on a host below `app.dfx.swiss` could pass
+ * `rpId: 'app.dfx.swiss'`, get the PRF output of a PRD passkey and derive the PRD seed. The test hosts
+ * `dev-app.dfx.swiss` and `stg-app.dfx.swiss` are siblings of `app.dfx.swiss`, and no host that serves code may
+ * ever sit below it. A passkey is bound to its RP ID forever, so changing a value orphans every passkey of
+ * that environment.
  */
 export const RP_IDS: Readonly<Record<WalletEnv, string>> = Object.freeze({
   prd: 'app.dfx.swiss',
-  dev: 'dev.app.dfx.swiss',
-  stg: 'stg.app.dfx.swiss',
+  dev: 'dev-app.dfx.swiss',
+  stg: 'stg-app.dfx.swiss',
   loc: 'localhost',
 });
 
@@ -37,7 +39,32 @@ export const SIGN_MESSAGE_PREFIX: Readonly<Record<WalletEnv, string>> = Object.f
   loc: '[loc]_',
 });
 
-export type BitcoinNetwork = 'mainnet' | 'testnet4';
+/**
+ * Bitcoin network of a key ring. `regtest` is a local test chain (HRP `bcrt`, coin type 1'); no environment
+ * selects it in {@link WALLET_NETWORKS}. A regtest ring exists only in an environment that
+ * {@link isRegtestAllowed} admits, never in a PRD build.
+ */
+export type BitcoinNetwork = 'mainnet' | 'testnet4' | 'regtest';
+
+export const BITCOIN_NETWORKS: readonly BitcoinNetwork[] = Object.freeze(['mainnet', 'testnet4', 'regtest'] as const);
+
+export function isBitcoinNetwork(value: unknown): value is BitcoinNetwork {
+  return typeof value === 'string' && (BITCOIN_NETWORKS as readonly string[]).includes(value);
+}
+
+/**
+ * Environments in which a regtest ring may be derived unless the app build passes its own list. Test networks
+ * are allowed on DEV and STG (and on local LOC builds), never in a production build (D28).
+ */
+export const DEFAULT_REGTEST_ENVS: readonly WalletEnv[] = Object.freeze(['dev', 'stg', 'loc'] as const);
+
+/**
+ * Whether `env` may use Bitcoin regtest. PRD is refused whatever `enabledEnvs` says, so a production build
+ * can never derive or sign for a regtest ring; every other environment must be listed in `enabledEnvs`.
+ */
+export function isRegtestAllowed(env: unknown, enabledEnvs: readonly WalletEnv[] = DEFAULT_REGTEST_ENVS): boolean {
+  return isWalletEnv(env) && env !== 'prd' && Array.isArray(enabledEnvs) && enabledEnvs.includes(env);
+}
 
 /** Spark runs on mainnet in every DFX environment. */
 export type SparkNetwork = 'mainnet';
@@ -45,7 +72,7 @@ export type SparkNetwork = 'mainnet';
 export type EvmNetworkKind = 'mainnet' | 'testnet';
 
 export interface WalletNetworks {
-  /** Bitcoin network of the BIP-84 account (mainnet coin type 0', testnet4 coin type 1'). */
+  /** Bitcoin network of the BIP-84 account (mainnet coin type 0', testnet4 and regtest coin type 1'). */
   bitcoin: BitcoinNetwork;
   /** Spark network of the Breez SDK. */
   spark: SparkNetwork;

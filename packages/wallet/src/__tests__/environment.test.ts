@@ -17,18 +17,22 @@ describe('environment', () => {
   it('pins the RP IDs to the app hosts of the environments', () => {
     expect(RP_IDS).toEqual({
       prd: 'app.dfx.swiss',
-      dev: 'dev.app.dfx.swiss',
-      stg: 'stg.app.dfx.swiss',
+      dev: 'dev-app.dfx.swiss',
+      stg: 'stg-app.dfx.swiss',
       loc: 'localhost',
     });
   });
 
-  it('keeps every non-production RP ID strictly below the production RP scope', () => {
-    // WebAuthn RP scope only grows downward: a passkey of a deeper RP ID never satisfies a ceremony of a
-    // shallower one, so DEV and STG inside the production subtree are safe. What must never happen is a non-production
-    // RP ID equal to or above the production one - that would make its passkeys valid in PRD ceremonies.
-    for (const env of ['dev', 'stg', 'loc'] as WalletEnv[]) {
+  it('keeps every non-production RP ID outside the production RP scope', () => {
+    // A page may run a ceremony for its own host or any registrable parent of it. A test host below the PRD RP ID
+    // could therefore request `rpId: app.dfx.swiss`, read the PRF output of a PRD passkey and derive the PRD seed.
+    // So no non-production RP ID may equal the PRD one, sit below it, or sit above it.
+    const nonProduction = WALLET_ENVS.filter((env) => env !== 'prd');
+    expect(nonProduction).toEqual(['dev', 'stg', 'loc']);
+    for (const env of nonProduction) {
       expect(RP_IDS[env]).not.toBe(RP_IDS.prd);
+      expect(RP_IDS[env].endsWith('.app.dfx.swiss')).toBe(false);
+      expect(RP_IDS[env].endsWith(`.${RP_IDS.prd}`)).toBe(false);
       expect(RP_IDS.prd.endsWith(`.${RP_IDS[env]}`)).toBe(false);
     }
   });

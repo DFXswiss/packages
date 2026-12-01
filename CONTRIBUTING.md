@@ -44,7 +44,7 @@ npm run lint           # eslint src
 npm run lint:fix       # eslint src --fix
 npm run format         # prettier --write src
 npm run format:check   # prettier --check src
-npm run test           # jest (all packages except react-components)
+npm run test           # jest; core, react and wallet run jest --coverage (gate below)
 npm run clean          # remove dist/ and build info
 ```
 
@@ -69,7 +69,31 @@ under `packages/` also trigger a full run.
 - `@dfx.swiss/wallet` builds with its own TypeScript 5 from its `devDependencies` (the
   workspace root has TypeScript 4.9) and may load the Breez and WalletConnect SDKs only
   through a dynamic `import()` in `src/spark/loader.ts` and `src/walletconnect/loader.ts`
-  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`).
+  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs open
+  their own connections and are therefore subject to the wallet client rule below.
+
+## Wallet client rule
+
+The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
+`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` / `useWalletApi` below
+`<api>/v1/wallet/`. It calls no other service directly: no Esplora, no mempool.space, no
+CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
+client. The rule is binding; see
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
+architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
+rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
+`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
+Today's violations are listed as known violations in the first test: it passes with exactly
+these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
+an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
+never comes through the DFX API; the DFX login for buy and sell in the app is the only
+exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
+switched off by configuration, and made rule-conforming by its own task (its traffic
+through wallet-api and the sync service). Until then `spark/loader.ts` is a known
+violation (C7), which that task removes. LNURL and Lightning-address lookups go through
+wallet-api, which answers from its database; only its sync service contacts the LNURL
+servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+`..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Tests
 
@@ -79,16 +103,45 @@ Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and 
 or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
 (`isolatedModules`); its `npm run build` does the type checking.
 
+### Coverage gate
+
+`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
+branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
+CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
+when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
+and is meant for quick local iteration only.
+
+- **Scope:** every `src/**/*.ts` (and `*.tsx` in react) file counts, including files no test
+  imports. Excluded are tests and modules that only re-export: every package's `src/index.ts`,
+  core's `src/client/index.ts` and `src/definitions/index.ts`, and react's `src/definitions/`,
+  `src/utils.ts` and `src/validations.ts` (re-exports of `@dfx.swiss/core`, gated there).
+  The settings live in each package's `jest.config.js`.
+- **New and changed code:** a new file is gated from its first commit. When you touch an
+  exempt file, cover it fully and remove it from the list if you can.
+- **Exemptions:** `coverage-exemptions.js` in each package lists files that predate the gate
+  and have not been shown to reach 100 % yet. They still show in the coverage table but do
+  not count towards the threshold. The list may only shrink: remove a file as soon as its
+  tests cover it fully, and never add one. Each entry must name an existing file with runtime
+  code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
+  coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
+  exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
+  gated as soon as they gain runtime code.
+- **Ignores:** only for branches that cannot be reached, with an `/* istanbul ignore next */`
+  (or `else`/`if`) comment that states why on the same line, e.g.
+  `/* istanbul ignore next -- the reduce seed is always an object */`. Do not use ignores to
+  skip code that is merely hard to test; mock the dependency instead.
+- Prefer a dedicated test file per source file under `src/__tests__/`.
+
 ## A38
 
 This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/5a9c1be2c03a85e3844a48e0da57df6118915d35/docs/a38.md)
-at commit `5a9c1be2c03a85e3844a48e0da57df6118915d35`. Repo job selection:
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md)
+at commit `3528240c62d72e8f50f8ec5ddda0c4d213f0f04a`. Repo job selection:
 `.github/a38.json`. Target-branch applicability and fork workflow approval:
 `.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
 there but no longer filters: after a fresh enforce pass the guard approves
 every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/5a9c1be2c03a85e3844a48e0da57df6118915d35/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+[wired in](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
@@ -102,6 +155,8 @@ external contributors as `action_required`. Ready does not start CI. After a
 fresh A38 enforce pass on the current head, `dfx pr guard` approves those
 waiting initial runs, then sets Ready when the review rule below is met,
 required GitHub jobs are green, and the PR is mergeable.
+A draft that a person sets stays draft until a person marks the pull request
+Ready or a first-run review comment posted after that draft names the current head.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -133,8 +188,9 @@ report on the current head.
 
   This is not just convention: releases are produced with
   `lerna version --conventional-commits`, so the commit type (`feat`, `fix`, `BREAKING
-  CHANGE`, …) directly determines the version bump. Use `feat!:` or a
+CHANGE`, …) directly determines the version bump. Use `feat!:` or a
   `BREAKING CHANGE:` footer for breaking changes.
+
 - Keep PRs small and focused. Describe what changed and why; note any breaking change
   for downstream consumers.
 
