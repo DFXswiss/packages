@@ -25,7 +25,7 @@ describe('Spark identity known-answer vectors', () => {
       expect(keys.sparkIdentity().address).toBe(vector.spark.address);
 
       const module = fakeModule(fakeInstance(vector.spark.identityPublicKey));
-      const sdk = await SparkSdk.connect({ loader: fakeLoader(module), apiKey: 'k', keys });
+      const sdk = await SparkSdk.connect({ enabled: true, loader: fakeLoader(module), apiKey: 'k', keys });
       expect(sdk.identityPublicKey).toBe(vector.spark.identityPublicKey);
       expect(module.connect.mock.calls[0][0].seed).toEqual({ type: 'mnemonic', mnemonic: vector.mnemonic });
     },
@@ -35,9 +35,12 @@ describe('Spark identity known-answer vectors', () => {
     const [ours, other] = fixture.vectors;
     const keys = KeyRing.fromMnemonic(ours.mnemonic, { bitcoinNetwork: 'mainnet' });
     const instance = fakeInstance(other.spark.identityPublicKey);
-    const error = await SparkSdk.connect({ loader: fakeLoader(fakeModule(instance)), apiKey: 'k', keys }).catch(
-      (caught: unknown) => caught,
-    );
+    const error = await SparkSdk.connect({
+      enabled: true,
+      loader: fakeLoader(fakeModule(instance)),
+      apiKey: 'k',
+      keys,
+    }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(WalletError);
     expect((error as WalletError).code).toBe('spark-identity-mismatch');
     expect(instance.disconnect).toHaveBeenCalled();

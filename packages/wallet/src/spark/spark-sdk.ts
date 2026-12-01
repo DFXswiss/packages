@@ -354,6 +354,11 @@ export interface SparkSdkLoaderLike {
 }
 
 export interface SparkConnectOptions {
+  /**
+   * The Spark switch; anything but `true` is off. Pass `families.spark` of wallet-api's `GET /v1/wallet/config`.
+   * While it is off, `connect` refuses before the API key, the loader or the mnemonic is touched.
+   */
+  enabled?: boolean;
   loader: SparkSdkLoaderLike;
   /** Breez API key of the app build; supplied by the caller, never part of this package. */
   apiKey: string;
@@ -438,6 +443,7 @@ export class SparkSdk {
   ) {}
 
   static async connect(options: SparkConnectOptions): Promise<SparkSdk> {
+    if (options.enabled !== true) throw new WalletError('spark-disabled', 'Spark is switched off');
     if (typeof options.apiKey !== 'string' || options.apiKey.trim() === '') {
       throw new WalletError('spark-api-key-missing', 'No Breez API key is configured');
     }

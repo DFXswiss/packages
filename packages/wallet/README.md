@@ -35,6 +35,11 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
 
 `SparkWallet` runs the Spark wallet in the browser, modelled on the 21gifts client. It is always on mainnet (D28).
 
+- **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
+  `GET /v1/wallet/config`, which is `false` in every environment until Spark follows the wallet's architecture rule
+  (wallet-api `docs/architecture-rule.md`). While it is off, `SparkWallet.connect` ends at once in state `failed`
+  with `disabled`, and `SparkSdk.connect` throws `spark-disabled`: the SDK is not loaded, the mnemonic is not read,
+  and no connection is opened (`src/__tests__/spark/spark-switch.test.ts`).
 - **Mnemonic:** `connect(keys)` passes `keys.mnemonic()` to the SDK in memory. Nothing is written by this
   package; the SDK keeps its own state in IndexedDB (`dfx-wallet-spark-mainnet-<identity>`).
 - **Identity check:** after connecting, the SDK identity must equal `keys.sparkIdentity()`, which is account 1,
