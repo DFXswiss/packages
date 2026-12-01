@@ -57,6 +57,7 @@ export type SparkErrorClass =
   | 'identity-mismatch'
   | 'locked'
   | 'not-configured'
+  | 'disabled'
   | 'sdk-unavailable'
   | 'unknown';
 
@@ -71,6 +72,7 @@ const CODE_CLASSES: Readonly<Record<string, SparkErrorClass>> = {
   'spark-identity-mismatch': 'identity-mismatch',
   'spark-sdk-unavailable': 'sdk-unavailable',
   'spark-api-key-missing': 'not-configured',
+  'spark-disabled': 'disabled',
   'keyring-wiped': 'locked',
   'spark-amount-invalid': 'invalid',
   'spark-amount-out-of-range': 'invalid',
@@ -82,7 +84,7 @@ const CODE_CLASSES: Readonly<Record<string, SparkErrorClass>> = {
 };
 
 /** Errors after which retrying cannot help; the service stops instead of backing off. */
-const PERMANENT: readonly SparkErrorClass[] = ['identity-mismatch', 'locked', 'not-configured'];
+const PERMANENT: readonly SparkErrorClass[] = ['identity-mismatch', 'locked', 'not-configured', 'disabled'];
 
 function messageOf(error: unknown): string {
   if (typeof error === 'string') return error;
@@ -251,6 +253,12 @@ export interface SparkWalletEvents {
 }
 
 export interface SparkWalletOptions {
+  /**
+   * The Spark switch; anything but `true` is off (the default). Pass `families.spark` of wallet-api's
+   * `GET /v1/wallet/config`. While it is off, `connect` ends at once in state `failed` with `disabled`: the SDK is
+   * not loaded, the mnemonic is not read, and no connection is opened.
+   */
+  enabled?: boolean;
   /** Breez API key of the app build; supplied by the caller, never part of this package. */
   apiKey: string;
   lnurlDomain?: string;
@@ -398,6 +406,10 @@ export class SparkWallet {
     this.wakeAll();
     await this.teardown();
     if (run !== this.run) return;
+    if (this.options.enabled !== true) {
+      this.setState({ status: 'failed', attempt: 0, error: 'disabled' });
+      return;
+    }
 
     let attempt = 0;
     let reported = false;
@@ -932,6 +944,7 @@ export class SparkWallet {
     const opening = (async (): Promise<Opened> => {
       stage.value = 'connect';
       const sdk = await this.connectSdk({
+        enabled: this.options.enabled,
         loader: this.loader,
         apiKey: this.options.apiKey,
         keys,

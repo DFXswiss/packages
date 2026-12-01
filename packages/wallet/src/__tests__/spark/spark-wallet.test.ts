@@ -87,6 +87,7 @@ function setup(
   const loader = fakeLoader(module);
   const reports: SparkReport[] = [];
   const wallet = new SparkWallet({
+    enabled: true,
     apiKey: 'breez-key',
     loader,
     environment: env,

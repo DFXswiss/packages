@@ -100,7 +100,12 @@ function thrown(run: () => unknown): unknown {
 }
 
 async function connected(instance: FakeSdkInstance = fakeInstance()): Promise<SparkSdk> {
-  return SparkSdk.connect({ loader: fakeLoader(fakeModule(instance)), apiKey: 'breez-key', keys: katKeys() });
+  return SparkSdk.connect({
+    enabled: true,
+    loader: fakeLoader(fakeModule(instance)),
+    apiKey: 'breez-key',
+    keys: katKeys(),
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -582,7 +587,13 @@ describe('SparkSdk.connect', () => {
     const module = fakeModule(instance);
     const loader = fakeLoader(module);
 
-    const sdk = await SparkSdk.connect({ loader, apiKey: 'breez-key', keys: katKeys(), lnurlDomain: 'app.dfx.swiss' });
+    const sdk = await SparkSdk.connect({
+      enabled: true,
+      loader,
+      apiKey: 'breez-key',
+      keys: katKeys(),
+      lnurlDomain: 'app.dfx.swiss',
+    });
 
     expect(module.defaultConfig).toHaveBeenCalledWith('mainnet');
     expect(module.connect).toHaveBeenCalledWith({
@@ -597,7 +608,13 @@ describe('SparkSdk.connect', () => {
 
   it('sets no LNURL domain unless given and honours a storage prefix', async () => {
     const module = fakeModule(fakeInstance());
-    await SparkSdk.connect({ loader: fakeLoader(module), apiKey: 'k', keys: katKeys(), storagePrefix: 'test-db' });
+    await SparkSdk.connect({
+      enabled: true,
+      loader: fakeLoader(module),
+      apiKey: 'k',
+      keys: katKeys(),
+      storagePrefix: 'test-db',
+    });
     const request = module.connect.mock.calls[0][0];
     expect(request.config).not.toHaveProperty('lnurlDomain');
     expect(request.storageDir).toBe(`test-db-mainnet-${KAT_IDENTITY}`);
@@ -609,7 +626,9 @@ describe('SparkSdk.connect', () => {
 
   it.each(['', '   ', undefined])('refuses a missing API key (%p) before loading the SDK', async (apiKey) => {
     const loader = fakeLoader(fakeModule(fakeInstance()));
-    const error = await rejection(SparkSdk.connect({ loader, apiKey: apiKey as string, keys: katKeys() }));
+    const error = await rejection(
+      SparkSdk.connect({ enabled: true, loader, apiKey: apiKey as string, keys: katKeys() }),
+    );
     expectCode(error, 'spark-api-key-missing');
     expect(loader.load).not.toHaveBeenCalled();
   });
@@ -639,7 +658,7 @@ describe('SparkSdk.connect', () => {
   it('passes on a loader failure', async () => {
     const failure = new WalletError('spark-sdk-unavailable');
     const loader = { load: jest.fn().mockRejectedValue(failure) };
-    expect(await rejection(SparkSdk.connect({ loader, apiKey: 'k', keys: katKeys() }))).toBe(failure);
+    expect(await rejection(SparkSdk.connect({ enabled: true, loader, apiKey: 'k', keys: katKeys() }))).toBe(failure);
   });
 });
 
