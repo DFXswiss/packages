@@ -51,6 +51,17 @@ function keys(): { ring: KeyRing; mnemonic: jest.SpyInstance } {
   return { ring, mnemonic: jest.spyOn(ring, 'mnemonic') };
 }
 
+/**
+ * Whether `value` offers a `load()` method: on itself or its prototype chain (objects, instances, static methods,
+ * functions with a `load` property) or on the prototype of a class.
+ */
+function hasLoad(value: unknown): boolean {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  const own = (value as { load?: unknown }).load;
+  const onPrototype = (value as { prototype?: { load?: unknown } }).prototype?.load;
+  return typeof own === 'function' || typeof onPrototype === 'function';
+}
+
 function expectNoTraffic(): void {
   for (const name of GLOBALS) expect(network[name]).not.toHaveBeenCalled();
   expect(socketConnect).not.toHaveBeenCalled();
@@ -82,12 +93,50 @@ describe('Spark switch, off', () => {
     for (const name of ['SparkSdkLoader', 'sharedSparkSdkLoader', 'importBreezSdk']) {
       expect(wallet).not.toHaveProperty(name);
     }
-    const loaders = Object.entries(wallet).filter(([, value]) => {
-      const prototype = typeof value === 'function' ? (value as { prototype?: unknown }).prototype : undefined;
-      return typeof (prototype as { load?: unknown } | undefined)?.load === 'function';
-    });
+    const loaders = Object.entries(wallet).filter(([, value]) => hasLoad(value));
     expect(loaders.map(([name]) => name)).toEqual([]);
     expect(mockSdkLoads.count).toBe(0);
+  });
+
+  it.each([
+    ['a plain object', { load: () => undefined }],
+    [
+      'an instance',
+      new (class Loader {
+        load(): undefined {
+          return undefined;
+        }
+      })(),
+    ],
+    [
+      'a class',
+      class Loader {
+        load(): undefined {
+          return undefined;
+        }
+      },
+    ],
+    [
+      'a static method',
+      class Loader {
+        static load(): undefined {
+          return undefined;
+        }
+      },
+    ],
+    ['a function with a load property', Object.assign(() => undefined, { load: () => undefined })],
+  ])('the export check detects %s with a load() method', (_label, value) => {
+    expect(hasLoad(value)).toBe(true);
+  });
+
+  it.each([
+    ['null', null],
+    ['a string', 'load'],
+    ['an object without load', { LOGIN_TEMPLATES: [] }],
+    ['an object whose load is not a function', { load: true }],
+    ['a function without load', () => undefined],
+  ])('the export check passes %s', (_label, value) => {
+    expect(hasLoad(value)).toBe(false);
   });
 
   it.each([
