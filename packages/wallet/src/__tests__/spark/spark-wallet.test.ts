@@ -2043,6 +2043,99 @@ describe('SparkWallet across connections', () => {
     expect(events).toEqual(['sentAnyway:sent-2:completed']);
   });
 
+  it('checks a timed-out send again on the next connection when its late check ran before the lock', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    first.sendPayment.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    // The late check finds nothing; the wallet locks while the SDK call is still open.
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    await wallet.disconnect();
+
+    second.listPayments.mockResolvedValue({ payments: [sentPayment()] });
+    await wallet.connect(katKeys());
+    await settle();
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('keeps a send open that settles while locked, and checks it on the next connection', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS + SPARK_LATE_SENT_CHECK_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    // Closing the SDK makes the open call fail: the send is not released while the wallet is locked.
+    await wallet.disconnect();
+    sending.reject(new Error('disconnected'));
+    await settle();
+
+    second.listPayments.mockResolvedValue({ payments: [sentPayment()] });
+    await wallet.connect(katKeys());
+    await settle();
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+    second.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('takes a same-amount payment held while sending for a send that fails while locked', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const sending = deferred<{ payment: SdkPayment }>();
+    first.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(sparkSend());
+    first.emit({ type: 'paymentSucceeded', payment: sentPayment() });
+    await wallet.disconnect();
+    sending.reject(new Error('Failed to fetch'));
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'network' });
+    expect(events).toEqual([]);
+
+    second.listPayments.mockResolvedValue({ payments: [sentPayment()] });
+    await wallet.connect(katKeys());
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
+  it('takes the payment of a released, unanswered BOLT11 send from the history of the next connection', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    first.sendPayment.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_ANSWER_MAX_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    await wallet.disconnect();
+
+    second.listPayments.mockResolvedValue({
+      payments: [lightningSent('sent-1', 'lnbc1target'), lightningSent('foreign', 'lnbc1other')],
+    });
+    await wallet.connect(katKeys());
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+
+    // Resolved: a later payment of the same invoice in the history of another reconnect is not taken for it.
+    second.listPayments.mockResolvedValue({ payments: [lightningSent('again', 'lnbc1target')] });
+    await wallet.disconnect();
+    await wallet.connect(katKeys());
+    for (const id of ['sent-1', 'foreign', 'again']) {
+      second.emit({ type: 'paymentSucceeded', payment: lightningSent(id, 'lnbc1target') });
+    }
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+
   it('announces a released BOLT11 send as sentAnyway when an event matches it before the SDK answers', async () => {
     const { wallet, instance } = await ready();
     const sending = deferred<{ payment: SdkPayment }>();

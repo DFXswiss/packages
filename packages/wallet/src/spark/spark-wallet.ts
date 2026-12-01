@@ -307,7 +307,10 @@ interface OutgoingSend {
   recheck: boolean;
   /** The late check has run once more. */
   rechecked: boolean;
-  /** The late check came due while its connection was closed; it runs on the next connection of the identity. */
+  /**
+   * The late check or the release came due while its connection was closed; the send is checked and released on the
+   * next connection of the identity.
+   */
   waiting: boolean;
   /**
    * The last history the late check could read showed more than one send that likely matches this one, so no held
@@ -434,7 +437,7 @@ export class SparkWallet {
         this.setState({ status: 'ready', attempt, balanceSats: opened.balanceSats });
         opened.goLive();
         this.resumePending(run);
-        this.resumeLateChecks();
+        this.resumeOpenSends(opened.known);
         return;
       } catch (error) {
         if (run !== this.run) return;
@@ -600,26 +603,30 @@ export class SparkWallet {
    * for it: when the send is final (the SDK answered, it was resolved, it was refused before anything was sent, or
    * it was released) they are someone else's and are announced like any other payment; otherwise the late check
    * decides whether one of them is this send. Nothing is announced while the send's connection is closed; a send
-   * moved to the next connection of its identity (`adopt`) announces them there.
+   * still open is moved to the next connection of its identity (`adopt`), whose late check then decides.
    */
   private releaseLikely(entry: OutgoingSend, own?: string): void {
-    if (entry.run !== this.run) return;
     for (const { payment, kind } of entry.settled.values()) {
       // A payment announced meanwhile (e.g. once it left `ambiguous`) is never announced again.
       const skip = kind !== 'likely' || payment.status !== 'completed' || payment.id === own;
       if (skip || this.announced.has(payment.id)) continue;
       this.seen.delete(payment.id);
-      if (!this.outgoing.has(entry)) this.onPayment(payment);
+      if (entry.run === this.run && !this.outgoing.has(entry)) this.onPayment(payment);
     }
   }
 
   /**
    * Forgets an outgoing send once its SDK call has settled and its late check has run, and announces the payments
    * held for it. When a payment was held after the check had run, or the history could not be read, the late check
-   * runs once more first.
+   * runs once more first. While its connection is closed, the send stays open and is checked and released on the next
+   * connection of its identity (`resumeOpenSends`).
    */
   private release(entry: OutgoingSend): void {
     if (!entry.sdkSettled || !entry.checked) return;
+    if (entry.run !== this.run) {
+      entry.waiting = true;
+      return;
+    }
     if (entry.recheck && !entry.rechecked) {
       entry.rechecked = true;
       entry.checked = false;
@@ -729,26 +736,36 @@ export class SparkWallet {
   /**
    * Makes the newest payments of a new connection `run` known, and moves the sends still open on the closed
    * connection of the same identity to it. A payment still pending is not known: it is announced once it completes.
-   * Nor is a completed send that an open send could be and that the wallet did not know before: the late check of
-   * that send decides about it.
+   * Nor is a completed send that the wallet did not know before and that an open send could be (an unanswered one
+   * only by payment hash or invoice): `resumeOpenSends` decides about it.
    */
   private adopt(run: number, known: WalletPayment[]): void {
-    const open = [...Array.from(this.outgoing), ...Array.from(this.unanswered)].filter((entry) => !entry.resolved);
-    for (const entry of open) entry.run = run;
+    for (const entry of [...Array.from(this.outgoing), ...Array.from(this.unanswered)]) entry.run = run;
+    const open = (entries: Set<OutgoingSend>, payment: WalletPayment, kinds: readonly (string | undefined)[]) =>
+      Array.from(entries).some(
+        (entry) => !entry.resolved && kinds.includes(matchSend(payment, entry.prepared, entry.since)),
+      );
     for (const payment of known) {
       if (payment.status === 'pending' || this.seen.has(payment.id)) continue;
       const candidate =
         payment.direction === 'send' &&
         payment.status === 'completed' &&
-        open.some((entry) => matchSend(payment, entry.prepared, entry.since) !== undefined);
+        (open(this.outgoing, payment, ['exact', 'likely']) || open(this.unanswered, payment, ['exact']));
       if (!candidate) this.seen.add(payment.id);
     }
   }
 
-  /** Runs the late checks that came due while the connection was closed. */
-  private resumeLateChecks(): void {
+  /**
+   * Looks for the sends moved to a new connection in its history `known`: an unanswered send takes a completed
+   * payment that matches it by payment hash or invoice as `sentAnyway`, and every send reported as failed whose late
+   * check has run or came due while the connection was closed is checked (and released) again on this connection.
+   */
+  private resumeOpenSends(known: WalletPayment[]): void {
+    for (const payment of known) {
+      if (payment.status === 'completed' && !this.seen.has(payment.id)) this.claimUnanswered(payment);
+    }
     for (const entry of Array.from(this.outgoing)) {
-      if (!entry.waiting) continue;
+      if (!entry.waiting && !entry.checked) continue;
       entry.waiting = false;
       this.lateCheck(entry);
     }
@@ -870,7 +887,7 @@ export class SparkWallet {
 
   /**
    * Runs the late check of a send reported as failed, then releases it when its SDK call has settled too. While its
-   * connection is closed, the check waits for the next connection of the identity (`resumeLateChecks`).
+   * connection is closed, the check waits for the next connection of the identity (`resumeOpenSends`).
    */
   private lateCheck(entry: OutgoingSend): void {
     const opened = this.current;
