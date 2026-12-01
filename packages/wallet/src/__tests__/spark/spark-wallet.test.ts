@@ -1953,15 +1953,133 @@ describe('SparkWallet send', () => {
     expect(instance.listPayments).not.toHaveBeenCalled();
   });
 
-  it('stops looking after a reconnect', async () => {
+  it('looks on the next connection of the same identity after a reconnect', async () => {
     const first = fakeInstance();
     const second = fakeInstance();
     const { wallet } = await ready({ instances: [first, second] });
     first.sendPayment.mockRejectedValue(new Error('x'));
+    const events = record(wallet);
     await wallet.send(sparkSend());
+
+    // The send is in the history of the new connection: it is not counted as held at connect.
+    second.listPayments.mockResolvedValue({ payments: [sentPayment()] });
     await wallet.connect(katKeys());
-    second.listPayments.mockClear();
+    expect(events).toEqual([]);
+    first.listPayments.mockClear();
     await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
-    expect(second.listPayments).not.toHaveBeenCalled();
+    expect(first.listPayments).not.toHaveBeenCalled();
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+  });
+});
+
+describe('SparkWallet across connections', () => {
+  it('never lets a superseded attempt mark payments as known', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const history = deferred<{ payments: SdkPayment[] }>();
+    first.listPayments.mockImplementationOnce(() => history.promise);
+    const { wallet } = setup({ instances: [first, second] });
+    const events = record(wallet);
+
+    const superseded = wallet.connect(katKeys());
+    await settle();
+    await wallet.connect(katKeys());
+    expect(wallet.state.status).toBe('ready');
+    history.resolve({ payments: [sdkPayment({ id: 'in-1' })] });
+    await superseded;
+    expect(first.disconnect).toHaveBeenCalled();
+
+    second.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'in-1' }) });
+    expect(events).toEqual(['payment:in-1:completed']);
+  });
+
+  it('announces a payment that was pending at connect once it completes', async () => {
+    const instance = fakeInstance();
+    instance.listPayments.mockResolvedValue({
+      payments: [sdkPayment({ id: 'in-flight', status: 'pending' }), sdkPayment({ id: 'done' })],
+    });
+    const { wallet } = await ready({ instances: [instance] });
+    const events = record(wallet);
+
+    instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'done' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'in-flight' }) });
+    instance.emit({ type: 'paymentSucceeded', payment: sdkPayment({ id: 'in-flight' }) });
+    expect(events).toEqual(['payment:in-flight:completed']);
+  });
+
+  it('looks for a failed send whose late check came due while locked once the same identity connects', async () => {
+    const first = fakeInstance();
+    const second = fakeInstance();
+    const { wallet } = await ready({ instances: [first, second] });
+    const events = record(wallet);
+    first.sendPayment
+      .mockResolvedValueOnce({ payment: sentPayment({ id: 'paid-1' }) })
+      .mockRejectedValueOnce(new Error('Failed to fetch'));
+    await expect(wallet.send(sparkSend())).resolves.toMatchObject({ outcome: 'paid' });
+    await expect(wallet.send(sparkSend())).resolves.toEqual({ outcome: 'failed', error: 'network' });
+
+    await wallet.disconnect();
+    await jest.advanceTimersByTimeAsync(SPARK_LATE_SENT_CHECK_MS);
+    expect(first.listPayments).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([]);
+
+    // The own paid send stays known across the reconnect; only the failed send's payment is a candidate.
+    second.listPayments.mockResolvedValue({
+      payments: [
+        sentPayment({ id: 'received', paymentType: 'receive' }),
+        sentPayment({ id: 'lost', status: 'failed' }),
+        sentPayment({ id: 'other-amount', amount: 501 }),
+        sentPayment({ id: 'paid-1' }),
+        sentPayment({ id: 'sent-2' }),
+      ],
+    });
+    await wallet.connect(katKeys());
+    await settle();
+    expect(events).toEqual(['sentAnyway:sent-2:completed']);
+
+    for (const id of ['received', 'lost', 'other-amount', 'paid-1', 'sent-2']) {
+      second.emit({ type: 'paymentSucceeded', payment: sentPayment({ id }) });
+    }
+    expect(events).toEqual(['sentAnyway:sent-2:completed']);
+  });
+
+  it('announces a released BOLT11 send as sentAnyway when an event matches it before the SDK answers', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_TIMEOUT_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_ANSWER_MAX_MS - SPARK_SEND_TIMEOUT_MS);
+
+    // Released, but the SDK has not answered: its completion event still matches the invoice.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('sent-1', 'lnbc1target') });
+    expect(events).toEqual(['sentAnyway:sent-1:completed']);
+
+    // The send is resolved: another payment of the same invoice is not taken for it.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('again', 'lnbc1target') });
+    sending.resolve({ payment: lightningSent('sent-1', 'lnbc1target') });
+    await settle();
+    expect(events).toEqual(['sentAnyway:sent-1:completed', 'payment:again:completed']);
+  });
+
+  it('resolves a released BOLT11 send by a failure event that matches it before the SDK answers', async () => {
+    const { wallet, instance } = await ready();
+    const sending = deferred<{ payment: SdkPayment }>();
+    instance.sendPayment.mockImplementationOnce(() => sending.promise);
+    const events = record(wallet);
+
+    const outcome = wallet.send(preparedFromResponse('lnbc1target', bolt11PrepareResponse()));
+    await jest.advanceTimersByTimeAsync(SPARK_SEND_ANSWER_MAX_MS);
+    await expect(outcome).resolves.toEqual({ outcome: 'failed', error: 'timeout' });
+
+    instance.emit({ type: 'paymentFailed', payment: lightningSent('sent-1', 'lnbc1target') });
+    // A same-amount Lightning payment of another invoice is not this send.
+    instance.emit({ type: 'paymentSucceeded', payment: lightningSent('foreign', 'lnbc1other') });
+    sending.resolve({ payment: { ...lightningSent('sent-1', 'lnbc1target'), status: 'failed' } });
+    await settle();
+    expect(events).toEqual(['payment:foreign:completed']);
   });
 });

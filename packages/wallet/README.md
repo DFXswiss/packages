@@ -29,7 +29,9 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
 - **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
   60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
   wins.
-- **Payments:** each new payment is announced once. The newest 100 payments held at connect are never announced.
+- **Payments:** each new payment is announced once. Of the newest 100 payments held at connect, completed and failed
+  ones are never announced; pending ones are announced once they complete. Payments known or announced stay so
+  across reconnects of the same identity.
   The wallet's own sends (their SDK events are matched to the running or failed `send`) are never announced as
   `payment` unless the history cannot tell one apart from another same-amount send; then each held payment is
   announced once as `payment` (see **Sending**).
@@ -43,14 +45,17 @@ The package ships ES2020 ES modules for browsers and needs no Node polyfills. It
   `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
   lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
   times out after 30 s; one that still completes is announced once as `sentAnyway`. If the SDK has not answered
-  60 s after the call, the send is released anyway; a later answer is still announced. The history check matches by
+  60 s after the call, the send is released anyway; a later answer, or an SDK event that matches it by invoice or
+  payment hash, is still announced. The history check matches by
   invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
   never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
   the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
   `sentAnyway`, unless the last readable history showed several sends it could be; otherwise each held payment is
   announced once as `payment`. A send reported as failed that the SDK later announces as failed by invoice or
-  payment hash is final: no later payment is taken for it. Payments held on a closed connection are never
-  announced on another one.
+  payment hash is final: no later payment is taken for it. A send still open when the connection closes (reconnect,
+  lock/unlock) moves to the next connection of the same identity: its history check runs there, and a completed
+  send it could be is not counted as held at connect. Nothing is announced while the wallet is disconnected, and
+  nothing of one identity is announced on another.
 - **Private mode:** Spark private mode is turned on at every connect, never off.
 - **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
   include a seed, a preimage or SDK error text. A failed SDK load throws `SparkSdkUnavailableError` with only the

@@ -28,14 +28,18 @@ export const SPARK_SEND_TIMEOUT_MS = 30_000;
 export const SPARK_LATE_SENT_CHECK_MS = 15_000;
 /**
  * Longest wait, from the send call, for the SDK to answer a timed-out send: afterwards the send is released as if
- * it had answered (after one more late check if needed). A later answer is still taken for it.
+ * it had answered (after one more late check if needed). A later answer, or an SDK event that matches it by payment
+ * hash or invoice, is still taken for it.
  */
 export const SPARK_SEND_ANSWER_MAX_MS = SPARK_SEND_TIMEOUT_MS + 2 * SPARK_LATE_SENT_CHECK_MS;
 /** Interval at which a pending send is read again with `getPayment` (SDK events usually settle it first). */
 export const SPARK_PENDING_CHECK_MS = 5_000;
 /** Number of regular `getPayment` reads of a pending send; afterwards SDK payment and `synced` events settle it. */
 export const SPARK_PENDING_CHECKS = 60;
-/** Payments the wallet held at connect (this many, newest first) are never announced as new. */
+/**
+ * Completed and failed payments the wallet held at connect (this many, newest first) are never announced as new;
+ * pending ones are announced once they complete.
+ */
 export const SPARK_KNOWN_PAYMENTS = 100;
 /** How far before the send call a payment found by the late check may be dated (clock skew). */
 const LATE_SENT_SKEW_MS = 5_000;
@@ -229,7 +233,8 @@ export type SparkSendOutcome =
 export interface SparkWalletEvents {
   state: SparkWalletState;
   /**
-   * A payment that succeeded after connect and was not announced before; once per payment id. This wallet's own
+   * A payment that succeeded after connect (or was pending at connect and completed since) and was not announced
+   * before; once per payment id. This wallet's own
    * sends are reported by `send` and the events below, and are never announced as `payment` unless the history
    * cannot tell one apart from another same-amount send; then each held payment is announced once as `payment`
    * (see `settleHeld`).
@@ -267,9 +272,15 @@ interface Opened {
   balanceSats: number;
   unsubscribe: () => Promise<void>;
   goLive: () => void;
+  /** The newest payments at connect; they become known only once this attempt is the one that opens the wallet. */
+  known: WalletPayment[];
 }
 
-/** A send of this wallet from the call of `send` until its outcome is known or its late check has finished. */
+/**
+ * A send of this wallet from the call of `send` until its outcome is known or its late check has finished. It
+ * belongs to connection `run`; a send still open when that connection closes moves to the next connection of its
+ * identity.
+ */
 interface OutgoingSend {
   prepared: PreparedSend;
   run: number;
@@ -296,6 +307,8 @@ interface OutgoingSend {
   recheck: boolean;
   /** The late check has run once more. */
   rechecked: boolean;
+  /** The late check came due while its connection was closed; it runs on the next connection of the identity. */
+  waiting: boolean;
   /**
    * The last history the late check could read showed more than one send that likely matches this one, so no held
    * payment may be taken for it on release.
@@ -324,12 +337,22 @@ export class SparkWallet {
   private run = 0;
   private current?: Opened;
   private stateValue: SparkWalletState = { status: 'idle', attempt: 0 };
+  /*
+   * `seen`, `announced`, `outgoing`, `unanswered` and `pendingSends` belong to `pendingIdentity` and are kept across
+   * reconnects of that identity (reconnect, lock/unlock), so that no payment is announced twice and no open send is
+   * lost; they are cleared when another identity connects.
+   */
   /** Ids of payments held at connect, sent by this wallet or already announced; none is announced as new. */
   private readonly seen = new Set<string>();
   /** Ids announced by any event or returned as `paid`; none is announced again. */
   private readonly announced = new Set<string>();
   /** Sends in flight, or reported as failed and not checked yet; their SDK events are never announced as new. */
   private readonly outgoing = new Set<OutgoingSend>();
+  /**
+   * Timed-out sends released before the SDK answered: until it answers, an SDK event that matches one by payment
+   * hash or invoice is still taken for it.
+   */
+  private readonly unanswered = new Set<OutgoingSend>();
   /**
    * Payments several sends in `outgoing` could be, by id: none of them takes it, it is neither seen nor announced,
    * and no late check takes it. It is looked at again whenever a send leaves `outgoing`.
@@ -397,15 +420,21 @@ export class SparkWallet {
           await opened.sdk.disconnect().catch(ignore);
           return;
         }
-        // Followed sends carry over only to the same identity.
+        // Known payments, open and followed sends carry over only to the same identity.
         if (opened.sdk.identityPublicKey !== this.pendingIdentity) {
+          this.seen.clear();
+          this.announced.clear();
+          this.outgoing.clear();
+          this.unanswered.clear();
           this.pendingSends.clear();
           this.pendingIdentity = opened.sdk.identityPublicKey;
         }
+        this.adopt(run, opened.known);
         this.current = opened;
         this.setState({ status: 'ready', attempt, balanceSats: opened.balanceSats });
         opened.goLive();
         this.resumePending(run);
+        this.resumeLateChecks();
         return;
       } catch (error) {
         if (run !== this.run) return;
@@ -450,9 +479,11 @@ export class SparkWallet {
    * `failed` with `timeout`; a send that still completes, that an SDK event matches by payment hash or invoice, or
    * that the history (or, once the send is released, the payments held for it) shows unambiguously later, is
    * announced once as `sentAnyway`. A timed-out send is released after {@link SPARK_SEND_ANSWER_MAX_MS} even if the
-   * SDK has not answered; a later answer is still announced once as `sentAnyway`. The wallet's own sends are never
-   * announced as `payment` unless the history cannot tell one apart from another same-amount send; then each held
-   * payment is announced once as `payment` (see `settleHeld`).
+   * SDK has not answered; a later answer, or an SDK event that matches it by payment hash or invoice, is still
+   * announced once as `sentAnyway`. A send reported as failed whose connection closes before it is resolved is looked
+   * for on the next connection of the same identity. The wallet's own sends are never announced as `payment` unless
+   * the history cannot tell one apart from another same-amount send; then each held payment is announced once as
+   * `payment` (see `settleHeld`).
    */
   async send(prepared: PreparedSend, options: SparkSendOptions = {}): Promise<SparkSendOutcome> {
     const opened = this.current;
@@ -468,6 +499,7 @@ export class SparkWallet {
       checked: false,
       recheck: false,
       rechecked: false,
+      waiting: false,
       historyAmbiguous: false,
       resolved: false,
     };
@@ -521,25 +553,33 @@ export class SparkWallet {
       }
       if (classified.kind === 'timeout') {
         // The SDK may never answer (only BOLT11 has a completion limit of its own): the wait for it ends after
-        // SPARK_SEND_ANSWER_MAX_MS, so that the send still leaves `outgoing` and its held payments are announced. A
-        // later answer is still handled by `lateSendResult`.
+        // SPARK_SEND_ANSWER_MAX_MS, so that the send still leaves `outgoing` and its held payments are announced. Until
+        // the SDK answers, the send stays in `unanswered`: an exact SDK event is still taken for it (`claimUnanswered`),
+        // and a later answer is handled by `lateSendResult`.
         const settled = () => {
-          clearTimeout(cap);
           if (entry.sdkSettled) return;
           entry.sdkSettled = true;
           this.release(entry);
         };
-        const cap = setTimeout(settled, SPARK_SEND_ANSWER_MAX_MS - SPARK_SEND_TIMEOUT_MS);
+        const answered = () => {
+          clearTimeout(cap);
+          this.unanswered.delete(entry);
+          settled();
+        };
+        const cap = setTimeout(() => {
+          this.unanswered.add(entry);
+          settled();
+        }, SPARK_SEND_ANSWER_MAX_MS - SPARK_SEND_TIMEOUT_MS);
         sending.then((payment) => {
           this.lateSendResult(entry, payment);
-          settled();
-        }, settled);
+          answered();
+        }, answered);
       } else {
         entry.sdkSettled = true;
       }
       const outcome = this.sendFailed(entry, classified);
       // Same-amount payments the SDK announced meanwhile are held for the late check, or announced as someone
-      // else's when the send was refused; never on a connection opened since.
+      // else's when the send was refused; never while the send's connection is closed.
       this.releaseLikely(entry);
       return outcome;
     }
@@ -559,7 +599,8 @@ export class SparkWallet {
    * Hands the completed payments that only likely matched a send back, except `own`, the payment the SDK returned
    * for it: when the send is final (the SDK answered, it was resolved, it was refused before anything was sent, or
    * it was released) they are someone else's and are announced like any other payment; otherwise the late check
-   * decides whether one of them is this send. Payments held on a closed connection are not announced on another one.
+   * decides whether one of them is this send. Nothing is announced while the send's connection is closed; a send
+   * moved to the next connection of its identity (`adopt`) announces them there.
    */
   private releaseLikely(entry: OutgoingSend, own?: string): void {
     if (entry.run !== this.run) return;
@@ -594,8 +635,8 @@ export class SparkWallet {
    * exactly once: the one held payment that nothing else has taken is announced as `sentAnyway` (the rule of the late
    * check, with an unambiguous candidate) unless the last readable history showed several candidates, otherwise every
    * held payment is announced like any other payment. When the history could not be read, the held payment is the
-   * only candidate. A resolved send has released its payments already; payments held on a closed connection are not
-   * announced.
+   * only candidate. A resolved send has released its payments already; nothing is announced while the send's
+   * connection is closed.
    */
   private settleHeld(entry: OutgoingSend): void {
     if (entry.resolved || entry.run !== this.run) return;
@@ -668,6 +709,49 @@ export class SparkWallet {
     else if (payment.status === 'completed') this.announceSentAnyway(payment, entry);
     else if (kind === 'exact') this.resolve(entry, payment.id);
     return true;
+  }
+
+  /**
+   * Recognises an SDK event that matches a timed-out send released before the SDK answered by payment hash or
+   * invoice: a completion is announced as `sentAnyway`, a failure resolves the send. Returns whether it matched.
+   */
+  private claimUnanswered(payment: WalletPayment): boolean {
+    const entry = Array.from(this.unanswered).find(
+      (candidate) => !candidate.resolved && matchSend(payment, candidate.prepared, candidate.since) === 'exact',
+    );
+    if (!entry) return false;
+    this.seen.add(payment.id);
+    if (payment.status === 'completed') this.announceSentAnyway(payment, entry);
+    else this.resolve(entry, payment.id);
+    return true;
+  }
+
+  /**
+   * Makes the newest payments of a new connection `run` known, and moves the sends still open on the closed
+   * connection of the same identity to it. A payment still pending is not known: it is announced once it completes.
+   * Nor is a completed send that an open send could be and that the wallet did not know before: the late check of
+   * that send decides about it.
+   */
+  private adopt(run: number, known: WalletPayment[]): void {
+    const open = [...Array.from(this.outgoing), ...Array.from(this.unanswered)].filter((entry) => !entry.resolved);
+    for (const entry of open) entry.run = run;
+    for (const payment of known) {
+      if (payment.status === 'pending' || this.seen.has(payment.id)) continue;
+      const candidate =
+        payment.direction === 'send' &&
+        payment.status === 'completed' &&
+        open.some((entry) => matchSend(payment, entry.prepared, entry.since) !== undefined);
+      if (!candidate) this.seen.add(payment.id);
+    }
+  }
+
+  /** Runs the late checks that came due while the connection was closed. */
+  private resumeLateChecks(): void {
+    for (const entry of Array.from(this.outgoing)) {
+      if (!entry.waiting) continue;
+      entry.waiting = false;
+      this.lateCheck(entry);
+    }
   }
 
   /**
@@ -784,23 +868,30 @@ export class SparkWallet {
     };
   }
 
-  /** Runs the late check of a send reported as failed, then releases it when its SDK call has settled too. */
+  /**
+   * Runs the late check of a send reported as failed, then releases it when its SDK call has settled too. While its
+   * connection is closed, the check waits for the next connection of the identity (`resumeLateChecks`).
+   */
   private lateCheck(entry: OutgoingSend): void {
+    const opened = this.current;
+    if (entry.run !== this.run || !opened) {
+      entry.waiting = true;
+      return;
+    }
     const checked = (readFailed = false) => {
       entry.checked = true;
       if (readFailed) entry.recheck = true;
       this.release(entry);
     };
-    this.checkSentAnyway(entry).then(
+    this.checkSentAnyway(entry, opened).then(
       () => checked(),
       () => checked(true),
     );
   }
 
-  private async checkSentAnyway(entry: OutgoingSend): Promise<void> {
-    const opened = this.current;
+  private async checkSentAnyway(entry: OutgoingSend, opened: Opened): Promise<void> {
     // A resolved send needs no check; one resolved while the history is read is skipped by `lateSendResult`.
-    if (entry.resolved || entry.run !== this.run || !opened) return;
+    if (entry.resolved) return;
     const payments = await opened.sdk.listPayments({ limit: 20 });
     // Payments known at connect, sent or announced by this wallet, or that another send in flight could still be, are
     // never taken for this send.
@@ -843,14 +934,15 @@ export class SparkWallet {
         });
 
         stage.value = 'history';
+        // Made known by `connect` (`adopt`) only if this attempt opens the wallet: a superseded or timed-out attempt
+        // must not mark payments as known on the connection that is open then.
         const known = await sdk.listPayments({ limit: SPARK_KNOWN_PAYMENTS });
-        for (const payment of known) this.seen.add(payment.id);
 
         const goLive = () => {
           live = true;
           for (const event of buffered.splice(0)) this.onEvent(run, event);
         };
-        return { sdk, balanceSats, unsubscribe, goLive };
+        return { sdk, balanceSats, unsubscribe, goLive, known };
       } catch (error) {
         await sdk.disconnect().catch(ignore);
         throw error;
@@ -911,20 +1003,20 @@ export class SparkWallet {
    */
   private onPayment(payment: WalletPayment): void {
     if (this.settlePending(payment) || this.seen.has(payment.id)) return;
-    if (payment.direction === 'send' && this.claimOwnSend(payment)) return;
+    if (payment.direction === 'send' && (this.claimOwnSend(payment) || this.claimUnanswered(payment))) return;
     if (payment.status !== 'completed') return;
     this.seen.add(payment.id);
     this.announced.add(payment.id);
     this.emitter.emit('payment', payment);
   }
 
-  /** Closes the connection. Followed sends are kept for the next connection of the same identity. */
+  /**
+   * Closes the connection. Known payments, open and followed sends are kept for the next connection of the same
+   * identity; payments several sends could be are read again from its history.
+   */
   private async teardown(): Promise<void> {
     const opened = this.current;
     this.current = undefined;
-    this.seen.clear();
-    this.announced.clear();
-    this.outgoing.clear();
     this.ambiguous.clear();
     if (!opened) return;
     await opened.unsubscribe().catch(ignore);
