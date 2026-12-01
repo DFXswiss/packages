@@ -30,6 +30,8 @@ export {
   // Auth
   AuthUrl,
   AuthWalletType,
+  AccountMergeStatus,
+  AccountMergeReason,
   // Bank
   BankUrl,
   ReceiveIbanStatus,
@@ -138,6 +140,8 @@ export type {
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
+  AccountMergePreview,
+  AccountMergeConfirmation,
   // Bank
   Bank,
   ReceiveIbanCheck,

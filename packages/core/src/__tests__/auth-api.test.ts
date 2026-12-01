@@ -1,5 +1,6 @@
 import { AuthApi } from '../client/AuthApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
+import { AccountMergeReason, AccountMergeStatus } from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 
 function createMockHttpClient(responses: Array<{ resolve?: any; reject?: any }>) {
@@ -109,6 +110,64 @@ describe('AuthApi', () => {
         url: 'auth/mail/code',
         method: 'POST',
         data: { secret: 'mail-login-secret', code: '123456' },
+        token: false,
+      });
+    });
+  });
+
+  describe('account merge', () => {
+    it('loads the merge preview without a session token and encodes the code', async () => {
+      const response = {
+        status: AccountMergeStatus.OPEN,
+        reason: AccountMergeReason.MAIL,
+        addresses: ['0x12***1234'],
+        accountMail: 'mast***@example.com',
+      };
+      const mockHttp = createMockHttpClient([{ resolve: response }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.getMergePreview('a b&c')).resolves.toEqual(response);
+      expect(mockHttp.request).toHaveBeenCalledWith({ url: 'auth/merge?code=a%20b%26c', method: 'GET', token: false });
+    });
+
+    it('confirms a merge with the default session token', async () => {
+      const response = { kycHash: 'kyc-hash', accessToken: 'access-token' };
+      const mockHttp = createMockHttpClient([{ resolve: response }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.confirmMerge('merge-code')).resolves.toEqual(response);
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'auth/merge/confirm',
+        method: 'POST',
+        data: { code: 'merge-code' },
+      });
+    });
+
+    it('returns a confirmation that waits for the other account', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { waitingForOtherAccount: true } }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.confirmMerge('merge-code')).resolves.toEqual({ waitingForOtherAccount: true });
+    });
+
+    it('passes a confirm error through unchanged', async () => {
+      const error = new ApiException(409, 'Merge request already used');
+      const mockHttp = createMockHttpClient([{ reject: error }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.confirmMerge('merge-code')).rejects.toBe(error);
+      expect(mockHttp.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a merge without a session token', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: undefined }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.rejectMerge('merge-code')).resolves.toBeUndefined();
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'auth/merge/reject',
+        method: 'POST',
+        data: { code: 'merge-code' },
         token: false,
       });
     });
