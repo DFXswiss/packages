@@ -38,9 +38,14 @@ moves a listed line, its entry gets the new line number, with the same file and 
 use of a client has its own finding text, so turning a listed type-only import into a value import is a new
 violation.
 
-What the check reports, besides the DFX API clients, `@dfx.swiss/react` and the modules with their own connections
-(the same list as in CONTRIBUTING.md of this repository):
+What the check reports, besides the DFX API clients and `@dfx.swiss/react` (the same list as in CONTRIBUTING.md of
+this repository):
 
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test: the Node.js network
+  modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
+  `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
+  `ethers`, `viem`, `web3`, and the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its
+  own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
   used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported, or
   as a property of the module object);

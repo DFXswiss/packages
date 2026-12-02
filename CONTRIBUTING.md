@@ -96,6 +96,12 @@ React hooks reach the DFX API; `useWalletApi` is the route for the app.
 
 What the check reports, besides the imports above (the same list as in the wallet README):
 
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test:
+  the Node.js network modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the
+  HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
+  `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
+  the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its own
+  connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
   `globalThis.require` and `createRequire` (by name, imported, or as a property of the

@@ -218,7 +218,11 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         if (!from) return;
         pattern.properties.forEach((property) => {
           const key = property.name && staticKey(property.name);
-          const value = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : undefined;
+          // A default (`{ navigator: { sendBeacon: s } = {} }`) does not change what the pattern reads.
+          let value = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : undefined;
+          if (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+            value = unwrap(value.left);
+          }
           if (key && value && (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value))) {
             if (nestedOwnerKey(from, key)) checkAssigned(value, undefined, `${from}.${key}`);
             return;
@@ -304,6 +308,26 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
     ) {
       report(node, 'uses createRequire, which loads modules unchecked');
     }
+    // Read by destructuring (`const { createRequire: cr } = require('module')`, also in an assignment) or imported
+    // under a string name (`import { 'createRequire' as cr } from 'module'`).
+    const createRequireKey = (key: ts.Node | undefined) => key !== undefined && staticKey(key) === 'createRequire';
+    if (
+      (ts.isBindingElement(node) &&
+        ts.isObjectBindingPattern(node.parent) &&
+        createRequireKey(node.propertyName ?? node.name)) ||
+      ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+        ts.isObjectLiteralExpression(node.parent) &&
+        ts.isBinaryExpression(node.parent.parent) &&
+        node.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        unwrap(node.parent.parent.left) === node.parent &&
+        createRequireKey(node.name)) ||
+      (ts.isImportSpecifier(node) &&
+        node.propertyName &&
+        ts.isStringLiteral(node.propertyName) &&
+        createRequireKey(node.propertyName))
+    ) {
+      report(node, 'uses createRequire, which loads modules unchecked');
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -377,6 +401,29 @@ function globalOwner(expression: ts.Expression): string | undefined {
 }
 
 /**
+ * The array literal an array pattern destructures: the initializer of its declaration or parameter, an element of the
+ * array an outer array pattern destructures, or an element of the array a `for … of` iterates.
+ */
+function arraySource(pattern: ts.ArrayBindingPattern): ts.ArrayLiteralExpression | undefined {
+  const parent = pattern.parent;
+  let source: ts.Expression | undefined;
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
+    parent.initializer
+  ) {
+    source = parent.initializer;
+  } else if (ts.isBindingElement(parent) && ts.isArrayBindingPattern(parent.parent)) {
+    source = arraySource(parent.parent)?.elements[parent.parent.elements.indexOf(parent)];
+  } else if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
+    const loop = parent.parent.parent;
+    const iterated = loop && ts.isForOfStatement(loop) ? unwrap(loop.expression) : undefined;
+    source = iterated && ts.isArrayLiteralExpression(iterated) ? iterated.elements[0] : undefined;
+  }
+  const array = source && unwrap(source);
+  return array && ts.isArrayLiteralExpression(array) ? array : undefined;
+}
+
+/**
  * The global object a destructuring pattern reads from: its initializer, the matching element of an array initializer,
  * the elements of an array a `for … of` iterates, or a global object one level up (`{ navigator: { sendBeacon } }`).
  */
@@ -397,14 +444,10 @@ function destructuredOwner(pattern: ts.BindingPattern): string | undefined {
       const key = staticKey(parent.propertyName ?? parent.name);
       return outer && key && nestedOwnerKey(outer, key) ? `${outer}.${key}` : undefined;
     }
-    // `const [{ fetch }] = [globalThis]`
-    const declaration = outerPattern.parent;
-    const index = outerPattern.elements.indexOf(parent);
-    if ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) && declaration.initializer) {
-      const array = unwrap(declaration.initializer);
-      if (ts.isArrayLiteralExpression(array) && array.elements[index]) return globalOwner(array.elements[index]);
-    }
-    return undefined;
+    // `const [{ fetch }] = [globalThis]`, also nested: `const [[{ fetch }]] = [[globalThis]]`.
+    const array = arraySource(outerPattern);
+    const element = array?.elements[outerPattern.elements.indexOf(parent)];
+    return element ? globalOwner(element) : undefined;
   }
   // `for (const { fetch } of [globalThis])`
   if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
@@ -651,6 +694,19 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ["const r = m['createRequire'](u);", 'a.ts:1: uses createRequire, which loads modules unchecked'],
     ["import { createRequire as cr } from 'node:module';", 'a.ts:1: uses createRequire, which loads modules unchecked'],
     ['setTimeout(String.raw`fetch(u)`, 0);', 'a.ts:1: runs code from a string with setTimeout'],
+    [
+      'let s; ({ navigator: { sendBeacon: s } = {} } = window);',
+      'a.ts:1: uses the network global window.navigator.sendBeacon',
+    ],
+    ['const [[{ fetch }]] = [[globalThis]];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['for (const [{ fetch: g }] of [[globalThis]]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ["const { createRequire } = require('module');", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    [
+      "const { createRequire: cr } = await import('node:module');",
+      'a.ts:1: uses createRequire, which loads modules unchecked',
+    ],
+    ['let cr; ({ createRequire: cr } = m);', 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ["import { 'createRequire' as cr } from 'module';", 'a.ts:1: uses createRequire, which loads modules unchecked'],
     ['import x = require(name);', 'a.ts:1: loads a computed module'],
     ["new Image().src = 'https://x.example/?a=' + a;", 'a.ts:1: uses the network global Image'],
     ["const w = new Worker('https://x.example/w.js');", 'a.ts:1: uses the network global Worker'],
