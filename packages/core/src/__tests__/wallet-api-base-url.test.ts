@@ -113,7 +113,7 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
     expect(outside).toEqual([]);
   });
 
-  it.each(requestMethods())('%s rejects a refused segment instead of throwing synchronously', async (method) => {
+  it.each(requestMethods())('%s returns a promise and does not throw synchronously', async (method) => {
     const api = new WalletApi(new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch }));
     const call = (api as unknown as Record<string, (...rest: unknown[]) => Promise<unknown>>)[method].bind(api);
     let result: Promise<unknown> | undefined;

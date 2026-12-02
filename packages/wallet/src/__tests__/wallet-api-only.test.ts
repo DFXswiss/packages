@@ -71,10 +71,14 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
 
   const isCore = (specifier: ts.Expression | undefined) =>
     Boolean(specifier && ts.isStringLiteralLike(specifier) && CORE_MODULE.test(specifier.text));
-  const reportClients = (node: ts.Node, names: string[]) =>
+  // A type-only use and a value use get different texts, so turning a listed type-only import into a value import on
+  // the same line is a new finding, not the listed one.
+  const reportClients = (node: ts.Node, names: { name: string; typeOnly: boolean }[]) =>
     names
-      .filter((name) => dfxClients.has(name))
-      .forEach((name) => report(node, `uses the DFX API client ${name} instead of WalletApi`));
+      .filter(({ name }) => dfxClients.has(name))
+      .forEach(({ name, typeOnly }) =>
+        report(node, `uses the DFX API client ${typeOnly ? 'type ' : ''}${name} instead of WalletApi`),
+      );
 
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node)) {
@@ -85,7 +89,10 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         if (bindings && ts.isNamedImports(bindings)) {
           reportClients(
             node,
-            bindings.elements.map((element) => (element.propertyName ?? element.name).text),
+            bindings.elements.map((element) => ({
+              name: (element.propertyName ?? element.name).text,
+              typeOnly: clause.isTypeOnly || element.isTypeOnly,
+            })),
           );
         }
         // A namespace or default import of @dfx.swiss/core reaches every client; type-only ones open nothing.
@@ -100,7 +107,10 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         if (clause && ts.isNamedExports(clause)) {
           reportClients(
             node,
-            clause.elements.map((element) => (element.propertyName ?? element.name).text),
+            clause.elements.map((element) => ({
+              name: (element.propertyName ?? element.name).text,
+              typeOnly: node.isTypeOnly || element.isTypeOnly,
+            })),
           );
         } else if (!node.isTypeOnly) {
           report(node, `re-exports all of ${CORE}, not only WalletApi`);
@@ -124,10 +134,34 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
     }
     if (ts.isPropertyAccessExpression(node) && NETWORK_GLOBALS.has(node.name.text)) {
       // `globalThis.fetch`, also through a cast: `(globalThis as { fetch?: FetchLike }).fetch`.
-      const owner = unwrap(node.expression);
-      if (ts.isIdentifier(owner) && ['globalThis', 'window', 'self', 'navigator'].includes(owner.text)) {
-        report(node, `uses the network global ${owner.text}.${node.name.text}`);
+      const owner = globalOwner(node.expression);
+      if (owner) report(node, `uses the network global ${owner}.${node.name.text}`);
+    }
+    if (ts.isElementAccessExpression(node)) {
+      // `globalThis['fetch']`; a computed key (`globalThis['Web' + 'Socket']`) could name any global.
+      const owner = globalOwner(node.expression);
+      const key = node.argumentExpression;
+      if (owner && ts.isStringLiteralLike(key)) {
+        if (NETWORK_GLOBALS.has(key.text)) report(node, `uses the network global ${owner}.${key.text}`);
+      } else if (owner) {
+        report(node, `reads a computed property of ${owner}`);
       }
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
+      // `const { fetch } = globalThis;`
+      const owner = globalOwner(node.initializer);
+      node.name.elements.forEach((element) => {
+        if (!owner) return;
+        let property: ts.Node = element.propertyName ?? element.name;
+        if (ts.isComputedPropertyName(property) && ts.isStringLiteralLike(property.expression)) {
+          property = property.expression;
+        }
+        if (ts.isIdentifier(property) || ts.isStringLiteralLike(property)) {
+          if (NETWORK_GLOBALS.has(property.text)) report(element, `uses the network global ${owner}.${property.text}`);
+        } else {
+          report(element, `reads a computed property of ${owner}`);
+        }
+      });
     }
     ts.forEachChild(node, visit);
   };
@@ -143,9 +177,19 @@ function unwrap(node: ts.Expression): ts.Expression {
   return current;
 }
 
+const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator'];
+
+/** The name of the global object `expression` is (through parentheses and casts), or undefined. */
+function globalOwner(expression: ts.Expression): string | undefined {
+  const owner = unwrap(expression);
+  return ts.isIdentifier(owner) && GLOBAL_OWNERS.includes(owner.text) ? owner.text : undefined;
+}
+
 function isGlobalReference(node: ts.Identifier): boolean {
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+  // `const { fetch: f } = source`: the property name, reported with its owner when the source is a global object.
+  if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
   if (
     (ts.isPropertyAssignment(parent) ||
       ts.isPropertyDeclaration(parent) ||
@@ -175,11 +219,11 @@ function isGlobalReference(node: ts.Identifier): boolean {
  */
 export const KNOWN_VIOLATIONS: ReadonlyArray<readonly [violation: string, inventory: string]> = [
   ['providers/esplora.ts:83: uses the network global globalThis.fetch', 'C1'],
-  ['providers/dfx-data.ts:1: uses the DFX API client ChainApi instead of WalletApi', 'C2'],
-  ['providers/dfx-data.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C2'],
-  ['providers/price.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C3'],
-  ['providers/blocklist.ts:1: uses the DFX API client WalletDataApi instead of WalletApi', 'C4'],
-  ['session/passkey-auth.ts:1: uses the DFX API client DfxApiClient instead of WalletApi', 'C5'],
+  ['providers/dfx-data.ts:1: uses the DFX API client type ChainApi instead of WalletApi', 'C2'],
+  ['providers/dfx-data.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi', 'C2'],
+  ['providers/price.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi', 'C3'],
+  ['providers/blocklist.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi', 'C4'],
+  ['session/passkey-auth.ts:1: uses the DFX API client type DfxApiClient instead of WalletApi', 'C5'],
   // Spark (#275): switched off by configuration; its own task makes it rule-conforming, no exception.
   ["spark/loader.ts:11: imports '@breeztech/breez-sdk-spark/web', which opens its own connections", 'C7'],
 ];
@@ -236,12 +280,31 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
   });
 
   it('reports a type-only import of a listed client turned into a value import as new', () => {
-    const known = ['providers/dfx-data.ts:1: uses the DFX API client ChainApi instead of WalletApi'];
+    const known = ['providers/dfx-data.ts:1: uses the DFX API client type ChainApi instead of WalletApi'];
     const text = "import type { ChainApi } from '@dfx.swiss/core';\nimport { ChainApi as C } from '@dfx.swiss/core';";
     expect(compareWithKnown(findViolations('providers/dfx-data.ts', text, otherDfxClients()), known)).toEqual({
       newViolations: ['providers/dfx-data.ts:2: uses the DFX API client ChainApi instead of WalletApi'],
       fixedButStillListed: [],
     });
+  });
+
+  it('reports the listed type-only import turned into a value import on the same line as new', () => {
+    const known = [
+      'providers/dfx-data.ts:1: uses the DFX API client type ChainApi instead of WalletApi',
+      'providers/dfx-data.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi',
+    ];
+    for (const line of [
+      "import { ChainApi, WalletDataApi } from '@dfx.swiss/core';",
+      "import { type ChainApi, WalletDataApi } from '@dfx.swiss/core';",
+    ]) {
+      const result = compareWithKnown(findViolations('providers/dfx-data.ts', line, otherDfxClients()), known);
+      expect(result.newViolations).toContain(
+        'providers/dfx-data.ts:1: uses the DFX API client WalletDataApi instead of WalletApi',
+      );
+      expect(result.fixedButStillListed).toContain(
+        'providers/dfx-data.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi',
+      );
+    }
   });
 
   it('counts equal findings: one more is new, one fewer is fixed', () => {
@@ -277,8 +340,20 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ],
     [
       "import type { WalletDataApi } from '@dfx.swiss/core';",
-      'a.ts:1: uses the DFX API client WalletDataApi instead of WalletApi',
+      'a.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi',
     ],
+    [
+      "export type { ChainApi } from '@dfx.swiss/core';",
+      'a.ts:1: uses the DFX API client type ChainApi instead of WalletApi',
+    ],
+    ["const f = globalThis['fetch'];", 'a.ts:1: uses the network global globalThis.fetch'],
+    ["const f = (window as any)['fetch'];", 'a.ts:1: uses the network global window.fetch'],
+    ["const W = globalThis['Web' + 'Socket'];", 'a.ts:1: reads a computed property of globalThis'],
+    ['const f = self[name];', 'a.ts:1: reads a computed property of self'],
+    ['const { fetch } = globalThis;', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const { fetch: f } = window;', 'a.ts:1: uses the network global window.fetch'],
+    ["const { ['fetch']: f } = globalThis;", 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const { [name]: f } = globalThis;', 'a.ts:1: reads a computed property of globalThis'],
     [
       "import { ChainApi as Chains } from '@dfx.swiss/core';",
       'a.ts:1: uses the DFX API client ChainApi instead of WalletApi',
@@ -349,6 +424,9 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     "export type { WalletApi } from '@dfx.swiss/core';",
     "import type { WalletApi } from '@dfx.swiss/core/dist/client/WalletApi';",
     'const m = await import(`./fixed-name`);',
+    "const c = globalThis['crypto'];",
+    'const { crypto } = globalThis;',
+    'const { fetch: f } = options;',
   ])('accepts %s', (text) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toEqual([]);
   });

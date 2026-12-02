@@ -8,8 +8,9 @@ device; the DFX API never receives them and cannot sign.
 
 ## Wallet client rule (binding)
 
-**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (or
-`useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. No code of this package calls another
+**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
+the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package imports no
+`@dfx.swiss/react` at all: it uses no React, and the React hooks reach the DFX API. No code of this package calls another
 service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
 API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
@@ -24,15 +25,18 @@ The rule in short (owner decision of 2026-12-01):
    out, for example a signed transaction, the endpoint puts into the database, and the sync service takes it out.
 
 The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api,
-[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/staging/docs/architecture-rule.md) on its
-`staging` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
+[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/develop/docs/architecture-rule.md) on its
+`develop` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
 `packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`.
 
 Today's violations have one place: the list `KNOWN_VIOLATIONS` in `src/__tests__/wallet-api-only.test.ts`. Each entry
 is the exact `file:line: finding` of the check, with the inventory number of the wallet-api migration plan (C1 to C5,
 removed by migration step 10; C7, removed by the Spark task). The test compares found and listed violations as
 multisets: it fails on any new violation, also a second one of a listed kind or a listed one on another line, and on a
-listed one that is gone, so the list only shrinks. Nothing may be added to it.
+listed one that is gone, so the list only shrinks. Nothing may be added to it. The one allowed change: when an edit
+moves a listed line, its entry gets the new line number, with the same file and the same finding text. A type-only
+use of a client has its own finding text, so turning a listed type-only import into a value import is a new
+violation.
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`

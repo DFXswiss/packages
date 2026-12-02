@@ -86,9 +86,17 @@ rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
 Today's violations have one place, `KNOWN_VIOLATIONS` in the first test, each as the exact
 `file:line: finding`. The test compares them as multisets: it passes with exactly these,
 fails on any new one (also a repeat of a listed kind), and fails on a listed one that is
-gone. The list only shrinks; an added entry is rejected. Subpaths of `@dfx.swiss/core` and
-`@dfx.swiss/react` count like the packages, and `import()` or `require` with a computed
-module name is reported. Wallet data (balances, history, prices, fees, the blocklist)
+gone. The list only shrinks; an added entry is rejected. One change of an entry is allowed:
+when an edit moves a listed line, its entry gets the new line number, with the same file
+and the same finding text. A type-only use of a client and a value use have different
+finding texts, so a listed type-only import turned into a value import is a new violation.
+Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` does not import
+`@dfx.swiss/react` at all, also not `useWalletApi`: the package uses no React, and the
+React hooks reach the DFX API; `useWalletApi` is the route for the app. `import()` or
+`require` with a computed module name is reported, and so are `globalThis['fetch']`, a
+computed property of `globalThis`, `window`, `self` or `navigator`, and
+`const { fetch } = globalThis`. A syntax check cannot follow every indirection (the global
+object passed on under another name, `Reflect.get`); the review rejects those. Wallet data (balances, history, prices, fees, the blocklist)
 never comes through the DFX API; the DFX login for buy and sell in the app is the only
 exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic
