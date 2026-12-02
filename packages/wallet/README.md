@@ -11,8 +11,8 @@ device; the DFX API never receives them and cannot sign.
 **The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
 the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package has no
 value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package
-calls another service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
-API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
+calls another service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect
+SDK, no other DFX API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
 
 The rule in short (owner decision of 2026-12-01):
@@ -47,15 +47,16 @@ this repository):
   `ethers`, `viem`, `web3`, and the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its
   own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
-  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported, or
-  as a property of the module object);
+  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
+  also under a string name, as a property of the module object, or read from it by destructuring);
 - the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
   `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`, `Worker`, `SharedWorker`, `importScripts`,
   `serviceWorker` and `caches`: by name, through a global object (`globalThis`, `window`, `self`, `navigator`,
   `global`, `top`, `parent`, `frames`, `opener`, a frame such as `window[0]`, `document.defaultView`, chains of them
   such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a written-out key
   (`globalThis['fetch']`), and by destructuring in a declaration, a parameter default, an assignment or a `for … of`
-  over an array of global objects (also nested);
+  over an array of global objects, also nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested
+  arrays (`[[{ fetch }]] = [[globalThis]]`);
 - a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
 - code from a string: `eval` and `Function` in any use, also through a global object (`globalThis.eval`,
   `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` whose first argument is a
@@ -63,8 +64,8 @@ this repository):
 
 Everything else that reaches the network or runs code the check cannot read is for the review to reject. That is,
 among others: the global object or one of the names above passed on under another name
-(`const g = globalThis; g.fetch()`, `const st = setTimeout`), a string passed to a timer through a variable, `Reflect.get` and
-`Reflect.construct`, the constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+(`const g = globalThis; g.fetch()`, `const st = setTimeout`), a string passed to a timer through a variable,
+`Reflect.get` and `Reflect.construct`, the constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
 `window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
 listed violation (C2 to C5: the listed entry covers the import, not each call).
 

@@ -77,8 +77,8 @@ under `packages/` also trigger a full run.
 The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
 `@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` (in the app also
 `useWalletApi`) below `<api>/v1/wallet/`. It calls no other service directly: no Esplora,
-no mempool.space, no CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
-client. The rule is binding; see
+no mempool.space, no CoinGecko, no RPC node, no third-party SDK with its own connections,
+no other DFX API client. The rule is binding; see
 [packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
 rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
@@ -104,8 +104,8 @@ What the check reports, besides the imports above (the same list as in the walle
   connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
-  `globalThis.require` and `createRequire` (by name, imported, or as a property of the
-  module object);
+  `globalThis.require` and `createRequire` (by name, imported, also under a string name,
+  as a property of the module object, or read from it by destructuring);
 - the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`,
   `EventSource`, `sendBeacon`, `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`,
   `Worker`, `SharedWorker`, `importScripts`, `serviceWorker` and `caches`: by name, through a
@@ -113,9 +113,11 @@ What the check reports, besides the imports above (the same list as in the walle
   `frames`, `opener`, a frame such as `window[0]`, `document.defaultView`, chains of them
   such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a
   written-out key (`globalThis['fetch']`), and by destructuring in a declaration, a
-  parameter default, an assignment or a `for … of` over an array of global objects (also
-  nested);
-- a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
+  parameter default, an assignment or a `for … of` over an array of global objects, also
+  nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested arrays
+  (`[[{ fetch }]] = [[globalThis]]`);
+- a computed property of a global object, and copying one with `...rest` or
+  `{ ...globalThis }`;
 - code from a string: `eval` and `Function` in any use, also through a global object
   (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and
   `setTimeout` or `setInterval` whose first argument is a string, a template (also a

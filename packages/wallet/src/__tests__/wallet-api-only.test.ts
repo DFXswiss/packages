@@ -401,26 +401,29 @@ function globalOwner(expression: ts.Expression): string | undefined {
 }
 
 /**
- * The array literal an array pattern destructures: the initializer of its declaration or parameter, an element of the
- * array an outer array pattern destructures, or an element of the array a `for … of` iterates.
+ * The array literals an array pattern may destructure: the initializer of its declaration or parameter, the matching
+ * element of the arrays an outer array pattern destructures, or every element of the array a `for … of` iterates.
  */
-function arraySource(pattern: ts.ArrayBindingPattern): ts.ArrayLiteralExpression | undefined {
+function arraySources(pattern: ts.ArrayBindingPattern): ts.ArrayLiteralExpression[] {
   const parent = pattern.parent;
-  let source: ts.Expression | undefined;
+  let sources: ts.Expression[] = [];
   if (
     (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
     parent.initializer
   ) {
-    source = parent.initializer;
+    sources = [parent.initializer];
   } else if (ts.isBindingElement(parent) && ts.isArrayBindingPattern(parent.parent)) {
-    source = arraySource(parent.parent)?.elements[parent.parent.elements.indexOf(parent)];
+    const index = parent.parent.elements.indexOf(parent);
+    sources = arraySources(parent.parent).flatMap((array) => (array.elements[index] ? [array.elements[index]] : []));
   } else if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
+    // `for (const [{ fetch }] of [[a], [globalThis]])`: every element of the iterated array is a candidate.
     const loop = parent.parent.parent;
     const iterated = loop && ts.isForOfStatement(loop) ? unwrap(loop.expression) : undefined;
-    source = iterated && ts.isArrayLiteralExpression(iterated) ? iterated.elements[0] : undefined;
+    sources = iterated && ts.isArrayLiteralExpression(iterated) ? [...iterated.elements] : [];
   }
-  const array = source && unwrap(source);
-  return array && ts.isArrayLiteralExpression(array) ? array : undefined;
+  return sources
+    .map((source) => unwrap(source))
+    .filter((array): array is ts.ArrayLiteralExpression => ts.isArrayLiteralExpression(array));
 }
 
 /**
@@ -445,9 +448,10 @@ function destructuredOwner(pattern: ts.BindingPattern): string | undefined {
       return outer && key && nestedOwnerKey(outer, key) ? `${outer}.${key}` : undefined;
     }
     // `const [{ fetch }] = [globalThis]`, also nested: `const [[{ fetch }]] = [[globalThis]]`.
-    const array = arraySource(outerPattern);
-    const element = array?.elements[outerPattern.elements.indexOf(parent)];
-    return element ? globalOwner(element) : undefined;
+    const index = outerPattern.elements.indexOf(parent);
+    return arraySources(outerPattern)
+      .map((array) => array.elements[index] && globalOwner(array.elements[index]))
+      .find((owner) => owner !== undefined);
   }
   // `for (const { fetch } of [globalThis])`
   if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
@@ -700,6 +704,15 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ],
     ['const [[{ fetch }]] = [[globalThis]];', 'a.ts:1: uses the network global globalThis.fetch'],
     ['for (const [{ fetch: g }] of [[globalThis]]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['for (const [{ fetch: g }] of [[a], [globalThis]]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    [
+      'for (const [[{ fetch: g }]] of [[[a]], [[globalThis]]]) g(u);',
+      'a.ts:1: uses the network global globalThis.fetch',
+    ],
+    [
+      'for (const [{ navigator: { sendBeacon: s } }] of [[a], [window]]) s(u);',
+      'a.ts:1: uses the network global window.navigator.sendBeacon',
+    ],
     ["const { createRequire } = require('module');", 'a.ts:1: uses createRequire, which loads modules unchecked'],
     [
       "const { createRequire: cr } = await import('node:module');",
