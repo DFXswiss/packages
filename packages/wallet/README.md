@@ -10,8 +10,8 @@ device; the DFX API never receives them and cannot sign.
 
 **The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
 the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package has no
-value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package calls another
-service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
+value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package
+calls another service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
 API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
 
@@ -37,6 +37,25 @@ listed one that is gone, so the list only shrinks. Nothing may be added to it. T
 moves a listed line, its entry gets the new line number, with the same file and the same finding text. A type-only
 use of a client has its own finding text, so turning a listed type-only import into a value import is a new
 violation.
+
+What the check reports, besides the DFX API clients, `@dfx.swiss/react` and the modules with their own connections
+(the same list as in CONTRIBUTING.md of this repository):
+
+- `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`), and
+  `require` used other than as a direct call;
+- the network globals `fetch`, `WebSocket`, `XMLHttpRequest`, `EventSource`, `sendBeacon`, `WebTransport` and
+  `RTCPeerConnection`, also through a global object (`globalThis`, `window`, `self`, `navigator`, `global`, `top`,
+  `parent`, `frames`, `document.defaultView`, and chains of them such as `window.navigator.sendBeacon`), by bracket
+  access (`globalThis['fetch']`) or by destructuring (also nested, as a parameter default, in an assignment or in a
+  `for … of` over `[globalThis]`);
+- a computed property of a global object, and copying one with `...rest`;
+- code from a string: `eval` in any use, `Function` as a call or constructor, both also through a global object
+  (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` given
+  a string.
+
+What a syntax check cannot follow, and the review rejects: the global object passed on under another name
+(`const g = globalThis; g.fetch()`), `Reflect.get`, and calls through an injected client whose type-only import is a
+listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`

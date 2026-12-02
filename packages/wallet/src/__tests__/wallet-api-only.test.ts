@@ -12,7 +12,24 @@ import * as ts from 'typescript';
 const SRC = join(__dirname, '..');
 const CORE_CLIENTS = join(__dirname, '../../../core/src/client');
 
-const NETWORK_GLOBALS = new Set(['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'sendBeacon']);
+const NETWORK_GLOBALS = new Set([
+  'fetch',
+  'WebSocket',
+  'XMLHttpRequest',
+  'EventSource',
+  'sendBeacon',
+  'WebTransport',
+  'RTCPeerConnection',
+]);
+
+/** Globals that run code given as a string, which the check cannot read. */
+const CODE_GLOBALS = new Set(['eval', 'Function']);
+
+/** Timers that run their first argument as code when it is a string. */
+const TIMER_GLOBALS = new Set(['setTimeout', 'setInterval']);
+
+/** A module specifier with a URL scheme (`https:`, `data:`, `blob:`); `node:` names a built-in module. */
+const URL_SPECIFIER = /^(?!node:)[a-z][a-z0-9+.-]*:/i;
 
 const NETWORK_MODULES: RegExp[] = [
   /^(node:)?(http|https|http2|net|tls|dgram|dns)(\/|$)/,
@@ -61,6 +78,9 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
   };
   const checkModule = (node: ts.Node, specifier: ts.Expression | undefined) => {
     if (!specifier || !ts.isStringLiteralLike(specifier)) return;
+    if (URL_SPECIFIER.test(specifier.text)) {
+      report(node, `loads the module '${specifier.text}' from a URL`);
+    }
     if (NETWORK_MODULES.some((pattern) => pattern.test(specifier.text))) {
       report(node, `imports '${specifier.text}', which opens its own connections`);
     }
@@ -137,12 +157,18 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       const owner = globalOwner(node.expression);
       if (owner) report(node, `uses the network global ${owner}.${node.name.text}`);
     }
+    if (ts.isPropertyAccessExpression(node) && CODE_GLOBALS.has(node.name.text)) {
+      // `globalThis.eval(…)`, `window.Function(…)`.
+      const owner = globalOwner(node.expression);
+      if (owner) report(node, `runs code from a string with ${owner}.${node.name.text}`);
+    }
     if (ts.isElementAccessExpression(node)) {
       // `globalThis['fetch']`; a computed key (`globalThis['Web' + 'Socket']`) could name any global.
       const owner = globalOwner(node.expression);
       const key = node.argumentExpression;
       if (owner && ts.isStringLiteralLike(key)) {
         if (NETWORK_GLOBALS.has(key.text)) report(node, `uses the network global ${owner}.${key.text}`);
+        if (CODE_GLOBALS.has(key.text)) report(node, `runs code from a string with ${owner}.${key.text}`);
       } else if (owner && !ts.isNumericLiteral(key)) {
         // A numeric key (`window[0]`, a frame) names no network global.
         report(node, `reads a computed property of ${owner}`);
@@ -163,6 +189,7 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       if (rest) report(element, `copies the properties of ${owner}`);
       else if (name === undefined) report(element, `reads a computed property of ${owner}`);
       else if (NETWORK_GLOBALS.has(name)) report(element, `uses the network global ${owner}.${name}`);
+      else if (CODE_GLOBALS.has(name)) report(element, `runs code from a string with ${owner}.${name}`);
     };
     if (ts.isObjectBindingPattern(node)) {
       const owner = destructuredOwner(node);
@@ -184,11 +211,33 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         );
       }
     }
-    // Code from a string runs unchecked.
-    if (ts.isIdentifier(node) && (node.text === 'eval' || node.text === 'Function') && isGlobalReference(node)) {
+    // Code from a string runs unchecked: `eval` in any use (`(0, eval)(…)`, `const e = eval`), `Function` as a call or
+    // constructor, and a timer given a string, also through a global object (`window.setTimeout('…')`).
+    if (ts.isIdentifier(node) && node.text === 'eval' && isGlobalReference(node)) {
+      report(node, 'runs code from a string with eval');
+    }
+    if (ts.isIdentifier(node) && node.text === 'Function' && isGlobalReference(node)) {
       const parent = node.parent;
       if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) {
-        report(node, `runs code from a string with ${node.text}`);
+        report(node, 'runs code from a string with Function');
+      }
+    }
+    if (ts.isCallExpression(node) && node.arguments[0]) {
+      const callee = unwrap(node.expression);
+      const timer = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee) && globalOwner(callee.expression)
+          ? callee.name.text
+          : ts.isElementAccessExpression(callee) && globalOwner(callee.expression)
+            ? staticKey(callee.argumentExpression)
+            : undefined;
+      const first = unwrap(node.arguments[0]);
+      if (
+        timer &&
+        TIMER_GLOBALS.has(timer) &&
+        (ts.isStringLiteralLike(first) || ts.isTemplateExpression(first) || ts.isBinaryExpression(first))
+      ) {
+        report(node, `runs code from a string with ${timer}`);
       }
     }
     // `require` other than called directly (`const r = require; r('http')`, `require.cache`) loads modules unchecked.
@@ -485,6 +534,25 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['document.defaultView.fetch(u);', 'a.ts:1: uses the network global document.defaultView.fetch'],
     ["const f = new Function('return fetch');", 'a.ts:1: runs code from a string with Function'],
     ["eval('fetch(u)');", 'a.ts:1: runs code from a string with eval'],
+    ["globalThis.eval('fetch(u)');", 'a.ts:1: runs code from a string with globalThis.eval'],
+    ["window.Function('return fetch')();", 'a.ts:1: runs code from a string with window.Function'],
+    ["globalThis['eval']('fetch(u)');", 'a.ts:1: runs code from a string with globalThis.eval'],
+    ["window['Function']('return fetch')();", 'a.ts:1: runs code from a string with window.Function'],
+    ['const { eval: e } = globalThis;', 'a.ts:1: runs code from a string with globalThis.eval'],
+    ['const { Function: F } = window;', 'a.ts:1: runs code from a string with window.Function'],
+    ["(0, eval)('fetch(u)');", 'a.ts:1: runs code from a string with eval'],
+    ["setTimeout('fetch(u)', 0);", 'a.ts:1: runs code from a string with setTimeout'],
+    ["window.setInterval('fetch(u)', 1000);", 'a.ts:1: runs code from a string with setInterval'],
+    ['const t = new WebTransport(url);', 'a.ts:1: uses the network global WebTransport'],
+    ['const pc = new RTCPeerConnection();', 'a.ts:1: uses the network global RTCPeerConnection'],
+    [
+      "const m = await import('https://cdn.example/x.js');",
+      "a.ts:1: loads the module 'https://cdn.example/x.js' from a URL",
+    ],
+    [
+      "const m = await import('data:text/javascript,export default 1');",
+      "a.ts:1: loads the module 'data:text/javascript,export default 1' from a URL",
+    ],
     ["const r = require; r('http');", 'a.ts:1: uses require other than as a direct call'],
     ["import http = require('http');", "a.ts:1: imports 'http', which opens its own connections"],
     ["import core = require('@dfx.swiss/core');", 'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi'],
@@ -563,6 +631,8 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     'const { crypto } = globalThis;',
     'const { fetch: f } = options;',
     'const frame = window[0];',
+    'setTimeout(() => done(), 0);',
+    "import { sha256 } from 'node:crypto';",
     'function f({ fetch: g } = options) { return g; }',
     "import type { useApi } from '@dfx.swiss/react';",
   ])('accepts %s', (text) => {

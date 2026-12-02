@@ -92,20 +92,31 @@ and the same finding text. A type-only use of a client and a value use have diff
 finding texts, so a listed type-only import turned into a value import is a new violation.
 Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` has no value
 import of `@dfx.swiss/react`, also not `useWalletApi`: the package uses no React, and the
-React hooks reach the DFX API; `useWalletApi` is the route for the app. `import()`,
-`require` and `import x = require()` are checked like imports; one with a computed module
-name is reported, and so are `globalThis['fetch']`, a computed property of a global object (`globalThis`, `window`,
-`self`, `navigator`, `global`, `top`, `parent`, `frames`, `document.defaultView`), a
-network global reached through another global object (`window.navigator.sendBeacon`,
-`globalThis['window'].fetch`), destructuring one from a global object (also nested, as
-a parameter default, in an assignment, or in a `for … of` over `[globalThis]`), copying
-a global object with `...rest`, `eval` and `new Function`, and `require` used other than
-as a direct call. A syntax check cannot follow every indirection: the global object
-passed on under another name (`const g = globalThis; g.fetch()`), `Reflect.get`, and
-calls through an injected client whose type-only import is a listed violation (C2 to C5:
-the listed entry covers the import, not each call). The review rejects those. Wallet data
-(balances, history, prices, fees, the blocklist) never comes through the DFX API; the DFX
-login for buy and sell in the app is the only exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
+React hooks reach the DFX API; `useWalletApi` is the route for the app.
+
+What the check reports, besides the imports above (the same list as in the wallet README):
+
+- `import()`, `require` and `import x = require()` with a computed module name or a URL
+  (`https:`, `data:`), and `require` used other than as a direct call;
+- the network globals `fetch`, `WebSocket`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
+  `WebTransport` and `RTCPeerConnection`, also through a global object (`globalThis`,
+  `window`, `self`, `navigator`, `global`, `top`, `parent`, `frames`,
+  `document.defaultView`, and chains of them such as `window.navigator.sendBeacon`), by
+  bracket access (`globalThis['fetch']`) or by destructuring (also nested, as a parameter
+  default, in an assignment or in a `for … of` over `[globalThis]`);
+- a computed property of a global object, and copying one with `...rest`;
+- code from a string: `eval` in any use, `Function` as a call or constructor, both also
+  through a global object (`globalThis.eval`, `window['Function']`,
+  `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` given a string.
+
+What a syntax check cannot follow, and the review rejects: the global object passed on
+under another name (`const g = globalThis; g.fetch()`), `Reflect.get`, and calls through an
+injected client whose type-only import is a listed violation (C2 to C5: the listed entry
+covers the import, not each call).
+
+Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
+API; the DFX login for buy and sell in the app is the only exception and does not cover
+it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic
 through wallet-api and the sync service). Until then `spark/loader.ts` is a known
 violation (C7), which that task removes. LNURL and Lightning-address lookups go through
