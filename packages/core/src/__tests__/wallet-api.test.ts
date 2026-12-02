@@ -363,10 +363,10 @@ describe('WalletApi Spark', () => {
     });
   });
 
-  it('encodes the ids as one path segment and refuses a dot segment', () => {
+  it('encodes the ids as one path segment and refuses a dot segment', async () => {
     const mock = createMockHttpClient({});
     const api = new WalletApi(mock);
-    expect(() => api.sparkSend('..')).toThrow('Path segment leaves wallet-api');
+    await expect(api.sparkSend('..')).rejects.toThrow('Path segment leaves wallet-api');
     expect(mock.request).not.toHaveBeenCalled();
   });
 });
