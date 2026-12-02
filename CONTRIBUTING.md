@@ -76,23 +76,71 @@ under `packages/` also trigger a full run.
 ## Wallet client rule
 
 The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
-`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` / `useWalletApi` below
-`<api>/v1/wallet/`. It calls no other service directly: no Esplora, no mempool.space, no
-CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
-client. The rule is binding; see
+`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` (in the app also
+`useWalletApi`) below `<api>/v1/wallet/`. It calls no other service directly: no Esplora,
+no mempool.space, no CoinGecko, no RPC node, no third-party SDK with its own connections,
+no other DFX API client. The rule is binding; see
 [packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
 rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
 `packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
-Today's violations are listed as known violations in the first test: it passes with exactly
-these, fails on any new one, and fails on a listed one that is gone. The list only shrinks;
-an added entry is rejected. Wallet data (balances, history, prices, fees, the blocklist)
-never comes through the DFX API; the DFX login for buy and sell in the app is the only
-exception and does not cover it. There is no exception for Spark: the Breez SDK runs in
-the sync service of wallet-api, and the device only signs, through wallet-api (switched off
-by configuration). `spark/loader.ts` stays a known violation (C7) because it still imports
-the SDK module for the device's local signers; those open no connection, which
-`packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK. LNURL and Lightning-address lookups go through
+Today's violations have one place, `KNOWN_VIOLATIONS` in the first test, each as the exact
+`file:line: finding`. The test compares them as multisets: it passes with exactly these,
+fails on any new one (also a repeat of a listed kind), and fails on a listed one that is
+gone. The list only shrinks; an added entry is rejected. One change of an entry is allowed:
+when an edit moves a listed line, its entry gets the new line number, with the same file
+and the same finding text. A type-only use of a client and a value use have different
+finding texts, so a listed type-only import turned into a value import is a new violation.
+Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` has no value
+import of `@dfx.swiss/react`, also not `useWalletApi`: the package uses no React, and the
+React hooks reach the DFX API; `useWalletApi` is the route for the app.
+
+What the check reports, besides the imports above (the same list as in the wallet README):
+
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test:
+  the Node.js network modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the
+  HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
+  `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
+  the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its own
+  connections is for the review;
+- `import()`, `require` and `import x = require()` with a computed module name or a URL
+  (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
+  `globalThis.require` and `createRequire` (by name, imported, also under a string name,
+  as a property of the module object, or read from it by destructuring);
+- the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`,
+  `EventSource`, `sendBeacon`, `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`,
+  `Worker`, `SharedWorker`, `importScripts`, `serviceWorker` and `caches`: by name, through a
+  global object (`globalThis`, `window`, `self`, `navigator`, `global`, `top`, `parent`,
+  `frames`, `opener`, a frame such as `window[0]` or `window['0']`, `document.defaultView`, chains of them
+  such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a
+  written-out key (`globalThis['fetch']`), and by destructuring in a declaration, a
+  parameter default, an assignment or a `for … of` over an array of global objects, also
+  nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested arrays
+  (`[[{ fetch }]] = [[globalThis]]`);
+- a computed property of a global object, and copying one with `...rest` or
+  `{ ...globalThis }`;
+- code from a string: `eval` and `Function` in any use, also through a global object
+  (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and
+  `setTimeout` or `setInterval` whose first argument is a string, a template (also a
+  tagged one), a `+` of strings or a call.
+
+Everything else that reaches the network or runs code the check cannot read is for the
+review to reject. That is, among others: the global object or one of the names above
+passed on under another name (`const g = globalThis; g.fetch()`, `const st = setTimeout`),
+a string passed to a timer through a variable, `Reflect.get` and `Reflect.construct`, the
+constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+`window.open`), DOM elements that load from a URL, and calls through an injected client
+whose type-only import is a listed violation (C2 to C5: the listed entry covers the
+import, not each call).
+
+Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
+API; the DFX login for buy and sell in the app is the only exception and does not cover
+it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+and the device only signs, through wallet-api (switched off by configuration).
+`spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
+the device's local signers; those open no connection, which
+`packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
+LNURL and Lightning-address lookups go through
 wallet-api, which answers from its database; only its sync service contacts the LNURL
 servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.

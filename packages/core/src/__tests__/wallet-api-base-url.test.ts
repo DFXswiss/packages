@@ -44,10 +44,8 @@ async function requestedUrls(fetchFn: jest.Mock, args: unknown[]): Promise<{ met
   for (const method of requestMethods()) {
     fetchFn.mockClear();
     const call = (api as unknown as Record<string, (...rest: unknown[]) => Promise<unknown>>)[method].bind(api);
-    // A refused argument may throw before a promise exists; it counts like a rejection.
-    await Promise.resolve()
-      .then(() => call(...args))
-      .catch(() => undefined);
+    // Called the way callers do: a refused argument rejects (the methods are async), so `.catch` sees it.
+    await call(...args).catch(() => undefined);
     const urls = fetchFn.mock.calls.map(([url]) => String(url));
     absolute.mock.calls.forEach(([config]) => urls.push(`requestAbsolute ${(config as RequestConfig).url}`));
     absolute.mockClear();
@@ -142,6 +140,33 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
       urls.filter((url) => url.startsWith('requestAbsolute') || !staysInWallet(url)).map((url) => `${method}: ${url}`),
     );
     expect(outside).toEqual([]);
+  });
+
+  it.each(requestMethods())('%s returns a promise and does not throw synchronously', async (method) => {
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch }));
+    const call = (api as unknown as Record<string, (...rest: unknown[]) => Promise<unknown>>)[method].bind(api);
+    let result: Promise<unknown> | undefined;
+    expect(() => {
+      result = call('..', '..', {}, 'token');
+    }).not.toThrow();
+    expect(result).toBeInstanceOf(Promise);
+    await result?.catch(() => undefined);
+  });
+
+  it('rejects a . or .. segment in list, lightningAddress, evmRpc and the Bitcoin calls', async () => {
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch }));
+    fetchFn.mockClear();
+    await expect(api.list('..')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.lightningAddress('..')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.lightningAddress('.')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.evmRpc('..', {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    const blockchain = '..' as unknown as 'Bitcoin';
+    await expect(api.bitcoinAccount(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.bitcoinFees(blockchain)).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.bitcoinPrepare(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.bitcoinSubmit(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.bitcoinBalanceHistory(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it('refuses a dot segment in every form and encodes everything else', () => {
