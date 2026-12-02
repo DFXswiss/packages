@@ -224,7 +224,10 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
             value = unwrap(value.left);
           }
           if (key && value && (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value))) {
+            // A nested pattern under another global object is followed; under any other key (`{ fetch: { bind } }`,
+            // `{ caches: { open } }`) the key itself is what the pattern reads, as in a declaration.
             if (nestedOwnerKey(from, key)) checkAssigned(value, undefined, `${from}.${key}`);
+            else checkDestructured(from, property, property.name, false);
             return;
           }
           checkDestructured(from, property, property.name, ts.isSpreadAssignment(property));
@@ -695,6 +698,22 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
       'a.ts:1: uses the network global window.navigator.sendBeacon',
     ],
     ['const [[{ eval: e }] = []] = [[globalThis]];', 'a.ts:1: runs code from a string with globalThis.eval'],
+    [
+      'let r; ({ navigator: { serviceWorker: { register: r } } } = window);',
+      'a.ts:1: uses the network global window.navigator.serviceWorker',
+    ],
+    [
+      'let r; for ({ navigator: { serviceWorker: { register: r } } } of [window]) {}',
+      'a.ts:1: uses the network global window.navigator.serviceWorker',
+    ],
+    [
+      'let r; [{ navigator: { serviceWorker: { register: r } } }] = [window];',
+      'a.ts:1: uses the network global window.navigator.serviceWorker',
+    ],
+    ['let o; ({ caches: { open: o } = {} } = globalThis);', 'a.ts:1: uses the network global globalThis.caches'],
+    ['let b; ({ fetch: { bind: b } } = globalThis);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let a; ({ fetch: [a] } = globalThis);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let c; ({ eval: { call: c } } = globalThis);', 'a.ts:1: runs code from a string with globalThis.eval'],
     ['let f; ({ fetch: f } = globalThis);', 'a.ts:1: uses the network global globalThis.fetch'],
     ['const { ...rest } = globalThis;', 'a.ts:1: copies the properties of globalThis'],
     ["window['navigator'].sendBeacon(u, b);", 'a.ts:1: uses the network global window.navigator.sendBeacon'],
