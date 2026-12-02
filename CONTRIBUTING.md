@@ -234,3 +234,59 @@ skips `Publish packages` on `main`: no stable publish and no sync back to `devel
   delete those lines.
 - If a release did not publish, run `Publish packages` on `main` via
   `workflow_dispatch`; `lerna publish from-package` publishes whatever is missing.
+
+### When the workflow cannot run at all
+
+`Publish packages` needs GitHub-hosted runners: npm trusted publishing (OIDC) accepts only
+GitHub-hosted runners, GitLab.com shared runners and CircleCI cloud, not self-hosted runners
+([npm docs](https://docs.npmjs.com/trusted-publishers/)). An npm token that bypasses 2FA cannot
+publish these packages. When GitHub Actions does not run in this repository (no new runs, a
+dispatched run stays `queued` without jobs), an npm owner of the packages releases by hand with the
+same steps as the workflow:
+
+```bash
+# from a clean checkout of develop; OUT defaults to ~/dfx-release-out, must neither lie inside the
+# checkout nor contain it, and is replaced only when it is empty or the output of an earlier build
+bash scripts/release-by-hand.sh build main            # or develop for a beta; publishes nothing
+bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
+```
+
+`build` first copies both scripts to `$OUT/tools`, because `main` does not contain them until the next
+release; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
+`lerna version --conventional-commits` (graduate on `main`, beta prerelease on `develop`) without
+commit, tag or push, the four Lerna tasks of CI, and `npm pack` for every package whose version changed.
+Check the tarballs in `$OUT` before publishing: no prerelease suffix under `latest`, dependent packages
+point to the new `core`. `publish` checks `SHA256SUMS`, publishes only the tarballs listed there and
+refuses a package it does not know, and logs out at the end.
+
+`publish` needs the npm owner at a browser for the whole run. Things to know:
+
+- **A link is valid for about five minutes.** `npm login --auth-type=web` prints a login link and waits;
+  the registry ends the login after about five minutes. Send the link to the owner right away and keep
+  the command running until it is confirmed. If it expires, start again for a fresh link.
+- **`npm publish` waits for the confirmation only in a terminal.** Without one (a script, a CI job, a
+  remote shell) it fails at once with `EOTP`, and the link it prints is masked. `release-publish.mjs`
+  therefore publishes through the registry directly: the first attempt is answered with 401 and a
+  confirmation page (`authUrl`) plus a polling address (`doneUrl`); the script prints the page for the
+  owner, polls `doneUrl` with the login token until it returns a one-time token, and publishes with it.
+  A one-time token covers one publish; npm may remember the confirmation for a few minutes, then the
+  next package needs no further click. No token is printed.
+- **The manifest must be built as `npm publish` builds it.** Sending only the `package.json` from the
+  tarball leaves out `readme`, `homepage`, `bugs`, `gitHead` and, where `package.json` has none, the
+  `description` taken from the README; npmjs.com then shows the version without README (this happened
+  with core 0.10.0, react 1.11.0 and wallet 0.2.0).
+  The script reads the tarball with npm's own `pacote` and full metadata and sets `gitHead` to the
+  source commit.
+- **A new version can take up to six minutes to show on the registry**, even after the publish was
+  accepted. Publish `core` first and wait until `https://registry.npmjs.org/@dfx.swiss%2fcore` lists
+  it; only then publish `react` and `wallet`, which depend on it. Otherwise `react@latest` and
+  `wallet@latest` cannot be installed in between. The script waits for each version before the next.
+
+After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
+`npm i @dfx.swiss/wallet@latest` in an empty directory. Then record the release as the workflow would:
+
+1. A pull request into `develop` with the contents of `$OUT/release.diff` only (versions,
+   `CHANGELOG.md`, `package-lock.json`), as in #272 and #288.
+2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
+   compares against older tags and bumps again.
+3. For a stable release, `main` gets the state with the next `develop -> main` release pull request.
