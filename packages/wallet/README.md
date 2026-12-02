@@ -8,10 +8,11 @@ device; the DFX API never receives them and cannot sign.
 
 ## Wallet client rule (binding)
 
-**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (or
-`useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. No code of this package calls another
-service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
-API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
+**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
+the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package has no
+value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package
+calls another service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect
+SDK, no other DFX API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
 
 The rule in short (owner decision of 2026-12-01):
@@ -24,24 +25,49 @@ The rule in short (owner decision of 2026-12-01):
    out, for example a signed transaction, the endpoint puts into the database, and the sync service takes it out.
 
 The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api,
-[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/staging/docs/architecture-rule.md) on its
-`staging` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
+[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/develop/docs/architecture-rule.md) on its
+`develop` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
 `packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`.
 
-Today's violations are the list `KNOWN_VIOLATIONS` of the first test (stand of `develop` on 2026-12-01; inventory
-numbers of the wallet-api migration plan):
+Today's violations have one place: the list `KNOWN_VIOLATIONS` in `src/__tests__/wallet-api-only.test.ts`. Each entry
+is the exact `file:line: finding` of the check, with the inventory number of the wallet-api migration plan (C1 to C5,
+removed by migration step 10; C7, removed by the Spark task). The test compares found and listed violations as
+multisets: it fails on any new violation, also a second one of a listed kind or a listed one on another line, and on a
+listed one that is gone, so the list only shrinks. Nothing may be added to it. The one allowed change: when an edit
+moves a listed line, its entry gets the new line number, with the same file and the same finding text. A type-only
+use of a client has its own finding text, so turning a listed type-only import into a value import is a new
+violation.
 
-| Place                       | Finding                                                   | Removed by        |
-| --------------------------- | --------------------------------------------------------- | ----------------- |
-| `providers/esplora.ts:83`   | `EsploraClient` uses the global `fetch` (C1)              | migration step 10 |
-| `providers/dfx-data.ts:1`   | `DfxData` uses `ChainApi` and `WalletDataApi` (C2)        | migration step 10 |
-| `providers/price.ts:1`      | `PricePolicy` uses `WalletDataApi` (C3)                   | migration step 10 |
-| `providers/blocklist.ts:1`  | `Blocklists` uses `WalletDataApi` (C4)                    | migration step 10 |
-| `session/passkey-auth.ts:1` | `PasskeyAuth` uses `DfxApiClient` (C5)                    | migration step 10 |
-| `spark/loader.ts:11`        | loads the Breez SDK, which opens its own connections (C7) | the Spark task    |
+What the check reports, besides the DFX API clients and `@dfx.swiss/react` (the same list as in CONTRIBUTING.md of
+this repository):
 
-The test passes with exactly these, fails on any new violation, and fails on a listed one that is gone, so the list
-only shrinks. Nothing may be added to it.
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test: the Node.js network
+  modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
+  `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
+  `ethers`, `viem`, `web3`, and the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its
+  own connections is for the review;
+- `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
+  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
+  also under a string name, as a property of the module object, or read from it by destructuring);
+- the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
+  `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`, `Worker`, `SharedWorker`, `importScripts`,
+  `serviceWorker` and `caches`: by name, through a global object (`globalThis`, `window`, `self`, `navigator`,
+  `global`, `top`, `parent`, `frames`, `opener`, a frame such as `window[0]` or `window['0']`, `document.defaultView`, chains of them
+  such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a written-out key
+  (`globalThis['fetch']`), and by destructuring in a declaration, a parameter default, an assignment or a `for … of`
+  over an array of global objects, also nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested
+  arrays (`[[{ fetch }]] = [[globalThis]]`);
+- a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
+- code from a string: `eval` and `Function` in any use, also through a global object (`globalThis.eval`,
+  `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` whose first argument is a
+  string, a template (also a tagged one), a `+` of strings or a call.
+
+Everything else that reaches the network or runs code the check cannot read is for the review to reject. That is,
+among others: the global object or one of the names above passed on under another name
+(`const g = globalThis; g.fetch()`, `const st = setTimeout`), a string passed to a timer through a variable,
+`Reflect.get` and `Reflect.construct`, the constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+`window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
+listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
