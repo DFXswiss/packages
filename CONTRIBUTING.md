@@ -110,7 +110,7 @@ What the check reports, besides the imports above (the same list as in the walle
   `EventSource`, `sendBeacon`, `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`,
   `Worker`, `SharedWorker`, `importScripts`, `serviceWorker` and `caches`: by name, through a
   global object (`globalThis`, `window`, `self`, `navigator`, `global`, `top`, `parent`,
-  `frames`, `opener`, a frame such as `window[0]`, `document.defaultView`, chains of them
+  `frames`, `opener`, a frame such as `window[0]` or `window['0']`, `document.defaultView`, chains of them
   such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a
   written-out key (`globalThis['fetch']`), and by destructuring in a declaration, a
   parameter default, an assignment or a `for … of` over an array of global objects, also

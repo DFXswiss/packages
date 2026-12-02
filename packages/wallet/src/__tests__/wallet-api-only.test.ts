@@ -231,7 +231,14 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         });
       } else if (ts.isArrayLiteralExpression(pattern) && source && ts.isArrayLiteralExpression(unwrap(source))) {
         const values = (unwrap(source) as ts.ArrayLiteralExpression).elements;
-        pattern.elements.forEach((element, index) => values[index] && checkAssigned(element, values[index]));
+        pattern.elements.forEach((element, index) => {
+          // A default (`[{ fetch: f } = {}] = [globalThis]`) does not change what the element reads.
+          const target =
+            ts.isBinaryExpression(element) && element.operatorToken.kind === ts.SyntaxKind.EqualsToken
+              ? element.left
+              : element;
+          if (values[index]) checkAssigned(target, values[index]);
+        });
       }
     };
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -317,9 +324,7 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         createRequireKey(node.propertyName ?? node.name)) ||
       ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
         ts.isObjectLiteralExpression(node.parent) &&
-        ts.isBinaryExpression(node.parent.parent) &&
-        node.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        unwrap(node.parent.parent.left) === node.parent &&
+        isAssignmentPattern(node.parent) &&
         createRequireKey(node.name)) ||
       (ts.isImportSpecifier(node) &&
         node.propertyName &&
@@ -332,6 +337,34 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
   };
   visit(source);
   return violations;
+}
+
+/**
+ * Whether an object or array literal is (part of) the target of an assignment: the left of `=`, the target of a
+ * `for … of`, nested in such a target, also behind a default (`{ a: { createRequire: cr } = {} }`).
+ */
+function isAssignmentPattern(node: ts.Expression): boolean {
+  let current: ts.Node = node;
+  for (;;) {
+    const parent: ts.Node = current.parent;
+    if (ts.isParenthesizedExpression(parent)) {
+      current = parent;
+    } else if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (parent.left !== current) return false;
+      // The left of `=` is a target; a `=` inside a pattern is a default, so go on from there.
+      const above = parent.parent;
+      if (ts.isPropertyAssignment(above) || ts.isArrayLiteralExpression(above)) current = parent;
+      else return true;
+    } else if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) {
+      return parent.initializer === current;
+    } else if (ts.isPropertyAssignment(parent) && parent.initializer === current) {
+      current = parent.parent;
+    } else if (ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent)) {
+      current = ts.isSpreadElement(parent) ? parent.parent : parent;
+    } else {
+      return false;
+    }
+  }
 }
 
 function unwrap(node: ts.Expression): ts.Expression {
@@ -396,7 +429,10 @@ function globalOwner(expression: ts.Expression): string | undefined {
     return document ? `${document}.defaultView` : undefined;
   }
   const outer = globalOwner(owner.expression);
-  if (outer && argument && ts.isNumericLiteral(argument)) return `${outer}[${argument.text}]`; // a frame
+  // A frame: `window[0]`, also `window['0']`.
+  if (outer && argument && (ts.isNumericLiteral(argument) || /^\d+$/.test(name ?? ''))) {
+    return `${outer}[${name ?? (argument as ts.NumericLiteral).text}]`;
+  }
   return outer && name && GLOBAL_OWNERS.includes(name) ? `${outer}.${name}` : undefined;
 }
 
@@ -705,6 +741,14 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['const [[{ fetch }]] = [[globalThis]];', 'a.ts:1: uses the network global globalThis.fetch'],
     ['for (const [{ fetch: g }] of [[globalThis]]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
     ['for (const [{ fetch: g }] of [[a], [globalThis]]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let f; [{ fetch: f } = {}] = [globalThis];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let f; [[{ fetch: f }] = []] = [[globalThis]];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let f; for ([{ fetch: f } = {}] of [[globalThis]]) {}', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let e; [{ eval: e } = {}] = [globalThis];', 'a.ts:1: runs code from a string with globalThis.eval'],
+    ['let cr; for ({ createRequire: cr } of [m]) {}', 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ['let cr; ({ a: { createRequire: cr } } = m);', 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ['let cr; [{ createRequire: cr }] = [m];', 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ["window['0'].fetch(u);", 'a.ts:1: uses the network global window[0].fetch'],
     [
       'for (const [[{ fetch: g }]] of [[[a]], [[globalThis]]]) g(u);',
       'a.ts:1: uses the network global globalThis.fetch',
@@ -820,6 +864,8 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     'class WebSocket {}',
     "import { fetch as f } from './api';",
     'const { body } = document;',
+    'const o = { a: { createRequire: x } };',
+    'x = { createRequire: y };',
     "import { sha256 } from 'node:crypto';",
     'function f({ fetch: g } = options) { return g; }',
     "import type { useApi } from '@dfx.swiss/react';",
