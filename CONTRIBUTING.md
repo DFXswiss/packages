@@ -75,9 +75,9 @@ under `packages/` also trigger a full run.
 ## Wallet client rule
 
 The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
-`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` / `useWalletApi` below
-`<api>/v1/wallet/`. It calls no other service directly: no Esplora, no mempool.space, no
-CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
+`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` (in the app also
+`useWalletApi`) below `<api>/v1/wallet/`. It calls no other service directly: no Esplora,
+no mempool.space, no CoinGecko, no RPC node, no third-party SDK with its own connections, no other DFX API
 client. The rule is binding; see
 [packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
 architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
@@ -90,14 +90,17 @@ gone. The list only shrinks; an added entry is rejected. One change of an entry 
 when an edit moves a listed line, its entry gets the new line number, with the same file
 and the same finding text. A type-only use of a client and a value use have different
 finding texts, so a listed type-only import turned into a value import is a new violation.
-Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` does not import
-`@dfx.swiss/react` at all, also not `useWalletApi`: the package uses no React, and the
-React hooks reach the DFX API; `useWalletApi` is the route for the app. `import()` or
-`require` with a computed module name is reported, and so are `globalThis['fetch']`, a
-computed property of `globalThis`, `window`, `self` or `navigator`, and
-`const { fetch } = globalThis`. A syntax check cannot follow every indirection (the global
-object passed on under another name, `Reflect.get`); the review rejects those. Wallet data (balances, history, prices, fees, the blocklist)
-never comes through the DFX API; the DFX login for buy and sell in the app is the only
+Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` has no value
+import of `@dfx.swiss/react`, also not `useWalletApi`: the package uses no React, and the
+React hooks reach the DFX API; `useWalletApi` is the route for the app. `import()`,
+`require` and `import x = require()` are checked like imports; one with a computed module
+name is reported, and so are `globalThis['fetch']`, a computed property of `globalThis`, `window`, `self` or
+`navigator`, a network global reached through another global object
+(`window.navigator.sendBeacon`), and destructuring one from a global object
+(`const { fetch } = globalThis`, also as a parameter default or a `for … of` over
+`[globalThis]`). A syntax check cannot follow every indirection (the global
+object passed on under another name, `Reflect.get`); the review rejects those. Wallet data
+(balances, history, prices, fees, the blocklist) never comes through the DFX API; the DFX login for buy and sell in the app is the only
 exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic
 through wallet-api and the sync service). Until then `spark/loader.ts` is a known

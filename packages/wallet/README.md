@@ -9,8 +9,8 @@ device; the DFX API never receives them and cannot sign.
 ## Wallet client rule (binding)
 
 **The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
-the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package imports no
-`@dfx.swiss/react` at all: it uses no React, and the React hooks reach the DFX API. No code of this package calls another
+the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package has no
+value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package calls another
 service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect SDK, no other DFX
 API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
 its own. wallet-api answers from its own database, and only its separate sync service talks to providers.

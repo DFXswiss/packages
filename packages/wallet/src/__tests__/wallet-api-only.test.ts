@@ -143,14 +143,23 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       const key = node.argumentExpression;
       if (owner && ts.isStringLiteralLike(key)) {
         if (NETWORK_GLOBALS.has(key.text)) report(node, `uses the network global ${owner}.${key.text}`);
-      } else if (owner) {
+      } else if (owner && !ts.isNumericLiteral(key)) {
+        // A numeric key (`window[0]`, a frame) names no network global.
         report(node, `reads a computed property of ${owner}`);
       }
     }
-    if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
-      // `const { fetch } = globalThis;`
-      const owner = globalOwner(node.initializer);
-      node.name.elements.forEach((element) => {
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      // `import http = require('http')`: refused by the build (module esnext), checked all the same.
+      const specifier = node.moduleReference.expression;
+      if (!node.isTypeOnly) {
+        checkModule(node, specifier);
+        if (isCore(specifier)) report(node, `loads ${CORE} at runtime, not only WalletApi`);
+      }
+    }
+    if (ts.isObjectBindingPattern(node)) {
+      // `const { fetch } = globalThis`, a parameter default `({ fetch } = globalThis)`, `for (const { fetch } of [globalThis])`.
+      const owner = destructuredOwner(node);
+      node.elements.forEach((element) => {
         if (!owner) return;
         let property: ts.Node = element.propertyName ?? element.name;
         if (ts.isComputedPropertyName(property) && ts.isStringLiteralLike(property.expression)) {
@@ -171,7 +180,13 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
 
 function unwrap(node: ts.Expression): ts.Expression {
   let current = node;
-  while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isTypeAssertionExpression(current)) {
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isTypeAssertionExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isSatisfiesExpression(current)
+  ) {
     current = current.expression;
   }
   return current;
@@ -179,10 +194,41 @@ function unwrap(node: ts.Expression): ts.Expression {
 
 const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator'];
 
-/** The name of the global object `expression` is (through parentheses and casts), or undefined. */
+/**
+ * The name of the global object `expression` is (through parentheses, casts, `!` and `satisfies`), also reached
+ * through another global object (`window.navigator`, `globalThis.window`), or undefined.
+ */
 function globalOwner(expression: ts.Expression): string | undefined {
   const owner = unwrap(expression);
-  return ts.isIdentifier(owner) && GLOBAL_OWNERS.includes(owner.text) ? owner.text : undefined;
+  if (ts.isIdentifier(owner)) return GLOBAL_OWNERS.includes(owner.text) ? owner.text : undefined;
+  if (ts.isPropertyAccessExpression(owner) && GLOBAL_OWNERS.includes(owner.name.text)) {
+    const outer = globalOwner(owner.expression);
+    return outer ? `${outer}.${owner.name.text}` : undefined;
+  }
+  return undefined;
+}
+
+/** The global objects a destructuring pattern reads from: its initializer, or the elements of an array it iterates. */
+function destructuredOwner(pattern: ts.ObjectBindingPattern): string | undefined {
+  const parent = pattern.parent;
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
+    parent.initializer
+  ) {
+    const owner = globalOwner(parent.initializer);
+    if (owner) return owner;
+  }
+  // `for (const { fetch } of [globalThis])`
+  if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
+    const loop = parent.parent.parent;
+    if (loop && ts.isForOfStatement(loop)) {
+      const iterated = unwrap(loop.expression);
+      if (ts.isArrayLiteralExpression(iterated)) {
+        return iterated.elements.map((element) => globalOwner(element)).find((owner) => owner !== undefined);
+      }
+    }
+  }
+  return undefined;
 }
 
 function isGlobalReference(node: ts.Identifier): boolean {
@@ -354,6 +400,16 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['const { fetch: f } = window;', 'a.ts:1: uses the network global window.fetch'],
     ["const { ['fetch']: f } = globalThis;", 'a.ts:1: uses the network global globalThis.fetch'],
     ['const { [name]: f } = globalThis;', 'a.ts:1: reads a computed property of globalThis'],
+    ['window.navigator.sendBeacon(u, b);', 'a.ts:1: uses the network global window.navigator.sendBeacon'],
+    ['globalThis.window.fetch(u);', 'a.ts:1: uses the network global globalThis.window.fetch'],
+    ['self.globalThis.fetch(u);', 'a.ts:1: uses the network global self.globalThis.fetch'],
+    ['globalThis!.fetch(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['(globalThis satisfies object as any).fetch(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['function f({ fetch: g } = globalThis) { return g(u); }', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['for (const { fetch: g } of [globalThis]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ["import http = require('http');", "a.ts:1: imports 'http', which opens its own connections"],
+    ["import core = require('@dfx.swiss/core');", 'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi'],
+    ["import r = require('@dfx.swiss/react');", "a.ts:1: imports '@dfx.swiss/react', whose hooks reach the DFX API"],
     [
       "import { ChainApi as Chains } from '@dfx.swiss/core';",
       'a.ts:1: uses the DFX API client ChainApi instead of WalletApi',
@@ -427,6 +483,9 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     "const c = globalThis['crypto'];",
     'const { crypto } = globalThis;',
     'const { fetch: f } = options;',
+    'const frame = window[0];',
+    'function f({ fetch: g } = options) { return g; }',
+    "import type { useApi } from '@dfx.swiss/react';",
   ])('accepts %s', (text) => {
     expect(findViolations('a.ts', text, otherDfxClients())).toEqual([]);
   });
