@@ -361,6 +361,13 @@ describe('WalletApi Spark', () => {
       data: { signature: { type: 'transfer', signed: {} } },
       token: 'stored',
     });
+    await api.sparkRefuseSend(ID, { code: 'user-declined' });
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/spark/send/${ID}/refusal`,
+      method: 'POST',
+      data: { code: 'user-declined' },
+      token: 'stored',
+    });
   });
 
   it('encodes the ids as one path segment and refuses a dot segment', async () => {

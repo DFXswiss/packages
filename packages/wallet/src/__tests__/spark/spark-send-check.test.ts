@@ -19,7 +19,6 @@ const RECEIVER = fixture.vectors[1].spark;
 const RECEIVER_KEY = Array.from(hexToBytes(RECEIVER.identityPublicKey));
 const BITCOIN_ADDRESS = katKeys().bitcoinAddress(0, 0).address;
 const INVOICE_1000 = invoiceWithPrefix('lnbc10u');
-const INVOICE_2000 = invoiceWithPrefix('lnbc20u');
 
 type Row = Parameters<typeof checkSparkSend>[0];
 
@@ -62,18 +61,6 @@ const BOLT11_AMOUNTLESS = () => ({
   row: prepared({ type: 'lightning', bolt11: BOLT11_DONATION }, 500, 3),
   confirmation: confirm(`lightning:${BOLT11_DONATION.toUpperCase()}`, 500, 503),
 });
-const LN_ADDRESS = () => ({
-  row: prepared(
-    { type: 'lightning', bolt11: INVOICE_1000, lnurlPay: { payRequest: { address: 'Alice@Example.com' } } },
-    1000,
-    4,
-  ),
-  confirmation: confirm('alice@example.com', 1000, 1004),
-});
-const COOP_EXIT = () => ({
-  row: prepared({ type: 'coopExit', address: BITCOIN_ADDRESS, confirmationSpeed: 'fast' }, 20_000, 300),
-  confirmation: confirm(BITCOIN_ADDRESS, 20_000, 20_300),
-});
 
 function mismatchOf(run: () => unknown): string {
   try {
@@ -108,15 +95,10 @@ describe('parseSparkDestination', () => {
     expect(parseSparkDestination(`lightning:${BOLT11_DONATION}`)).toEqual({ kind: 'bolt11', invoice: BOLT11_DONATION });
   });
 
-  it('reads Lightning addresses and mainnet Bitcoin addresses', () => {
-    expect(parseSparkDestination('Alice@Example.COM')).toEqual({
-      kind: 'lightningAddress',
-      address: 'alice@example.com',
-    });
-    expect(parseSparkDestination(BITCOIN_ADDRESS)).toEqual({ kind: 'bitcoin', address: BITCOIN_ADDRESS });
-  });
-
   it.each([
+    // wallet-api refuses these as send destinations (SparkDestinationUnsupported), so the device does as well.
+    ['a Lightning address', 'Alice@Example.COM'],
+    ['a mainnet Bitcoin address', BITCOIN_ADDRESS],
     ['a broken Spark address', `${RECEIVER.address.slice(0, -1)}x`],
     ['a broken invoice', `${BOLT11_250K.slice(0, -1)}x`],
     ['a regtest invoice', invoiceWithPrefix('lnbcrt10u')],
@@ -157,8 +139,6 @@ describe('checkSparkSend: accepted sends', () => {
     ['a Spark address (receiver: its identity)', SPARK, RECEIVER_KEY],
     ['a BOLT11 invoice with amount (receiver: SSP)', BOLT11, SSP],
     ['an amount-less BOLT11 invoice with the user amount', BOLT11_AMOUNTLESS, SSP],
-    ['a Lightning address (invoice amount read on the device)', LN_ADDRESS, SSP],
-    ['a cooperative exit (receiver: SSP)', COOP_EXIT, SSP],
   ])('returns the transfer to sign for %s', (_label, make, receiver) => {
     const { row, confirmation } = make();
     expect(checkSparkSend(row, confirmation, { now: NOW })).toMatchObject({
@@ -272,50 +252,8 @@ describe('checkSparkSend: every mismatch is refused', () => {
       'target',
     ],
     [
-      'another Lightning address',
-      () => ({
-        ...LN_ADDRESS(),
-        row: withTarget(LN_ADDRESS().row, {
-          type: 'lightning',
-          bolt11: INVOICE_1000,
-          lnurlPay: { payRequest: { address: 'mallory@example.com' } },
-        }),
-      }),
-      'target',
-    ],
-    [
-      'a pay request without address',
-      () => ({
-        ...LN_ADDRESS(),
-        row: withTarget(LN_ADDRESS().row, {
-          type: 'lightning',
-          bolt11: INVOICE_1000,
-          lnurlPay: { payRequest: { domain: 'example.com' } },
-        }),
-      }),
-      'target',
-    ],
-    [
-      'a plain invoice for a Lightning address',
-      () => ({ ...LN_ADDRESS(), row: withTarget(LN_ADDRESS().row, { type: 'lightning', bolt11: INVOICE_1000 }) }),
-      'target',
-    ],
-    [
-      'a Spark target for a Lightning address',
-      () => ({ ...LN_ADDRESS(), row: withTarget(LN_ADDRESS().row, { type: 'spark', address: RECEIVER.address }) }),
-      'target',
-    ],
-    [
-      'another Bitcoin address',
-      () => ({
-        ...COOP_EXIT(),
-        row: withTarget(COOP_EXIT().row, { type: 'coopExit', address: katKeys().bitcoinAddress(0, 1).address }),
-      }),
-      'target',
-    ],
-    [
-      'a Spark target for a Bitcoin address',
-      () => ({ ...COOP_EXIT(), row: withTarget(COOP_EXIT().row, { type: 'spark', address: RECEIVER.address }) }),
+      'a Spark target for an invoice',
+      () => ({ ...BOLT11(), row: withTarget(BOLT11().row, { type: 'spark', address: RECEIVER.address }) }),
       'target',
     ],
     [
@@ -349,42 +287,6 @@ describe('checkSparkSend: every mismatch is refused', () => {
       'amount',
     ],
     [
-      'a Lightning-address invoice of another amount',
-      () => ({
-        ...LN_ADDRESS(),
-        row: withTarget(LN_ADDRESS().row, {
-          type: 'lightning',
-          bolt11: INVOICE_2000,
-          lnurlPay: { payRequest: { address: 'alice@example.com' } },
-        }),
-      }),
-      'amount',
-    ],
-    [
-      'a Lightning-address invoice without amount',
-      () => ({
-        ...LN_ADDRESS(),
-        row: withTarget(LN_ADDRESS().row, {
-          type: 'lightning',
-          bolt11: BOLT11_DONATION,
-          lnurlPay: { payRequest: { address: 'alice@example.com' } },
-        }),
-      }),
-      'amount',
-    ],
-    [
-      'a Lightning-address invoice that is broken',
-      () => ({
-        ...LN_ADDRESS(),
-        row: withTarget(LN_ADDRESS().row, {
-          type: 'lightning',
-          bolt11: 'lnbc1broken',
-          lnurlPay: { payRequest: { address: 'alice@example.com' } },
-        }),
-      }),
-      'amount',
-    ],
-    [
       'a total above the maximum',
       () => ({ ...SPARK(), confirmation: { ...SPARK().confirmation, maxTotalSats: 1004 } }),
       'total',
@@ -402,14 +304,6 @@ describe('checkSparkSend: every mismatch is refused', () => {
     [
       'a Lightning transfer to someone else',
       () => ({ ...BOLT11(), row: withPackage(BOLT11().row, { prepareTransfer: { receiverPublicKey: RECEIVER_KEY } }) }),
-      'receiver',
-    ],
-    [
-      'an on-chain transfer to someone else',
-      () => ({
-        ...COOP_EXIT(),
-        row: withPackage(COOP_EXIT().row, { prepareTransfer: { receiverPublicKey: RECEIVER_KEY } }),
-      }),
       'receiver',
     ],
     [

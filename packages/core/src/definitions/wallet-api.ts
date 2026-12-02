@@ -86,6 +86,7 @@ export const WalletApiUrl = {
   sparkSends: 'wallet/spark/send',
   sparkSend: (id: string) => `wallet/spark/send/${walletSegment(id)}`,
   sparkSendSignature: (id: string) => `wallet/spark/send/${walletSegment(id)}/signature`,
+  sparkSendRefusal: (id: string) => `wallet/spark/send/${walletSegment(id)}/refusal`,
 };
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */
@@ -135,7 +136,10 @@ export type WalletApiErrorCode =
   | 'SparkRequestClosed'
   | 'SparkRequestExpired'
   | 'SparkAnswerTooLarge'
-  | 'SparkTooManyOpenRequests';
+  | 'SparkTooManyOpenRequests'
+  | 'SparkDestinationUnsupported'
+  | 'SparkAmountRequired'
+  | 'SparkInvoiceSendOpen';
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
 
@@ -545,7 +549,10 @@ export interface WalletSparkAnswerRequest {
 /** Refusal codes the device sends; the server accepts any `^[a-z][a-z-]{0,39}$`. */
 export type WalletSparkRefusalCode = 'policy' | 'unknown-method' | 'invalid-request' | 'user-declined' | 'locked';
 
-/** `POST /wallet/spark/sign-requests/:id/refusal` (bearer, 204). */
+/**
+ * `POST /wallet/spark/sign-requests/:id/refusal` (bearer, 204), and `POST /wallet/spark/send/:id/refusal` (bearer; closes
+ * a prepared send as `refused` and answers the send).
+ */
 export interface WalletSparkRefusalRequest {
   code: WalletSparkRefusalCode;
 }
@@ -597,16 +604,25 @@ export interface WalletSparkReceive {
 
 /** `POST /wallet/spark/send` (bearer). */
 export interface WalletSparkCreateSendRequest {
-  /** What the user pasted or scanned: a Spark address, a BOLT11 invoice, a Lightning address, ... */
+  /**
+   * What the user pasted or scanned: a mainnet Spark address or a mainnet BOLT11 invoice (an optional `lightning:`
+   * prefix is dropped). Anything else is refused with 400 `SparkDestinationUnsupported`.
+   */
   destination: string;
   amountSats?: number;
 }
 
+/**
+ * `publishing`: the sync service is publishing the signed package; `unknown`: the outcome of a publish is not known
+ * yet and is settled from the wallet's payments, never by publishing again.
+ */
 export type WalletSparkSendStatus =
   | 'requested'
   | 'prepared'
   | 'signed'
+  | 'publishing'
   | 'published'
+  | 'unknown'
   | 'failed'
   | 'refused'
   | 'expired';

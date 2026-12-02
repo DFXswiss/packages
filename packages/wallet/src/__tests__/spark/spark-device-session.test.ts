@@ -685,6 +685,7 @@ describe('SparkDeviceSession: helpers', () => {
         'tok',
       );
       expect(await result).toMatchObject({ status: 'signed' });
+      expect(api.sparkRefuseSend).not.toHaveBeenCalled();
 
       // The send stays bound: a leaf swap with the SSP for it is signed.
       const swap = signRequest({
@@ -704,6 +705,7 @@ describe('SparkDeviceSession: helpers', () => {
       const error = await context.session.send(REQUEST, () => true).catch((caught: unknown) => caught);
       expect((error as WalletError).code).toBe('Offline');
       expect(context.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+      expect(context.api.sparkRefuseSend).not.toHaveBeenCalled();
       const frost = signRequest({ job: 'send', jobRef: 's-1', method: 'signFrost', request: { args: [[{}]] } });
       await context.poll.respond([frost]);
       expect(context.api.sparkAnswerSignRequest).toHaveBeenCalledWith(frost.id, expect.anything(), 'tok');
@@ -721,6 +723,7 @@ describe('SparkDeviceSession: helpers', () => {
       expect(((await result) as WalletError).code).toBe('spark-send-declined');
       expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
       expect(api.sparkSignSend).not.toHaveBeenCalled();
+      expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'user-declined' }, 'tok');
       const swap = signRequest({
         job: 'send',
         jobRef: 's-1',
@@ -737,6 +740,7 @@ describe('SparkDeviceSession: helpers', () => {
       expect(confirm).not.toHaveBeenCalled();
       expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
       expect(api.sparkSignSend).not.toHaveBeenCalled();
+      expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'policy' }, 'tok');
     });
 
     it('signs nothing when the package expires while the user decides', async () => {
@@ -747,6 +751,16 @@ describe('SparkDeviceSession: helpers', () => {
       expect(((await result) as SparkSendMismatchError).mismatch).toBe('expired');
       expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
       expect(api.sparkSignSend).not.toHaveBeenCalled();
+      expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'policy' }, 'tok');
+    });
+
+    it('still reports the declined send when its refusal cannot be posted', async () => {
+      const context = await start();
+      context.api.sparkCreateSend.mockResolvedValue(sendRow('prepared'));
+      context.api.sparkRefuseSend.mockRejectedValue(apiError('Offline', 0));
+      const error = await context.session.send(REQUEST, () => false).catch((caught: unknown) => caught);
+      expect((error as WalletError).code).toBe('spark-send-declined');
+      expect(context.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
     });
 
     it('signs nothing when the session stops while the user decides', async () => {
@@ -765,9 +779,10 @@ describe('SparkDeviceSession: helpers', () => {
       expect(((await result) as WalletError).code).toBe('spark-session-not-running');
       expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
       expect(api.sparkSignSend).not.toHaveBeenCalled();
+      expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'invalid-request' }, 'tok');
     });
 
-    it('reports a send that fails or is not prepared in time', async () => {
+    it('reports a send that fails or is not prepared in time, and refuses nothing that was not prepared', async () => {
       const { api, session } = await start();
       api.sparkCreateSend.mockResolvedValueOnce(sendRow('failed'));
       const failed = await session.send(REQUEST, () => true).catch((caught: unknown) => caught);
@@ -778,6 +793,7 @@ describe('SparkDeviceSession: helpers', () => {
       const late = session.send(REQUEST, () => true, { timeoutMs: 1_500 }).catch((caught: unknown) => caught);
       await jest.advanceTimersByTimeAsync(3_000);
       expect(((await late) as WalletError).code).toBe('spark-timeout');
+      expect(api.sparkRefuseSend).not.toHaveBeenCalled();
     });
 
     it.each([

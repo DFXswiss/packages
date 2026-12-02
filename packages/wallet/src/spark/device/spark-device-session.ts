@@ -22,6 +22,7 @@ import {
   parseSparkDestination,
   SparkDestination,
   SparkSendConfirmation,
+  SparkSendMismatchError,
 } from './spark-send-check';
 import { decideSignRequest, StartedReceive } from './spark-sign-policy';
 
@@ -244,7 +245,8 @@ export class SparkDeviceSession {
   /**
    * Sends to a destination the user confirmed on this device: creates the send, waits until the sync service has
    * prepared it, checks the package against the confirmation (`checkSparkSend`), lets the user confirm amount and
-   * fee, signs the transfer and posts the signature. Nothing is signed when a check fails or the user declines.
+   * fee, signs the transfer and posts the signature. Nothing is signed when a check fails or the user declines; a
+   * prepared send that is not signed is refused at wallet-api (`POST send/:id/refusal`), so it is closed at once.
    */
   async send(
     request: SparkSendRequest,
@@ -311,9 +313,24 @@ export class SparkDeviceSession {
     } catch (error) {
       // Nothing more is signed for a send that failed its check, was declined or could not be signed. A send whose
       // transfer is signed stays bound even if posting the signature failed: wallet-api may have stored it.
-      if (!signedTransfer) this.sends.delete(row.id);
+      if (!signedTransfer) {
+        this.sends.delete(row.id);
+        // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
+        if (row.status === 'prepared') await this.refuseSend(row.id, error);
+      }
       throw error;
     }
+  }
+
+  /** Closes a prepared send as refused (best effort: wallet-api expires it anyway). */
+  private async refuseSend(id: string, error: unknown): Promise<void> {
+    const code: WalletSparkRefusalCode =
+      error instanceof SparkSendMismatchError
+        ? 'policy'
+        : codeOf(error) === 'spark-send-declined'
+          ? 'user-declined'
+          : 'invalid-request';
+    await this.options.api.sparkRefuseSend(id, { code }, this.options.token).catch(() => undefined);
   }
 
   // --- Loop -----------------------------------------------------------------------------------------------

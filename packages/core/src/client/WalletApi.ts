@@ -277,6 +277,11 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.sparkSendSignature(id), method: 'POST', data: request }, token);
   }
 
+  /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
+  async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
   // ----------------------------------------------------------------------------------------------------------
 
   private publicCall<T>(config: Omit<RequestConfig, 'token'>): Promise<T> {

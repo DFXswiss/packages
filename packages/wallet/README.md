@@ -137,15 +137,18 @@ own database, as it does for Bitcoin.
 - **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
   waits (up to 60 s) for its payment request. Only receives started this way get their signatures.
 - **Sending (spike 6.1):** `send({ destination, amountSats?, maxTotalSats }, confirm)` reads the destination on the
-  device (`parseSparkDestination`: plain Spark address, BOLT11 invoice, Lightning address, mainnet Bitcoin address for
-  a cooperative exit; Spark invoices, LNURL strings and BIP-21 URIs are refused for now), creates the send, waits
-  until the sync service has prepared it, and checks the package with `checkSparkSend` before anything is signed:
-  the target equals the confirmed destination; the receiver of the transfer is the identity inside the confirmed
-  Spark address, or for Lightning and cooperative exits the SSP identity pinned in the client
+  device (`parseSparkDestination`: plain mainnet Spark address or mainnet BOLT11 invoice, the two destinations
+  wallet-api accepts; Lightning addresses, LNURL strings, Bitcoin addresses, Spark invoices and BIP-21 URIs are
+  refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
+  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
+  client
   (`SPARK_SSP_IDENTITY_PUBLIC_KEY`, from `defaultConfig('mainnet')` of SDK 0.27.2); a BOLT11 amount is read from the
   invoice on the device (`decodeBolt11`), an amount-less invoice takes the amount the user entered; amount plus fee
   stay within `maxTotalSats`; the package has not expired. Then `confirm` shows amount and fee, the device signs
   `package.prepareTransfer` and posts the signature. A mismatch throws `SparkSendMismatchError`; nothing is signed.
+  A prepared send the device does not sign (mismatch, declined, signing failed) is closed at once with
+  `POST send/:id/refusal` (`policy`, `user-declined` or `invalid-request`), so it no longer counts as open.
   What the device cannot check is the value of each leaf (the package names leaves by id only): a dishonest server
   could move more value than confirmed, but only to the confirmed receiver or the SSP.
 - **Reports:** a failed SDK load throws `SparkSdkUnavailableError` with only the kind of the cause (`causeKind`), never

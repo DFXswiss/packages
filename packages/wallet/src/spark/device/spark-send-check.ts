@@ -1,6 +1,5 @@
 import type { WalletSparkSend } from '@dfx.swiss/core';
 import { decodeSparkAddress } from '../../derivation/spark-keys';
-import { bitcoinOutputScript } from '../../signing/bitcoin-psbt';
 import { bytesToHex } from '../../util/bytes';
 import { WalletError } from '../../util/errors';
 import type { SdkPrepareTransferRequest, SdkTransferTarget, SdkUnsignedTransferPackage } from '../sdk-types';
@@ -9,18 +8,17 @@ import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark-ssp';
 
 /**
  * The device's check of a prepared send before it signs (wallet-api docs/spark-spike.md, 6.1): the package must pay
- * exactly what the user confirmed on this device, to the receiver the user confirmed (or, for Lightning and on-chain,
- * to the pinned SSP), within the confirmed maximum, and before it expires.
+ * exactly what the user confirmed on this device, to the receiver the user confirmed (or, for Lightning, to the pinned
+ * SSP), within the confirmed maximum, and before it expires.
  */
 
-/** A destination as the device read it from what the user pasted or scanned. */
+/**
+ * A destination as the device read it from what the user pasted or scanned. These are the two kinds wallet-api accepts
+ * for a send (`POST /wallet/spark/send`); it refuses everything else with `SparkDestinationUnsupported`.
+ */
 export type SparkDestination =
   | { kind: 'spark'; address: string; identityPublicKey: string }
-  | { kind: 'bolt11'; invoice: string; amountSats?: number }
-  | { kind: 'lightningAddress'; address: string }
-  | { kind: 'bitcoin'; address: string };
-
-const LIGHTNING_ADDRESS = /^[a-z0-9][a-z0-9._+-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  | { kind: 'bolt11'; invoice: string; amountSats?: number };
 
 function unsupported(): WalletError {
   return new WalletError('spark-destination-unsupported', 'This destination cannot be paid from Spark');
@@ -35,9 +33,10 @@ function tryDecode<T>(decode: () => T): T | undefined {
 }
 
 /**
- * Reads a destination on the device: a plain mainnet Spark address, a mainnet BOLT11 invoice (with or without
- * `lightning:`), a Lightning address, or a mainnet Bitcoin address (cooperative exit). Spark invoices, LNURL strings
- * and BIP-21 URIs are not supported yet and throw `spark-destination-unsupported`.
+ * Reads a destination on the device: a plain mainnet Spark address or a mainnet BOLT11 invoice (with or without
+ * `lightning:`), as wallet-api does. Lightning addresses, LNURL strings, Bitcoin addresses, Spark invoices and BIP-21
+ * URIs throw `spark-destination-unsupported`: wallet-api refuses them, because paying them would make the SDK fetch
+ * data from a third-party server first.
  */
 export function parseSparkDestination(text: string): SparkDestination {
   if (typeof text !== 'string') throw unsupported();
@@ -56,8 +55,6 @@ export function parseSparkDestination(text: string): SparkDestination {
       ? { kind: 'bolt11', invoice: bolt11.invoice }
       : { kind: 'bolt11', invoice: bolt11.invoice, amountSats: msatToSats(bolt11.amountMsat) };
   }
-  if (LIGHTNING_ADDRESS.test(lower)) return { kind: 'lightningAddress', address: lower };
-  if (tryDecode(() => bitcoinOutputScript(trimmed, 'mainnet'))) return { kind: 'bitcoin', address: trimmed };
   throw unsupported();
 }
 
@@ -123,20 +120,7 @@ function targetMatches(target: SdkTransferTarget, destination: SparkDestination)
         typeof target.bolt11 === 'string' &&
         target.bolt11.toLowerCase() === destination.invoice
       );
-    case 'lightningAddress': {
-      if (target.type !== 'lightning' || !target.lnurlPay) return false;
-      const address = target.lnurlPay.payRequest?.address;
-      return typeof address === 'string' && address.toLowerCase() === destination.address;
-    }
-    case 'bitcoin':
-      return target.type === 'coopExit' && target.address === destination.address;
   }
-}
-
-/** The amount a Lightning target fixes: the amount of its invoice, decoded on the device. */
-function invoiceAmountSats(target: Extract<SdkTransferTarget, { type: 'lightning' }>): number | undefined {
-  const amountMsat = decodeBolt11(target.bolt11).amountMsat;
-  return amountMsat === undefined ? undefined : msatToSats(amountMsat);
 }
 
 /**
@@ -174,16 +158,10 @@ export function checkSparkSend(
 
   if (!targetMatches(target, confirmation.destination)) throw new SparkSendMismatchError('target');
 
+  // The target is the invoice the user pasted, whose amount was decoded on the device (`parseSparkDestination`); the
+  // server's amount is never taken. An amount-less invoice takes the amount the user entered.
   const confirmed = tryDecode(() => confirmedAmountSats(confirmation));
   if (confirmed === undefined || amountSat !== confirmed) throw new SparkSendMismatchError('amount');
-  if (target.type === 'lightning') {
-    // The invoice is decoded here, never taken from the server. Only the amount-less invoice the user pasted
-    // themselves may lack an amount (then the user's amount applies, checked above); an invoice fetched for a
-    // Lightning address always carries one.
-    const fromInvoice = tryDecode(() => invoiceAmountSats(target));
-    const amountless = fromInvoice === undefined && confirmation.destination.kind === 'bolt11';
-    if (!amountless && fromInvoice !== amountSat) throw new SparkSendMismatchError('amount');
-  }
   if (!isSats(confirmation.maxTotalSats) || amountSat + feeSat > confirmation.maxTotalSats) {
     throw new SparkSendMismatchError('total');
   }
