@@ -443,14 +443,16 @@ function globalOwner(expression: ts.Expression): string | undefined {
 function arraySources(pattern: ts.ArrayBindingPattern): ts.ArrayLiteralExpression[] {
   const parent = pattern.parent;
   let sources: ts.Expression[] = [];
-  if (
+  if (ts.isBindingElement(parent) && ts.isArrayBindingPattern(parent.parent)) {
+    // `const [[{ fetch }] = []] = [[globalThis]]`: the outer arrays, and the default as one more place to look.
+    const index = parent.parent.elements.indexOf(parent);
+    sources = arraySources(parent.parent).flatMap((array) => (array.elements[index] ? [array.elements[index]] : []));
+    if (parent.initializer) sources.push(parent.initializer);
+  } else if (
     (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
     parent.initializer
   ) {
     sources = [parent.initializer];
-  } else if (ts.isBindingElement(parent) && ts.isArrayBindingPattern(parent.parent)) {
-    const index = parent.parent.elements.indexOf(parent);
-    sources = arraySources(parent.parent).flatMap((array) => (array.elements[index] ? [array.elements[index]] : []));
   } else if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
     // `for (const [{ fetch }] of [[a], [globalThis]])`: every element of the iterated array is a candidate.
     const loop = parent.parent.parent;
@@ -684,6 +686,15 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['const { navigator: { sendBeacon } } = window;', 'a.ts:1: uses the network global window.navigator.sendBeacon'],
     ['const { window: { fetch } } = globalThis;', 'a.ts:1: uses the network global globalThis.window.fetch'],
     ['const [{ fetch }] = [globalThis];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const [[{ fetch }] = []] = [[globalThis]];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['function g([[{ fetch }] = []] = [[globalThis]]) {}', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['for (const [[{ fetch }] = []] of [[[globalThis]]]) {}', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const [[[{ fetch }]] = []] = [[[globalThis]]];', 'a.ts:1: uses the network global globalThis.fetch'],
+    [
+      'const [[{ navigator: { sendBeacon } = {} }] = []] = [[window]];',
+      'a.ts:1: uses the network global window.navigator.sendBeacon',
+    ],
+    ['const [[{ eval: e }] = []] = [[globalThis]];', 'a.ts:1: runs code from a string with globalThis.eval'],
     ['let f; ({ fetch: f } = globalThis);', 'a.ts:1: uses the network global globalThis.fetch'],
     ['const { ...rest } = globalThis;', 'a.ts:1: copies the properties of globalThis'],
     ["window['navigator'].sendBeacon(u, b);", 'a.ts:1: uses the network global window.navigator.sendBeacon'],
