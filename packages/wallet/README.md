@@ -31,7 +31,9 @@ The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api
 
 Today's violations have one place: the list `KNOWN_VIOLATIONS` in `src/__tests__/wallet-api-only.test.ts`. Each entry
 is the exact `file:line: finding` of the check, with the inventory number of the wallet-api migration plan (C1 to C5,
-removed by migration step 10; C7, removed by the Spark task). The test compares found and listed violations as
+removed by migration step 10; C7, `spark/loader.ts`, which loads the Breez SDK module only for the device's signers).
+C7 stays as long as the module is imported: the device signs with the SDK's `defaultExternalSigners`, which compute
+and open no connection (proven by `src/__tests__/spark/spark-real-sdk.test.ts`). The test compares found and listed violations as
 multisets: it fails on any new violation, also a second one of a listed kind or a listed one on another line, and on a
 listed one that is gone, so the list only shrinks. Nothing may be added to it. The one allowed change: when an edit
 moves a listed line, its entry gets the new line number, with the same file and the same finding text. A type-only
@@ -71,9 +73,11 @@ listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
-stay violations. There is no exception for Spark: the Spark wallet below (#275) is switched off by configuration and
-is made rule-conforming by its own task, so that its traffic runs through wallet-api and its sync service. Until then
-its loader (`spark/loader.ts`) is a known violation, which that task removes.
+stay violations. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api, and the
+device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
+imports the SDK module for its local signers (`defaultExternalSigners`), so `spark/loader.ts` stays listed; those
+signers only compute and open no connection, which `src/__tests__/spark/spark-real-sdk.test.ts` proves with the real
+SDK (every network path replaced by a failing spy).
 
 ## Installation
 
@@ -82,60 +86,90 @@ npm install @dfx.swiss/wallet
 ```
 
 The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
-(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use, through the dynamic import in
-`src/spark/loader.ts`; it does not depend on WalletConnect.
+(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use and only behind the Spark switch,
+through the dynamic import in `src/spark/loader.ts`, and uses only its local signers; it does not depend on
+WalletConnect.
 
-## Spark wallet (Breez SDK Spark on the device)
+## Spark device signer
 
-`SparkWallet` runs the Spark wallet in the browser, modelled on the 21gifts client. It is always on mainnet (D28).
+The Breez SDK Spark does not run on the device. It runs in the sync service of wallet-api, one instance per wallet,
+with proxy signers (wallet-api `docs/spark-spike.md`). Every signer call of the SDK becomes a sign request in
+wallet-api's database; the device reads it through wallet-api, checks it, signs locally and writes the answer back.
+**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`). It is always on
+mainnet (D28). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
+own database, as it does for Bitcoin.
 
 - **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
-  `GET /v1/wallet/config`, which is `false` in every environment until Spark follows the wallet's architecture rule
-  (wallet-api `docs/architecture-rule.md`). While it is off, `SparkWallet.connect` ends at once in state `failed`
-  with `disabled`, and `SparkSdk.connect` throws `spark-disabled`: the SDK is not loaded, the mnemonic is not read,
-  and no connection is opened (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package
-  exports no function that loads the SDK past the switch.
-- **Mnemonic:** `connect(keys)` passes `keys.mnemonic()` to the SDK in memory. Nothing is written by this
-  package; the SDK keeps its own state in IndexedDB (`dfx-wallet-spark-mainnet-<identity>`).
-- **Identity check:** after connecting, the SDK identity must equal `keys.sparkIdentity()`, which is account 1,
-  `m/8797555'/1'/0'`. Otherwise the wallet stops with `identity-mismatch`.
-- **Breez API key:** the app build passes it as `apiKey`. It is never part of this package. If it is empty, the
-  wallet stops with `not-configured`.
-- **Lifecycle:** connecting plus the first synced read must finish within 30 s. Retries back off from 2 s to
-  60 s with ±20 % jitter and pause while the page is hidden or offline. The newest `connect`/`disconnect` call
-  wins.
-- **Payments:** each new payment is announced once. Of the newest 100 payments held at connect, completed and failed
-  ones are never announced; pending ones are announced once they complete. Payments known or announced stay so
-  across reconnects of the same identity.
-  The wallet's own sends (their SDK events are matched to the running or failed `send`) are never announced as
-  `payment` unless the history cannot tell one apart from another same-amount send; then each held payment is
-  announced once as `payment` (see **Sending**).
-- **Amounts:** an amount from a BIP-21 URI (`amountFromUri`) is sent with the payment for addresses and
-  amountless invoices; only an invoice that encodes its own amount is prepared without one.
-- **Sending:** BOLT11 is paid over Lightning (`preferSpark: false`, the SDK waits up to 20 s for completion), and
-  Spark transfers carry an idempotency key. `send` reports `paid` only for a completed payment of this send,
-  including one the SDK announced as completed before its call answered. If the call fails or times out, only a
-  payment that matches by invoice or payment hash is `paid`; one that matches only by method and amount may be
-  another device's send and is left to the history check. A payment the SDK still has in flight is reported as
-  `pending` and followed (SDK events, `getPayment` and every `synced` event, also after a reconnect or
-  lock/unlock of the same identity) until it is announced once as `pendingCompleted` or `pendingFailed`. A send
-  times out after 30 s; one that still completes is announced once as `sentAnyway`. If the SDK has not answered
-  60 s after the call, the send is released anyway; a later answer, or an SDK event that matches it by invoice or
-  payment hash, is still announced. The history check matches by
-  invoice or payment hash where known, otherwise only an unambiguous send of the same method and amount, and
-  never a payment the wallet already knew or announced. It runs once more when such a payment arrives after it or
-  the history cannot be read. Once the send is released, the one same-amount payment held for it is announced as
-  `sentAnyway`, unless the last readable history showed several sends it could be; otherwise each held payment is
-  announced once as `payment`. A send reported as failed that the SDK later announces as failed by invoice or
-  payment hash is final: no later payment is taken for it. A send still open when the connection closes (reconnect,
-  lock/unlock) moves to the next connection of the same identity: its history check runs there, and a completed
-  send it could be is not counted as held at connect. Nothing is announced while the wallet is disconnected, and
-  nothing of one identity is announced on another.
-- **Private mode:** Spark private mode is turned on at every connect, never off.
-- **Reports:** failure reports (`report` option) carry error classes and constructor names only. They never
-  include a seed, a preimage or SDK error text. A failed SDK load throws `SparkSdkUnavailableError` with only the
-  kind of the cause (`causeKind`), never the original error.
-- **Login proofs:** `signMessage` refuses DFX login texts.
+  `GET /v1/wallet/config`, which is `false` in every environment. While it is off, `SparkDeviceSession.connect` ends
+  at once in state `stopped` with `disabled`, and `SparkDeviceSigner.open` throws `spark-disabled`: the SDK is not
+  loaded, the mnemonic is not read, and no request is sent, neither to wallet-api nor anywhere else
+  (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package exports no function that loads
+  the SDK past the switch.
+- **Signer, no connection:** `SparkDeviceSigner` creates the SDK's local signers with
+  `defaultExternalSigners(keys.mnemonic(), null, 'mainnet', 1)`; the SDK identity must equal `keys.sparkIdentity()`
+  (account 1, `m/8797555'/1'/0'`), otherwise `spark-identity-mismatch`. The signers only compute and open no
+  connection: `src/__tests__/spark/spark-real-sdk.test.ts` runs the real SDK 0.27.2 with `fetch`, `WebSocket`,
+  `XMLHttpRequest`, `EventSource` and `net.Socket.connect` replaced by failing spies and checks the identity and
+  signatures of a known-answer mnemonic. The SDK connect of the former on-device `SparkWallet` (#275) is removed.
+  In the browser, starting the SDK's WebAssembly loads its `.wasm` file from the app's own build (the bundler's asset
+  URL); no other request is made.
+- **Session:** `SparkDeviceSession.connect(keys)` opens the signer, announces the session (`PUT session` with the
+  identity public key), then long-polls `GET sign-requests?waitSeconds=25` (the poll is also the heartbeat), decides
+  each request with `decideSignRequest`, signs or refuses, and answers (`POST sign-requests/:id/answer` or
+  `/refusal`). It pauses while the page is hidden or offline and stops for good when the key ring is wiped (lock,
+  pending requests are refused with `locked`), when wallet-api answers that Spark is off, the identity does not
+  match or the wallet session is invalid; every stop or pause ends the session (`DELETE session`) and frees the
+  signer. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
+  `disconnect()` when the wallet locks; otherwise the session notices the wiped key ring at its next round.
+- **Policy (spike 6.2):** every sign request names the job of the sync service that caused it. The device signs
+  `signAuthenticationChallenge` only for job `session`, `prepareClaim` only for `claim`, `prepareLightningReceive`
+  (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
+  `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
+  `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. It always refuses `signMessage` (no
+  message format is allowed yet, so never a DFX login text), the static-deposit methods (`getStaticDepositPublicKey`,
+  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
+  watchtower recovery and token methods, and every call of the Breez signer (its allow-list of derivation paths is
+  empty and never contains `m`, the identity key). Refusal codes: `policy`, `unknown-method`, `invalid-request`,
+  `locked`. A refusal never signs.
+- **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
+  `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
+- **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
+  waits (up to 60 s) for its payment request. Only receives started this way get their signatures.
+- **Sending (spike 6.1):** `send({ destination, amountSats?, maxTotalSats }, confirm)` reads the destination on the
+  device (`parseSparkDestination`: plain mainnet Spark address or mainnet BOLT11 invoice, the two destinations
+  wallet-api accepts; Lightning addresses, LNURL strings, Bitcoin addresses, Spark invoices and BIP-21 URIs are
+  refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
+  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
+  client
+  (`SPARK_SSP_IDENTITY_PUBLIC_KEY`, from `defaultConfig('mainnet')` of SDK 0.27.2); a BOLT11 amount is read from the
+  invoice on the device (`decodeBolt11`), an amount-less invoice takes the amount the user entered; amount plus fee
+  stay within `maxTotalSats`; the package has not expired. Then `confirm` shows amount and fee, the device signs
+  `package.prepareTransfer` and posts the signature. A mismatch throws `SparkSendMismatchError`; nothing is signed.
+  A prepared send the device does not sign (mismatch, declined, signing failed) is closed at once with
+  `POST send/:id/refusal` (`policy`, `user-declined` or `invalid-request`), so it no longer counts as open.
+  What the device cannot check is the value of each leaf (the package names leaves by id only): a dishonest server
+  could move more value than confirmed, but only to the confirmed receiver or the SSP.
+- **Reports:** a failed SDK load throws `SparkSdkUnavailableError` with only the kind of the cause (`causeKind`), never
+  the original error. Sign request outcomes (`signRequest` event) carry id, job, method and refusal code only.
+
+```typescript
+import { DfxApiClient } from '@dfx.swiss/core';
+import { SparkDeviceSession } from '@dfx.swiss/wallet';
+
+const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
+const { families } = await api.config();
+const spark = new SparkDeviceSession({ enabled: families.spark, api, token });
+await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
+
+const { wallet } = await spark.state(); // balance from wallet-api's database
+const invoice = await spark.receive({ method: 'bolt11', amountSats: 1000 });
+await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepared) =>
+  confirmOnScreen(prepared.amountSat, prepared.feeSat),
+);
+await spark.disconnect();
+```
 
 ## Environments
 

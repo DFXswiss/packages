@@ -27,6 +27,18 @@ import {
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
   WalletSessionResponse,
+  WalletSparkAnswerRequest,
+  WalletSparkCreateReceiveRequest,
+  WalletSparkCreateSendRequest,
+  WalletSparkPayments,
+  WalletSparkPaymentsQuery,
+  WalletSparkReceive,
+  WalletSparkRefusalRequest,
+  WalletSparkSend,
+  WalletSparkSendSignatureRequest,
+  WalletSparkSignRequests,
+  WalletSparkStartSessionRequest,
+  WalletSparkState,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { Utils } from '../utils';
@@ -205,6 +217,69 @@ export class WalletApi {
       { url: WalletApiUrl.bitcoinBalanceHistory(blockchain), method: 'POST', data: request },
       token,
     );
+  }
+
+  // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
+
+  async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
+  }
+
+  async sparkEndSession(token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'DELETE' }, token);
+  }
+
+  async sparkState(token?: string): Promise<WalletSparkState> {
+    return this.sessionCall({ url: WalletApiUrl.sparkState, method: 'GET' }, token);
+  }
+
+  /** Long poll: waits up to `waitSeconds` (0..25) for a pending sign request; also the session's heartbeat. */
+  async sparkSignRequests(waitSeconds?: number, token?: string): Promise<WalletSparkSignRequests> {
+    return this.sessionCall(
+      { url: `${WalletApiUrl.sparkSignRequests}${Utils.buildQuery({ waitSeconds })}`, method: 'GET' },
+      token,
+    );
+  }
+
+  async sparkAnswerSignRequest(id: string, request: WalletSparkAnswerRequest, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSignRequestAnswer(id), method: 'POST', data: request }, token);
+  }
+
+  async sparkRefuseSignRequest(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSignRequestRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  async sparkPayments(query: WalletSparkPaymentsQuery = {}, token?: string): Promise<WalletSparkPayments> {
+    const { offset, limit } = query;
+    return this.sessionCall(
+      { url: `${WalletApiUrl.sparkPayments}${Utils.buildQuery({ offset, limit })}`, method: 'GET' },
+      token,
+    );
+  }
+
+  async sparkCreateReceive(request: WalletSparkCreateReceiveRequest, token?: string): Promise<WalletSparkReceive> {
+    return this.sessionCall({ url: WalletApiUrl.sparkReceives, method: 'POST', data: request }, token);
+  }
+
+  async sparkReceive(id: string, token?: string): Promise<WalletSparkReceive> {
+    return this.sessionCall({ url: WalletApiUrl.sparkReceive(id), method: 'GET' }, token);
+  }
+
+  async sparkCreateSend(request: WalletSparkCreateSendRequest, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSends, method: 'POST', data: request }, token);
+  }
+
+  async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSend(id), method: 'GET' }, token);
+  }
+
+  async sparkSignSend(id: string, request: WalletSparkSendSignatureRequest, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendSignature(id), method: 'POST', data: request }, token);
+  }
+
+  /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
+  async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
   }
 
   // ----------------------------------------------------------------------------------------------------------

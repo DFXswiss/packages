@@ -69,6 +69,36 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
     expect(requestMethods()).toEqual(expect.arrayContaining(['registerBegin', 'bitcoinAccount', 'esplora']));
   });
 
+  it('checks every Spark route of the device signer as well', async () => {
+    const spark = requestMethods().filter((name) => name.startsWith('spark'));
+    expect(spark.sort()).toEqual(
+      [
+        'sparkStartSession',
+        'sparkEndSession',
+        'sparkState',
+        'sparkSignRequests',
+        'sparkAnswerSignRequest',
+        'sparkRefuseSignRequest',
+        'sparkPayments',
+        'sparkCreateReceive',
+        'sparkReceive',
+        'sparkCreateSend',
+        'sparkSend',
+        'sparkSignSend',
+        'sparkRefuseSend',
+      ].sort(),
+    );
+    const calls = (await requestedUrls(fetchFn, ['0193002d-0000-7000-8000-000000000042', {}, 'token'])).filter(
+      ({ method }) => method.startsWith('spark'),
+    );
+    expect(calls).toHaveLength(spark.length);
+    for (const { method, urls } of calls) {
+      expect({ method, count: urls.length }).toEqual({ method, count: 1 });
+      expect(new URL(urls[0]).pathname.startsWith('/v1/wallet/spark/')).toBe(true);
+      expect(staysInWallet(urls[0])).toBe(true);
+    }
+  });
+
   it('keeps every WalletApiUrl entry below wallet/, also with hostile arguments', () => {
     const outside: string[] = [];
     for (const [name, value] of Object.entries(WalletApiUrl)) {

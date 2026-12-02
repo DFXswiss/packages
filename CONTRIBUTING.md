@@ -69,8 +69,9 @@ under `packages/` also trigger a full run.
 - `@dfx.swiss/wallet` builds with its own TypeScript 5 from its `devDependencies` (the
   workspace root has TypeScript 4.9) and may load the Breez and WalletConnect SDKs only
   through a dynamic `import()` in `src/spark/loader.ts` and `src/walletconnect/loader.ts`
-  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs open
-  their own connections and are therefore subject to the wallet client rule below.
+  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs can open
+  their own connections and are therefore subject to the wallet client rule below; of the
+  Breez SDK the wallet uses only the local signers, which open none.
 
 ## Wallet client rule
 
@@ -134,10 +135,12 @@ import, not each call).
 
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
-it. There is no exception for Spark: Spark (#275) is merged,
-switched off by configuration, and made rule-conforming by its own task (its traffic
-through wallet-api and the sync service). Until then `spark/loader.ts` is a known
-violation (C7), which that task removes. LNURL and Lightning-address lookups go through
+it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+and the device only signs, through wallet-api (switched off by configuration).
+`spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
+the device's local signers; those open no connection, which
+`packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
+LNURL and Lightning-address lookups go through
 wallet-api, which answers from its database; only its sync service contacts the LNURL
 servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.

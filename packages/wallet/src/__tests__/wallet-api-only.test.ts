@@ -535,8 +535,8 @@ function isGlobalReference(node: ts.Identifier): boolean {
 /**
  * The one list of today's violations: each entry is the exact `file:line: finding` that `findViolations` returns, with
  * the inventory number of the migration plan in DFXswiss/wallet-api (docs/sync-migration-plan.md, C1 to C5 and C7).
- * Step 10 of that plan removes C1 to C5; the Spark task makes Spark rule-conforming and removes C7 (Spark is off by
- * configuration until then). Found and listed violations are compared as multisets: the check fails on a violation
+ * Step 10 of that plan removes C1 to C5; C7 stays while the device imports the SDK module for its signers (Spark is
+ * off by configuration). Found and listed violations are compared as multisets: the check fails on a violation
  * that is not listed (also a second one of a listed kind, or the same one on another line) and on a listed one that is
  * gone, so the list only shrinks. Nothing may be added; an edit that moves a listed line updates its entry.
  * `DfxData`, `PricePolicy` and `Blocklists` stay violations under the DFX login exception of the rule: wallet data
@@ -549,7 +549,9 @@ export const KNOWN_VIOLATIONS: ReadonlyArray<readonly [violation: string, invent
   ['providers/price.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi', 'C3'],
   ['providers/blocklist.ts:1: uses the DFX API client type WalletDataApi instead of WalletApi', 'C4'],
   ['session/passkey-auth.ts:1: uses the DFX API client type DfxApiClient instead of WalletApi', 'C5'],
-  // Spark (#275): switched off by configuration; its own task makes it rule-conforming, no exception.
+  // Spark: switched off by configuration. The SDK itself runs in the sync service of wallet-api; the device loads the
+  // module only for its local signers (`defaultExternalSigners`), which compute and open no connection
+  // (`spark/spark-real-sdk.test.ts` proves it with the real SDK). The entry stays: the module is still imported.
   ["spark/loader.ts:11: imports '@breeztech/breez-sdk-spark/web', which opens its own connections", 'C7'],
 ];
 
