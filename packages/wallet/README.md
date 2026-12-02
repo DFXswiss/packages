@@ -42,7 +42,8 @@ What the check reports, besides the DFX API clients, `@dfx.swiss/react` and the 
 (the same list as in CONTRIBUTING.md of this repository):
 
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
-  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire`;
+  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported, or
+  as a property of the module object);
 - the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
   `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`, `Worker`, `SharedWorker`, `importScripts`,
   `serviceWorker` and `caches`: by name, through a global object (`globalThis`, `window`, `self`, `navigator`,
@@ -53,7 +54,7 @@ What the check reports, besides the DFX API clients, `@dfx.swiss/react` and the 
 - a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
 - code from a string: `eval` and `Function` in any use, also through a global object (`globalThis.eval`,
   `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` whose first argument is a
-  string, a template, a `+` of strings or a call.
+  string, a template (also a tagged one), a `+` of strings or a call.
 
 Everything else that reaches the network or runs code the check cannot read is for the review to reject. That is,
 among others: the global object or one of the names above passed on under another name

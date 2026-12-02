@@ -98,7 +98,8 @@ What the check reports, besides the imports above (the same list as in the walle
 
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
-  `globalThis.require` and `createRequire`;
+  `globalThis.require` and `createRequire` (by name, imported, or as a property of the
+  module object);
 - the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`,
   `EventSource`, `sendBeacon`, `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`,
   `Worker`, `SharedWorker`, `importScripts`, `serviceWorker` and `caches`: by name, through a
@@ -111,8 +112,8 @@ What the check reports, besides the imports above (the same list as in the walle
 - a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
 - code from a string: `eval` and `Function` in any use, also through a global object
   (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and
-  `setTimeout` or `setInterval` whose first argument is a string, a template, a `+` of
-  strings or a call.
+  `setTimeout` or `setInterval` whose first argument is a string, a template (also a
+  tagged one), a `+` of strings or a call.
 
 Everything else that reaches the network or runs code the check cannot read is for the
 review to reject. That is, among others: the global object or one of the names above

@@ -272,6 +272,7 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       const stringy =
         ts.isStringLiteralLike(first) ||
         ts.isTemplateExpression(first) ||
+        ts.isTaggedTemplateExpression(first) ||
         (ts.isBinaryExpression(first) && first.operatorToken.kind === ts.SyntaxKind.PlusToken) ||
         ts.isCallExpression(first);
       if (timer && TIMER_GLOBALS.has(timer) && stringy) {
@@ -291,7 +292,16 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       const name = ts.isIdentifier(owner) ? owner.text : undefined;
       if (name === 'module' || globalOwner(node.expression)) report(node, `uses ${node.getText(source)}`);
     }
-    if (ts.isIdentifier(node) && node.text === 'createRequire' && isGlobalReference(node)) {
+    // `createRequire` by name, as a property of the module object (`m.createRequire`, `m['createRequire']`) and as an
+    // imported name (`import { createRequire as cr } from 'node:module'`).
+    if (
+      (ts.isIdentifier(node) &&
+        node.text === 'createRequire' &&
+        (isGlobalReference(node) ||
+          (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
+          (ts.isImportSpecifier(node.parent) && (node.parent.propertyName ?? node.parent.name) === node))) ||
+      (ts.isElementAccessExpression(node) && staticKey(node.argumentExpression) === 'createRequire')
+    ) {
       report(node, 'uses createRequire, which loads modules unchecked');
     }
     ts.forEachChild(node, visit);
@@ -633,6 +643,14 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ["module.require('http');", 'a.ts:1: uses module.require'],
     ["globalThis.require('http');", 'a.ts:1: uses globalThis.require'],
     ["createRequire(import.meta.url)('http');", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ["require('module').createRequire(u)('http');", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    [
+      "const r = (await import('node:module')).createRequire(u);",
+      'a.ts:1: uses createRequire, which loads modules unchecked',
+    ],
+    ["const r = m['createRequire'](u);", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ["import { createRequire as cr } from 'node:module';", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ['setTimeout(String.raw`fetch(u)`, 0);', 'a.ts:1: runs code from a string with setTimeout'],
     ['import x = require(name);', 'a.ts:1: loads a computed module'],
     ["new Image().src = 'https://x.example/?a=' + a;", 'a.ts:1: uses the network global Image'],
     ["const w = new Worker('https://x.example/w.js');", 'a.ts:1: uses the network global Worker'],
