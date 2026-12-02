@@ -8,8 +8,18 @@ import { WalletError } from '../../util/errors';
  * and signet (`lntbs`) are refused.
  */
 
-/** Longest invoice accepted; far above any invoice seen in practice (BOLT #11 has no limit of its own). */
-export const BOLT11_MAX_LENGTH = 7089;
+/**
+ * Longest invoice accepted: the longest send destination wallet-api accepts (`POST /wallet/spark/send`, 2048
+ * characters). BOLT #11 has no limit of its own; invoices seen in practice are far shorter.
+ */
+export const BOLT11_MAX_LENGTH = 2048;
+
+/**
+ * Fewest data words of an invoice: timestamp (7), signature with recovery id (104) and checksum (6), as wallet-api
+ * requires. The bech32 decoder returns the words without the checksum.
+ */
+export const BOLT11_MIN_DATA_WORDS = 7 + 104 + 6;
+const BECH32_CHECKSUM_WORDS = 6;
 
 const HRP = /^lnbc(?:(0|[1-9][0-9]*)([munp]?))?$/;
 
@@ -41,11 +51,13 @@ export function decodeBolt11(text: string): Bolt11Info {
     .replace(/^lightning:/, '');
   if (invoice.length > BOLT11_MAX_LENGTH) throw invalid('Invoice too long');
   let prefix: string;
+  let words: number[];
   try {
-    ({ prefix } = bech32.decode(invoice as `${string}1${string}`, BOLT11_MAX_LENGTH));
+    ({ prefix, words } = bech32.decode(invoice as `${string}1${string}`, BOLT11_MAX_LENGTH));
   } catch {
     throw invalid('Not a valid bech32 invoice');
   }
+  if (words.length + BECH32_CHECKSUM_WORDS < BOLT11_MIN_DATA_WORDS) throw invalid('Invoice too short');
   const match = HRP.exec(prefix);
   if (!match) throw invalid('Not a Bitcoin mainnet invoice');
   const [, digits, multiplier] = match;

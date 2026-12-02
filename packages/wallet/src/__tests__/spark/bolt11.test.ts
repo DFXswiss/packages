@@ -1,4 +1,5 @@
-import { BOLT11_MAX_LENGTH, decodeBolt11, msatToSats } from '../../spark/device/bolt11';
+import { bech32 } from '@scure/base';
+import { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from '../../spark/device/bolt11';
 import { WalletError } from '../../util/errors';
 import { BOLT11_250K, BOLT11_DONATION, invoiceWithPrefix as withPrefix } from './bolt11-vectors';
 
@@ -56,6 +57,20 @@ describe('BOLT11 amount on the device', () => {
     expectInvalid('not an invoice');
     expectInvalid(42);
     expectInvalid(`lnbc1${'q'.repeat(BOLT11_MAX_LENGTH)}`);
+  });
+
+  it('accepts the longest invoice wallet-api accepts and refuses one character more', () => {
+    const atLimit = bech32.encode('lnbc', Array(BOLT11_MAX_LENGTH - 'lnbc1'.length - 6).fill(0), false);
+    expect(atLimit).toHaveLength(BOLT11_MAX_LENGTH);
+    expect(decodeBolt11(atLimit).invoice).toBe(atLimit);
+    expectInvalid(bech32.encode('lnbc', Array(BOLT11_MAX_LENGTH - 'lnbc1'.length - 5).fill(0), false));
+  });
+
+  it('refuses a checksum-valid invoice with fewer data words than wallet-api requires', () => {
+    const words = (count: number) => Array(count).fill(0);
+    const shortest = bech32.encode('lnbc', words(BOLT11_MIN_DATA_WORDS - 6), BOLT11_MAX_LENGTH);
+    expect(decodeBolt11(shortest).invoice).toBe(shortest);
+    expectInvalid(bech32.encode('lnbc', words(BOLT11_MIN_DATA_WORDS - 7), BOLT11_MAX_LENGTH));
   });
 
   it('rounds a fraction of a sat up and refuses amounts beyond safe integers', () => {

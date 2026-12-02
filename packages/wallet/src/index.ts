@@ -185,7 +185,7 @@ export type {
   SparkSignDecision,
 } from './spark/device/spark-sign-policy';
 export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
-export { BOLT11_MAX_LENGTH, decodeBolt11, msatToSats } from './spark/device/bolt11';
+export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
 export type { Bolt11Info } from './spark/device/bolt11';
 export {
   SparkSendMismatchError,
