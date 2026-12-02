@@ -20,6 +20,15 @@ const NETWORK_GLOBALS = new Set([
   'sendBeacon',
   'WebTransport',
   'RTCPeerConnection',
+  'WebSocketStream',
+  'fetchLater',
+  // Loading from a URL: images, workers, service workers, the cache API.
+  'Image',
+  'Worker',
+  'SharedWorker',
+  'importScripts',
+  'serviceWorker',
+  'caches',
 ]);
 
 /** Globals that run code given as a string, which the check cannot read. */
@@ -178,6 +187,7 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       // `import http = require('http')`: refused by the build (module esnext), checked all the same.
       const specifier = node.moduleReference.expression;
       if (!node.isTypeOnly) {
+        if (!ts.isStringLiteralLike(specifier)) report(node, 'loads a computed module');
         checkModule(node, specifier);
         if (isCore(specifier)) report(node, `loads ${CORE} at runtime, not only WalletApi`);
       }
@@ -199,17 +209,44 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         );
       }
     }
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isObjectLiteralExpression(unwrap(node.left))
-    ) {
-      const owner = globalOwner(node.right);
-      if (owner) {
-        (unwrap(node.left) as ts.ObjectLiteralExpression).properties.forEach((property) =>
-          checkDestructured(owner, property, property.name, ts.isSpreadAssignment(property)),
-        );
+    // The same in an assignment: `({ fetch: f } = globalThis)`, nested `({ navigator: { sendBeacon: s } } = window)`,
+    // from an array `[{ fetch: f }] = [globalThis]`, and `for ({ fetch: f } of [globalThis])`.
+    const checkAssigned = (target: ts.Expression, source: ts.Expression | undefined, owner?: string) => {
+      const pattern = unwrap(target);
+      if (ts.isObjectLiteralExpression(pattern)) {
+        const from = owner ?? (source && (globalOwner(source) ?? documentOwner(source)));
+        if (!from) return;
+        pattern.properties.forEach((property) => {
+          const key = property.name && staticKey(property.name);
+          const value = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : undefined;
+          if (key && value && (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value))) {
+            if (nestedOwnerKey(from, key)) checkAssigned(value, undefined, `${from}.${key}`);
+            return;
+          }
+          checkDestructured(from, property, property.name, ts.isSpreadAssignment(property));
+        });
+      } else if (ts.isArrayLiteralExpression(pattern) && source && ts.isArrayLiteralExpression(unwrap(source))) {
+        const values = (unwrap(source) as ts.ArrayLiteralExpression).elements;
+        pattern.elements.forEach((element, index) => values[index] && checkAssigned(element, values[index]));
       }
+    };
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      checkAssigned(node.left, node.right);
+    }
+    if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer)) {
+      const iterated = unwrap(node.expression);
+      if (ts.isArrayLiteralExpression(iterated)) {
+        iterated.elements.forEach((element) => checkAssigned(node.initializer as ts.Expression, element));
+      }
+    }
+    // Spreading a global object copies its properties: `const g = { ...globalThis }`.
+    if (ts.isSpreadAssignment(node) && ts.isObjectLiteralExpression(node.parent)) {
+      const owner = globalOwner(node.expression);
+      const isPattern =
+        ts.isBinaryExpression(node.parent.parent) &&
+        node.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        unwrap(node.parent.parent.left) === node.parent;
+      if (owner && !isPattern) report(node, `copies the properties of ${owner}`);
     }
     // Code from a string runs unchecked: `eval` in any use (`(0, eval)(…)`, `const e = eval`), `Function` as a call or
     // constructor, and a timer given a string, also through a global object (`window.setTimeout('…')`).
@@ -217,10 +254,8 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
       report(node, 'runs code from a string with eval');
     }
     if (ts.isIdentifier(node) && node.text === 'Function' && isGlobalReference(node)) {
-      const parent = node.parent;
-      if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) {
-        report(node, 'runs code from a string with Function');
-      }
+      // In any use as a value: a call, `new`, `const F = Function`, `Function.call(…)`.
+      report(node, 'runs code from a string with Function');
     }
     if (ts.isCallExpression(node) && node.arguments[0]) {
       const callee = unwrap(node.expression);
@@ -231,21 +266,33 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
           : ts.isElementAccessExpression(callee) && globalOwner(callee.expression)
             ? staticKey(callee.argumentExpression)
             : undefined;
+      // A string, a template, a `+` of strings, or a call that returns one (`String(x)`). A variable or a property
+      // passed as the callback is not judged: the check cannot tell a function from a string there.
       const first = unwrap(node.arguments[0]);
-      if (
-        timer &&
-        TIMER_GLOBALS.has(timer) &&
-        (ts.isStringLiteralLike(first) || ts.isTemplateExpression(first) || ts.isBinaryExpression(first))
-      ) {
+      const stringy =
+        ts.isStringLiteralLike(first) ||
+        ts.isTemplateExpression(first) ||
+        (ts.isBinaryExpression(first) && first.operatorToken.kind === ts.SyntaxKind.PlusToken) ||
+        ts.isCallExpression(first);
+      if (timer && TIMER_GLOBALS.has(timer) && stringy) {
         report(node, `runs code from a string with ${timer}`);
       }
     }
-    // `require` other than called directly (`const r = require; r('http')`, `require.cache`) loads modules unchecked.
+    // `require` other than called directly (`const r = require; r('http')`, `require.cache`) loads modules unchecked,
+    // and so do `module.require`, `globalThis.require` and `createRequire`.
     if (ts.isIdentifier(node) && node.text === 'require' && isGlobalReference(node)) {
       const parent = node.parent;
       if (!(ts.isCallExpression(parent) && parent.expression === node)) {
         report(node, 'uses require other than as a direct call');
       }
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'require') {
+      const owner = unwrap(node.expression);
+      const name = ts.isIdentifier(owner) ? owner.text : undefined;
+      if (name === 'module' || globalOwner(node.expression)) report(node, `uses ${node.getText(source)}`);
+    }
+    if (ts.isIdentifier(node) && node.text === 'createRequire' && isGlobalReference(node)) {
+      report(node, 'uses createRequire, which loads modules unchecked');
     }
     ts.forEachChild(node, visit);
   };
@@ -260,15 +307,36 @@ function unwrap(node: ts.Expression): ts.Expression {
     ts.isAsExpression(current) ||
     ts.isTypeAssertionExpression(current) ||
     ts.isNonNullExpression(current) ||
-    ts.isSatisfiesExpression(current)
+    ts.isSatisfiesExpression(current) ||
+    (ts.isBinaryExpression(current) && current.operatorToken.kind === ts.SyntaxKind.CommaToken)
   ) {
-    current = current.expression;
+    // `(0, globalThis)` evaluates to its last operand.
+    current = ts.isBinaryExpression(current) ? current.right : current.expression;
   }
   return current;
 }
 
 /** The built-in names of the global object (and its `navigator`), in the browser and in Node.js. */
-const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator', 'global', 'top', 'parent', 'frames'];
+const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator', 'global', 'top', 'parent', 'frames', 'opener'];
+
+/** Whether the property `key` of the object `outer` is again a global object (or the `document` leading to one). */
+function nestedOwnerKey(outer: string, key: string): boolean {
+  if (key === 'defaultView') return outer === 'document' || outer.endsWith('.document');
+  return GLOBAL_OWNERS.includes(key) || /^\d+$/.test(key) || (key === 'document' && !outer.endsWith('document'));
+}
+
+/** `document`, also reached through a global object (`window.document`). */
+function documentOwner(expression: ts.Expression): string | undefined {
+  const owner = unwrap(expression);
+  if (ts.isIdentifier(owner)) return owner.text === 'document' ? 'document' : undefined;
+  const key = ts.isPropertyAccessExpression(owner)
+    ? owner.name.text
+    : ts.isElementAccessExpression(owner)
+      ? staticKey(owner.argumentExpression)
+      : undefined;
+  const outer = key === 'document' ? globalOwner((owner as ts.PropertyAccessExpression).expression) : undefined;
+  return outer ? `${outer}.document` : undefined;
+}
 
 /** The text of a property key that is written out (`fetch`, `'fetch'`, `['fetch']`), or undefined when computed. */
 function staticKey(key: ts.Node): string | undefined {
@@ -279,25 +347,23 @@ function staticKey(key: ts.Node): string | undefined {
 }
 
 /**
- * The name of the global object `expression` is (through parentheses, casts, `!` and `satisfies`), also reached
- * through another global object (`window.navigator`, `globalThis['window']`, `document.defaultView`), or undefined.
+ * The name of the global object `expression` is (through parentheses, casts, `!`, `satisfies` and `(0, x)`), also
+ * reached through another global object (`window.navigator`, `globalThis['window']`, a frame `window[0]`,
+ * `window.document.defaultView`), or undefined.
  */
 function globalOwner(expression: ts.Expression): string | undefined {
   const owner = unwrap(expression);
   if (ts.isIdentifier(owner)) return GLOBAL_OWNERS.includes(owner.text) ? owner.text : undefined;
-  if (ts.isPropertyAccessExpression(owner)) {
-    const name = owner.name.text;
-    const inner = unwrap(owner.expression);
-    if (name === 'defaultView' && ts.isIdentifier(inner) && inner.text === 'document') return 'document.defaultView';
-    const outer = GLOBAL_OWNERS.includes(name) ? globalOwner(owner.expression) : undefined;
-    return outer ? `${outer}.${name}` : undefined;
+  if (!ts.isPropertyAccessExpression(owner) && !ts.isElementAccessExpression(owner)) return undefined;
+  const argument = ts.isElementAccessExpression(owner) ? owner.argumentExpression : undefined;
+  const name = ts.isPropertyAccessExpression(owner) ? owner.name.text : staticKey(argument as ts.Expression);
+  if (name === 'defaultView') {
+    const document = documentOwner(owner.expression);
+    return document ? `${document}.defaultView` : undefined;
   }
-  if (ts.isElementAccessExpression(owner)) {
-    const key = staticKey(owner.argumentExpression);
-    const outer = key && GLOBAL_OWNERS.includes(key) ? globalOwner(owner.expression) : undefined;
-    return outer ? `${outer}.${key}` : undefined;
-  }
-  return undefined;
+  const outer = globalOwner(owner.expression);
+  if (outer && argument && ts.isNumericLiteral(argument)) return `${outer}[${argument.text}]`; // a frame
+  return outer && name && GLOBAL_OWNERS.includes(name) ? `${outer}.${name}` : undefined;
 }
 
 /**
@@ -310,16 +376,16 @@ function destructuredOwner(pattern: ts.BindingPattern): string | undefined {
     (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
     parent.initializer
   ) {
-    const owner = globalOwner(parent.initializer);
+    const owner = globalOwner(parent.initializer) ?? documentOwner(parent.initializer);
     if (owner) return owner;
   }
   if (ts.isBindingElement(parent)) {
     const outerPattern = parent.parent;
     if (ts.isObjectBindingPattern(outerPattern)) {
-      // `const { navigator: { sendBeacon } } = window`
+      // `const { navigator: { sendBeacon } } = window`, `const { defaultView: { fetch } } = document`
       const outer = destructuredOwner(outerPattern);
       const key = staticKey(parent.propertyName ?? parent.name);
-      return outer && key && GLOBAL_OWNERS.includes(key) ? `${outer}.${key}` : undefined;
+      return outer && key && nestedOwnerKey(outer, key) ? `${outer}.${key}` : undefined;
     }
     // `const [{ fetch }] = [globalThis]`
     const declaration = outerPattern.parent;
@@ -348,6 +414,9 @@ function isGlobalReference(node: ts.Identifier): boolean {
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
   // `const { fetch: f } = source`: the property name, reported with its owner when the source is a global object.
   if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
+  // An imported name or a class of that name is not the global: `import { fetch } from './api'`, `class WebSocket {}`.
+  if (ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) return false;
+  if ((ts.isClassDeclaration(parent) || ts.isClassExpression(parent)) && parent.name === node) return false;
   if (
     (ts.isPropertyAssignment(parent) ||
       ts.isPropertyDeclaration(parent) ||
@@ -543,6 +612,33 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ["(0, eval)('fetch(u)');", 'a.ts:1: runs code from a string with eval'],
     ["setTimeout('fetch(u)', 0);", 'a.ts:1: runs code from a string with setTimeout'],
     ["window.setInterval('fetch(u)', 1000);", 'a.ts:1: runs code from a string with setInterval'],
+    ['window.document.defaultView.fetch(u);', 'a.ts:1: uses the network global window.document.defaultView.fetch'],
+    ["document['defaultView'].fetch(u);", 'a.ts:1: uses the network global document.defaultView.fetch'],
+    ['const { defaultView: { fetch: f } } = document;', 'a.ts:1: uses the network global document.defaultView.fetch'],
+    ['window[0].fetch(u);', 'a.ts:1: uses the network global window[0].fetch'],
+    ['frames[0].fetch(u);', 'a.ts:1: uses the network global frames[0].fetch'],
+    ['opener.fetch(u);', 'a.ts:1: uses the network global opener.fetch'],
+    ['window.opener.fetch(u);', 'a.ts:1: uses the network global window.opener.fetch'],
+    ['(0, globalThis).fetch(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    [
+      'let s; ({ navigator: { sendBeacon: s } } = window);',
+      'a.ts:1: uses the network global window.navigator.sendBeacon',
+    ],
+    ['let f; for ({ fetch: f } of [globalThis]) f(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let f; [{ fetch: f }] = [globalThis];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const g = { ...globalThis };', 'a.ts:1: copies the properties of globalThis'],
+    ["const F = Function; new F('return fetch');", 'a.ts:1: runs code from a string with Function'],
+    ["Function.call(null, 'return fetch');", 'a.ts:1: runs code from a string with Function'],
+    ['setTimeout(String(x), 0);', 'a.ts:1: runs code from a string with setTimeout'],
+    ["module.require('http');", 'a.ts:1: uses module.require'],
+    ["globalThis.require('http');", 'a.ts:1: uses globalThis.require'],
+    ["createRequire(import.meta.url)('http');", 'a.ts:1: uses createRequire, which loads modules unchecked'],
+    ['import x = require(name);', 'a.ts:1: loads a computed module'],
+    ["new Image().src = 'https://x.example/?a=' + a;", 'a.ts:1: uses the network global Image'],
+    ["const w = new Worker('https://x.example/w.js');", 'a.ts:1: uses the network global Worker'],
+    ["navigator.serviceWorker.register('/sw.js');", 'a.ts:1: uses the network global navigator.serviceWorker'],
+    ["caches.open('c').then((c) => c.add(u));", 'a.ts:1: uses the network global caches'],
+    ['const s = new WebSocketStream(u);', 'a.ts:1: uses the network global WebSocketStream'],
     ['const t = new WebTransport(url);', 'a.ts:1: uses the network global WebTransport'],
     ['const pc = new RTCPeerConnection();', 'a.ts:1: uses the network global RTCPeerConnection'],
     [
@@ -632,6 +728,11 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     'const { fetch: f } = options;',
     'const frame = window[0];',
     'setTimeout(() => done(), 0);',
+    'setTimeout(resolve, wait);',
+    'setTimeout(cb ?? noop, 0);',
+    'class WebSocket {}',
+    "import { fetch as f } from './api';",
+    'const { body } = document;',
     "import { sha256 } from 'node:crypto';",
     'function f({ fetch: g } = options) { return g; }',
     "import type { useApi } from '@dfx.swiss/react';",

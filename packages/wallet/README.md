@@ -41,20 +41,25 @@ violation.
 What the check reports, besides the DFX API clients, `@dfx.swiss/react` and the modules with their own connections
 (the same list as in CONTRIBUTING.md of this repository):
 
-- `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`), and
-  `require` used other than as a direct call;
-- the network globals `fetch`, `WebSocket`, `XMLHttpRequest`, `EventSource`, `sendBeacon`, `WebTransport` and
-  `RTCPeerConnection`, also through a global object (`globalThis`, `window`, `self`, `navigator`, `global`, `top`,
-  `parent`, `frames`, `document.defaultView`, and chains of them such as `window.navigator.sendBeacon`), by bracket
-  access (`globalThis['fetch']`) or by destructuring (also nested, as a parameter default, in an assignment or in a
-  `for … of` over `[globalThis]`);
-- a computed property of a global object, and copying one with `...rest`;
-- code from a string: `eval` in any use, `Function` as a call or constructor, both also through a global object
-  (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` given
-  a string.
+- `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
+  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire`;
+- the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
+  `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`, `Worker`, `SharedWorker`, `importScripts`,
+  `serviceWorker` and `caches`: by name, through a global object (`globalThis`, `window`, `self`, `navigator`,
+  `global`, `top`, `parent`, `frames`, `opener`, a frame such as `window[0]`, `document.defaultView`, chains of them
+  such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a written-out key
+  (`globalThis['fetch']`), and by destructuring in a declaration, a parameter default, an assignment or a `for … of`
+  over an array of global objects (also nested);
+- a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
+- code from a string: `eval` and `Function` in any use, also through a global object (`globalThis.eval`,
+  `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` whose first argument is a
+  string, a template, a `+` of strings or a call.
 
-What a syntax check cannot follow, and the review rejects: the global object passed on under another name
-(`const g = globalThis; g.fetch()`), `Reflect.get`, and calls through an injected client whose type-only import is a
+Everything else that reaches the network or runs code the check cannot read is for the review to reject. That is,
+among others: the global object or one of the names above passed on under another name
+(`const g = globalThis; g.fetch()`, `const st = setTimeout`), a string passed to a timer through a variable, `Reflect.get` and
+`Reflect.construct`, the constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+`window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
 listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
