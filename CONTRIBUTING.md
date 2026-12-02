@@ -94,14 +94,18 @@ Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` has no
 import of `@dfx.swiss/react`, also not `useWalletApi`: the package uses no React, and the
 React hooks reach the DFX API; `useWalletApi` is the route for the app. `import()`,
 `require` and `import x = require()` are checked like imports; one with a computed module
-name is reported, and so are `globalThis['fetch']`, a computed property of `globalThis`, `window`, `self` or
-`navigator`, a network global reached through another global object
-(`window.navigator.sendBeacon`), and destructuring one from a global object
-(`const { fetch } = globalThis`, also as a parameter default or a `for … of` over
-`[globalThis]`). A syntax check cannot follow every indirection (the global
-object passed on under another name, `Reflect.get`); the review rejects those. Wallet data
-(balances, history, prices, fees, the blocklist) never comes through the DFX API; the DFX login for buy and sell in the app is the only
-exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
+name is reported, and so are `globalThis['fetch']`, a computed property of a global object (`globalThis`, `window`,
+`self`, `navigator`, `global`, `top`, `parent`, `frames`, `document.defaultView`), a
+network global reached through another global object (`window.navigator.sendBeacon`,
+`globalThis['window'].fetch`), destructuring one from a global object (also nested, as
+a parameter default, in an assignment, or in a `for … of` over `[globalThis]`), copying
+a global object with `...rest`, `eval` and `new Function`, and `require` used other than
+as a direct call. A syntax check cannot follow every indirection: the global object
+passed on under another name (`const g = globalThis; g.fetch()`), `Reflect.get`, and
+calls through an injected client whose type-only import is a listed violation (C2 to C5:
+the listed entry covers the import, not each call). The review rejects those. Wallet data
+(balances, history, prices, fees, the blocklist) never comes through the DFX API; the DFX
+login for buy and sell in the app is the only exception and does not cover it. There is no exception for Spark: Spark (#275) is merged,
 switched off by configuration, and made rule-conforming by its own task (its traffic
 through wallet-api and the sync service). Until then `spark/loader.ts` is a known
 violation (C7), which that task removes. LNURL and Lightning-address lookups go through

@@ -156,21 +156,47 @@ export function findViolations(file: string, text: string, dfxClients: Set<strin
         if (isCore(specifier)) report(node, `loads ${CORE} at runtime, not only WalletApi`);
       }
     }
+    // Reading properties of a global object by destructuring: `const { fetch } = globalThis`, a parameter default,
+    // `for (const { fetch } of [globalThis])`, nested patterns, and `({ fetch: f } = globalThis)` in an assignment.
+    const checkDestructured = (owner: string, element: ts.Node, key: ts.Node | undefined, rest: boolean) => {
+      const name = key && staticKey(key);
+      if (rest) report(element, `copies the properties of ${owner}`);
+      else if (name === undefined) report(element, `reads a computed property of ${owner}`);
+      else if (NETWORK_GLOBALS.has(name)) report(element, `uses the network global ${owner}.${name}`);
+    };
     if (ts.isObjectBindingPattern(node)) {
-      // `const { fetch } = globalThis`, a parameter default `({ fetch } = globalThis)`, `for (const { fetch } of [globalThis])`.
       const owner = destructuredOwner(node);
-      node.elements.forEach((element) => {
-        if (!owner) return;
-        let property: ts.Node = element.propertyName ?? element.name;
-        if (ts.isComputedPropertyName(property) && ts.isStringLiteralLike(property.expression)) {
-          property = property.expression;
-        }
-        if (ts.isIdentifier(property) || ts.isStringLiteralLike(property)) {
-          if (NETWORK_GLOBALS.has(property.text)) report(element, `uses the network global ${owner}.${property.text}`);
-        } else {
-          report(element, `reads a computed property of ${owner}`);
-        }
-      });
+      if (owner) {
+        node.elements.forEach((element) =>
+          checkDestructured(owner, element, element.propertyName ?? element.name, Boolean(element.dotDotDotToken)),
+        );
+      }
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isObjectLiteralExpression(unwrap(node.left))
+    ) {
+      const owner = globalOwner(node.right);
+      if (owner) {
+        (unwrap(node.left) as ts.ObjectLiteralExpression).properties.forEach((property) =>
+          checkDestructured(owner, property, property.name, ts.isSpreadAssignment(property)),
+        );
+      }
+    }
+    // Code from a string runs unchecked.
+    if (ts.isIdentifier(node) && (node.text === 'eval' || node.text === 'Function') && isGlobalReference(node)) {
+      const parent = node.parent;
+      if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) {
+        report(node, `runs code from a string with ${node.text}`);
+      }
+    }
+    // `require` other than called directly (`const r = require; r('http')`, `require.cache`) loads modules unchecked.
+    if (ts.isIdentifier(node) && node.text === 'require' && isGlobalReference(node)) {
+      const parent = node.parent;
+      if (!(ts.isCallExpression(parent) && parent.expression === node)) {
+        report(node, 'uses require other than as a direct call');
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -192,24 +218,44 @@ function unwrap(node: ts.Expression): ts.Expression {
   return current;
 }
 
-const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator'];
+/** The built-in names of the global object (and its `navigator`), in the browser and in Node.js. */
+const GLOBAL_OWNERS = ['globalThis', 'window', 'self', 'navigator', 'global', 'top', 'parent', 'frames'];
+
+/** The text of a property key that is written out (`fetch`, `'fetch'`, `['fetch']`), or undefined when computed. */
+function staticKey(key: ts.Node): string | undefined {
+  // `[name]` is a variable; only a literal inside brackets is written out.
+  const literal = ts.isComputedPropertyName(key) ? key.expression : undefined;
+  if (literal) return ts.isStringLiteralLike(literal) || ts.isNumericLiteral(literal) ? literal.text : undefined;
+  return ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
+}
 
 /**
  * The name of the global object `expression` is (through parentheses, casts, `!` and `satisfies`), also reached
- * through another global object (`window.navigator`, `globalThis.window`), or undefined.
+ * through another global object (`window.navigator`, `globalThis['window']`, `document.defaultView`), or undefined.
  */
 function globalOwner(expression: ts.Expression): string | undefined {
   const owner = unwrap(expression);
   if (ts.isIdentifier(owner)) return GLOBAL_OWNERS.includes(owner.text) ? owner.text : undefined;
-  if (ts.isPropertyAccessExpression(owner) && GLOBAL_OWNERS.includes(owner.name.text)) {
-    const outer = globalOwner(owner.expression);
-    return outer ? `${outer}.${owner.name.text}` : undefined;
+  if (ts.isPropertyAccessExpression(owner)) {
+    const name = owner.name.text;
+    const inner = unwrap(owner.expression);
+    if (name === 'defaultView' && ts.isIdentifier(inner) && inner.text === 'document') return 'document.defaultView';
+    const outer = GLOBAL_OWNERS.includes(name) ? globalOwner(owner.expression) : undefined;
+    return outer ? `${outer}.${name}` : undefined;
+  }
+  if (ts.isElementAccessExpression(owner)) {
+    const key = staticKey(owner.argumentExpression);
+    const outer = key && GLOBAL_OWNERS.includes(key) ? globalOwner(owner.expression) : undefined;
+    return outer ? `${outer}.${key}` : undefined;
   }
   return undefined;
 }
 
-/** The global objects a destructuring pattern reads from: its initializer, or the elements of an array it iterates. */
-function destructuredOwner(pattern: ts.ObjectBindingPattern): string | undefined {
+/**
+ * The global object a destructuring pattern reads from: its initializer, the matching element of an array initializer,
+ * the elements of an array a `for … of` iterates, or a global object one level up (`{ navigator: { sendBeacon } }`).
+ */
+function destructuredOwner(pattern: ts.BindingPattern): string | undefined {
   const parent = pattern.parent;
   if (
     (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
@@ -217,6 +263,23 @@ function destructuredOwner(pattern: ts.ObjectBindingPattern): string | undefined
   ) {
     const owner = globalOwner(parent.initializer);
     if (owner) return owner;
+  }
+  if (ts.isBindingElement(parent)) {
+    const outerPattern = parent.parent;
+    if (ts.isObjectBindingPattern(outerPattern)) {
+      // `const { navigator: { sendBeacon } } = window`
+      const outer = destructuredOwner(outerPattern);
+      const key = staticKey(parent.propertyName ?? parent.name);
+      return outer && key && GLOBAL_OWNERS.includes(key) ? `${outer}.${key}` : undefined;
+    }
+    // `const [{ fetch }] = [globalThis]`
+    const declaration = outerPattern.parent;
+    const index = outerPattern.elements.indexOf(parent);
+    if ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) && declaration.initializer) {
+      const array = unwrap(declaration.initializer);
+      if (ts.isArrayLiteralExpression(array) && array.elements[index]) return globalOwner(array.elements[index]);
+    }
+    return undefined;
   }
   // `for (const { fetch } of [globalThis])`
   if (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)) {
@@ -407,6 +470,22 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     ['(globalThis satisfies object as any).fetch(u);', 'a.ts:1: uses the network global globalThis.fetch'],
     ['function f({ fetch: g } = globalThis) { return g(u); }', 'a.ts:1: uses the network global globalThis.fetch'],
     ['for (const { fetch: g } of [globalThis]) g(u);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const { navigator: { sendBeacon } } = window;', 'a.ts:1: uses the network global window.navigator.sendBeacon'],
+    ['const { window: { fetch } } = globalThis;', 'a.ts:1: uses the network global globalThis.window.fetch'],
+    ['const [{ fetch }] = [globalThis];', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['let f; ({ fetch: f } = globalThis);', 'a.ts:1: uses the network global globalThis.fetch'],
+    ['const { ...rest } = globalThis;', 'a.ts:1: copies the properties of globalThis'],
+    ["window['navigator'].sendBeacon(u, b);", 'a.ts:1: uses the network global window.navigator.sendBeacon'],
+    ["globalThis['window'].fetch(u);", 'a.ts:1: uses the network global globalThis.window.fetch'],
+    ['global.fetch(u);', 'a.ts:1: uses the network global global.fetch'],
+    ['top.fetch(u);', 'a.ts:1: uses the network global top.fetch'],
+    ['parent.fetch(u);', 'a.ts:1: uses the network global parent.fetch'],
+    ['frames.fetch(u);', 'a.ts:1: uses the network global frames.fetch'],
+    ['window.top.fetch(u);', 'a.ts:1: uses the network global window.top.fetch'],
+    ['document.defaultView.fetch(u);', 'a.ts:1: uses the network global document.defaultView.fetch'],
+    ["const f = new Function('return fetch');", 'a.ts:1: runs code from a string with Function'],
+    ["eval('fetch(u)');", 'a.ts:1: runs code from a string with eval'],
+    ["const r = require; r('http');", 'a.ts:1: uses require other than as a direct call'],
     ["import http = require('http');", "a.ts:1: imports 'http', which opens its own connections"],
     ["import core = require('@dfx.swiss/core');", 'a.ts:1: loads @dfx.swiss/core at runtime, not only WalletApi'],
     ["import r = require('@dfx.swiss/react');", "a.ts:1: imports '@dfx.swiss/react', whose hooks reach the DFX API"],
