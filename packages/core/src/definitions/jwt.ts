@@ -9,6 +9,7 @@ export enum UserRole {
   SUPPORT = 'Support',
   COMPLIANCE = 'Compliance',
   KYC_CLIENT_COMPANY = 'KycClientCompany',
+  CLIENT_COMPANY = 'ClientCompany',
   CUSTODY = 'Custody',
   REALUNIT = 'RealUnit',
   MARKETING = 'Marketing',

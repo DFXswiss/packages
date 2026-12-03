@@ -80,6 +80,8 @@ export {
   InvestmentDate,
   FundOrigin,
   isStepDone,
+  // KYC client
+  KycClientUrl,
   // Language
   LanguageUrl,
   // Route
@@ -136,6 +138,7 @@ export type {
   CallQueueItem,
   // Auth
   SignMessage,
+  CompanyChallenge,
   SignIn,
   LnurlAuth,
   LnurlAuthStatus,
@@ -201,6 +204,9 @@ export type {
   LimitRequest,
   UserName,
   UserData,
+  // KYC client
+  ClientPayment,
+  ClientPaymentQuery,
   // Language
   Language,
   // Price Step
