@@ -54,7 +54,9 @@ develop PRs run those tasks only for packages changed since the merge base
 any label retriggers the workflow. PRs into `main`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`), and any deleted file
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
+`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
+and any deleted file
 under `packages/` also trigger a full run.
 
 ## Code style

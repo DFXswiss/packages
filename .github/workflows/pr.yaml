@@ -100,10 +100,11 @@ jobs:
 
           # Infrastructure → full. Root-level only:
           #   lerna.json, package.json, package-lock.json, tsconfig*.json (root),
-          #   .eslintrc.json, .prettierrc, and any path under .github/workflows/
+          #   .eslintrc.json, .prettierrc, any path under .github/workflows/, and
+          #   scripts/coverage-exemptions-processor.js (part of the Jest config of core, react and wallet)
           # Do NOT treat packages/*/package.json as infrastructure.
           rc=0
-          infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+)$' <<< "$diff_all") || rc=$?
+          infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+|scripts/coverage-exemptions-processor\.js)$' <<< "$diff_all") || rc=$?
           if (( rc >= 2 )); then
             echo "::error::grep failed while matching infrastructure paths (exit $rc)."
             exit 1
