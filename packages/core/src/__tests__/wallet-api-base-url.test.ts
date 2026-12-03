@@ -15,7 +15,20 @@ const WALLET_PATH = '/v1/wallet/';
 const SESSION_METHODS = new Set(['setSessionToken', 'getSessionToken']);
 
 /** Caller-supplied values that try to leave `wallet/`. */
-const HOSTILE = ['../../user', 'a/../../user', '/../user', './x', '%2e%2e/%2e%2e/user', 'x?y=1#z', '..'];
+const HOSTILE = [
+  '../../user',
+  'a/../../user',
+  '/../user',
+  './x',
+  '%2e%2e/%2e%2e/user',
+  '%2E%2e/%2e%2E/user',
+  '.%2E/user',
+  '..%2F..%2Fuser',
+  '..\\..\\user',
+  '%2e%2e%5c%2e%2e%5cuser',
+  'x?y=1#z',
+  '..',
+];
 
 /** Every request method of WalletApi, found on its prototype, so a new method is checked without a change here. */
 function requestMethods(): string[] {
@@ -176,6 +189,9 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
     }
     expect(walletSegment('user@x.example')).toBe('user%40x.example');
     expect(walletSegment('%2e%2e')).toBe('%252e%252e');
+    // A backslash or a slash inside a segment is encoded, so neither can split it into a dot segment.
+    expect(walletSegment('..\\..\\user')).toBe('..%5C..%5Cuser');
+    expect(walletSegment('../user')).toBe('..%2Fuser');
   });
 
   it('refuses an Esplora path with a . or .. segment and encodes every other segment', async () => {

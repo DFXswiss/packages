@@ -54,7 +54,9 @@ develop PRs run those tasks only for packages changed since the merge base
 any label retriggers the workflow. PRs into `main`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`), and any deleted file
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
+`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
+and any deleted file
 under `packages/` also trigger a full run.
 
 ## Code style
@@ -145,6 +147,24 @@ wallet-api, which answers from its database; only its sync service contacts the 
 servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
+## Adding or changing an API call
+
+An API call reaches consumers through several files in up to three packages, and they change in
+the same pull request (as in #270, #271, #276 and #287):
+
+- `@dfx.swiss/core`: the route and types in `src/definitions/<area>.ts`, the method of the client in
+  `src/client/<Area>Api.ts`, and every new public name in `src/definitions/index.ts` (or
+  `src/client/index.ts`) and in `src/index.ts`;
+- `@dfx.swiss/react`: the re-export in `src/definitions/<area>.ts`, the hook in
+  `src/hooks/<area>.hook.ts` and every new public name in `src/index.ts`;
+- `@dfx.swiss/wallet`: `src/index.ts` when the wallet offers it.
+
+The tests of a new or changed client method and hook check the route, the method and the payload,
+and must import what they test the way a consumer does, through the package root (`../index`, or
+`@dfx.swiss/core` in react and wallet), so that a missing export fails them. Most existing tests
+import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
+it. A name that only a deep import reaches is not part of the public API.
+
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
@@ -171,7 +191,12 @@ and is meant for quick local iteration only.
 - **Exemptions:** `coverage-exemptions.js` in each package lists files that predate the gate
   and have not been shown to reach 100 % yet. They still show in the coverage table but do
   not count towards the threshold. The list may only shrink: remove a file as soon as its
-  tests cover it fully, and never add one. Each entry must name an existing file with runtime
+  tests cover it fully, and never add one. Both are checked: a coverage run fails while a listed
+  file reaches 100 % on all four metrics (`scripts/coverage-exemptions-processor.js`, the
+  `testResultsProcessor` of each `jest.config.js`), and PR CI fails on an entry that the merge base
+  with the PR base does not list (`scripts/coverage-exemptions-only-shrink.mjs`, step `Check that
+  coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
+  origin/develop`). Each entry must name an existing file with runtime
   code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
   coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
   exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
@@ -198,7 +223,10 @@ This is a **public** repository. GitHub-hosted runners still execute PR CI
 The author report runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`. Publish, Storybook deploy, the release bot, and the
-main-branch ancestry check are excluded.
+main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
+package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
+that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
+under "Coverage gate".
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
 external contributors as `action_required`. Ready does not start CI. After a
@@ -335,6 +363,12 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
 
 1. A pull request into `develop` with the contents of `$OUT/release.diff` only (versions,
    `CHANGELOG.md`, `package-lock.json`), as in #272 and #288.
+   `packages/wallet/src/__tests__/workspace-manifests.test.ts` checks it: every dependency on another
+   workspace package names that package's current version (`^x.y.z`, `~x.y.z` or `x.y.z`), a
+   released package does not depend on a prerelease, and `package-lock.json` has the same name,
+   version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
+   package-lock.json and workspace manifests`), after failing when `npm install` changed
+   `package-lock.json`.
 2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
    compares against older tags and bumps again.
 3. For a stable release, `main` gets the state with the next `develop -> main` release pull request.
