@@ -11,8 +11,9 @@ import { join } from 'path';
  * - a released (non-prerelease) package does not depend on a prerelease of another one;
  * - `package-lock.json` has the same name, version and internal ranges for every workspace package.
  *
- * The check reads the whole workspace, so it also guards core and react. In a reduced CI run it runs whenever core or
- * wallet changed; the A38 author report and full runs (e.g. any change of `package-lock.json`) always run it.
+ * The check reads the whole workspace, so it also guards core and react. PR CI runs this file in every run, also a
+ * reduced one, right after `npm install`, and fails first when `npm install` had to rewrite `package-lock.json`: it
+ * does so for a stale lockfile, which this test would then no longer see.
  */
 
 const ROOT = join(__dirname, '..', '..', '..', '..');

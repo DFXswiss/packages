@@ -157,10 +157,11 @@ the same pull request (as in #270, #271, #276 and #287):
   `src/hooks/<area>.hook.ts` and every new public name in `src/index.ts`;
 - `@dfx.swiss/wallet`: `src/index.ts` when the wallet offers it.
 
-The tests of the client and the hook check the route, the method and the payload, and import what
-they test the way a consumer does, through the package root (`../index`, or `@dfx.swiss/core` in
-react and wallet), so a missing export fails them. A name that only a deep import reaches is not
-part of the public API.
+The tests of a new or changed client method and hook check the route, the method and the payload,
+and must import what they test the way a consumer does, through the package root (`../index`, or
+`@dfx.swiss/core` in react and wallet), so that a missing export fails them. Most existing tests
+import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
+it. A name that only a deep import reaches is not part of the public API.
 
 ## Tests
 
@@ -220,8 +221,10 @@ This is a **public** repository. GitHub-hosted runners still execute PR CI
 The author report runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`. Publish, Storybook deploy, the release bot, and the
-main-branch ancestry check are excluded. The step `Check that coverage exemptions only shrink` of
-that job needs the PR base and runs only in GitHub; run it locally as shown under "Coverage gate".
+main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
+package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
+that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
+under "Coverage gate".
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
 external contributors as `action_required`. Ready does not start CI. After a
@@ -361,7 +364,9 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
    `packages/wallet/src/__tests__/workspace-manifests.test.ts` checks it: every dependency on another
    workspace package names that package's current version (`^x.y.z`, `~x.y.z` or `x.y.z`), a
    released package does not depend on a prerelease, and `package-lock.json` has the same name,
-   version and internal ranges as each `package.json`.
+   version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
+   package-lock.json and workspace manifests`), after failing when `npm install` changed
+   `package-lock.json`.
 2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
    compares against older tags and bumps again.
 3. For a stable release, `main` gets the state with the next `develop -> main` release pull request.

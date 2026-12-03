@@ -37,6 +37,18 @@ jobs:
         run: |
           npm install
 
+      # `npm install` rewrites a package-lock.json that no longer matches the manifests, so a stale one fails here.
+      # The manifest test runs in every run, also a reduced one; CONTRIBUTING.md, "Versioning & releases".
+      - name: Check package-lock.json and workspace manifests
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code --stat -- package-lock.json; then
+            echo '::error::npm install changed package-lock.json: it does not match the package manifests.'
+            exit 1
+          fi
+          cd packages/wallet
+          npx jest src/__tests__/workspace-manifests.test.ts
+
       - name: Determine scope
         id: scope
         env:
