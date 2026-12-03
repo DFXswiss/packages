@@ -13,6 +13,7 @@ export { BuyApi } from './BuyApi';
 export { CountryApi } from './CountryApi';
 export { FiatApi } from './FiatApi';
 export { KycApi } from './KycApi';
+export { KycClientApi } from './KycClientApi';
 export { LanguageApi } from './LanguageApi';
 export { PaymentLinksApi } from './PaymentLinksApi';
 export { PaymentRoutesApi } from './PaymentRoutesApi';

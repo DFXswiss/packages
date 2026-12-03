@@ -8,6 +8,7 @@ import {
   MailLoginCode,
   AccountMergePreview,
   AccountMergeConfirmation,
+  CompanyChallenge,
 } from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 import { TfaLevel, TfaSetup } from '../definitions/kyc';
@@ -48,6 +49,21 @@ export class AuthApi {
       token: false,
     });
     return result.message;
+  }
+
+  async getCompanyChallenge(address: string): Promise<string> {
+    const query = Utils.buildQuery({ address });
+    const result = await this.http.request<CompanyChallenge>({
+      url: `${AuthUrl.challenge}${query}`,
+      method: 'GET',
+      token: false,
+    });
+    return result.challenge;
+  }
+
+  async signInCompany(address: string, signature: string, key?: string): Promise<SignIn> {
+    const data = { address, signature, ...(key === undefined ? {} : { key }) };
+    return this.http.request<SignIn>({ url: AuthUrl.signIn, method: 'POST', data, token: false });
   }
 
   /**
