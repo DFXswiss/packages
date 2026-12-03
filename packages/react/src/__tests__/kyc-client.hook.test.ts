@@ -1,0 +1,149 @@
+const mockGetAuthToken = jest.fn();
+const mockSetAuthToken = jest.fn();
+
+jest.mock('react', () => ({
+  ...jest.requireActual('react'),
+  useCallback: (fn: unknown) => fn,
+  useMemo: (factory: () => unknown) => factory(),
+}));
+
+jest.mock('../contexts/auth.context', () => ({
+  useAuthContext: () => ({ getAuthToken: mockGetAuthToken, setAuthToken: mockSetAuthToken }),
+}));
+
+import * as ApiHook from '../hooks/api.hook';
+import { useKycClient } from '../hooks/kyc-client.hook';
+
+const originalFetch = globalThis.fetch;
+const mockFetch = jest.fn();
+
+beforeEach(() => {
+  jest.restoreAllMocks();
+  mockGetAuthToken.mockReset().mockReturnValue('user-session-token');
+  mockSetAuthToken.mockReset();
+  mockFetch.mockReset();
+  globalThis.fetch = mockFetch as unknown as typeof fetch;
+});
+
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function mockApiCall() {
+  const call = jest.fn();
+  jest.spyOn(ApiHook, 'useApi').mockReturnValue({ defaultUrl: 'https://api.dfx.swiss/v1', call });
+  return call;
+}
+
+describe('useKycClient call configuration', () => {
+  it('requests an encoded company challenge without a session token', async () => {
+    const call = mockApiCall().mockResolvedValue({ challenge: 'challenge-uuid' });
+
+    await expect(useKycClient().getCompanyChallenge('company address&key')).resolves.toBe('challenge-uuid');
+    expect(call).toHaveBeenCalledWith({
+      url: 'auth/challenge?address=company%20address%26key',
+      method: 'GET',
+      token: false,
+    });
+  });
+
+  it('signs in without an undefined key and includes a provided key', async () => {
+    const call = mockApiCall().mockResolvedValue({ accessToken: 'company-token' });
+    const client = useKycClient();
+
+    await expect(client.signInCompany('company-address', 'company-signature')).resolves.toEqual({
+      accessToken: 'company-token',
+    });
+    await client.signInCompany('company-address', 'company-signature', 'company-key');
+
+    expect(call.mock.calls).toStrictEqual([
+      [
+        {
+          url: 'auth/signIn',
+          method: 'POST',
+          data: { address: 'company-address', signature: 'company-signature' },
+          token: false,
+        },
+      ],
+      [
+        {
+          url: 'auth/signIn',
+          method: 'POST',
+          data: { address: 'company-address', signature: 'company-signature', key: 'company-key' },
+          token: false,
+        },
+      ],
+    ]);
+  });
+
+  it('gets payments from v2 with the explicit token and optional query', async () => {
+    const payments = [{ uid: 'payment-uid', dfxReference: 1234 }];
+    const call = mockApiCall().mockResolvedValue(payments);
+    const client = useKycClient();
+    const from = new Date('2026-12-01T10:15:30.000Z');
+    const to = new Date('2026-12-03T18:45:00.000Z');
+
+    await expect(client.getPayments('company-token')).resolves.toEqual(payments);
+    await client.getPayments('company-token', { from, to, limit: 100 });
+
+    expect(call.mock.calls).toStrictEqual([
+      [
+        {
+          url: 'kyc/client/payments',
+          method: 'GET',
+          version: 'v2',
+          token: 'company-token',
+          skipAuthHandling: true,
+        },
+      ],
+      [
+        {
+          url: 'kyc/client/payments?from=2026-12-01T10%3A15%3A30.000Z&to=2026-12-03T18%3A45%3A00.000Z&limit=100',
+          method: 'GET',
+          version: 'v2',
+          token: 'company-token',
+          skipAuthHandling: true,
+        },
+      ],
+    ]);
+  });
+
+  it.each([undefined, null, ''])('rejects a missing company token (%p) without making a call', async (token) => {
+    const call = mockApiCall();
+
+    await expect(useKycClient().getPayments(token as unknown as string)).rejects.toThrow('No company token provided');
+    expect(call).not.toHaveBeenCalled();
+  });
+});
+
+describe('useKycClient token isolation', () => {
+  it('does not store the company access token after sign-in', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ accessToken: 'company-token' }),
+    });
+
+    await expect(useKycClient().signInCompany('company-address', 'company-signature')).resolves.toEqual({
+      accessToken: 'company-token',
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockGetAuthToken).not.toHaveBeenCalled();
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('does not clear the user session or retry when payment access is unauthorized', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      json: async () => ({ statusCode: 401, message: 'Invalid credentials' }),
+    });
+
+    await expect(useKycClient().getPayments('company-token')).rejects.toMatchObject({ statusCode: 401 });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+});

@@ -35,6 +35,8 @@ export { useUser } from './hooks/user.hook';
 export { useSwap } from './hooks/swap.hook';
 export { usePasskey } from './hooks/passkey.hook';
 export type { PasskeyInterface } from './hooks/passkey.hook';
+export { useKycClient } from './hooks/kyc-client.hook';
+export type { KycClientInterface } from './hooks/kyc-client.hook';
 export { useWalletApi } from './hooks/wallet-api.hook';
 export type { WalletApiInterface } from './hooks/wallet-api.hook';
 export { useChain } from './hooks/chain.hook';
@@ -246,6 +248,8 @@ export {
   isStepDone,
   buildKycUrl,
 } from './definitions/kyc';
+export { KycClientUrl } from './definitions/kyc-client';
+export type { ClientPayment, ClientPaymentQuery } from './definitions/kyc-client';
 export {
   Sell,
   SellPaymentInfo,
@@ -424,6 +428,7 @@ export { ChainUrl } from './definitions/chain';
 export type { ChainCapabilities, ChainFamily, ChainInfo, EvmFeeModel, NativeAssetInfo } from './definitions/chain';
 export {
   SignIn,
+  CompanyChallenge,
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
