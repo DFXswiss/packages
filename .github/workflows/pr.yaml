@@ -120,6 +120,16 @@ jobs:
           echo 'Reduced run: Lerna tasks for packages changed since the merge base.'
           finish changed
 
+      # Needs the PR base, so it runs here and not in the Lerna tasks; CONTRIBUTING.md, "Coverage gate".
+      - name: Check that coverage exemptions only shrink
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "$BASE"
+          node scripts/coverage-exemptions-only-shrink.mjs "origin/$BASE"
+
       - name: Run linter
         env:
           MODE: ${{ steps.scope.outputs.mode }}
