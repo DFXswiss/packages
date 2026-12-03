@@ -1,5 +1,6 @@
 export const AuthUrl = {
   signMessage: 'auth/signMessage',
+  challenge: 'auth/challenge',
   auth: 'auth',
   signIn: 'auth/signIn',
   signUp: 'auth/signUp',
@@ -19,6 +20,10 @@ export interface MailLoginCode {
 
 export interface SignMessage {
   message: string;
+}
+
+export interface CompanyChallenge {
+  challenge: string;
 }
 
 export interface SignIn {
