@@ -50,6 +50,16 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
   addressSyncError?: unknown;
 }
 
+/** Result of {@link WalletApiAuth.exportRecovery}. */
+export interface RecoveryExport {
+  /** The 12 recovery words in order. */
+  words: string[];
+  /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
+  firstAddress: string;
+  /** True when a seed check address cached for the passkey used matched this seed; false when none was cached. */
+  seedChecked: boolean;
+}
+
 /**
  * The passkey flows against wallet-api (`/v1/wallet/*`): register, login, unlock, revoke, credentials and the
  * address registration. The WebAuthn options come from the server, the credential goes back to it with PRF
@@ -238,6 +248,25 @@ export class WalletApiAuth {
       throw new WalletError('credential-ambiguous', 'Pass the passkey to export when several are stored');
     }
     const pinned = credentialId ?? (active.length === 1 ? base64UrlDecode(active[0].credentialId) : undefined);
+    return (await this.exportLocally(pinned)).words;
+  }
+
+  /**
+   * The emergency export of M-03 part A: the 12 words and this seed's first receive address, behind a fresh local
+   * ceremony with a random challenge. Nothing here calls wallet-api, so it works without a wallet session and while
+   * wallet-api is unreachable. Without `credentialId` the authenticator offers every passkey of this RP ID (the
+   * cache may be empty or stale on this device). When the cache holds a seed check address for the passkey used, a
+   * seed of another wallet is a `seed-mismatch`; without one the caller shows `firstAddress` (Bitcoin receive index 0
+   * on {@link bitcoinNetwork}, `bc1q…` on PRD) so the user can compare it with the wallet's address.
+   */
+  async exportRecovery(credentialId?: Uint8Array): Promise<RecoveryExport> {
+    return this.exportLocally(credentialId);
+  }
+
+  // ----------------------------------------------------------------------------------------------------------
+
+  /** One local export ceremony, optionally pinned to a passkey; the key ring is wiped before it returns. */
+  private async exportLocally(pinned: Uint8Array | undefined): Promise<RecoveryExport> {
     const assertion = await this.deps.ceremonies.assert(pinned ? { credentialId: pinned } : {});
     if (!assertion.prfOutput) throw new WalletError('prf-unavailable', 'The passkey cannot derive the seed');
     if (pinned && !equalBytes(assertion.credentialId, pinned)) {
@@ -251,13 +280,15 @@ export class WalletApiAuth {
       if (expected && !this.matchesSeedCheck(keys, expected)) {
         throw new WalletError('seed-mismatch', 'The passkey does not match the stored wallet');
       }
-      return keys.mnemonic().split(' ');
+      return {
+        words: keys.mnemonic().split(' '),
+        firstAddress: keys.bitcoinAddress(0, 0).address,
+        seedChecked: Boolean(expected),
+      };
     } finally {
       keys.wipe();
     }
   }
-
-  // ----------------------------------------------------------------------------------------------------------
 
   private async authenticate(
     credentialId: Uint8Array | undefined,
