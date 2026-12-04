@@ -173,7 +173,9 @@ describe('WalletApiAuth.exportRecovery', () => {
     expectNoApiCall(api);
   });
 
-  it('refuses a seed that does not match the cached seed check address', async () => {
+  // M-03 A "with cache and wrong passkey: seed-mismatch": the cache entry of the passkey used names an address of
+  // another seed (for example after the authenticator's PRF output for that credential changed).
+  it('refuses when the cache entry of the passkey used names an address of another seed', async () => {
     const { credentials, cache, flow } = setup();
     cache.put({
       credentialId: base64url(CREDENTIAL_ID),
@@ -189,7 +191,9 @@ describe('WalletApiAuth.exportRecovery', () => {
     expect(wipe).toHaveBeenCalled();
   });
 
-  it('does not check against the cache entry of another passkey', async () => {
+  // Another passkey derives another seed and has no entry of its own: it is not refused (the emergency export must
+  // reach the words of a wallet never opened on this device); seedChecked stays false and the user compares.
+  it('does not refuse a passkey without an entry of its own and leaves it unchecked', async () => {
     const { credentials, cache, flow } = setup();
     cache.put({
       credentialId: base64url(OTHER_ID),

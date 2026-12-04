@@ -260,14 +260,6 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 `seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
 
-`exportRecovery(credentialId?)` is the emergency export: the 12 words, the first receive address of the seed
-(`firstAddress`, Bitcoin receive index 0 on the wallet's network) and `seedChecked`. It runs one local ceremony with
-a random challenge and never calls wallet-api, so it needs no wallet session and works while wallet-api is
-unreachable. Unlike `exportMnemonic()` it does not pin the only cached passkey: without `credentialId` the
-authenticator offers every passkey of the RP ID. When the cache holds a seed check address for the passkey used, a
-seed of another wallet is `seed-mismatch` and `seedChecked` is true on success; without one, `seedChecked` is false
-and the caller shows `firstAddress` so the user can compare it with the wallet's receive address.
-
 `register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
 `DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
 WebAuthn guarantees for `user.name`, e.g. 16 emoji), without control characters, line/paragraph separators, lone
@@ -275,6 +267,17 @@ surrogates or bidi controls (`normalizeWalletName`); otherwise `register()` thro
 `InvalidWalletNameError` (code `invalid-wallet-name`) before wallet-api or the authenticator is called.
 `PasskeyCeremonies.createCredential` takes the same name as `userName`. The user handle is still the one wallet-api
 chooses.
+
+`exportRecovery(credentialId?)` is the emergency export: the 12 words, the first receive address of the seed
+(`firstAddress`, Bitcoin receive index 0 on the wallet's network) and `seedChecked`. It runs one local ceremony with
+a random challenge and never calls wallet-api, so it needs no wallet session and works while wallet-api is
+unreachable. Unlike `exportMnemonic()` it does not pin the only cached passkey: without `credentialId` the
+authenticator offers every passkey of the RP ID. The seed check is the one of `exportMnemonic()`: only the cache
+entry of the passkey used counts. If that entry holds a seed check address of another seed, the export is
+`seed-mismatch` and returns no words; if it matches, `seedChecked` is true. Every passkey derives its own seed, so a
+passkey that never opened a wallet on this device has no entry: it is not refused (that would lock the user out of
+the words of a wallet opened elsewhere), `seedChecked` is false and the caller shows `firstAddress` so the user can
+compare it with the wallet's receive address.
 
 `BitcoinSend` sends Bitcoin on-chain: `prepare` on the server, verify the PSBT against the request and the reported
 inputs, outputs and fee (`verifyBitcoinPrepare`), show `prepared.summary`, sign input `i` with the key of

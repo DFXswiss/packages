@@ -56,7 +56,11 @@ export interface RecoveryExport {
   words: string[];
   /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
   firstAddress: string;
-  /** True when a seed check address cached for the passkey used matched this seed; false when none was cached. */
+  /**
+   * True when this device cached a seed check address for the passkey that was used (it opened a wallet here before)
+   * and that address belongs to this seed. False when the cache holds no seed check address for that passkey; then
+   * nothing was checked and the caller shows `firstAddress` to compare. It says nothing about other passkeys.
+   */
   seedChecked: boolean;
 }
 
@@ -255,9 +259,15 @@ export class WalletApiAuth {
    * The emergency export of M-03 part A: the 12 words and this seed's first receive address, behind a fresh local
    * ceremony with a random challenge. Nothing here calls wallet-api, so it works without a wallet session and while
    * wallet-api is unreachable. Without `credentialId` the authenticator offers every passkey of this RP ID (the
-   * cache may be empty or stale on this device). When the cache holds a seed check address for the passkey used, a
-   * seed of another wallet is a `seed-mismatch`; without one the caller shows `firstAddress` (Bitcoin receive index 0
-   * on {@link bitcoinNetwork}, `bc1q…` on PRD) so the user can compare it with the wallet's address.
+   * cache may be empty or stale on this device).
+   *
+   * The seed check is the one of {@link exportMnemonic}: only the cache entry of the passkey that was used counts.
+   * When that entry holds a seed check address and it does not belong to the derived seed, the export is a
+   * `seed-mismatch` and no words are returned. Every passkey derives its own seed, so another passkey than the one a
+   * wallet was opened with has no entry of its own: it is not refused (refusing it would lock the user out of the
+   * words of a wallet never opened on this device), `seedChecked` is false and the caller shows `firstAddress`
+   * (Bitcoin receive index 0 on {@link bitcoinNetwork}, `bc1q…` on PRD) so the user can compare it with the wallet's
+   * receive address.
    */
   async exportRecovery(credentialId?: Uint8Array): Promise<RecoveryExport> {
     return this.exportLocally(credentialId);
