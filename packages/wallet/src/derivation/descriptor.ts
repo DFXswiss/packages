@@ -77,12 +77,17 @@ function withChecksum(descriptor: string): string {
   return `${descriptor}#${descriptorChecksum(descriptor)}`;
 }
 
+const base58check = createBase58check(sha256);
+
 interface CheckedAccount {
   coin: string;
   xpub: string;
   fingerprint: string;
+  /** The 78 serialized key bytes behind `xpub`, its Base58 checksum verified. */
+  payload: Uint8Array;
 }
 
+// Both exports read the account through here, so neither turns a corrupted key into a descriptor or a zpub.
 function checkedAccount(keys: BitcoinAccountSource): CheckedAccount {
   const { path, xpub, fingerprint } = keys.bitcoinAccount();
   const coin = ACCOUNT_PATH.exec(path)?.[1];
@@ -91,7 +96,13 @@ function checkedAccount(keys: BitcoinAccountSource): CheckedAccount {
   if (!EXTENDED_KEY.test(xpub) || xpub.startsWith('t') !== (coin === '1')) {
     throw new WalletError('invalid-descriptor', 'Invalid account extended public key');
   }
-  return { coin, xpub, fingerprint };
+  let payload: Uint8Array;
+  try {
+    payload = base58check.decode(xpub);
+  } catch (cause) {
+    throw new WalletError('invalid-descriptor', 'Invalid account extended public key', { cause });
+  }
+  return { coin, xpub, fingerprint, payload };
 }
 
 /**
@@ -108,8 +119,6 @@ export function bitcoinAccountDescriptor(keys: BitcoinAccountSource): BitcoinAcc
   };
 }
 
-const base58check = createBase58check(sha256);
-
 // SLIP-132 versions of a BIP-84 (P2WPKH) account public key: zpub on mainnet, vpub on test networks.
 const SEGWIT_VERSION: Readonly<Record<string, number>> = Object.freeze({ '0': 0x04b24746, '1': 0x045f1cf6 });
 
@@ -120,13 +129,7 @@ const SEGWIT_VERSION: Readonly<Record<string, number>> = Object.freeze({ '0': 0x
  * only the 4-byte version differs. Pure and offline.
  */
 export function bitcoinSegwitAccountKey(keys: BitcoinAccountSource): string {
-  const { coin, xpub } = checkedAccount(keys);
-  let payload: Uint8Array;
-  try {
-    payload = base58check.decode(xpub);
-  } catch (cause) {
-    throw new WalletError('invalid-descriptor', 'Invalid account extended public key', { cause });
-  }
+  const { coin, payload } = checkedAccount(keys);
   const version = SEGWIT_VERSION[coin];
   const reencoded = Uint8Array.from(payload);
   reencoded.set([version >>> 24, (version >>> 16) & 0xff, (version >>> 8) & 0xff, version & 0xff], 0);

@@ -106,10 +106,12 @@ describe('bitcoinAccountDescriptor', () => {
     }
   });
 
-  it('refuses an extended key that is malformed or of the other network', () => {
+  it('refuses an extended key that is malformed, of the other network or with a wrong Base58 checksum', () => {
     const cases: [string, string][] = [
       ["m/84'/0'/0'", TESTNET_TPUB],
       ["m/84'/1'/0'", MAINNET_XPUB],
+      // A corrupted key must not get a fresh, valid descriptor checksum.
+      ["m/84'/0'/0'", `${MAINNET_XPUB.slice(0, -1)}W`],
       ["m/84'/0'/0'", MAINNET_XPUB.replace('xpub', 'xprv')],
       ["m/84'/0'/0'", `${MAINNET_XPUB})`],
       ["m/84'/0'/0'", `${MAINNET_XPUB}1`],
