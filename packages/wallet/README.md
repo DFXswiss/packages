@@ -177,12 +177,15 @@ await spark.disconnect();
 so another wallet can show the balance without being able to spend: the BIP-389 multipath descriptor
 `wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)#checksum` and the two single-chain descriptors (`…/0/*`, `…/1/*`) for
 wallets that do not read `<0;1>`. Test networks give `tpub` and `84h/1h`. Every descriptor carries its BIP-380 checksum
-(`descriptorChecksum`). The function is pure: it reads only the public account data and opens no connection.
+(`descriptorChecksum`). `bitcoinSegwitAccountKey(keys)` returns the same account key in its SLIP-132 form (`zpub…`,
+`vpub…` on test networks): Electrum and BlueWallet read a plain `xpub` as a legacy account and would show other
+addresses. Both functions are pure: they read only the public account data and open no connection.
 
 ```typescript
-import { bitcoinAccountDescriptor } from '@dfx.swiss/wallet';
+import { bitcoinAccountDescriptor, bitcoinSegwitAccountKey } from '@dfx.swiss/wallet';
 
 const { multipath, receive, change } = bitcoinAccountDescriptor(keys);
+const zpub = bitcoinSegwitAccountKey(keys);
 ```
 
 ## Environments

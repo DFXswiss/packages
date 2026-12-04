@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { createBase58check } from '@scure/base';
 import { WalletError } from '../util/errors';
 import type { BitcoinAccountInfo } from './keyring';
 
@@ -29,7 +31,8 @@ const GENERATOR = [0xf5dee51989n, 0xa9fdca3312n, 0x1bab10e32dn, 0x3706b1677an, 0
 // The account paths KeyRing produces: BIP-84 account 0 of coin type 0 (mainnet) or 1 (test networks).
 const ACCOUNT_PATH = /^m\/84'\/([01])'\/0'$/;
 const FINGERPRINT = /^[0-9a-f]{8}$/;
-const EXTENDED_KEY = /^[xt]pub[1-9A-HJ-NP-Za-km-z]{100,108}$/;
+// A serialized BIP-32 public key (78 bytes plus checksum) is 111 Base58 characters.
+const EXTENDED_KEY = /^[xt]pub[1-9A-HJ-NP-Za-km-z]{107}$/;
 
 function polymod(symbols: number[]): bigint {
   let checksum = 1n;
@@ -74,11 +77,13 @@ function withChecksum(descriptor: string): string {
   return `${descriptor}#${descriptorChecksum(descriptor)}`;
 }
 
-/**
- * The watch-only descriptors of the BIP-84 Bitcoin account of `keys` (a `KeyRing`): the BIP-389 multipath
- * descriptor `<0;1>` and the two single-chain descriptors. Pure and offline; it reads public data only.
- */
-export function bitcoinAccountDescriptor(keys: BitcoinAccountSource): BitcoinAccountDescriptors {
+interface CheckedAccount {
+  coin: string;
+  xpub: string;
+  fingerprint: string;
+}
+
+function checkedAccount(keys: BitcoinAccountSource): CheckedAccount {
   const { path, xpub, fingerprint } = keys.bitcoinAccount();
   const coin = ACCOUNT_PATH.exec(path)?.[1];
   if (coin === undefined) throw new WalletError('invalid-descriptor', 'Unsupported Bitcoin account path');
@@ -86,10 +91,44 @@ export function bitcoinAccountDescriptor(keys: BitcoinAccountSource): BitcoinAcc
   if (!EXTENDED_KEY.test(xpub) || xpub.startsWith('t') !== (coin === '1')) {
     throw new WalletError('invalid-descriptor', 'Invalid account extended public key');
   }
+  return { coin, xpub, fingerprint };
+}
+
+/**
+ * The watch-only descriptors of the BIP-84 Bitcoin account of `keys` (a `KeyRing`): the BIP-389 multipath
+ * descriptor `<0;1>` and the two single-chain descriptors. Pure and offline; it reads public data only.
+ */
+export function bitcoinAccountDescriptor(keys: BitcoinAccountSource): BitcoinAccountDescriptors {
+  const { coin, xpub, fingerprint } = checkedAccount(keys);
   const key = `[${fingerprint}/84h/${coin}h/0h]${xpub}`;
   return {
     multipath: withChecksum(`wpkh(${key}/<0;1>/*)`),
     receive: withChecksum(`wpkh(${key}/0/*)`),
     change: withChecksum(`wpkh(${key}/1/*)`),
   };
+}
+
+const base58check = createBase58check(sha256);
+
+// SLIP-132 versions of a BIP-84 (P2WPKH) account public key: zpub on mainnet, vpub on test networks.
+const SEGWIT_VERSION: Readonly<Record<string, number>> = Object.freeze({ '0': 0x04b24746, '1': 0x045f1cf6 });
+
+/**
+ * The account public key of `keys` in the SLIP-132 form that names the script type: `zpub…` on mainnet, `vpub…` on
+ * test networks. Wallets such as Electrum and BlueWallet read a plain `xpub` as a legacy (P2PKH) account and then show
+ * other addresses; with this form they derive the same native SegWit addresses as the descriptors. Same key bytes,
+ * only the 4-byte version differs. Pure and offline.
+ */
+export function bitcoinSegwitAccountKey(keys: BitcoinAccountSource): string {
+  const { coin, xpub } = checkedAccount(keys);
+  let payload: Uint8Array;
+  try {
+    payload = base58check.decode(xpub);
+  } catch (cause) {
+    throw new WalletError('invalid-descriptor', 'Invalid account extended public key', { cause });
+  }
+  const version = SEGWIT_VERSION[coin];
+  const reencoded = Uint8Array.from(payload);
+  reencoded.set([version >>> 24, (version >>> 16) & 0xff, (version >>> 8) & 0xff, version & 0xff], 0);
+  return base58check.encode(reencoded);
 }

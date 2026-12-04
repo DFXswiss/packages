@@ -1,4 +1,4 @@
-import { KeyRing, WalletError, bitcoinAccountDescriptor, descriptorChecksum } from '../index';
+import { KeyRing, WalletError, bitcoinAccountDescriptor, bitcoinSegwitAccountKey, descriptorChecksum } from '../index';
 import type { BitcoinAccountInfo } from '../index';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -7,6 +7,12 @@ const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon
 // descsum reference (test_framework/descriptors.py) and embit 0.8.
 const MAINNET_XPUB =
   'xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V';
+// SLIP-132 forms of the same account keys; the zpub is the account key of the BIP-84 test vector, the vpub was
+// cross-checked with embit 0.8.
+const MAINNET_ZPUB =
+  'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
+const TESTNET_VPUB =
+  'vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc';
 const TESTNET_TPUB =
   'tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M';
 
@@ -106,6 +112,7 @@ describe('bitcoinAccountDescriptor', () => {
       ["m/84'/1'/0'", MAINNET_XPUB],
       ["m/84'/0'/0'", MAINNET_XPUB.replace('xpub', 'xprv')],
       ["m/84'/0'/0'", `${MAINNET_XPUB})`],
+      ["m/84'/0'/0'", `${MAINNET_XPUB}1`],
       ["m/84'/0'/0'", 'xpub'],
     ];
     for (const [path, xpub] of cases) {
@@ -114,5 +121,37 @@ describe('bitcoinAccountDescriptor', () => {
         'invalid-descriptor',
       );
     }
+  });
+});
+
+describe('bitcoinSegwitAccountKey', () => {
+  it('gives the BIP-84 zpub of the test vector on mainnet', () => {
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    expect(bitcoinSegwitAccountKey(ring)).toBe(MAINNET_ZPUB);
+  });
+
+  it('gives the vpub on test networks', () => {
+    expect(bitcoinSegwitAccountKey(KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'testnet4' }))).toBe(TESTNET_VPUB);
+    expect(
+      bitcoinSegwitAccountKey(KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'dev' })),
+    ).toBe(TESTNET_VPUB);
+  });
+
+  it('refuses what the descriptor refuses and a key with a wrong Base58 checksum', () => {
+    expectWalletError(
+      () => bitcoinSegwitAccountKey(source({ path: "m/44'/0'/0'", xpub: MAINNET_XPUB, fingerprint: '73c5da0a' })),
+      'invalid-descriptor',
+    );
+    const broken = `${MAINNET_XPUB.slice(0, -1)}W`;
+    expectWalletError(
+      () => bitcoinSegwitAccountKey(source({ path: "m/84'/0'/0'", xpub: broken, fingerprint: '73c5da0a' })),
+      'invalid-descriptor',
+    );
+  });
+
+  it('throws for a wiped key ring', () => {
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    ring.wipe();
+    expectWalletError(() => bitcoinSegwitAccountKey(ring), 'keyring-wiped');
   });
 });
