@@ -79,6 +79,9 @@ function withChecksum(descriptor: string): string {
 
 const base58check = createBase58check(sha256);
 
+// BIP-32 public versions per coin type: xpub on mainnet, tpub on test networks.
+const PUBLIC_VERSION: Readonly<Record<string, number>> = Object.freeze({ '0': 0x0488b21e, '1': 0x043587cf });
+
 interface CheckedAccount {
   coin: string;
   xpub: string;
@@ -101,6 +104,12 @@ function checkedAccount(keys: BitcoinAccountSource): CheckedAccount {
     payload = base58check.decode(xpub);
   } catch (cause) {
     throw new WalletError('invalid-descriptor', 'Invalid account extended public key', { cause });
+  }
+  // BIP-32 serialization: version (xpub or tpub of this coin type), depth 3, child number 0' (account 0). A
+  // 111-character key starting with xpub or tpub always decodes to the 78 bytes of a serialized key.
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (view.getUint32(0) !== PUBLIC_VERSION[coin] || payload[4] !== 3 || view.getUint32(9) !== 0x80000000) {
+    throw new WalletError('invalid-descriptor', 'Invalid account extended public key');
   }
   return { coin, xpub, fingerprint, payload };
 }

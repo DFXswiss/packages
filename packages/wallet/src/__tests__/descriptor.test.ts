@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { createBase58check } from '@scure/base';
 import { KeyRing, WalletError, bitcoinAccountDescriptor, bitcoinSegwitAccountKey, descriptorChecksum } from '../index';
 import type { BitcoinAccountInfo } from '../index';
 
@@ -122,6 +124,34 @@ describe('bitcoinAccountDescriptor', () => {
         () => bitcoinAccountDescriptor(source({ path, xpub, fingerprint: '73c5da0a' })),
         'invalid-descriptor',
       );
+    }
+  });
+});
+
+describe('serialized key checks', () => {
+  const base58check = createBase58check(sha256);
+
+  // The vector xpub with one field of its 78 serialized bytes changed, re-encoded with a valid Base58 checksum.
+  function changed(offset: number, bytes: number[]): string {
+    const payload = Uint8Array.from(base58check.decode(MAINNET_XPUB));
+    payload.set(bytes, offset);
+    return base58check.encode(payload);
+  }
+
+  it('refuses a key of another version, depth or account although its Base58 checksum is valid', () => {
+    const cases = [
+      changed(0, [0x04, 0x88, 0xb2, 0x1f]), // not the xpub version
+      changed(4, [2]), // depth 2 instead of the account level 3
+      changed(9, [0x80, 0, 0, 1]), // account 1' instead of 0'
+    ];
+    for (const xpub of cases) {
+      expect(xpub).toHaveLength(111);
+      for (const run of [bitcoinAccountDescriptor, bitcoinSegwitAccountKey]) {
+        expectWalletError(
+          () => run(source({ path: "m/84'/0'/0'", xpub, fingerprint: '73c5da0a' })),
+          'invalid-descriptor',
+        );
+      }
     }
   });
 });
