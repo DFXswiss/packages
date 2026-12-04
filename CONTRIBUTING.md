@@ -228,6 +228,28 @@ package-lock.json and workspace manifests` (its test also runs in `npx lerna run
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
 
+### GitHub Actions
+
+All workflows run on GitHub-hosted runners (`ubuntu-latest`), never on self-hosted ones. Every run
+of a pull request, a comment or a push, waiting in concurrency groups included, stays under ten
+minutes; make a slow step faster instead of raising its `timeout-minutes`:
+
+- `pr.yaml` (`Lint, build and test`): one job of 9 minutes. A new event of the same pull request
+  cancels the older run, so a run never waits.
+- `a38-guard.yml`: 4 minutes for a pull request, a comment or a finished `PR CI` run, so an event
+  that queues behind the run of the same head still ends within 8 minutes. The scheduled or
+  dispatched sweep of all open pull requests may take 45 minutes; it is no pull request or push run.
+- `publish.yaml`: gate 1 minute, then publish 8 minutes; no concurrency group, so no waiting.
+- `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing behind it.
+- `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
+  and run end within 8 minutes. `main-from-develop.yml`: 5 minutes, no queue.
+
+Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none and their token is
+read-only, `a38-guard.yml` never checks out or runs pull request code, and nothing is deployed or
+published from a pull request (npm on a push to `develop` or `main`, Storybook on a push to
+`develop`, or by `workflow_dispatch`). Every action from outside this repository is pinned to a full
+commit SHA.
+
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
 external contributors as `action_required`. Ready does not start CI. After a
 fresh A38 enforce pass on the current head, `dfx pr guard` approves those

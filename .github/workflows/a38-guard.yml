@@ -45,7 +45,10 @@ jobs:
   guard:
     name: dfx pr guard
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 10 }}
+    # 4 minutes for a pull request, a comment or a finished CI run: an event that queues behind the run of the same
+    # head still ends within 8 minutes. The scheduled or dispatched sweep of all open pull requests keeps 45 minutes;
+    # it is no pull request or push run.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 4 }}
     steps:
       # No actions/checkout of the PR. The composite action loads trusted code
       # from its own action_path (DFXswiss/agent) and reads the base manifest

@@ -15,6 +15,16 @@ on:
       - unlabeled
   workflow_dispatch:
 
+# Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and the token
+# is read-only. Keep every run under ten minutes; make a slow step faster instead of raising timeout-minutes.
+permissions:
+  contents: read
+
+# A new event of the same pull request cancels the older run; a dispatched run has a group of its own.
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: "24.x"
 
@@ -22,20 +32,23 @@ jobs:
   build:
     name: Lint, build and test
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Use Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install packages
         run: |
-          npm install
+          npm install --no-audit --no-fund
 
       # `npm install` rewrites a package-lock.json that no longer matches the manifests, so a stale one fails here.
       # The manifest test runs in every run, also a reduced one; CONTRIBUTING.md, "Versioning & releases".
