@@ -13,7 +13,25 @@ on:
       - edited
       - labeled
       - unlabeled
+  # The release pull request develop -> main is opened with GITHUB_TOKEN, which starts no pull_request run, so its
+  # required check comes from the run on the head of develop: a push, or the dispatch that develop-head-ci.yml
+  # starts on schedule for a head that has no run (pushes with GITHUB_TOKEN, such as the release commit of
+  # publish.yaml, start no workflow).
+  push:
+    branches:
+      - develop
   workflow_dispatch:
+
+# Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and the token
+# is read-only. Keep every run under ten minutes; make a slow step faster instead of raising timeout-minutes.
+permissions:
+  contents: read
+
+# A new event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of its
+# own, so such a run neither waits nor is cancelled.
+concurrency:
+  group: pr-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: "24.x"
@@ -22,20 +40,25 @@ jobs:
   build:
     name: Lint, build and test
     runs-on: ubuntu-latest
+    # 5 minutes (runs so far 71-122 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
+    # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
+    timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Use Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install packages
         run: |
-          npm install
+          npm install --no-audit --no-fund
 
       # `npm install` rewrites a package-lock.json that no longer matches the manifests, so a stale one fails here.
       # The manifest test runs in every run, also a reduced one; CONTRIBUTING.md, "Versioning & releases".

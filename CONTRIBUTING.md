@@ -51,7 +51,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-any label retriggers the workflow. PRs into `main`, `workflow_dispatch`, paths
+any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -227,6 +227,56 @@ main-branch ancestry check are excluded. Two steps of that job run only in GitHu
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
+
+### GitHub Actions
+
+All workflows run on GitHub-hosted runners (`ubuntu-latest`), never on self-hosted ones. Every run
+of a pull request, a comment or a push stays under ten minutes. A chain counts as one run: the
+follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
+added. Make a slow step faster instead of raising its `timeout-minutes`:
+
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
+  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
+  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
+  request cancels the older `pr.yaml` run, so it never waits.
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
+  2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
+  minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
+  run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
+  `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
+  and run end within 4 + 4 = 8 minutes.
+- Push to `main`: `publish.yaml` as above, 9 minutes.
+- Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
+  run of the same pull request number: 3 + 3 = 6 minutes.
+- Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
+  approval; it is not part of the chain of the comment or event that led to the approval. From the
+  approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
+  minutes.
+- `main-from-develop.yml`: 5 minutes, no queue.
+- Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
+  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
+  dispatches).
+
+The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
+pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
+of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
+`Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
+minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
+on a pull request event, so it cannot be a required check of `main` while the release pull request
+is opened with `GITHUB_TOKEN`.
+
+Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
+read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
+(below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
+request (npm on a push to `develop` or `main`, Storybook on a push to `develop`, or by
+`workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
+pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
+`issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
+statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
+checks out or runs pull request code; it reads the base manifest and the head workflow files
+through the API as data only. Every action from outside this repository is pinned to a full
+commit SHA.
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
 external contributors as `action_required`. Ready does not start CI. After a
