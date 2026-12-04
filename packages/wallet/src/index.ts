@@ -40,6 +40,8 @@ export type {
 } from './derivation/keyring';
 export type { BitcoinChain } from './derivation/bitcoin-keys';
 export { BITCOIN_COIN_TYPE, BITCOIN_HRP } from './derivation/bitcoin-keys';
+export { bitcoinAccountDescriptor, bitcoinSegwitAccountKey, descriptorChecksum } from './derivation/descriptor';
+export type { BitcoinAccountDescriptors, BitcoinAccountSource } from './derivation/descriptor';
 export { seedPublicData } from './derivation/public-data';
 export type { SeedPublicData } from './derivation/public-data';
 export { encodeSparkAddress, decodeSparkAddress } from './derivation/spark-keys';
