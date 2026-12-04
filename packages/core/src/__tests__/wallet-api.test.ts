@@ -76,6 +76,27 @@ describe('WalletApi passkeys', () => {
   });
 });
 
+describe('WalletApi sign-out (through the package root)', () => {
+  it('posts wallet/logout with the explicit or stored wallet session, never without the route', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const root = await import('../index');
+    expect(root.WalletApiUrl.logout).toBe('wallet/logout');
+    const mock = createMockHttpClient(undefined);
+    const api = new root.WalletApi(mock);
+
+    await expect(api.logout('explicit')).resolves.toBeUndefined();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: 'explicit' });
+
+    api.setSessionToken('stored');
+    await api.logout();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: 'stored' });
+
+    api.setSessionToken(undefined);
+    await api.logout();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: false });
+  });
+});
+
 describe('WalletApi addresses, config and data', () => {
   it('uses the documented paths', async () => {
     const mock = createMockHttpClient({});

@@ -205,6 +205,14 @@ export class WalletApiAuth {
   }
 
   /**
+   * Signs out of wallet-api: the server ends the session of `token`, so it is refused from then on. The cached
+   * passkeys stay as they are (signing out is not revoking), and the caller wipes its key ring itself.
+   */
+  logout(token: string): Promise<void> {
+    return this.deps.api.logout(token);
+  }
+
+  /**
    * Revokes a passkey of the account by proving it one last time. wallet-api ends every session of the account
    * issued before `revokedAt`. With one active credential the ceremony is pinned to it.
    */
