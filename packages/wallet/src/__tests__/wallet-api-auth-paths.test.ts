@@ -87,17 +87,19 @@ function fakeApi(env: WalletEnv, families: WalletFamilies, stored: WalletAddress
   const rpId = RP_IDS[env];
   return {
     config: jest.fn(async () => ({ families })),
-    registerBegin: jest.fn(async (): Promise<Record<string, unknown>> => ({
-      rp: { name: 'DFX', id: rpId },
-      user: { id: USER_HANDLE, name: USER_HANDLE, displayName: USER_HANDLE },
-      challenge: 'A'.repeat(64),
-      pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-      rpId,
-      rpName: 'DFX',
-      challengeId: '11111111-1111-4111-8111-111111111111',
-      userHandle: USER_HANDLE,
-    })),
+    registerBegin: jest.fn(
+      async (): Promise<Record<string, unknown>> => ({
+        rp: { name: 'DFX', id: rpId },
+        user: { id: USER_HANDLE, name: USER_HANDLE, displayName: USER_HANDLE },
+        challenge: 'A'.repeat(64),
+        pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+        rpId,
+        rpName: 'DFX',
+        challengeId: '11111111-1111-4111-8111-111111111111',
+        userHandle: USER_HANDLE,
+      }),
+    ),
     registerFinish: jest.fn(async () => ({ token: 'register-token', accountId: 'account-1' })),
     authenticateBegin: jest.fn(async () => ({
       challenge: 'B'.repeat(64),
@@ -107,11 +109,13 @@ function fakeApi(env: WalletEnv, families: WalletFamilies, stored: WalletAddress
     authenticateFinish: jest.fn(async () => ({ token: 'login-token', accountId: 'account-1' })),
     addresses: jest.fn(async (): Promise<unknown> => stored.slice()),
     upsertAddress: jest.fn(async (request: WalletAddress): Promise<unknown> => ({ ...request })),
-    revokeBegin: jest.fn(async (): Promise<Record<string, unknown>> => ({
-      challenge: 'C'.repeat(64),
-      rpId,
-      challengeId: '33333333-3333-4333-8333-333333333333',
-    })),
+    revokeBegin: jest.fn(
+      async (): Promise<Record<string, unknown>> => ({
+        challenge: 'C'.repeat(64),
+        rpId,
+        challengeId: '33333333-3333-4333-8333-333333333333',
+      }),
+    ),
     revokeFinish: jest.fn(async () => ({ revokedAt: '2026-12-04T00:00:00.000Z' })),
     credentials: jest.fn(async () => [{ credentialId: 'abc', state: 'active' }]),
   };
@@ -213,9 +217,10 @@ describe('WalletApiAuth.register paths', () => {
   it('drops the new passkey when its confirmation fails', async () => {
     const { api, credentials, flow, signalUnknown } = setup();
     credentials.nextCreate = fakeCredential(PRF);
+    // The second step of the ceremony (the PRF assertion of the new passkey) returns nothing.
     credentials.nextGet = null;
 
-    await expect(flow.register()).rejects.toMatchObject({ code: 'no-credential' });
+    await expect(flow.register()).rejects.toMatchObject({ code: 'prf-unavailable' });
     expect(signalUnknown).toHaveBeenCalledWith(expect.objectContaining({ credentialId: base64url(CREDENTIAL_ID) }));
     expect(api.registerFinish).not.toHaveBeenCalled();
   });
@@ -280,7 +285,17 @@ describe('WalletApiAuth.login paths', () => {
     expect(result.addressSyncError).toBe(failure);
   });
 
-  it('replaces the stored address of the same seed on another network and records the request without an answer', async () => {
+  it('fails after the ceremony when the config cannot be loaded, without an unhandled rejection', async () => {
+    const { api, credentials, flow } = setup();
+    credentials.nextGet = fakeCredential(PRF);
+    api.config.mockRejectedValueOnce(new Error('offline'));
+
+    await expect(flow.login()).rejects.toThrow('offline');
+    expect(api.authenticateFinish).toHaveBeenCalledTimes(1);
+    expect(api.addresses).not.toHaveBeenCalled();
+  });
+
+  it('replaces the stored address of the same seed on another network, also without an upsert answer', async () => {
     const { api, credentials, flow } = setup({ stored: [{ chain: 'bitcoin', address: OWN_TESTNET4 }] });
     credentials.nextGet = fakeCredential(PRF);
     api.upsertAddress.mockResolvedValueOnce(undefined);
@@ -320,7 +335,7 @@ describe('WalletApiAuth.login paths', () => {
     expect(api.upsertAddress).not.toHaveBeenCalled();
   });
 
-  it('compares a stored EVM address without regard to case and registers the other families', async () => {
+  it('keeps a stored EVM address of this seed and registers the other families', async () => {
     const evm = OWN.evm(0).address;
     const { api, credentials, flow } = setup({ families: ALL, stored: [{ chain: 'ethereum', address: evm }] });
     credentials.nextGet = fakeCredential(PRF);
