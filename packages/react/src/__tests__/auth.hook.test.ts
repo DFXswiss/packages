@@ -13,6 +13,7 @@ jest.mock('../hooks/api.hook', () => ({
 import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
 import { TfaLevel } from '../definitions/kyc';
 import { useAuth } from '../hooks/auth.hook';
+import type { SignMessage } from '../index';
 
 describe('useAuth', () => {
   beforeEach(() => {
@@ -64,6 +65,70 @@ describe('useAuth', () => {
 
     await expect(auth.getSignMessage('0x123')).resolves.toBe('sign this');
     expect(mockCall).toHaveBeenCalledWith({ url: 'auth/signMessage?address=0x123', method: 'GET' });
+  });
+
+  it('returns the sign message with the sign-in challenge and its expiry', async () => {
+    const response: SignMessage = {
+      message: 'sign this',
+      challenge: 'sign this_Valid_until:_2026-12-04T10:05:00.000Z_Nonce:_abc',
+      challengeExpiryDate: '2026-12-04T10:05:00.000Z',
+    };
+    mockCall.mockResolvedValue(response);
+
+    const auth = useAuth();
+
+    await expect(auth.getSignInfo('0x123')).resolves.toEqual(response);
+    expect(mockCall).toHaveBeenCalledWith({ url: 'auth/signMessage?address=0x123', method: 'GET' });
+  });
+
+  it('sends the challenge with authenticate, sign in and sign up', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.authenticate(
+      '0x123',
+      '0xabc',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'the challenge',
+    );
+    await auth.signIn('0x123', '0xabc', undefined, undefined, AuthWalletType.METAMASK, 'the challenge');
+    await auth.signUp(
+      '0x123',
+      '0xabc',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'the challenge',
+    );
+
+    expect(mockCall.mock.calls.map(([config]) => [config.url, config.data.challenge])).toEqual([
+      ['auth', 'the challenge'],
+      ['auth/signIn', 'the challenge'],
+      ['auth/signUp', 'the challenge'],
+    ]);
+  });
+
+  it('leaves the challenge out of the body when none or an empty one is given', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.authenticate('0x123', '0xabc');
+    await auth.signIn('0x123', '0xabc', undefined, undefined, undefined, '');
+
+    expect(mockCall.mock.calls[0][0].data).not.toHaveProperty('challenge');
+    expect(mockCall.mock.calls[1][0].data).not.toHaveProperty('challenge');
   });
 
   it('authenticates with all parameters and a numeric wallet as walletId', async () => {
