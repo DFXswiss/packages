@@ -171,6 +171,20 @@ await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepare
 await spark.disconnect();
 ```
 
+## Watch-only descriptor
+
+`bitcoinAccountDescriptor(keys)` returns the public output descriptors of the BIP-84 Bitcoin account of a `KeyRing`,
+so another wallet can show the balance without being able to spend: the BIP-389 multipath descriptor
+`wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)#checksum` and the two single-chain descriptors (`…/0/*`, `…/1/*`) for
+wallets that do not read `<0;1>`. Test networks give `tpub` and `84h/1h`. Every descriptor carries its BIP-380 checksum
+(`descriptorChecksum`). The function is pure: it reads only the public account data and opens no connection.
+
+```typescript
+import { bitcoinAccountDescriptor } from '@dfx.swiss/wallet';
+
+const { multipath, receive, change } = bitcoinAccountDescriptor(keys);
+```
+
 ## Environments
 
 The app build selects the environment (`'prd'`, `'dev'`, `'stg'` or `'loc'`). The WebAuthn RP ID, the DFX login message prefix
