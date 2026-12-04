@@ -44,6 +44,15 @@ export { seedPublicData } from './derivation/public-data';
 export type { SeedPublicData } from './derivation/public-data';
 export { encodeSparkAddress, decodeSparkAddress } from './derivation/spark-keys';
 export { seedCheck } from './derivation/seed-check';
+export {
+  RECOVERY_CHALLENGE_SIZE,
+  RECOVERY_OPTION_COUNT,
+  checkRecoveryWord,
+  pickRecoveryChallenge,
+  recoveryWordOptions,
+  secureRandomIndex,
+} from './derivation/recovery-challenge';
+export type { RecoveryChallengeRandom } from './derivation/recovery-challenge';
 export type { EvmAddress } from './derivation/evm-keys';
 
 // Signing (§8.5, §9.3, D31)
