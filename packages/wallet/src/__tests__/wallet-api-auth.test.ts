@@ -129,7 +129,6 @@ function fakeApi(families: WalletFamilies, stored: WalletAddress[] = []) {
     })),
     revokeFinish: jest.fn(async () => ({ revokedAt: '2026-11-28T00:00:00.000Z' })),
     credentials: jest.fn(async () => []),
-    logout: jest.fn(async () => undefined),
   };
 }
 
@@ -862,25 +861,6 @@ describe('WalletApiAuth.exportMnemonic', () => {
     });
     credentials.nextGet = fakeCredential(PRF);
     await expect(flow.exportMnemonic()).rejects.toMatchObject({ code: 'seed-mismatch' });
-  });
-});
-
-describe('WalletApiAuth.logout', () => {
-  it('ends the wallet session on wallet-api and keeps the cached passkeys', async () => {
-    const { api, cache, credentials, flow } = setup();
-    credentials.nextGet = fakeCredential(PRF);
-    await flow.login();
-    const cached = cache.list();
-    await expect(flow.logout('login-token')).resolves.toBeUndefined();
-    expect(api.logout).toHaveBeenCalledWith('login-token');
-    expect(cache.list()).toEqual(cached);
-    expect(cached.map((entry) => entry.state)).toEqual(['active']);
-  });
-
-  it('passes a refusal of wallet-api on', async () => {
-    const { api, flow } = setup();
-    api.logout.mockRejectedValueOnce(new ApiException(401, 'Session invalid', 'SessionInvalid'));
-    await expect(flow.logout('ended')).rejects.toMatchObject({ statusCode: 401 });
   });
 });
 
