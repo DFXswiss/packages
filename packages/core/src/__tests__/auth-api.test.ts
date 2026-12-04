@@ -3,6 +3,7 @@ import { DfxHttpClient } from '../client/DfxHttpClient';
 import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 import { TfaLevel } from '../definitions/kyc';
+import type { AuthenticateParams, SignMessage } from '../index';
 
 function createMockHttpClient(responses: Array<{ resolve?: any; reject?: any }>) {
   let callIndex = 0;
@@ -127,6 +128,61 @@ describe('AuthApi', () => {
         method: 'GET',
         token: false,
       });
+    });
+
+    it('returns the sign message with the sign-in challenge and its expiry', async () => {
+      const response: SignMessage = {
+        message: 'sign this',
+        challenge: 'sign this_Valid_until:_2026-12-04T10:05:00.000Z_Nonce:_abc',
+        challengeExpiryDate: '2026-12-04T10:05:00.000Z',
+      };
+      const mockHttp = createMockHttpClient([{ resolve: response }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.getSignInfo('bc1 q&x')).resolves.toEqual(response);
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'auth/signMessage?address=bc1%20q%26x',
+        method: 'GET',
+        token: false,
+      });
+    });
+
+    it('returns the sign message without a challenge from an API that issues none', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { message: 'sign this' } }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.getSignInfo('0x123')).resolves.toEqual({ message: 'sign this' });
+    });
+
+    it('sends the challenge with authenticate, sign in and sign up', async () => {
+      const mockHttp = createMockHttpClient([
+        { resolve: { accessToken: 'a' } },
+        { resolve: { accessToken: 'b' } },
+        { resolve: { accessToken: 'c' } },
+      ]);
+      const api = new AuthApi(mockHttp);
+      const params: AuthenticateParams = { address: '0x123', signature: '0xabc', challenge: 'the challenge' };
+
+      await expect(api.authenticate(params)).resolves.toEqual({ accessToken: 'a' });
+      await expect(api.signIn(params)).resolves.toEqual({ accessToken: 'b' });
+      await expect(api.signUp(params)).resolves.toEqual({ accessToken: 'c' });
+
+      expect(mockHttp.request.mock.calls.map(([config]) => [config.url, config.data.challenge])).toEqual([
+        ['auth', 'the challenge'],
+        ['auth/signIn', 'the challenge'],
+        ['auth/signUp', 'the challenge'],
+      ]);
+    });
+
+    it('leaves the challenge out of the body when none or an empty one is given', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { accessToken: 'a' } }, { resolve: { accessToken: 'b' } }]);
+      const api = new AuthApi(mockHttp);
+
+      await api.authenticate({ address: '0x123', signature: '0xabc' });
+      await api.signIn({ address: '0x123', signature: '0xabc', challenge: '' });
+
+      expect(mockHttp.request.mock.calls[0][0].data).not.toHaveProperty('challenge');
+      expect(mockHttp.request.mock.calls[1][0].data).not.toHaveProperty('challenge');
     });
 
     it('signs in without a session token', async () => {
