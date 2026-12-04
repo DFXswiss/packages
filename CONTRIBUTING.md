@@ -51,7 +51,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-any label retriggers the workflow. PRs into `main`, `workflow_dispatch`, paths
+any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -235,11 +235,18 @@ of a pull request, a comment or a push, waiting in concurrency groups included, 
 minutes; make a slow step faster instead of raising its `timeout-minutes`:
 
 - `pr.yaml` (`Lint, build and test`): one job of 9 minutes. A new event of the same pull request
-  cancels the older run, so a run never waits.
+  cancels the older run; every push to `develop` and every dispatch has a group of its own, so a
+  run never waits. The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and
+  therefore starts no pull request run: its check `Lint, build and test` is the result of the run
+  on the head of `develop`. Pushes with `GITHUB_TOKEN` start no run either, so after
+  `Publish packages` pushed its release commit (or the sync commit) to `develop`, it dispatches
+  `PR CI` on `develop`. `Main only from develop` runs only on a pull request event, so it cannot be a required
+  check of `main` while the release pull request is opened with `GITHUB_TOKEN`.
 - `a38-guard.yml`: 4 minutes for a pull request, a comment or a finished `PR CI` run, so an event
   that queues behind the run of the same head still ends within 8 minutes. The scheduled or
   dispatched sweep of all open pull requests may take 45 minutes; it is no pull request or push run.
-- `publish.yaml`: gate 1 minute, then publish 8 minutes; no concurrency group, so no waiting.
+- `publish.yaml`: gate 1 minute, then publish 8 minutes (including the dispatch of `PR CI`); no
+  concurrency group, so no waiting.
 - `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing behind it.
 - `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
   and run end within 8 minutes. `main-from-develop.yml`: 5 minutes, no queue.

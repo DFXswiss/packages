@@ -14,6 +14,8 @@ permissions:
   contents: write
   # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
   id-token: write
+  # dispatches PR CI on the commit this workflow pushed to develop (last step of publish)
+  actions: write
 
 jobs:
   # GitHub-hosted runners only (npm trusted publishing accepts no self-hosted runner). Gate and publish end within
@@ -98,3 +100,22 @@ jobs:
           git checkout develop
           git merge --no-ff -X theirs -m "chore: sync main into develop after release" main
           git push origin develop
+
+      # Pushes with GITHUB_TOKEN start no workflow, so the release commit (develop) or the sync commit (main) would
+      # stay without the check `Lint, build and test`, which the release pull request develop -> main needs on its
+      # head. A workflow_dispatch is the one event GITHUB_TOKEN may start.
+      - name: Run PR CI on the new head of develop
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote origin refs/heads/develop | cut -f1)
+          if [ -z "$head" ] || [ "$head" = "$PUSHED_SHA" ]; then
+            echo "develop is at ${head:-unknown}: no new commit of this run, its push run covers it."
+            exit 0
+          fi
+          echo "develop moved to $head: dispatching PR CI."
+          gh workflow run pr.yaml --repo "$REPO" --ref develop

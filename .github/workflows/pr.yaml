@@ -13,6 +13,12 @@ on:
       - edited
       - labeled
       - unlabeled
+  # The release pull request develop -> main is opened with GITHUB_TOKEN, which starts no pull_request run, so its
+  # required check comes from the run on the head of develop: a push, or the dispatch that publish.yaml starts after
+  # it pushed the release commit (pushes with GITHUB_TOKEN start no workflow either).
+  push:
+    branches:
+      - develop
   workflow_dispatch:
 
 # Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and the token
@@ -20,9 +26,10 @@ on:
 permissions:
   contents: read
 
-# A new event of the same pull request cancels the older run; a dispatched run has a group of its own.
+# A new event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of its
+# own, so such a run neither waits nor is cancelled.
 concurrency:
-  group: pr-ci-${{ github.event.pull_request.number || github.run_id }}
+  group: pr-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
