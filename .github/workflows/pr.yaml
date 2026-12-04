@@ -14,8 +14,9 @@ on:
       - labeled
       - unlabeled
   # The release pull request develop -> main is opened with GITHUB_TOKEN, which starts no pull_request run, so its
-  # required check comes from the run on the head of develop: a push, or the dispatch that publish.yaml starts after
-  # it pushed the release commit (pushes with GITHUB_TOKEN start no workflow either).
+  # required check comes from the run on the head of develop: a push, or the dispatch that develop-head-ci.yml
+  # starts on schedule for a head that has no run (pushes with GITHUB_TOKEN, such as the release commit of
+  # publish.yaml, start no workflow).
   push:
     branches:
       - develop
@@ -39,7 +40,9 @@ jobs:
   build:
     name: Lint, build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    # 5 minutes (runs so far 71-122 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
+    # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

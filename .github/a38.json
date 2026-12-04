@@ -66,6 +66,11 @@
       "reason": "Main-branch ancestry policy (head must be this repo's develop). External policy gate, not a code or test suite."
     },
     {
+      "workflow": ".github/workflows/develop-head-ci.yml",
+      "job": "dispatch",
+      "reason": "Scheduled housekeeping that dispatches PR CI for a head of develop without a run. Runs no code of the repository and no test."
+    },
+    {
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
       "reason": "A38 report guard bot itself (trusted base audit of the author report). Not part of the measured local suite."
