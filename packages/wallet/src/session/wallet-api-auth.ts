@@ -211,7 +211,7 @@ export class WalletApiAuth {
    *
    * wallet-api revokes the last active passkey of the account only with `confirmLast: true`; pass it only after the
    * user saw that nothing opens this wallet afterwards. Without it, revoking the last passkey throws a `WalletError`
-   * with code `last-credential` and nothing changes.
+   * with code `last-credential`: the passkey stays active and the challenge is used up, so a new call is needed.
    */
   async revoke(
     token: string,
