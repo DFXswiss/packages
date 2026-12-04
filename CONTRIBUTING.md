@@ -248,6 +248,10 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Push to `main`: `publish.yaml` as above, 9 minutes.
 - Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
   run of the same pull request number: 3 + 3 = 6 minutes.
+- Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
+  approval; it is not part of the chain of the comment or event that led to the approval. From the
+  approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
+  minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
 - Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
   requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
@@ -263,7 +267,8 @@ on a pull request event, so it cannot be a required check of `main` while the re
 is opened with `GITHUB_TOKEN`.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
-read-only and their checkout keeps no credentials. Nothing is deployed or published from a pull
+read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
+(below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
 request (npm on a push to `develop` or `main`, Storybook on a push to `develop`, or by
 `workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
 pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and

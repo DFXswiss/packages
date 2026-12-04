@@ -11,9 +11,7 @@ env:
   NODE_VERSION: "24.x"
 
 permissions:
-  contents: write
-  # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
-  id-token: write
+  contents: read
 
 jobs:
   # GitHub-hosted runners only (npm trusted publishing accepts no self-hosted runner). Gate and publish end within
@@ -44,6 +42,11 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      # pushes the release commit, the tags and the sync commit
+      contents: write
+      # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
+      id-token: write
     steps:
       # Keeps the persisted credentials: lerna version pushes the release commit and tags, and the main run pushes
       # the sync commit to develop.
