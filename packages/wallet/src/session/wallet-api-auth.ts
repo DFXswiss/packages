@@ -4,6 +4,7 @@ import type {
   WalletChainId,
   WalletCredential,
   WalletFamilies,
+  WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
   WalletSessionResponse,
   WalletUpsertAddressRequest,
@@ -207,15 +208,23 @@ export class WalletApiAuth {
   /**
    * Revokes a passkey of the account by proving it one last time. wallet-api ends every session of the account
    * issued before `revokedAt`. With one active credential the ceremony is pinned to it.
+   *
+   * wallet-api revokes the last active passkey of the account only with `confirmLast: true`; pass it only after the
+   * user saw that nothing opens this wallet afterwards. Without it, revoking the last passkey throws a `WalletError`
+   * with code `last-credential`: the passkey stays active and the challenge is used up, so a new call is needed.
    */
-  async revoke(token: string, credentialId?: Uint8Array): Promise<WalletRevokeFinishResponse> {
-    const options = await this.deps.api.revokeBegin(token);
-    if (options.rpId !== undefined) this.checkRpId(options.rpId);
-    const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
+  async revoke(
+    token: string,
+    credentialId?: Uint8Array,
+    options: { confirmLast?: boolean } = {},
+  ): Promise<WalletRevokeFinishResponse> {
+    const begin = await this.deps.api.revokeBegin(token);
+    if (begin.rpId !== undefined) this.checkRpId(begin.rpId);
+    const allowed = (begin.allowCredentials ?? []).map((credential) => credential.id);
     const pinned = credentialId ?? (allowed.length === 1 ? base64UrlDecode(allowed[0]) : undefined);
 
     const assertion = await this.deps.ceremonies.assert({
-      challenge: base64UrlDecode(options.challenge),
+      challenge: base64UrlDecode(begin.challenge),
       credentialId: pinned,
     });
     const usedId = base64UrlEncode(assertion.credentialId);
@@ -223,10 +232,21 @@ export class WalletApiAuth {
       throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot revoke');
     }
 
-    const result = await this.deps.api.revokeFinish(
-      { challengeId: options.challengeId, response: assertion.assertion },
-      token,
-    );
+    const request: WalletRevokeFinishRequest = { challengeId: begin.challengeId, response: assertion.assertion };
+    if (options.confirmLast === true) request.confirmLast = true;
+    let result: WalletRevokeFinishResponse;
+    try {
+      result = await this.deps.api.revokeFinish(request, token);
+    } catch (error) {
+      if (
+        error instanceof ApiException &&
+        error.statusCode === 409 &&
+        (error.code ?? error.message) === 'LastCredential'
+      ) {
+        throw new WalletError('last-credential', 'This is the last active passkey of the account', { cause: error });
+      }
+      throw error;
+    }
     this.deps.cache?.update(usedId, { state: 'revoked' });
     return result;
   }

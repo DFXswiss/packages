@@ -5,6 +5,11 @@ import { SellApi } from '../client/SellApi';
 import { WalletApi } from '../client/WalletApi';
 import { ApiException } from '../definitions/error';
 import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
+import {
+  WalletApi as PublicWalletApi,
+  type WalletApiErrorCode as PublicWalletApiErrorCode,
+  type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
+} from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
   const request = jest.fn().mockImplementation(() => Promise.resolve(resolve));
@@ -73,6 +78,23 @@ describe('WalletApi passkeys', () => {
 
     api.setSessionToken(undefined);
     expect(api.getSessionToken()).toBeUndefined();
+  });
+
+  it('sends the confirmation for the last passkey in the revoke finish body', async () => {
+    const mock = createMockHttpClient({ revokedAt: '2026-12-04T00:00:00.000Z' });
+    const api = new PublicWalletApi(mock);
+    const request: PublicWalletRevokeFinishRequest = { challengeId: 'c', response: { id: 'r' }, confirmLast: true };
+    const code: PublicWalletApiErrorCode = 'LastCredential';
+
+    await api.revokeFinish(request, 'session');
+
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/revoke/finish',
+      method: 'POST',
+      data: { challengeId: 'c', response: { id: 'r' }, confirmLast: true },
+      token: 'session',
+    });
+    expect(code).toBe('LastCredential');
   });
 });
 
