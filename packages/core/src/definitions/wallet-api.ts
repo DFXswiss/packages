@@ -75,6 +75,18 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
+  sparkSession: 'wallet/spark/session',
+  sparkState: 'wallet/spark/state',
+  sparkSignRequests: 'wallet/spark/sign-requests',
+  sparkSignRequestAnswer: (id: string) => `wallet/spark/sign-requests/${walletSegment(id)}/answer`,
+  sparkSignRequestRefusal: (id: string) => `wallet/spark/sign-requests/${walletSegment(id)}/refusal`,
+  sparkPayments: 'wallet/spark/payments',
+  sparkReceives: 'wallet/spark/receive',
+  sparkReceive: (id: string) => `wallet/spark/receive/${walletSegment(id)}`,
+  sparkSends: 'wallet/spark/send',
+  sparkSend: (id: string) => `wallet/spark/send/${walletSegment(id)}`,
+  sparkSendSignature: (id: string) => `wallet/spark/send/${walletSegment(id)}/signature`,
+  sparkSendRefusal: (id: string) => `wallet/spark/send/${walletSegment(id)}/refusal`,
 };
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */
@@ -115,7 +127,19 @@ export type WalletApiErrorCode =
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
-  | 'PriceSourceNotConfigured';
+  | 'PriceSourceNotConfigured'
+  | 'WalletFamilyDisabled'
+  | 'SparkAddressMissing'
+  | 'SparkIdentityMismatch'
+  | 'SparkSessionRequired'
+  | 'SparkRequestNotFound'
+  | 'SparkRequestClosed'
+  | 'SparkRequestExpired'
+  | 'SparkAnswerTooLarge'
+  | 'SparkTooManyOpenRequests'
+  | 'SparkDestinationUnsupported'
+  | 'SparkAmountRequired'
+  | 'SparkInvoiceSendOpen';
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
 
@@ -462,6 +486,172 @@ export interface WalletBitcoinBalanceHistory {
   complete: boolean;
   /** `false` on `Bitcoin`; `true` on `BitcoinTestnet4` and `BitcoinRegtest`, where the fiat values are test values. */
   testValue: boolean;
+}
+
+// --- Spark --------------------------------------------------------------------------------------------------
+// The Breez SDK runs in the sync service of wallet-api; the device only signs (wallet-api docs/spark-spike.md). All
+// Spark routes are bearer routes and answer 403 `WalletFamilyDisabled` while the spark family is off.
+//
+// SDK values inside `request.args`, `answer`, `package` and `signature` are JSON with two tagged forms: a byte array
+// (`Uint8Array`) is `{ "$bytes": "<lower-case hex>" }`, a `bigint` is `{ "$bigint": "<decimal>" }`. The SDK's
+// `number[]` byte fields stay plain arrays.
+
+/** `PUT /wallet/spark/session` (bearer): starts or renews the device session. */
+export interface WalletSparkStartSessionRequest {
+  /** Compressed identity public key of account 1 (hex); must match the stored Spark address. */
+  identityPublicKey: string;
+}
+
+export interface WalletSparkSessionView {
+  live: boolean;
+  startedAt: string;
+  lastSeenAt: string;
+}
+
+/** Answer of `PUT /wallet/spark/session` and `GET /wallet/spark/state` (bearer). */
+export interface WalletSparkState {
+  session: WalletSparkSessionView | null;
+  wallet: { status: string; errorCode: string | null; balanceSats: number | null; syncedAt: string | null };
+}
+
+/** The job of the sync service that caused a sign request. */
+export type WalletSparkJob = 'session' | 'claim' | 'receive' | 'send';
+
+/** `spark`: the SDK's `ExternalSparkSigner`; `breez`: its `ExternalBreezSigner`. */
+export type WalletSparkSignerKind = 'spark' | 'breez';
+
+/** One pending call of the sync service's signer proxy. */
+export interface WalletSparkSignRequest {
+  id: string;
+  /** A string on the wire; anything but {@link WalletSparkJob} is refused by the device. */
+  job: WalletSparkJob | string;
+  /** Id of the receive or send request for the jobs `receive` and `send`, else null. */
+  jobRef: string | null;
+  signer: WalletSparkSignerKind | string;
+  /** SDK signer method in camelCase, e.g. `signAuthenticationChallenge`. */
+  method: string;
+  /** `{ args: [...] }`, the method arguments in the JSON encoding above. */
+  request: unknown;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** `GET /wallet/spark/sign-requests?waitSeconds=0..25` (bearer, long poll; also the session's heartbeat). */
+export interface WalletSparkSignRequests {
+  requests: WalletSparkSignRequest[];
+}
+
+/** `POST /wallet/spark/sign-requests/:id/answer` (bearer, 204): the method's result in the JSON encoding above. */
+export interface WalletSparkAnswerRequest {
+  answer: unknown;
+}
+
+/** Refusal codes the device sends; the server accepts any `^[a-z][a-z-]{0,39}$`. */
+export type WalletSparkRefusalCode = 'policy' | 'unknown-method' | 'invalid-request' | 'user-declined' | 'locked';
+
+/**
+ * `POST /wallet/spark/sign-requests/:id/refusal` (bearer, 204), and `POST /wallet/spark/send/:id/refusal` (bearer; closes
+ * a prepared send as `refused` and answers the send).
+ */
+export interface WalletSparkRefusalRequest {
+  code: WalletSparkRefusalCode;
+}
+
+export interface WalletSparkPaymentsQuery {
+  /** 0..10000, default 0. */
+  offset?: number;
+  /** 1..100, default 20. */
+  limit?: number;
+}
+
+export interface WalletSparkPayment {
+  id: string;
+  direction: string;
+  method: string;
+  status: string;
+  amountSats: number;
+  feeSats: number;
+  paidAt: string | null;
+  details: unknown;
+}
+
+/** `GET /wallet/spark/payments?offset&limit` (bearer). */
+export interface WalletSparkPayments {
+  payments: WalletSparkPayment[];
+}
+
+/** `POST /wallet/spark/receive` (bearer). */
+export interface WalletSparkCreateReceiveRequest {
+  method: 'bolt11' | 'sparkAddress';
+  amountSats?: number;
+  /** At most 639 characters. */
+  description?: string;
+}
+
+/** Answer of `POST /wallet/spark/receive` and `GET /wallet/spark/receive/:id` (bearer). */
+export interface WalletSparkReceive {
+  id: string;
+  method: 'bolt11' | 'sparkAddress' | string;
+  amountSats: number | null;
+  description: string | null;
+  /** `requested`, `ready` or `failed`. */
+  status: 'requested' | 'ready' | 'failed' | string;
+  paymentRequest: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `POST /wallet/spark/send` (bearer). */
+export interface WalletSparkCreateSendRequest {
+  /**
+   * What the user pasted or scanned: a mainnet Spark address or a mainnet BOLT11 invoice (an optional `lightning:`
+   * prefix is dropped). Anything else is refused with 400 `SparkDestinationUnsupported`.
+   */
+  destination: string;
+  amountSats?: number;
+}
+
+/**
+ * `publishing`: the sync service is publishing the signed package; `unknown`: the outcome of a publish is not known
+ * yet and is settled from the wallet's payments, never by publishing again.
+ */
+export type WalletSparkSendStatus =
+  | 'requested'
+  | 'prepared'
+  | 'signed'
+  | 'publishing'
+  | 'published'
+  | 'unknown'
+  | 'failed'
+  | 'refused'
+  | 'expired';
+
+/** Answer of `POST /wallet/spark/send` and `GET /wallet/spark/send/:id` (bearer). */
+export interface WalletSparkSend {
+  id: string;
+  destination: string;
+  amountSats: number | null;
+  status: WalletSparkSendStatus | string;
+  /** The SDK's `UnsignedTransferPackage` in the JSON encoding above, while `prepared`. */
+  package: unknown;
+  amountSat: number | null;
+  feeSat: number | null;
+  /** The SDK's `TransferTarget`. */
+  target: unknown;
+  paymentId: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  preparedAt: string | null;
+  signedAt: string | null;
+  publishedAt: string | null;
+  expiresAt: string | null;
+  updatedAt: string;
+}
+
+/** `POST /wallet/spark/send/:id/signature` (bearer): the SDK's `TransferSignature` in the JSON encoding above. */
+export interface WalletSparkSendSignatureRequest {
+  signature: { type: 'transfer'; signed: unknown };
 }
 
 // --- Proxies ------------------------------------------------------------------------------------------------

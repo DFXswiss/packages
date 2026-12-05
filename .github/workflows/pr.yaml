@@ -37,6 +37,18 @@ jobs:
         run: |
           npm install
 
+      # `npm install` rewrites a package-lock.json that no longer matches the manifests, so a stale one fails here.
+      # The manifest test runs in every run, also a reduced one; CONTRIBUTING.md, "Versioning & releases".
+      - name: Check package-lock.json and workspace manifests
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code --stat -- package-lock.json; then
+            echo '::error::npm install changed package-lock.json: it does not match the package manifests.'
+            exit 1
+          fi
+          cd packages/wallet
+          npx jest src/__tests__/workspace-manifests.test.ts
+
       - name: Determine scope
         id: scope
         env:
@@ -88,10 +100,11 @@ jobs:
 
           # Infrastructure → full. Root-level only:
           #   lerna.json, package.json, package-lock.json, tsconfig*.json (root),
-          #   .eslintrc.json, .prettierrc, and any path under .github/workflows/
+          #   .eslintrc.json, .prettierrc, any path under .github/workflows/, and
+          #   scripts/coverage-exemptions-processor.js (part of the Jest config of core, react and wallet)
           # Do NOT treat packages/*/package.json as infrastructure.
           rc=0
-          infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+)$' <<< "$diff_all") || rc=$?
+          infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+|scripts/coverage-exemptions-processor\.js)$' <<< "$diff_all") || rc=$?
           if (( rc >= 2 )); then
             echo "::error::grep failed while matching infrastructure paths (exit $rc)."
             exit 1
@@ -119,6 +132,16 @@ jobs:
 
           echo 'Reduced run: Lerna tasks for packages changed since the merge base.'
           finish changed
+
+      # Needs the PR base, so it runs here and not in the Lerna tasks; CONTRIBUTING.md, "Coverage gate".
+      - name: Check that coverage exemptions only shrink
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "$BASE"
+          node scripts/coverage-exemptions-only-shrink.mjs "origin/$BASE"
 
       - name: Run linter
         env:

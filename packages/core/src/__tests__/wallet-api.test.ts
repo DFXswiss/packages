@@ -286,6 +286,98 @@ describe('WalletApi Bitcoin', () => {
   });
 });
 
+describe('WalletApi Spark', () => {
+  const ID = '0193002d-0000-7000-8000-000000000042';
+
+  it('uses the wallet-api Spark routes with the wallet session', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    api.setSessionToken('stored');
+
+    await api.sparkStartSession({ identityPublicKey: '02ab' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/spark/session',
+      method: 'PUT',
+      data: { identityPublicKey: '02ab' },
+      token: 'stored',
+    });
+    await api.sparkEndSession('t');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/spark/session', method: 'DELETE', token: 't' });
+    await api.sparkState();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/spark/state', method: 'GET', token: 'stored' });
+
+    await api.sparkSignRequests(25);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/spark/sign-requests?waitSeconds=25',
+      method: 'GET',
+      token: 'stored',
+    });
+    await api.sparkSignRequests();
+    expect(lastCall(mock)).toMatchObject({ url: 'wallet/spark/sign-requests' });
+
+    await api.sparkAnswerSignRequest(ID, { answer: { bytes: [1] } });
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/spark/sign-requests/${ID}/answer`,
+      method: 'POST',
+      data: { answer: { bytes: [1] } },
+      token: 'stored',
+    });
+    await api.sparkRefuseSignRequest(ID, { code: 'policy' }, 't');
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/spark/sign-requests/${ID}/refusal`,
+      method: 'POST',
+      data: { code: 'policy' },
+      token: 't',
+    });
+
+    await api.sparkPayments();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/spark/payments', method: 'GET', token: 'stored' });
+    await api.sparkPayments({ offset: 20, limit: 10 });
+    expect(lastCall(mock)).toMatchObject({ url: 'wallet/spark/payments?offset=20&limit=10' });
+
+    await api.sparkCreateReceive({ method: 'bolt11', amountSats: 1000 });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/spark/receive',
+      method: 'POST',
+      data: { method: 'bolt11', amountSats: 1000 },
+      token: 'stored',
+    });
+    await api.sparkReceive(ID);
+    expect(lastCall(mock)).toEqual({ url: `wallet/spark/receive/${ID}`, method: 'GET', token: 'stored' });
+
+    await api.sparkCreateSend({ destination: 'spark1x', amountSats: 5 });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/spark/send',
+      method: 'POST',
+      data: { destination: 'spark1x', amountSats: 5 },
+      token: 'stored',
+    });
+    await api.sparkSend(ID);
+    expect(lastCall(mock)).toEqual({ url: `wallet/spark/send/${ID}`, method: 'GET', token: 'stored' });
+    await api.sparkSignSend(ID, { signature: { type: 'transfer', signed: {} } });
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/spark/send/${ID}/signature`,
+      method: 'POST',
+      data: { signature: { type: 'transfer', signed: {} } },
+      token: 'stored',
+    });
+    await api.sparkRefuseSend(ID, { code: 'user-declined' });
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/spark/send/${ID}/refusal`,
+      method: 'POST',
+      data: { code: 'user-declined' },
+      token: 'stored',
+    });
+  });
+
+  it('encodes the ids as one path segment and refuses a dot segment', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    await expect(api.sparkSend('..')).rejects.toThrow('Path segment leaves wallet-api');
+    expect(mock.request).not.toHaveBeenCalled();
+  });
+});
+
 describe('WalletApi through DfxApiClient', () => {
   it('reaches /v1/wallet/* on the API host and never sends the customer token', async () => {
     const fetchFn = jest

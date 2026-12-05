@@ -1,4 +1,5 @@
-// Public API. The Breez SDK is loaded lazily through `spark/loader.ts` only; nothing here imports it eagerly.
+// Public API. The Breez SDK's signer module is loaded lazily through `spark/loader.ts` only; nothing here imports it
+// eagerly.
 
 // Environment
 export {
@@ -147,80 +148,80 @@ export type { IdleDelay, IdleLockOptions } from './session/idle-lock';
 export { TabLock } from './session/tab-lock';
 export type { LockManagerLike } from './session/tab-lock';
 
-// Spark (Breez SDK Spark on the device; mainnet in every environment, D28)
-// The loader itself is not exported: the SDK is loaded only behind the Spark switch (`SparkWallet`/`SparkSdk.connect`).
+// Spark device signer (the Breez SDK runs in the sync service of wallet-api; this device only signs and talks only
+// to wallet-api; mainnet in every environment, D28). The loader itself is not exported: the SDK's signer module is
+// loaded only behind the Spark switch (`SparkDeviceSession.connect` / `SparkDeviceSigner.open`).
 export { SparkSdkUnavailableError } from './spark/loader';
 export {
-  SPARK_SDK_NETWORK,
-  SPARK_STORAGE_PREFIX,
-  SPARK_HISTORY_LIMIT,
-  SPARK_BOLT11_COMPLETION_TIMEOUT_SECS,
-  SparkSdk,
-  toSats,
-  toWalletPayment,
-  toSparkDeposit,
-  targetFromParsed,
-  onchainQuotes,
-  preparedFromResponse,
-  feeOf,
-  newIdempotencyKey,
-} from './spark/spark-sdk';
-export type {
-  WalletPayment,
-  WalletPaymentMethod,
-  SendTarget,
-  UnsupportedReason,
-  OnchainSpeed,
-  OnchainQuotes,
-  PreparedSend,
-  SparkSdkLoaderLike,
-  SparkConnectOptions,
-  SparkInfo,
-  SparkDeposit,
-  SparkLightningAddress,
-  SparkSendOptions,
-  SparkClaimResult,
-} from './spark/spark-sdk';
-export {
-  SPARK_CONNECT_DEADLINE_MS,
   SPARK_RETRY_BASE_MS,
   SPARK_RETRY_MAX_MS,
   SPARK_RETRY_JITTER,
-  SPARK_SEND_TIMEOUT_MS,
-  SPARK_LATE_SENT_CHECK_MS,
-  SPARK_SEND_ANSWER_MAX_MS,
-  SPARK_PENDING_CHECK_MS,
-  SPARK_PENDING_CHECKS,
-  SPARK_KNOWN_PAYMENTS,
-  SparkWallet,
   browserEnvironment,
-  classifySparkError,
   sparkRetryDelay,
-} from './spark/spark-wallet';
+} from './spark/environment';
+export type { SparkEnvironment, BrowserScope } from './spark/environment';
+export { SPARK_CODEC_MAX_DEPTH, encodeSparkJson, decodeSparkJson } from './spark/device/spark-codec';
+export {
+  SPARK_SIGNER_NETWORK,
+  SPARK_ACCOUNT_NUMBER,
+  SPARK_SIGNER_METHODS,
+  BREEZ_SIGNER_METHODS,
+  SparkDeviceSigner,
+} from './spark/device/spark-device-signer';
 export type {
-  SparkErrorClass,
-  ClassifiedSparkError,
-  SparkConnectStage,
-  SparkReport,
-  SparkEnvironment,
-  BrowserScope,
-  SparkWalletStatus,
-  SparkWalletState,
-  SparkSendOutcome,
-  SparkWalletEvents,
-  SparkWalletOptions,
-} from './spark/spark-wallet';
+  SparkSignerMethod,
+  BreezSignerMethod,
+  SparkSignerKind,
+  SparkSdkLoaderLike,
+  SparkDeviceSignerOptions,
+} from './spark/device/spark-device-signer';
+export { SPARK_SIGN_JOBS, BREEZ_PATH_ALLOW_LIST, decideSignRequest } from './spark/device/spark-sign-policy';
+export type {
+  SparkSignJob,
+  StartedReceive,
+  SparkSignContext,
+  DecodedSignRequest,
+  SparkRefusalReason,
+  SparkSignDecision,
+} from './spark/device/spark-sign-policy';
+export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
+export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
+export type { Bolt11Info } from './spark/device/bolt11';
+export {
+  SparkSendMismatchError,
+  parseSparkDestination,
+  confirmedAmountSats,
+  checkSparkSend,
+  byteArrayHex,
+} from './spark/device/spark-send-check';
+export type { SparkDestination, SparkSendConfirmation, SparkSendMismatch } from './spark/device/spark-send-check';
+export {
+  SPARK_POLL_WAIT_SECONDS,
+  SPARK_DEFER_MS,
+  SPARK_REQUEST_POLL_MS,
+  SPARK_RECEIVE_TIMEOUT_MS,
+  SPARK_SEND_PREPARE_TIMEOUT_MS,
+  SPARK_MAX_STARTED,
+  SparkDeviceSession,
+} from './spark/device/spark-device-session';
+export type {
+  SparkDeviceStatus,
+  SparkDeviceStopReason,
+  SparkDeviceState,
+  SparkSignOutcome,
+  SparkDeviceSessionEvents,
+  SparkDeviceSessionOptions,
+  SparkPreparedSend,
+  SparkSendRequest,
+} from './spark/device/spark-device-session';
 export type {
   BreezSdkModule,
-  BreezSdkInstance,
-  SdkAmount,
-  SdkConfig,
-  SdkDepositInfo,
-  SdkEvent,
-  SdkInputType,
+  SdkBytes,
+  SdkExternalSigners,
   SdkLnurlPayRequestDetails,
-  SdkOnchainFeeQuote,
-  SdkPayment,
-  SdkPrepareLnurlPayResponse,
-  SdkPrepareSendPaymentResponse,
+  SdkPreparedTransfer,
+  SdkPrepareTransferRequest,
+  SdkSignerHandle,
+  SdkTransferTarget,
+  SdkUnsignedTransferPackage,
 } from './spark/sdk-types';

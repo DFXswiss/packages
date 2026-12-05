@@ -32,4 +32,6 @@ module.exports = {
     global: FULL,
     ...Object.fromEntries(exemptions.map((file) => [path.join(__dirname, file), REPORTED_ONLY])),
   },
+  // Fails the coverage run while an exempt file already reaches 100 % on every metric: the list only shrinks.
+  testResultsProcessor: path.join(__dirname, '../../scripts/coverage-exemptions-processor.js'),
 };
