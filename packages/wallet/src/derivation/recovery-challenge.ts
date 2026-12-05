@@ -104,9 +104,10 @@ function normalizeWord(word: string): string {
 }
 
 /**
- * Whether `answer` is the word at the 1-based `position` of `words`. Leading and trailing spaces and upper case are
- * ignored (a typed answer, BIP-39 words are lower case); anything else, an empty answer or a position outside the
- * list is wrong.
+ * Whether `answer` is the word at the 1-based `position` of `words`. Both sides are NFKD-normalised as BIP-39 does
+ * (so composed and decomposed accents and fullwidth letters compare equal), and leading and trailing spaces and upper
+ * case are ignored (BIP-39 words are lower case); anything else, an empty answer or a position outside the list is
+ * wrong.
  */
 export function checkRecoveryWord(words: readonly string[], position: number, answer: string): boolean {
   if (!isWordList(words) || typeof answer !== 'string') return false;

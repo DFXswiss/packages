@@ -182,6 +182,17 @@ describe('checkRecoveryWord', () => {
     expect(checkRecoveryWord(WORDS, 12, 'ACCIDENT')).toBe(true);
   });
 
+  it('compares NFKD-normalised words, as BIP-39 does', () => {
+    const composed = 'café';
+    const decomposed = 'café';
+    const fullwidth = 'ａｂｏｕｔ';
+    expect(composed).not.toBe(decomposed);
+    expect(checkRecoveryWord([composed], 1, decomposed)).toBe(true);
+    expect(checkRecoveryWord([decomposed], 1, composed)).toBe(true);
+    expect(checkRecoveryWord(WORDS, 4, fullwidth)).toBe(true);
+    expect(checkRecoveryWord([composed], 1, 'cafe')).toBe(false);
+  });
+
   it('rejects another word, a word of another position and an empty answer', () => {
     expect(checkRecoveryWord(WORDS, 4, 'above')).toBe(false);
     expect(checkRecoveryWord(WORDS, 4, 'abou')).toBe(false);
