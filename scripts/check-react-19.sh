@@ -48,5 +48,7 @@ for ws in packages/react packages/react-components; do
   ')
 done
 
-npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies
-EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react
+# Without the Nx cache: a cached React 18 result must not stand in for the React 19 build or test.
+npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components
+npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies --skip-nx-cache
+EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react --skip-nx-cache
