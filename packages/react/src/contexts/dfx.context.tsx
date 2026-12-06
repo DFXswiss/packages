@@ -6,6 +6,7 @@ import { SessionContextProvider, SessionContextProviderProps } from './session.c
 import { UserContextProvider } from './user.context';
 import { FiatContextProvider } from './fiat.context';
 import { LanguageContextProvider } from './language.context';
+import type { JSX } from 'react';
 
 type DfxContextProviderProps = SessionContextProviderProps & PropsWithChildren & AssetContextProviderProps;
 

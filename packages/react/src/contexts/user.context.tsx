@@ -6,6 +6,7 @@ import { useAuthContext } from './auth.context';
 import { Language } from '../definitions/language';
 import { Fiat } from '../definitions/fiat';
 import { TransactionFilterKey } from '../definitions/transaction';
+import type { JSX } from 'react';
 
 interface UserInterface {
   user?: User;

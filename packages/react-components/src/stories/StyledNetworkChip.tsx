@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 interface StyledNetworkChipProps {
   network: string;
   isActive: boolean;

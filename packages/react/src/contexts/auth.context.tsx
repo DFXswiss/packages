@@ -3,6 +3,7 @@ import { createContext, PropsWithChildren, useCallback, useContext, useEffect, u
 import { Jwt } from '../definitions/jwt';
 import { Session } from '../definitions/session';
 import { useStore } from '../hooks/store.hook';
+import type { JSX } from 'react';
 
 interface AuthInterface {
   session?: Session;
@@ -24,7 +25,7 @@ export function AuthContextProvider(props: PropsWithChildren): JSX.Element {
   const [isInitialized, setIsInitialized] = useState(false);
   const [jwt, setJwt] = useState<Jwt>();
 
-  const tokenRef = useRef<string>();
+  const tokenRef = useRef<string | undefined>(undefined);
 
   const isLoggedIn = tokenRef.current != null && !isExpired();
 

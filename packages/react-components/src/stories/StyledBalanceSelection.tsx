@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import StyledBalance from './StyledBalance';
 import { useState } from 'react';
 import DfxIcon, { IconColor, IconSize, IconVariant } from './DfxIcon';
+import type { JSX } from 'react';
 
 interface StyledBalanceSelectionProps {
   balances: {

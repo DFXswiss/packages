@@ -1,6 +1,7 @@
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { Fiat } from '../definitions/fiat';
 import { useFiat } from '../hooks/fiat.hook';
+import type { JSX } from 'react';
 
 interface FiatInterface {
   currencies?: Fiat[];

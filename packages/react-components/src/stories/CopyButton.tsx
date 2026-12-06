@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { IconColor, IconVariant } from './DfxIcon';
 import StyledIconButton from './StyledIconButton';
+import type { JSX } from 'react';
 
 interface CopyButtonProps {
   onCopy: () => void;

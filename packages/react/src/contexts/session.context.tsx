@@ -4,6 +4,7 @@ import { ApiError } from '../definitions/error';
 import { useApiSession } from '../hooks/api-session.hook';
 import { useAuthContext } from './auth.context';
 import { AuthWalletType } from '../definitions/auth';
+import type { JSX } from 'react';
 
 export interface SessionInterface {
   address?: string;

@@ -2,6 +2,7 @@ import { createContext, PropsWithChildren, useCallback, useContext, useEffect, u
 import { CreateBankAccount, UpdateBankAccount, useBankAccount } from '../hooks/bank-account.hook';
 import { BankAccount } from '../definitions/bank-account';
 import { useApiSession } from '../hooks/api-session.hook';
+import type { JSX } from 'react';
 
 interface BankAccountInterface {
   bankAccounts?: BankAccount[];

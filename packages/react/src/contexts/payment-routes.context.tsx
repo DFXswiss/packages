@@ -14,6 +14,7 @@ import {
 import { usePaymentRoutes } from '../hooks/payment-routes.hook';
 import { ApiError } from '../definitions/error';
 import { useUserContext } from './user.context';
+import type { JSX } from 'react';
 
 interface PaymentRoutesInterface {
   paymentRoutes?: PaymentRoutes;

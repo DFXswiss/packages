@@ -3,6 +3,7 @@ import DfxIcon, { IconColor, IconSize, IconVariant } from './DfxIcon';
 import { AlignContent, ThemeContext } from './StyledDataTable';
 import StyledInfoText, { StyledInfoTextSize } from './StyledInfoText';
 import StyledLoadingSpinner, { SpinnerSize, SpinnerVariant } from './StyledLoadingSpinner';
+import type { JSX } from 'react';
 
 interface ExpansionItem {
   label: string;
