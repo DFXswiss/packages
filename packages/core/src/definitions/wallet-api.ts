@@ -171,8 +171,9 @@ export interface WalletApiRefusal {
 
 /**
  * The refusal of a wallet-api payment route, or `undefined` when `error` is none: another error, a network error,
- * or an answer of a wallet-api that does not send `userMessage` and `retryable` yet (then nothing about a retry is
- * known).
+ * a code outside wallet-api's catalog (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`,
+ * `WalletFamilyDisabled` come without `userMessage` and `retryable`), or an answer of a wallet-api that does not send
+ * them yet. Then nothing about a retry is known.
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;

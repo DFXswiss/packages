@@ -234,65 +234,6 @@ describe('WalletApi Bitcoin', () => {
       token: 's',
     });
   });
-});
-
-describe('walletApiRefusal', () => {
-  it('reads the user message, retry hint and payment of a refusal of the payment routes', () => {
-    expect(
-      walletApiRefusal(
-        new ApiException(
-          409,
-          'PaymentUnresolved',
-          'PaymentUnresolved',
-          undefined,
-          true,
-          'p',
-          'Another payment is being sent.',
-        ),
-      ),
-    ).toEqual({
-      statusCode: 409,
-      code: 'PaymentUnresolved',
-      userMessage: 'Another payment is being sent.',
-      retryable: true,
-      prepareId: 'p',
-    });
-    expect(
-      walletApiRefusal(
-        new ApiException(410, 'PrepareExpired', 'PrepareExpired', undefined, false, undefined, 'Expired.'),
-      ),
-    ).toEqual({
-      statusCode: 410,
-      code: 'PrepareExpired',
-      userMessage: 'Expired.',
-      retryable: false,
-    });
-    // A plain object with the fields (an error of another copy of the package) counts.
-    expect(
-      walletApiRefusal({ statusCode: 422, code: 'BroadcastRejected', userMessage: 'Refused.', retryable: false }),
-    ).toEqual({
-      statusCode: 422,
-      code: 'BroadcastRejected',
-      userMessage: 'Refused.',
-      retryable: false,
-    });
-  });
-
-  it('answers undefined for anything that is no refusal with a retry hint', () => {
-    for (const error of [
-      undefined,
-      null,
-      'PaymentUnresolved',
-      new Error('boom'),
-      new ApiException(0, 'Network error'),
-      new ApiException(409, 'PrepareExpired', 'PrepareExpired'),
-      new ApiException(409, 'PaymentUnresolved', 'PaymentUnresolved', undefined, true),
-      { statusCode: 409, userMessage: 'Wait.', retryable: true },
-      { code: 'X', userMessage: 'Wait.', retryable: true },
-    ]) {
-      expect(walletApiRefusal(error)).toBeUndefined();
-    }
-  });
 
   it('types the mainnet balance history with period and testValue false', async () => {
     const history: WalletBitcoinBalanceHistory = {
@@ -365,6 +306,66 @@ describe('walletApiRefusal', () => {
 
     await api.bitcoinBalanceHistory('BitcoinTestnet4', request, 'other');
     expect(lastCall(mock)).toMatchObject({ url: 'wallet/bitcoin/BitcoinTestnet4/balance-history', token: 'other' });
+  });
+});
+
+describe('walletApiRefusal', () => {
+  it('reads the user message, retry hint and payment of a refusal of the payment routes', () => {
+    expect(
+      walletApiRefusal(
+        new ApiException(
+          409,
+          'PaymentUnresolved',
+          'PaymentUnresolved',
+          undefined,
+          true,
+          'p',
+          'Another payment is being sent.',
+        ),
+      ),
+    ).toEqual({
+      statusCode: 409,
+      code: 'PaymentUnresolved',
+      userMessage: 'Another payment is being sent.',
+      retryable: true,
+      prepareId: 'p',
+    });
+    expect(
+      walletApiRefusal(
+        new ApiException(410, 'PrepareExpired', 'PrepareExpired', undefined, false, undefined, 'Expired.'),
+      ),
+    ).toEqual({
+      statusCode: 410,
+      code: 'PrepareExpired',
+      userMessage: 'Expired.',
+      retryable: false,
+    });
+    // A plain object with the fields (an error of another copy of the package) counts.
+    expect(
+      walletApiRefusal({ statusCode: 422, code: 'BroadcastRejected', userMessage: 'Refused.', retryable: false }),
+    ).toEqual({
+      statusCode: 422,
+      code: 'BroadcastRejected',
+      userMessage: 'Refused.',
+      retryable: false,
+    });
+  });
+
+  it('answers undefined for anything that is no refusal with a retry hint', () => {
+    for (const error of [
+      undefined,
+      null,
+      'PaymentUnresolved',
+      new Error('boom'),
+      new ApiException(0, 'Network error'),
+      new ApiException(409, 'PrepareExpired', 'PrepareExpired'),
+      new ApiException(409, 'PaymentUnresolved', 'PaymentUnresolved', undefined, true),
+      { statusCode: 401, code: 'SessionInvalid', message: 'SessionInvalid' },
+      { statusCode: 409, userMessage: 'Wait.', retryable: true },
+      { code: 'X', userMessage: 'Wait.', retryable: true },
+    ]) {
+      expect(walletApiRefusal(error)).toBeUndefined();
+    }
   });
 });
 

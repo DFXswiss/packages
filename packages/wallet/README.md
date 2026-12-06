@@ -314,10 +314,13 @@ wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): i
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
 and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:
 
-- Every refusal of `account`, `prepare` and `submit` is an `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409
-  `PaymentUnresolved`); `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code,
-  userMessage, retryable, prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when `retryable` is true. A
-  refusal without `userMessage` and `retryable` comes from a wallet-api that does not send it yet; nothing about a retry is known then.
+- Every refusal with a code that `account`, `prepare` and `submit` raise themselves (wallet-api's catalog) is an
+  `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
+  route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
+  them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
+  prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+  `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
+  wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes such a refusal as wallet-api's stored outcome of the `prepareId`: `BitcoinSubmitError` with code
   `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502 `BroadcastFailed` is not
   retried. Only a refusal wallet-api marks `retryable` on a 5xx (503 `SpendLockBusy`) is retried in the loop.

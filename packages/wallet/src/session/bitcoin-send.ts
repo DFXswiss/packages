@@ -86,7 +86,8 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  * `BitcoinSend.submit(error.prepared, error.signed)` again (same `prepareId`, idempotent on wallet-api); it must
  * never start a new `send()` or `prepare()` for the same payment, which would spend other UTXOs and pay twice.
  *
- * For an answer without `retryable` (a wallet-api that does not send it, or a proxy):
+ * For an answer without `retryable` (a code outside wallet-api's catalog such as 401 `SessionInvalid`, a wallet-api
+ * that does not send it, or a proxy):
  * - `submit-unknown`: the outcome is unknown (network error, 5xx, or the server answered with another txid);
  *   the transaction may have been broadcast. Resubmit, or look for `signed.txid` on chain.
  * - `submit-refused`: wallet-api refused with a 4xx, and no earlier attempt for this `prepareId` (in this
@@ -94,12 +95,12 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  *   After any lost answer for the same `prepareId`, such a 4xx (e.g. 410 `PrepareExpired`, 404 `PrepareNotFound`)
  *   is reported as `submit-unknown`, because the earlier attempt may have broadcast the transaction.
  *
- * A wallet-api that owns the payment life cycle answers every refusal of its payment routes with `retryable`
- * (`refusal`): that answer is the stored outcome of this `prepareId`, so it is `submit-refused` also after a lost
- * answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. A network error, a 5xx
- * without `retryable`, or a retryable 5xx refusal that outlasts the attempts stays `submit-unknown`. Show `refusal.userMessage`; offer to submit again only when
- * `refusal.retryable` is true (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
- * sent).
+ * A wallet-api that owns the payment life cycle answers every code its payment routes raise themselves (its catalog)
+ * with `retryable` (`refusal`): that answer is the stored outcome of this `prepareId`, so it is `submit-refused` also
+ * after a lost answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. A network error,
+ * a 5xx without `retryable`, or a retryable 5xx refusal that outlasts the attempts stays `submit-unknown`. Show
+ * `refusal.userMessage`; offer to submit again only when `refusal.retryable` is true (for example 409
+ * `PaymentUnresolved`: another payment of the wallet is still being sent).
  */
 export class BitcoinSubmitError extends WalletError {
   /** The submit answer, when the server answered with another txid. */
