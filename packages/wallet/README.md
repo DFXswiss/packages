@@ -309,6 +309,10 @@ unknown outcome; the `BitcoinSend` remembers lost answers per `prepareId`, so a 
 `PrepareExpired`) stays `submit-unknown`. When resuming from a new instance, pass
 `send.submit(prepared, signed, { outcomeUnknown: true })`.
 
+wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
+its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
+and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own.
+
 ```typescript
 import { DfxApiClient } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, PasskeyCeremonies, WalletApiAuth } from '@dfx.swiss/wallet';
