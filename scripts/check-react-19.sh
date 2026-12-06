@@ -5,7 +5,8 @@
 # `npx lerna run build` and `npx lerna run test` use. This script switches both workspaces to React 19 and its
 # types, checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
 # resolve the root's React, 17 through Storybook, as on develop), then builds and tests them. It changes the two
-# package.json files and package-lock.json while it runs and restores them, node_modules and dist/ at the end.
+# package.json files and package-lock.json while it runs; at the end it restores them and node_modules and cleans
+# dist/ of both packages.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,10 +25,12 @@ restore() {
 }
 trap restore EXIT
 
+# Exact versions: the check must not change with a new release of React or its types (@dfx.swiss/react still builds
+# with TypeScript 4.9, which newer @types/react releases need not support). Raise them on purpose.
 for ws in packages/react packages/react-components; do
   npm pkg set -w "$ws" \
-    devDependencies.react='^19.0.0' devDependencies.react-dom='^19.0.0' \
-    'devDependencies.@types/react'='^19.0.0' 'devDependencies.@types/react-dom'='^19.0.0'
+    devDependencies.react='19.3.1' devDependencies.react-dom='19.3.1' \
+    'devDependencies.@types/react'='19.3.3' 'devDependencies.@types/react-dom'='19.3.0'
 done
 npm install --no-audit --no-fund
 
