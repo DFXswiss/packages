@@ -326,7 +326,9 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `AmountInvalid` and its user message; only what is no whole number of sats at all (negative, fractional) is refused
   on the device.
 - `outcome(prepareId)` reads the stored outcome of a payment by its id alone (after a reload, a new login, or a lost
-  answer); 409 `PaymentNotSubmitted` means wallet-api never received it and nothing was sent.
+  answer); 409 `PaymentNotSubmitted` means wallet-api never received it and nothing was sent, and wallet-api ends the
+  prepared payment with that answer (a later submit of it answers 410), so start a new payment. A payment this device
+  still holds signed is submitted again instead.
 - `receiveAccount()` derives the first `RECEIVE_ADDRESS_COUNT` (50) receive addresses on this device and lets
   wallet-api run the gap-limit scan: the answer names `receiveIndex`, `receiveAddress`, `receiveAddressReused`,
   `unresolvedPayment` and `outgoing`. wallet-api watches only the addresses the gap limit needs and never gets a key.

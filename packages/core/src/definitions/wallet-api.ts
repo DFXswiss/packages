@@ -557,7 +557,8 @@ export interface WalletBitcoinPrepare {
 /**
  * `POST /wallet/bitcoin/:blockchain/submit` (bearer): at most one of `transactionHex` or `psbt` (signed). Without
  * either, wallet-api answers the stored outcome of the prepared payment (409 `PaymentNotSubmitted` when its signed
- * transaction never arrived, so nothing was sent).
+ * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
+ * answers 410).
  */
 export type WalletBitcoinSubmitRequest = { prepareId: string } & (
   | { transactionHex: string; psbt?: never }

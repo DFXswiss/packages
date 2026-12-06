@@ -197,7 +197,9 @@ export class BitcoinSend {
   /**
    * The stored outcome of a submitted payment by its `prepareId` alone, without the signed transaction (after a
    * reload, a new login, or a lost answer): `status` `queued`, `broadcast` or `confirmed`. A refusal is wallet-api's
-   * `ApiException`; read it with `walletApiRefusal` (409 `PaymentNotSubmitted`: never received, nothing was sent).
+   * `ApiException`; read it with `walletApiRefusal`. 409 `PaymentNotSubmitted`: never received, nothing was sent, and
+   * wallet-api ends the prepared payment with this answer (a later submit of it answers 410), so start a new payment.
+   * Do not use it as a status check for a payment this device still holds signed: submit that one instead.
    */
   outcome(prepareId: string): Promise<WalletBitcoinSubmitResponse> {
     return this.options.api.bitcoinSubmit(this.blockchain, { prepareId }, this.options.token);
