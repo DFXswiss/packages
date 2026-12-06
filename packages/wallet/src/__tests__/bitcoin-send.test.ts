@@ -1,5 +1,5 @@
 import type { WalletApi, WalletBitcoinPrepare } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
+import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { Transaction } from '@scure/btc-signer';
 import { base64 } from '@scure/base';
 import { KeyRing } from '../derivation/keyring';
@@ -641,6 +641,27 @@ describe('BitcoinSend', () => {
       prepareId: 'other-prepare',
     });
     expect(blocked.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the amount rule to wallet-api: 0 is sent, and its refusal carries the user message', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinPrepare.mockRejectedValueOnce(
+      new ApiException(400, 'AmountInvalid', 'AmountInvalid', undefined, false, undefined, 'Enter a valid amount.'),
+    );
+    const error = await sender(api)
+      .prepare({ ...PARAMS, amount: 0 })
+      .catch((e) => e);
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      expect.objectContaining({ amount: '0' }),
+      undefined,
+    );
+    expect(walletApiRefusal(error)).toMatchObject({ code: 'AmountInvalid', userMessage: 'Enter a valid amount.' });
+    // A negative or fractional amount is no amount in sats at all: refused on this device before any request.
+    for (const amount of [-1, 1.5]) {
+      await expect(sender(api).prepare({ ...PARAMS, amount })).rejects.toMatchObject({ code: 'invalid-amount' });
+    }
+    expect(api.bitcoinPrepare).toHaveBeenCalledTimes(1);
   });
 
   it('reads the outcome of a payment by its prepare id alone', async () => {

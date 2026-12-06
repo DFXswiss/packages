@@ -76,11 +76,15 @@ export function useApi(): ApiInterface {
             .json()
             .catch(() => null)
             .then((body: Partial<ApiError> | null) => {
+              // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment and its user sentence.
               throw new ApiException(
                 body?.statusCode ?? response.status,
                 body?.message ?? response.statusText ?? 'Unknown error',
                 body?.code,
                 body?.switchToCode,
+                typeof body?.retryable === 'boolean' ? body.retryable : undefined,
+                typeof body?.prepareId === 'string' ? body.prepareId : undefined,
+                typeof body?.userMessage === 'string' ? body.userMessage : undefined,
               );
             });
         });

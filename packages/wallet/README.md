@@ -304,10 +304,11 @@ same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, unt
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
 txid, it throws `BitcoinSubmitError` with code `submit-unknown`, carrying `prepared` and `signed`. Call
 `send.submit(error.prepared, error.signed)` again on the same `BitcoinSend`, or look for `error.signed.txid` on
-chain. `submit-refused` (a 4xx, nothing broadcast) is only reported while no attempt for that `prepareId` had an
-unknown outcome; the `BitcoinSend` remembers lost answers per `prepareId`, so a 4xx on a resume (e.g. 410
-`PrepareExpired`) stays `submit-unknown`. When resuming from a new instance, pass
-`send.submit(prepared, signed, { outcomeUnknown: true })`.
+chain. For an answer without `retryable` (a wallet-api that does not send it, or a proxy): `submit-refused` (a 4xx,
+nothing broadcast) is only reported while no attempt for that `prepareId` had an unknown outcome; the `BitcoinSend`
+remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `PrepareExpired`) stays
+`submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
+A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
@@ -321,7 +322,9 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502 `BroadcastFailed` is not
   retried. Only a refusal wallet-api marks `retryable` on a 5xx (503 `SpendLockBusy`) is retried in the loop.
 - `prepare` (and so `send()`) answers 409 `PaymentUnresolved` while another payment of the wallet is `queued`; that
-  covers the bank sale too.
+  covers the bank sale too. The amount rule is wallet-api's: an amount of 0 is sent and refused there with
+  `AmountInvalid` and its user message; only what is no whole number of sats at all (negative, fractional) is refused
+  on the device.
 - `outcome(prepareId)` reads the stored outcome of a payment by its id alone (after a reload, a new login, or a lost
   answer); 409 `PaymentNotSubmitted` means wallet-api never received it and nothing was sent.
 - `receiveAccount()` derives the first `RECEIVE_ADDRESS_COUNT` (50) receive addresses on this device and lets

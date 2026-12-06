@@ -86,16 +86,18 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  * `BitcoinSend.submit(error.prepared, error.signed)` again (same `prepareId`, idempotent on wallet-api); it must
  * never start a new `send()` or `prepare()` for the same payment, which would spend other UTXOs and pay twice.
  *
+ * For an answer without `retryable` (a wallet-api that does not send it, or a proxy):
  * - `submit-unknown`: the outcome is unknown (network error, 5xx, or the server answered with another txid);
  *   the transaction may have been broadcast. Resubmit, or look for `signed.txid` on chain.
  * - `submit-refused`: wallet-api refused with a 4xx, and no earlier attempt for this `prepareId` (in this
  *   `BitcoinSend`, or marked with `{ outcomeUnknown: true }`) had an unknown outcome; nothing was broadcast.
- *   After any lost answer for the same `prepareId`, a 4xx (e.g. 410 `PrepareExpired`, 404 `PrepareNotFound`)
+ *   After any lost answer for the same `prepareId`, such a 4xx (e.g. 410 `PrepareExpired`, 404 `PrepareNotFound`)
  *   is reported as `submit-unknown`, because the earlier attempt may have broadcast the transaction.
  *
- * A wallet-api that owns the payment life cycle answers every refusal with `retryable` (`refusal`): that answer is
- * the stored outcome of this `prepareId`, so it is `submit-refused` also after a lost answer, and also for a final
- * 5xx such as 502 `BroadcastFailed`, which is not retried. Show `refusal.userMessage`; offer to submit again only when
+ * A wallet-api that owns the payment life cycle answers every refusal of its payment routes with `retryable`
+ * (`refusal`): that answer is the stored outcome of this `prepareId`, so it is `submit-refused` also after a lost
+ * answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. A network error, a 5xx
+ * without `retryable`, or a retryable 5xx refusal that outlasts the attempts stays `submit-unknown`. Show `refusal.userMessage`; offer to submit again only when
  * `refusal.retryable` is true (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
  * sent).
  */
@@ -245,10 +247,13 @@ export class BitcoinSend {
   /**
    * Submits the signed transaction (raw hex) under the same `prepareId`; wallet-api answers a repeat with
    * `alreadySubmitted: true` and broadcasts at most once. Retries network errors (status 0), 408, 429 and 5xx with
-   * backoff, at most `submitAttempts` times and only while the prepare is valid. Throws {@link BitcoinSubmitError}:
-   * `submit-refused` for a 4xx when no attempt for this `prepareId` had an unknown outcome before, `submit-unknown`
-   * when the outcome stays unknown, the server answers with another txid, or a 4xx follows an unknown outcome.
-   * On either, call `submit(error.prepared, error.signed)` again, never `send()`.
+   * backoff, at most `submitAttempts` times and only while the prepare is valid; a refusal with `retryable` false is
+   * never retried. Throws {@link BitcoinSubmitError}: `submit-refused` with `refusal` for every refusal with
+   * `retryable` (wallet-api's stored outcome, also after a lost answer) except a retryable 5xx, which is retried;
+   * for an answer without `retryable`, `submit-refused` for a 4xx when no attempt for this `prepareId` had an
+   * unknown outcome before; `submit-unknown` when the outcome stays unknown, the server answers with another txid,
+   * or a 4xx without `retryable` follows an unknown outcome. Never call `send()` again for the same payment; submit
+   * the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
    *
    * Unknown outcomes are remembered per `prepareId` in this instance. When resuming with a new instance (e.g.
    * after a reload), pass `{ outcomeUnknown: true }` if an earlier attempt ended in `submit-unknown`.
@@ -577,7 +582,9 @@ function prepareRequest(params: BitcoinSendParams): WalletBitcoinPrepareRequest 
     addresses: params.addresses,
     changeAddress: params.changeAddress,
     destination: params.destination,
-    amount: params.amount === 'max' ? 'max' : toSats(params.amount, 'amount').toString(),
+    // 0 goes to wallet-api, which refuses it with `AmountInvalid` and its user message (the amount rule is the
+    // service's); a prepare it answered for 0 would still be refused by the verification on this device.
+    amount: params.amount === 'max' ? 'max' : toSats(params.amount, 'amount', true).toString(),
     ...(params.rbf !== undefined ? { rbf: params.rbf } : {}),
     ...(params.includeUnconfirmed !== undefined ? { includeUnconfirmed: params.includeUnconfirmed } : {}),
     ...(params.allowOwnDestination !== undefined ? { allowOwnDestination: params.allowOwnDestination } : {}),
