@@ -179,8 +179,10 @@ or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
 dependencies accepting 18 and 19, so an app installs a single React. Never list them as normal dependencies again.
 The lock file installs React 18 and its types as dev dependencies, which `npx lerna run build` and
 `npx lerna run test` use. `bash scripts/check-react-19.sh` switches both workspaces to React 19 and its types,
-checks that each resolves exactly that React, builds both packages and runs the tests of `@dfx.swiss/react`;
-it restores the manifests, the lock file and `node_modules` at the end. PR CI runs it as its last step
+checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
+resolve the root's React, 17 through Storybook), builds both packages and runs the tests of `@dfx.swiss/react`
+without caches; it restores the manifests, the lock file, `node_modules` and `dist/` at the end. PR CI runs it
+as its last step
 (`Build and test the React packages on React 19`). Code in these packages compiles with both majors' types:
 import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
 `src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.

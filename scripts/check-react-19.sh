@@ -3,8 +3,9 @@
 #
 # Both packages accept React 18 and 19 as peer dependencies. The lock file installs React 18, the dev dependency
 # `npx lerna run build` and `npx lerna run test` use. This script switches both workspaces to React 19 and its
-# types, checks that each of them resolves exactly that React, then builds and tests them. It changes the two
-# package.json files and package-lock.json while it runs and restores them (and node_modules) at the end.
+# types, checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
+# resolve the root's React, 17 through Storybook, as on develop), then builds and tests them. It changes the two
+# package.json files and package-lock.json while it runs and restores them, node_modules and dist/ at the end.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,6 +19,8 @@ restore() {
   for f in "${FILES[@]}"; do cp "$BACKUP/$f" "$f"; done
   rm -rf "$BACKUP"
   npm install --no-audit --no-fund >/dev/null
+  # the React 19 build must not stay in dist/ as if it were the regular one
+  npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components >/dev/null
 }
 trap restore EXIT
 
@@ -51,4 +54,5 @@ done
 # Without the Nx cache: a cached React 18 result must not stand in for the React 19 build or test.
 npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components
 npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies --skip-nx-cache
-EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react --skip-nx-cache
+# --no-cache: ts-jest must type-check the tests against the React 19 types, not reuse a React 18 transform.
+EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react --skip-nx-cache -- --no-cache
