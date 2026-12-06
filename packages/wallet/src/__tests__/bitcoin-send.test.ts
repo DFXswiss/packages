@@ -664,6 +664,28 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinPrepare).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a lost answer unknown when a retryable refusal follows that says nothing about this payment', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit
+      .mockRejectedValueOnce(new ApiException(0, 'Network error'))
+      .mockRejectedValueOnce(refusal(409, 'PaymentUnresolved', true, 'other-prepare'));
+    const send = sender(api);
+    const error = await submitError(send.send(PARAMS, CONFIRM));
+    // The first attempt may still be queued once the other payment left `queued`: not "nothing was sent".
+    expect(error.code).toBe('submit-unknown');
+    expect(error.refusal).toMatchObject({ code: 'PaymentUnresolved', retryable: true, prepareId: 'other-prepare' });
+    // The lost answer is still remembered: a later 4xx without retryable stays unknown too.
+    api.bitcoinSubmit.mockReset();
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(401, 'SessionInvalid', 'SessionInvalid'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-unknown');
+    // A final refusal is the stored outcome and ends the memory.
+    api.bitcoinSubmit.mockRejectedValueOnce(refusal(410, 'PrepareExpired', false));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-refused');
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(401, 'SessionInvalid', 'SessionInvalid'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-refused');
+  });
+
   it('reads the outcome of a payment by its prepare id alone', async () => {
     const prepare = serverPrepare();
     const api = fakeApi(prepare);

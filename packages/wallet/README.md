@@ -321,9 +321,12 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
   `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
-- `submit` takes such a refusal as wallet-api's stored outcome of the `prepareId`: `BitcoinSubmitError` with code
-  `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502 `BroadcastFailed` is not
-  retried. Only a refusal wallet-api marks `retryable` on a 5xx (503 `SpendLockBusy`) is retried in the loop.
+- `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
+  `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
+  `BroadcastFailed` is not retried. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
+  `SpendLockBusy`) is retried. Any other retryable refusal (409 `PaymentUnresolved`) says nothing about an earlier
+  attempt of the same payment: `submit-refused` when no attempt had an unknown outcome, else `submit-unknown`, each
+  with `refusal`.
 - `prepare` (and so `send()`) answers 409 `PaymentUnresolved` while another payment of the wallet is `queued`; that
   covers the bank sale too. The amount rule is wallet-api's: an amount of 0 is sent and refused there with
   `AmountInvalid` and its user message; only what is no whole number of sats at all (negative, fractional) is refused

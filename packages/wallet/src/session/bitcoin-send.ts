@@ -96,11 +96,17 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  *   is reported as `submit-unknown`, because the earlier attempt may have broadcast the transaction.
  *
  * A wallet-api that owns the payment life cycle answers every code its payment routes raise themselves (its catalog)
- * with `retryable` (`refusal`): that answer is the stored outcome of this `prepareId`, so it is `submit-refused` also
- * after a lost answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. A network error,
- * a 5xx without `retryable`, or a retryable 5xx refusal that outlasts the attempts stays `submit-unknown`. Show
- * `refusal.userMessage`; offer to submit again only when `refusal.retryable` is true (for example 409
- * `PaymentUnresolved`: another payment of the wallet is still being sent).
+ * with `retryable` (`refusal`):
+ * - A final refusal (`retryable` false) is the stored outcome of this `prepareId`: `submit-refused`, also after a lost
+ *   answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried.
+ * - A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503 `SpendLockBusy`) is retried; one
+ *   that outlasts the attempts stays `submit-unknown`.
+ * - Any other retryable refusal (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
+ *   sent) says nothing about an earlier attempt of this `prepareId`: `submit-refused` when no attempt had an unknown
+ *   outcome, else `submit-unknown`, each with `refusal`.
+ *
+ * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one;
+ * offer to submit again only on `submit-unknown` or when `refusal.retryable` is true.
  */
 export class BitcoinSubmitError extends WalletError {
   /** The submit answer, when the server answered with another txid. */
@@ -251,11 +257,11 @@ export class BitcoinSend {
    * Submits the signed transaction (raw hex) under the same `prepareId`; wallet-api answers a repeat with
    * `alreadySubmitted: true` and broadcasts at most once. Retries network errors (status 0), 408, 429 and 5xx with
    * backoff, at most `submitAttempts` times and only while the prepare is valid; a refusal with `retryable` false is
-   * never retried. Throws {@link BitcoinSubmitError}: `submit-refused` with `refusal` for every refusal with
-   * `retryable` (wallet-api's stored outcome, also after a lost answer) except a retryable 5xx, which is retried;
-   * for an answer without `retryable`, `submit-refused` for a 4xx when no attempt for this `prepareId` had an
-   * unknown outcome before; `submit-unknown` when the outcome stays unknown, the server answers with another txid,
-   * or a 4xx without `retryable` follows an unknown outcome. Never call `send()` again for the same payment; submit
+   * never retried. Throws {@link BitcoinSubmitError}: `submit-refused` with `refusal` for a final refusal (wallet-api's
+   * stored outcome, also after a lost answer); a retryable refusal on a status this loop retries (408, 429, 5xx) is
+   * retried; any other retryable refusal (409 `PaymentUnresolved`) and any 4xx without `retryable` are
+   * `submit-refused` when no attempt for this `prepareId` had an unknown outcome before, else `submit-unknown`;
+   * `submit-unknown` also when the outcome stays unknown or the server answers with another txid. Never call `send()` again for the same payment; submit
    * the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
    *
    * Unknown outcomes are remembered per `prepareId` in this instance. When resuming with a new instance (e.g.
@@ -285,15 +291,25 @@ export class BitcoinSend {
       } catch (error) {
         const status = error instanceof ApiException ? error.statusCode : undefined;
         const retryable = status !== undefined && (status === 0 || status === 408 || status === 429 || status >= 500);
-        // wallet-api's own answer for this prepareId: its stored outcome, also after a lost answer. Only a refusal
-        // that wallet-api itself marks retryable, on a status this loop retries, is tried again here.
         const refusal = walletApiRefusal(error);
-        if (refusal && !(refusal.retryable && retryable)) {
+        // A final refusal is wallet-api's stored outcome of this prepareId, also after a lost answer.
+        if (refusal && !refusal.retryable) {
           this.unknownOutcomes.delete(prepareId);
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
             cause: error,
             refusal,
           });
+        }
+        // A retryable refusal on a status this loop does not retry (409 `PaymentUnresolved`) says nothing about an
+        // earlier attempt of this prepareId, which may still be queued: a lost answer stays unknown.
+        if (refusal && !retryable) {
+          throw new BitcoinSubmitError(
+            outcomeUnknown ? 'submit-unknown' : 'submit-refused',
+            refusal.userMessage,
+            prepared,
+            signed,
+            { cause: error, refusal },
+          );
         }
         if (status !== undefined && !retryable) {
           // A definite refusal; after an earlier lost answer for this prepareId (this call or an earlier one) it
