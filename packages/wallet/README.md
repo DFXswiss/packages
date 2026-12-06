@@ -311,7 +311,22 @@ unknown outcome; the `BitcoinSend` remembers lost answers per `prepareId`, so a 
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
-and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own.
+and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:
+
+- Every refusal of `account`, `prepare` and `submit` is an `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409
+  `PaymentUnresolved`); `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code,
+  userMessage, retryable, prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when `retryable` is true. A
+  refusal without `userMessage` and `retryable` comes from a wallet-api that does not send it yet; nothing about a retry is known then.
+- `submit` takes such a refusal as wallet-api's stored outcome of the `prepareId`: `BitcoinSubmitError` with code
+  `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502 `BroadcastFailed` is not
+  retried. Only a refusal wallet-api marks `retryable` on a 5xx (503 `SpendLockBusy`) is retried in the loop.
+- `prepare` (and so `send()`) answers 409 `PaymentUnresolved` while another payment of the wallet is `queued`; that
+  covers the bank sale too.
+- `outcome(prepareId)` reads the stored outcome of a payment by its id alone (after a reload, a new login, or a lost
+  answer); 409 `PaymentNotSubmitted` means wallet-api never received it and nothing was sent.
+- `receiveAccount()` derives the first `RECEIVE_ADDRESS_COUNT` (50) receive addresses on this device and lets
+  wallet-api run the gap-limit scan: the answer names `receiveIndex`, `receiveAddress`, `receiveAddressReused`,
+  `unresolvedPayment` and `outgoing`. wallet-api watches only the addresses the gap limit needs and never gets a key.
 
 ```typescript
 import { DfxApiClient } from '@dfx.swiss/core';

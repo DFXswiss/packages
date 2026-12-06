@@ -1,5 +1,6 @@
 import type {
   WalletApi,
+  WalletApiRefusal,
   WalletBitcoinAccount,
   WalletBitcoinBlockchain,
   WalletBitcoinFeeRateChoice,
@@ -8,7 +9,7 @@ import type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitResponse,
 } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
+import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/keyring';
 import type { BitcoinPsbtSummary, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
@@ -91,22 +92,34 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  *   `BitcoinSend`, or marked with `{ outcomeUnknown: true }`) had an unknown outcome; nothing was broadcast.
  *   After any lost answer for the same `prepareId`, a 4xx (e.g. 410 `PrepareExpired`, 404 `PrepareNotFound`)
  *   is reported as `submit-unknown`, because the earlier attempt may have broadcast the transaction.
+ *
+ * A wallet-api that owns the payment life cycle answers every refusal with `retryable` (`refusal`): that answer is
+ * the stored outcome of this `prepareId`, so it is `submit-refused` also after a lost answer, and also for a final
+ * 5xx such as 502 `BroadcastFailed`, which is not retried. Show `refusal.userMessage`; offer to submit again only when
+ * `refusal.retryable` is true (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
+ * sent).
  */
 export class BitcoinSubmitError extends WalletError {
   /** The submit answer, when the server answered with another txid. */
   readonly response?: WalletBitcoinSubmitResponse;
+  /** wallet-api's refusal with its user message and retry hint, when wallet-api sent one. */
+  readonly refusal?: WalletApiRefusal;
 
   constructor(
     code: 'submit-unknown' | 'submit-refused',
     message: string,
     readonly prepared: PreparedBitcoinSend,
     readonly signed: SignedBitcoinTransaction,
-    options?: { cause?: unknown; response?: WalletBitcoinSubmitResponse },
+    options?: { cause?: unknown; response?: WalletBitcoinSubmitResponse; refusal?: WalletApiRefusal },
   ) {
     super(code, message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.response = options?.response;
+    this.refusal = options?.refusal;
   }
 }
+
+/** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
+export const RECEIVE_ADDRESS_COUNT = 50;
 
 export interface BitcoinSendResult extends WalletBitcoinSubmitResponse {
   prepared: PreparedBitcoinSend;
@@ -159,6 +172,33 @@ export class BitcoinSend {
       historyLimit !== undefined ? { addresses, historyLimit } : { addresses },
       this.options.token,
     );
+  }
+
+  /**
+   * The account of the wallet's receive addresses with wallet-api's receive scan: this device derives the first
+   * {@link RECEIVE_ADDRESS_COUNT} BIP-84 receive addresses (the key material stays here), wallet-api watches only the
+   * ones the gap limit needs and answers `receiveIndex`, `receiveAddress` and `receiveAddressReused`, its
+   * `unresolvedPayment` and `outgoing`. While `complete` is false, ask again.
+   */
+  receiveAccount(historyLimit?: number): Promise<WalletBitcoinAccount> {
+    const receiveAddresses = Array.from(
+      { length: RECEIVE_ADDRESS_COUNT },
+      (_, index) => this.options.keys.bitcoinAddress(0, index).address,
+    );
+    return this.options.api.bitcoinAccount(
+      this.blockchain,
+      historyLimit !== undefined ? { receiveAddresses, historyLimit } : { receiveAddresses },
+      this.options.token,
+    );
+  }
+
+  /**
+   * The stored outcome of a submitted payment by its `prepareId` alone, without the signed transaction (after a
+   * reload, a new login, or a lost answer): `status` `queued`, `broadcast` or `confirmed`. A refusal is wallet-api's
+   * `ApiException`; read it with `walletApiRefusal` (409 `PaymentNotSubmitted`: never received, nothing was sent).
+   */
+  outcome(prepareId: string): Promise<WalletBitcoinSubmitResponse> {
+    return this.options.api.bitcoinSubmit(this.blockchain, { prepareId }, this.options.token);
   }
 
   fees(): Promise<WalletBitcoinFees> {
@@ -237,6 +277,16 @@ export class BitcoinSend {
       } catch (error) {
         const status = error instanceof ApiException ? error.statusCode : undefined;
         const retryable = status !== undefined && (status === 0 || status === 408 || status === 429 || status >= 500);
+        // wallet-api's own answer for this prepareId: its stored outcome, also after a lost answer. Only a refusal
+        // that wallet-api itself marks retryable, on a status this loop retries, is tried again here.
+        const refusal = walletApiRefusal(error);
+        if (refusal && !(refusal.retryable && retryable)) {
+          this.unknownOutcomes.delete(prepareId);
+          throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
+            cause: error,
+            refusal,
+          });
+        }
         if (status !== undefined && !retryable) {
           // A definite refusal; after an earlier lost answer for this prepareId (this call or an earlier one) it
           // does not prove that nothing was broadcast.

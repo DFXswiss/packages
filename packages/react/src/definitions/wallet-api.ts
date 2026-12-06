@@ -1,8 +1,9 @@
-export { WalletApiUrl } from '@dfx.swiss/core';
+export { WalletApiUrl, walletApiRefusal } from '@dfx.swiss/core';
 
 export type {
   WalletAddress,
   WalletApiErrorCode,
+  WalletApiRefusal,
   WalletApiPrices,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
@@ -17,6 +18,8 @@ export type {
   WalletBitcoinFeeRateChoice,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
+  WalletBitcoinOutgoing,
+  WalletBitcoinOutgoingStatus,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareInput,
   WalletBitcoinPrepareOutput,
