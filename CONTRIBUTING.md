@@ -173,6 +173,18 @@ Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and 
 or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
 (`isolatedModules`); its `npm run build` does the type checking.
 
+### React 18 and 19
+
+`@dfx.swiss/react` and `@dfx.swiss/react-components` take `react` (react-components also `react-dom`) as peer
+dependencies accepting 18 and 19, so an app installs a single React. Never list them as normal dependencies again.
+The lock file installs React 18 and its types as dev dependencies, which `npx lerna run build` and
+`npx lerna run test` use. `bash scripts/check-react-19.sh` switches both workspaces to React 19 and its types,
+checks that each resolves exactly that React, builds both packages and runs the tests of `@dfx.swiss/react`;
+it restores the manifests, the lock file and `node_modules` at the end. PR CI runs it as its last step
+(`Build and test the React packages on React 19`). Code in these packages compiles with both majors' types:
+import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
+`src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.
+
 ### Coverage gate
 
 `@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
@@ -222,7 +234,8 @@ This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The author report runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
-`npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`. Publish, Storybook deploy, the release bot, and the
+`npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
+`bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
 main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown

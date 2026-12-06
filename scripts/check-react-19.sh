@@ -1,0 +1,52 @@
+#!/bin/bash
+# Builds @dfx.swiss/react and @dfx.swiss/react-components and runs the tests of @dfx.swiss/react on React 19.
+#
+# Both packages accept React 18 and 19 as peer dependencies. The lock file installs React 18, the dev dependency
+# `npx lerna run build` and `npx lerna run test` use. This script switches both workspaces to React 19 and its
+# types, checks that each of them resolves exactly that React, then builds and tests them. It changes the two
+# package.json files and package-lock.json while it runs and restores them (and node_modules) at the end.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+FILES=(package-lock.json packages/react/package.json packages/react-components/package.json)
+BACKUP=$(mktemp -d)
+for f in "${FILES[@]}"; do
+  mkdir -p "$BACKUP/$(dirname "$f")"
+  cp "$f" "$BACKUP/$f"
+done
+restore() {
+  for f in "${FILES[@]}"; do cp "$BACKUP/$f" "$f"; done
+  rm -rf "$BACKUP"
+  npm install --no-audit --no-fund >/dev/null
+}
+trap restore EXIT
+
+for ws in packages/react packages/react-components; do
+  npm pkg set -w "$ws" \
+    devDependencies.react='^19.0.0' devDependencies.react-dom='^19.0.0' \
+    'devDependencies.@types/react'='^19.0.0' 'devDependencies.@types/react-dom'='^19.0.0'
+done
+npm install --no-audit --no-fund
+
+# Each workspace, and the react-dom it renders with, must resolve React 19 and its types.
+for ws in packages/react packages/react-components; do
+  (cd "$ws" && node -e '
+    const path = require("path");
+    const major = (p) => require(p).version.split(".")[0];
+    const reactDom = path.dirname(require.resolve("react-dom/package.json"));
+    const reactOfDom = require.resolve("react/package.json", { paths: [reactDom] });
+    const found = {
+      react: major("react/package.json"),
+      "react-dom": major("react-dom/package.json"),
+      "react (from react-dom)": major(reactOfDom),
+      "@types/react": major("@types/react/package.json"),
+      "@types/react-dom": major("@types/react-dom/package.json"),
+    };
+    console.log(process.cwd(), JSON.stringify(found));
+    if (require.resolve("react/package.json") !== reactOfDom) throw new Error("react-dom resolves another react");
+    for (const [name, m] of Object.entries(found)) if (m !== "19") throw new Error(name + " is not on major 19");
+  ')
+done
+
+npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies
+EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react
