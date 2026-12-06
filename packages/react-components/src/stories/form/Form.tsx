@@ -51,6 +51,8 @@ const Form = ({
 
     let props: Record<string, unknown> = {
       ...element.props,
+      // Every element keeps its ref, on React 18 as on React 19 (until now React 18 dropped it on unnamed elements).
+      ...(refIsProp ? {} : { ref: (element as ReactElement & { ref?: Ref<unknown> }).ref }),
       children: enrichElements(element.props.children),
       key: index,
     };
@@ -60,7 +62,6 @@ const Form = ({
 
       props = {
         ...props,
-        ...(refIsProp ? {} : { ref: (element as ReactElement & { ref?: Ref<unknown> }).ref }),
         control: control,
         rules: rules ? rules[element.props.name] : undefined,
         error: error && translate ? { ...error, message: translate(error.message) } : error,

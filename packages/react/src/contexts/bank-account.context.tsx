@@ -1,8 +1,16 @@
-import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type JSX,
+} from 'react';
 import { CreateBankAccount, UpdateBankAccount, useBankAccount } from '../hooks/bank-account.hook';
 import { BankAccount } from '../definitions/bank-account';
 import { useApiSession } from '../hooks/api-session.hook';
-import type { JSX } from 'react';
 
 interface BankAccountInterface {
   bankAccounts?: BankAccount[];

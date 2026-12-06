@@ -1,10 +1,9 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Blockchain } from '../definitions/blockchain';
 import { ApiError } from '../definitions/error';
 import { useApiSession } from '../hooks/api-session.hook';
 import { useAuthContext } from './auth.context';
 import { AuthWalletType } from '../definitions/auth';
-import type { JSX } from 'react';
 
 export interface SessionInterface {
   address?: string;

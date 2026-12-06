@@ -1,7 +1,6 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState, type JSX } from 'react';
 import { Language } from '../definitions/language';
 import { useLanguage } from '../hooks/language.hook';
-import type { JSX } from 'react';
 
 interface LanguageInterface {
   languages?: Language[];

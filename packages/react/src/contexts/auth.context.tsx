@@ -1,9 +1,18 @@
 import jwtDecode from 'jwt-decode';
-import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from 'react';
 import { Jwt } from '../definitions/jwt';
 import { Session } from '../definitions/session';
 import { useStore } from '../hooks/store.hook';
-import type { JSX } from 'react';
 
 interface AuthInterface {
   session?: Session;

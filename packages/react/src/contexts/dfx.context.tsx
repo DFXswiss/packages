@@ -1,4 +1,4 @@
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, type JSX } from 'react';
 import { AssetContextProvider, AssetContextProviderProps } from './asset.context';
 import { AuthContextProvider } from './auth.context';
 import { BankAccountContextProvider } from './bank-account.context';
@@ -6,7 +6,6 @@ import { SessionContextProvider, SessionContextProviderProps } from './session.c
 import { UserContextProvider } from './user.context';
 import { FiatContextProvider } from './fiat.context';
 import { LanguageContextProvider } from './language.context';
-import type { JSX } from 'react';
 
 type DfxContextProviderProps = SessionContextProviderProps & PropsWithChildren & AssetContextProviderProps;
 

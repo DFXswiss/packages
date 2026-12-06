@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { Controller } from 'react-hook-form';
 import StyledVerticalStack from '../layout-helpers/StyledVerticalStack';
 import StyledModal, { StyledModalColor, StyledModalWidth } from '../StyledModal';
 import { ControlProps } from './Form';
 import StyledModalButton from './StyledModalButton';
-import type { JSX } from 'react';
 
 interface StyledModalDropdownProps<T> extends ControlProps {
   placeholder: string;

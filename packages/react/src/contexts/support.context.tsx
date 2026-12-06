@@ -1,4 +1,4 @@
-import { PropsWithChildren, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { PropsWithChildren, createContext, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Utils } from '../utils';
 import {
   SupportIssue,
@@ -14,7 +14,6 @@ import {
   prepareRetry,
   settleMessage as settleMessageInList,
 } from '../support-messages';
-import type { JSX } from 'react';
 
 interface SupportChatInterface {
   tickets: SupportIssue[];

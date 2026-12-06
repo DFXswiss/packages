@@ -1,10 +1,9 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState, type JSX } from 'react';
 import { Asset } from '../definitions/asset';
 import { Blockchain } from '../definitions/blockchain';
 import { useAsset } from '../hooks/asset.hook';
 import { Utils } from '../utils';
 import { useApiSession } from '../hooks/api-session.hook';
-import type { JSX } from 'react';
 
 interface AssetInterface {
   assets: Map<Blockchain, Asset[]>;
