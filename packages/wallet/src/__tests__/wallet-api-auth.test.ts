@@ -509,6 +509,27 @@ describe('WalletApiAuth.register', () => {
     expect(result.addresses).toEqual([]);
   });
 
+  it('registers from localhost against the RP ID localhost that STG answers for it', async () => {
+    const api = fakeApi(BITCOIN_ONLY);
+    const credentials = new FakeCredentials();
+    const win = { ...fakeWindow(), location: { hostname: 'localhost' } };
+    const flow = new WalletApiAuth({
+      api: api as unknown as WalletApi,
+      ceremonies: new PasskeyCeremonies('stg', credentials, win),
+      env: 'stg',
+    });
+    const hosted = await fakeApi(BITCOIN_ONLY).registerBegin();
+    api.registerBegin.mockResolvedValueOnce({ ...hosted, rpId: 'localhost', rp: { ...hosted.rp, id: 'localhost' } });
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = fakeCredential(PRF);
+    const result = await flow.register();
+    expect(result.state).toBe('unlocked');
+    expect(credentials.created[0].publicKey?.rp.id).toBe('localhost');
+
+    api.registerBegin.mockResolvedValueOnce(await fakeApi(BITCOIN_ONLY).registerBegin());
+    await expect(flow.register()).rejects.toMatchObject({ code: 'wrong-origin' });
+  });
+
   it('refuses a server of another RP ID', async () => {
     const { api, flow } = setup();
     api.registerBegin.mockResolvedValueOnce({

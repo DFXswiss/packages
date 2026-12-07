@@ -208,10 +208,11 @@ export type {
   PasskeyRevocationReason,
   PasskeyWallet,
 } from './definitions/passkey';
-export { WalletApiUrl } from './definitions/wallet-api';
+export { WalletApiUrl, walletApiRefusal } from './definitions/wallet-api';
 export type {
   WalletAddress,
   WalletApiErrorCode,
+  WalletApiRefusal,
   WalletApiPrices,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
@@ -226,6 +227,8 @@ export type {
   WalletBitcoinFeeRateChoice,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
+  WalletBitcoinOutgoing,
+  WalletBitcoinOutgoingStatus,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareInput,
   WalletBitcoinPrepareOutput,

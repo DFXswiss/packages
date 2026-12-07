@@ -1,5 +1,5 @@
 import type { WalletEnv } from '../config/environment';
-import { RP_IDS } from '../config/environment';
+import { rpIdFor } from '../config/environment';
 
 /** What the app needs to know before it may show the passkey tile. */
 export interface PlatformReport {
@@ -145,7 +145,8 @@ export async function checkPasskeyPlatform(env: WalletEnv, win?: PlatformHost): 
     typeof h.navigator.credentials?.get === 'function';
   if (!h || !webauthn) return { available: false, reason: 'no-webauthn', prf: 'unknown' };
   if (isInAppBrowser(h)) return { available: false, reason: 'in-app-browser', prf: 'unknown' };
-  if (h.location.hostname !== RP_IDS[env]) return { available: false, reason: 'wrong-origin', prf: 'unknown' };
+  if (h.location.hostname !== rpIdFor(env, h.location.hostname))
+    return { available: false, reason: 'wrong-origin', prf: 'unknown' };
 
   const topKnown = h.top !== undefined || h.self !== undefined || typeof globalThis.window !== 'undefined';
   try {

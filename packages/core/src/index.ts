@@ -338,10 +338,11 @@ export type {
 
 // wallet-api (`/v1/wallet/*`): passkey wallet sessions, addresses, config, Bitcoin and the Spark device signer
 export { WalletApi } from './client';
-export { WalletApiUrl } from './definitions';
+export { WalletApiUrl, walletApiRefusal } from './definitions';
 export type {
   WalletAddress,
   WalletApiErrorCode,
+  WalletApiRefusal,
   WalletApiPrices,
   WalletAuthenticateBeginRequest,
   WalletAuthenticateBeginResponse,
@@ -360,6 +361,8 @@ export type {
   WalletBitcoinFeeRateChoice,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
+  WalletBitcoinOutgoing,
+  WalletBitcoinOutgoingStatus,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareInput,
   WalletBitcoinPrepareOutput,
