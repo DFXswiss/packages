@@ -16,6 +16,8 @@ import {
 } from './bitcoin-keys';
 import { EvmAddress, evmAddressFromPublicKey, evmAddressPath } from './evm-keys';
 import { encodeSparkAddress, SPARK_IDENTITY_PATH } from './spark-keys';
+import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-seed/bip39';
+import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
 
 export interface KeyRingOptions {
@@ -98,6 +100,19 @@ export class KeyRing {
     const seed = seedFromMnemonic(normalized);
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
     return new KeyRing({ mnemonic: normalized, seed, master }, network);
+  }
+
+  /**
+   * The ring of an imported seed (M-03 part B): BIP-39 words of any official list and length with an optional
+   * passphrase (checked by `normalizeImportMnemonic`). Derivation v1 of the passkey wallet is not involved; the ring's
+   * Bitcoin account is BIP-84 account 0 as in every ring, and {@link importAccountDescriptors} gives the other types.
+   */
+  static fromImportedSeed(input: { mnemonic: string; passphrase?: string }, options: KeyRingOptions): KeyRing {
+    const network = checkNetwork(options?.bitcoinNetwork, options);
+    const { mnemonic } = normalizeImportMnemonic(input?.mnemonic);
+    const seed = seedFromMnemonic(mnemonic, normalizeBip39Passphrase(input.passphrase));
+    const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
+    return new KeyRing({ mnemonic, seed, master }, network);
   }
 
   /**
@@ -221,6 +236,23 @@ function keyPathString(network: BitcoinNetwork, path: KeyPath): string {
     default:
       throw new WalletError('invalid-derivation-path', 'Unknown key family');
   }
+}
+
+/**
+ * The account nodes of the script types an imported seed registers (account 0 each): BIP-84, BIP-86, BIP-49, BIP-44.
+ * Package-internal: the extended public keys only, derived from the ring's master node, which stays inside.
+ */
+export function importAccountNodes(keys: KeyRing): Record<ImportScriptType, BitcoinAccountInfo> {
+  const secret = secrets.get(keys);
+  if (!secret) throw wipedError();
+  const coin = bitcoinAccountPath(keys.bitcoinNetwork).split('/')[2];
+  const fingerprint = secret.master.fingerprint.toString(16).padStart(8, '0');
+  const result = {} as Record<ImportScriptType, BitcoinAccountInfo>;
+  for (const type of IMPORT_SCRIPT_TYPES) {
+    const path = `m/${IMPORT_PURPOSE[type]}'/${coin}/0'`;
+    result[type] = { path, xpub: neutered(secret.master.derive(path)).publicExtendedKey, fingerprint };
+  }
+  return result;
 }
 
 /** Default number of receive and change indexes searched for an own Bitcoin address. */

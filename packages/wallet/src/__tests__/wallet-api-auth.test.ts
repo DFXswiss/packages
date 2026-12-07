@@ -151,6 +151,76 @@ function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = []) {
 
 afterEach(() => jest.restoreAllMocks());
 
+describe('slot key of the imported seeds (M-03 part B)', () => {
+  const SECOND = new Uint8Array(32).fill(0x5e);
+  /** A credential whose PRF results carry `first` and/or `second`. */
+  const withResults = (results: { first?: Uint8Array; second?: Uint8Array }): PublicKeyCredential =>
+    ({
+      ...(fakeCredential(undefined) as object),
+      getClientExtensionResults: () => ({ prf: { results } }),
+    }) as unknown as PublicKeyCredential;
+
+  it('derives it at login from the second PRF output, for this account and passkey', async () => {
+    const { credentials, flow } = setup();
+    const second = SECOND.slice();
+    credentials.nextGet = withResults({ first: PRF, second });
+    const result = await flow.login();
+    expect(result.state).toBe('unlocked');
+    expect(result.slotKey).toMatchObject({
+      kind: 'passkey-prf',
+      walletAccountId: 'account-1',
+      credentialId: base64url(CREDENTIAL_ID),
+    });
+    expect(result.slotKey?.key.extractable).toBe(false);
+  });
+
+  it('has none without a second output, and drops the second output of a passkey without the first', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF });
+    expect(await flow.login()).not.toHaveProperty('slotKey');
+    credentials.nextGet = withResults({ second: SECOND.slice() });
+    const locked = await flow.login();
+    expect(locked.state).toBe('locked');
+    expect(locked).not.toHaveProperty('slotKey');
+  });
+
+  it('derives it at registration from the confirming tap', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    const result = await flow.register();
+    expect(result.slotKey).toMatchObject({ walletAccountId: 'account-1' });
+  });
+
+  it('derives it at unlock only with the account and a matching seed', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF });
+    await flow.login();
+
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    expect((await flow.unlock('account-1')).slotKey).toMatchObject({ walletAccountId: 'account-1' });
+
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    const withoutAccount = await flow.unlock();
+    expect(withoutAccount).toMatchObject({ state: 'unlocked' });
+    expect(withoutAccount).not.toHaveProperty('slotKey');
+
+    credentials.nextGet = withResults({ first: OTHER_PRF, second: SECOND.slice() });
+    const mismatch = await flow.unlock('account-1');
+    expect(mismatch.state).toBe('seed-mismatch');
+    expect(mismatch).not.toHaveProperty('slotKey');
+
+    credentials.nextGet = withResults({ second: SECOND.slice() });
+    expect(await flow.unlock('account-1')).toEqual({ state: 'locked' });
+  });
+
+  it('stays locked at unlock for a passkey this device does not know', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF.slice(), second: SECOND.slice() });
+    expect(await flow.unlock('account-1')).toEqual({ state: 'locked' });
+  });
+});
+
 describe('network', () => {
   it('uses regtest outside PRD and maps the wallet-api blockchains', () => {
     expect(walletApiBitcoinNetwork('prd')).toBe('mainnet');
