@@ -470,9 +470,9 @@ export class ImportedWallets {
 
   /**
    * The next unused address of a chain of an opened import: the first index the account view does not report as used.
-   * `scriptType` defaults to BIP-84; receive is chain 0, change chain 1. While the sync service has not derived and read
-   * the addresses yet (none in the view, or any still `syncing`), it throws `import-syncing` instead of handing out an
-   * address an existing wallet may have used: ask again shortly.
+   * `scriptType` defaults to BIP-84; receive is chain 0, change chain 1. It hands out only an address the sync service
+   * derived, read and found unused; otherwise (any still `syncing`, or the next index not derived yet) it throws
+   * `import-syncing` instead of an address an existing wallet may have used: ask again shortly.
    */
   async nextAddress(
     opened: OpenedImportedWallet,
@@ -481,13 +481,15 @@ export class ImportedWallets {
   ): Promise<string> {
     const account = opened.accounts.find((entry) => entry.scriptType === scriptType) as ImportAccount;
     const view = await this.account(opened.id, scriptType);
-    if (view.addresses.length === 0 || view.addresses.some((entry) => entry.syncing)) {
-      throw new WalletError('import-syncing', 'The addresses of this wallet are still being read');
-    }
-    const used = new Set(view.addresses.filter((entry) => entry.used).map((entry) => entry.address));
+    const syncing = () => new WalletError('import-syncing', 'The addresses of this wallet are still being read');
+    if (view.addresses.some((entry) => entry.syncing)) throw syncing();
+    // Only an address the sync service derived and read, and found unused: past the derived ones (between its gap
+    // rounds) an existing wallet may have used the next index already.
+    const known = new Map(view.addresses.map((entry) => [entry.address, entry]));
     for (let index = 0; ; index++) {
-      const address = importAddress(account, this.deps.bitcoinNetwork, chain, index);
-      if (!used.has(address)) return address;
+      const entry = known.get(importAddress(account, this.deps.bitcoinNetwork, chain, index));
+      if (!entry) throw syncing();
+      if (!entry.used) return entry.address;
     }
   }
 

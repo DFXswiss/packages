@@ -442,10 +442,14 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
       { address: importAddress(wpkh, 'mainnet', 0, 1), total: 0, used: true },
       { address: importAddress(wpkh, 'mainnet', 1, 0), total: 900, used: true },
       { address: importAddress(wpkh, 'mainnet', 0, 2), total: 0, used: false },
+      { address: importAddress(wpkh, 'mainnet', 1, 1), total: 0, used: false },
+      { address: importAddress(tr, 'mainnet', 0, 0), total: 0, used: false },
     ];
     expect(await wallets.nextAddress(opened, 0)).toBe(importAddress(wpkh, 'mainnet', 0, 2));
     expect(await wallets.nextAddress(opened, 1)).toBe(importAddress(wpkh, 'mainnet', 1, 1));
     expect(await wallets.nextAddress(opened, 0, 'tr')).toBe(importAddress(tr, 'mainnet', 0, 0));
+    // The change chain of BIP-44 is not derived yet: no address is handed out.
+    await expect(wallets.nextAddress(opened, 1, 'pkh')).rejects.toMatchObject({ code: 'import-syncing' });
     expect(await wallets.spendableAddresses(opened)).toEqual([
       importAddress(wpkh, 'mainnet', 1, 0),
       importAddress(wpkh, 'mainnet', 0, 0),
@@ -462,6 +466,9 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     fake.account.addresses = [
       { address: importAddress(wpkh, 'mainnet', 0, 0), total: 0, used: false, syncing: true } as never,
     ];
+    await expect(wallets.nextAddress(opened, 0)).rejects.toMatchObject({ code: 'import-syncing' });
+    // Read, but all derived addresses used: the next one is not derived yet (between two gap rounds).
+    fake.account.addresses = [{ address: importAddress(wpkh, 'mainnet', 0, 0), total: 0, used: true }];
     await expect(wallets.nextAddress(opened, 0)).rejects.toMatchObject({ code: 'import-syncing' });
   });
 
