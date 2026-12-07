@@ -90,7 +90,14 @@ describe('encrypted secret format (M-03 part B)', () => {
     const first = await encryptSecret({ context, plaintext, slotKeys: [key], random: fixedRandom() });
     const second = await encryptSecret({ context, plaintext, slotKeys: [key], random: fixedRandom() });
     expect(second).toEqual(first);
-    expect(first.payload).toMatchObject({ v: 1, alg: 'A256GCM', nonce: base64UrlEncode(new Uint8Array(12).fill(2)) });
+    // The stored format is frozen: these bytes (also computed independently from the documented HKDF salt and info,
+    // AES-256-GCM and AAD strings) must never change, or every stored import becomes unreadable.
+    expect(first.payload).toEqual({
+      v: 1,
+      alg: 'A256GCM',
+      nonce: base64UrlEncode(new Uint8Array(12).fill(2)),
+      ciphertext: 'fPS-Jjgzst_p7s-tP9WnxoDI3QtN2vO_xdCtpwxBsIxHEg',
+    });
     expect(first.slots).toEqual([
       {
         v: 1,
@@ -98,7 +105,7 @@ describe('encrypted secret format (M-03 part B)', () => {
         kind: 'passkey-prf',
         credentialId: 'Y3JlZA',
         nonce: base64UrlEncode(new Uint8Array(12).fill(3)),
-        wrappedKey: expect.any(String),
+        wrappedKey: 'aJkMnqY_CIEeeR4nKw9SJnqlYB3bFdIejDP3NPpF7sDBNX1L2Jvwx3ed1xydKnmy',
       },
     ]);
     expect(base64UrlDecode(first.slots[0].wrappedKey)).toHaveLength(48);
