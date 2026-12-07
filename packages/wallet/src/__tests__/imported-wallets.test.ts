@@ -229,6 +229,79 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     expect(fake.calls.map((call) => call[0])).toEqual(['addresses']);
   });
 
+  it('refuses the passkey wallet words on any stored network and by its EVM account, not other entries', async () => {
+    const own = KeyRing.fromImportedSeed({ mnemonic: ABANDON }, { bitcoinNetwork: 'mainnet' });
+    const testnet = own.forBitcoinNetwork('testnet4').bitcoinAddress(0, 0).address;
+    const evm = own.evm(0).address;
+    own.wipe();
+    // The imports use mainnet; the passkey wallet stored its address on testnet4, or only its EVM account.
+    for (const stored of [
+      { chain: 'bitcoin', address: testnet },
+      { chain: 'ethereum', address: evm.toUpperCase().replace('0X', '0x') },
+    ]) {
+      const { fake, wallets } = await setup();
+      fake.own.push(stored);
+      await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({ code: 'import-duplicate' });
+      expect(fake.seeds).toEqual([]);
+    }
+    // Entries that cannot be this seed: other prefixes, a network PRD may not derive, other families, other seeds.
+    const { fake, wallets } = await setup();
+    const other = KeyRing.fromImportedSeed({ mnemonic: LEGAL }, { bitcoinNetwork: 'mainnet' });
+    fake.own.push(
+      { chain: 'bitcoin', address: '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2' },
+      { chain: 'bitcoin', address: 'bcrt1qnotderivableonprd' },
+      { chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address },
+      { chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address },
+      { chain: 'ethereum', address: other.evm(0).address },
+      { chain: 'spark', address: 'spark1abc' },
+    );
+    other.wipe();
+    await expect(wallets.add({ mnemonic: ABANDON, name: 'Fine' })).resolves.toMatchObject({ readable: true });
+  });
+
+  it('hands out nothing it decrypted before a lock, and stores nothing after one', async () => {
+    const { fake, wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const api = fake.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const list = api.importedSeeds;
+    // The lock comes while the list of stored imports is read.
+    api.importedSeeds = async (...args) => {
+      const answer = await list(...args);
+      wallets.wipe();
+      return answer;
+    };
+    await expect(wallets.revealWords(id)).rejects.toMatchObject({ code: 'import-unavailable-no-prf' });
+
+    const second = await setup();
+    const secondApi = second.fake.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await second.wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const secondList = secondApi.importedSeeds;
+    secondApi.importedSeeds = async (...args) => {
+      const answer = await secondList(...args);
+      second.wallets.wipe();
+      return answer;
+    };
+    await expect(second.wallets.list()).rejects.toMatchObject({ code: 'import-unavailable-no-prf' });
+
+    const third = await setup();
+    const thirdApi = third.fake.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    thirdApi.addresses = async () => (third.wallets.wipe(), []);
+    await expect(third.wallets.add({ mnemonic: ABANDON, name: 'Late' })).rejects.toMatchObject({
+      code: 'import-unavailable-no-prf',
+    });
+    expect(third.fake.seeds).toEqual([]);
+  });
+
+  it('keeps an import that could not be deleted openable', async () => {
+    const { fake, wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const api = fake.api as unknown as { deleteImportedSeed: () => Promise<void> };
+    const offline = new Error('offline');
+    api.deleteImportedSeed = () => Promise.reject(offline);
+    await expect(wallets.remove(id)).rejects.toBe(offline);
+    expect((await wallets.open(id)).name).toBe('Savings');
+  });
+
   it('maps the limit of 20 and cleans up after a lost answer of the store', async () => {
     const cases: [unknown, string | undefined, boolean][] = [
       [

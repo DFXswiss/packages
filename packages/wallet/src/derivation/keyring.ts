@@ -105,7 +105,7 @@ export class KeyRing {
   /**
    * The ring of an imported seed (M-03 part B): BIP-39 words of any official list and length with an optional
    * passphrase (checked by `normalizeImportMnemonic`). Derivation v1 of the passkey wallet is not involved; the ring's
-   * Bitcoin account is BIP-84 account 0 as in every ring, and {@link importAccountDescriptors} gives the other types.
+   * Bitcoin account is BIP-84 account 0 as in every ring, and `importAccounts` (`imported-seed/descriptors.ts`) gives the other types.
    */
   static fromImportedSeed(input: { mnemonic: string; passphrase?: string }, options: KeyRingOptions): KeyRing {
     const network = checkNetwork(options?.bitcoinNetwork, options);

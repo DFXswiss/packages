@@ -11,7 +11,7 @@ import type {
 import { ApiException } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import { RP_IDS } from '../config/environment';
-import { walletApiBitcoinNetwork } from '../config/wallet-api';
+import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
@@ -570,16 +570,6 @@ function mayHaveBeenStored(error: unknown): boolean {
   const status = error.statusCode;
   if (status === 0 || status === 408 || status >= 500) return true;
   return status === 409 && error.code === 'PasskeyCredentialAlreadyRegistered';
-}
-
-/** The network a bech32/bech32m Bitcoin address names by its prefix; undefined for any other prefix. */
-function bitcoinNetworkOf(address: unknown): BitcoinNetwork | undefined {
-  if (typeof address !== 'string') return undefined;
-  const lower = address.toLowerCase();
-  if (lower.startsWith('bcrt1')) return 'regtest';
-  if (lower.startsWith('bc1')) return 'mainnet';
-  if (lower.startsWith('tb1')) return 'testnet4';
-  return undefined;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

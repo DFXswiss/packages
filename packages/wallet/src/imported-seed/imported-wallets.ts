@@ -8,8 +8,10 @@ import type {
   WalletImportedSeed,
 } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
+import { bitcoinNetworkOf } from '../config/wallet-api';
 import type { BitcoinChain } from '../derivation/bitcoin-keys';
 import { KeyRing } from '../derivation/keyring';
+import { seedCheck } from '../derivation/seed-check';
 import {
   EncryptedSecretContext,
   EncryptedSecretRandom,
@@ -107,6 +109,49 @@ export class ImportedWallets {
     return this.slotKey;
   }
 
+  /** Refuses a result whose work began before a {@link wipe} (lock, sign-out): nothing of it may reach the caller. */
+  private stillUnlocked(generation: number): void {
+    if (generation !== this.generation) {
+      throw new WalletError('import-unavailable-no-prf', 'The wallet was locked');
+    }
+  }
+
+  /**
+   * Whether a ring is the passkey wallet's own seed: one of the addresses wallet-api stores for the account is its
+   * Bitcoin receive index 0 on the network the address's prefix names (whatever network these imports use) or its EVM
+   * account 0. The passkey wallet registers no descriptor, so the server cannot tell; this check runs before anything
+   * is stored.
+   */
+  private isPasskeyWallet(keys: KeyRing, stored: { chain: string; address: string }[]): boolean {
+    const receive0 = new Map<BitcoinNetwork, string | undefined>();
+    let evm: string | undefined;
+    return stored.some((entry) => {
+      if (entry.chain === 'ethereum') {
+        evm ??= keys.evm(0).address;
+        return seedCheck(evm, entry.address);
+      }
+      if (entry.chain !== 'bitcoin') return false;
+      const network = bitcoinNetworkOf(entry.address);
+      if (!network) return false;
+      if (!receive0.has(network)) receive0.set(network, this.receive0(keys, network));
+      return entry.address === receive0.get(network);
+    });
+  }
+
+  /** Bitcoin receive index 0 of a ring on `network`; undefined when this environment may not derive that network. */
+  private receive0(keys: KeyRing, network: BitcoinNetwork): string | undefined {
+    if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
+    let ring: KeyRing | undefined;
+    try {
+      ring = keys.forBitcoinNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
+      return ring.bitcoinAddress(0, 0).address;
+    } catch {
+      return undefined;
+    } finally {
+      ring?.wipe();
+    }
+  }
+
   private context(secretId: string): EncryptedSecretContext {
     return { purpose: 'imported-seed', walletAccountId: this.session.walletAccountId, secretId };
   }
@@ -142,6 +187,7 @@ export class ImportedWallets {
   /** The stored imports, oldest first, with the names this passkey can decrypt. */
   async list(): Promise<ImportedWalletEntry[]> {
     this.key();
+    const generation = this.generation;
     const { items } = await this.deps.api.importedSeeds(this.session.token);
     const entries: ImportedWalletEntry[] = [];
     for (const seed of items) {
@@ -160,6 +206,8 @@ export class ImportedWallets {
         entries.push({ id: seed.id, createdAt: seed.createdAt, readable: false, reason });
       }
     }
+    // Names decrypted before a lock are not handed out after it.
+    this.stillUnlocked(generation);
     return entries;
   }
 
@@ -188,16 +236,14 @@ export class ImportedWallets {
    */
   async add(input: { mnemonic: string; passphrase?: string; name: string }): Promise<ImportedWalletEntry> {
     const slotKey = this.key();
+    const generation = this.generation;
     const plaintext = buildImportedSeedPlaintext(input, this.deps.now?.());
     const keys = this.ring(plaintext);
     const random = this.deps.random;
     const id = random ? random.uuid() : globalThis.crypto.randomUUID();
     const bytes = encodeImportedSeedPlaintext(plaintext);
     try {
-      // The passkey wallet registers no descriptor, so the server cannot see that these are its own words: compare
-      // with the addresses it stores for the account (its BIP-84 receive index 0) before anything is stored.
-      const own = new Set((await this.deps.api.addresses(this.session.token)).map((entry) => entry.address));
-      if (own.has(keys.bitcoinAddress(0, 0).address)) {
+      if (this.isPasskeyWallet(keys, await this.deps.api.addresses(this.session.token))) {
         throw new WalletError('import-duplicate', 'These are the words of this passkey wallet');
       }
       const accounts = importAccounts(keys);
@@ -207,6 +253,8 @@ export class ImportedWallets {
         slotKeys: [slotKey],
         random,
       });
+      // A lock while the words were checked or encrypted ends the add before anything is stored.
+      this.stillUnlocked(generation);
       let stored: WalletImportedSeed;
       try {
         stored = await this.deps.api.createImportedSeed(
@@ -286,10 +334,12 @@ export class ImportedWallets {
     const generation = this.generation;
     const plaintext = await this.decrypt(await this.find(id));
     const keys = this.ring(plaintext);
-    if (generation !== this.generation) {
+    try {
       // The wallet was locked while the import was decrypted: nothing of it may stay.
+      this.stillUnlocked(generation);
+    } catch (error) {
       keys.wipe();
-      throw new WalletError('import-unavailable-no-prf', 'The wallet was locked');
+      throw error;
     }
     if (this.removed.has(id)) {
       // The import was removed while it was decrypted.
@@ -315,15 +365,26 @@ export class ImportedWallets {
    * words: another wallet needs both to recover the same addresses.
    */
   async revealWords(id: string): Promise<{ words: string[]; passphrase: string }> {
+    const generation = this.generation;
     const plaintext = await this.decrypt(await this.find(id));
+    // Words decrypted before a lock are not handed out after it.
+    this.stillUnlocked(generation);
     return { words: plaintext.mnemonic.split(' '), passphrase: plaintext.passphrase };
   }
 
-  /** Deletes an import with its descriptors on wallet-api; an opened ring of it is wiped first. */
+  /**
+   * Deletes an import with its descriptors on wallet-api; an opened ring of it is wiped first. When the delete fails,
+   * the import still exists and can be opened again.
+   */
   async remove(id: string): Promise<void> {
     this.removed.add(id);
     this.opened.get(id)?.wipe();
-    await this.deps.api.deleteImportedSeed(id, this.session.token);
+    try {
+      await this.deps.api.deleteImportedSeed(id, this.session.token);
+    } catch (error) {
+      this.removed.delete(id);
+      throw error;
+    }
   }
 
   /** Lets another passkey of this account open the import too (both keys are needed once). */
