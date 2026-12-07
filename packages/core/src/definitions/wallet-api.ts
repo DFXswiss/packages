@@ -54,6 +54,7 @@ export const WalletApiUrl = {
   revokeBegin: 'wallet/revoke/begin',
   revokeFinish: 'wallet/revoke/finish',
   credentials: 'wallet/credentials',
+  logout: 'wallet/logout',
   addresses: 'wallet/addresses',
   config: 'wallet/config',
   chains: 'wallet/chains',
