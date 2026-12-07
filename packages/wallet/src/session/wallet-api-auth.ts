@@ -511,7 +511,11 @@ export class WalletApiAuth {
   ): Promise<SlotKey | undefined> {
     if (!prfSecond) return undefined;
     try {
-      return await deriveSlotKey({ prfOutput: prfSecond, walletAccountId, credentialId: base64UrlEncode(credentialId) });
+      return await deriveSlotKey({
+        prfOutput: prfSecond,
+        walletAccountId,
+        credentialId: base64UrlEncode(credentialId),
+      });
     } catch {
       wipeBytes(prfSecond);
       return undefined;
