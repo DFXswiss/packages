@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.2...@dfx.swiss/wallet@1.0.0-beta.3) (2026-12-07)
+
+### Features
+
+- **wallet:** add the voluntary recovery-word self-check helpers ([dd0305b](https://github.com/DFXswiss/packages/commit/dd0305b602814b48f5aa9e56415f60bb4ba3bc2c))
+
 # [1.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.1...@dfx.swiss/wallet@1.0.0-beta.2) (2026-12-07)
 
 ### Bug Fixes
