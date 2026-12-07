@@ -241,7 +241,9 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     ]) {
       const { fake, wallets } = await setup();
       fake.own.push(stored);
-      await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({ code: 'import-duplicate' });
+      await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({
+        code: 'import-duplicate',
+      });
       expect(fake.seeds).toEqual([]);
     }
     // Entries that cannot be this seed: other prefixes, a network PRD may not derive, other families, other seeds.
@@ -249,6 +251,7 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     const other = KeyRing.fromImportedSeed({ mnemonic: LEGAL }, { bitcoinNetwork: 'mainnet' });
     fake.own.push(
       { chain: 'bitcoin', address: '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2' },
+      { chain: 'bitcoin', address: 42 as unknown as string },
       { chain: 'bitcoin', address: 'bcrt1qnotderivableonprd' },
       { chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address },
       { chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address },
