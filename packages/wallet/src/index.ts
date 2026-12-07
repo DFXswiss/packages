@@ -6,6 +6,8 @@ export {
   WALLET_ENVS,
   isWalletEnv,
   RP_IDS,
+  LOCAL_DEV_HOST,
+  rpIdFor,
   SIGN_MESSAGE_PREFIX,
   WALLET_NETWORKS,
   BITCOIN_NETWORKS,

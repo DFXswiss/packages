@@ -26,6 +26,22 @@ export const RP_IDS: Readonly<Record<WalletEnv, string>> = Object.freeze({
   loc: 'localhost',
 });
 
+/** Host of an app run on a developer's machine. */
+export const LOCAL_DEV_HOST = 'localhost';
+
+/**
+ * RP ID of the wallet of `env` on the page host `hostname`: {@link RP_IDS} of the environment, except a DEV or STG
+ * build served from `localhost`, which uses `localhost`. That is a developer running the app on their machine against
+ * the hosted DEV or STG API; the hosted wallet-api accepts it as a second relying party when it is configured with
+ * `PASSKEY_LOCAL_ORIGIN`. Its passkeys, and the wallets derived from them, are separate from those of the
+ * environment's app host. A PRD build never uses `localhost`, so a production page can only ask for the production
+ * RP ID.
+ */
+export function rpIdFor(env: WalletEnv, hostname: string | undefined): string {
+  if (env !== 'prd' && env !== 'loc' && hostname === LOCAL_DEV_HOST) return LOCAL_DEV_HOST;
+  return RP_IDS[env];
+}
+
 /**
  * Prefix of the DFX login message per environment, identical to the DFX API, which computes
  * `this.environment === Environment.PRD ? '' : `[${this.environment}]_`` (DFX API source
