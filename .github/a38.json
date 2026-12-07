@@ -28,7 +28,8 @@
             ["npx", "lerna", "run", "lint"],
             ["npx", "lerna", "run", "format:check"],
             ["npx", "lerna", "run", "build"],
-            ["npx", "lerna", "run", "test"]
+            ["npx", "lerna", "run", "test"],
+            ["bash", "scripts/check-react-19.sh"]
           ]
         }
       }

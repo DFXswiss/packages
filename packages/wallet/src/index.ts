@@ -6,6 +6,8 @@ export {
   WALLET_ENVS,
   isWalletEnv,
   RP_IDS,
+  LOCAL_DEV_HOST,
+  rpIdFor,
   SIGN_MESSAGE_PREFIX,
   WALLET_NETWORKS,
   BITCOIN_NETWORKS,
@@ -132,6 +134,7 @@ export {
   estimateBitcoinVsize,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
+  RECEIVE_ADDRESS_COUNT,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
 export type {

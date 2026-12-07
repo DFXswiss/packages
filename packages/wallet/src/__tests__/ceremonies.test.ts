@@ -471,6 +471,23 @@ describe('guards', () => {
     });
   });
 
+  it('runs a STG or DEV ceremony from localhost against the RP ID localhost', async () => {
+    for (const env of ['stg', 'dev'] as const) {
+      const credentials = new FakeCredentials();
+      credentials.nextGet = assertionCredential({ prf: PRF_A });
+      const instance = ceremonies(credentials, fakeWindow({ location: { hostname: 'localhost' } }), env);
+      expect(instance.rpId).toBe('localhost');
+      await instance.assert({});
+      expect(credentials.got.at(-1)?.publicKey?.rpId).toBe('localhost');
+    }
+  });
+
+  it('refuses a PRD ceremony from localhost', async () => {
+    const instance = ceremonies(new FakeCredentials(), fakeWindow({ location: { hostname: 'localhost' } }), 'prd');
+    expect(instance.rpId).toBe('app.dfx.swiss');
+    await expect(instance.assert({})).rejects.toMatchObject({ code: 'wrong-origin' });
+  });
+
   it('refuses the DEV RP ID on the PRD host', async () => {
     await expect(ceremonies(new FakeCredentials(), fakeWindow(), 'dev').assert({})).rejects.toMatchObject({
       code: 'wrong-origin',

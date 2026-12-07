@@ -146,6 +146,20 @@ export type WalletApiErrorCode =
   | 'SparkDestinationUnsupported'
   | 'SparkAmountRequired'
   | 'SparkInvoiceSendOpen'
+  // The payment life cycle (wallet-api docs/payment-lifecycle.md).
+  | 'PaymentUnresolved'
+  | 'PaymentNotSubmitted'
+  | 'BroadcastFailed'
+  | 'SignatureInvalid'
+  | 'PsbtTooLarge'
+  | 'AddressNotOwned'
+  | 'AccountSyncPending'
+  | 'AccountRateLimited'
+  | 'ChainSyncStale'
+  | 'FeeEstimatesStale'
+  | 'SpendLockBusy'
+  | 'TooManyAddresses'
+  | 'DescriptorNotRegistered'
   // Imported seeds (M-03 part B) and the descriptors of one wallet.
   | 'EncryptedSecretInvalid'
   | 'SlotKindNotSupported'
@@ -161,11 +175,44 @@ export type WalletApiErrorCode =
   | 'ImportIdInvalid'
   | 'WalletSelectorInvalid'
   | 'DescriptorInvalid'
-  | 'DescriptorNotRegistered'
   | 'DescriptorRegisteredElsewhere'
   | 'DescriptorRegisteredInAccount'
   | 'DescriptorTypeRegistered'
   | 'TooManyDescriptors';
+
+/**
+ * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
+ * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
+ * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
+ * payment that is still being sent (`PaymentUnresolved`).
+ */
+export interface WalletApiRefusal {
+  statusCode: number;
+  code: WalletApiErrorCode | string;
+  userMessage: string;
+  retryable: boolean;
+  prepareId?: string;
+}
+
+/**
+ * The refusal of a wallet-api payment route, or `undefined` when `error` is none: another error, a network error,
+ * a code outside wallet-api's catalog (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`,
+ * `WalletFamilyDisabled` come without `userMessage` and `retryable`), or an answer of a wallet-api that does not send
+ * them yet. Then nothing about a retry is known.
+ */
+export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const { statusCode, code, userMessage, retryable, prepareId } = error as Partial<WalletApiRefusal>;
+  if (
+    typeof retryable !== 'boolean' ||
+    typeof userMessage !== 'string' ||
+    typeof code !== 'string' ||
+    typeof statusCode !== 'number'
+  ) {
+    return undefined;
+  }
+  return { statusCode, code, userMessage, retryable, ...(typeof prepareId === 'string' ? { prepareId } : {}) };
+}
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
 
@@ -356,15 +403,31 @@ export interface WalletBitcoinWalletSelector {
 }
 
 /**
- * `POST /wallet/bitcoin/:blockchain/account` (bearer): the given addresses, or without them the addresses of the
- * registered descriptors of one wallet.
+ * `POST /wallet/bitcoin/:blockchain/account` (bearer): `addresses`, or `receiveAddresses` for the receive scan of
+ * wallet-api (the BIP-84 receive addresses from index 0, in derivation order; wallet-api watches only the first
+ * `max(5, last used index + 1 + 5)` and answers `receiveIndex`, `receiveAddress` and `receiveAddressReused`), or
+ * neither for the addresses of the registered descriptors of one wallet (`WalletBitcoinWalletSelector`, M-03 part B).
  */
-export interface WalletBitcoinAccountRequest extends WalletBitcoinWalletSelector {
-  /** 1..50 P2WPKH addresses of the network. */
-  addresses?: string[];
+export type WalletBitcoinAccountRequest = {
   /** 1..100, default 50. */
   historyLimit?: number;
-}
+} & (
+  | {
+      /** 1..50 P2WPKH addresses of the network. */
+      addresses: string[];
+      receiveAddresses?: never;
+      importId?: never;
+      scriptType?: never;
+    }
+  | {
+      /** 1..50 P2WPKH receive addresses of the network, from index 0. */
+      receiveAddresses: string[];
+      addresses?: never;
+      importId?: never;
+      scriptType?: never;
+    }
+  | (WalletBitcoinWalletSelector & { addresses?: never; receiveAddresses?: never })
+);
 
 /** `POST /wallet/bitcoin/:blockchain/descriptor` (bearer). */
 export interface WalletBitcoinDescriptorRequest {
@@ -480,6 +543,34 @@ export interface WalletBitcoinHistoryEntry {
   direction: WalletBitcoinDirection;
 }
 
+/**
+ * Status of a submitted payment in wallet-api's outbox: `queued` (wallet-api holds the signed payment, the node has
+ * not accepted it yet: the payment is unresolved), `broadcast` (the node took it), `confirmed` (in a block),
+ * `rejected` (the node refused it) or `failed` (not accepted within 24 hours). Only the sync service of wallet-api
+ * moves it.
+ */
+export type WalletBitcoinOutgoingStatus = 'queued' | 'broadcast' | 'rejected' | 'failed' | 'confirmed';
+
+/** A submitted payment of the account (`outgoing[]` and `unresolvedPayment` of the account answer). */
+export interface WalletBitcoinOutgoing {
+  txid: string;
+  /** Null for a payment whose prepared row is gone (submitted before wallet-api kept them). */
+  prepareId: string | null;
+  status: WalletBitcoinOutgoingStatus;
+  /** Satoshis reaching the destination. */
+  amount: number;
+  fee: number;
+  destination: string;
+  createdAt: string;
+  broadcastAt: string | null;
+  confirmedAt: string | null;
+  blockHeight: number | null;
+  /** Broadcast attempts so far. */
+  attempts: number;
+  /** The node's reason, for `rejected` and `failed` only. */
+  reason: string | null;
+}
+
 export interface WalletBitcoinAccount {
   blockchain: WalletBitcoinBlockchain;
   tipHeight: number;
@@ -491,6 +582,26 @@ export interface WalletBitcoinAccount {
   historyLimit: number;
   /** `false` when older transactions exist. */
   historyComplete: boolean;
+  /** Once every address is synced, when the sync service last confirmed the tip (ISO); null before. */
+  syncedAt?: string | null;
+  /**
+   * `true` when every address is synced at a current tip (and, with `receiveAddresses`, the scanned window is wide
+   * enough); `false` while wallet-api is still syncing: show the answer as the last known state and ask again.
+   */
+  complete?: boolean;
+  /** Submitted payments that are not final yet, and those that became final in the last 7 days, newest first. */
+  outgoing?: WalletBitcoinOutgoing[];
+  /**
+   * The unresolved payment of the account on this blockchain (its oldest `queued` payment), or null. While there is
+   * one, `prepare` answers 409 `PaymentUnresolved`. Absent from a wallet-api that does not report it yet.
+   */
+  unresolvedPayment?: WalletBitcoinOutgoing | null;
+  /** With `receiveAddresses`: the index of the address to show and to receive the change. */
+  receiveIndex?: number;
+  /** With `receiveAddresses`: the address at `receiveIndex`. */
+  receiveAddress?: string;
+  /** With `receiveAddresses`: every address sent is used, so `receiveAddress` is used already. */
+  receiveAddressReused?: boolean;
 }
 
 /** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
@@ -561,10 +672,16 @@ export interface WalletBitcoinPrepare {
   outputs: WalletBitcoinPrepareOutput[];
 }
 
-/** `POST /wallet/bitcoin/:blockchain/submit` (bearer): exactly one of `transactionHex` or `psbt` (signed). */
+/**
+ * `POST /wallet/bitcoin/:blockchain/submit` (bearer): at most one of `transactionHex` or `psbt` (signed). Without
+ * either, wallet-api answers the stored outcome of the prepared payment (409 `PaymentNotSubmitted` when its signed
+ * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
+ * answers 410).
+ */
 export type WalletBitcoinSubmitRequest = { prepareId: string } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
+  | { transactionHex?: never; psbt?: never }
 );
 
 export interface WalletBitcoinSubmitResponse {
@@ -572,6 +689,11 @@ export interface WalletBitcoinSubmitResponse {
   prepareId: string;
   /** `true` for a repeat of an already submitted transaction (no second broadcast). */
   alreadySubmitted: boolean;
+  /**
+   * `broadcast` (HTTP 200), `queued` (HTTP 202: not sent yet, the sync service keeps trying; the payment is
+   * unresolved) or `confirmed` (HTTP 200).
+   */
+  status?: 'queued' | 'broadcast' | 'confirmed';
 }
 
 /** `POST /wallet/bitcoin/:blockchain/balance-history` (bearer). */

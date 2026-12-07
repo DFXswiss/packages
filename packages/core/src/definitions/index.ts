@@ -274,10 +274,11 @@ export type {
   WalletDataListId,
   WalletPrice,
 } from './wallet-data';
-export { WalletApiUrl } from './wallet-api';
+export { WalletApiUrl, walletApiRefusal } from './wallet-api';
 export type {
   WalletAddress,
   WalletApiErrorCode,
+  WalletApiRefusal,
   WalletApiPrices,
   WalletAuthenticateBeginRequest,
   WalletAuthenticateBeginResponse,
@@ -307,6 +308,8 @@ export type {
   WalletBitcoinFeeRateChoice,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
+  WalletBitcoinOutgoing,
+  WalletBitcoinOutgoingStatus,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareInput,
   WalletBitcoinPrepareOutput,

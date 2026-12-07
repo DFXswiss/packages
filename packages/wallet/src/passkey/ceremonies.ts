@@ -1,5 +1,5 @@
 import type { WalletEnv } from '../config/environment';
-import { RP_IDS } from '../config/environment';
+import { rpIdFor } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
 import { prfInputEncryptedSecretV1 } from '../encrypted-secret/encrypted-secret';
 import { equalBytes } from '../util/bytes';
@@ -157,6 +157,11 @@ export class PasskeyCeremonies {
     },
   ) {}
 
+  /** RP ID of every ceremony of this page: {@link rpIdFor} of the environment and the page host. */
+  get rpId(): string {
+    return rpIdFor(this.env, this.win.location.hostname);
+  }
+
   /** Tap 1 of the registration: creates the credential with the PRF extension and returns the pending passkey. */
   async createCredential(input: {
     challenge: Uint8Array;
@@ -180,7 +185,7 @@ export class PasskeyCeremonies {
     const options: CredentialCreationOptions = {
       publicKey: {
         challenge: source(input.challenge),
-        rp: { id: RP_IDS[this.env], name: 'DFX' },
+        rp: { id: this.rpId, name: 'DFX' },
         user: { id: userId, name: label, displayName: label },
         pubKeyCredParams: CRED_PARAMS,
         authenticatorSelection: {
@@ -264,7 +269,7 @@ export class PasskeyCeremonies {
     const options: CredentialRequestOptions = {
       publicKey: {
         challenge: source(input.challenge ?? randomBytes(32)),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
         userVerification: 'required',
         timeout: TIMEOUT_MS,
         ...(input.credentialId
@@ -294,7 +299,7 @@ export class PasskeyCeremonies {
     try {
       await this.win.PublicKeyCredential?.signalUnknownCredential?.({
         credentialId: bytesToBase64Url(credentialId),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
       });
     } catch {
       // signalling is advisory; a rejection must never break the ceremony
@@ -315,7 +320,7 @@ export class PasskeyCeremonies {
     const options: CredentialRequestOptions = {
       publicKey: {
         challenge: source(challenge),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
         allowCredentials: [{ type: 'public-key', id: source(credentialId) }],
         userVerification: 'required',
         timeout: TIMEOUT_MS,
@@ -356,8 +361,8 @@ export class PasskeyCeremonies {
   }
 
   private requireTopLevelOrigin(): void {
-    if (this.win.location.hostname !== RP_IDS[this.env]) {
-      throw new WrongOriginError(this.win.location.hostname, RP_IDS[this.env]);
+    if (this.win.location.hostname !== this.rpId) {
+      throw new WrongOriginError(this.win.location.hostname, this.rpId);
     }
     // `top` is only readable on same-origin pages; a cross-origin access throws and means embedded (NG3).
     try {

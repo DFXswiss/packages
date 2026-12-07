@@ -15,6 +15,15 @@ export interface ApiError {
    * account (HTTP 401). Absent otherwise.
    */
   switchToCode?: string;
+  /**
+   * wallet-api, on the codes of its payment routes: whether the same request can succeed when it is sent again.
+   * Absent for every other answer.
+   */
+  retryable?: boolean;
+  /** wallet-api, on the codes of its payment routes: a sentence meant for the user (`message` is the code then). */
+  userMessage?: string;
+  /** wallet-api `PaymentUnresolved`: the prepared payment that is still being sent. Absent otherwise. */
+  prepareId?: string;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -23,6 +32,9 @@ export class ApiException extends Error implements ApiError {
     message: string,
     public readonly code?: string,
     public readonly switchToCode?: string,
+    public readonly retryable?: boolean,
+    public readonly prepareId?: string,
+    public readonly userMessage?: string,
   ) {
     super(message);
     this.name = 'ApiException';

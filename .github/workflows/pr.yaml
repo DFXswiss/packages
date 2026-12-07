@@ -190,3 +190,8 @@ jobs:
             changed) npx lerna run test --since "origin/$BASE" ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
+
+      # @dfx.swiss/react and @dfx.swiss/react-components accept React 18 and 19 as peers. The steps above build and
+      # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
+      - name: Build and test the React packages on React 19
+        run: bash scripts/check-react-19.sh
