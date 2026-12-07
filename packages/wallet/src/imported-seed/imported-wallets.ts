@@ -381,7 +381,11 @@ export class ImportedWallets {
   private async ensureDescriptors(id: string, accounts: ImportAccount[]): Promise<void> {
     for (const account of accounts) {
       await this.deps.api
-        .bitcoinRegisterDescriptor(this.deps.blockchain, { descriptor: account.descriptor, importId: id }, this.session.token)
+        .bitcoinRegisterDescriptor(
+          this.deps.blockchain,
+          { descriptor: account.descriptor, importId: id },
+          this.session.token,
+        )
         .catch(() => undefined);
     }
   }
