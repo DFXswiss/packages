@@ -450,6 +450,8 @@ export interface WalletBitcoinAddressSummary extends WalletBitcoinBalance {
   txCount: number;
   /** Drives the device's gap-limit discovery. */
   used: boolean;
+  /** Not synced yet (no balance yet); the client asks again. */
+  syncing?: boolean;
 }
 
 export interface WalletBitcoinAccountUtxo {

@@ -367,8 +367,12 @@ Existing BIP-39 recovery words can be added as further wallets (measure M-03 par
 - `open()` loads an import into a `KeyRing` of its own (memory only); `BitcoinSend` with that ring, the import's
   BIP-84 addresses and `scan: IMPORT_SEND_SCAN` (an existing wallet may have used many addresses) sends from it. Coins of the other three types are shown, not sent, in this release
   (`IMPORT_SPENDABLE_TYPES`): wallet-api prepares and checks P2WPKH inputs only so far.
-- `wipe()` (lock, sign-out) drops every opened ring and the slot key. Words and names are JavaScript strings while an
-  import is open; they cannot be overwritten, only dropped.
+- `open()` registers the four descriptors again (wallet-api answers a registered one as before), which repairs an
+  import whose `add()` stopped before its last descriptor. `nextAddress()` throws `import-syncing` while the sync
+  service has not read the import's addresses yet, so an existing wallet's used address is never handed out as new.
+- `wipe()` (lock, sign-out) drops every opened ring and the slot key (the object keeps no other reference to it; the
+  caller drops its own `login.slotKey`). Words and names are JavaScript strings while an import is open; they cannot be
+  overwritten, only dropped.
 - After the loss of every passkey of the account nothing can open the stored imports; the user adds the words again
   (decision E-33). A passkey without PRF output cannot use imports (`import-unavailable-no-prf`); the passkey wallet
   is not affected.

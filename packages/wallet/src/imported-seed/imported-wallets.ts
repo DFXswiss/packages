@@ -97,10 +97,14 @@ export class ImportedWallets {
   /** Counts {@link wipe} calls, so an `open()` that was running during a lock drops what it built. */
   private generation = 0;
 
+  /** The session without its slot key: {@link wipe} drops the only reference this object holds to the key. */
+  private readonly session: Omit<ImportedWalletsSession, 'slotKey'>;
+
   constructor(
     private readonly deps: ImportedWalletsDeps,
-    private readonly session: ImportedWalletsSession,
+    session: ImportedWalletsSession,
   ) {
+    this.session = { token: session.token, walletAccountId: session.walletAccountId };
     this.slotKey = session.slotKey;
   }
 
@@ -341,6 +345,7 @@ export class ImportedWallets {
     const generation = this.generation;
     const plaintext = await this.decrypt(await this.find(id));
     const keys = this.ring(plaintext);
+    await this.ensureDescriptors(id, importAccounts(keys));
     try {
       // The wallet was locked while the import was decrypted: nothing of it may stay.
       this.stillUnlocked(generation);
@@ -365,6 +370,20 @@ export class ImportedWallets {
     };
     this.opened.set(id, opened);
     return opened;
+  }
+
+  /**
+   * Registers the four account descriptors of an import again when it is opened. wallet-api answers a descriptor it
+   * holds for that import as before, so this only repairs an import whose `add()` stopped between storing and the
+   * last descriptor (a lost connection that its cleanup could not undo either). Best effort: a refusal leaves the
+   * import as it is.
+   */
+  private async ensureDescriptors(id: string, accounts: ImportAccount[]): Promise<void> {
+    for (const account of accounts) {
+      await this.deps.api
+        .bitcoinRegisterDescriptor(this.deps.blockchain, { descriptor: account.descriptor, importId: id }, this.session.token)
+        .catch(() => undefined);
+    }
   }
 
   /**
@@ -447,7 +466,9 @@ export class ImportedWallets {
 
   /**
    * The next unused address of a chain of an opened import: the first index the account view does not report as used.
-   * `scriptType` defaults to BIP-84; receive is chain 0, change chain 1.
+   * `scriptType` defaults to BIP-84; receive is chain 0, change chain 1. While the sync service has not derived and read
+   * the addresses yet (none in the view, or any still `syncing`), it throws `import-syncing` instead of handing out an
+   * address an existing wallet may have used: ask again shortly.
    */
   async nextAddress(
     opened: OpenedImportedWallet,
@@ -456,6 +477,9 @@ export class ImportedWallets {
   ): Promise<string> {
     const account = opened.accounts.find((entry) => entry.scriptType === scriptType) as ImportAccount;
     const view = await this.account(opened.id, scriptType);
+    if (view.addresses.length === 0 || view.addresses.some((entry) => entry.syncing)) {
+      throw new WalletError('import-syncing', 'The addresses of this wallet are still being read');
+    }
     const used = new Set(view.addresses.filter((entry) => entry.used).map((entry) => entry.address));
     for (let index = 0; ; index++) {
       const address = importAddress(account, this.deps.bitcoinNetwork, chain, index);

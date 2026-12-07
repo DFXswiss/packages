@@ -452,6 +452,44 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     ]);
   });
 
+  it('hands out no address while the addresses of an import are still being read', async () => {
+    const { fake, wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const opened = await wallets.open(id);
+    // Not derived yet: no address in the view.
+    await expect(wallets.nextAddress(opened, 0)).rejects.toMatchObject({ code: 'import-syncing' });
+    const wpkh = opened.accounts[0];
+    fake.account.addresses = [
+      { address: importAddress(wpkh, 'mainnet', 0, 0), total: 0, used: false, syncing: true } as never,
+    ];
+    await expect(wallets.nextAddress(opened, 0)).rejects.toMatchObject({ code: 'import-syncing' });
+  });
+
+  it('repairs an import whose descriptors were not all registered when it is opened', async () => {
+    const { fake, wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    // add() stopped after storing: no descriptor of this import is left.
+    fake.descriptors.length = 0;
+    await wallets.open(id);
+    expect(fake.descriptors.map((entry) => entry.descriptor.split('(')[0])).toEqual(['wpkh', 'tr', 'sh', 'pkh']);
+    expect(fake.descriptors.every((entry) => entry.importId === id)).toBe(true);
+    // A refusal while repairing leaves the import openable.
+    const again = await setup();
+    const added = await again.wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    again.fake.failDescriptors(Object.assign(new Error('offline'), { statusCode: 0 }));
+    await expect(again.wallets.open(added.id)).resolves.toMatchObject({ name: 'Savings' });
+  });
+
+  it('holds no reference to the slot key after a lock', async () => {
+    const { wallets } = await setup();
+    wallets.wipe();
+    expect((wallets as unknown as { session: Record<string, unknown> }).session).toEqual({
+      token: 'session',
+      walletAccountId: ACCOUNT,
+    });
+    expect((wallets as unknown as { slotKey?: unknown }).slotKey).toBeUndefined();
+  });
+
   it('never writes a word or a name to the console', async () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       jest.spyOn(console, method).mockImplementation(() => undefined),
