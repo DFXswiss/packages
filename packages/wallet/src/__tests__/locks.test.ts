@@ -198,3 +198,194 @@ describe('TabLock', () => {
     expect(await third.acquire()).toBe('acquired');
   });
 });
+
+describe('TabLock with grants that arrive later', () => {
+  type Pending = { options: { ifAvailable?: boolean; steal?: boolean }; run: () => void };
+
+  /**
+   * Web Locks semantics with a grant the test gives: request() waits until grant(); a steal rejects the current
+   * holder; ifAvailable answers null while another request holds the lock. A holder counts until its callback has
+   * settled, so two grants in one turn let the second steal from the first.
+   */
+  function deferredLocks() {
+    const pending: Pending[] = [];
+    let holder: { reject: (error: Error) => void } | undefined;
+    const request = (
+      _name: string,
+      options: { ifAvailable?: boolean; steal?: boolean },
+      callback: (lock: unknown) => Promise<void>,
+    ) =>
+      new Promise<undefined | 'acquired'>((resolveRequest, rejectRequest) => {
+        pending.push({
+          options,
+          run: () => {
+            if (options.ifAvailable && holder) {
+              void callback(null).finally(() => resolveRequest(undefined));
+              return;
+            }
+            if (options.steal && holder) holder.reject(new Error('stolen'));
+            const self = { reject: rejectRequest };
+            holder = self;
+            void callback({}).then(
+              () => {
+                if (holder === self) holder = undefined;
+                resolveRequest(undefined);
+              },
+              () => undefined,
+            );
+          },
+        });
+      });
+    const grant = async (): Promise<void> => {
+      pending.shift()?.run();
+      await flush();
+    };
+    return { manager: { request }, pending, grant, held: () => holder !== undefined };
+  }
+
+  it('takeOver resolves once the browser granted the lock', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    let granted = false;
+    const takeOver = tab.takeOver().then(() => (granted = true));
+    await flush();
+    expect(granted).toBe(false);
+    await locks.grant();
+    await takeOver;
+    expect(granted).toBe(true);
+    expect(tab.isHeld).toBe(true);
+  });
+
+  it('a release before the grant of takeOver gives the lock back at the grant', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const onLost = jest.fn();
+    tab.onLost(onLost);
+    const takeOver = tab.takeOver();
+    tab.release();
+    await locks.grant();
+    await takeOver;
+    expect(tab.isHeld).toBe(false);
+    expect(locks.held()).toBe(false);
+    expect(onLost).not.toHaveBeenCalled();
+
+    // The next claim of the same tab and of another tab find the lock free.
+    const acquire = tab.acquire();
+    await locks.grant();
+    await expect(acquire).resolves.toBe('acquired');
+    tab.release();
+    await flush();
+    const other = new TabLock(locks.manager as never);
+    const otherAcquire = other.acquire();
+    await locks.grant();
+    await expect(otherAcquire).resolves.toBe('acquired');
+  });
+
+  it('a release before the grant of acquire answers busy and leaves the lock free', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const acquire = tab.acquire();
+    tab.release();
+    await locks.grant();
+    await expect(acquire).resolves.toBe('busy');
+    expect(tab.isHeld).toBe(false);
+    expect(locks.held()).toBe(false);
+  });
+
+  it('a second takeOver before the first grant holds the lock and informs nobody', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const onLost = jest.fn();
+    tab.onLost(onLost);
+    const first = tab.takeOver();
+    const second = tab.takeOver();
+    await locks.grant();
+    await locks.grant();
+    await Promise.all([first, second]);
+    expect(tab.isHeld).toBe(true);
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it('a second takeOver that steals from the first in the same turn informs nobody', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const onLost = jest.fn();
+    tab.onLost(onLost);
+    const first = tab.takeOver();
+    const second = tab.takeOver();
+    locks.pending.shift()?.run();
+    locks.pending.shift()?.run();
+    await flush();
+    await Promise.all([first, second]);
+    expect(tab.isHeld).toBe(true);
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it('steals nothing from itself: takeOver and acquire of a holding tab send no request', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const acquire = tab.acquire();
+    await locks.grant();
+    await expect(acquire).resolves.toBe('acquired');
+    await tab.takeOver();
+    await expect(tab.acquire()).resolves.toBe('acquired');
+    expect(locks.pending).toHaveLength(0);
+    expect(tab.isHeld).toBe(true);
+  });
+
+  it('treats every claim as granted without Web Locks', async () => {
+    // null, not undefined: undefined takes the default, the browser's (and Node's) navigator.locks.
+    const tab = new TabLock(null as never);
+    await expect(tab.acquire()).resolves.toBe('acquired');
+    tab.release();
+    expect(tab.isHeld).toBe(false);
+    await tab.takeOver();
+    expect(tab.isHeld).toBe(true);
+  });
+
+  it("takes the runtime's navigator.locks by default, and grants every claim where there is no navigator", async () => {
+    const own = new TabLock();
+    await expect(own.acquire()).resolves.toBe('acquired');
+    own.release();
+
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: undefined });
+    try {
+      const tab = new TabLock();
+      await expect(tab.acquire()).resolves.toBe('acquired');
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+    }
+  });
+
+  it('answers busy while another tab holds the lock and keeps no claim', async () => {
+    const locks = deferredLocks();
+    const holder = new TabLock(locks.manager as never);
+    const held = holder.acquire();
+    await locks.grant();
+    await held;
+    const tab = new TabLock(locks.manager as never);
+    const acquire = tab.acquire();
+    await locks.grant();
+    await expect(acquire).resolves.toBe('busy');
+    expect(tab.isHeld).toBe(false);
+  });
+
+  it('still informs the lost handler when another tab steals a held lock', async () => {
+    const locks = deferredLocks();
+    const tab = new TabLock(locks.manager as never);
+    const onLost = jest.fn();
+    tab.onLost(onLost);
+    const acquire = tab.acquire();
+    await locks.grant();
+    await acquire;
+    const other = new TabLock(locks.manager as never);
+    const takeOver = other.takeOver();
+    await locks.grant();
+    await takeOver;
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(tab.isHeld).toBe(false);
+    expect(other.isHeld).toBe(true);
+  });
+});
