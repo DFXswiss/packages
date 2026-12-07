@@ -235,7 +235,9 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
   it('wipes both PRF outputs on every path that ends without a session', async () => {
     const wiped = jest.spyOn(bytes, 'wipeBytes');
     const outputs = () =>
-      wiped.mock.calls.flat().filter((entry): entry is Uint8Array => entry instanceof Uint8Array && entry.length === 32);
+      wiped.mock.calls
+        .flat()
+        .filter((entry): entry is Uint8Array => entry instanceof Uint8Array && entry.length === 32);
 
     // A login whose family request fails.
     let flow = setup();
