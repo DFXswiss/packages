@@ -400,6 +400,8 @@ Existing BIP-39 recovery words can be added as further wallets (measure M-03 par
 - `open()` registers the four descriptors again (wallet-api answers a registered one as before), which repairs an
   import whose `add()` stopped before its last descriptor. `nextAddress()` throws `import-syncing` while the sync
   service has not read the import's addresses yet, so an existing wallet's used address is never handed out as new.
+- `remove()` throws `import-payment-pending` while a payment of the import is not final (wallet-api follows it through
+  the import's addresses); the import stays and can be opened again.
 - `wipe()` (lock, sign-out) drops every opened ring and the slot key (the object keeps no other reference to it; the
   caller drops its own `login.slotKey`). Words and names are JavaScript strings while an import is open; they cannot be
   overwritten, only dropped.

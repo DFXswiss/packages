@@ -303,6 +303,11 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     api.deleteImportedSeed = () => Promise.reject(offline);
     await expect(wallets.remove(id)).rejects.toBe(offline);
     expect((await wallets.open(id)).name).toBe('Savings');
+    // Refused while a payment of the import is not final: named, and the import stays openable.
+    const pending = Object.assign(new Error('pending'), { code: 'ImportedSeedPaymentPending', statusCode: 409 });
+    api.deleteImportedSeed = () => Promise.reject(pending);
+    await expect(wallets.remove(id)).rejects.toMatchObject({ code: 'import-payment-pending', cause: pending });
+    expect((await wallets.open(id)).name).toBe('Savings');
   });
 
   it('maps the limit of 20 and cleans up after a lost answer of the store', async () => {

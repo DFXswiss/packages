@@ -171,6 +171,7 @@ export type WalletApiErrorCode =
   | 'SlotExists'
   | 'TooManySlots'
   | 'LastSlot'
+  | 'ImportedSeedPaymentPending'
   | 'ImportedSeedRateLimited'
   | 'ImportIdInvalid'
   | 'WalletSelectorInvalid'

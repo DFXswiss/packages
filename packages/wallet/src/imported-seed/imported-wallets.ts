@@ -404,7 +404,8 @@ export class ImportedWallets {
 
   /**
    * Deletes an import with its descriptors on wallet-api; an opened ring of it is wiped first. When the delete fails,
-   * the import still exists and can be opened again.
+   * the import still exists and can be opened again. wallet-api refuses it while a payment of the import is not final
+   * (`import-payment-pending`): that payment is followed through the import's addresses.
    */
   async remove(id: string): Promise<void> {
     this.removed.add(id);
@@ -413,6 +414,11 @@ export class ImportedWallets {
       await this.deps.api.deleteImportedSeed(id, this.session.token);
     } catch (error) {
       this.removed.delete(id);
+      if (codeOf(error) === 'ImportedSeedPaymentPending') {
+        throw new WalletError('import-payment-pending', 'A payment of this imported wallet is not final yet', {
+          cause: error,
+        });
+      }
       throw error;
     }
   }
