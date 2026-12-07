@@ -10,7 +10,6 @@ import type {
 } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { RP_IDS } from '../config/environment';
 import { walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
@@ -515,7 +514,7 @@ export class WalletApiAuth {
     const existing = this.deps.cache.list().find((entry) => entry.credentialId === id);
     this.deps.cache.put({
       credentialId: id,
-      rpId: RP_IDS[this.deps.env],
+      rpId: this.deps.ceremonies.rpId,
       state: 'active',
       seedCheckAddress: this.seedCheckAddress(keys, families) ?? existing?.seedCheckAddress,
       backupEligible: backupEligible ?? existing?.backupEligible,
@@ -524,10 +523,10 @@ export class WalletApiAuth {
   }
 
   private checkRpId(rpId: string): void {
-    if (rpId !== RP_IDS[this.deps.env]) {
+    if (rpId !== this.deps.ceremonies.rpId) {
       throw new WalletError(
         'wrong-origin',
-        `The server expects RP ID ${rpId}, this wallet uses ${RP_IDS[this.deps.env]}`,
+        `The server expects RP ID ${rpId}, this wallet uses ${this.deps.ceremonies.rpId}`,
       );
     }
   }

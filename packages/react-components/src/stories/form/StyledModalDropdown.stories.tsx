@@ -4,6 +4,7 @@ import StyledButton from '../StyledButton';
 import Form from './Form';
 import StyledInput from './StyledInput';
 import StyledModalDropdown from './StyledModalDropdown';
+import type { JSX } from 'react';
 
 export default {
   title: 'Forms/StyledModalDropdown',

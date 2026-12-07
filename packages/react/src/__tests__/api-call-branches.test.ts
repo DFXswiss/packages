@@ -139,6 +139,53 @@ describe('useApi responses', () => {
       statusCode: 400,
       message: 'bad',
       code: 'Bad',
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
+    });
+
+    // A wallet-api refusal of the payment routes keeps its retry hint, its payment and its user sentence.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'PaymentUnresolved',
+          code: 'PaymentUnresolved',
+          retryable: true,
+          prepareId: 'p-1',
+          userMessage: 'Another payment is being sent.',
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'PaymentUnresolved',
+      code: 'PaymentUnresolved',
+      retryable: true,
+      prepareId: 'p-1',
+      userMessage: 'Another payment is being sent.',
+    });
+    // Fields of another type are not taken.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'x',
+          code: 'X',
+          retryable: 'yes',
+          prepareId: 1,
+          userMessage: 2,
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
     });
 
     mockFetch.mockResolvedValueOnce(

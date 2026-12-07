@@ -31,6 +31,8 @@ export interface WalletApiInterface {
   /** BTC price series, at most 120 points (`GET wallet/prices/btc/history`, public). */
   getBtcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletBtcPricePoint[]>;
   getCredentials: () => Promise<WalletCredential[]>;
+  /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
+  logout: () => Promise<void>;
   getAddresses: () => Promise<WalletAddress[]>;
   upsertAddress: (request: WalletUpsertAddressRequest) => Promise<WalletAddress>;
   /** Balance, UTXOs and capped history of up to 50 own addresses. */
@@ -96,6 +98,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const logout = useCallback(() => sessionCall<void>({ url: WalletApiUrl.logout, method: 'POST' }), [sessionCall]);
+
   const getAddresses = useCallback(
     () => sessionCall<WalletAddress[]>({ url: WalletApiUrl.addresses, method: 'GET' }),
     [sessionCall],
@@ -159,6 +163,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getCredentials,
+      logout,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,
@@ -172,6 +177,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getCredentials,
+      logout,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,

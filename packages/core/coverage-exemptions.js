@@ -13,7 +13,6 @@ module.exports = [
   'src/client/SupportApi.ts',
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
-  'src/definitions/aml.ts',
   'src/definitions/compliance.ts',
   'src/definitions/kyc.ts',
   'src/definitions/route.ts',

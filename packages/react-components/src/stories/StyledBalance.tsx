@@ -1,6 +1,7 @@
 import { Asset } from '../definitions/asset';
 import BigNumber from 'bignumber.js';
 import DfxAssetIcon, { AssetIconVariant } from './DfxAssetIcon';
+import type { JSX } from 'react';
 
 interface StyledBalanceProps {
   asset: Asset;
