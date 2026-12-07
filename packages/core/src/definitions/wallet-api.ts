@@ -101,6 +101,7 @@ export type WalletApiErrorCode =
   | 'PasskeyCredentialAlreadyRegistered'
   | 'PasskeyCredentialNotFound'
   | 'PasskeyCredentialRevoked'
+  | 'LastCredential'
   | 'DiagnosticInvalid'
   | 'DiagnosticTooLarge'
   | 'EsploraNotConfigured'
@@ -282,8 +283,14 @@ export interface WalletSessionResponse {
 /** `POST /wallet/revoke/begin` (bearer). */
 export type WalletRevokeBeginResponse = WalletAuthenticateBeginResponse;
 
-/** `POST /wallet/revoke/finish` (bearer). */
-export type WalletRevokeFinishRequest = WalletAuthenticateFinishRequest;
+/**
+ * `POST /wallet/revoke/finish` (bearer). Revoking the last active passkey of the account needs `confirmLast: true`;
+ * without it wallet-api answers 409 `LastCredential`; the passkey stays active and the challenge is used up, so a new
+ * ceremony is needed.
+ */
+export interface WalletRevokeFinishRequest extends WalletAuthenticateFinishRequest {
+  confirmLast?: boolean;
+}
 
 export interface WalletRevokeFinishResponse {
   /** ISO 8601. Every session of the account issued before this instant is invalid. */

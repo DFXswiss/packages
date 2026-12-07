@@ -260,6 +260,11 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 `seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
 
+`revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
+passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
+`last-credential`, the passkey stays active and the credential cache is unchanged. Pass `confirmLast` only after the
+user saw that nothing opens this wallet in the app afterwards and that only the recovery words remain.
+
 `register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
 `DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
 WebAuthn guarantees for `user.name`, e.g. 16 emoji), without control characters, line/paragraph separators, lone
