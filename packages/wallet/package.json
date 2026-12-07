@@ -1,7 +1,7 @@
 {
   "private": false,
   "name": "@dfx.swiss/wallet",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "description": "Self-custodial passkey seed wallet core for the DFX.swiss app (Bitcoin, EVM, Spark)",
   "license": "MIT",
   "repository": {

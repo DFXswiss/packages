@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.1...@dfx.swiss/wallet@1.0.0-beta.2) (2026-12-07)
+
+### Bug Fixes
+
+- **wallet:** check the Base58 checksum before building a descriptor ([623773a](https://github.com/DFXswiss/packages/commit/623773a0a1c2eb614822702a70e5223bc1e497fd))
+- **wallet:** check version, depth and account of the serialized key ([c4c89e4](https://github.com/DFXswiss/packages/commit/c4c89e4383b270a4fe9f8300132af290d49c63dc))
+
+### Features
+
+- **wallet:** add bitcoinAccountDescriptor for a watch-only export ([b452706](https://github.com/DFXswiss/packages/commit/b4527069033ae79cf3040fccfa2a018857269f11))
+- **wallet:** add bitcoinSegwitAccountKey (zpub/vpub) ([c2966b1](https://github.com/DFXswiss/packages/commit/c2966b1e78366f44b9d38cbb2b9580d3f748cbf8))
+
 # [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.0...@dfx.swiss/wallet@1.0.0-beta.1) (2026-12-07)
 
 ### Features
