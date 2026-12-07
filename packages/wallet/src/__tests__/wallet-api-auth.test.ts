@@ -10,6 +10,7 @@ import { InvalidWalletNameError } from '../passkey/errors';
 import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
 import * as bytes from '../util/bytes';
+import { isWalletError as isPublicWalletError } from '../index';
 
 const RP_ID = 'stg-app.dfx.swiss';
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
@@ -1053,5 +1054,51 @@ describe('WalletApiAuth.revoke', () => {
 
     await expect(flow.revoke('wallet-token')).rejects.toMatchObject({ code: 'credential-mismatch' });
     expect(api.revokeFinish).not.toHaveBeenCalled();
+  });
+
+  it('sends confirmLast only when the caller confirms the last passkey', async () => {
+    const { api, credentials, flow } = setup();
+    credentials.nextGet = fakeCredential(PRF);
+    await flow.revoke('wallet-token', undefined, { confirmLast: false });
+    expect(api.revokeFinish.mock.calls[0][0]).not.toHaveProperty('confirmLast');
+
+    credentials.nextGet = fakeCredential(PRF);
+    await flow.revoke('wallet-token', undefined, { confirmLast: true });
+    expect(api.revokeFinish.mock.calls[1]).toEqual([
+      {
+        challengeId: '33333333-3333-4333-8333-333333333333',
+        response: expect.objectContaining({ id: 'test-credential' }),
+        confirmLast: true,
+      },
+      'wallet-token',
+    ]);
+  });
+
+  it.each([
+    ['the code', new ApiException(409, 'Conflict', 'LastCredential')],
+    ['the message', new ApiException(409, 'LastCredential')],
+  ])('turns 409 LastCredential (in %s) into a last-credential error and keeps the cache', async (_where, refusal) => {
+    const { api, credentials, cache, flow } = setup();
+    cache.put({ credentialId: base64url(CREDENTIAL_ID), rpId: RP_ID, state: 'active', createdAt: 1 });
+    credentials.nextGet = fakeCredential(PRF);
+    api.revokeFinish.mockRejectedValueOnce(refusal);
+
+    const error = await flow.revoke('wallet-token').catch((caught: unknown) => caught);
+
+    expect(isPublicWalletError(error, 'last-credential')).toBe(true);
+    expect((error as Error).cause).toBe(refusal);
+    expect(cache.list()[0].state).toBe('active');
+  });
+
+  it.each([
+    ['another 409', new ApiException(409, 'Conflict', 'AddressConflict')],
+    ['LastCredential with another status', new ApiException(400, 'Bad', 'LastCredential')],
+    ['a plain error', new Error('offline')],
+  ])('passes %s through unchanged', async (_name, failure) => {
+    const { api, credentials, flow } = setup();
+    credentials.nextGet = fakeCredential(PRF);
+    api.revokeFinish.mockRejectedValueOnce(failure);
+
+    await expect(flow.revoke('wallet-token', undefined, { confirmLast: true })).rejects.toBe(failure);
   });
 });

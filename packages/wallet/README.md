@@ -174,6 +174,23 @@ await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepare
 await spark.disconnect();
 ```
 
+## Watch-only descriptor
+
+`bitcoinAccountDescriptor(keys)` returns the public output descriptors of the BIP-84 Bitcoin account of a `KeyRing`,
+so another wallet can show the balance without being able to spend: the BIP-389 multipath descriptor
+`wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)#checksum` and the two single-chain descriptors (`…/0/*`, `…/1/*`) for
+wallets that do not read `<0;1>`. Test networks give `tpub` and `84h/1h`. Every descriptor carries its BIP-380 checksum
+(`descriptorChecksum`). `bitcoinSegwitAccountKey(keys)` returns the same account key in its SLIP-132 form (`zpub…`,
+`vpub…` on test networks): Electrum and BlueWallet read a plain `xpub` as a legacy account and would show other
+addresses. Both functions are pure: they read only the public account data and open no connection.
+
+```typescript
+import { bitcoinAccountDescriptor, bitcoinSegwitAccountKey } from '@dfx.swiss/wallet';
+
+const { multipath, receive, change } = bitcoinAccountDescriptor(keys);
+const zpub = bitcoinSegwitAccountKey(keys);
+```
+
 ## Environments
 
 The app build selects the environment (`'prd'`, `'dev'`, `'stg'` or `'loc'`). The WebAuthn RP ID, the DFX login message prefix
@@ -264,6 +281,11 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 `PasskeyCredentialAlreadyRegistered`) by logging in, it reads the account's stored addresses first and returns
 `seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
+
+`revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
+passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
+`last-credential`, the passkey stays active and the credential cache is unchanged. Pass `confirmLast` only after the
+user saw that nothing opens this wallet in the app afterwards and that only the recovery words remain.
 
 `register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
 `DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length

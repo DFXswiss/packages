@@ -3,35 +3,80 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-# [0.2.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0) (2026-12-01)
-
-
-### Bug Fixes
-
-* **core:** keep every WalletApi path below wallet/; known violations of the wallet client rule ([#280](https://github.com/DFXswiss/packages/issues/280)) ([ded39b2](https://github.com/DFXswiss/packages/commit/ded39b22c887fa62063437a335ce69436f91ce14)), closes [#275](https://github.com/DFXswiss/packages/issues/275) [#275](https://github.com/DFXswiss/packages/issues/275) [#279](https://github.com/DFXswiss/packages/issues/279)
-* **wallet:** DEV and STG relying parties outside app.dfx.swiss ([#277](https://github.com/DFXswiss/packages/issues/277)) ([3365b05](https://github.com/DFXswiss/packages/commit/3365b05281a26c5a2633949044788370aa26d169))
-* **wallet:** keep the Spark SDK loader internal ([#282](https://github.com/DFXswiss/packages/issues/282)) ([b2808a2](https://github.com/DFXswiss/packages/commit/b2808a23dedf0a9aedfff46a0e511fd9f70057a3))
-* **wallet:** treat a Spark send below the SDK minimum as refused ([#285](https://github.com/DFXswiss/packages/issues/285)) ([dab314f](https://github.com/DFXswiss/packages/commit/dab314fec62e70d05da60e7764236e6761cb089e))
-
-
-* f8d56d92 - fix(wallet)!: sign only inputs proven by their previous transaction (#278) ([965e60f](https://github.com/DFXswiss/packages/commit/965e60f86339392c7ba3108c2d6b37ba66542c8b)), closes [#278](https://github.com/DFXswiss/packages/issues/278)
-
+# [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.0...@dfx.swiss/wallet@1.0.0-beta.1) (2026-12-07)
 
 ### Features
 
-* **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
-* **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
-* **wallet:** Spark switch, off by default ([#281](https://github.com/DFXswiss/packages/issues/281)) ([101df07](https://github.com/DFXswiss/packages/commit/101df077b3f181a1ad08b50abe173e2c01c63333))
+- **core,wallet:** confirm revoking the last passkey ([366c102](https://github.com/DFXswiss/packages/commit/366c102bc0853d38e82e07e7b97879c5935ce456))
 
+# [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.2.0...@dfx.swiss/wallet@1.0.0-beta.0) (2026-12-07)
+
+### Bug Fixes
+
+- **core,wallet:** WalletApi rejects refused segments; exact baseline and closed gaps in the wallet client rule ([#284](https://github.com/DFXswiss/packages/issues/284)) ([f4466a5](https://github.com/DFXswiss/packages/commit/f4466a547cf2e7707fc18ee24bb1678b5291468f))
+
+### Features
+
+- **wallet:** use the RP ID localhost for DEV and STG builds served from localhost ([#305](https://github.com/DFXswiss/packages/issues/305)) ([84b9fac](https://github.com/DFXswiss/packages/commit/84b9fac67666a191ff52749209c355f8589e3e45))
+
+### wallet
+
+- Spark device signer (S3) ([#286](https://github.com/DFXswiss/packages/issues/286)) ([7bf081a](https://github.com/DFXswiss/packages/commit/7bf081a8b05e5161111b497a9273fcc341fe9ecd))
 
 ### BREAKING CHANGES
 
-* buildBitcoinSendPsbt needs rawTransaction (the full
-previous transaction) for every UTXO; signBitcoinPsbt and
-describeBitcoinPsbt refuse inputs without nonWitnessUtxo and PSBTs of
-version 2. EsploraClient.rawTransaction is named transactionHex.
+- SparkWallet, SparkSdk and their helpers (on-device Spark wallet of #275) are removed from
+  @dfx.swiss/wallet; use SparkDeviceSession.
 
-* test(wallet): pin the signatures to an independent signer and the library's txid check
+- Expect a refused Spark id to reject
+
+The Spark methods of WalletApi are async since the merge of develop, so a dot segment rejects the returned promise instead of throwing.
+
+- feat(core,wallet): align the Spark device signer with the merged wallet-api routes
+
+* core: POST wallet/spark/send/:id/refusal (sparkRefuseSend), the send
+  statuses publishing and unknown, and the error codes
+  SparkDestinationUnsupported, SparkAmountRequired and SparkInvoiceSendOpen.
+* wallet: a prepared send the device does not sign (check mismatch, user
+  declined, signing failed) is refused at wallet-api at once, so it no
+  longer counts as open until it expires.
+* wallet: parseSparkDestination accepts only what wallet-api accepts for a
+  send, a mainnet Spark address or a mainnet BOLT11 invoice; Lightning
+  addresses and Bitcoin addresses are refused like LNURL and BIP-21.
+
+- fix(wallet): read BOLT11 invoices within the limits wallet-api accepts
+
+The device accepted invoices up to 7089 characters and with any number of
+data words, while wallet-api refuses a send destination longer than 2048
+characters and an invoice with fewer than 117 data words. decodeBolt11 now
+uses the same limits, so parseSparkDestination accepts exactly what
+wallet-api accepts.
+
+# [0.2.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0) (2026-12-01)
+
+### Bug Fixes
+
+- **core:** keep every WalletApi path below wallet/; known violations of the wallet client rule ([#280](https://github.com/DFXswiss/packages/issues/280)) ([ded39b2](https://github.com/DFXswiss/packages/commit/ded39b22c887fa62063437a335ce69436f91ce14)), closes [#275](https://github.com/DFXswiss/packages/issues/275) [#275](https://github.com/DFXswiss/packages/issues/275) [#279](https://github.com/DFXswiss/packages/issues/279)
+- **wallet:** DEV and STG relying parties outside app.dfx.swiss ([#277](https://github.com/DFXswiss/packages/issues/277)) ([3365b05](https://github.com/DFXswiss/packages/commit/3365b05281a26c5a2633949044788370aa26d169))
+- **wallet:** keep the Spark SDK loader internal ([#282](https://github.com/DFXswiss/packages/issues/282)) ([b2808a2](https://github.com/DFXswiss/packages/commit/b2808a23dedf0a9aedfff46a0e511fd9f70057a3))
+- **wallet:** treat a Spark send below the SDK minimum as refused ([#285](https://github.com/DFXswiss/packages/issues/285)) ([dab314f](https://github.com/DFXswiss/packages/commit/dab314fec62e70d05da60e7764236e6761cb089e))
+
+- f8d56d92 - fix(wallet)!: sign only inputs proven by their previous transaction (#278) ([965e60f](https://github.com/DFXswiss/packages/commit/965e60f86339392c7ba3108c2d6b37ba66542c8b)), closes [#278](https://github.com/DFXswiss/packages/issues/278)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
+- **wallet:** Spark switch, off by default ([#281](https://github.com/DFXswiss/packages/issues/281)) ([101df07](https://github.com/DFXswiss/packages/commit/101df077b3f181a1ad08b50abe173e2c01c63333))
+
+### BREAKING CHANGES
+
+- buildBitcoinSendPsbt needs rawTransaction (the full
+  previous transaction) for every UTXO; signBitcoinPsbt and
+  describeBitcoinPsbt refuse inputs without nonWitnessUtxo and PSBTs of
+  version 2. EsploraClient.rawTransaction is named transactionHex.
+
+- test(wallet): pin the signatures to an independent signer and the library's txid check
 
 Compare the signed transaction of the main PSBT byte for byte with the
 one bitcoinjs-lib produces for it, so a wrong sighash, amount or key is
@@ -43,7 +88,7 @@ still refuses it with previous-transaction-mismatch. Document that
 buildBitcoinSendPsbt checks the previous transactions of the UTXOs the
 coin selection spends.
 
-* test(wallet): cover bitcoin-send fully and remove it from the coverage exemptions
+- test(wallet): cover bitcoin-send fully and remove it from the coverage exemptions
 
 Test every refusal of verifyBitcoinPrepare (input and output counts,
 outpoints, values, totals, destination and change counts, a missing fee
@@ -52,11 +97,11 @@ bigints), account(), the optional request flags, an unknown fee rate
 choice, maxFee, the submit backoff and a submit failure that is not an
 API answer, and long CompactSize lengths in estimateBitcoinVsize.
 
-* docs(wallet): wrap the PSBT and prepare check comments at the print width
+- docs(wallet): wrap the PSBT and prepare check comments at the print width
 
-* docs(wallet): clarify which UTXOs the builder checks and wrap the witness-only fixture
+- docs(wallet): clarify which UTXOs the builder checks and wrap the witness-only fixture
 
-* fix(wallet): refuse PSBT inputs that already carry signature data
+- fix(wallet): refuse PSBT inputs that already carry signature data
 
 A partial signature of another key, or a final scriptSig or witness, in
 an input would end up in the extracted transaction instead of the
@@ -66,38 +111,25 @@ refuse such an input with invalid-psbt.
 Pin the default submit backoff (500 ms doubling, at most 8 s) in the
 BitcoinSend test.
 
-* docs(wallet): wrap the proven-amount paragraph of the README at the print width
+- docs(wallet): wrap the proven-amount paragraph of the README at the print width
 
-* fix(wallet): refuse PSBTs with two inputs that spend the same output
+- fix(wallet): refuse PSBTs with two inputs that spend the same output
 
 Each input was proven against its previous transaction on its own, so a
 PSBT spending one output twice counted its amount twice in the inputs and
 the fee. describeBitcoinPsbt and signBitcoinPsbt now refuse such a PSBT
 with invalid-psbt, naming the outpoint and both inputs.
 
-
-
-
-
 # [0.2.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0-beta.0) (2026-11-28)
-
 
 ### Features
 
-* **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
-* **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
-
-
-
-
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
 
 ## [0.1.3-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.1.3-beta.1) (2026-11-23)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
-
-
-
-
 
 ## [0.1.3-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.2...@dfx.swiss/wallet@0.1.3-beta.0) (2026-11-17)
 

@@ -108,6 +108,14 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.credentials, method: 'GET' }, token);
   }
 
+  /**
+   * Signs out: wallet-api ends the session of the token (204), so it is refused from then on; the account's other
+   * sessions stay open. A stored token is not cleared here; call `setSessionToken(undefined)` as well.
+   */
+  async logout(token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.logout, method: 'POST' }, token);
+  }
+
   // --- Addresses --------------------------------------------------------------------------------------------
 
   async upsertAddress(request: WalletUpsertAddressRequest, token?: string): Promise<WalletAddress> {

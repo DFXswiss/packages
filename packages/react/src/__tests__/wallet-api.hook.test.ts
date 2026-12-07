@@ -161,6 +161,18 @@ describe('useWalletApi', () => {
     expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots\/s-1\/delete$/, 'POST');
   });
 
+  it('signs out with the wallet session through the package root', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const { useWalletApi: rootUseWalletApi } = await import('../index');
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 204, json: async () => Promise.reject(new Error('empty')) });
+    await expect(rootUseWalletApi('wallet-session').logout()).resolves.toBeUndefined();
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/logout$/);
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
   it('does not clear the customer session on a wallet 401', async () => {
     mockFetch.mockResolvedValue({
       ok: false,

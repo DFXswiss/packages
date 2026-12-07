@@ -5,7 +5,12 @@ import { SellApi } from '../client/SellApi';
 import { WalletApi } from '../client/WalletApi';
 import { ApiException } from '../definitions/error';
 import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
-import { walletApiRefusal } from '../index';
+import {
+  WalletApi as PublicWalletApi,
+  walletApiRefusal,
+  type WalletApiErrorCode as PublicWalletApiErrorCode,
+  type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
+} from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
   const request = jest.fn().mockImplementation(() => Promise.resolve(resolve));
@@ -131,6 +136,44 @@ describe('WalletApi passkeys', () => {
 
     api.setSessionToken(undefined);
     expect(api.getSessionToken()).toBeUndefined();
+  });
+
+  it('sends the confirmation for the last passkey in the revoke finish body', async () => {
+    const mock = createMockHttpClient({ revokedAt: '2026-12-04T00:00:00.000Z' });
+    const api = new PublicWalletApi(mock);
+    const request: PublicWalletRevokeFinishRequest = { challengeId: 'c', response: { id: 'r' }, confirmLast: true };
+    const code: PublicWalletApiErrorCode = 'LastCredential';
+
+    await api.revokeFinish(request, 'session');
+
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/revoke/finish',
+      method: 'POST',
+      data: { challengeId: 'c', response: { id: 'r' }, confirmLast: true },
+      token: 'session',
+    });
+    expect(code).toBe('LastCredential');
+  });
+});
+
+describe('WalletApi sign-out (through the package root)', () => {
+  it('posts wallet/logout with the explicit or stored wallet session, never without the route', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const root = await import('../index');
+    expect(root.WalletApiUrl.logout).toBe('wallet/logout');
+    const mock = createMockHttpClient(undefined);
+    const api = new root.WalletApi(mock);
+
+    await expect(api.logout('explicit')).resolves.toBeUndefined();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: 'explicit' });
+
+    api.setSessionToken('stored');
+    await api.logout();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: 'stored' });
+
+    api.setSessionToken(undefined);
+    await api.logout();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/logout', method: 'POST', token: false });
   });
 });
 
