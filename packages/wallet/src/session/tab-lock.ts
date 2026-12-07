@@ -102,14 +102,19 @@ export class TabLock {
     const generation = ++this.generation;
     let granted!: () => void;
     const result = new Promise<void>((resolve) => (granted = resolve));
-    this.track(result);
+    const claim = this.track(result);
     void this.sent(
       locks.request(this.name, { steal: true }, async () => {
         if (generation !== this.generation) return;
         await this.hold(granted);
       }),
       generation,
-    ).finally(() => granted());
+    ).finally(() => {
+      // A newer claim of this tab replaced this one (and no release came after it): resolve once that claim has its
+      // answer, so the caller sees the lock that claim brought.
+      if (this.released < generation && this.claim && this.claim !== claim) void this.claim.then(granted);
+      else granted();
+    });
     return result;
   }
 

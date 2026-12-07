@@ -302,11 +302,12 @@ describe('TabLock with grants that arrive later', () => {
     const tab = new TabLock(locks.manager as never);
     const onLost = jest.fn();
     tab.onLost(onLost);
-    const first = tab.takeOver();
-    const second = tab.takeOver();
+    // Each caller sees the lock held once its takeOver resolves, also the one whose claim was replaced.
+    const first = tab.takeOver().then(() => tab.isHeld);
+    const second = tab.takeOver().then(() => tab.isHeld);
     await locks.grant();
     await locks.grant();
-    await Promise.all([first, second]);
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(tab.isHeld).toBe(true);
     expect(onLost).not.toHaveBeenCalled();
   });
@@ -316,12 +317,12 @@ describe('TabLock with grants that arrive later', () => {
     const tab = new TabLock(locks.manager as never);
     const onLost = jest.fn();
     tab.onLost(onLost);
-    const first = tab.takeOver();
-    const second = tab.takeOver();
+    const first = tab.takeOver().then(() => tab.isHeld);
+    const second = tab.takeOver().then(() => tab.isHeld);
     locks.pending.shift()?.run();
     locks.pending.shift()?.run();
     await flush();
-    await Promise.all([first, second]);
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(tab.isHeld).toBe(true);
     expect(onLost).not.toHaveBeenCalled();
   });
