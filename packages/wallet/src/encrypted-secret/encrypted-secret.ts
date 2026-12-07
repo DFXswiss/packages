@@ -98,6 +98,19 @@ function buffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/**
+ * Runs `use` with a copy of secret bytes and wipes the copy afterwards, also on error. WebCrypto copies its input when
+ * it is called, so the copy is not needed once the returned promise settles.
+ */
+async function withCopy<T>(bytes: Uint8Array, use: (copy: Uint8Array<ArrayBuffer>) => Promise<T>): Promise<T> {
+  const copy = buffer(bytes);
+  try {
+    return await use(copy);
+  } finally {
+    wipeBytes(copy);
+  }
+}
+
 function checkPart(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.length === 0 || value.includes('|')) {
     throw new WalletError('invalid-encrypted-secret', `Invalid ${name}`);
@@ -152,7 +165,7 @@ export async function deriveSlotKey(input: {
     const walletAccountId = checkPart(input.walletAccountId, 'wallet account');
     const credentialId = checkPart(input.credentialId, 'credential');
     const crypto = subtle();
-    const material = await crypto.importKey('raw', buffer(prfOutput), 'HKDF', false, ['deriveKey']);
+    const material = await withCopy(prfOutput, (copy) => crypto.importKey('raw', copy, 'HKDF', false, ['deriveKey']));
     const key = await crypto.deriveKey(
       {
         name: 'HKDF',
@@ -183,10 +196,8 @@ const SYSTEM_RANDOM: EncryptedSecretRandom = {
 };
 
 async function seal(key: CryptoKey, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> {
-  const sealed = await subtle().encrypt(
-    { name: 'AES-GCM', iv: buffer(nonce), additionalData: buffer(aad), tagLength: 128 },
-    key,
-    buffer(plaintext),
+  const sealed = await withCopy(plaintext, (copy) =>
+    subtle().encrypt({ name: 'AES-GCM', iv: buffer(nonce), additionalData: buffer(aad), tagLength: 128 }, key, copy),
   );
   return new Uint8Array(sealed);
 }
@@ -211,7 +222,7 @@ async function open(
 }
 
 async function dataKey(raw: Uint8Array): Promise<CryptoKey> {
-  return subtle().importKey('raw', buffer(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return withCopy(raw, (copy) => subtle().importKey('raw', copy, 'AES-GCM', false, ['encrypt', 'decrypt']));
 }
 
 async function wrapSlot(
@@ -282,19 +293,32 @@ function decode(value: unknown, length?: number): Uint8Array {
 
 /** The data key of the slot of `slotKey`; the caller wipes the returned bytes. */
 async function unwrap(context: EncryptedSecretContext, slots: EncryptedSlot[], slotKey: SlotKey): Promise<Uint8Array> {
-  const slot = slots.find((entry) => entry.kind === 'passkey-prf' && entry.credentialId === slotKey.credentialId);
-  if (!slot || slotKey.walletAccountId !== context.walletAccountId) {
+  const candidates = (Array.isArray(slots) ? slots : []).filter(
+    (entry) => entry?.kind === 'passkey-prf' && entry.credentialId === slotKey.credentialId,
+  );
+  if (candidates.length === 0 || slotKey.walletAccountId !== context.walletAccountId) {
     throw new EncryptedSecretUnreadableError('no-slot');
   }
-  if (slot.v !== ENCRYPTED_SECRET_FORMAT_VERSION) throw new EncryptedSecretUnreadableError('unsupported-version');
-  // A wrapped key of exactly 48 bytes opens to exactly the 32 bytes of a data key.
-  return open(
-    slotKey.key,
-    decode(slot.nonce, ENCRYPTED_SECRET_NONCE_BYTES),
-    slotAad(context, slot.id, 'passkey-prf', slotKey.credentialId),
-    decode(slot.wrappedKey, ENCRYPTED_SECRET_WRAPPED_KEY_BYTES),
-    'slot-auth-failed',
-  );
+  // Every slot of this passkey is tried, so a bogus slot placed first cannot hide a valid one. The first failure
+  // reported is the one of the last slot tried.
+  let failure: EncryptedSecretUnreadableError = new EncryptedSecretUnreadableError('slot-auth-failed');
+  for (const slot of candidates) {
+    try {
+      if (slot.v !== ENCRYPTED_SECRET_FORMAT_VERSION) throw new EncryptedSecretUnreadableError('unsupported-version');
+      // A wrapped key of exactly 48 bytes opens to exactly the 32 bytes of a data key.
+      return await open(
+        slotKey.key,
+        decode(slot.nonce, ENCRYPTED_SECRET_NONCE_BYTES),
+        slotAad(context, slot.id, 'passkey-prf', slotKey.credentialId),
+        decode(slot.wrappedKey, ENCRYPTED_SECRET_WRAPPED_KEY_BYTES),
+        'slot-auth-failed',
+      );
+    } catch (error) {
+      failure =
+        error instanceof EncryptedSecretUnreadableError ? error : new EncryptedSecretUnreadableError('malformed');
+    }
+  }
+  throw failure;
 }
 
 /**

@@ -155,7 +155,7 @@ export class WalletApiAuth {
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
     const familiesRequest = this.families();
     familiesRequest.catch(() => undefined);
-    const { session, assertion } = await this.authenticate(credentialId, false);
+    const { session, assertion } = await this.authenticate(credentialId, false, true);
     const families = await familiesRequest;
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
@@ -178,7 +178,7 @@ export class WalletApiAuth {
    * session's `walletAccountId` the slot key of the imported seeds comes back as well (when the passkey gives it).
    */
   async unlock(walletAccountId?: string): Promise<{ keys?: KeyRing; state: WalletState; slotKey?: SlotKey }> {
-    const assertion = await this.deps.ceremonies.assert({});
+    const assertion = await this.deps.ceremonies.assert(walletAccountId ? { withSlotKey: true } : {});
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
       return { state: 'locked' };
@@ -284,9 +284,11 @@ export class WalletApiAuth {
 
   // ----------------------------------------------------------------------------------------------------------
 
+  /** `withSlotKey`: ask for the second PRF output too (a login that opens imported seeds). */
   private async authenticate(
     credentialId: Uint8Array | undefined,
     continueCeremony: boolean,
+    withSlotKey = false,
   ): Promise<{ session: WalletSessionResponse; assertion: SeedAssertion }> {
     const options = await this.deps.api.authenticateBegin(credentialId ? base64UrlEncode(credentialId) : undefined);
     if (options.rpId !== undefined) this.checkRpId(options.rpId);
@@ -294,8 +296,10 @@ export class WalletApiAuth {
       challenge: base64UrlDecode(options.challenge),
       credentialId,
       continueCeremony,
+      ...(withSlotKey ? { withSlotKey } : {}),
     });
     if (credentialId && !equalBytes(assertion.credentialId, credentialId)) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw new WalletError('credential-mismatch', 'The authenticator returned a different passkey');
     }
     try {
@@ -305,6 +309,7 @@ export class WalletApiAuth {
       });
       return { session, assertion };
     } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw this.refusal(error, assertion.credentialId);
     }
   }
@@ -326,7 +331,10 @@ export class WalletApiAuth {
       throw error;
     }
     try {
-      return (await this.authenticate(created.credentialId, true)).session;
+      // The retry only proves the stored credential; the keys come from the registration's own tap.
+      const { session, assertion } = await this.authenticate(created.credentialId, true);
+      wipeBytes(assertion.prfOutput);
+      return session;
     } catch (retryError) {
       const unknown =
         retryError instanceof PasskeyRefusedError && retryError.refusal.code === 'PasskeyCredentialNotFound';

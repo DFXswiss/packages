@@ -15,13 +15,17 @@ function fakeApi() {
   const calls: unknown[][] = [];
   let descriptorError: unknown;
   const account = { addresses: [] as { address: string; total: number; used: boolean }[] };
+  const own: { chain: string; address: string }[] = [];
+  let createError: unknown;
   const api = {
+    addresses: async (token?: string) => (calls.push(['addresses', token]), own.slice()),
     importedSeeds: async (token?: string) => (
       calls.push(['list', token]),
       { items: seeds.map((seed) => ({ ...seed })) }
     ),
     createImportedSeed: async (request: WalletImportedSeedRequest, token?: string) => {
       calls.push(['create', token]);
+      if (createError) throw createError;
       const seed: WalletImportedSeed = {
         id: request.id,
         createdAt: '2026-12-07T10:00:00.000Z',
@@ -63,7 +67,9 @@ function fakeApi() {
     descriptors,
     calls,
     account,
+    own,
     failDescriptors: (error: unknown) => (descriptorError = error),
+    failCreate: (error: unknown) => (createError = error),
   };
 }
 
@@ -166,7 +172,7 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     expect(opened.name).toBe('Savings');
     expect(opened.keys.bitcoinAddress(0, 0).address).toBe('bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu');
     expect(opened.accounts.map((account) => account.scriptType)).toEqual(['wpkh', 'tr', 'sh-wpkh', 'pkh']);
-    expect(await wallets.revealWords(id)).toEqual({ words: ABANDON.split(' '), hasPassphrase: false });
+    expect(await wallets.revealWords(id)).toEqual({ words: ABANDON.split(' '), passphrase: '' });
     wallets.wipe();
     expect(opened.keys.wiped).toBe(true);
     expect(wallets.available).toBe(false);
@@ -214,6 +220,65 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
         : expect(failure).rejects.toBe(error));
       expect(fake.seeds).toEqual([]);
     }
+  });
+
+  it('refuses the words of the passkey wallet itself before storing anything', async () => {
+    const { fake, wallets } = await setup();
+    fake.own.push({ chain: 'bitcoin', address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' });
+    await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({ code: 'import-duplicate' });
+    expect(fake.calls.map((call) => call[0])).toEqual(['addresses']);
+  });
+
+  it('maps the limit of 20 and cleans up after a lost answer of the store', async () => {
+    const cases: [unknown, string | undefined, boolean][] = [
+      [
+        Object.assign(new Error('limit'), { code: 'TooManyImportedSeeds', statusCode: 409 }),
+        'import-limit-reached',
+        false,
+      ],
+      [Object.assign(new Error('lost'), { statusCode: 0 }), undefined, true],
+      [Object.assign(new Error('timeout'), { statusCode: 408 }), undefined, true],
+      [Object.assign(new Error('down'), { statusCode: 502 }), undefined, true],
+      [new Error('network'), undefined, true],
+      [Object.assign(new Error('bad'), { code: 'EncryptedSecretInvalid', statusCode: 400 }), undefined, false],
+    ];
+    for (const [error, code, cleaned] of cases) {
+      const { fake, wallets } = await setup();
+      fake.failCreate(error);
+      const failure = wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+      await (code ? expect(failure).rejects.toMatchObject({ code }) : expect(failure).rejects.toBe(error));
+      expect(fake.calls.some((call) => call[0] === 'delete')).toBe(cleaned);
+    }
+  });
+
+  it('keeps the store error when the cleanup after a lost answer fails too', async () => {
+    const { fake, wallets } = await setup();
+    const lost = Object.assign(new Error('lost'), { statusCode: 0 });
+    fake.failCreate(lost);
+    (fake.api as unknown as { deleteImportedSeed: () => Promise<void> }).deleteImportedSeed = () =>
+      Promise.reject(new Error('offline'));
+    await expect(wallets.add({ mnemonic: ABANDON, name: 'Savings' })).rejects.toBe(lost);
+  });
+
+  it('drops a ring that was being opened when the wallet locked', async () => {
+    const { wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const build = KeyRing.fromImportedSeed.bind(KeyRing);
+    let built: KeyRing | undefined;
+    // The lock comes after the decryption, while the ring is built.
+    const spy = jest.spyOn(KeyRing, 'fromImportedSeed').mockImplementation((input, options) => {
+      wallets.wipe();
+      built = build(input, options);
+      return built;
+    });
+    try {
+      await expect(wallets.open(id)).rejects.toMatchObject({ code: 'import-unavailable-no-prf' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(built?.wiped).toBe(true);
+    // Nothing was cached: a later open needs a new session.
+    await expect(wallets.open(id)).rejects.toMatchObject({ code: 'import-unavailable-no-prf' });
   });
 
   it('keeps the descriptor error when the cleanup fails as well', async () => {

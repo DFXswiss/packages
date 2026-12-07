@@ -214,6 +214,23 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
     expect(await flow.unlock('account-1')).toEqual({ state: 'locked' });
   });
 
+  it('asks for the second PRF input only where a session uses imports', async () => {
+    const { credentials, flow } = setup();
+    const evalOf = (options: CredentialRequestOptions | undefined) =>
+      Object.keys((options?.publicKey?.extensions as { prf: { eval: object } }).prf.eval);
+    credentials.nextGet = withResults({ first: PRF });
+    await flow.login();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first', 'second']);
+    await flow.exportMnemonic();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.revoke('login-token');
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.unlock();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.unlock('account-1');
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first', 'second']);
+  });
+
   it('stays locked at unlock for a passkey this device does not know', async () => {
     const { credentials, flow } = setup();
     credentials.nextGet = withResults({ first: PRF.slice(), second: SECOND.slice() });

@@ -73,7 +73,16 @@ export interface ImportMnemonic {
   mnemonic: string;
   language: Bip39Language;
   wordCount: number;
+  /**
+   * The words are valid BIP-39 and also carry Electrum's seed mark (about 1 in 256 BIP-39 phrases do by chance). The
+   * app asks whether they come from Electrum: an Electrum seed imported as BIP-39 gives other, empty addresses.
+   */
+  electrumLike: boolean;
 }
+
+/** Scripts whose characters Electrum joins without spaces before it checks the seed mark. */
+const CJK_SPACE =
+  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/gu;
 
 /** NFKD and lower case, split at any whitespace (also the ideographic space of Japanese mnemonics). */
 export function importMnemonicWords(input: string): string[] {
@@ -103,7 +112,7 @@ const NORMALIZED: Readonly<Record<Bip39Language, ReadonlySet<string>>> = Object.
  * HMAC-SHA-512 keyed with "Seed version" over the normalised text.
  */
 export function isElectrumSeed(words: string[]): boolean {
-  const text = words.join(' ').normalize('NFKD').replace(/\p{M}/gu, '');
+  const text = words.join(' ').normalize('NFKD').replace(/\p{M}/gu, '').replace(CJK_SPACE, '');
   const version = bytesToHex(hmac(sha512, utf8ToBytes('Seed version'), utf8ToBytes(text)));
   return ['01', '100', '101', '102'].some((prefix) => version.startsWith(prefix));
 }
@@ -141,7 +150,7 @@ export function normalizeImportMnemonic(input: string): ImportMnemonic {
     }
     throw new ImportMnemonicError('mnemonic-checksum', 'The recovery words do not match their checksum');
   }
-  return { mnemonic, language, wordCount: words.length };
+  return { mnemonic, language, wordCount: words.length, electrumLike: isElectrumSeed(words) };
 }
 
 /** A BIP-39 passphrase as BIP-39 derives the seed from it: NFKD. Empty when there is none. */

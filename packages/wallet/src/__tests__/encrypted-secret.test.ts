@@ -247,6 +247,66 @@ describe('encrypted secret format (M-03 part B)', () => {
     ).rejects.toMatchObject({ code: 'invalid-encrypted-secret' });
   });
 
+  it('wipes the copies of PRF output, data key, and plaintext it hands to WebCrypto', async () => {
+    const subtle = globalThis.crypto.subtle;
+    const handed: Uint8Array[] = [];
+    const importKey = jest.spyOn(subtle, 'importKey').mockImplementation(((
+      format: string,
+      data: Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      handed.push(data);
+      return (SubtleCrypto.prototype.importKey as (...args: unknown[]) => Promise<CryptoKey>).call(
+        subtle,
+        format,
+        data,
+        ...rest,
+      );
+    }) as never);
+    const encrypt = jest.spyOn(subtle, 'encrypt').mockImplementation(((
+      algorithm: unknown,
+      key: CryptoKey,
+      data: Uint8Array,
+    ) => {
+      handed.push(data);
+      return (SubtleCrypto.prototype.encrypt as (...args: unknown[]) => Promise<ArrayBuffer>).call(
+        subtle,
+        algorithm,
+        key,
+        data,
+      );
+    }) as never);
+    try {
+      const key = await slotKey(9);
+      await encryptSecret({ context, plaintext: utf8ToBytes('secret words'), slotKeys: [key] });
+      expect(handed.length).toBeGreaterThanOrEqual(4);
+      for (const bytes of handed) expect(bytes.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      importKey.mockRestore();
+      encrypt.mockRestore();
+    }
+  });
+
+  it('tries every slot of the passkey, so a bogus first slot cannot hide the valid one', async () => {
+    const key = await slotKey(9);
+    const sealed = await encryptSecret({ context, plaintext: utf8ToBytes('words'), slotKeys: [key] });
+    const bogus = {
+      ...sealed.slots[0],
+      id: '00000000-0000-4000-8000-0000000000ee',
+      wrappedKey: sealed.slots[0].wrappedKey,
+    };
+    await expect(
+      decryptSecret({ context, payload: sealed.payload, slots: [bogus, ...sealed.slots], slotKey: key }),
+    ).resolves.toEqual(utf8ToBytes('words'));
+    const separator = { ...sealed.slots[0], id: 'a|b' };
+    expect(
+      await unreadable(decryptSecret({ context, payload: sealed.payload, slots: [separator], slotKey: key })),
+    ).toBe('malformed');
+    expect(
+      await unreadable(decryptSecret({ context, payload: sealed.payload, slots: 'x' as never, slotKey: key })),
+    ).toBe('no-slot');
+  });
+
   it('says so when WebCrypto is missing', async () => {
     const crypto = globalThis.crypto;
     Object.defineProperty(globalThis, 'crypto', {

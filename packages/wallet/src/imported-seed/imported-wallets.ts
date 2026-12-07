@@ -82,6 +82,8 @@ function codeOf(error: unknown): string | undefined {
 export class ImportedWallets {
   private readonly opened = new Map<string, OpenedImportedWallet>();
   private slotKey?: SlotKey;
+  /** Counts {@link wipe} calls, so an `open()` that was running during a lock drops what it built. */
+  private generation = 0;
 
   constructor(
     private readonly deps: ImportedWalletsDeps,
@@ -189,6 +191,12 @@ export class ImportedWallets {
     const id = random ? random.uuid() : globalThis.crypto.randomUUID();
     const bytes = encodeImportedSeedPlaintext(plaintext);
     try {
+      // The passkey wallet registers no descriptor, so the server cannot see that these are its own words: compare
+      // with the addresses it stores for the account (its BIP-84 receive index 0) before anything is stored.
+      const own = new Set((await this.deps.api.addresses(this.session.token)).map((entry) => entry.address));
+      if (own.has(keys.bitcoinAddress(0, 0).address)) {
+        throw new WalletError('import-duplicate', 'These are the words of this passkey wallet');
+      }
       const accounts = importAccounts(keys);
       const { payload, slots } = await encryptSecret({
         context: this.context(id),
@@ -196,10 +204,15 @@ export class ImportedWallets {
         slotKeys: [slotKey],
         random,
       });
-      const stored = await this.deps.api.createImportedSeed(
-        { id, payload, slots: slots.map((slot) => ({ ...slot, credentialId: slot.credentialId as string })) },
-        this.session.token,
-      );
+      let stored: WalletImportedSeed;
+      try {
+        stored = await this.deps.api.createImportedSeed(
+          { id, payload, slots: slots.map((slot) => ({ ...slot, credentialId: slot.credentialId as string })) },
+          this.session.token,
+        );
+      } catch (error) {
+        throw await this.createFailure(id, error);
+      }
       try {
         for (const account of accounts) {
           await this.deps.api.bitcoinRegisterDescriptor(
@@ -234,12 +247,34 @@ export class ImportedWallets {
     }
   }
 
+  /**
+   * What a failed store answers: the limit of 20 as `import-limit-reached`; an answer that may have been lost (no
+   * status, 408, 5xx) leaves a possibly stored import behind, which is deleted again (best effort) so the list never
+   * shows a half-added wallet.
+   */
+  private async createFailure(id: string, error: unknown): Promise<unknown> {
+    if (codeOf(error) === 'TooManyImportedSeeds') {
+      return new WalletError('import-limit-reached', 'This account holds the most imported wallets', { cause: error });
+    }
+    const status = (error as { statusCode?: unknown })?.statusCode;
+    if (typeof status !== 'number' || status === 0 || status === 408 || status >= 500) {
+      await this.deps.api.deleteImportedSeed(id, this.session.token).catch(() => undefined);
+    }
+    return error;
+  }
+
   /** Opens an import for this tab (its key ring stays in memory until {@link wipe} or its own `wipe()`). */
   async open(id: string): Promise<OpenedImportedWallet> {
     const current = this.opened.get(id);
     if (current) return current;
+    const generation = this.generation;
     const plaintext = await this.decrypt(await this.find(id));
     const keys = this.ring(plaintext);
+    if (generation !== this.generation) {
+      // The wallet was locked while the import was decrypted: nothing of it may stay.
+      keys.wipe();
+      throw new WalletError('import-unavailable-no-prf', 'The wallet was locked');
+    }
     const opened: OpenedImportedWallet = {
       id,
       name: plaintext.name,
@@ -254,10 +289,13 @@ export class ImportedWallets {
     return opened;
   }
 
-  /** The words of an import, for the existing warning flow that shows recovery words. */
-  async revealWords(id: string): Promise<{ words: string[]; hasPassphrase: boolean }> {
+  /**
+   * The words of an import and its BIP-39 passphrase ('' when none), for the existing warning flow that shows recovery
+   * words: another wallet needs both to recover the same addresses.
+   */
+  async revealWords(id: string): Promise<{ words: string[]; passphrase: string }> {
     const plaintext = await this.decrypt(await this.find(id));
-    return { words: plaintext.mnemonic.split(' '), hasPassphrase: plaintext.passphrase.length > 0 };
+    return { words: plaintext.mnemonic.split(' '), passphrase: plaintext.passphrase };
   }
 
   /** Deletes an import with its descriptors on wallet-api; an opened ring of it is wiped first. */
@@ -350,6 +388,7 @@ export class ImportedWallets {
 
   /** Drops every opened key ring and the slot key (lock, sign-out). Later calls fail until a new session. */
   wipe(): void {
+    this.generation++;
     for (const opened of [...this.opened.values()]) opened.wipe();
     this.slotKey = undefined;
   }

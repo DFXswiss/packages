@@ -117,7 +117,9 @@ describe('useWalletApi', () => {
   });
 
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
-    const api = useWalletApi('wallet-session');
+    // Through the package root (CONTRIBUTING, "Adding or changing an API call").
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    const api = rootUseWalletApi('wallet-session');
     const expectCall = (path: RegExp, method: string, body?: unknown) => {
       const [url, init] = lastCall();
       expect(url).toMatch(path);

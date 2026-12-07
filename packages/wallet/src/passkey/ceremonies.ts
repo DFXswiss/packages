@@ -73,11 +73,14 @@ export interface SeedAssertion {
 }
 
 /**
- * The PRF inputs of every ceremony that reads the seed: `first` derives the passkey wallet (v1, frozen), `second` the
- * slot key of the imported seeds. One tap yields both.
+ * The PRF inputs of a ceremony that reads the seed: `first` derives the passkey wallet (v1, frozen); `second`, only
+ * when the caller opens a session that uses imported seeds, the slot key of those (one tap yields both).
  */
-function prfInputs(): PrfClientInputs {
-  return { prf: { eval: { first: prfInputV1(), second: prfInputEncryptedSecretV1() } } } as PrfClientInputs;
+function prfInputs(withSecond: boolean): PrfClientInputs {
+  const evaluation = withSecond
+    ? { first: prfInputV1(), second: prfInputEncryptedSecretV1() }
+    : { first: prfInputV1() };
+  return { prf: { eval: evaluation } } as PrfClientInputs;
 }
 
 const TIMEOUT_MS = 300_000;
@@ -252,6 +255,8 @@ export class PasskeyCeremonies {
     challenge?: Uint8Array;
     credentialId?: Uint8Array;
     continueCeremony?: boolean;
+    /** Also ask for the second PRF output (the imported seeds' slot key): login and unlock only. */
+    withSlotKey?: boolean;
   }): Promise<SeedAssertion> {
     this.requireTopLevelOrigin();
     if (!input.continueCeremony) this.requireActivation();
@@ -265,7 +270,7 @@ export class PasskeyCeremonies {
         ...(input.credentialId
           ? { allowCredentials: [{ type: 'public-key' as const, id: source(input.credentialId) }] }
           : {}),
-        extensions: prfInputs(),
+        extensions: prfInputs(input.withSlotKey === true),
       },
     };
 
@@ -314,7 +319,8 @@ export class PasskeyCeremonies {
         allowCredentials: [{ type: 'public-key', id: source(credentialId) }],
         userVerification: 'required',
         timeout: TIMEOUT_MS,
-        extensions: prfInputs(),
+        // The confirming tap of a registration opens the new session: it gives the slot key as well.
+        extensions: prfInputs(true),
       },
     };
     const { result, run } = await this.call((signal) => this.credentials.get(this.withSignal(options, signal)));

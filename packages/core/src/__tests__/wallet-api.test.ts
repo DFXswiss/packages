@@ -28,9 +28,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('WalletApi imported seeds and descriptors (M-03 part B)', () => {
+  // Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call").
+  const { WalletApi: RootWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+
   it('sends the wallet session to every route, explicit token first', async () => {
     const mock = createMockHttpClient({});
-    const api = new WalletApi(mock);
+    const api = new RootWalletApi(mock);
     api.setSessionToken('wallet-token');
     const slot = {
       v: 1 as const,
@@ -75,7 +78,7 @@ describe('WalletApi imported seeds and descriptors (M-03 part B)', () => {
   });
 
   it('keeps caller ids inside wallet/', async () => {
-    const api = new WalletApi(createMockHttpClient({}));
+    const api = new RootWalletApi(createMockHttpClient({}));
     await expect(api.deleteImportedSeed('..')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.deleteImportedSeedSlot('i', '.')).rejects.toThrow('Path segment leaves wallet-api');
   });

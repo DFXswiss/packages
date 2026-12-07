@@ -87,7 +87,13 @@ describe('accounts of an imported seed (decision E-28)', () => {
     );
     expect(() => importAddress(account, 'mainnet', 2 as never, 0)).toThrow();
     expect(() => descriptorChecksum('wpkh(ä)')).toThrow('Character outside the descriptor set');
+    // BIP-380 test vectors.
     expect(descriptorChecksum('raw(deadbeef)')).toBe('89f8spxm');
+    expect(
+      descriptorChecksum(
+        "sh(multi(2,[00000000/111'/222]xprvA1RpRA33e1JQ7ifknakTFpgNXPmW2YvmhqLQYMmrj4xJXXWYpDPS3xz7iAxn8L39njGVyuoseXzU6rcxFLJ8HFsTjSyQbLYnMpCqE2VbFWc,xprv9uPDJpEQgRQfDcW7BkF7eTya6RPxXeJCqCJGHuCJ4GiRVLzkTXBAJMu2qaMWPrS7AANYqdq6vcBcBUdJCVVFceUvJFjaPdGZ2y9WACViL4L/0))",
+      ),
+    ).toBe('ggrsrxfy');
     expect(descriptorChecksum('a')).toHaveLength(8);
     expect(descriptorChecksum('ab')).toHaveLength(8);
   });

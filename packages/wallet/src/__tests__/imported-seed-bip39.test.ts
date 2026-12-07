@@ -12,6 +12,12 @@ import {
 } from '../imported-seed/bip39';
 import { bytesToHex } from '../util/bytes';
 
+/** Official BIP-39 vector (trezor/python-mnemonic vectors.json, english, entropy 00…00, 256 bits). */
+const VECTOR_24 = {
+  mnemonic: `${'abandon '.repeat(23)}art`,
+  seed: 'bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd3097170af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8',
+};
+
 function code(run: () => unknown): { code: string; wordIndex?: number } {
   try {
     run();
@@ -48,6 +54,28 @@ describe('recovery words of an import (BIP-39, decision E-30)', () => {
     expect(bytesToHex(mnemonicToSeedSync(mnemonic, normalizeBip39Passphrase('TREZOR')))).toBe(
       'c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04',
     );
+  });
+
+  it('matches the official 24-word vector with the passphrase TREZOR', () => {
+    const { mnemonic, wordCount } = normalizeImportMnemonic(VECTOR_24.mnemonic);
+    expect(wordCount).toBe(24);
+    expect(bytesToHex(mnemonicToSeedSync(mnemonic, normalizeBip39Passphrase('TREZOR')))).toBe(VECTOR_24.seed);
+  });
+
+  it('flags valid BIP-39 words that carry the Electrum seed mark', () => {
+    const find = () => {
+      for (let n = 0; ; n++) {
+        const entropy = new Uint8Array(16).map((_, i) => (n * 31 + i * 7) & 0xff);
+        const mnemonic = entropyToMnemonic(entropy, english);
+        if (isElectrumSeed(mnemonic.split(' '))) return mnemonic;
+      }
+    };
+    expect(normalizeImportMnemonic(find()).electrumLike).toBe(true);
+    expect(normalizeImportMnemonic('abandon '.repeat(11) + 'about').electrumLike).toBe(false);
+  });
+
+  it('joins CJK characters as Electrum does before checking its mark', () => {
+    expect(isElectrumSeed(['的', '一'])).toBe(isElectrumSeed(['的一']));
   });
 
   it('reads the ideographic spaces of a Japanese mnemonic', () => {
