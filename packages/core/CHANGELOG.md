@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.0...@dfx.swiss/core@1.0.0-beta.1) (2026-12-07)
+
+### Features
+
+- **core,wallet:** confirm revoking the last passkey ([366c102](https://github.com/DFXswiss/packages/commit/366c102bc0853d38e82e07e7b97879c5935ce456))
+
 # [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.10.0...@dfx.swiss/core@1.0.0-beta.0) (2026-12-07)
 
 ### Bug Fixes
