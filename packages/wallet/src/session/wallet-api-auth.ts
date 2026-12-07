@@ -500,14 +500,22 @@ export class WalletApiAuth {
     return error;
   }
 
-  /** The slot key of the imported seeds from the second PRF output (wiped by the derivation); none without it. */
+  /**
+   * The slot key of the imported seeds from the second PRF output (wiped by the derivation); none without it. A second
+   * output this device cannot use (not 32 bytes) leaves imports unavailable and never blocks the sign-in itself.
+   */
   private async slotKeyOf(
     prfSecond: Uint8Array | undefined,
     walletAccountId: string,
     credentialId: Uint8Array,
   ): Promise<SlotKey | undefined> {
     if (!prfSecond) return undefined;
-    return deriveSlotKey({ prfOutput: prfSecond, walletAccountId, credentialId: base64UrlEncode(credentialId) });
+    try {
+      return await deriveSlotKey({ prfOutput: prfSecond, walletAccountId, credentialId: base64UrlEncode(credentialId) });
+    } catch {
+      wipeBytes(prfSecond);
+      return undefined;
+    }
   }
 
   private keysFromPrf(prfOutput: Uint8Array): KeyRing {

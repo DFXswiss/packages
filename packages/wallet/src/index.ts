@@ -179,7 +179,7 @@ export type { ImportScriptType } from './imported-seed/script-types';
 export { importAccounts, importAddress, descriptorChecksum } from './imported-seed/descriptors';
 export type { ImportAccount } from './imported-seed/descriptors';
 export { IMPORT_NAME_MAX_LENGTH, normalizeImportName } from './imported-seed/payload';
-export { ImportedWallets, MAX_IMPORTED_WALLETS } from './imported-seed/imported-wallets';
+export { IMPORT_SEND_SCAN, ImportedWallets, MAX_IMPORTED_WALLETS } from './imported-seed/imported-wallets';
 export type {
   ImportedWalletsDeps,
   ImportedWalletsSession,

@@ -175,6 +175,15 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
     expect(result.slotKey?.key.extractable).toBe(false);
   });
 
+  it('signs in without imports when the second output cannot be used', async () => {
+    const { credentials, flow } = setup();
+    const short = new Uint8Array(16).fill(7);
+    credentials.nextGet = withResults({ first: PRF, second: short });
+    const result = await flow.login();
+    expect(result.state).toBe('unlocked');
+    expect(result).not.toHaveProperty('slotKey');
+  });
+
   it('has none without a second output, and drops the second output of a passkey without the first', async () => {
     const { credentials, flow } = setup();
     credentials.nextGet = withResults({ first: PRF });

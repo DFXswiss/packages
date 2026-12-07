@@ -364,8 +364,8 @@ Existing BIP-39 recovery words can be added as further wallets (measure M-03 par
   receives a word, a passphrase, a name, a PRF output, or a key.
 - Each import registers four public account descriptors (BIP-84, BIP-86, BIP-49, BIP-44, account 0); the sync service
   of wallet-api watches their addresses, and `account` / `balance-history` answer one import at a time (`importId`).
-- `open()` loads an import into a `KeyRing` of its own (memory only); `BitcoinSend` with that ring and the import's
-  BIP-84 addresses sends from it. Coins of the other three types are shown, not sent, in this release
+- `open()` loads an import into a `KeyRing` of its own (memory only); `BitcoinSend` with that ring, the import's
+  BIP-84 addresses and `scan: IMPORT_SEND_SCAN` (an existing wallet may have used many addresses) sends from it. Coins of the other three types are shown, not sent, in this release
   (`IMPORT_SPENDABLE_TYPES`): wallet-api prepares and checks P2WPKH inputs only so far.
 - `wipe()` (lock, sign-out) drops every opened ring and the slot key. Words and names are JavaScript strings while an
   import is open; they cannot be overwritten, only dropped.

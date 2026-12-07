@@ -37,6 +37,13 @@ import { IMPORT_SPENDABLE_TYPES, ImportScriptType } from './script-types';
 /** Imports one wallet account may hold (decision E-31; wallet-api enforces it). */
 export const MAX_IMPORTED_WALLETS = 20;
 
+/**
+ * How many receive and change indexes `BitcoinSend` (`scan`) searches for the keys of an import's coins. An existing
+ * wallet may have used far more addresses than a new passkey wallet (default 100); the sync service follows them with
+ * its gap limit, and {@link ImportedWallets.spendableAddresses} may name any of them.
+ */
+export const IMPORT_SEND_SCAN = 1_000;
+
 export interface ImportedWalletsDeps {
   api: WalletApi;
   blockchain: WalletBitcoinBlockchain;
