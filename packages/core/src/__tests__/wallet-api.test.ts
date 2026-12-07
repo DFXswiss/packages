@@ -7,6 +7,7 @@ import { ApiException } from '../definitions/error';
 import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
 import {
   WalletApi as PublicWalletApi,
+  walletApiRefusal,
   type WalletApiErrorCode as PublicWalletApiErrorCode,
   type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
 } from '../index';
@@ -234,6 +235,28 @@ describe('WalletApi Bitcoin', () => {
     });
   });
 
+  it('sends the receive scan and a submit by the prepare id alone', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    api.setSessionToken('s');
+
+    await api.bitcoinAccount('BitcoinRegtest', { receiveAddresses: ['r0', 'r1'] });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/account',
+      method: 'POST',
+      data: { receiveAddresses: ['r0', 'r1'] },
+      token: 's',
+    });
+
+    await api.bitcoinSubmit('BitcoinRegtest', { prepareId: 'p' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/submit',
+      method: 'POST',
+      data: { prepareId: 'p' },
+      token: 's',
+    });
+  });
+
   it('types the mainnet balance history with period and testValue false', async () => {
     const history: WalletBitcoinBalanceHistory = {
       blockchain: 'Bitcoin',
@@ -305,6 +328,66 @@ describe('WalletApi Bitcoin', () => {
 
     await api.bitcoinBalanceHistory('BitcoinTestnet4', request, 'other');
     expect(lastCall(mock)).toMatchObject({ url: 'wallet/bitcoin/BitcoinTestnet4/balance-history', token: 'other' });
+  });
+});
+
+describe('walletApiRefusal', () => {
+  it('reads the user message, retry hint and payment of a refusal of the payment routes', () => {
+    expect(
+      walletApiRefusal(
+        new ApiException(
+          409,
+          'PaymentUnresolved',
+          'PaymentUnresolved',
+          undefined,
+          true,
+          'p',
+          'Another payment is being sent.',
+        ),
+      ),
+    ).toEqual({
+      statusCode: 409,
+      code: 'PaymentUnresolved',
+      userMessage: 'Another payment is being sent.',
+      retryable: true,
+      prepareId: 'p',
+    });
+    expect(
+      walletApiRefusal(
+        new ApiException(410, 'PrepareExpired', 'PrepareExpired', undefined, false, undefined, 'Expired.'),
+      ),
+    ).toEqual({
+      statusCode: 410,
+      code: 'PrepareExpired',
+      userMessage: 'Expired.',
+      retryable: false,
+    });
+    // A plain object with the fields (an error of another copy of the package) counts.
+    expect(
+      walletApiRefusal({ statusCode: 422, code: 'BroadcastRejected', userMessage: 'Refused.', retryable: false }),
+    ).toEqual({
+      statusCode: 422,
+      code: 'BroadcastRejected',
+      userMessage: 'Refused.',
+      retryable: false,
+    });
+  });
+
+  it('answers undefined for anything that is no refusal with a retry hint', () => {
+    for (const error of [
+      undefined,
+      null,
+      'PaymentUnresolved',
+      new Error('boom'),
+      new ApiException(0, 'Network error'),
+      new ApiException(409, 'PrepareExpired', 'PrepareExpired'),
+      new ApiException(409, 'PaymentUnresolved', 'PaymentUnresolved', undefined, true),
+      { statusCode: 401, code: 'SessionInvalid', message: 'SessionInvalid' },
+      { statusCode: 409, userMessage: 'Wait.', retryable: true },
+      { code: 'X', userMessage: 'Wait.', retryable: true },
+    ]) {
+      expect(walletApiRefusal(error)).toBeUndefined();
+    }
   });
 });
 

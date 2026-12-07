@@ -1,7 +1,7 @@
 import { Asset } from '../definitions/asset';
 import BigNumber from 'bignumber.js';
 import StyledBalance from './StyledBalance';
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import DfxIcon, { IconColor, IconSize, IconVariant } from './DfxIcon';
 
 interface StyledBalanceSelectionProps {
