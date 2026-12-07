@@ -3,6 +3,57 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.2.0...@dfx.swiss/wallet@1.0.0-beta.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **core,wallet:** WalletApi rejects refused segments; exact baseline and closed gaps in the wallet client rule ([#284](https://github.com/DFXswiss/packages/issues/284)) ([f4466a5](https://github.com/DFXswiss/packages/commit/f4466a547cf2e7707fc18ee24bb1678b5291468f))
+
+
+### Features
+
+* **wallet:** use the RP ID localhost for DEV and STG builds served from localhost ([#305](https://github.com/DFXswiss/packages/issues/305)) ([84b9fac](https://github.com/DFXswiss/packages/commit/84b9fac67666a191ff52749209c355f8589e3e45))
+
+
+### wallet
+
+* Spark device signer (S3) ([#286](https://github.com/DFXswiss/packages/issues/286)) ([7bf081a](https://github.com/DFXswiss/packages/commit/7bf081a8b05e5161111b497a9273fcc341fe9ecd))
+
+
+### BREAKING CHANGES
+
+* SparkWallet, SparkSdk and their helpers (on-device Spark wallet of #275) are removed from
+@dfx.swiss/wallet; use SparkDeviceSession.
+
+* Expect a refused Spark id to reject
+
+The Spark methods of WalletApi are async since the merge of develop, so a dot segment rejects the returned promise instead of throwing.
+
+* feat(core,wallet): align the Spark device signer with the merged wallet-api routes
+
+- core: POST wallet/spark/send/:id/refusal (sparkRefuseSend), the send
+  statuses publishing and unknown, and the error codes
+  SparkDestinationUnsupported, SparkAmountRequired and SparkInvoiceSendOpen.
+- wallet: a prepared send the device does not sign (check mismatch, user
+  declined, signing failed) is refused at wallet-api at once, so it no
+  longer counts as open until it expires.
+- wallet: parseSparkDestination accepts only what wallet-api accepts for a
+  send, a mainnet Spark address or a mainnet BOLT11 invoice; Lightning
+  addresses and Bitcoin addresses are refused like LNURL and BIP-21.
+
+* fix(wallet): read BOLT11 invoices within the limits wallet-api accepts
+
+The device accepted invoices up to 7089 characters and with any number of
+data words, while wallet-api refuses a send destination longer than 2048
+characters and an invoice with fewer than 117 data words. decodeBolt11 now
+uses the same limits, so parseSparkDestination accepts exactly what
+wallet-api accepts.
+
+
+
+
+
 # [0.2.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0) (2026-12-01)
 
 
