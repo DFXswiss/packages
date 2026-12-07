@@ -3,49 +3,77 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-# [0.10.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.9.1-beta.0...@dfx.swiss/core@0.10.0) (2026-12-01)
-
+# [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.10.0...@dfx.swiss/core@1.0.0-beta.0) (2026-12-07)
 
 ### Bug Fixes
 
-* **core:** keep every WalletApi path below wallet/; known violations of the wallet client rule ([#280](https://github.com/DFXswiss/packages/issues/280)) ([ded39b2](https://github.com/DFXswiss/packages/commit/ded39b22c887fa62063437a335ce69436f91ce14)), closes [#275](https://github.com/DFXswiss/packages/issues/275) [#275](https://github.com/DFXswiss/packages/issues/275) [#279](https://github.com/DFXswiss/packages/issues/279)
-
+- **core,wallet:** keep sign-out in core and react only ([d981f6f](https://github.com/DFXswiss/packages/commit/d981f6fbb3a0a962455f1070e192ed5c07d0f46f))
+- **core,wallet:** WalletApi rejects refused segments; exact baseline and closed gaps in the wallet client rule ([#284](https://github.com/DFXswiss/packages/issues/284)) ([f4466a5](https://github.com/DFXswiss/packages/commit/f4466a547cf2e7707fc18ee24bb1678b5291468f))
 
 ### Features
 
-* **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
-* **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
-* **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
-* **core:** add the LightningAddressRequired transaction error ([#267](https://github.com/DFXswiss/packages/issues/267)) ([b30f5a9](https://github.com/DFXswiss/packages/commit/b30f5a9287119a855b8c02f705dad7a5543486b8))
+- **core,react,wallet:** add the wallet-api sign-out call (M-07) ([e92b730](https://github.com/DFXswiss/packages/commit/e92b730547a27f656849fe90f952c6662a3ce53c))
 
+### wallet
 
+- Spark device signer (S3) ([#286](https://github.com/DFXswiss/packages/issues/286)) ([7bf081a](https://github.com/DFXswiss/packages/commit/7bf081a8b05e5161111b497a9273fcc341fe9ecd))
 
+### BREAKING CHANGES
 
+- SparkWallet, SparkSdk and their helpers (on-device Spark wallet of #275) are removed from
+  @dfx.swiss/wallet; use SparkDeviceSession.
+
+- Expect a refused Spark id to reject
+
+The Spark methods of WalletApi are async since the merge of develop, so a dot segment rejects the returned promise instead of throwing.
+
+- feat(core,wallet): align the Spark device signer with the merged wallet-api routes
+
+* core: POST wallet/spark/send/:id/refusal (sparkRefuseSend), the send
+  statuses publishing and unknown, and the error codes
+  SparkDestinationUnsupported, SparkAmountRequired and SparkInvoiceSendOpen.
+* wallet: a prepared send the device does not sign (check mismatch, user
+  declined, signing failed) is refused at wallet-api at once, so it no
+  longer counts as open until it expires.
+* wallet: parseSparkDestination accepts only what wallet-api accepts for a
+  send, a mainnet Spark address or a mainnet BOLT11 invoice; Lightning
+  addresses and Bitcoin addresses are refused like LNURL and BIP-21.
+
+- fix(wallet): read BOLT11 invoices within the limits wallet-api accepts
+
+The device accepted invoices up to 7089 characters and with any number of
+data words, while wallet-api refuses a send destination longer than 2048
+characters and an invoice with fewer than 117 data words. decodeBolt11 now
+uses the same limits, so parseSparkDestination accepts exactly what
+wallet-api accepts.
+
+# [0.10.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.9.1-beta.0...@dfx.swiss/core@0.10.0) (2026-12-01)
+
+### Bug Fixes
+
+- **core:** keep every WalletApi path below wallet/; known violations of the wallet client rule ([#280](https://github.com/DFXswiss/packages/issues/280)) ([ded39b2](https://github.com/DFXswiss/packages/commit/ded39b22c887fa62063437a335ce69436f91ce14)), closes [#275](https://github.com/DFXswiss/packages/issues/275) [#275](https://github.com/DFXswiss/packages/issues/275) [#279](https://github.com/DFXswiss/packages/issues/279)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
+- **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
+- **core:** add the LightningAddressRequired transaction error ([#267](https://github.com/DFXswiss/packages/issues/267)) ([b30f5a9](https://github.com/DFXswiss/packages/commit/b30f5a9287119a855b8c02f705dad7a5543486b8))
 
 # [0.10.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.9.1-beta.0...@dfx.swiss/core@0.10.0-beta.1) (2026-11-28)
 
-
 ### Features
 
-* **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
-* **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
-* **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
-* **core:** add the LightningAddressRequired transaction error ([#267](https://github.com/DFXswiss/packages/issues/267)) ([b30f5a9](https://github.com/DFXswiss/packages/commit/b30f5a9287119a855b8c02f705dad7a5543486b8))
-
-
-
-
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
+- **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
+- **core:** add the LightningAddressRequired transaction error ([#267](https://github.com/DFXswiss/packages/issues/267)) ([b30f5a9](https://github.com/DFXswiss/packages/commit/b30f5a9287119a855b8c02f705dad7a5543486b8))
 
 # [0.10.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.9.1-beta.0...@dfx.swiss/core@0.10.0-beta.0) (2026-11-23)
 
-
 ### Features
 
-* **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
-
-
-
-
+- **core:** add Partner user role ([#266](https://github.com/DFXswiss/packages/issues/266)) ([446d2d6](https://github.com/DFXswiss/packages/commit/446d2d657185f6cbab80d935fc7da59f3eab5b22))
 
 ## [0.9.1-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.9.0...@dfx.swiss/core@0.9.1-beta.0) (2026-11-17)
 
