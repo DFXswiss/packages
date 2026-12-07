@@ -124,7 +124,13 @@ export class WalletApiAuth {
         response: created.attestation,
       });
     } catch (error) {
-      session = await this.recoverRegistration(error, created, pending);
+      try {
+        session = await this.recoverRegistration(error, created, pending);
+      } catch (refused) {
+        // The registration failed for good: its PRF outputs are of no use any more.
+        wipeBytes(created.prfOutput, created.prfSecond);
+        throw refused;
+      }
       recovered = true;
     }
 
@@ -156,7 +162,13 @@ export class WalletApiAuth {
     const familiesRequest = this.families();
     familiesRequest.catch(() => undefined);
     const { session, assertion } = await this.authenticate(credentialId, false, true);
-    const families = await familiesRequest;
+    let families: WalletFamilies;
+    try {
+      families = await familiesRequest;
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
       return { ...session, families, state: 'locked', addresses: [] };

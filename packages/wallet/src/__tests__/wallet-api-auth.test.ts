@@ -9,6 +9,7 @@ import { CredentialCache } from '../passkey/credential-cache';
 import { InvalidWalletNameError } from '../passkey/errors';
 import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
+import * as bytes from '../util/bytes';
 
 const RP_ID = 'stg-app.dfx.swiss';
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
@@ -229,6 +230,36 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
     expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
     await flow.unlock('account-1');
     expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first', 'second']);
+  });
+
+  it('wipes both PRF outputs on every path that ends without a session', async () => {
+    const wiped = jest.spyOn(bytes, 'wipeBytes');
+    const outputs = () =>
+      wiped.mock.calls.flat().filter((entry): entry is Uint8Array => entry instanceof Uint8Array && entry.length === 32);
+
+    // A login whose family request fails.
+    let flow = setup();
+    flow.api.config.mockRejectedValue(new Error('config down'));
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.login()).rejects.toThrow('config down');
+    expect(outputs()).toHaveLength(2);
+
+    // A registration wallet-api refuses for good.
+    wiped.mockClear();
+    flow = setup();
+    flow.api.registerFinish.mockRejectedValue(new ApiException(400, 'Cross-device', 'CrossDeviceRegistration'));
+    flow.credentials.nextCreate = fakeCredential(PRF);
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.register()).rejects.toBeDefined();
+    expect(outputs()).toHaveLength(2);
+
+    // A login whose passkey is another than the one asked for.
+    wiped.mockClear();
+    flow = setup();
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.login(new Uint8Array([1, 2, 3]))).rejects.toMatchObject({ code: 'credential-mismatch' });
+    expect(outputs()).toHaveLength(2);
+    wiped.mockRestore();
   });
 
   it('stays locked at unlock for a passkey this device does not know', async () => {

@@ -164,6 +164,7 @@ export type WalletApiErrorCode =
   | 'DescriptorNotRegistered'
   | 'DescriptorRegisteredElsewhere'
   | 'DescriptorRegisteredInAccount'
+  | 'DescriptorTypeRegistered'
   | 'TooManyDescriptors';
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------

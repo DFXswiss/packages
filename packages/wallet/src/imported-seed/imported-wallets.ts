@@ -81,6 +81,9 @@ function codeOf(error: unknown): string | undefined {
  */
 export class ImportedWallets {
   private readonly opened = new Map<string, OpenedImportedWallet>();
+  private readonly opening = new Map<string, Promise<OpenedImportedWallet>>();
+  /** Imports removed in this session: an opening that was running drops what it built. */
+  private readonly removed = new Set<string>();
   private slotKey?: SlotKey;
   /** Counts {@link wipe} calls, so an `open()` that was running during a lock drops what it built. */
   private generation = 0;
@@ -267,6 +270,19 @@ export class ImportedWallets {
   async open(id: string): Promise<OpenedImportedWallet> {
     const current = this.opened.get(id);
     if (current) return current;
+    // One opening per import at a time: a second call waits for the first, so there is never a second ring.
+    const pending = this.opening.get(id);
+    if (pending) return pending;
+    const opening = this.build(id);
+    this.opening.set(id, opening);
+    try {
+      return await opening;
+    } finally {
+      this.opening.delete(id);
+    }
+  }
+
+  private async build(id: string): Promise<OpenedImportedWallet> {
     const generation = this.generation;
     const plaintext = await this.decrypt(await this.find(id));
     const keys = this.ring(plaintext);
@@ -275,6 +291,11 @@ export class ImportedWallets {
       keys.wipe();
       throw new WalletError('import-unavailable-no-prf', 'The wallet was locked');
     }
+    if (this.removed.has(id)) {
+      // The import was removed while it was decrypted.
+      keys.wipe();
+      throw new WalletError('import-not-found', 'No imported wallet with this id');
+    }
     const opened: OpenedImportedWallet = {
       id,
       name: plaintext.name,
@@ -282,7 +303,7 @@ export class ImportedWallets {
       accounts: importAccounts(keys),
       wipe: () => {
         keys.wipe();
-        this.opened.delete(id);
+        if (this.opened.get(id) === opened) this.opened.delete(id);
       },
     };
     this.opened.set(id, opened);
@@ -300,6 +321,7 @@ export class ImportedWallets {
 
   /** Deletes an import with its descriptors on wallet-api; an opened ring of it is wiped first. */
   async remove(id: string): Promise<void> {
+    this.removed.add(id);
     this.opened.get(id)?.wipe();
     await this.deps.api.deleteImportedSeed(id, this.session.token);
   }

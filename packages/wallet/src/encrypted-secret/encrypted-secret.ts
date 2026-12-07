@@ -299,8 +299,8 @@ async function unwrap(context: EncryptedSecretContext, slots: EncryptedSlot[], s
   if (candidates.length === 0 || slotKey.walletAccountId !== context.walletAccountId) {
     throw new EncryptedSecretUnreadableError('no-slot');
   }
-  // Every slot of this passkey is tried, so a bogus slot placed first cannot hide a valid one. The first failure
-  // reported is the one of the last slot tried.
+  // Every slot of this passkey is tried, so a bogus slot placed first cannot hide a valid one. When none opens, the
+  // failure of the last slot tried is reported.
   let failure: EncryptedSecretUnreadableError = new EncryptedSecretUnreadableError('slot-auth-failed');
   for (const slot of candidates) {
     try {

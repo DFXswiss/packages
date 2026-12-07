@@ -281,6 +281,43 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     await expect(wallets.open(id)).rejects.toMatchObject({ code: 'import-unavailable-no-prf' });
   });
 
+  it('builds one ring for two openings at the same time, and the lock wipes it', async () => {
+    const { wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const [first, second] = await Promise.all([wallets.open(id), wallets.open(id)]);
+    expect(second).toBe(first);
+    wallets.wipe();
+    expect(first.keys.wiped).toBe(true);
+  });
+
+  it('drops a ring that was being opened when the import was removed', async () => {
+    const { wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const build = KeyRing.fromImportedSeed.bind(KeyRing);
+    let built: KeyRing | undefined;
+    const spy = jest.spyOn(KeyRing, 'fromImportedSeed').mockImplementation((input, options) => {
+      built = build(input, options);
+      void wallets.remove(id);
+      return built;
+    });
+    try {
+      await expect(wallets.open(id)).rejects.toMatchObject({ code: 'import-not-found' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(built?.wiped).toBe(true);
+  });
+
+  it('wipes only its own entry when an old ring is wiped', async () => {
+    const { wallets } = await setup();
+    const { id } = await wallets.add({ mnemonic: ABANDON, name: 'Savings' });
+    const first = await wallets.open(id);
+    first.wipe();
+    const second = await wallets.open(id);
+    first.wipe();
+    expect(await wallets.open(id)).toBe(second);
+  });
+
   it('keeps the descriptor error when the cleanup fails as well', async () => {
     const { fake, wallets } = await setup();
     fake.failDescriptors(Object.assign(new Error('x'), { code: 'DescriptorRegisteredInAccount' }));

@@ -352,10 +352,12 @@ Existing BIP-39 recovery words can be added as further wallets (measure M-03 par
 2026-12-07). `ImportedWallets` does it on this device:
 
 - Words of any of the ten official wordlists, 12 to 24 words with checksum, NFKD (`normalizeImportMnemonic`; Electrum
-  seeds are refused), an optional BIP-39 passphrase, and a name are encrypted with AES-256-GCM (WebCrypto) under a
+  seeds are refused, and valid BIP-39 words that also carry Electrum's seed mark are flagged `electrumLike` so the app
+  can ask), an optional BIP-39 passphrase, and a name are encrypted with AES-256-GCM (WebCrypto) under a
   random data key; the data key is wrapped once per passkey (`encryptSecret`). The key of a slot is HKDF-SHA-256 over
-  the second PRF output of the passkey (`prfInputEncryptedSecretV1`, its own PRF input; the login ceremony asks for it
-  together with the wallet's PRF input, one tap) with the wallet account and the credential in its info, and is a
+  the second PRF output of the passkey (`prfInputEncryptedSecretV1`, its own PRF input; login, the confirming tap of a
+  registration, and `unlock(walletAccountId)` ask for it together with the wallet's PRF input, one tap; every other
+  ceremony does not) with the wallet account and the credential in its info, and is a
   non-extractable `CryptoKey` in memory only. The associated data binds format version, purpose, account, import id,
   and slot.
 - wallet-api stores the ciphertext and the wrapped keys (`/v1/wallet/imported-seeds`) and cannot open them. It never
