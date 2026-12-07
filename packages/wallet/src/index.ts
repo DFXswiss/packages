@@ -132,6 +132,7 @@ export {
   estimateBitcoinVsize,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
+  RECEIVE_ADDRESS_COUNT,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
 export type {
