@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.3...@dfx.swiss/wallet@1.0.0-beta.4) (2026-12-07)
+
+### Bug Fixes
+
+- **wallet:** give back a TabLock lock granted after its release ([051e5c0](https://github.com/DFXswiss/packages/commit/051e5c08af33c869b78a01d3c2ab6ccd6a43bccc))
+- **wallet:** resolve a replaced TabLock takeOver with the newer claim ([2843fea](https://github.com/DFXswiss/packages/commit/2843feadbce063a6415f087537ea8447890010dd))
+- **wallet:** serialize the TabLock claims of one tab ([352d0a2](https://github.com/DFXswiss/packages/commit/352d0a297b431d6292c3d924632ea3bd48af0d1d))
+
 # [1.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.2...@dfx.swiss/wallet@1.0.0-beta.3) (2026-12-07)
 
 ### Features
