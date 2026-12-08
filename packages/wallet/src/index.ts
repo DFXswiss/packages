@@ -106,6 +106,7 @@ export type {
   CeremonyWindow,
   PendingSeedPasskey,
   CreatedSeedPasskey,
+  CreatedPasswordPasskey,
   SeedAssertion,
 } from './passkey/ceremonies';
 export {
