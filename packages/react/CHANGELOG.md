@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.2...@dfx.swiss/react@1.12.0-beta.3) (2026-12-08)
+
+### Features
+
+- **core,react,wallet:** release a prepared Bitcoin payment that will not be submitted ([25cdbc1](https://github.com/DFXswiss/packages/commit/25cdbc133ee9299ffddbb359e6f906ce0e3c4b55)), closes [DFXswiss/wallet-api#94](https://github.com/DFXswiss/wallet-api/issues/94)
+
 # [1.12.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.1...@dfx.swiss/react@1.12.0-beta.2) (2026-12-08)
 
 ### Bug Fixes
