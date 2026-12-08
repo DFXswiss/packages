@@ -338,9 +338,10 @@ is the public-only account: an account xpub (`xpub`, `tpub` on test networks), t
 BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
 gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
 BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
-input and every output to the account (the change) must carry a BIP-32 derivation with the account's fingerprint
+input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
 and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
-change chain. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
+change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
+it, and is shown and signed like any other destination. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
 summary, the path and public key of every input and own output) to the signer, takes from the answer only the
 signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
 input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,

@@ -10,7 +10,7 @@ export interface BitcoinPsbtSignContext {
   account: BitcoinAccountInfo;
   /** What the PSBT spends and pays, as the user confirmed it. */
   summary: BitcoinPsbtSummary;
-  /** The path and public key of every input and of every output to the account (its change). */
+  /** The path and public key of every input and of every own output that is known (the change always). */
   keys: BitcoinPsbtKeys;
 }
 

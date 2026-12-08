@@ -44,9 +44,9 @@ const HARDENED = 0x80000000;
  * `KeyRing` and has no private key; a {@link BitcoinPsbtSigner} signs for it. The xpub must be a depth 3 node of the
  * hardened account index of `path`, serialized with the network's version bytes.
  *
- * PSBTs of a watch-only account are checked strictly: every input and every own output must carry a BIP-32
- * derivation with this fingerprint and a path below this account that derives to its script (see
- * `describeBitcoinPsbt`); the address search a `KeyRing` falls back to is not used.
+ * PSBTs of a watch-only account are checked strictly: every input and every output to the change chain must carry a
+ * BIP-32 derivation with this fingerprint and a path below this account that derives to its script (see
+ * `describeBitcoinPsbt`); the address search a `KeyRing` falls back to is used only to refuse change without one.
  */
 export class BitcoinWatchAccount implements BitcoinAccountKeys {
   readonly bitcoinNetwork: BitcoinNetwork;

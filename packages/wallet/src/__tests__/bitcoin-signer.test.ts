@@ -58,6 +58,8 @@ interface PrepareOptions {
   edit?: (tx: Transaction) => void;
   changeIndex?: number;
   feeRate?: number;
+  /** The destination (default `DESTINATION`); wallet-api gives it no derivation, also when it is an own address. */
+  to?: string;
 }
 
 /**
@@ -67,7 +69,7 @@ interface PrepareOptions {
 function prepareAnswer(options: PrepareOptions = {}): WalletBitcoinPrepare {
   const feeRate = options.feeRate ?? 2;
   const built = buildBitcoinSendPsbt(RING, {
-    to: DESTINATION,
+    to: options.to ?? DESTINATION,
     amount: 50_000,
     feeRate,
     changeIndex: options.changeIndex ?? 0,
@@ -87,7 +89,7 @@ function prepareAnswer(options: PrepareOptions = {}): WalletBitcoinPrepare {
     blockchain: 'BitcoinRegtest',
     psbt,
     txid: bytesToHex(sha256(sha256(tx.unsignedTx)).reverse()),
-    destination: DESTINATION,
+    destination: options.to ?? DESTINATION,
     amount: 50_000,
     fee: Number(built.fee),
     feeRate,
@@ -263,7 +265,20 @@ describe('PSBT checks against a public-only account', () => {
     ]);
   });
 
-  it('requires a derivation on every input and own output', () => {
+  it('takes a payment to an own receive address without a derivation as a payment, like wallet-api builds it', () => {
+    const own = RING.bitcoinAddress(0, 5).address;
+    const { psbt } = prepareAnswer({ to: own });
+    const { summary, keys } = describeBitcoinPsbtKeys(ACCOUNT, psbt);
+    expect(summary.outputs.map((output) => [output.address, output.change])).toEqual([
+      [own, false],
+      [CHANGE0, true],
+    ]);
+    expect(keys.outputs[0]).toBeUndefined();
+    expect(keys.outputs[1]?.path).toBe("m/84'/1'/0'/1/0");
+    expect(summary).toEqual(describeBitcoinPsbt(RING, psbt));
+  });
+
+  it('requires a derivation on every input and on the change', () => {
     const noInput = prepareAnswer({ edit: (tx) => tx.updateInput(1, { bip32Derivation: undefined }, true) }).psbt;
     expect(() => describeBitcoinPsbt(ACCOUNT, noInput)).toThrow(
       expect.objectContaining({ code: 'missing-derivation' }),
@@ -471,6 +486,17 @@ describe('BitcoinSend with an account and a signer', () => {
     expect(context.keys.outputs[1]?.path).toBe("m/84'/1'/0'/1/0");
     // A public-only account asks wallet-api for the derivations (wallet-api, section "Hardware wallets").
     expect(bitcoinPrepare.mock.calls[0][1]).toMatchObject({ bip32Derivation: true });
+  });
+
+  it('pays an own receive address (allowOwnDestination) through the signer', async () => {
+    const own = RING.bitcoinAddress(0, 5).address;
+    const prepare = prepareAnswer({ to: own });
+    const { api, bitcoinSubmit, bitcoinPrepare } = fakeApi(prepare);
+    const send = new BitcoinSend({ api, account: ACCOUNT, signer: new KeyRingPsbtSigner(RING), now: NOW });
+    const result = await send.send({ ...PARAMS, destination: own, allowOwnDestination: true }, () => true);
+    expect(result.txid).toBe(prepare.txid);
+    expect(bitcoinSubmit).toHaveBeenCalled();
+    expect(bitcoinPrepare.mock.calls[0][1]).toMatchObject({ allowOwnDestination: true, bip32Derivation: true });
   });
 
   it('releases the prepared payment when the signer fails, and submits nothing', async () => {

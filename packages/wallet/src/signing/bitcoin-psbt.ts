@@ -254,12 +254,16 @@ export function describeBitcoinPsbt(
 /**
  * Where an account's PSBT names its keys: for every input, and for every output that pays the account (its change),
  * the BIP-32 path and public key of the derivation entry with the account's fingerprint that derives to the script.
- * Only accounts that are no `KeyRing` (watch-only accounts) are strict: every input and every output to the account
- * must carry such an entry (`missing-derivation` otherwise); a `KeyRing` falls back to searching its addresses.
+ * Only accounts that are no `KeyRing` (watch-only accounts) are strict: every input and every output to the account's
+ * change chain must carry such an entry (`missing-derivation` otherwise); an output to an own receive address without
+ * one is a payment to that address. A `KeyRing` falls back to searching its addresses.
  */
 export interface BitcoinPsbtKeys {
   inputs: { path: string; publicKey: Uint8Array }[];
-  /** `undefined` for an output that does not pay the account. */
+  /**
+   * `undefined` for an output that does not pay the account, and for a strict account's output to an own receive
+   * address without a derivation.
+   */
   outputs: ({ path: string; publicKey: Uint8Array } | undefined)[];
 }
 
@@ -621,8 +625,10 @@ function ownInputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): Ow
 
 /**
  * The own key of every output (`undefined` for a foreign one): named by its derivation, or found by searching the
- * account's addresses. For a strict account an output that pays the account without a derivation is
- * `missing-derivation`: its signer could not tell it from a payment to someone else.
+ * account's addresses. For a strict account an output to the change chain without a derivation is
+ * `missing-derivation`: its signer could not tell the change from a payment to someone else. An output to the receive
+ * chain without one is a payment to an own address (wallet-api never names the destination): it stays `undefined`, so
+ * the signer shows it as a payment like any other destination.
  */
 function ownOutputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): (OwnBitcoinKey | undefined)[] {
   const fingerprint = masterFingerprint(keys);
@@ -636,11 +642,15 @@ function ownOutputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): (
     }
     const keyHash = script.subarray(2);
     const named = fromDerivation(keys, output.bip32Derivation, keyHash, fingerprint);
-    const found = named ?? findBitcoinKeyByHash(keys, keyHash, scan);
-    if (found && !named && strict(keys)) {
-      throw new WalletError('missing-derivation', `Output ${i} pays this account without a BIP-32 derivation`);
+    if (named || !strict(keys)) {
+      result.push(named ?? findBitcoinKeyByHash(keys, keyHash, scan));
+      continue;
     }
-    result.push(found);
+    const found = findBitcoinKeyByHash(keys, keyHash, scan);
+    if (found?.chain === 1) {
+      throw new WalletError('missing-derivation', `Output ${i} pays this account's change chain without a derivation`);
+    }
+    result.push(undefined);
   }
   return result;
 }

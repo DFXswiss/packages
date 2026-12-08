@@ -517,9 +517,10 @@ export interface BitcoinPrepareExpectation {
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
  * remainder that is not in the fee is refused.
  *
- * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account must
- * carry a BIP-32 derivation with the account's fingerprint and a path below its account path that derives to the
- * script (`missing-derivation` otherwise), and the change output must be named on the change chain.
+ * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account's
+ * change chain must carry a BIP-32 derivation with the account's fingerprint and a path below its account path that
+ * derives to the script (`missing-derivation` otherwise), and the change output must be named on the change chain. A
+ * destination on the own receive chain carries none (wallet-api never names the destination).
  */
 export function verifyBitcoinPrepare(
   keys: BitcoinAccountKeys,
