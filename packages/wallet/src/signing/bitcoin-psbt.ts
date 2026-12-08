@@ -1,17 +1,11 @@
+import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
 import { Address, OutScript, selectUTXO, SigHash, Transaction, bip32Path } from '@scure/btc-signer';
 import type { BTC_NETWORK } from '@scure/btc-signer/utils';
 import { base64 } from '@scure/base';
 import type { BitcoinNetwork } from '../config/environment';
-import {
-  BITCOIN_BASE58_VERSIONS,
-  BITCOIN_HRP,
-  bitcoinAccountPath,
-  bitcoinAddressPath,
-  hash160,
-  p2wpkhScript,
-} from '../derivation/bitcoin-keys';
-import type { OwnBitcoinKey } from '../derivation/keyring';
+import { BITCOIN_BASE58_VERSIONS, BITCOIN_HRP, bitcoinAddressPath, hash160, p2wpkhScript } from '../derivation/bitcoin-keys';
+import type { BitcoinAccountKeys, OwnBitcoinKey } from '../derivation/keyring';
 import { findBitcoinKey, findBitcoinKeyByHash, KeyRing, withPrivateKey } from '../derivation/keyring';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -243,8 +237,111 @@ export function buildBitcoinSendPsbt(keys: KeyRing, request: BitcoinSendRequest)
  * `finalScriptWitness`), or one that pays out more than its inputs is `invalid-psbt`. The input amounts, and so the
  * fee, are those of the previous transactions.
  */
-export function describeBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?: number): BitcoinPsbtSummary {
+export function describeBitcoinPsbt(
+  keys: BitcoinAccountKeys,
+  psbt: string | Uint8Array,
+  scan?: number,
+): BitcoinPsbtSummary {
   return summarize(keys, parsePsbt(psbt), scan);
+}
+
+/**
+ * Where an account's PSBT names its keys: for every input, and for every output that pays the account (its change),
+ * the BIP-32 path and public key of the derivation entry with the account's fingerprint that derives to the script.
+ * Only accounts that are no `KeyRing` (watch-only accounts) are strict: every input and every output to the account
+ * must carry such an entry (`missing-derivation` otherwise); a `KeyRing` falls back to searching its addresses.
+ */
+export interface BitcoinPsbtKeys {
+  inputs: { path: string; publicKey: Uint8Array }[];
+  /** `undefined` for an output that does not pay the account. */
+  outputs: ({ path: string; publicKey: Uint8Array } | undefined)[];
+}
+
+/**
+ * The summary of a PSBT (as {@link describeBitcoinPsbt} checks it) and the keys its inputs and own outputs name.
+ */
+export function describeBitcoinPsbtKeys(
+  keys: BitcoinAccountKeys,
+  psbt: string | Uint8Array,
+  scan?: number,
+): { summary: BitcoinPsbtSummary; keys: BitcoinPsbtKeys } {
+  const tx = parsePsbt(psbt);
+  const owned = ownInputs(keys, tx, scan);
+  const summary = summarize(keys, tx, scan, owned);
+  const named = (key: OwnBitcoinKey) => ({ path: keys.bitcoinAddress(key.chain, key.index).path, publicKey: key.publicKey });
+  return {
+    summary,
+    keys: {
+      inputs: owned.map(({ key }) => named(key)),
+      outputs: ownOutputs(keys, tx, scan).map((key) => (key ? named(key) : undefined)),
+    },
+  };
+}
+
+/**
+ * Combines the signatures an external signer (a hardware wallet) returned with the PSBT this device checked, and
+ * finalizes it. `unsignedPsbt` is the checked PSBT; of `signedPsbt` only one signature per input is taken: the
+ * `partialSig` (or the P2WPKH `finalScriptWitness`) of the public key the input's derivation names. The signed PSBT
+ * must describe the same transaction (`signed-psbt-mismatch`), every input needs that signature (`signature-missing`),
+ * and every signature must be a low-S DER signature with SIGHASH_ALL that verifies against the input's BIP-143 digest
+ * with the proven amount (`invalid-signature`). Nothing else of the signed PSBT is used, so a signer cannot change
+ * outputs, amounts or scripts. Returns the finalized PSBT, the raw transaction and its txid.
+ */
+export function finalizeSignedBitcoinPsbt(
+  keys: BitcoinAccountKeys,
+  unsignedPsbt: string | Uint8Array,
+  signedPsbt: string | Uint8Array,
+  scan?: number,
+): SignedBitcoinTransaction {
+  const tx = parsePsbt(unsignedPsbt);
+  const owned = ownInputs(keys, tx, scan);
+  const summary = summarize(keys, tx, scan, owned);
+  let signed: Transaction;
+  try {
+    signed = Transaction.fromPSBT(isBytes(signedPsbt) ? signedPsbt : base64.decode(signedPsbt));
+  } catch (error) {
+    throw new WalletError('signed-psbt-mismatch', 'The signed PSBT could not be parsed', { cause: error });
+  }
+  // The unsigned transaction: version, every outpoint and sequence, every output and the locktime.
+  if (!equalBytes(signed.unsignedTx, tx.unsignedTx)) {
+    throw new WalletError('signed-psbt-mismatch', 'The signed PSBT is not the prepared transaction');
+  }
+
+  owned.forEach(({ key, amount }, i) => {
+    const signature = signatureOf(signed.getInput(i), key.publicKey);
+    if (!signature) throw new WalletError('signature-missing', `Input ${i} was not signed by its key`);
+    const scriptCode = OutScript.encode({ type: 'pkh', hash: hash160(key.publicKey) });
+    const digest = tx.preimageWitnessV0(i, scriptCode, SigHash.ALL, amount);
+    if (!validSignature(signature, digest, key.publicKey)) {
+      throw new WalletError('invalid-signature', `The signature of input ${i} is not valid`);
+    }
+    tx.updateInput(i, { partialSig: [[key.publicKey, signature]] });
+  });
+  tx.finalize();
+  return { ...summary, psbt: base64.encode(tx.toPSBT(0)), hex: bytesToHex(tx.extract()), txid: tx.id };
+}
+
+/** The signature of `publicKey` in a signed input: its `partialSig`, or the two-item P2WPKH final witness. */
+function signatureOf(
+  input: ReturnType<Transaction['getInput']>,
+  publicKey: Uint8Array,
+): Uint8Array | undefined {
+  const partial = (input.partialSig ?? []).find(([key]) => equalBytes(key, publicKey));
+  if (partial) return partial[1];
+  const witness = input.finalScriptWitness;
+  if (witness?.length === 2 && equalBytes(witness[1], publicKey)) return witness[0];
+  return undefined;
+}
+
+/** A DER signature with the SIGHASH_ALL byte, low S, valid for `digest` and `publicKey`. */
+function validSignature(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
+  if (signature.length < 9 || signature[signature.length - 1] !== SigHash.ALL) return false;
+  try {
+    const compact = secp256k1.Signature.fromDER(signature.subarray(0, -1)).toCompactRawBytes();
+    return secp256k1.verify(compact, digest, publicKey, { lowS: true, prehash: false });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -463,8 +560,16 @@ interface OwnInput {
   amount: bigint;
 }
 
+/**
+ * Whether the PSBT must name every own key by its BIP-32 derivation: for every account but a `KeyRing`, whose own
+ * addresses may also be found by searching them (wallet-api's passkey PSBTs carry no derivation).
+ */
+function strict(keys: BitcoinAccountKeys): boolean {
+  return !(keys instanceof KeyRing);
+}
+
 /** The own key and the proven amount of every input, in input order. */
-function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
+function ownInputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): OwnInput[] {
   if (tx.inputsLength === 0) throw new WalletError('invalid-psbt', 'The PSBT has no inputs');
   if (tx.outputsLength === 0) throw new WalletError('invalid-psbt', 'The PSBT has no outputs');
   const fingerprint = masterFingerprint(keys);
@@ -493,12 +598,45 @@ function ownInputs(keys: KeyRing, tx: Transaction, scan?: number): OwnInput[] {
     }
     const amount = provenAmount(i, input.txid as Uint8Array, input.index as number, witnessUtxo, input.nonWitnessUtxo);
     const keyHash = witnessUtxo.script.subarray(2);
-    const key =
-      fromDerivation(keys, input.bip32Derivation, keyHash, fingerprint) ?? findBitcoinKeyByHash(keys, keyHash, scan);
+    const named = fromDerivation(keys, input.bip32Derivation, keyHash, fingerprint);
+    if (!named && strict(keys)) {
+      // A watch-only account's signer finds its key only through the derivation; a search would hide its absence.
+      if (findBitcoinKeyByHash(keys, keyHash, scan)) {
+        throw new WalletError('missing-derivation', `Input ${i} carries no BIP-32 derivation of this account`);
+      }
+      throw new WalletError('foreign-input', `Input ${i} does not belong to this wallet`);
+    }
+    const key = named ?? findBitcoinKeyByHash(keys, keyHash, scan);
     if (!key) throw new WalletError('foreign-input', `Input ${i} does not belong to this wallet`);
     owned.push({ key, amount });
   }
   return owned;
+}
+
+/**
+ * The own key of every output (`undefined` for a foreign one): named by its derivation, or found by searching the
+ * account's addresses. For a strict account an output that pays the account without a derivation is
+ * `missing-derivation`: its signer could not tell it from a payment to someone else.
+ */
+function ownOutputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): (OwnBitcoinKey | undefined)[] {
+  const fingerprint = masterFingerprint(keys);
+  const result: (OwnBitcoinKey | undefined)[] = [];
+  for (let i = 0; i < tx.outputsLength; i++) {
+    const output = tx.getOutput(i);
+    const script = output.script as Uint8Array;
+    if (!isP2wpkhScript(script)) {
+      result.push(undefined);
+      continue;
+    }
+    const keyHash = script.subarray(2);
+    const named = fromDerivation(keys, output.bip32Derivation, keyHash, fingerprint);
+    const found = named ?? findBitcoinKeyByHash(keys, keyHash, scan);
+    if (found && !named && strict(keys)) {
+      throw new WalletError('missing-derivation', `Output ${i} pays this account without a BIP-32 derivation`);
+    }
+    result.push(found);
+  }
+  return result;
 }
 
 /**
@@ -585,14 +723,13 @@ function compactSize(value: number): Uint8Array {
 }
 
 function summarize(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   tx: Transaction,
   scan?: number,
   owned = ownInputs(keys, tx, scan),
 ): BitcoinPsbtSummary {
   const network = keys.bitcoinNetwork;
   const btcNetwork = btcSignerNetwork(network);
-  const fingerprint = masterFingerprint(keys);
 
   // Amounts as proven by the previous transactions (ownInputs), never the bare witness UTXO claim. A decoded version 0
   // PSBT always names each input's txid and index and each output's script and amount: `Transaction.fromPSBT` takes
@@ -603,26 +740,19 @@ function summarize(
       txid: bytesToHex(input.txid as Uint8Array),
       vout: input.index as number,
       amount,
-      path: bitcoinAddressPath(network, key.chain, key.index),
+      path: keys.bitcoinAddress(key.chain, key.index).path,
     };
   });
 
+  const own = ownOutputs(keys, tx, scan);
   const outputs: BitcoinPsbtOutput[] = [];
   for (let i = 0; i < tx.outputsLength; i++) {
     const output = tx.getOutput(i);
-    const script = output.script as Uint8Array;
-    let change = false;
-    if (script.length === 22 && script[0] === 0x00 && script[1] === 0x14) {
-      const keyHash = script.subarray(2);
-      const own =
-        fromDerivation(keys, output.bip32Derivation, keyHash, fingerprint) ?? findBitcoinKeyByHash(keys, keyHash, scan);
-      change = own?.chain === 1;
-    }
     outputs.push({
       address: outputAddress(tx, i, btcNetwork),
-      script: bytesToHex(script),
+      script: bytesToHex(output.script as Uint8Array),
       amount: output.amount as bigint,
-      change,
+      change: own[i]?.chain === 1,
     });
   }
 
@@ -644,14 +774,14 @@ function outputAddress(tx: Transaction, i: number, network: BTC_NETWORK): string
   }
 }
 
-/** The key named by a BIP-32 derivation entry of this ring's master and BIP-84 account, verified by derivation. */
+/** The key named by a BIP-32 derivation entry of this account's master and BIP-84 account, verified by derivation. */
 function fromDerivation(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   entries: [Uint8Array, { fingerprint: number; path: number[] }][] | undefined,
   keyHash: Uint8Array,
   fingerprint: number,
 ): OwnBitcoinKey | undefined {
-  const account = bip32Path(bitcoinAccountPath(keys.bitcoinNetwork));
+  const account = bip32Path(keys.bitcoinAccount().path);
   for (const [publicKey, { fingerprint: fp, path }] of entries ?? []) {
     if (fp !== fingerprint || path.length !== 5 || !account.every((step, i) => path[i] === step)) continue;
     const [chain, index] = [path[3], path[4]];
@@ -674,7 +804,7 @@ function derivation(
   ];
 }
 
-function masterFingerprint(keys: KeyRing): number {
+function masterFingerprint(keys: BitcoinAccountKeys): number {
   return parseInt(keys.bitcoinAccount().fingerprint, 16);
 }
 

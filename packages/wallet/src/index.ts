@@ -37,9 +37,12 @@ export type {
   KeyRingOptions,
   BitcoinNetworkGate,
   BitcoinAccountInfo,
+  BitcoinAccountKeys,
   BitcoinAddressInfo,
   SparkIdentityInfo,
 } from './derivation/keyring';
+export { BitcoinWatchAccount, WATCH_ACCOUNT_SCRIPT_TYPES } from './derivation/watch-account';
+export type { BitcoinWatchAccountInput, WatchAccountScriptType } from './derivation/watch-account';
 export type { BitcoinChain } from './derivation/bitcoin-keys';
 export { BITCOIN_COIN_TYPE, BITCOIN_HRP } from './derivation/bitcoin-keys';
 export { bitcoinAccountDescriptor, bitcoinSegwitAccountKey, descriptorChecksum } from './derivation/descriptor';
@@ -72,16 +75,21 @@ export {
   bitcoinOutputScript,
   buildBitcoinSendPsbt,
   describeBitcoinPsbt,
+  describeBitcoinPsbtKeys,
+  finalizeSignedBitcoinPsbt,
   signBitcoinPsbt,
 } from './signing/bitcoin-psbt';
 export type {
   BitcoinSpendableUtxo,
   BitcoinSendRequest,
+  BitcoinPsbtKeys,
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
+export { KeyRingPsbtSigner } from './signing/psbt-signer';
+export type { BitcoinPsbtSigner, BitcoinPsbtSignContext } from './signing/psbt-signer';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -151,6 +159,8 @@ export {
 export type {
   BitcoinFeeRateBound,
   BitcoinSendOptions,
+  BitcoinSendKeyOptions,
+  BitcoinSendSignerOptions,
   BitcoinSendParams,
   BitcoinSendResult,
   BitcoinPrepareExpectation,

@@ -310,6 +310,24 @@ compare it with the wallet's receive address.
 inputs, outputs and fee (`verifyBitcoinPrepare`), show `prepared.summary`, sign input `i` with the key of
 `inputs[i].address` (`signBitcoinPsbt`), then `submit`. The signed txid must equal the prepared txid.
 
+**Signers.** `BitcoinSend` takes either `keys` (a `KeyRing`: the passkey wallet or an opened imported seed, unchanged)
+or a public-only `account` and a `signer` (`BitcoinPsbtSigner`: `signPsbt(psbtBase64, context)` returns the PSBT with
+its signatures). `KeyRingPsbtSigner` is the key ring as such a signer; the hardware wallets of
+`@dfx.swiss/wallet/hardware` are the others (section [Hardware wallets](#hardware-wallets)). `BitcoinWatchAccount`
+is the public-only account: an account xpub (`xpub`, `tpub` on test networks), the master fingerprint and the
+BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
+gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
+BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
+input and every output to the account (the change) must carry a BIP-32 derivation with the account's fingerprint
+and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
+change chain. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
+summary, the path and public key of every input and own output) to the signer, takes from the answer only the
+signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
+input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,
+`invalid-signature`), finalizes the checked PSBT itself and requires the prepared txid; the raw transaction goes
+through the same `submit`. A signer therefore cannot change outputs, amounts or the fee. `sign()` stays synchronous
+and works with `keys` only (`async-signer` otherwise).
+
 Input amounts are not taken on wallet-api's word: every PSBT input must carry its previous transaction
 (`nonWitnessUtxo`) next to the `witnessUtxo`. Its hash must be the input's txid and its output `vout` must equal the
 `witnessUtxo` in script and amount; otherwise `describeBitcoinPsbt` and `signBitcoinPsbt` refuse with

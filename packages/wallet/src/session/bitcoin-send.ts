@@ -11,9 +11,17 @@ import type {
 } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
+import type { BitcoinAccountKeys } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/keyring';
 import type { BitcoinPsbtSummary, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
-import { bitcoinOutputScript, describeBitcoinPsbt, signBitcoinPsbt } from '../signing/bitcoin-psbt';
+import {
+  bitcoinOutputScript,
+  describeBitcoinPsbt,
+  describeBitcoinPsbtKeys,
+  finalizeSignedBitcoinPsbt,
+  signBitcoinPsbt,
+} from '../signing/bitcoin-psbt';
+import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
@@ -135,11 +143,9 @@ export interface BitcoinSendResult extends WalletBitcoinSubmitResponse {
   signed: SignedBitcoinTransaction;
 }
 
-export interface BitcoinSendOptions {
+interface BitcoinSendCommonOptions {
   /** `DfxApiClient.wallet`, or a `WalletApi` of its own. */
   api: WalletApi;
-  /** The unlocked ring; its Bitcoin network selects the wallet-api blockchain. */
-  keys: KeyRing;
   /** Wallet session token; default the token stored on `api`. */
   token?: string;
   /** How many receive and change indexes are searched for own addresses (default 100). */
@@ -151,6 +157,24 @@ export interface BitcoinSendOptions {
   /** Clock for the prepare expiry (default `Date.now`). */
   now?: () => number;
 }
+
+/** The passkey wallet (and an opened imported seed): the key ring of this device signs. */
+export interface BitcoinSendKeyOptions extends BitcoinSendCommonOptions {
+  /** The unlocked ring; its Bitcoin network selects the wallet-api blockchain. */
+  keys: KeyRing;
+  account?: never;
+  signer?: never;
+}
+
+/** A public-only account (e.g. a hardware wallet): `signer` signs, the device here only checks. */
+export interface BitcoinSendSignerOptions extends BitcoinSendCommonOptions {
+  keys?: never;
+  /** The account's public keys; its Bitcoin network selects the wallet-api blockchain. */
+  account: BitcoinAccountKeys;
+  signer: BitcoinPsbtSigner;
+}
+
+export type BitcoinSendOptions = BitcoinSendKeyOptions | BitcoinSendSignerOptions;
 
 /**
  * Bitcoin on-chain send over wallet-api: `prepare` on the server, verify and describe the PSBT on this device,
@@ -164,14 +188,26 @@ export interface BitcoinSendOptions {
  * A failed submit is never answered with a new prepare: `submit` retries the same `prepareId`, and when the
  * outcome stays unknown it throws {@link BitcoinSubmitError} with `prepared` and `signed`, so the app calls
  * `submit()` again instead of `send()`.
+ *
+ * With `keys` the ring of this device signs (`sign`). With `account` and `signer` (a public-only account such as a
+ * hardware wallet) the same checks run against the account's public keys, and in addition every input and the change
+ * output must carry a BIP-32 derivation of the account; `signAsync` hands the checked PSBT to the signer, takes only
+ * the verified signature of each input's own key from its answer, finalizes the checked PSBT and requires the
+ * prepared txid.
  */
 export class BitcoinSend {
   readonly blockchain: WalletBitcoinBlockchain;
   /** `prepareId`s with an attempt whose outcome is unknown: a later 4xx for them proves nothing. */
   private readonly unknownOutcomes = new Set<string>();
+  private readonly accountKeys: BitcoinAccountKeys;
 
   constructor(private readonly options: BitcoinSendOptions) {
-    this.blockchain = WALLET_API_BITCOIN_BLOCKCHAINS[options.keys.bitcoinNetwork];
+    const account = options.keys ?? options.account;
+    if (!account || (!options.keys && typeof options.signer?.signPsbt !== 'function')) {
+      throw new WalletError('invalid-options', 'BitcoinSend needs `keys`, or `account` and `signer`');
+    }
+    this.accountKeys = account;
+    this.blockchain = WALLET_API_BITCOIN_BLOCKCHAINS[account.bitcoinNetwork];
   }
 
   /** Balance, UTXOs and history of up to 50 own addresses. */
@@ -192,7 +228,7 @@ export class BitcoinSend {
   receiveAccount(historyLimit?: number): Promise<WalletBitcoinAccount> {
     const receiveAddresses = Array.from(
       { length: RECEIVE_ADDRESS_COUNT },
-      (_, index) => this.options.keys.bitcoinAddress(0, index).address,
+      (_, index) => this.accountKeys.bitcoinAddress(0, index).address,
     );
     return this.options.api.bitcoinAccount(
       this.blockchain,
@@ -231,7 +267,7 @@ export class BitcoinSend {
       choice !== undefined
         ? { satPerVb: feeRateOfChoice(fees, choice), exact: false }
         : { satPerVb: request.feeRateSatPerVb as number, exact: true };
-    const summary = verifyBitcoinPrepare(this.options.keys, prepare, {
+    const summary = verifyBitcoinPrepare(this.accountKeys, prepare, {
       blockchain: this.blockchain,
       addresses: params.addresses,
       changeAddress: params.changeAddress,
@@ -244,13 +280,32 @@ export class BitcoinSend {
     return { blockchain: this.blockchain, request, prepare, summary, feeRate, vsize: estimateBitcoinVsize(summary) };
   }
 
-  /** Signs the verified PSBT locally; the signed transaction must have the prepared txid. */
+  /**
+   * Signs the verified PSBT locally with `keys`; the signed transaction must have the prepared txid. With a `signer`
+   * it throws `async-signer`: use {@link signAsync}.
+   */
   sign(prepared: PreparedBitcoinSend): SignedBitcoinTransaction {
-    const signed = signBitcoinPsbt(this.options.keys, prepared.prepare.psbt, this.options.scan);
-    if (signed.txid !== prepared.prepare.txid.toLowerCase()) {
-      throw new WalletError('txid-mismatch', 'The signed transaction differs from the prepared one');
-    }
-    return signed;
+    if (!this.options.keys) throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
+    return checkTxid(prepared, signBitcoinPsbt(this.options.keys, prepared.prepare.psbt, this.options.scan));
+  }
+
+  /**
+   * Signs the verified PSBT: with `keys` as {@link sign}; with a `signer` it passes the PSBT and its checked context to
+   * the signer, takes only the verified signature of each input's own key from the answer
+   * (`finalizeSignedBitcoinPsbt`), and requires the prepared txid (`txid-mismatch`).
+   */
+  async signAsync(prepared: PreparedBitcoinSend): Promise<SignedBitcoinTransaction> {
+    const { keys, signer, scan } = this.options;
+    if (keys) return this.sign(prepared);
+    const psbt = prepared.prepare.psbt;
+    const described = describeBitcoinPsbtKeys(this.accountKeys, psbt, scan);
+    const signedPsbt = await (signer as BitcoinPsbtSigner).signPsbt(psbt, {
+      network: this.accountKeys.bitcoinNetwork,
+      account: this.accountKeys.bitcoinAccount(),
+      summary: described.summary,
+      keys: described.keys,
+    });
+    return checkTxid(prepared, finalizeSignedBitcoinPsbt(this.accountKeys, psbt, signedPsbt, scan));
   }
 
   /**
@@ -375,7 +430,7 @@ export class BitcoinSend {
     }
     const prepared = await this.prepare(params);
     if ((await confirm(prepared)) !== true) throw new WalletError('send-cancelled', 'The payment was not confirmed');
-    const signed = this.sign(prepared);
+    const signed = this.options.keys ? this.sign(prepared) : await this.signAsync(prepared);
     const result = await this.submit(prepared, signed);
     return { ...result, prepared, signed };
   }
@@ -405,9 +460,13 @@ export interface BitcoinPrepareExpectation {
  * `floor(rate × (vsize − 1)) + changeAddedToFee` with the smallest estimated and with the reported vsize (tolerance
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
  * remainder that is not in the fee is refused.
+ *
+ * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account must
+ * carry a BIP-32 derivation with the account's fingerprint and a path below its account path that derives to the
+ * script (`missing-derivation` otherwise), and the change output must be named on the change chain.
  */
 export function verifyBitcoinPrepare(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   prepare: WalletBitcoinPrepare,
   expected: BitcoinPrepareExpectation,
 ): BitcoinPsbtSummary {
@@ -475,6 +534,8 @@ export function verifyBitcoinPrepare(
       destinationCount++;
       destinationAmount += output.amount;
     } else if (reported.kind === 'change' && output.script === changeScript) {
+      // A public-only account's signer recognizes change only by its derivation on the change chain.
+      if (!(keys instanceof KeyRing) && !output.change) fail(`Output ${i} is not named as change of this account`);
       changeCount++;
       changeAmount += output.amount;
     } else {
@@ -580,6 +641,13 @@ export function estimateBitcoinVsize(summary: Pick<BitcoinPsbtSummary, 'inputs' 
     min: Math.ceil((baseBytes * 4 + witness(71)) / 4),
     max: Math.ceil((baseBytes * 4 + witness(72)) / 4),
   };
+}
+
+function checkTxid(prepared: PreparedBitcoinSend, signed: SignedBitcoinTransaction): SignedBitcoinTransaction {
+  if (signed.txid !== prepared.prepare.txid.toLowerCase()) {
+    throw new WalletError('txid-mismatch', 'The signed transaction differs from the prepared one');
+  }
+  return signed;
 }
 
 function varIntSize(n: number): number {

@@ -44,6 +44,17 @@ export interface BitcoinAddressInfo {
   publicKey: Uint8Array;
 }
 
+/**
+ * The public side of a BIP-84 Bitcoin account: what describing and checking a PSBT needs, never a private key. A
+ * `KeyRing` is one; `BitcoinWatchAccount` (an account xpub with its key origin, e.g. of a hardware wallet) is the
+ * other. `bitcoinAddress(chain, index).path` is `bitcoinAccount().path` followed by `/chain/index`.
+ */
+export interface BitcoinAccountKeys {
+  readonly bitcoinNetwork: BitcoinNetwork;
+  bitcoinAccount(): BitcoinAccountInfo;
+  bitcoinAddress(chain: BitcoinChain, index: number): BitcoinAddressInfo;
+}
+
 export interface SparkIdentityInfo {
   path: typeof SPARK_IDENTITY_PATH;
   publicKey: Uint8Array;
@@ -77,7 +88,7 @@ const secrets = new WeakMap<KeyRing, Secrets>();
  * The unlocked keys of one wallet. Every path is derived from the master node (BIP-84 Bitcoin account 0,
  * MetaMask EVM accounts, Spark identity of account 1); address derivation uses public account nodes only.
  */
-export class KeyRing {
+export class KeyRing implements BitcoinAccountKeys {
   readonly bitcoinNetwork: BitcoinNetwork;
   private nodes?: PublicNodes;
 
@@ -263,7 +274,7 @@ export const BITCOIN_ADDRESS_SCAN = 100;
  * searched, receive first. `undefined` when the address is not the ring's (another network included).
  */
 export function findBitcoinKey(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   address: string,
   scan: number = BITCOIN_ADDRESS_SCAN,
 ): OwnBitcoinKey | undefined {
@@ -279,7 +290,7 @@ export interface OwnBitcoinKey {
 
 /** Same as {@link findBitcoinKey} for the 20-byte key hash of a P2WPKH script. */
 export function findBitcoinKeyByHash(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   keyHash: Uint8Array,
   scan: number = BITCOIN_ADDRESS_SCAN,
 ): OwnBitcoinKey | undefined {
@@ -296,7 +307,8 @@ export function findBitcoinKeyByHash(
   return undefined;
 }
 
-function checkNetwork(network: unknown, gate?: BitcoinNetworkGate): BitcoinNetwork {
+/** Package-internal: a known Bitcoin network that the gate allows (regtest only in an enabled non-PRD environment). */
+export function checkNetwork(network: unknown, gate?: BitcoinNetworkGate): BitcoinNetwork {
   if (!isBitcoinNetwork(network)) throw new WalletError('invalid-network', `Unknown Bitcoin network: ${network}`);
   if (network === 'regtest' && !isRegtestAllowed(gate?.env, gate?.regtestEnvs)) {
     throw new WalletError('network-not-allowed', `Bitcoin regtest is not enabled in environment ${String(gate?.env)}`);
