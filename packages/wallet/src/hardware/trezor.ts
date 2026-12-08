@@ -30,20 +30,27 @@ export type TrezorResponse<T> =
 export interface TrezorHdNode {
   xpub: string;
   depth: number;
-  /** Fingerprint of the parent node, as in the BIP-32 serialization. */
+  /** Fingerprint of the parent node, as in the BIP-32 serialization; of a depth 1 node the master fingerprint. */
   fingerprint: number;
-  /** Master fingerprint (Connect 9.4 and later). */
+  /**
+   * Master fingerprint: only Connect 10, and only with firmware that reports `root_fingerprint`; Connect 9 never
+   * answers it.
+   */
   rootFingerprint?: number;
 }
 
 /** The part of `TrezorConnect` (`@trezor/connect-web`) the signer uses. */
 export interface TrezorConnectLike {
   init(settings: Record<string, unknown>): Promise<unknown>;
-  getPublicKey(params: {
-    path: string;
-    coin: TrezorCoin;
-    showOnTrezor?: boolean;
-  }): Promise<TrezorResponse<TrezorHdNode>>;
+  /**
+   * With `coin` Connect requires a path of at least 3 levels; the depth 1 request for the master fingerprint goes
+   * without `coin` and with `_v9_compat` (Connect 10's Bitcoin fallback; Connect 9 ignores it).
+   */
+  getPublicKey(
+    params:
+      | { path: string; coin: TrezorCoin; showOnTrezor?: boolean }
+      | { path: string; showOnTrezor?: boolean; _v9_compat: true },
+  ): Promise<TrezorResponse<TrezorHdNode>>;
   getAddress(params: {
     path: string;
     coin: TrezorCoin;
@@ -171,16 +178,7 @@ export class TrezorSigner implements HardwareBitcoinSigner {
       () => payload(connect.getPublicKey({ path: this.accountPath, coin, showOnTrezor: false })),
       cancelled,
     );
-    // The master fingerprint: `rootFingerprint`, or else the parent fingerprint of the depth 1 node `m/84'`.
-    const root =
-      node?.rootFingerprint ??
-      (
-        await deviceCall(
-          this.device,
-          () => payload(connect.getPublicKey({ path: "m/84'", coin, showOnTrezor: false })),
-          cancelled,
-        )
-      )?.fingerprint;
+    const root = node?.rootFingerprint ?? (await this.masterFingerprint(connect));
     if (!Number.isSafeInteger(root) || (root as number) < 0 || (root as number) > 0xffffffff) {
       throw new HardwareWalletError(
         'hardware-invalid-answer',
@@ -190,6 +188,24 @@ export class TrezorSigner implements HardwareBitcoinSigner {
     }
     this.connected = deviceAccount(this.target, node?.xpub, (root as number).toString(16).padStart(8, '0'));
     return this.connected;
+  }
+
+  /**
+   * The master fingerprint when Connect does not answer `rootFingerprint` (Connect 9, or firmware without
+   * `root_fingerprint`): the parent fingerprint of the depth 1 node `m/0'`, which is the master's. Requested without
+   * `coin`: with a coin Connect refuses a path shorter than 3 (`validatePath(path, 3)`); without one Connect 9 takes
+   * Bitcoin, and Connect 10 does so with `_v9_compat` (otherwise it derives the coin from the path, which `m/0'` does
+   * not name). `m/0'` is the depth 1 path the firmware exports without a warning for exactly this purpose (purpose 0:
+   * "trezorlib, HWI, Electrum: root fingerprint"); another depth 1 path such as `m/84'` makes current firmware ask
+   * the user to confirm a restricted xpub export.
+   */
+  private async masterFingerprint(connect: TrezorConnectLike): Promise<number | undefined> {
+    const node = await deviceCall(
+      this.device,
+      () => payload(connect.getPublicKey({ path: "m/0'", showOnTrezor: false, _v9_compat: true })),
+      cancelled,
+    );
+    return node?.depth === 1 ? node.fingerprint : undefined;
   }
 
   account(): BitcoinWatchAccount | undefined {

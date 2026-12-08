@@ -28,16 +28,36 @@ const fail = (message: unknown, code?: string) =>
 const failV9 = (error: unknown, code?: string) =>
   Promise.resolve({ success: false as const, payload: { error, code } as { error: string; code?: string } });
 
+const MASTER_FINGERPRINT = parseInt(INFO.fingerprint, 16);
+
+/**
+ * `getPublicKey` as Connect validates it (`@trezor/connect` 9.4.0 / 9.7.4 and `@trezor/connect-core` 10.0.1,
+ * `api/getPublicKey.js`): with `coin` the path needs at least 3 levels (`validatePath(path, coinInfo ? 3 : 0)`);
+ * without `coin` Connect 10 takes the coin from the path's second level and refuses a path that names none unless
+ * `_v9_compat` is set, Connect 9 falls back to Bitcoin. `rootFingerprint` only from Connect 10 (with firmware that
+ * reports it). The answer's `fingerprint` is the parent fingerprint: of a depth 1 node the master fingerprint.
+ */
+function fakeGetPublicKey(version: 9 | 10, rootFingerprint: number | undefined) {
+  return (params: Record<string, unknown>) => {
+    const levels = String(params.path).split('/').length - 1;
+    const invalid = fail('Parameter "path" has invalid value', 'Method_InvalidParameter');
+    if (params.coin !== undefined && levels < 3) return invalid;
+    if (params.coin === undefined && version === 10 && levels < 2 && params._v9_compat !== true) return invalid;
+    if (levels === 1) return ok({ xpub: 'xpub-of-depth-1', depth: 1, fingerprint: MASTER_FINGERPRINT });
+    return ok({
+      xpub: INFO.xpub,
+      depth: levels,
+      fingerprint: 0x12345678,
+      ...(version === 10 ? { rootFingerprint } : {}),
+    });
+  };
+}
+
 /** Trezor Connect with the test mnemonic on the device, faked at the `TrezorConnect` boundary. */
-function fakeConnect(rootFingerprint: number | null = parseInt(INFO.fingerprint, 16)) {
-  const root = rootFingerprint ?? undefined;
+function fakeConnect(rootFingerprint: number | null = MASTER_FINGERPRINT, version: 9 | 10 = 10) {
   const connect: jest.Mocked<TrezorConnectLike> = {
     init: jest.fn().mockResolvedValue(undefined),
-    getPublicKey: jest.fn((params: Record<string, unknown>) =>
-      params.path === "m/84'"
-        ? ok({ xpub: 'unused', depth: 1, fingerprint: parseInt(INFO.fingerprint, 16) })
-        : ok({ xpub: INFO.xpub, depth: 3, fingerprint: 0x12345678, rootFingerprint: root }),
-    ),
+    getPublicKey: jest.fn(fakeGetPublicKey(version, rootFingerprint ?? undefined)) as never,
     getAddress: jest.fn((params: Record<string, unknown>) => ok({ address: params.address as string })),
     signTransaction: jest.fn(() => ok({ signatures: [] as string[], serializedTx: '' })),
     dispose: jest.fn(),
@@ -75,10 +95,46 @@ describe('TrezorSigner', () => {
     expect(TREZOR_COINS).toEqual({ mainnet: 'btc', testnet4: 'test', regtest: 'regtest' });
   });
 
-  it('takes the master fingerprint from the parent of m/84h when Connect answers no root fingerprint', async () => {
+  it('refuses, like Connect, a path shorter than 3 levels with a coin', async () => {
+    for (const version of [9, 10] as const) {
+      const getPublicKey = fakeGetPublicKey(version, undefined);
+      await expect(getPublicKey({ path: "m/84'", coin: 'regtest', showOnTrezor: false })).resolves.toMatchObject({
+        success: false,
+        error: { code: 'Method_InvalidParameter' },
+      });
+      await expect(getPublicKey({ path: "m/0'", showOnTrezor: false, _v9_compat: true })).resolves.toMatchObject({
+        success: true,
+        payload: { depth: 1, fingerprint: MASTER_FINGERPRINT },
+      });
+    }
+    await expect(fakeGetPublicKey(10, undefined)({ path: "m/0'", showOnTrezor: false })).resolves.toMatchObject({
+      success: false,
+    });
+    await expect(fakeGetPublicKey(9, undefined)({ path: "m/0'", showOnTrezor: false })).resolves.toMatchObject({
+      success: true,
+    });
+  });
+
+  it('takes the master fingerprint from the depth 1 node m/0h when Connect answers no root fingerprint', async () => {
+    for (const fake of [fakeConnect(null, 10), fakeConnect(null, 9)]) {
+      const account = await signer(fake).connect();
+      expect(account.bitcoinAccount()).toEqual(INFO);
+      expect(fake.connect.getPublicKey).toHaveBeenCalledTimes(2);
+      expect(fake.connect.getPublicKey).toHaveBeenLastCalledWith({
+        path: "m/0'",
+        showOnTrezor: false,
+        _v9_compat: true,
+      });
+    }
+    // A fallback node that is not of depth 1 names no master fingerprint.
+    const deep = fakeConnect(null, 9);
+    deep.connect.getPublicKey.mockImplementation((params) =>
+      params.path === "m/0'"
+        ? ok({ xpub: 'x', depth: 2, fingerprint: MASTER_FINGERPRINT })
+        : ok({ xpub: INFO.xpub, depth: 3, fingerprint: 1 }),
+    );
+    await expect(signer(deep).connect()).rejects.toMatchObject({ code: 'hardware-invalid-answer' });
     const fake = fakeConnect(null);
-    await expect(signer(fake).connect()).resolves.toBeDefined();
-    expect(fake.connect.getPublicKey).toHaveBeenLastCalledWith({ path: "m/84'", coin: 'regtest', showOnTrezor: false });
     fake.connect.getPublicKey.mockImplementation(() => ok(undefined as never));
     await expect(signer(fake).connect()).rejects.toMatchObject({ code: 'hardware-invalid-answer' });
     fake.connect.getPublicKey.mockImplementation(() =>
