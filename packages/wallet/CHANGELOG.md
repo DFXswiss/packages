@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.5...@dfx.swiss/wallet@1.0.0-beta.6) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet:** state the seed check of exportRecovery exactly and cover wallet-api-auth fully ([ceae9e2](https://github.com/DFXswiss/packages/commit/ceae9e298175e67a15f0d3cc9175999c96b53f3a)), closes [#298](https://github.com/DFXswiss/packages/issues/298) [#299](https://github.com/DFXswiss/packages/issues/299)
+
+### Features
+
+- **wallet:** add exportRecovery, the emergency export with the first receive address ([7005830](https://github.com/DFXswiss/packages/commit/700583080b03373167a0a716468564d23fc85452))
+
 # [1.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.4...@dfx.swiss/wallet@1.0.0-beta.5) (2026-12-08)
 
 ### Bug Fixes
