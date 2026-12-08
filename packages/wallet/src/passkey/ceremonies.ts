@@ -164,10 +164,7 @@ export class PasskeyCeremonies {
   constructor(
     private readonly env: WalletEnv,
     private readonly credentials: CeremonyCredentials = defaultCredentials(),
-    private readonly win: CeremonyWindow = (globalThis as unknown as CeremonyWindow) ?? {
-      location: { hostname: '' },
-      navigator: { userAgent: '' },
-    },
+    private readonly win: CeremonyWindow = globalThis as unknown as CeremonyWindow,
   ) {}
 
   /** RP ID of every ceremony of this page: {@link rpIdFor} of the environment and the page host. */

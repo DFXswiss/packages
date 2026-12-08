@@ -106,7 +106,10 @@ function fakeApi(env: WalletEnv) {
       challengeId: '11111111-1111-4111-8111-111111111111',
       userHandle: USER_HANDLE,
     })),
-    registerFinish: jest.fn(async (_request: Record<string, unknown>) => ({ token: 'register-token', accountId: ACCOUNT })),
+    registerFinish: jest.fn(async (_request: Record<string, unknown>) => ({
+      token: 'register-token',
+      accountId: ACCOUNT,
+    })),
     authenticateBegin: jest.fn(async (_credentialId?: string) => ({
       challenge: 'B'.repeat(64),
       rpId,
@@ -225,7 +228,7 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
 
     await expect(flow.register({ walletName: 'Savings' })).rejects.toMatchObject({ code: 'prf-unavailable' });
     expect(api.registerFinish).not.toHaveBeenCalled();
-    expect(signalUnknown).toHaveBeenCalledTimes(1);
+    expect(signalUnknown).toHaveBeenCalledWith(expect.objectContaining({ credentialId: base64url(CREDENTIAL_ID) }));
   });
 
   it('refuses a passkey that gave PRF output on create() but none on the confirming tap', async () => {
@@ -245,7 +248,7 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
 
     await expect(flow.register({ allowPassword: true })).rejects.toMatchObject({ code: 'prf-unavailable' });
     expect(api.registerFinish).not.toHaveBeenCalled();
-    expect(signalUnknown).toHaveBeenCalledTimes(1);
+    expect(signalUnknown).toHaveBeenCalledWith(expect.objectContaining({ credentialId: base64url(CREDENTIAL_ID) }));
   });
 
   it('drops the new passkey when wallet-api has the switch off', async () => {
