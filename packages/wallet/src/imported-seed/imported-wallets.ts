@@ -88,7 +88,8 @@ function codeOf(error: unknown): string | undefined {
 
 /**
  * The imported seeds of a passkey wallet (M-03 part B): the user adds existing BIP-39 recovery words as further
- * wallets. Words, passphrase, and name are encrypted here under a key from the passkey's PRF output and stored on
+ * wallets. Words, passphrase, and name are encrypted here under a key from the passkey's PRF output (or, on a password
+ * account, from the personal password, `PasswordWallet.slotKey()`) and stored on
  * wallet-api, which cannot read them; each import registers its four public account descriptors (BIP-84, BIP-86,
  * BIP-49, BIP-44) so the sync service watches its addresses. Opened key rings live only in memory; {@link wipe} (lock,
  * sign-out) drops them and the slot key. Nothing here opens a connection except through `WalletApi`.
@@ -113,14 +114,15 @@ export class ImportedWallets {
     this.slotKey = session.slotKey;
   }
 
-  /** Whether imports can be read and added: the passkey gave its second PRF output. */
+  /** Whether imports can be read and added: the session has a slot key (the passkey's second PRF output or a password key). */
   get available(): boolean {
     return this.slotKey !== undefined;
   }
 
   private key(): SecretSlotKey {
     if (!this.slotKey) {
-      throw new WalletError('import-unavailable-no-prf', 'This passkey cannot open imported wallets');
+      // The code stays as it was for the app; the session has neither a PRF key nor a password key.
+      throw new WalletError('import-unavailable-no-prf', 'This session has no key to open imported wallets');
     }
     return this.slotKey;
   }

@@ -470,12 +470,14 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
   JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
 - `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
-  `keys()` makes a new ring from it without the password; `lock()` (the app's auto-lock, sign-out) drops both. The
-  password is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
+  `keys()` makes a new ring from it without the password; `lock()` (the app's auto-lock, sign-out) drops both. It
+  cannot take back what was handed out: the app wipes its rings and the objects made with `slotKey()`
+  (`ImportedWallets.wipe()`, `WalletManagement.wipe()`) at the same time, as for the passkey's slot key. The password
+  is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
 - `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
   and of every private-key wallet with a passphrase slot (none can exist while wallet-api refuses them) under the new
-  password, asks the passkey for the step-up
-  assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
+  password, asks the passkey for the step-up assertion (`assert` gets the request options) only after every slot
+  opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
   again with `slotKey()`. There is no reset of a lost password.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
@@ -489,11 +491,12 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 before anything is sent:
 
 - `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
-  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin
-  (without one, its child number must be hardened), and the script type all its sources agree on.
-  `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF key or a private extended
-  key anywhere in the input (also inside a descriptor or a longer run), 32 bytes of hex, or twelve or more words in a
-  row whatever separates them (commas, numbering, one word per address entry) are refused here
+  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
+  type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
+  all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
+  key or a private extended key anywhere in the input (also inside a descriptor or a longer run), 32 bytes of hex, or
+  twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
+  without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
 - `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
   envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public

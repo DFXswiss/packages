@@ -95,11 +95,19 @@ describe('parseExtendedPublicKey', () => {
     expect(parseExtendedPublicKey(`[${fingerprint('testnet4')}/44'/1'/0']${tpub}`, 'testnet4').scriptType).toBe('pkh');
   });
 
-  it('takes any coin in the origin, and an unhardened key when the origin names the account', () => {
-    const other = `[${fingerprint('mainnet')}/84'/2'/0']${xpub84}`;
-    expect(parseExtendedPublicKey(other, 'mainnet')).toEqual({ extendedKey: other, scriptType: 'wpkh' });
+  it('reads the origin as wallet-api does: numbers, the coin of the network, an account below 2^31', () => {
+    const padded = `[${fingerprint('mainnet')}/084'/00'/2147483647']${xpub84}`;
+    expect(parseExtendedPublicKey(padded, 'mainnet')).toEqual({ extendedKey: padded, scriptType: 'wpkh' });
     const unhardened = `[${fingerprint('mainnet')}/84'/0'/0']${accountKey("m/84'/0'/0", 'mainnet')}`;
     expect(parseExtendedPublicKey(unhardened, 'mainnet').scriptType).toBe('wpkh');
+    for (const origin of ["84'/2'/0'", "84'/1'/0'", "84'/0'/2147483648'", "84'/0'/4294967296'"]) {
+      expect(() => parseExtendedPublicKey(`[${fingerprint('mainnet')}/${origin}]${xpub84}`, 'mainnet')).toThrow(
+        expect.objectContaining({ code: 'invalid-extended-key' }),
+      );
+    }
+    expect(() => parseExtendedPublicKey(`[${fingerprint('testnet4')}/84'/0'/0']${vpub}`, 'testnet4')).toThrow(
+      expect.objectContaining({ code: 'invalid-extended-key' }),
+    );
   });
 
   it('refuses sources that disagree', () => {
@@ -187,6 +195,9 @@ describe('looksLikePlaintextSecret', () => {
     ['one word per entry', words],
     ['words split over two entries', [words.slice(0, 6).join(' '), words.slice(6).join(' ')]],
     ['words in a script without case', [Array(12).fill('あいう').join('・')]],
+    ['twelve Han words without separators', ['的一是在不了有和人这中大']],
+    ['twelve Han words in groups of four', ['的一是在 不了有和 人这中大']],
+    ['twelve Han words over two entries', ['的一是在不了', '有和人这中大']],
     ['a WIF key inside a longer base58 run', [`2${WIF_COMPRESSED}xyz`]],
     ['an uncompressed WIF key glued to other text', [`abc${WIF_UNCOMPRESSED}`]],
     ['a private extended key of another version', [accountKey("m/84'/0'/0'", 'mainnet', 0x02aa7a99, true)]],
@@ -197,6 +208,7 @@ describe('looksLikePlaintextSecret', () => {
 
   it.each([
     ['eleven words over two entries', [words.slice(0, 5).join(' '), words.slice(5, 11).join(' ')]],
+    ['eleven Han words', ['的一是在不了有和人这中']],
     [
       'twelve words broken by an entry that is no text',
       [...words.slice(0, 6), 5 as unknown as string, ...words.slice(6)],

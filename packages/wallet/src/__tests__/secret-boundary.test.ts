@@ -170,6 +170,7 @@ describe('secret boundary of the device flows', () => {
       [`2${WIF}x`],
       [`wpkh(${ACCOUNT_NODE.privateExtendedKey}/0/*)`],
       [bytesToHex(PRIVATE_KEY)],
+      ['的一是在不了有和人这中大'],
     ]) {
       await expect(management.addAddresses(paste)).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
     }

@@ -365,7 +365,11 @@ export class PasswordWallet {
     if (this.dataKey) this.passphraseKey = newKey;
   }
 
-  /** Drops the data key, the password key and the stored ciphertext (auto-lock, sign-out). Rings the caller holds are its own to wipe. */
+  /**
+   * Drops the data key, the password key and the stored ciphertext (auto-lock, sign-out). It cannot take back what was
+   * handed out: the caller wipes its rings and the objects made with {@link slotKey} (`ImportedWallets.wipe()`,
+   * `WalletManagement.wipe()`) at the same time, as it does for the passkey's slot key.
+   */
   lock(): void {
     this.generation++;
     this.dataKey = undefined;

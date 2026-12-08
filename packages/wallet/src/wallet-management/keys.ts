@@ -62,7 +62,8 @@ export function parseWif(wif: string, network: BitcoinNetwork): ParsedWif {
     }
     const compressed = payload.length === 34;
     const privateKey = payload.slice(1, 33);
-    if (!secp256k1.utils.isValidSecretKey(privateKey)) {
+    // `isValidPrivateKey` and `ProjectivePoint`: present in every version the manifest's `~1.9.1` admits.
+    if (!secp256k1.utils.isValidPrivateKey(privateKey)) {
       wipeBytes(privateKey);
       throw new WalletError('invalid-private-key', 'This is not a valid private key');
     }
@@ -79,7 +80,7 @@ export function wifPublicKeyHex(wif: string, network: BitcoinNetwork): string {
   return bytesToHex(publicKey);
 }
 
-/** Extended key versions: [public script type or null for xpub/tpub, is private]. */
+/** Extended key versions: the network, whether the key is private, and the script type a public version names. */
 const EXTENDED_VERSIONS: Readonly<
   Record<number, { network: 'mainnet' | 'test'; private: boolean; scriptType?: ImportScriptType }>
 > = Object.freeze({
@@ -127,8 +128,9 @@ export interface ParsedExtendedPublicKey {
 
 /**
  * Checks an account extended public key of `network` (depth 3; xpub/ypub/zpub on mainnet, tpub/upub/vpub on the test
- * networks), optionally with its origin `[fingerprint/purpose'/coin'/account']` (without one, the key's own child
- * number must be hardened, as wallet-api takes the account number from it), and the script type every source names.
+ * networks), optionally with its origin `[fingerprint/purpose'/coin'/account']` (coin type 0 on mainnet, 1 on the test
+ * networks, account below 2^31; without an origin, the key's own child number must be hardened, as wallet-api takes the
+ * account number from it), and the script type every source names.
  * A private extended key is refused here (`extended-private-key`) and never sent; anything else that does not fit is
  * `invalid-extended-key` (another network: `extended-key-wrong-network`; sources that disagree:
  * `extended-key-script-type-conflict`).
@@ -158,14 +160,19 @@ export function parseExtendedPublicKey(
   }
   if (payload[4] !== 3) throw invalid();
   try {
-    secp256k1.Point.fromHex(payload.slice(45));
+    secp256k1.ProjectivePoint.fromHex(payload.slice(45));
   } catch {
     throw invalid();
   }
   const sources: ImportScriptType[] = [];
   if (path) {
-    const fromPurpose = PURPOSE_SCRIPT_TYPE[path.slice(1).split('/')[0].slice(0, -1)];
-    if (!fromPurpose) throw invalid();
+    // As wallet-api: the purpose compared as a number, the coin type of the network, an account below 2^31.
+    const [purpose, coin, account] = path
+      .slice(1)
+      .split('/')
+      .map((step) => Number(step.slice(0, -1)));
+    const fromPurpose = PURPOSE_SCRIPT_TYPE[String(purpose)];
+    if (!fromPurpose || coin !== (network === 'mainnet' ? 0 : 1) || account >= HARDENED) throw invalid();
     sources.push(fromPurpose);
   } else if (new DataView(payload.buffer, payload.byteOffset).getUint32(9) < HARDENED) {
     // Without an origin wallet-api takes the account number from the key's own child number, which must be hardened.
@@ -191,6 +198,8 @@ const LEADING_DIGITS = /^\p{Nd}+/u;
 /** A word as a person writes it: lower case, capitalised or capitals (2 letters or more), or of a script without case. */
 const CASED_WORD = /^(?:\p{Ll}[\p{Ll}\p{M}]*|\p{Lu}[\p{Ll}\p{M}]*|\p{Lu}[\p{Lu}\p{M}]*)$/u;
 const UNCASED_WORD = /^[\p{Lo}\p{M}]+$/u;
+/** A Han character: each word of the Chinese BIP-39 lists is one, so each counts as a word, also without separators. */
+const HAN_CHARACTER = /\p{Script=Han}/gu;
 /** 32 bytes in hex: a raw private key (a public key has 33 or 65). */
 const RAW_PRIVATE_KEY = /^(?:0x)?[0-9a-fA-F]{64}$/;
 /** A run of base58 characters at least as long as the shortest private key text (an uncompressed WIF). */
@@ -211,8 +220,9 @@ function isWord(piece: string): boolean {
 }
 
 /**
- * Twelve or more words in a row over all `texts`, whatever separates them (also commas, numbering, list entries); an
- * entry that is no text (`null`) ends the run.
+ * Twelve or more words in a row over all `texts`, whatever separates them (also commas, numbering, list entries); each
+ * Han character is a word of its own (Chinese mnemonics are often written without separators); an entry that is no
+ * text (`null`) ends the run.
  */
 function containsMnemonic(texts: readonly (string | null)[]): boolean {
   let run = 0;
@@ -221,7 +231,7 @@ function containsMnemonic(texts: readonly (string | null)[]): boolean {
       run = 0;
       continue;
     }
-    for (const piece of text.split(PIECE_SEPARATOR)) {
+    for (const piece of text.replace(HAN_CHARACTER, ' $& ').split(PIECE_SEPARATOR)) {
       const word = piece.replace(LEADING_DIGITS, '');
       if (word === '') continue;
       run = isWord(word) ? run + 1 : 0;

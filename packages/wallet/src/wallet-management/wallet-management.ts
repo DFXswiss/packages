@@ -172,6 +172,8 @@ function codeOf(error: unknown): unknown {
 export class WalletManagement {
   private slotKey?: SecretSlotKey;
   private readonly session: Omit<WalletManagementSession, 'slotKey'>;
+  /** Counts {@link wipe} calls, so work that was running during a lock hands out and stores nothing. */
+  private generation = 0;
 
   constructor(
     private readonly deps: WalletManagementDeps,
@@ -184,6 +186,10 @@ export class WalletManagement {
   private key(): SecretSlotKey {
     if (!this.slotKey) throw new WalletError('wallet-locked', 'The wallet is locked');
     return this.slotKey;
+  }
+
+  private stillUnlocked(generation: number): void {
+    if (generation !== this.generation) throw new WalletError('wallet-locked', 'The wallet was locked');
   }
 
   private async name(wallet: WalletListEntry): Promise<string> {
@@ -212,6 +218,7 @@ export class WalletManagement {
 
   /** The wallets of the account, the passkey wallet first, with the names this session can decrypt. */
   async list(): Promise<ManagedWallet[]> {
+    const generation = this.generation;
     const { items } = await this.deps.api.wallets(this.session.token);
     const result: ManagedWallet[] = [];
     for (const wallet of items) {
@@ -226,6 +233,8 @@ export class WalletManagement {
         result.push({ wallet, name: null, readable: false });
       }
     }
+    // Names decrypted before a lock are not handed out after it.
+    this.stillUnlocked(generation);
     return result;
   }
 
@@ -256,6 +265,7 @@ export class WalletManagement {
    * A password key is refused (`private-key-needs-passkey`): wallet-api takes no passphrase slot on private keys.
    */
   async addPrivateKey(input: { wif: string; name: string }): Promise<WalletListEntry> {
+    const generation = this.generation;
     const request = await buildPrivateKeyWalletRequest({
       ...input,
       blockchain: this.deps.blockchain,
@@ -265,11 +275,14 @@ export class WalletManagement {
       random: this.deps.random,
       now: this.deps.now?.(),
     });
+    // A lock while the key was encrypted ends the add before anything is stored.
+    this.stillUnlocked(generation);
     return this.deps.api.createPrivateKeyWallet(request, this.session.token);
   }
 
   /** The WIF key and name of a private-key wallet, for the export screen. */
   async revealPrivateKey(id: string): Promise<{ wif: string; name: string }> {
+    const generation = this.generation;
     const { items } = await this.deps.api.wallets(this.session.token);
     const wallet = items.find((item) => item.id === id && item.kind === 'private-key' && item.secret);
     if (!wallet) throw new WalletError('wallet-not-found', 'No private-key wallet with this id');
@@ -279,6 +292,8 @@ export class WalletManagement {
       secret: wallet.secret as { payload: WalletEncryptedPayload; slots: EncryptedSlot[] },
       slotKey: this.key(),
     });
+    // A key decrypted before a lock is not handed out after it.
+    this.stillUnlocked(generation);
     return { wif, name };
   }
 
@@ -294,8 +309,12 @@ export class WalletManagement {
     }
   }
 
-  /** Drops the slot key (lock, sign-out); reading names and keys fails until a new session. */
+  /**
+   * Drops the slot key (lock, sign-out); reading names and keys fails until a new session, and work that was running
+   * hands out and stores nothing.
+   */
   wipe(): void {
+    this.generation++;
     this.slotKey = undefined;
   }
 }

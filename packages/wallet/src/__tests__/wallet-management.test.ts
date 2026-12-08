@@ -8,6 +8,7 @@ import {
   buildPrivateKeyWalletRequest,
   decodePrivateKeyPlaintext,
   decryptPrivateKeyWallet,
+  decryptSecret,
   derivePassphraseKey,
   deriveSlotKey,
   encodePrivateKeyPlaintext,
@@ -87,10 +88,42 @@ describe('buildPrivateKeyWalletRequest', () => {
       slotKey,
     });
     expect(opened).toMatchObject({ t: 'private-key', v: 1, wif: WIF, name: 'Paper key' });
-    // Bound to its purpose: the same ciphertext does not open as an imported seed of this id.
+    // Bound to its id: the same ciphertext does not open under another wallet id.
     await expect(
       decryptPrivateKeyWallet({ walletAccountId: ACCOUNT, id: 'another-id', secret: request as never, slotKey }),
     ).rejects.toMatchObject({ reason: 'slot-auth-failed' });
+    // Bound to its purpose: it does not open as an imported seed of the same id.
+    await expect(
+      decryptSecret({
+        context: { purpose: 'imported-seed', walletAccountId: ACCOUNT, secretId: request.id },
+        payload: request.payload,
+        slots: request.slots as never,
+        slotKey,
+      }),
+    ).rejects.toMatchObject({ reason: 'slot-auth-failed' });
+  });
+
+  it('hands out and stores nothing when the session is wiped meanwhile', async () => {
+    const { server, management } = await setup();
+    await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    const id = server.wallets[0].id as string;
+
+    const reveal = management.revealPrivateKey(id);
+    management.wipe();
+    await expect(reveal).rejects.toMatchObject({ code: 'wallet-locked' });
+
+    const again = await setup();
+    const listing = again.management.list();
+    again.management.wipe();
+    await expect(listing).rejects.toMatchObject({ code: 'wallet-locked' });
+
+    const third = await setup();
+    const sent = third.server.requests.length;
+    const adding = third.management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    third.management.wipe();
+    await expect(adding).rejects.toMatchObject({ code: 'wallet-locked' });
+    expect(third.server.requests).toHaveLength(sent);
+    expect(third.server.wallets).toEqual([]);
   });
 
   it('takes the id and the time it is given', async () => {
