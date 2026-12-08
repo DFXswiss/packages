@@ -8,8 +8,10 @@ import {
   buildPrivateKeyWalletRequest,
   decodePrivateKeyPlaintext,
   decryptPrivateKeyWallet,
+  derivePassphraseKey,
   deriveSlotKey,
   encodePrivateKeyPlaintext,
+  newPassphraseKdf,
 } from '../index';
 import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
 import { bytesToHex, concatBytes, utf8ToBytes } from '../util/bytes';
@@ -112,6 +114,37 @@ describe('buildPrivateKeyWalletRequest', () => {
     expect(opened.createdAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
+  it('refuses a password key, which wallet-api does not take on private keys, before anything is sent', async () => {
+    const password = await derivePassphraseKey({
+      password: 'a long password',
+      kdf: newPassphraseKdf(),
+      walletAccountId: ACCOUNT,
+      argon2id: async () => new Uint8Array(32).fill(4),
+    });
+    const base = {
+      wif: WIF,
+      name: 'Paper key',
+      blockchain: 'BitcoinTestnet4' as const,
+      bitcoinNetwork: 'testnet4' as const,
+      walletAccountId: ACCOUNT,
+    };
+    await expect(buildPrivateKeyWalletRequest({ ...base, slotKeys: [password] })).rejects.toMatchObject({
+      code: 'private-key-needs-passkey',
+    });
+    await expect(
+      buildPrivateKeyWalletRequest({ ...base, slotKeys: [await passkey(), password] }),
+    ).rejects.toMatchObject({
+      code: 'private-key-needs-passkey',
+    });
+    // The stand-in answers such a request as wallet-api#93 does.
+    const server = new FakeWalletServer();
+    const request = await buildPrivateKeyWalletRequest({ ...base, slotKeys: [await passkey()] });
+    const slot = { ...request.slots[0], kind: 'passphrase' } as never;
+    await expect(server.api.createPrivateKeyWallet({ ...request, slots: [slot] }, 't')).rejects.toMatchObject({
+      code: 'SlotKindNotSupported',
+    });
+  });
+
   it('refuses a key of another network and an empty name before encrypting', async () => {
     const base = { blockchain: 'Bitcoin' as const, walletAccountId: ACCOUNT, slotKeys: [await passkey()] };
     await expect(
@@ -206,6 +239,8 @@ describe('WalletManagement', () => {
 
     const sent = server.requests.length;
     await expect(management.addAddresses([WIF])).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
+    const words = 'legal winner thank year wave sausage worth useful legal winner thank yellow'.split(' ');
+    await expect(management.addAddresses(words)).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
     await expect(management.addAddresses([])).rejects.toMatchObject({ code: 'invalid-address' });
     await expect(management.addAddresses('x' as unknown as string[])).rejects.toMatchObject({
       code: 'invalid-address',

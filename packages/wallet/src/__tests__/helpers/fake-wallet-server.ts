@@ -114,6 +114,10 @@ export class FakeWalletServer {
     }
     if (route === 'GET wallets') return this.answer(200, { items: this.wallets });
     if (route === 'POST wallets/private-key') {
+      // As wallet-api#93: private keys take passkey slots only.
+      if ((data.slots as Json[]).some((slot) => slot.kind !== 'passkey-prf')) {
+        return this.answer(400, { statusCode: 400, code: 'SlotKindNotSupported', message: 'Slot kind not supported' });
+      }
       const { payload, slots } = this.stored(data);
       const wallet = { id: data.id, kind: 'private-key', secret: { payload, slots }, publicKey: data.publicKey };
       this.wallets.push(wallet);

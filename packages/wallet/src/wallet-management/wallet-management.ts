@@ -81,6 +81,11 @@ export async function buildPrivateKeyWalletRequest(input: {
   random?: EncryptedSecretRandom;
   now?: Date;
 }): Promise<WalletPrivateKeyWalletRequest> {
+  // wallet-api keeps private keys only under passkey slots (a passphrase slot answers 400 `SlotKindNotSupported`), so a
+  // password account cannot add one yet; refused here before anything is encrypted or sent.
+  if (input.slotKeys.some((key) => key.kind !== 'passkey-prf')) {
+    throw new WalletError('private-key-needs-passkey', 'Private keys can be added only with a passkey that has PRF');
+  }
   const wif = typeof input.wif === 'string' ? input.wif.trim() : '';
   const { privateKey, publicKey } = parseWif(wif, input.bitcoinNetwork);
   wipeBytes(privateKey);
@@ -230,7 +235,8 @@ export class WalletManagement {
     if (list.length === 0 || list.length > 50) {
       throw new WalletError('invalid-address', 'A watch-only wallet needs 1 to 50 addresses');
     }
-    if (list.some(looksLikePlaintextSecret)) {
+    // The list as a whole: words split over several entries are a mnemonic as well.
+    if (looksLikePlaintextSecret(list)) {
       throw new WalletError('plaintext-secret-refused', 'This is a secret, not an address: it is not sent');
     }
     return this.deps.api.createAddressWallet({ blockchain: this.deps.blockchain, addresses: list }, this.session.token);
@@ -245,7 +251,10 @@ export class WalletManagement {
     );
   }
 
-  /** A private-key wallet: the WIF key is encrypted here under the session's key; only its public key is sent. */
+  /**
+   * A private-key wallet: the WIF key is encrypted here under the session's passkey key; only its public key is sent.
+   * A password key is refused (`private-key-needs-passkey`): wallet-api takes no passphrase slot on private keys.
+   */
   async addPrivateKey(input: { wif: string; name: string }): Promise<WalletListEntry> {
     const request = await buildPrivateKeyWalletRequest({
       ...input,

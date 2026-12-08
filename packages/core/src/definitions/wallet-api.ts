@@ -542,12 +542,15 @@ export interface WalletEncryptedPayload {
  */
 export type WalletEncryptedSlotKind = 'passkey-prf' | 'passphrase';
 
-/** The data key, wrapped on the device for one `passkey-prf` key slot. */
+/**
+ * The data key, wrapped on the device for one `passkey-prf` key slot. A `passphrase` slot has its own shape,
+ * {@link WalletPassphraseSlotRequest}; `kind` keeps its earlier type so existing callers still compile.
+ */
 export interface WalletEncryptedSlotRequest {
   v: 1;
   /** Lower-case UUID chosen by the device. */
   id: string;
-  kind: 'passkey-prf';
+  kind: WalletEncryptedSlotKind;
   /** WebAuthn credential id (base64url) of an active passkey of the account. */
   credentialId: string;
   nonce: string;

@@ -473,7 +473,8 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `keys()` makes a new ring from it without the password; `lock()` (the app's auto-lock, sign-out) drops both. The
   password is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
 - `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
-  and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
+  and of every private-key wallet with a passphrase slot (none can exist while wallet-api refuses them) under the new
+  password, asks the passkey for the step-up
   assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
   again with `slotKey()`. There is no reset of a lost password.
@@ -488,18 +489,22 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 before anything is sent:
 
 - `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
-  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin, and the
-  script type all its sources agree on. A WIF key, a private extended key, twelve or more words or 32 bytes of hex
-  pasted into these fields are refused here (`plaintext-secret-refused`, `extended-private-key`) and never sent.
+  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin
+  (without one, its child number must be hardened), and the script type all its sources agree on.
+  `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF key or a private extended
+  key anywhere in the input (also inside a descriptor or a longer run), 32 bytes of hex, or twelve or more words in a
+  row whatever separates them (commas, numbering, one word per address entry) are refused here
+  (`plaintext-secret-refused`, `extended-private-key`) and never sent.
 - `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
-  envelope (purpose `private-key`) under the session's slot key (passkey PRF or password) and sends only the
-  ciphertext and the public key. `revealPrivateKey(id)` opens it for the export screen.
+  envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public
+  key. wallet-api takes no passphrase slot on a private key, so a password key is refused here
+  (`private-key-needs-passkey`). `revealPrivateKey(id)` opens it for the export screen.
 - `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
   `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
-for passwords, derived keys, seed words, private keys and private extended keys, and against wallet-api's plaintext
-guard.
+for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
+plaintext guards refuse.
 
 ## Local storage
 

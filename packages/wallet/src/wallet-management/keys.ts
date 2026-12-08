@@ -97,6 +97,9 @@ const EXTENDED_VERSIONS: Readonly<
   0x045f18bc: { network: 'test', private: true }, // vprv
 });
 
+/** The first hardened BIP-32 child number. */
+const HARDENED = 0x80000000;
+
 const PURPOSE_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
   '44': 'pkh',
   '49': 'sh-wpkh',
@@ -124,7 +127,8 @@ export interface ParsedExtendedPublicKey {
 
 /**
  * Checks an account extended public key of `network` (depth 3; xpub/ypub/zpub on mainnet, tpub/upub/vpub on the test
- * networks), optionally with its origin `[fingerprint/purpose'/coin'/account']`, and the script type every source names.
+ * networks), optionally with its origin `[fingerprint/purpose'/coin'/account']` (without one, the key's own child
+ * number must be hardened, as wallet-api takes the account number from it), and the script type every source names.
  * A private extended key is refused here (`extended-private-key`) and never sent; anything else that does not fit is
  * `invalid-extended-key` (another network: `extended-key-wrong-network`; sources that disagree:
  * `extended-key-script-type-conflict`).
@@ -160,13 +164,12 @@ export function parseExtendedPublicKey(
   }
   const sources: ImportScriptType[] = [];
   if (path) {
-    const [purpose, coin] = path
-      .slice(1)
-      .split('/')
-      .map((step) => step.slice(0, -1));
-    const fromPurpose = PURPOSE_SCRIPT_TYPE[purpose];
-    if (!fromPurpose || coin !== (network === 'mainnet' ? '0' : '1')) throw invalid();
+    const fromPurpose = PURPOSE_SCRIPT_TYPE[path.slice(1).split('/')[0].slice(0, -1)];
+    if (!fromPurpose) throw invalid();
     sources.push(fromPurpose);
+  } else if (new DataView(payload.buffer, payload.byteOffset).getUint32(9) < HARDENED) {
+    // Without an origin wallet-api takes the account number from the key's own child number, which must be hardened.
+    throw invalid();
   }
   if (version.scriptType) sources.push(version.scriptType);
   if (scriptType !== undefined) sources.push(scriptType);
@@ -176,19 +179,90 @@ export function parseExtendedPublicKey(
   return { extendedKey: text, scriptType: sources[0] ?? 'pkh' };
 }
 
+// The secret check of watch-only input follows the plaintext guard of wallet-api's wallet routes (`findSecret`), so
+// what the service would refuse is refused here, before it is sent.
+
+/** Words in a row that count as a mnemonic: the shortest BIP-39 mnemonic has 12. */
+const MIN_MNEMONIC_WORDS = 12;
+/** What separates the pieces of a text: anything but letters, combining marks and digits. */
+const PIECE_SEPARATOR = /[^\p{L}\p{M}\p{Nd}]+/u;
+/** List numbering in front of a word (`1.abandon`, `2)ability`, `3abandon`). */
+const LEADING_DIGITS = /^\p{Nd}+/u;
+/** A word as a person writes it: lower case, capitalised or capitals (2 letters or more), or of a script without case. */
+const CASED_WORD = /^(?:\p{Ll}[\p{Ll}\p{M}]*|\p{Lu}[\p{Ll}\p{M}]*|\p{Lu}[\p{Lu}\p{M}]*)$/u;
+const UNCASED_WORD = /^[\p{Lo}\p{M}]+$/u;
+/** 32 bytes in hex: a raw private key (a public key has 33 or 65). */
+const RAW_PRIVATE_KEY = /^(?:0x)?[0-9a-fA-F]{64}$/;
+/** A run of base58 characters at least as long as the shortest private key text (an uncompressed WIF). */
+const BASE58_RUN = /[1-9A-HJ-NP-Za-km-z]{51,}/g;
+/** The lengths of the texts of private keys and the first characters each can have (WIF, private extended keys). */
+const KEY_WINDOWS: readonly (readonly [number, (window: string) => boolean])[] = [
+  [51, (window) => window[0] === '5' || window[0] === '9'],
+  [52, (window) => window[0] === 'K' || window[0] === 'L' || window[0] === 'c'],
+  [111, (window) => window.startsWith('prv', 1)],
+  [112, (window) => window.startsWith('prv', 1)],
+];
+/** Decodes one check may spend; input that needs more counts as a secret. */
+const MAX_KEY_DECODES = 256;
+
+function isWord(piece: string): boolean {
+  if (UNCASED_WORD.test(piece)) return true;
+  return CASED_WORD.test(piece) && piece.replace(/\p{M}/gu, '').length >= 2;
+}
+
 /**
- * Whether a text a user typed into a watch-only field is a secret: a WIF key or a private extended key (also inside a
- * longer text, such as a descriptor), twelve or more words, or 32 bytes in hex. Such input is refused on the device.
+ * Twelve or more words in a row over all `texts`, whatever separates them (also commas, numbering, list entries); an
+ * entry that is no text (`null`) ends the run.
  */
-export function looksLikePlaintextSecret(input: string): boolean {
-  if (typeof input !== 'string') return false;
-  const text = input.trim();
-  if (/^(0x)?[0-9a-fA-F]{64}$/.test(text)) return true;
-  if (text.split(/\s+/).filter((word) => /^\p{L}+$/u.test(word)).length >= 12) return true;
-  for (const token of text.match(/[1-9A-HJ-NP-Za-km-z]{50,112}/g) ?? []) {
-    if (wifPayload(token)) return true;
-    const payload = extendedKeyPayload(token);
-    if (payload && versionOf(payload)?.private) return true;
+function containsMnemonic(texts: readonly (string | null)[]): boolean {
+  let run = 0;
+  for (const text of texts) {
+    if (text === null) {
+      run = 0;
+      continue;
+    }
+    for (const piece of text.split(PIECE_SEPARATOR)) {
+      const word = piece.replace(LEADING_DIGITS, '');
+      if (word === '') continue;
+      run = isWord(word) ? run + 1 : 0;
+      if (run >= MIN_MNEMONIC_WORDS) return true;
+    }
   }
   return false;
+}
+
+/** A WIF key or a private extended key of any version (its key data starts with a zero byte). */
+function isPrivateKeyText(text: string): boolean {
+  if (wifPayload(text)) return true;
+  const payload = extendedKeyPayload(text);
+  return payload !== undefined && payload[45] === 0x00;
+}
+
+/** Whether a private key text stands anywhere in `text`, also inside a longer run of base58 characters. */
+function containsPrivateKey(text: string, budget: { decodes: number }): boolean {
+  for (const run of text.match(BASE58_RUN) ?? []) {
+    for (const [length, fits] of KEY_WINDOWS) {
+      for (let start = 0; start + length <= run.length; start++) {
+        const window = run.slice(start, start + length);
+        if (!fits(window)) continue;
+        budget.decodes -= 1;
+        if (budget.decodes < 0 || isPrivateKeyText(window)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether what a user typed into a watch-only field is a secret: a WIF key or a private extended key (also inside a
+ * longer text, such as a descriptor or an origin), 32 bytes in hex, or twelve or more words in a row, whatever separates
+ * them; for a list, the words run on from one entry to the next. Such input is refused on the device and never sent.
+ */
+export function looksLikePlaintextSecret(input: string | readonly string[]): boolean {
+  const entries = (Array.isArray(input) ? input : [input]).map((text) =>
+    typeof text === 'string' ? text.trim() : null,
+  );
+  if (containsMnemonic(entries)) return true;
+  const budget = { decodes: MAX_KEY_DECODES };
+  return entries.some((text) => text !== null && (RAW_PRIVATE_KEY.test(text) || containsPrivateKey(text, budget)));
 }

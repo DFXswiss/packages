@@ -95,6 +95,13 @@ describe('parseExtendedPublicKey', () => {
     expect(parseExtendedPublicKey(`[${fingerprint('testnet4')}/44'/1'/0']${tpub}`, 'testnet4').scriptType).toBe('pkh');
   });
 
+  it('takes any coin in the origin, and an unhardened key when the origin names the account', () => {
+    const other = `[${fingerprint('mainnet')}/84'/2'/0']${xpub84}`;
+    expect(parseExtendedPublicKey(other, 'mainnet')).toEqual({ extendedKey: other, scriptType: 'wpkh' });
+    const unhardened = `[${fingerprint('mainnet')}/84'/0'/0']${accountKey("m/84'/0'/0", 'mainnet')}`;
+    expect(parseExtendedPublicKey(unhardened, 'mainnet').scriptType).toBe('wpkh');
+  });
+
   it('refuses sources that disagree', () => {
     for (const [key, type] of [
       [`[${fingerprint('mainnet')}/84'/0'/0']${ypub}`, undefined],
@@ -139,7 +146,7 @@ describe('parseExtendedPublicKey', () => {
     ['an origin with two steps', `[${fingerprint('mainnet')}/84'/0']${xpub84}`],
     ['an origin with an unhardened step', `[${fingerprint('mainnet')}/84'/0'/0]${xpub84}`],
     ['an unknown purpose', `[${fingerprint('mainnet')}/85'/0'/0']${xpub84}`],
-    ['another coin', `[${fingerprint('mainnet')}/84'/1'/0']${xpub84}`],
+    ['an unhardened account without origin', accountKey("m/84'/0'/0", 'mainnet')],
   ])('refuses %s', (_name, value) => {
     expect(() => parseExtendedPublicKey(value, 'mainnet')).toThrow(
       expect.objectContaining({ code: 'invalid-extended-key' }),
@@ -168,6 +175,38 @@ describe('looksLikePlaintextSecret', () => {
     ['twelve words', 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'],
   ])('finds %s', (_name, value) => {
     expect(looksLikePlaintextSecret(value)).toBe(true);
+  });
+
+  const words = 'legal winner thank year wave sausage worth useful legal winner thank yellow'.split(' ');
+
+  it.each([
+    ['comma-separated words', [words.join(', ')]],
+    ['numbered words', [words.map((word, index) => `${index + 1}.${word}`).join(' ')]],
+    ['tightly numbered words', [words.map((word, index) => `${index + 1}${word}`).join(',')]],
+    ['words in capitals behind a label', [`Recovery: ${words.join('-').toUpperCase()}`]],
+    ['one word per entry', words],
+    ['words split over two entries', [words.slice(0, 6).join(' '), words.slice(6).join(' ')]],
+    ['words in a script without case', [Array(12).fill('あいう').join('・')]],
+    ['a WIF key inside a longer base58 run', [`2${WIF_COMPRESSED}xyz`]],
+    ['an uncompressed WIF key glued to other text', [`abc${WIF_UNCOMPRESSED}`]],
+    ['a private extended key of another version', [accountKey("m/84'/0'/0'", 'mainnet', 0x02aa7a99, true)]],
+    ['a run too long to check', ['5'.repeat(400)]],
+  ])('finds %s', (_name, value) => {
+    expect(looksLikePlaintextSecret(value)).toBe(true);
+  });
+
+  it.each([
+    ['eleven words over two entries', [words.slice(0, 5).join(' '), words.slice(5, 11).join(' ')]],
+    [
+      'twelve words broken by an entry that is no text',
+      [...words.slice(0, 6), 5 as unknown as string, ...words.slice(6)],
+    ],
+    ['mixed-case pieces such as base64url', [Array(12).fill('aBcD').join('-')]],
+    ['one-letter pieces', [Array(12).fill('a').join(' ')]],
+    ['addresses', ['bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx']],
+    ['a public extended key glued to a letter', [`a${accountKey("m/84'/0'/0'", 'mainnet')}`]],
+  ])('passes %s', (_name, value) => {
+    expect(looksLikePlaintextSecret(value)).toBe(false);
   });
 
   it.each([

@@ -5,12 +5,15 @@ import {
   EncryptedSecretUnreadableError,
   ImportedWallets,
   KeyRing,
+  PassphraseSlotKey,
   PasswordWallet,
   PasswordWalletDeps,
   WALLET_SEED_ENTROPY_BYTES,
   WalletManagement,
   decodeWalletSeedPlaintext,
+  encodePrivateKeyPlaintext,
   encodeWalletSeedPlaintext,
+  encryptSecret,
 } from '../index';
 import { mnemonicFromEntropy } from '../derivation/v1';
 import type { EncryptedSecretRandom } from '../encrypted-secret/encrypted-secret';
@@ -231,7 +234,25 @@ describe('PasswordWallet', () => {
       { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
       { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: wallet.slotKey() },
     );
-    await management.addPrivateKey({ wif: testnetWif(), name: 'Paper key' });
+    // wallet-api takes no passphrase slot on a private key today: the device refuses before anything is sent.
+    await expect(management.addPrivateKey({ wif: testnetWif(), name: 'Paper key' })).rejects.toMatchObject({
+      code: 'private-key-needs-passkey',
+    });
+    // Should wallet-api take them later, a private key under the password is re-wrapped with the rest.
+    const keyId = '00000000-0000-4000-8000-0000000000d1';
+    const plaintext = encodePrivateKeyPlaintext({
+      t: 'private-key',
+      v: 1,
+      wif: testnetWif(),
+      name: 'Paper key',
+      createdAt: 'now',
+    });
+    const sealed = await encryptSecret({
+      context: { purpose: 'private-key', walletAccountId: ACCOUNT, secretId: keyId },
+      plaintext,
+      slotKeys: [wallet.slotKey() as PassphraseSlotKey],
+    });
+    server.wallets.push({ id: keyId, kind: 'private-key', secret: sealed });
     // Secrets without a passphrase slot and watch-only wallets are not part of the change.
     server.importedSeeds.push({ id: 'prf-only', slots: [{ kind: 'passkey-prf', credentialId: 'c' }] });
     server.wallets.push({ id: 'watch', kind: 'xpub', secret: null });

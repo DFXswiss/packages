@@ -9,8 +9,8 @@ import { FakeWalletServer, RecordedRequest } from './helpers/fake-wallet-server'
 // The security boundary of the new device flows (password wallet, imported seeds under a password, private keys,
 // watch-only keys): no request the package builds carries a password, a key derived from it, the words of a seed, a
 // private key in any spelling, or a private extended key. Every request goes through the real DfxHttpClient and
-// WalletApi and is checked as it would go out: URL, headers and body. The body is also checked against the plaintext
-// guard of wallet-api (secret-like field names and secret-shaped texts), which would refuse it.
+// WalletApi and is checked as it would go out: URL, headers and body. The body is also checked for the field names
+// wallet-api's plaintext guards refuse and for secret-shaped texts.
 
 const ACCOUNT = '00000000-0000-4000-8000-0000000000a1';
 const PASSWORD = 'first password 1';
@@ -49,8 +49,42 @@ function spellings(secrets: (string | Uint8Array)[]): string[] {
   return out;
 }
 
-/** Field names and text shapes wallet-api's plaintext guard refuses (README "Password wallet" and "Wallets"). */
-const SECRET_FIELD = /mnemonic|seed|privatekey|wif|xprv|password|passphrase|datakey/i;
+/**
+ * The field names wallet-api's plaintext guards refuse: the exact names of the wallet routes (wallet-api#93,
+ * `SECRET_FIELD_NAMES`, compared in lower case and letters only), and the names the seed routes (wallet-api#92) also
+ * find inside a longer name. The text shapes below are this test's own, stricter in places than the guards.
+ */
+const SECRET_FIELD_NAMES = new Set([
+  'mnemonic',
+  'seed',
+  'seedphrase',
+  'recoveryphrase',
+  'words',
+  'entropy',
+  'privatekey',
+  'privkey',
+  'secretkey',
+  'masterkey',
+  'wif',
+  'xprv',
+  'tprv',
+  'extendedprivatekey',
+  'password',
+  'passphrase',
+  'pin',
+  'prf',
+  'prfoutput',
+  'datakey',
+  'kek',
+  'secret',
+]);
+const SECRET_FIELD_PARTS = /mnemonic|seed|privatekey|secretkey|wif|xprv|password|passphrase|datakey|prfoutput/;
+const SECRET_FIELD = {
+  test: (key: string) => {
+    const name = key.toLowerCase().replace(/[^a-z]/g, '');
+    return SECRET_FIELD_NAMES.has(name) || SECRET_FIELD_PARTS.test(name);
+  },
+};
 const SECRET_TEXT = [
   /^(0x)?[0-9a-f]{64}$/i,
   /(^|\s)(\p{L}+\s+){11,}\p{L}+(\s|$)/u,
@@ -107,7 +141,9 @@ describe('secret boundary of the device flows', () => {
       { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
       { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: wallet.slotKey() },
     );
-    await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    await expect(management.addPrivateKey({ wif: WIF, name: 'Paper key' })).rejects.toMatchObject({
+      code: 'private-key-needs-passkey',
+    });
     const prfOutput = new Uint8Array(32).fill(6);
     const prfCopy = prfOutput.slice();
     const withPasskey = new WalletManagement(
@@ -124,7 +160,19 @@ describe('secret boundary of the device flows', () => {
 
     // Mistakes the device refuses before anything is sent.
     await expect(management.addAddresses([WIF])).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
-    await expect(management.addAddresses([walletWords])).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
+    const words = walletWords.split(' ');
+    for (const paste of [
+      [walletWords],
+      [words.join(', ')],
+      [words.map((word, index) => `${index + 1}.${word}`).join(' ')],
+      words,
+      [`label ${walletWords.toUpperCase()} end`],
+      [`2${WIF}x`],
+      [`wpkh(${ACCOUNT_NODE.privateExtendedKey}/0/*)`],
+      [bytesToHex(PRIVATE_KEY)],
+    ]) {
+      await expect(management.addAddresses(paste)).rejects.toMatchObject({ code: 'plaintext-secret-refused' });
+    }
     await expect(management.addExtendedKey(ACCOUNT_NODE.privateExtendedKey)).rejects.toMatchObject({
       code: 'extended-private-key',
     });
@@ -175,7 +223,15 @@ describe('secret boundary of the device flows', () => {
       'body.newPassword: secret field name',
       `body.note: ${WIF}`,
     ]);
-    expect(guardFindings({ words: IMPORT_WORDS, key: bytesToHex(PRIVATE_KEY) })).toHaveLength(2);
+    expect(guardFindings({ phrase: IMPORT_WORDS, key: bytesToHex(PRIVATE_KEY) })).toHaveLength(2);
     expect(guardFindings({ key: ACCOUNT_NODE.privateExtendedKey })).toHaveLength(1);
+    expect(
+      guardFindings({ PIN: '1', prf_output: 'x', masterKey: 'x', seedProtection: 'password', publicKey: '02' }),
+    ).toEqual([
+      'body.PIN: secret field name',
+      'body.prf_output: secret field name',
+      'body.masterKey: secret field name',
+      'body.seedProtection: secret field name',
+    ]);
   });
 });
