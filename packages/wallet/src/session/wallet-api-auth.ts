@@ -11,7 +11,7 @@ import type {
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
+import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing } from '../derivation/keyring';
@@ -190,6 +190,10 @@ export class WalletApiAuth {
    * stored Bitcoin address is compared on the network its prefix names, also another network than this wallet's;
    * an unknown prefix or a network that cannot be derived here is a mismatch too. A disabled family is derived
    * only to compare a stored address of it. Missing addresses of enabled families are registered.
+   *
+   * With PRF output the account's seed protection is read first (`GET wallet/seed`): a `password` account stays
+   * `locked` (its seed opens with `PasswordWallet.unlock`), the PRF output is wiped and nothing is derived, registered
+   * or cached. 403 `WalletFeatureDisabled` or 404 from that route means a `prf` account.
    */
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
     const familiesRequest = this.families();
@@ -204,6 +208,19 @@ export class WalletApiAuth {
     }
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
+      return { ...session, families, state: 'locked', addresses: [] };
+    }
+    // A passkey may give PRF output in one browser and none in another: a password account stays locked whatever
+    // this assertion gave, so no seed of the PRF output is derived, registered or cached for it.
+    let password: boolean;
+    try {
+      password = await this.passwordAccount(session.token);
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
+    if (password) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       return { ...session, families, state: 'locked', addresses: [] };
     }
 
@@ -404,6 +421,20 @@ export class WalletApiAuth {
       };
     } finally {
       keys.wipe();
+    }
+  }
+
+  /**
+   * Whether the session's account keeps its seed under a password (`GET wallet/seed`). While wallet-api has the switch
+   * `passwordWallet` off (403 `WalletFeatureDisabled`) or does not know the route yet (404), no account is a password
+   * account. Every other failure stands.
+   */
+  private async passwordAccount(token: string): Promise<boolean> {
+    try {
+      return (await this.deps.api.walletSeed(token)).seedProtection === 'password';
+    } catch (error) {
+      if (isWalletFeatureDisabled(error) || (error instanceof ApiException && error.statusCode === 404)) return false;
+      throw error;
     }
   }
 

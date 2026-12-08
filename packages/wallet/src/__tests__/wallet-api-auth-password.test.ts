@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2';
-import type { WalletApi, WalletFamilies, WalletSeedPasswordBeginResponse } from '@dfx.swiss/core';
+import type { WalletAddress, WalletApi, WalletFamilies, WalletSeedPasswordBeginResponse } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import fixture from './fixtures/derivation-v1.json';
 import { CredentialCache, PasskeyCeremonies, PasswordWallet, RP_IDS, WalletApiAuth } from '../index';
@@ -9,8 +9,9 @@ import { concatBytes } from '../util/bytes';
 import { FakeWalletServer } from './helpers/fake-wallet-server';
 
 // The client side of wallet-api's password wallet: the registration of a passkey without PRF as a `password` account
-// (`register({ allowPassword: true })`) and the passkey step-up of a password change (`seedPasswordAssertion`). Neither
-// may send a password, a derived key, a PRF output or the seed: the negative tests read every request body.
+// (`register({ allowPassword: true })`), the login of such an account, and the passkey step-up of a password change
+// (`seedPasswordAssertion`). None may send a password, a derived key, a PRF output or the seed: the negative tests read
+// every request body.
 
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
 const PRF_SECOND = new Uint8Array(32).fill(0x5a);
@@ -38,8 +39,8 @@ function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Every spelling of a PRF output a body could carry. */
-function prfSpellings(bytes: Uint8Array): string[] {
+/** Every spelling of secret bytes (a PRF output, a derived key, the seed's entropy) a body could carry. */
+function byteSpellings(bytes: Uint8Array): string[] {
   return [base64url(bytes), btoa(String.fromCharCode(...bytes)), hex(bytes)];
 }
 
@@ -116,7 +117,8 @@ function fakeApi(env: WalletEnv) {
       challengeId: '22222222-2222-4222-8222-222222222222',
     })),
     authenticateFinish: jest.fn(async () => ({ token: 'login-token', accountId: ACCOUNT })),
-    addresses: jest.fn(async () => []),
+    walletSeed: jest.fn(async (_token?: string): Promise<unknown> => ({ seedProtection: 'password', walletSeed: null })),
+    addresses: jest.fn(async (): Promise<WalletAddress[]> => []),
     upsertAddress: jest.fn(async (request: unknown) => request),
   };
 }
@@ -157,8 +159,15 @@ function stepUpOptions(overrides: Partial<WalletSeedPasswordBeginResponse> = {})
   };
 }
 
-function fastArgon(): Argon2idFunction {
-  return async (password: Uint8Array, salt: Uint8Array) => sha256(concatBytes(password, new Uint8Array([0]), salt));
+/** A fast stand-in for Argon2id that keeps every key it derived, so the tests can look for them in the bodies. */
+function recordingArgon(): Argon2idFunction & { keys: Uint8Array[] } {
+  const fn = (async (password: Uint8Array, salt: Uint8Array) => {
+    const output = sha256(concatBytes(password, new Uint8Array([0]), salt));
+    fn.keys.push(output.slice());
+    return output;
+  }) as Argon2idFunction & { keys: Uint8Array[] };
+  fn.keys = [];
+  return fn;
 }
 
 afterEach(() => jest.restoreAllMocks());
@@ -202,7 +211,7 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
 
     const body = JSON.stringify(api.registerFinish.mock.calls[0][0]);
     expect(body).not.toMatch(/"prf"/);
-    for (const spelling of prfSpellings(PRF_SECOND)) expect(body).not.toContain(spelling);
+    for (const spelling of byteSpellings(PRF_SECOND)) expect(body).not.toContain(spelling);
     expect(body).not.toMatch(/"(password|passphrase|key|seed|mnemonic|prfOutput)"\s*:/i);
     expect(body).not.toContain(fixture.vectors[0].mnemonic);
   });
@@ -218,7 +227,7 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
     expect(result.keys?.mnemonic()).toBe(fixture.vectors[0].mnemonic);
     expect(api.registerFinish.mock.calls[0][0]).not.toHaveProperty('seedProtection');
     const body = JSON.stringify(api.registerFinish.mock.calls[0][0]);
-    for (const spelling of prfSpellings(PRF)) expect(body).not.toContain(spelling);
+    for (const spelling of byteSpellings(PRF)) expect(body).not.toContain(spelling);
   });
 
   it('still refuses a passkey without PRF when the flag is not set', async () => {
@@ -309,7 +318,7 @@ describe('WalletApiAuth.seedPasswordAssertion', () => {
     expect(response).toMatchObject({ rawId: base64url(CREDENTIAL_ID), type: 'public-key' });
     expect(response.clientExtensionResults).toEqual({});
     const text = JSON.stringify(response);
-    for (const spelling of [...prfSpellings(PRF), ...prfSpellings(PRF_SECOND)]) expect(text).not.toContain(spelling);
+    for (const spelling of [...byteSpellings(PRF), ...byteSpellings(PRF_SECOND)]) expect(text).not.toContain(spelling);
   });
 
   it('lets the authenticator choose without allowed passkeys and pins the one it is given', async () => {
@@ -388,12 +397,25 @@ describe('WalletApiAuth.seedPasswordAssertion', () => {
   it('changes the password with the step-up and sends neither password, key, PRF output nor seed', async () => {
     const server = new FakeWalletServer();
     const { credentials, flow } = setup({ api: server.api });
+    const argon = recordingArgon();
+    // Real randomness, recorded: the first draw of create() is the 16 bytes of entropy of the seed.
+    const draws: Uint8Array[] = [];
+    const random = {
+      bytes: (length: number) => {
+        const bytes = globalThis.crypto.getRandomValues(new Uint8Array(length));
+        draws.push(bytes.slice());
+        return bytes;
+      },
+      uuid: () => globalThis.crypto.randomUUID(),
+    };
     const wallet = new PasswordWallet(
-      { api: server.api, bitcoinNetwork: 'testnet4', argon2id: fastArgon() },
+      { api: server.api, bitcoinNetwork: 'testnet4', argon2id: argon, random },
       { token: 'wallet-token', walletAccountId: ACCOUNT },
     );
     const ring = await wallet.create(PASSWORD);
     const mnemonic = ring.mnemonic();
+    const entropy = draws[0];
+    expect(entropy).toHaveLength(16);
     credentials.getQueue.push(fakeCredential({ first: PRF, second: PRF_SECOND }));
 
     await wallet.changePassword({
@@ -410,7 +432,100 @@ describe('WalletApiAuth.seedPasswordAssertion', () => {
     expect(bodies).not.toContain(NEW_PASSWORD);
     expect(bodies).not.toContain(mnemonic);
     expect(bodies).not.toMatch(/"prf"/);
-    for (const spelling of [...prfSpellings(PRF), ...prfSpellings(PRF_SECOND)]) expect(bodies).not.toContain(spelling);
+    // Two derivations at least: the password of create() and the new one of the change.
+    expect(argon.keys.length).toBeGreaterThanOrEqual(2);
+    const secrets = [PRF, PRF_SECOND, entropy, ...argon.keys];
+    for (const spelling of secrets.flatMap(byteSpellings)) expect(bodies).not.toContain(spelling);
+  });
+});
+
+describe('WalletApiAuth.login of a password account', () => {
+  it('stays locked when the passkey gives PRF output, and derives, registers and caches nothing', async () => {
+    const { api, credentials, cache, flow } = setup();
+    credentials.getQueue.push(fakeCredential({ first: PRF, second: PRF_SECOND }));
+
+    const result = await flow.login();
+
+    expect(result).toEqual({
+      token: 'login-token',
+      accountId: ACCOUNT,
+      families: BITCOIN_ONLY,
+      state: 'locked',
+      addresses: [],
+    });
+    expect(api.walletSeed).toHaveBeenCalledWith('login-token');
+    expect(api.addresses).not.toHaveBeenCalled();
+    expect(api.upsertAddress).not.toHaveBeenCalled();
+    expect(cache.list()).toEqual([]);
+  });
+
+  it('wipes the PRF outputs it does not use', async () => {
+    const prfOutput = PRF.slice();
+    const prfSecond = PRF_SECOND.slice();
+    const api = fakeApi('stg');
+    const ceremonies = {
+      rpId: RP_IDS.stg,
+      assert: jest.fn(
+        async (): Promise<SeedAssertion> => ({
+          credentialId: CREDENTIAL_ID,
+          assertion: { id: base64url(CREDENTIAL_ID) },
+          prfOutput,
+          prfSecond,
+          backupEligible: false,
+          backedUp: false,
+        }),
+      ),
+    };
+    const flow = new WalletApiAuth({
+      api: api as unknown as WalletApi,
+      ceremonies: ceremonies as unknown as PasskeyCeremonies,
+      env: 'stg',
+    });
+
+    await expect(flow.login()).resolves.toMatchObject({ state: 'locked' });
+    expect(prfOutput.every((byte) => byte === 0)).toBe(true);
+    expect(prfSecond.every((byte) => byte === 0)).toBe(true);
+
+    // A failed read of the seed protection wipes them as well and stands.
+    prfOutput.set(PRF);
+    prfSecond.set(PRF_SECOND);
+    const failure = new ApiException(500, 'Internal server error');
+    api.walletSeed.mockRejectedValueOnce(failure);
+    await expect(flow.login()).rejects.toBe(failure);
+    expect(prfOutput.every((byte) => byte === 0)).toBe(true);
+    expect(prfSecond.every((byte) => byte === 0)).toBe(true);
+    expect(api.addresses).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the switch is off', new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled')],
+    ['wallet-api does not know the route', new ApiException(404, 'Cannot GET /v1/wallet/seed', 'NotFound')],
+  ])('opens a prf account when %s', async (_label, refusal) => {
+    const { api, credentials, flow } = setup();
+    api.walletSeed.mockRejectedValueOnce(refusal);
+    credentials.getQueue.push(fakeCredential({ first: PRF }));
+
+    const result = await flow.login();
+
+    expect(result.state).toBe('unlocked');
+    expect(result.keys?.mnemonic()).toBe(fixture.vectors[0].mnemonic);
+    expect(api.upsertAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a prf account as before', async () => {
+    const { api, credentials, flow } = setup();
+    api.walletSeed.mockResolvedValueOnce({ seedProtection: 'prf', walletSeed: null });
+    credentials.getQueue.push(fakeCredential({ first: PRF }));
+
+    await expect(flow.login()).resolves.toMatchObject({ state: 'unlocked' });
+  });
+
+  it('asks nothing about the seed protection without PRF output', async () => {
+    const { api, credentials, flow } = setup();
+    credentials.getQueue.push(fakeCredential(undefined));
+
+    await expect(flow.login()).resolves.toMatchObject({ state: 'locked', addresses: [] });
+    expect(api.walletSeed).not.toHaveBeenCalled();
   });
 });
 

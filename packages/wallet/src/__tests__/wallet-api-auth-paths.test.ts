@@ -107,6 +107,7 @@ function fakeApi(env: WalletEnv, families: WalletFamilies, stored: WalletAddress
       challengeId: '22222222-2222-4222-8222-222222222222',
     })),
     authenticateFinish: jest.fn(async () => ({ token: 'login-token', accountId: 'account-1' })),
+    walletSeed: jest.fn(async () => ({ seedProtection: 'prf', walletSeed: null })),
     addresses: jest.fn(async (): Promise<unknown> => stored.slice()),
     upsertAddress: jest.fn(async (request: WalletAddress): Promise<unknown> => ({ ...request })),
     revokeBegin: jest.fn(

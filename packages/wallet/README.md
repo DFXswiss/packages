@@ -473,8 +473,10 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   output on `create()` nor on the confirming tap (`PendingSeedPasskey.confirm({ allowPassword: true })` then returns a
   `CreatedPasswordPasskey`), the finish carries `seedProtection: 'password'` and the result is `locked`, without keys
   and addresses. A passkey with PRF output registers a `prf` account as without the flag. While the switch is off,
-  wallet-api answers 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands. A login with such a
-  passkey is `locked` as well; `PasswordWallet.state()` tells whether its seed is stored yet.
+  wallet-api answers 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands. A login of such an
+  account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
+  `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
+  account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
 - `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
   the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
   results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
