@@ -1,8 +1,21 @@
 import { HDKey } from '@scure/bip32';
 import type { BitcoinNetwork } from '../config/environment';
 import { WalletError } from '../util/errors';
-import { BITCOIN_BIP32_VERSIONS, BITCOIN_COIN_TYPE, BitcoinChain, checkChain, checkIndex, p2wpkhAddress } from './bitcoin-keys';
-import type { BitcoinAccountInfo, BitcoinAccountKeys, BitcoinAddressInfo, BitcoinNetworkGate, KeyRing } from './keyring';
+import {
+  BITCOIN_BIP32_VERSIONS,
+  BITCOIN_COIN_TYPE,
+  BitcoinChain,
+  checkChain,
+  checkIndex,
+  p2wpkhAddress,
+} from './bitcoin-keys';
+import type {
+  BitcoinAccountInfo,
+  BitcoinAccountKeys,
+  BitcoinAddressInfo,
+  BitcoinNetworkGate,
+  KeyRing,
+} from './keyring';
 import { checkNetwork } from './keyring';
 
 /** Script types a watch-only account can be. Only BIP-84 P2WPKH so far; BIP-86, BIP-49 and BIP-44 are open. */
@@ -67,7 +80,11 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
     }
     this.bitcoinNetwork = network;
     this.scriptType = scriptType;
-    this.info = { path: `m/84'/${coin}'/${account}'`, xpub: node.publicExtendedKey, fingerprint: input.fingerprint.toLowerCase() };
+    this.info = {
+      path: `m/84'/${coin}'/${account}'`,
+      xpub: node.publicExtendedKey,
+      fingerprint: input.fingerprint.toLowerCase(),
+    };
     this.chains = [node.deriveChild(0), node.deriveChild(1)];
   }
 
@@ -82,7 +99,10 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
    */
   static fromKeyRing(keys: KeyRing): BitcoinWatchAccount {
     const { path, xpub, fingerprint } = keys.bitcoinAccount();
-    return new BitcoinWatchAccount({ bitcoinNetwork: keys.bitcoinNetwork, xpub, fingerprint, path }, keys.bitcoinNetwork);
+    return new BitcoinWatchAccount(
+      { bitcoinNetwork: keys.bitcoinNetwork, xpub, fingerprint, path },
+      keys.bitcoinNetwork,
+    );
   }
 
   bitcoinAccount(): BitcoinAccountInfo {

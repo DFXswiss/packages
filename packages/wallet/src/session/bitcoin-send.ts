@@ -285,7 +285,8 @@ export class BitcoinSend {
    * it throws `async-signer`: use {@link signAsync}.
    */
   sign(prepared: PreparedBitcoinSend): SignedBitcoinTransaction {
-    if (!this.options.keys) throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
+    if (!this.options.keys)
+      throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
     return checkTxid(prepared, signBitcoinPsbt(this.options.keys, prepared.prepare.psbt, this.options.scan));
   }
 

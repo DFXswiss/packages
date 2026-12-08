@@ -4,7 +4,13 @@ import { Address, OutScript, selectUTXO, SigHash, Transaction, bip32Path } from 
 import type { BTC_NETWORK } from '@scure/btc-signer/utils';
 import { base64 } from '@scure/base';
 import type { BitcoinNetwork } from '../config/environment';
-import { BITCOIN_BASE58_VERSIONS, BITCOIN_HRP, bitcoinAddressPath, hash160, p2wpkhScript } from '../derivation/bitcoin-keys';
+import {
+  BITCOIN_BASE58_VERSIONS,
+  BITCOIN_HRP,
+  bitcoinAddressPath,
+  hash160,
+  p2wpkhScript,
+} from '../derivation/bitcoin-keys';
 import type { BitcoinAccountKeys, OwnBitcoinKey } from '../derivation/keyring';
 import { findBitcoinKey, findBitcoinKeyByHash, KeyRing, withPrivateKey } from '../derivation/keyring';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../util/bytes';
@@ -268,7 +274,10 @@ export function describeBitcoinPsbtKeys(
   const tx = parsePsbt(psbt);
   const owned = ownInputs(keys, tx, scan);
   const summary = summarize(keys, tx, scan, owned);
-  const named = (key: OwnBitcoinKey) => ({ path: keys.bitcoinAddress(key.chain, key.index).path, publicKey: key.publicKey });
+  const named = (key: OwnBitcoinKey) => ({
+    path: keys.bitcoinAddress(key.chain, key.index).path,
+    publicKey: key.publicKey,
+  });
   return {
     summary,
     keys: {
@@ -322,10 +331,7 @@ export function finalizeSignedBitcoinPsbt(
 }
 
 /** The signature of `publicKey` in a signed input: its `partialSig`, or the two-item P2WPKH final witness. */
-function signatureOf(
-  input: ReturnType<Transaction['getInput']>,
-  publicKey: Uint8Array,
-): Uint8Array | undefined {
+function signatureOf(input: ReturnType<Transaction['getInput']>, publicKey: Uint8Array): Uint8Array | undefined {
   const partial = (input.partialSig ?? []).find(([key]) => equalBytes(key, publicKey));
   if (partial) return partial[1];
   const witness = input.finalScriptWitness;
