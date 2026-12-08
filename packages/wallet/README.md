@@ -365,7 +365,7 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
-prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+  prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
   `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
