@@ -73,7 +73,11 @@ under `packages/` also trigger a full run.
   through a dynamic `import()` in `src/spark/loader.ts` and `src/walletconnect/loader.ts`
   (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs can open
   their own connections and are therefore subject to the wallet client rule below; of the
-  Breez SDK the wallet uses only the local signers, which open none.
+  Breez SDK the wallet uses only the local signers, which open none. The hardware wallet SDKs
+  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `bitbox-api`) are optional peer dependencies of the
+  hardware signers (subpath exports `@dfx.swiss/wallet/hardware/*`) and load the same way, each only in
+  its own module of `src/hardware/sdk/`, which only its signer imports, so an app bundles only the SDKs
+  of the signers it imports.
 
 ## Wallet client rule
 
@@ -103,8 +107,9 @@ What the check reports, besides the imports above (the same list as in the walle
   the Node.js network modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the
   HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
   `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
-  the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its own
-  connections is for the review;
+  the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below
+  says); another package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
   `globalThis.require` and `createRequire` (by name, imported, also under a string name,
@@ -125,6 +130,17 @@ What the check reports, besides the imports above (the same list as in the walle
   (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and
   `setTimeout` or `setInterval` whose first argument is a string, a template (also a
   tagged one), a `+` of strings or a call.
+
+**Extension for hardware wallets (device transport only).** The one module allowed to load SDKs
+with their own connections besides the listed violations is `src/hardware/` of `@dfx.swiss/wallet`
+(the subpath exports `@dfx.swiss/wallet/hardware/*`, never imported by the passkey wallet): Ledger,
+Trezor (Trezor Connect, which runs in Trezor's own page or Trezor Suite) and BitBox02 SDKs, to read
+an account xpub, show an address and sign a PSBT the package checked. Wallet data still comes only
+from wallet-api, and signed transactions go to wallet-api. The check lists these modules in
+`NETWORK_MODULES` and exempts exactly one import per SDK, each in its own module of `hardware/sdk/`,
+one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
+finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
+[packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
 
 Everything else that reaches the network or runs code the check cannot read is for the
 review to reject. That is, among others: the global object or one of the names above
@@ -196,7 +212,8 @@ when any gated file falls below 100 %. `npx jest <file>` without `--coverage` sk
 and is meant for quick local iteration only.
 
 - **Scope:** every `src/**/*.ts` (and `*.tsx` in react) file counts, including files no test
-  imports. Excluded are tests and modules that only re-export: every package's `src/index.ts`,
+  imports. Excluded are tests and modules that only re-export: every package's `src/index.ts`, wallet's
+  `src/hardware/index.ts` (the subpath export `@dfx.swiss/wallet/hardware`),
   core's `src/client/index.ts` and `src/definitions/index.ts`, and react's `src/definitions/`,
   `src/utils.ts` and `src/validations.ts` (re-exports of `@dfx.swiss/core`, gated there).
   The settings live in each package's `jest.config.js`.
