@@ -1,5 +1,8 @@
 import { BitcoinSend, signBitcoinPsbt } from '../../index';
-import { HardwareSdkUnavailableError, HardwareWalletError, LedgerSigner } from '../../hardware/index';
+import { HardwareSdkUnavailableError, HardwareWalletError } from '../../hardware/index';
+// As an app imports them: the subpath exports `@dfx.swiss/wallet/hardware/ledger` and `.../ledger-ble`.
+import { LedgerBaseSigner, LedgerSigner } from '../../hardware/ledger';
+import { LedgerBaseSigner as BleBaseSigner, LedgerBleSigner } from '../../hardware/ledger-ble';
 import type { LedgerAppClientLike, LedgerPartialSignature } from '../../hardware/index';
 import {
   ABANDON,
@@ -89,9 +92,20 @@ describe('LedgerSigner', () => {
     fake.client.getExtendedPubkey.mockResolvedValue(
       KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' }).bitcoinAccount().xpub,
     );
-    const ledger = signer(fake, { transport: 'webble', account: 0 });
-    await ledger.connect();
+    // The Web Bluetooth signer loads only the BLE transport, never the WebHID one.
+    const ble = new LedgerBleSigner({
+      bitcoinNetwork: 'regtest',
+      gate: GATE,
+      account: 0,
+      imports: { ...fake.imports, ledgerWebHid: () => Promise.reject(new Error('not installed')) },
+    });
+    expect(ble).toBeInstanceOf(LedgerBaseSigner);
+    expect(BleBaseSigner).toBe(LedgerBaseSigner);
+    expect(signer(fake)).toBeInstanceOf(LedgerBaseSigner);
+    await ble.connect();
     expect(fake.create).toHaveBeenCalledTimes(1);
+    const hidOnly = signer(fake, { imports: { ...fake.imports, ledgerWebBle: () => Promise.reject(new Error('x')) } });
+    await expect(hidOnly.connect()).resolves.toBeDefined();
     await expect(signer(fake, { account: 1 }).connect()).rejects.toMatchObject({ code: 'invalid-xpub' });
     expect(() => signer(fake, { account: -1 })).toThrow(expect.objectContaining({ code: 'invalid-derivation-path' }));
     expect(() => signer(fake, { account: 2 ** 31 })).toThrow(

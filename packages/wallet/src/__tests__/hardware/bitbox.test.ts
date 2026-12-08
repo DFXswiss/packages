@@ -1,7 +1,8 @@
 import { base64 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
 import { BitcoinSend, signBitcoinPsbt } from '../../index';
-import { BITBOX_COINS, BitBox02Signer } from '../../hardware/index';
+// As an app imports it: the subpath export `@dfx.swiss/wallet/hardware/bitbox02`.
+import { BITBOX_COINS, BitBox02Signer } from '../../hardware/bitbox';
 import type { PairedBitBoxLike } from '../../hardware/index';
 import {
   GATE,

@@ -11,7 +11,7 @@
           },
           {
             "group": ["@ledgerhq/*", "ledger-bitcoin", "ledger-bitcoin/*", "@trezor/*", "bitbox-api", "bitbox-api/*"],
-            "message": "Load the hardware wallet SDKs only through the dynamic import() in src/hardware/loader.ts.",
+            "message": "Load each hardware wallet SDK only through the dynamic import() in its module of src/hardware/sdk/.",
             "allowTypeImports": true
           }
         ]
@@ -20,7 +20,7 @@
   },
   "overrides": [
     {
-      "files": ["src/spark/loader.ts", "src/walletconnect/loader.ts", "src/hardware/loader.ts"],
+      "files": ["src/spark/loader.ts", "src/walletconnect/loader.ts", "src/hardware/sdk/*.ts"],
       "rules": {
         "@typescript-eslint/no-restricted-imports": "off"
       }

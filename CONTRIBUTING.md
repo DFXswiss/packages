@@ -75,7 +75,9 @@ under `packages/` also trigger a full run.
   their own connections and are therefore subject to the wallet client rule below; of the
   Breez SDK the wallet uses only the local signers, which open none. The hardware wallet SDKs
   (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `bitbox-api`) are optional peer dependencies of the
-  subpath export `@dfx.swiss/wallet/hardware` and load the same way, only in `src/hardware/loader.ts`.
+  hardware signers (subpath exports `@dfx.swiss/wallet/hardware/*`) and load the same way, each only in
+  its own module of `src/hardware/sdk/`, which only its signer imports, so an app bundles only the SDKs
+  of the signers it imports.
 
 ## Wallet client rule
 
@@ -131,12 +133,12 @@ What the check reports, besides the imports above (the same list as in the walle
 
 **Extension for hardware wallets (device transport only).** The one module allowed to load SDKs
 with their own connections besides the listed violations is `src/hardware/` of `@dfx.swiss/wallet`
-(the subpath export `@dfx.swiss/wallet/hardware`, never imported by the passkey wallet): Ledger,
+(the subpath exports `@dfx.swiss/wallet/hardware/*`, never imported by the passkey wallet): Ledger,
 Trezor (Trezor Connect, which runs in Trezor's own page or Trezor Suite) and BitBox02 SDKs, to read
 an account xpub, show an address and sign a PSBT the package checked. Wallet data still comes only
 from wallet-api, and signed transactions go to wallet-api. The check lists these modules in
-`NETWORK_MODULES` and exempts exactly their imports in `hardware/loader.ts`, one entry per module in
-`HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
+`NETWORK_MODULES` and exempts exactly one import per SDK, each in its own module of `hardware/sdk/`,
+one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
 finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
 [packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
 

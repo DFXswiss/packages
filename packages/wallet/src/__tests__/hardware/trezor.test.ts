@@ -2,7 +2,8 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { base64 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
 import { BitcoinSend, bitcoinOutputScript, signBitcoinPsbt } from '../../index';
-import { TREZOR_COINS, TrezorSigner } from '../../hardware/index';
+// As an app imports it: the subpath export `@dfx.swiss/wallet/hardware/trezor`.
+import { TREZOR_COINS, TrezorSigner } from '../../hardware/trezor';
 import type { TrezorConnectLike } from '../../hardware/index';
 import {
   GATE,

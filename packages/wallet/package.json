@@ -22,13 +22,46 @@
       "types": "./dist/hardware/index.d.ts",
       "default": "./dist/hardware/index.js"
     },
-    "./dist/*": "./dist/*",
+    "./hardware/ledger": {
+      "types": "./dist/hardware/ledger.d.ts",
+      "default": "./dist/hardware/ledger.js"
+    },
+    "./hardware/ledger-ble": {
+      "types": "./dist/hardware/ledger-ble.d.ts",
+      "default": "./dist/hardware/ledger-ble.js"
+    },
+    "./hardware/trezor": {
+      "types": "./dist/hardware/trezor.d.ts",
+      "default": "./dist/hardware/trezor.js"
+    },
+    "./hardware/bitbox02": {
+      "types": "./dist/hardware/bitbox.d.ts",
+      "default": "./dist/hardware/bitbox.js"
+    },
+    "./dist/*.d.ts": "./dist/*.d.ts",
+    "./dist/*.js": "./dist/*.js",
+    "./dist/*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
     "./package.json": "./package.json"
   },
   "typesVersions": {
     "*": {
       "hardware": [
         "dist/hardware/index.d.ts"
+      ],
+      "hardware/ledger": [
+        "dist/hardware/ledger.d.ts"
+      ],
+      "hardware/ledger-ble": [
+        "dist/hardware/ledger-ble.d.ts"
+      ],
+      "hardware/trezor": [
+        "dist/hardware/trezor.d.ts"
+      ],
+      "hardware/bitbox02": [
+        "dist/hardware/bitbox.d.ts"
       ]
     }
   },
@@ -61,7 +94,7 @@
     "@ledgerhq/hw-transport-webhid": "^6.30.0",
     "@trezor/connect-web": "^9.4.0 || ^10.0.0",
     "bitbox-api": "^0.13.0",
-    "ledger-bitcoin": "^0.3.0"
+    "ledger-bitcoin": "^0.2.3 || ^0.3.0"
   },
   "peerDependenciesMeta": {
     "@ledgerhq/hw-transport-web-ble": {

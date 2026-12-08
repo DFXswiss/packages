@@ -1,4 +1,9 @@
-import { defaultExport, errorKind, HARDWARE_SDK_IMPORTS, loadHardwareSdk } from '../../hardware/loader';
+import { defaultExport, errorKind, loadHardwareSdk } from '../../hardware/loader';
+import { importBitBoxApi } from '../../hardware/sdk/bitbox';
+import { importLedgerBitcoin } from '../../hardware/sdk/ledger-app';
+import { importLedgerWebBle } from '../../hardware/sdk/ledger-webble';
+import { importLedgerWebHid } from '../../hardware/sdk/ledger-webhid';
+import { importTrezorConnect } from '../../hardware/sdk/trezor-connect';
 import { deviceCall, errorMessage, sameAddress } from '../../hardware/common';
 import { WalletError } from '../../util/errors';
 import { RING, ring } from './fixtures';
@@ -11,18 +16,18 @@ jest.mock('@trezor/connect-web', () => ({ marker: 'trezor' }), { virtual: true }
 jest.mock('bitbox-api', () => ({ marker: 'bitbox' }), { virtual: true });
 
 describe('hardware SDK loader', () => {
-  it('imports each SDK by its static module name', async () => {
-    const markers = await Promise.all(
-      Object.values(HARDWARE_SDK_IMPORTS).map(async (load) => (await load()) as { marker: string }),
-    );
+  it('imports each SDK by its static module name, one module per SDK', async () => {
+    const loads = [importLedgerWebHid, importLedgerWebBle, importLedgerBitcoin, importTrezorConnect, importBitBoxApi];
+    const markers = await Promise.all(loads.map(async (load) => (await load()) as { marker: string }));
     expect(markers.map((module) => module.marker)).toEqual(['webhid', 'webble', 'ledger-bitcoin', 'trezor', 'bitbox']);
-    expect(Object.isFrozen(HARDWARE_SDK_IMPORTS)).toBe(true);
   });
 
-  it('loads through the default imports unless one is replaced', async () => {
+  it('loads through the SDK module unless the import is replaced', async () => {
     const pick = (module: unknown) => (module as { marker?: string }).marker;
-    await expect(loadHardwareSdk('bitbox', undefined, pick)).resolves.toBe('bitbox');
-    await expect(loadHardwareSdk('bitbox', { bitbox: async () => ({ marker: 'own' }) }, pick)).resolves.toBe('own');
+    await expect(loadHardwareSdk('bitbox', undefined, importBitBoxApi, pick)).resolves.toBe('bitbox');
+    await expect(
+      loadHardwareSdk('bitbox', { bitbox: async () => ({ marker: 'own' }) }, importBitBoxApi, pick),
+    ).resolves.toBe('own');
   });
 
   it('names the kind of a failure, never its text', () => {

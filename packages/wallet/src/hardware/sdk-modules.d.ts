@@ -1,6 +1,7 @@
 // Shorthand ambient declarations of the hardware wallet SDKs, optional peer dependencies of the package. They always
-// apply, also when the packages' own declarations are installed, and deliberately type the modules as `any`:
-// `loader.ts` hands them on as `unknown`, and each signer checks the shape it uses at runtime (`sdk-types.ts`).
+// apply, also when the packages' own declarations are installed, and deliberately type the modules as `any`: the
+// modules of `sdk/` hand them on as `unknown`, and each signer (`ledger.ts`, `trezor.ts`, `bitbox.ts`) checks the shape
+// it uses at runtime against its own interfaces (`LedgerAppClientLike`, `TrezorConnectLike`, `PairedBitBoxLike`).
 declare module '@ledgerhq/hw-transport-webhid';
 declare module '@ledgerhq/hw-transport-web-ble';
 declare module 'ledger-bitcoin';

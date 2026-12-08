@@ -16,6 +16,7 @@ import {
   sameAddress,
 } from './common';
 import { defaultExport, loadHardwareSdk } from './loader';
+import { importTrezorConnect } from './sdk/trezor-connect';
 
 /**
  * Trezor Connect's answer: `success` with `payload`; a failure carries `error` with `message` and `code` (Connect 10)
@@ -301,7 +302,7 @@ export class TrezorSigner implements HardwareBitcoinSigner {
   }
 
   private async init(): Promise<TrezorConnectLike> {
-    const connect = await loadHardwareSdk('trezorConnect', this.options.imports, (module) => {
+    const connect = await loadHardwareSdk('trezorConnect', this.options.imports, importTrezorConnect, (module) => {
       const value = defaultExport(module) as Partial<TrezorConnectLike> | undefined;
       return typeof value?.init === 'function' && typeof value.getPublicKey === 'function'
         ? (value as TrezorConnectLike)

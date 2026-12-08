@@ -1,14 +1,16 @@
 import { WalletError } from '../util/errors';
 
 /**
- * The only place the hardware wallet SDKs are loaded: one dynamic import with a static module name each, so they stay
- * out of every bundle that does not use `@dfx.swiss/wallet/hardware` and a bundler can still resolve them (enforced
- * by `no-static-sdk-import.test.ts` and `.eslintrc.json`). They are optional peer dependencies: an app that imports
- * this module installs the SDKs of the devices it offers.
+ * Loading the hardware wallet SDKs. Each SDK has a module of its own under `sdk/` with its one dynamic import (a static
+ * module name, enforced by `no-static-sdk-import.test.ts` and `.eslintrc.json`), and only the signer of its device
+ * imports that module. A bundler resolves every `import()` of the modules it bundles, so an app bundles exactly the
+ * SDKs of the signers it imports (`@dfx.swiss/wallet/hardware/ledger`, `.../ledger-ble`, `.../trezor`,
+ * `.../bitbox02`); `@dfx.swiss/wallet/hardware` itself loads none. The SDKs are optional peer dependencies: an app
+ * installs those of the signers it imports.
  *
  * These SDKs talk to the device (WebHID, WebUSB, Web Bluetooth) and, for Trezor, to Trezor's own Connect page or Trezor
  * Suite; that is the one extension of the wallet client rule (README, "Hardware wallets"). Wallet data still comes
- * only from wallet-api. Each import is injectable, so tests and the app can supply their own.
+ * only from wallet-api. Each import can be replaced through the signer's `imports`, e.g. in tests.
  */
 export interface HardwareSdkImports {
   ledgerWebHid: () => Promise<unknown>;
@@ -17,14 +19,6 @@ export interface HardwareSdkImports {
   trezorConnect: () => Promise<unknown>;
   bitbox: () => Promise<unknown>;
 }
-
-export const HARDWARE_SDK_IMPORTS: Readonly<HardwareSdkImports> = Object.freeze({
-  ledgerWebHid: () => import('@ledgerhq/hw-transport-webhid'),
-  ledgerWebBle: () => import('@ledgerhq/hw-transport-web-ble'),
-  ledgerBitcoin: () => import('ledger-bitcoin'),
-  trezorConnect: () => import('@trezor/connect-web'),
-  bitbox: () => import('bitbox-api'),
-});
 
 export type HardwareSdk = keyof HardwareSdkImports;
 
@@ -60,15 +54,19 @@ export function defaultExport(module: unknown): unknown {
   return value;
 }
 
-/** Loads `sdk` and returns `pick(module)`, which answers `undefined` for a module without the expected shape. */
+/**
+ * Loads `sdk` through `imports[sdk]`, else through `load` (the import of its `sdk/` module), and returns
+ * `pick(module)`, which answers `undefined` for a module without the expected shape.
+ */
 export async function loadHardwareSdk<T>(
   sdk: HardwareSdk,
   imports: Partial<HardwareSdkImports> | undefined,
+  load: () => Promise<unknown>,
   pick: (module: unknown) => T | undefined,
 ): Promise<T> {
   let module: unknown;
   try {
-    module = await (imports?.[sdk] ?? HARDWARE_SDK_IMPORTS[sdk])();
+    module = await (imports?.[sdk] ?? load)();
   } catch (error) {
     throw new HardwareSdkUnavailableError(sdk, errorKind(error));
   }

@@ -74,17 +74,18 @@ among others: the global object or one of the names above passed on under anothe
 `window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
 listed violation (C2 to C5: the listed entry covers the import, not each call).
 
-**Extension for hardware wallets (device transport only).** The module `@dfx.swiss/wallet/hardware` (`src/hardware/`)
-loads the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
+**Extension for hardware wallets (device transport only).** The hardware signers (`src/hardware/`, the subpath
+exports `@dfx.swiss/wallet/hardware/*`) load the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
 Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
 WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Suite web popup on `suite.trezor.io`) or Trezor
 Suite on the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
 the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
 history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
 data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
-(`NETWORK_MODULES`) and exempts exactly their imports in `hardware/loader.ts`, listed one by one in
-`HARDWARE_TRANSPORT_EXEMPTIONS` of `src/__tests__/wallet-api-only.test.ts`; every other finding in `src/hardware/`
-counts, `KNOWN_VIOLATIONS` is unchanged, and the passkey wallet (`@dfx.swiss/wallet`) does not import the module. See
+(`NETWORK_MODULES`) and exempts exactly one import per SDK, each in its own module of `src/hardware/sdk/`, listed
+one by one in `HARDWARE_TRANSPORT_EXEMPTIONS` of `src/__tests__/wallet-api-only.test.ts`; every other finding in
+`src/hardware/` counts, `KNOWN_VIOLATIONS` is unchanged, and the passkey wallet (`@dfx.swiss/wallet`) does not import
+these modules. See
 [Hardware wallets](#hardware-wallets).
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
@@ -104,9 +105,11 @@ npm install @dfx.swiss/wallet
 The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
 (`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use and only behind the Spark switch,
 through the dynamic import in `src/spark/loader.ts`, and uses only its local signers; it does not depend on
-WalletConnect. The package declares `exports`: `@dfx.swiss/wallet`, `@dfx.swiss/wallet/hardware` (section
-[Hardware wallets](#hardware-wallets); its device SDKs are optional peer dependencies) and, as before, the files
-below `dist/`.
+WalletConnect. The package declares `exports`: `@dfx.swiss/wallet`, `@dfx.swiss/wallet/hardware` and one subpath per
+hardware signer (section [Hardware wallets](#hardware-wallets); their device SDKs are optional peer dependencies), and
+the modules below `dist/`. A deep import resolves with or without its extension: `@dfx.swiss/wallet/dist/x` and
+`@dfx.swiss/wallet/dist/x.js` both give `dist/x.js` (types `dist/x.d.ts`), `@dfx.swiss/wallet/dist/x.d.ts` the
+declarations; other files below `dist/` (source maps) are not exported. Deep imports are not part of the public API.
 
 ## Spark device signer
 
@@ -446,15 +449,30 @@ being removed; they are deprecated.
 ## Hardware wallets
 
 Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the private keys never leave the device.
-The signers live in the subpath export `@dfx.swiss/wallet/hardware` (`src/hardware/`), apart from the passkey wallet:
-`@dfx.swiss/wallet` itself never references a device SDK. The SDKs are optional peer dependencies, loaded only
-through the dynamic imports of `src/hardware/loader.ts` when a signer connects; an app that imports
-`@dfx.swiss/wallet/hardware` installs the SDKs of the devices it offers (a bundler resolves the imports at build
-time). A missing or broken SDK is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the
-cause). The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
+Each signer is a subpath export of its own, apart from the passkey wallet (`@dfx.swiss/wallet` itself never references
+a device SDK), and needs only the SDKs of its device, which are optional peer dependencies:
+
+| Import                                 | Signer           | Install                                              |
+| -------------------------------------- | ---------------- | ---------------------------------------------------- |
+| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`     |
+| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`    |
+| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                    |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                   |
+| `@dfx.swiss/wallet/hardware`            | none             | nothing: errors, types, `hardwareSupport()`           |
+
+Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
+and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
+app bundles, and must install, exactly the SDKs of the subpaths it imports; a subpath whose SDK is missing fails the
+build with "Module not found", the others are unaffected (checked with webpack 5 for every subpath). A missing or
+broken SDK at runtime is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the cause).
+
+Required versions: `ledger-bitcoin` 0.2.3 or 0.3 (same API), the Ledger transports 6.30+ (WebHID) and 6.29+ (Web
+Bluetooth), `@trezor/connect-web` 9.4+ or 10, and `bitbox-api` 0.13: versions before 0.7 have no regtest coin
+`rbtc`, which every non-production build uses, and only 0.13 was checked; an app on `bitbox-api` 0.2.x upgrades to
+0.13. The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
 transport only (section [Wallet client rule](#wallet-client-rule-binding)).
 
-Every signer (`LedgerSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
+Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
 
 - `connect()`: opens the device, reads the master fingerprint and the account xpub of `m/84'/coin'/account'`
   (`account`, default 0) and returns the `BitcoinWatchAccount`; an xpub that is not that node on the network is
@@ -474,7 +492,7 @@ A refusal on the device is `hardware-cancelled`, any other device failure `hardw
 
 ```typescript
 import { BitcoinSend } from '@dfx.swiss/wallet';
-import { LedgerSigner } from '@dfx.swiss/wallet/hardware';
+import { LedgerSigner } from '@dfx.swiss/wallet/hardware/ledger';
 
 const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
 const account = await ledger.connect();
@@ -487,7 +505,7 @@ What each device does:
 
 | Device   | SDK (peer dependency)                                                              | Transport                                                               | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                             |
 | -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB); Web Bluetooth (`transport: 'webble'`): Nano X, Stax, Flex | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream. |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream. |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect: Suite web popup or Trezor Suite, WebUSB                 | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`.              |
 | BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                       | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                          |
 

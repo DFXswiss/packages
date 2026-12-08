@@ -13,6 +13,7 @@ import {
   sameAddress,
 } from './common';
 import { defaultExport, loadHardwareSdk } from './loader';
+import { importBitBoxApi } from './sdk/bitbox';
 
 type BitBoxCoin = 'btc' | 'tbtc' | 'rbtc';
 type P2wpkhConfig = { simpleType: 'p2wpkh' };
@@ -86,7 +87,7 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
 
   async connect(): Promise<BitcoinWatchAccount> {
     await this.disconnect();
-    const sdk = await loadHardwareSdk('bitbox', this.options.imports, (module) =>
+    const sdk = await loadHardwareSdk('bitbox', this.options.imports, importBitBoxApi, (module) =>
       [module, defaultExport(module)].find(
         (value): value is BitBoxModule =>
           typeof (value as Partial<BitBoxModule> | undefined)?.bitbox02ConnectAuto === 'function',
