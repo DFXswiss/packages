@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.4...@dfx.swiss/wallet@1.0.0-beta.5) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet,core,react:** review 1 findings of the seed import ([c7c7095](https://github.com/DFXswiss/packages/commit/c7c7095f8932aedcf71cdde5852290a8542a21f0))
+- **wallet,core:** review 1 pass 2 findings of the seed import ([85ef3e4](https://github.com/DFXswiss/packages/commit/85ef3e416475c6fe6d31c0e23b80e8e102f638fc))
+- **wallet:** an unusable second PRF output leaves imports unavailable instead of failing the sign-in; IMPORT_SEND_SCAN for sends from imports ([89160f1](https://github.com/DFXswiss/packages/commit/89160f1c46a1785f2c321df19dd434b496f54cf2))
+- **wallet:** nextAddress hands out only an address the sync service derived and found unused ([25ee2f5](https://github.com/DFXswiss/packages/commit/25ee2f58a82b90d2fdd85b033b2f5abfdc99807a))
+- **wallet:** nothing decrypted before a lock is handed out after it; a failed delete keeps the import; own-words check on every stored network and the EVM account ([52f7367](https://github.com/DFXswiss/packages/commit/52f736798f9712a69b538f94e26382bc15705997))
+- **wallet:** open() repairs missing descriptors of an import; nextAddress waits until the addresses are read; wipe leaves no reference to the slot key ([d68deee](https://github.com/DFXswiss/packages/commit/d68deee242b8224bc72696d01cf51be61c3c4eaf))
+- **wallet:** use the one BIP-380 checksum of derivation/descriptor for imported seeds, removing the duplicate export after the develop merge ([6f1e6c8](https://github.com/DFXswiss/packages/commit/6f1e6c8785ee435d7d2ddb1f2c3c7fd9bd6d1030))
+
+### Features
+
+- **core,react,wallet:** encrypted seed import for the passkey wallet (M-03 part B) ([98f4459](https://github.com/DFXswiss/packages/commit/98f44593f5e17d6245886ebde362011beb72a7ab))
+- **core,wallet:** name an imported-seed delete refused while one of its payments is not final (import-payment-pending) ([750bb5e](https://github.com/DFXswiss/packages/commit/750bb5ee269371a295d40fde3e6c52f93b6da8bc))
+
 # [1.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.3...@dfx.swiss/wallet@1.0.0-beta.4) (2026-12-07)
 
 ### Bug Fixes
