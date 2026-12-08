@@ -20,3 +20,11 @@ export type {
 } from './trezor';
 export { BITBOX_COINS, BitBox02Signer } from './bitbox';
 export type { BitBox02SignerOptions, PairedBitBoxLike } from './bitbox';
+export { browserHardwareEnvironment, hardwareSupport } from './support';
+export type {
+  HardwareDeviceSupport,
+  HardwarePlatform,
+  HardwareSupport,
+  HardwareSupportEnvironment,
+  HardwareTransport,
+} from './support';

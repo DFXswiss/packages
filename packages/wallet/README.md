@@ -494,6 +494,34 @@ What each device does:
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.
 
+### Platform support
+
+`hardwareSupport()` tells the app which devices can sign in the current browser, from the APIs the page has
+(`navigator.hid`, `navigator.usb`, `navigator.bluetooth`, a secure context) and from the user agent only to recognize
+iOS (also an iPad that reports a Mac). It answers `platform`, the `apis` present, per device `supported` and the
+`transports` to offer in that order, and `any`. `hardwareSupport(environment)` takes the inputs explicitly (tests,
+server-side rendering).
+
+| Device                       | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android        | iOS (every browser) | Firefox | Safari (macOS) |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------ | ------------------- | ------- | -------------- |
+| Ledger                       | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
+| Trezor                       | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)         | no                  | no      | no             |
+| BitBox02                     | WebHID                                                          | no                       | no                  | no      | no             |
+
+Finding: hardware signing in the browser works only in Chromium-based browsers. On Android only Ledger (over Bluetooth)
+and Trezor (over USB OTG) are possible, on iOS none at all: every browser there is WebKit, which has neither WebHID,
+WebUSB nor Web Bluetooth, and Apple allows no other engine for them in most regions. Firefox and Safari have none of
+the three APIs either. Outside the page, Trezor Suite (Trezor Bridge) and the BitBoxBridge can reach a device from
+other desktop browsers; `hardwareSupport()` does not offer them, because they need software installed beside the
+browser.
+
+Recommendation: offer hardware wallets where `hardwareSupport().devices[device].supported` is true, always call
+`showAddress` before a receive address of a hardware account is shown, and tell users on iOS, Firefox and Safari to use
+a Chromium browser on a computer. The route for every platform, iOS included, is QR air-gap signing later: the app
+shows the checked PSBT as animated QR codes (BC-UR `crypto-psbt`), a device with a camera (Keystone, Passport,
+Jade, SeedSigner, Coldcard Q) signs it, and the app reads the signed PSBT back with the camera; the same
+`BitcoinPsbtSigner` interface and `finalizeSignedBitcoinPsbt` checks apply, and no device transport is needed.
+
 ## Imported seeds
 
 Existing BIP-39 recovery words can be added as further wallets (measure M-03 part B, decisions E-24 to E-33 of
