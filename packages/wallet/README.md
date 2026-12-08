@@ -469,6 +469,17 @@ A passkey without PRF output can use imports on a password account: pass the pas
 A passkey without PRF output cannot derive the seed. Such an account registers with `seedProtection: 'password'`
 (wallet-api switch `passwordWallet`), and `PasswordWallet` keeps its seed under a personal password:
 
+- `WalletApiAuth.register({ walletName, allowPassword: true })` registers it: when the authenticator gives no PRF
+  output on `create()` nor on the confirming tap (`PendingSeedPasskey.confirm({ allowPassword: true })` then returns a
+  `CreatedPasswordPasskey`), the finish carries `seedProtection: 'password'` and the result is `locked`, without keys
+  and addresses. A passkey with PRF output registers a `prf` account as without the flag. While the switch is off,
+  wallet-api answers 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands. A login with such a
+  passkey is `locked` as well; `PasswordWallet.state()` tells whether its seed is stored yet.
+- `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
+  the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
+  results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
+  since the Argon2id derivations before it can outlast the tap's.
+
 - `create(password)` draws 16 bytes of entropy (12 English words, as derivation v1), encrypts them with the envelope
   of the imported seeds (purpose `wallet-seed`) and one `passphrase` slot, stores the ciphertext
   (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least

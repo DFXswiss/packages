@@ -6,8 +6,10 @@ import type {
   WalletFamilies,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
   WalletUpsertAddressRequest,
+  WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
@@ -16,7 +18,13 @@ import { KeyRing } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
-import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey, SeedAssertion } from '../passkey/ceremonies';
+import type {
+  CreatedPasswordPasskey,
+  CreatedSeedPasskey,
+  PasskeyCeremonies,
+  PendingSeedPasskey,
+  SeedAssertion,
+} from '../passkey/ceremonies';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
 import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
@@ -108,8 +116,15 @@ export class WalletApiAuth {
    * `params.walletName` names the passkey (`user.name` / `user.displayName`); it is trimmed and validated first,
    * an invalid name throws `InvalidWalletNameError` before wallet-api or the authenticator is called. Without it the
    * passkey is named `DFX Wallet <yyyy-mm-dd hh:mm>`. The user handle stays the one wallet-api chooses.
+   *
+   * With `params.allowPassword` (wallet-api switch `passwordWallet`) a passkey whose authenticator gives no PRF output
+   * registers a password account instead of failing with `prf-unavailable`: the finish carries
+   * `seedProtection: 'password'` and the result is `locked`, without keys and addresses; the caller then sets the
+   * password with `PasswordWallet.create`. Nothing about the password or a seed is sent here. While the switch is off,
+   * wallet-api refuses such a finish with 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands.
+   * A passkey with PRF output registers a `prf` account as without the flag.
    */
-  async register(params?: { walletName?: string }): Promise<WalletApiAuthResult> {
+  async register(params?: { walletName?: string; allowPassword?: boolean }): Promise<WalletApiAuthResult> {
     const walletName = params?.walletName === undefined ? undefined : normalizeWalletName(params.walletName);
     // In parallel: the WebAuthn call must still run inside the user gesture's activation window.
     const [families, options] = await Promise.all([this.families(), this.deps.api.registerBegin()]);
@@ -128,7 +143,7 @@ export class WalletApiAuth {
       authenticatorAttachment: options.authenticatorSelection?.authenticatorAttachment,
       ...(walletName !== undefined ? { userName: walletName } : {}),
     });
-    const created = await this.confirmOrAbort(pending);
+    const created = await this.confirmOrAbort(pending, params?.allowPassword === true);
 
     let session: WalletSessionResponse;
     let recovered = false;
@@ -136,6 +151,7 @@ export class WalletApiAuth {
       session = await this.deps.api.registerFinish({
         challengeId: options.challengeId,
         response: created.attestation,
+        ...(created.prfOutput === undefined ? { seedProtection: 'password' as const } : {}),
       });
     } catch (error) {
       try {
@@ -147,6 +163,9 @@ export class WalletApiAuth {
       }
       recovered = true;
     }
+
+    // A password account: no seed on this device yet; the caller sets it up with PasswordWallet.create.
+    if (created.prfOutput === undefined) return { ...session, families, state: 'locked', addresses: [] };
 
     const keys = this.keysFromPrf(created.prfOutput);
     const slotKey = await this.slotKeyOf(created.prfSecond, session.accountId, created.credentialId);
@@ -301,6 +320,37 @@ export class WalletApiAuth {
     return result;
   }
 
+  /**
+   * The step-up of a password change (`PasswordWallet.changePassword`'s `assert`): one passkey assertion on the options
+   * of `POST wallet/seed/password/begin`. It returns the `AuthenticationResponseJSON` without PRF results; any PRF
+   * output the authenticator gives is wiped at once, and nothing about the password, a key or the seed is in it. With
+   * one allowed credential (or `credentialId`) the ceremony is pinned to it; a passkey the options do not allow is a
+   * `credential-mismatch` and nothing is returned.
+   *
+   * It needs no fresh user activation: the change derives Argon2id keys before it asks the passkey, which can outlast
+   * the activation of the user's tap; the browser decides whether its prompt needs one.
+   */
+  async seedPasswordAssertion(
+    options: WalletSeedPasswordBeginResponse,
+    credentialId?: Uint8Array,
+  ): Promise<WalletWebAuthnResponseJSON> {
+    if (options.rpId !== undefined) this.checkRpId(options.rpId);
+    const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
+    const pinned = credentialId ?? (allowed.length === 1 ? base64UrlDecode(allowed[0]) : undefined);
+
+    const assertion = await this.deps.ceremonies.assert({
+      challenge: base64UrlDecode(options.challenge),
+      credentialId: pinned,
+      continueCeremony: true,
+    });
+    wipeBytes(assertion.prfOutput, assertion.prfSecond);
+    const usedId = base64UrlEncode(assertion.credentialId);
+    if ((pinned && !equalBytes(assertion.credentialId, pinned)) || (allowed.length > 0 && !allowed.includes(usedId))) {
+      throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
+    }
+    return assertion.assertion;
+  }
+
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */
   async exportMnemonic(credentialId?: Uint8Array): Promise<string[]> {
     const active = this.deps.cache?.list().filter((entry) => entry.state === 'active') ?? [];
@@ -396,7 +446,7 @@ export class WalletApiAuth {
    */
   private async recoverRegistration(
     error: unknown,
-    created: CreatedSeedPasskey,
+    created: CreatedSeedPasskey | CreatedPasswordPasskey,
     pending: PendingSeedPasskey,
   ): Promise<WalletSessionResponse> {
     if (!mayHaveBeenStored(error)) {
@@ -619,9 +669,12 @@ export class WalletApiAuth {
     }
   }
 
-  private async confirmOrAbort(pending: PendingSeedPasskey): Promise<CreatedSeedPasskey> {
+  private async confirmOrAbort(
+    pending: PendingSeedPasskey,
+    allowPassword: boolean,
+  ): Promise<CreatedSeedPasskey | CreatedPasswordPasskey> {
     try {
-      return await pending.confirm();
+      return allowPassword ? await pending.confirm({ allowPassword: true }) : await pending.confirm();
     } catch (error) {
       await pending.abort();
       throw error;
