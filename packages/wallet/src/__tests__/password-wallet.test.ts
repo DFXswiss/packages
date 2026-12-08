@@ -319,6 +319,26 @@ describe('PasswordWallet', () => {
     expect(argon.count - before).toBe(3);
   });
 
+  it('sends the step-up assertion without PRF results, whatever shape the app gave it', async () => {
+    const { server, wallet } = setup();
+    await wallet.create(PASSWORD);
+    let changes = 0;
+    const sent = async (clientExtensionResults: unknown) => {
+      const response = { id: 'credential', response: { signature: 'c2ln' }, clientExtensionResults };
+      const [current, next] = changes++ % 2 === 0 ? [PASSWORD, NEW_PASSWORD] : [NEW_PASSWORD, PASSWORD];
+      await wallet.changePassword({ currentPassword: current, newPassword: next, assert: async () => response });
+      return (server.passwordChange as { response: Record<string, unknown> }).response;
+    };
+    expect(await sent({ prf: { results: { first: 'cHJmLW91dHB1dA' } }, credProps: { rk: true } })).toEqual({
+      id: 'credential',
+      response: { signature: 'c2ln' },
+      clientExtensionResults: { credProps: { rk: true } },
+    });
+    for (const shape of [null, [], 'x']) {
+      expect((await sent(shape)).clientExtensionResults).toEqual(shape);
+    }
+  });
+
   it('skips the private keys while wallet management is switched off, and passes on other failures', async () => {
     const { server, wallet } = setup();
     await wallet.create(PASSWORD);

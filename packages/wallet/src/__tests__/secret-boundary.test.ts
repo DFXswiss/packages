@@ -181,7 +181,18 @@ describe('secret boundary of the device flows', () => {
     await wallet.changePassword({
       currentPassword: PASSWORD,
       newPassword: NEW_PASSWORD,
-      assert: async () => ({ id: 'credential', response: { signature: 'c2ln' } }),
+      // An assertion the app serialised itself, PRF results included: they must not reach the request.
+      assert: async () => ({
+        id: 'credential',
+        response: { signature: 'c2ln' },
+        clientExtensionResults: { prf: { results: { first: base64UrlEncode(prfCopy) } }, credProps: { rk: true } },
+      }),
+    });
+    const passwordChange = server.requests.find((request) => request.url.endsWith('/v1/wallet/seed/password'));
+    expect(JSON.parse(passwordChange?.body as string).response).toEqual({
+      id: 'credential',
+      response: { signature: 'c2ln' },
+      clientExtensionResults: { credProps: { rk: true } },
     });
     await management.revealPrivateKey(server.wallets[0].id as string).catch(() => undefined);
     await imports.list();

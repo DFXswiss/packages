@@ -1270,8 +1270,10 @@ export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
 
 /**
  * Query of `GET /wallet/history/:id/receipt` (bearer): the PDF receipt of a history entry (`application/pdf`, as a
- * download). 400 `CurrencyInvalid`, `LanguageInvalid`, 404 `HistoryEntryNotFound`, 429 `ReceiptRateLimited` (shared
- * with the chain receipt).
+ * download). 400 `CurrencyInvalid`, `LanguageInvalid`, 403 `WalletFeatureDisabled` (`businessReceipts` or `dfxHistory`
+ * off), 404 `HistoryEntryNotFound`, 429 `ReceiptRateLimited` (shared with the chain receipt). A `send`, `receive` or
+ * `self` entry is answered by the chain receipt and so also with its answers: 403 `WalletFamilyDisabled`, 404
+ * `TransactionNotFound`, 409 `TransactionDropped`, 503 `PricesNotSynced`.
  */
 export interface WalletHistoryReceiptQuery {
   currency: WalletFiatCurrency;

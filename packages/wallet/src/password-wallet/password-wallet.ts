@@ -97,6 +97,17 @@ export interface PasswordWalletSession {
 /** Signs the step-up of a password change: a passkey assertion on these options, PRF results stripped. */
 export type PasswordChangeAssertion = (options: WalletSeedPasswordBeginResponse) => Promise<WalletWebAuthnResponseJSON>;
 
+/**
+ * The assertion without `clientExtensionResults.prf`: one the app serialised itself may still carry the PRF output, which
+ * never leaves the device (as `credentialToJSON` does for the passkey ceremonies).
+ */
+function withoutPrfResults(response: WalletWebAuthnResponseJSON): WalletWebAuthnResponseJSON {
+  const results = response['clientExtensionResults'];
+  if (results === null || typeof results !== 'object' || Array.isArray(results)) return response;
+  const { prf: _prf, ...rest } = results as Record<string, unknown>;
+  return { ...response, clientExtensionResults: rest };
+}
+
 interface ProtectedSecret {
   id: string;
   purpose: EncryptedSecretPurpose;
@@ -359,7 +370,7 @@ export class PasswordWallet {
     }
     this.stillUnlocked(generation);
     const options = await this.deps.api.seedPasswordBegin(this.session.token);
-    const response = await input.assert(options);
+    const response = withoutPrfResults(await input.assert(options));
     this.stillUnlocked(generation);
     await this.deps.api.changeSeedPassword({ slots, challengeId: options.challengeId, response }, this.session.token);
     if (this.dataKey) this.passphraseKey = newKey;
