@@ -138,7 +138,7 @@ export type { WalletSnapshot, SnapshotAsset, SnapshotBlocklists } from './provid
 export { PasskeyAuth, PasskeyRefusedError } from './session/passkey-auth';
 export type { WalletState, AuthResult, PasskeyRefusal, RegisterExtras, PasskeyAuthDeps } from './session/passkey-auth';
 export { WalletApiAuth } from './session/wallet-api-auth';
-export type { WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
+export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
   BitcoinSend,
   BitcoinSubmitError,
