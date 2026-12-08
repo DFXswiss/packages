@@ -17,10 +17,12 @@ import {
   EncryptedSecretRandom,
   EncryptedSecretUnreadableError,
   EncryptedSlot,
+  SecretSlotKey,
   SlotKey,
   addSlot,
   decryptSecret,
   encryptSecret,
+  slotRequest,
 } from '../encrypted-secret/encrypted-secret';
 import { wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -59,8 +61,11 @@ export interface ImportedWalletsDeps {
 export interface ImportedWalletsSession {
   token: string;
   walletAccountId: string;
-  /** Absent when the passkey gave no second PRF output: imports are unavailable then. */
-  slotKey?: SlotKey;
+  /**
+   * The key of this session's slots: the passkey's (second PRF output), or the password key of a password account
+   * (`PasswordWallet.slotKey()`, a `passphrase` slot). Absent when neither exists: imports are unavailable then.
+   */
+  slotKey?: SecretSlotKey;
 }
 
 /** One stored import as the list shows it. `readable` false when this passkey has no slot for it (or it is damaged). */
@@ -93,7 +98,7 @@ export class ImportedWallets {
   private readonly opening = new Map<string, Promise<OpenedImportedWallet>>();
   /** Imports removed in this session: an opening that was running drops what it built. */
   private readonly removed = new Set<string>();
-  private slotKey?: SlotKey;
+  private slotKey?: SecretSlotKey;
   /** Counts {@link wipe} calls, so an `open()` that was running during a lock drops what it built. */
   private generation = 0;
 
@@ -113,7 +118,7 @@ export class ImportedWallets {
     return this.slotKey !== undefined;
   }
 
-  private key(): SlotKey {
+  private key(): SecretSlotKey {
     if (!this.slotKey) {
       throw new WalletError('import-unavailable-no-prf', 'This passkey cannot open imported wallets');
     }
@@ -269,7 +274,7 @@ export class ImportedWallets {
       let stored: WalletImportedSeed;
       try {
         stored = await this.deps.api.createImportedSeed(
-          { id, payload, slots: slots.map((slot) => ({ ...slot, credentialId: slot.credentialId as string })) },
+          { id, payload, slots: slots.map(slotRequest) },
           this.session.token,
         );
       } catch (error) {
@@ -433,11 +438,7 @@ export class ImportedWallets {
       newKey,
       random: this.deps.random,
     });
-    await this.deps.api.addImportedSeedSlot(
-      id,
-      { ...slot, credentialId: slot.credentialId as string },
-      this.session.token,
-    );
+    await this.deps.api.addImportedSeedSlot(id, slotRequest(slot), this.session.token);
   }
 
   /** The imports this passkey alone can open: revoking it makes them unreadable (the app warns before). */

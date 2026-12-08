@@ -1,8 +1,26 @@
 import { useCallback, useMemo } from 'react';
+import { CustomFile } from '../definitions/file';
 import {
   WalletAddress,
+  WalletAddressWalletRequest,
   WalletApiPrices,
   WalletApiUrl,
+  WalletAssetRegistry,
+  WalletEncryptedSecret,
+  WalletList,
+  WalletListEntry,
+  WalletPortfolio,
+  WalletPortfolioHistory,
+  WalletPrivateKeyWalletRequest,
+  WalletReceiptQuery,
+  WalletSeedPasswordBeginResponse,
+  WalletSeedPasswordRequest,
+  WalletSeedPasswordResponse,
+  WalletSeedRequest,
+  WalletSeedState,
+  WalletSlotRequest,
+  WalletXpubWalletRequest,
+  walletReceiptQuery,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
   WalletBitcoinBalanceHistory,
@@ -19,7 +37,6 @@ import {
   WalletConfig,
   WalletCredential,
   WalletEncryptedSlot,
-  WalletEncryptedSlotRequest,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletImportedSeed,
@@ -27,7 +44,7 @@ import {
   WalletImportedSeedRequest,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
-import { CallConfig, useApi } from './api.hook';
+import { CallConfig, ResponseType, useApi } from './api.hook';
 
 /** wallet-api (`/v1/wallet/*`) for the passkey wallet screens. */
 export interface WalletApiInterface {
@@ -70,9 +87,38 @@ export interface WalletApiInterface {
   /** The account's imported seeds: ciphertexts made on the device, opened only there. */
   getImportedSeeds: () => Promise<WalletImportedSeedList>;
   createImportedSeed: (request: WalletImportedSeedRequest) => Promise<WalletImportedSeed>;
-  addImportedSeedSlot: (id: string, slot: WalletEncryptedSlotRequest) => Promise<WalletEncryptedSlot>;
+  addImportedSeedSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
   deleteImportedSeed: (id: string) => Promise<void>;
   deleteImportedSeedSlot: (id: string, slotId: string) => Promise<void>;
+  /**
+   * The supported networks and assets (`GET wallet/assets`, public). Like every call of a feature that is switched off,
+   * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
+   */
+  getAssets: () => Promise<WalletAssetRegistry>;
+  /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
+  getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
+  /** The pre-computed value history, at most 120 points (`GET wallet/portfolio/history`). */
+  getPortfolioHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletPortfolioHistory>;
+  /** The PDF receipt of an own Bitcoin transaction (switch `chainReceipts`); `data` is the PDF. */
+  getBitcoinTransactionReceipt: (
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    query: WalletReceiptQuery,
+  ) => Promise<CustomFile>;
+  /** Seed protection and the device-encrypted seed of a password account (switch `passwordWallet`). */
+  getWalletSeed: () => Promise<WalletSeedState>;
+  storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
+  beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
+  changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
+  /** The wallets of the account (switch `walletManagement`). */
+  getWallets: () => Promise<WalletList>;
+  createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
+  createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
+  /** Built on the device by `@dfx.swiss/wallet` (`buildPrivateKeyWalletRequest`): the key only leaves it encrypted. */
+  createPrivateKeyWallet: (request: WalletPrivateKeyWalletRequest) => Promise<WalletListEntry>;
+  addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
+  deleteWalletSlot: (id: string, slotId: string) => Promise<void>;
+  deleteWallet: (id: string) => Promise<void>;
 }
 
 /**
@@ -197,7 +243,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const addImportedSeedSlot = useCallback(
-    (id: string, slot: WalletEncryptedSlotRequest) =>
+    (id: string, slot: WalletSlotRequest) =>
       sessionCall<WalletEncryptedSlot>({ url: WalletApiUrl.importedSeedSlots(id), method: 'POST', data: slot }),
     [sessionCall],
   );
@@ -213,8 +259,118 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getAssets = useCallback(
+    () => publicCall<WalletAssetRegistry>({ url: WalletApiUrl.assets, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getPortfolio = useCallback(
+    (currency: WalletFiatCurrency) =>
+      sessionCall<WalletPortfolio>({
+        url: `${WalletApiUrl.portfolio}?currency=${encodeURIComponent(currency)}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getPortfolioHistory = useCallback(
+    (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      sessionCall<WalletPortfolioHistory>({
+        url: `${WalletApiUrl.portfolioHistory}?currency=${encodeURIComponent(currency)}&period=${encodeURIComponent(period)}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getBitcoinTransactionReceipt = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string, query: WalletReceiptQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.bitcoinTransactionReceipt(blockchain, txid)}${walletReceiptQuery(query)}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getWalletSeed = useCallback(
+    () => sessionCall<WalletSeedState>({ url: WalletApiUrl.seed, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const storeWalletSeed = useCallback(
+    (request: WalletSeedRequest) =>
+      sessionCall<WalletEncryptedSecret>({ url: WalletApiUrl.seed, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const beginSeedPasswordChange = useCallback(
+    () => sessionCall<WalletSeedPasswordBeginResponse>({ url: WalletApiUrl.seedPasswordBegin, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const changeSeedPassword = useCallback(
+    (request: WalletSeedPasswordRequest) =>
+      sessionCall<WalletSeedPasswordResponse>({ url: WalletApiUrl.seedPassword, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getWallets = useCallback(
+    () => sessionCall<WalletList>({ url: WalletApiUrl.wallets, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const createAddressWallet = useCallback(
+    (request: WalletAddressWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsAddresses, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const createXpubWallet = useCallback(
+    (request: WalletXpubWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsXpub, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const createPrivateKeyWallet = useCallback(
+    (request: WalletPrivateKeyWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsPrivateKey, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const addWalletSlot = useCallback(
+    (id: string, slot: WalletSlotRequest) =>
+      sessionCall<WalletEncryptedSlot>({ url: WalletApiUrl.walletSlots(id), method: 'POST', data: slot }),
+    [sessionCall],
+  );
+
+  const deleteWalletSlot = useCallback(
+    (id: string, slotId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.walletSlotDelete(id, slotId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const deleteWallet = useCallback(
+    (id: string) => sessionCall<void>({ url: WalletApiUrl.walletDelete(id), method: 'POST' }),
+    [sessionCall],
+  );
+
   return useMemo(
     () => ({
+      getAssets,
+      getPortfolio,
+      getPortfolioHistory,
+      getBitcoinTransactionReceipt,
+      getWalletSeed,
+      storeWalletSeed,
+      beginSeedPasswordChange,
+      changeSeedPassword,
+      getWallets,
+      createAddressWallet,
+      createXpubWallet,
+      createPrivateKeyWallet,
+      addWalletSlot,
+      deleteWalletSlot,
+      deleteWallet,
       getConfig,
       getPrices,
       getBtcPriceHistory,
@@ -235,6 +391,21 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       deleteImportedSeedSlot,
     }),
     [
+      getAssets,
+      getPortfolio,
+      getPortfolioHistory,
+      getBitcoinTransactionReceipt,
+      getWalletSeed,
+      storeWalletSeed,
+      beginSeedPasswordChange,
+      changeSeedPassword,
+      getWallets,
+      createAddressWallet,
+      createXpubWallet,
+      createPrivateKeyWallet,
+      addWalletSlot,
+      deleteWalletSlot,
+      deleteWallet,
       getConfig,
       getPrices,
       getBtcPriceHistory,

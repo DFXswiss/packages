@@ -1,6 +1,24 @@
+import { CustomFile } from '../definitions/file';
 import {
   WalletAddress,
+  WalletAddressWalletRequest,
   WalletApiUrl,
+  WalletAssetRegistry,
+  WalletEncryptedSecret,
+  WalletList,
+  WalletListEntry,
+  WalletPortfolio,
+  WalletPortfolioHistory,
+  WalletPrivateKeyWalletRequest,
+  WalletReceiptQuery,
+  WalletSeedPasswordBeginResponse,
+  WalletSeedPasswordRequest,
+  WalletSeedPasswordResponse,
+  WalletSeedRequest,
+  WalletSeedState,
+  WalletSlotRequest,
+  WalletXpubWalletRequest,
+  walletReceiptQuery,
   WalletAuthenticateBeginResponse,
   WalletAuthenticateFinishRequest,
   WalletBitcoinAccount,
@@ -21,7 +39,6 @@ import {
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEncryptedSlot,
-  WalletEncryptedSlotRequest,
   WalletEvmRpcRequest,
   WalletFiatCurrency,
   WalletHistoryPeriod,
@@ -253,11 +270,8 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.importedSeeds, method: 'POST', data: request }, token);
   }
 
-  async addImportedSeedSlot(
-    id: string,
-    slot: WalletEncryptedSlotRequest,
-    token?: string,
-  ): Promise<WalletEncryptedSlot> {
+  /** A `passphrase` slot needs the switch `passwordWallet` (at most one per import). */
+  async addImportedSeedSlot(id: string, slot: WalletSlotRequest, token?: string): Promise<WalletEncryptedSlot> {
     return this.sessionCall({ url: WalletApiUrl.importedSeedSlots(id), method: 'POST', data: slot }, token);
   }
 
@@ -267,6 +281,103 @@ export class WalletApi {
 
   async deleteImportedSeedSlot(id: string, slotId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.importedSeedSlotDelete(id, slotId), method: 'POST' }, token);
+  }
+
+  // --- Asset registry, portfolio, receipts -----------------------------------------------------------------
+
+  /** The supported networks and assets (`GET wallet/assets`, public; switch `assetList`). */
+  async assets(): Promise<WalletAssetRegistry> {
+    return this.publicCall({ url: WalletApiUrl.assets, method: 'GET' });
+  }
+
+  /** Balances and values of every wallet of the account in `currency` (switch `portfolioHistory`). */
+  async portfolio(currency: WalletFiatCurrency, token?: string): Promise<WalletPortfolio> {
+    return this.sessionCall(
+      { url: `${WalletApiUrl.portfolio}${Utils.buildQuery({ currency })}`, method: 'GET' },
+      token,
+    );
+  }
+
+  /** The pre-computed value history of the account (at most 120 points; switch `portfolioHistory`). */
+  async portfolioHistory(
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+    token?: string,
+  ): Promise<WalletPortfolioHistory> {
+    return this.sessionCall(
+      { url: `${WalletApiUrl.portfolioHistory}${Utils.buildQuery({ currency, period })}`, method: 'GET' },
+      token,
+    );
+  }
+
+  /** The PDF receipt of an own Bitcoin transaction (switch `chainReceipts`); `data` is the PDF. */
+  async bitcoinTransactionReceipt(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    query: WalletReceiptQuery,
+    token?: string,
+  ): Promise<CustomFile> {
+    return this.sessionCall(
+      {
+        url: `${WalletApiUrl.bitcoinTransactionReceipt(blockchain, txid)}${walletReceiptQuery(query)}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      },
+      token,
+    );
+  }
+
+  // --- Password wallet (bearer; switch `passwordWallet`) ----------------------------------------------------
+
+  /** The seed protection of the account and its stored, device-encrypted seed (null for `prf`). */
+  async walletSeed(token?: string): Promise<WalletSeedState> {
+    return this.sessionCall({ url: WalletApiUrl.seed, method: 'GET' }, token);
+  }
+
+  /** Stores the wallet seed of a `password` account, once; the ciphertext is made on the device. */
+  async storeWalletSeed(request: WalletSeedRequest, token?: string): Promise<WalletEncryptedSecret> {
+    return this.sessionCall({ url: WalletApiUrl.seed, method: 'POST', data: request }, token);
+  }
+
+  /** Request options of the passkey assertion a password change needs (step-up). */
+  async seedPasswordBegin(token?: string): Promise<WalletSeedPasswordBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.seedPasswordBegin, method: 'POST' }, token);
+  }
+
+  /** Replaces every passphrase slot of the account at once (re-wrapped on the device under the new password). */
+  async changeSeedPassword(request: WalletSeedPasswordRequest, token?: string): Promise<WalletSeedPasswordResponse> {
+    return this.sessionCall({ url: WalletApiUrl.seedPassword, method: 'POST', data: request }, token);
+  }
+
+  // --- Wallet management (bearer; switch `walletManagement`) ------------------------------------------------
+
+  async wallets(token?: string): Promise<WalletList> {
+    return this.sessionCall({ url: WalletApiUrl.wallets, method: 'GET' }, token);
+  }
+
+  async createAddressWallet(request: WalletAddressWalletRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletsAddresses, method: 'POST', data: request }, token);
+  }
+
+  async createXpubWallet(request: WalletXpubWalletRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletsXpub, method: 'POST', data: request }, token);
+  }
+
+  /** A private-key wallet; the key only ever leaves the device encrypted (`@dfx.swiss/wallet`). */
+  async createPrivateKeyWallet(request: WalletPrivateKeyWalletRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletsPrivateKey, method: 'POST', data: request }, token);
+  }
+
+  async addWalletSlot(id: string, slot: WalletSlotRequest, token?: string): Promise<WalletEncryptedSlot> {
+    return this.sessionCall({ url: WalletApiUrl.walletSlots(id), method: 'POST', data: slot }, token);
+  }
+
+  async deleteWalletSlot(id: string, slotId: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.walletSlotDelete(id, slotId), method: 'POST' }, token);
+  }
+
+  async deleteWallet(id: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
   }
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
