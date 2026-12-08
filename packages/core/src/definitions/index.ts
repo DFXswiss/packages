@@ -176,6 +176,7 @@ export type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
 } from './kyc-client';
 export { LanguageUrl } from './language';

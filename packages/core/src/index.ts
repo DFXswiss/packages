@@ -267,6 +267,7 @@ export type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
   // Language
   Language,

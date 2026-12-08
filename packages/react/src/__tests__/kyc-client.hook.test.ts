@@ -19,32 +19,33 @@ import type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
   PaymentSummaryQuery,
 } from '../index';
 
 const originalFetch = globalThis.fetch;
 const mockFetch = jest.fn();
-const summaryFrom = new Date('2026-12-01T10:15:30.000Z');
-const summaryTo = new Date('2026-12-03T18:45:00.000Z');
+const summaryFrom = '2026-12-01T10:15:30.000Z';
+const summaryTo = '2026-12-03T18:45:00.000Z';
 const summaryCurrency: PaymentSummaryCurrency = 'CHF';
+const summaryDays: PaymentSummaryDays[] = [30, 90, 365];
 const summaryGranularity: PaymentSummaryGranularity = 'week';
 const assetBreakdown: PaymentSummaryBreakdown = { key: 'BTC', volume: '1000.00', transactions: 2 };
 const summaryBucket: PaymentSummaryBucket = {
-  from: summaryFrom.toISOString(),
-  to: summaryTo.toISOString(),
+  from: summaryFrom,
+  to: summaryTo,
   volume: { buy: '1000.00', sell: '234.50', total: '1234.50' },
   transactions: { buy: 2, sell: 1, swap: 1, total: 4 },
 };
 const summaryQuery: PaymentSummaryQuery = {
-  from: summaryFrom,
-  to: summaryTo,
+  days: 90,
   currency: summaryCurrency,
   granularity: summaryGranularity,
 };
 const summary: PaymentSummary = {
-  from: summaryFrom.toISOString(),
-  to: summaryTo.toISOString(),
+  from: summaryFrom,
+  to: summaryTo,
   currency: summaryCurrency,
   granularity: summaryGranularity,
   volume: '1234.50',
@@ -162,9 +163,21 @@ describe('useKycClient call configuration', () => {
 
     await expect(useKycClient().getPaymentSummary('company-token', summaryQuery)).resolves.toEqual(summary);
     expect(call).toHaveBeenCalledWith({
-      url:
-        'kyc/client/payments/summary?from=2026-12-01T10%3A15%3A30.000Z&to=2026-12-03T18%3A45%3A00.000Z' +
-        '&currency=CHF&granularity=week',
+      url: 'kyc/client/payments/summary?days=90&currency=CHF&granularity=week',
+      method: 'GET',
+      version: 'v2',
+      token: 'company-token',
+      skipAuthHandling: true,
+    });
+  });
+
+  it.each(summaryDays)('requests the exact %i-day payment summary period', async (days) => {
+    const call = mockApiCall().mockResolvedValue(summary);
+
+    await useKycClient().getPaymentSummary('company-token', { ...summaryQuery, days });
+
+    expect(call).toHaveBeenCalledWith({
+      url: `kyc/client/payments/summary?days=${days}&currency=CHF&granularity=week`,
       method: 'GET',
       version: 'v2',
       token: 'company-token',

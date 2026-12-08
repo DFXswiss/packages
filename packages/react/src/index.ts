@@ -257,6 +257,7 @@ export type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
 } from './definitions/kyc-client';
 export {

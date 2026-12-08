@@ -59,8 +59,7 @@ export function useKycClient(): KycClientInterface {
       if (!token) throw new Error('No company token provided');
 
       const params = Utils.buildQuery({
-        from: query.from,
-        to: query.to,
+        days: query.days,
         currency: query.currency,
         granularity: query.granularity,
       });

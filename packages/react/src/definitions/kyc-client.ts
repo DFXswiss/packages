@@ -7,5 +7,6 @@ export type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
 } from '@dfx.swiss/core';
