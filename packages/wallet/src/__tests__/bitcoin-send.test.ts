@@ -460,6 +460,26 @@ describe('BitcoinSend', () => {
       rates: {} as never,
     });
     await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    // The prepare wallet-api made is never signed: it is released.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', serverPrepare().prepareId, undefined);
+  });
+
+  it('releases the prepare when fees() fails, and passes the failure on', async () => {
+    const api = fakeApi(serverPrepare());
+    const down = new Error('fees unavailable');
+    api.bitcoinFees.mockRejectedValueOnce(down);
+    await expect(sender(api).send(PARAMS, CONFIRM)).rejects.toBe(down);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('passes a refused prepare on without a release, also when fees() fails as well', async () => {
+    const api = fakeApi(serverPrepare());
+    const refused = new Error('422 InsufficientFunds');
+    api.bitcoinPrepare.mockRejectedValueOnce(refused);
+    api.bitcoinFees.mockRejectedValueOnce(new Error('fees unavailable'));
+    await expect(sender(api).prepare(PARAMS)).rejects.toBe(refused);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
   it('accepts a fees() class rate above 1000 sat/vB and bounds the fee by it, not by 1000', async () => {

@@ -341,9 +341,10 @@ wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes
 submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
 next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
 refuses with 404 `PrepareNotFound` (not this wallet's, or unknown) and 409 `PrepareAlreadySubmitted` (a submitted
-payment is never released). `send()` and `prepare()` release by themselves, best-effort, every payment they will not
-submit: the user declines or `confirm` throws, this device refuses the server's PSBT (`prepare-mismatch`), or signing
-fails (`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
+payment is never released); 503 `SpendLockBusy` means try again. `send()` and `prepare()` release by themselves,
+best-effort, every payment they will not submit: the `fees()` rate of the chosen class is missing or cannot be read,
+this device refuses the server's PSBT (`prepare-mismatch`), the user declines or `confirm` throws, or signing fails
+(`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api

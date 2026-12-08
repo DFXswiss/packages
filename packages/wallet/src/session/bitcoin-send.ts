@@ -218,21 +218,27 @@ export class BitcoinSend {
 
   /**
    * Prepares the payment on the server and verifies the answer on this device. For `fast`/`normal`/`slow` the
-   * current `fees()` rate of that choice is fetched alongside and bounds the fee.
+   * current `fees()` rate of that choice is fetched alongside and bounds the fee. When the rate is missing or the
+   * device refuses the answer, the prepare is released on wallet-api ({@link cancel}) before the error is thrown.
    */
   async prepare(params: BitcoinSendParams): Promise<PreparedBitcoinSend> {
     const request = prepareRequest(params);
     const choice = request.feeRateSatPerVb === undefined ? request.feeRate : undefined;
-    const [fees, prepare] = await Promise.all([
+    // Both are awaited to the end: a prepare wallet-api made is released when anything else fails.
+    const [feesResult, prepareResult] = await Promise.allSettled([
       choice !== undefined ? this.fees() : Promise.resolve(undefined),
       this.options.api.bitcoinPrepare(this.blockchain, request, this.options.token),
     ]);
-    const feeRate: BitcoinFeeRateBound =
-      choice !== undefined
-        ? { satPerVb: feeRateOfChoice(fees, choice), exact: false }
-        : { satPerVb: request.feeRateSatPerVb as number, exact: true };
+    if (prepareResult.status === 'rejected') throw prepareResult.reason;
+    const prepare = prepareResult.value;
+    let feeRate: BitcoinFeeRateBound;
     let summary: ReturnType<typeof verifyBitcoinPrepare>;
     try {
+      if (feesResult.status === 'rejected') throw feesResult.reason;
+      feeRate =
+        choice !== undefined
+          ? { satPerVb: feeRateOfChoice(feesResult.value, choice), exact: false }
+          : { satPerVb: request.feeRateSatPerVb as number, exact: true };
       summary = verifyBitcoinPrepare(this.options.keys, prepare, {
         blockchain: this.blockchain,
         addresses: params.addresses,
@@ -244,7 +250,7 @@ export class BitcoinSend {
         scan: this.options.scan,
       });
     } catch (error) {
-      // This device never signs it: release its coins on wallet-api instead of leaving them reserved.
+      // No fee bound, or a PSBT this device refuses: it is never signed, so its coins are released on wallet-api.
       await this.release(prepare.prepareId);
       throw error;
     }
@@ -256,8 +262,9 @@ export class BitcoinSend {
    * for the next prepare at once instead of keeping them reserved for the prepare's lifetime, and a later submit of it
    * is refused (410 `PrepareExpired`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (a submitted payment is never released). `send()` and `prepare()`
-   * call it by themselves, best-effort, for every payment they will not submit: the user declines or `confirm` throws,
-   * this device refuses the server's PSBT, or signing fails.
+   * call it by themselves, best-effort, for every payment they will not submit: the `fees()` rate of the chosen class
+   * is missing or cannot be read, this device refuses the server's PSBT, the user declines or `confirm` throws, or
+   * signing fails. 503 `SpendLockBusy` (try again) is passed on like any refusal.
    */
   cancel(prepareId: string): Promise<void> {
     return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);

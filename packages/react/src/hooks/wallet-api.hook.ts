@@ -62,7 +62,10 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
-  /** Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. */
+  /**
+   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
   registerBitcoinDescriptor: (

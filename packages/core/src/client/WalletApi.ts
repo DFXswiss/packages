@@ -224,7 +224,8 @@ export class WalletApi {
 
   /**
    * Releases a prepared payment that will not be submitted (`POST prepare/:prepareId/cancel`, 204): its coins are free
-   * for the next prepare at once. Repeating it answers the same; 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`.
+   * for the next prepare at once. Repeating it answers the same; 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`,
+   * 503 `SpendLockBusy` (try again).
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
