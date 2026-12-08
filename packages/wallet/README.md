@@ -337,6 +337,14 @@ number of at least 1 without that cap, so a class above 1000 sat/vB is the bound
 it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
+wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
+submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
+next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
+refuses with 404 `PrepareNotFound` (not this wallet's, or unknown) and 409 `PrepareAlreadySubmitted` (a submitted
+payment is never released). `send()` and `prepare()` release by themselves, best-effort, every payment they will not
+submit: the user declines or `confirm` throws, this device refuses the server's PSBT (`prepare-mismatch`), or signing
+fails (`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
@@ -356,7 +364,7 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
-  prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
   `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:

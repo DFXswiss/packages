@@ -156,6 +156,33 @@ describe('WalletApi passkeys', () => {
   });
 });
 
+describe('WalletApi release of a prepared Bitcoin payment (through the package root)', () => {
+  it('posts the cancel route with the explicit or stored wallet session, the id encoded', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const root = await import('../index');
+    expect(root.WalletApiUrl.bitcoinCancelPrepare('BitcoinRegtest', 'p/1')).toBe(
+      'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/cancel',
+    );
+    const mock = createMockHttpClient(undefined);
+    const api = new root.WalletApi(mock);
+
+    await expect(api.bitcoinCancelPrepare('BitcoinRegtest', 'p-1', 'explicit')).resolves.toBeUndefined();
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/prepare/p-1/cancel',
+      method: 'POST',
+      token: 'explicit',
+    });
+
+    api.setSessionToken('stored');
+    await api.bitcoinCancelPrepare('BitcoinRegtest', 'p/1');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/cancel',
+      method: 'POST',
+      token: 'stored',
+    });
+  });
+});
+
 describe('WalletApi sign-out (through the package root)', () => {
   it('posts wallet/logout with the explicit or stored wallet session, never without the route', async () => {
     // Imported the way a consumer does, so a missing export fails this test.
@@ -310,13 +337,6 @@ describe('WalletApi Bitcoin', () => {
       method: 'POST',
       data: { prepareId: 'p', transactionHex: '00' },
       token: 'other',
-    });
-
-    await api.bitcoinCancelPrepare('BitcoinRegtest', 'p/1');
-    expect(lastCall(mock)).toEqual({
-      url: 'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/cancel',
-      method: 'POST',
-      token: 's',
     });
   });
 

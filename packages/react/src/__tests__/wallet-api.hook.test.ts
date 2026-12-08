@@ -82,10 +82,6 @@ describe('useWalletApi', () => {
     expect(lastCall()[0]).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/submit$/);
     expect(JSON.parse(lastCall()[1].body as string)).toEqual({ prepareId: 'p', psbt: 'cHNidP8=' });
 
-    await api.cancelBitcoinSend('BitcoinRegtest', 'p');
-    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p\/cancel$/);
-    expect(lastCall()[1].method).toBe('POST');
-
     await api.upsertAddress({ chain: 'bitcoin', address: 'bcrt1q…' });
     expect(lastCall()[1].method).toBe('PUT');
     await api.getCredentials();
@@ -117,6 +113,15 @@ describe('useWalletApi', () => {
     expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/balance-history$/);
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual(request);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
+  it('releases a prepared Bitcoin payment with the wallet session (through the package root)', async () => {
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    await rootUseWalletApi('wallet-session').cancelBitcoinSend('BitcoinRegtest', 'p-1');
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p-1\/cancel$/);
+    expect(init.method).toBe('POST');
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 

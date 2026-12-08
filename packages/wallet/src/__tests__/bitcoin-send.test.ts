@@ -401,6 +401,8 @@ describe('BitcoinSend', () => {
     const send = sender(api);
     await expect(send.send(PARAMS, CONFIRM)).rejects.toMatchObject({ code: 'txid-mismatch' });
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    // Never signed, so never submitted: its coins are released on wallet-api.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an inflated fee with a matching lower change before asking the user', async () => {
