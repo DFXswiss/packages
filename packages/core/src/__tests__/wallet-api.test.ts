@@ -33,6 +33,63 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+describe('WalletApi imported seeds and descriptors (M-03 part B)', () => {
+  // Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call").
+  const { WalletApi: RootWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+
+  it('sends the wallet session to every route, explicit token first', async () => {
+    const mock = createMockHttpClient({});
+    const api = new RootWalletApi(mock);
+    api.setSessionToken('wallet-token');
+    const slot = {
+      v: 1 as const,
+      id: 's',
+      kind: 'passkey-prf' as const,
+      credentialId: 'c',
+      nonce: 'n',
+      wrappedKey: 'w',
+    };
+    const seed = {
+      id: 'i',
+      payload: { v: 1 as const, alg: 'A256GCM' as const, nonce: 'n', ciphertext: 'x' },
+      slots: [slot],
+    };
+
+    await api.bitcoinRegisterDescriptor('BitcoinRegtest', { descriptor: 'd', importId: 'i' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/descriptor',
+      method: 'POST',
+      data: { descriptor: 'd', importId: 'i' },
+      token: 'wallet-token',
+    });
+    await api.importedSeeds();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/imported-seeds', method: 'GET', token: 'wallet-token' });
+    await api.createImportedSeed(seed, 'other');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/imported-seeds', method: 'POST', data: seed, token: 'other' });
+    await api.addImportedSeedSlot('i', slot);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/imported-seeds/i/slots',
+      method: 'POST',
+      data: slot,
+      token: 'wallet-token',
+    });
+    await api.deleteImportedSeed('i');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/imported-seeds/i/delete', method: 'POST', token: 'wallet-token' });
+    await api.deleteImportedSeedSlot('i', 's');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/imported-seeds/i/slots/s/delete',
+      method: 'POST',
+      token: 'wallet-token',
+    });
+  });
+
+  it('keeps caller ids inside wallet/', async () => {
+    const api = new RootWalletApi(createMockHttpClient({}));
+    await expect(api.deleteImportedSeed('..')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.deleteImportedSeedSlot('i', '.')).rejects.toThrow('Path segment leaves wallet-api');
+  });
+});
+
 describe('WalletApi passkeys', () => {
   it('keeps the ceremonies public and sends the wallet-api bodies', async () => {
     const mock = createMockHttpClient({});

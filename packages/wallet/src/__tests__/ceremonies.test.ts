@@ -1,5 +1,6 @@
 import type { WalletEnv } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
+import { prfInputEncryptedSecretV1 } from '../encrypted-secret/encrypted-secret';
 import { CeremonyCredentials, CeremonyWindow, PasskeyCeremonies } from '../passkey/ceremonies';
 import {
   CeremonySupersededError,
@@ -71,7 +72,12 @@ function attestationCredential(input: {
   } as unknown as PublicKeyCredential;
 }
 
-function assertionCredential(input: { id?: Uint8Array; prf?: Uint8Array; flags?: number }): PublicKeyCredential {
+function assertionCredential(input: {
+  id?: Uint8Array;
+  prf?: Uint8Array;
+  second?: Uint8Array;
+  flags?: number;
+}): PublicKeyCredential {
   const authenticatorData = new Uint8Array(37);
   authenticatorData[32] = input.flags ?? 0;
   return {
@@ -85,9 +91,53 @@ function assertionCredential(input: { id?: Uint8Array; prf?: Uint8Array; flags?:
       signature: new Uint8Array([3]).buffer,
       userHandle: null,
     },
-    getClientExtensionResults: () => (input.prf ? { prf: { results: { first: input.prf } } } : {}),
+    getClientExtensionResults: () =>
+      input.prf ? { prf: { results: { first: input.prf, ...(input.second ? { second: input.second } : {}) } } } : {},
   } as unknown as PublicKeyCredential;
 }
+
+describe('second PRF output for the imported seeds (M-03 part B)', () => {
+  const SECOND = new Uint8Array(32).fill(0x5e);
+  const evalOf = (options: CredentialRequestOptions) =>
+    (options.publicKey?.extensions as { prf: { eval: { first: Uint8Array; second: Uint8Array } } }).prf.eval;
+
+  it('asks for both PRF inputs in one assertion when asked to, and returns the second output', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A, second: SECOND });
+    const assertion = await ceremonies(credentials).assert({ challenge: new Uint8Array(32), withSlotKey: true });
+    expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1(), second: prfInputEncryptedSecretV1() });
+    expect(assertion.prfSecond).toEqual(SECOND);
+    expect(JSON.stringify(assertion.assertion)).not.toContain('second');
+  });
+
+  it('asks for the wallet PRF input only by default', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    await ceremonies(credentials).assert({ challenge: new Uint8Array(32) });
+    expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1() });
+  });
+
+  it('leaves the second output out when the authenticator gives none', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    const input = { challenge: new Uint8Array(32), withSlotKey: true };
+    expect(await ceremonies(credentials).assert(input)).not.toHaveProperty('prfSecond');
+    credentials.nextGet = assertionCredential({ prf: PRF_A, second: new Uint8Array(0) });
+    expect(await ceremonies(credentials).assert(input)).not.toHaveProperty('prfSecond');
+  });
+
+  it('returns the second output from the confirming tap of a registration', async () => {
+    for (const second of [SECOND, undefined]) {
+      const credentials = new FakeCredentials();
+      credentials.nextCreate = attestationCredential({ prf: PRF_A });
+      const pending = await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32) });
+      credentials.nextGet = assertionCredential({ prf: PRF_A, second });
+      const created = await pending.confirm();
+      expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1(), second: prfInputEncryptedSecretV1() });
+      expect(created.prfSecond).toEqual(second);
+    }
+  });
+});
 
 function ceremonies(credentials: FakeCredentials, win = fakeWindow(), env: WalletEnv = 'prd'): PasskeyCeremonies {
   return new PasskeyCeremonies(env, credentials, win);

@@ -8,6 +8,8 @@ import {
   WalletBitcoinBalanceHistory,
   WalletBitcoinBalanceHistoryRequest,
   WalletBitcoinBlockchain,
+  WalletBitcoinDescriptorRequest,
+  WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
@@ -16,8 +18,13 @@ import {
   WalletBtcPricePoint,
   WalletConfig,
   WalletCredential,
+  WalletEncryptedSlot,
+  WalletEncryptedSlotRequest,
   WalletFiatCurrency,
   WalletHistoryPeriod,
+  WalletImportedSeed,
+  WalletImportedSeedList,
+  WalletImportedSeedRequest,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, useApi } from './api.hook';
@@ -55,6 +62,17 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
+  /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
+  registerBitcoinDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinDescriptorRequest,
+  ) => Promise<WalletBitcoinDescriptorResponse>;
+  /** The account's imported seeds: ciphertexts made on the device, opened only there. */
+  getImportedSeeds: () => Promise<WalletImportedSeedList>;
+  createImportedSeed: (request: WalletImportedSeedRequest) => Promise<WalletImportedSeed>;
+  addImportedSeedSlot: (id: string, slot: WalletEncryptedSlotRequest) => Promise<WalletEncryptedSlot>;
+  deleteImportedSeed: (id: string) => Promise<void>;
+  deleteImportedSeedSlot: (id: string, slotId: string) => Promise<void>;
 }
 
 /**
@@ -157,6 +175,44 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const registerBitcoinDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinDescriptorRequest) =>
+      sessionCall<WalletBitcoinDescriptorResponse>({
+        url: WalletApiUrl.bitcoinDescriptor(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getImportedSeeds = useCallback(
+    () => sessionCall<WalletImportedSeedList>({ url: WalletApiUrl.importedSeeds, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const createImportedSeed = useCallback(
+    (request: WalletImportedSeedRequest) =>
+      sessionCall<WalletImportedSeed>({ url: WalletApiUrl.importedSeeds, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const addImportedSeedSlot = useCallback(
+    (id: string, slot: WalletEncryptedSlotRequest) =>
+      sessionCall<WalletEncryptedSlot>({ url: WalletApiUrl.importedSeedSlots(id), method: 'POST', data: slot }),
+    [sessionCall],
+  );
+
+  const deleteImportedSeed = useCallback(
+    (id: string) => sessionCall<void>({ url: WalletApiUrl.importedSeedDelete(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const deleteImportedSeedSlot = useCallback(
+    (id: string, slotId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.importedSeedSlotDelete(id, slotId), method: 'POST' }),
+    [sessionCall],
+  );
+
   return useMemo(
     () => ({
       getConfig,
@@ -171,6 +227,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
+      registerBitcoinDescriptor,
+      getImportedSeeds,
+      createImportedSeed,
+      addImportedSeedSlot,
+      deleteImportedSeed,
+      deleteImportedSeedSlot,
     }),
     [
       getConfig,
@@ -185,6 +247,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
+      registerBitcoinDescriptor,
+      getImportedSeeds,
+      createImportedSeed,
+      addImportedSeedSlot,
+      deleteImportedSeed,
+      deleteImportedSeedSlot,
     ],
   );
 }

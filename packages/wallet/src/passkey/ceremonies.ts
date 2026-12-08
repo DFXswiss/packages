@@ -1,6 +1,7 @@
 import type { WalletEnv } from '../config/environment';
 import { rpIdFor } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
+import { prfInputEncryptedSecretV1 } from '../encrypted-secret/encrypted-secret';
 import { equalBytes } from '../util/bytes';
 import { randomBytes } from '../util/random';
 import { CeremonyGate, CeremonyRun } from './ceremony-gate';
@@ -54,6 +55,8 @@ export interface CreatedSeedPasskey {
   /** The confirming `get()` result serialized for the API (PRF results stripped). */
   assertion: WebAuthnJson;
   prfOutput: Uint8Array;
+  /** Second PRF output (`prfInputEncryptedSecretV1`): the key of the imported seeds' slots (M-03 part B), if given. */
+  prfSecond?: Uint8Array;
   attachment: AuthenticatorAttachment | null;
   transports: string[];
 }
@@ -63,8 +66,21 @@ export interface SeedAssertion {
   /** The `get()` result serialized for the API (PRF results stripped). */
   assertion: WebAuthnJson;
   prfOutput?: Uint8Array;
+  /** Second PRF output for the imported seeds' slot key, when the authenticator gives it. */
+  prfSecond?: Uint8Array;
   backupEligible: boolean;
   backedUp: boolean;
+}
+
+/**
+ * The PRF inputs of a ceremony that reads the seed: `first` derives the passkey wallet (v1, frozen); `second`, only
+ * when the caller opens a session that uses imported seeds, the slot key of those (one tap yields both).
+ */
+function prfInputs(withSecond: boolean): PrfClientInputs {
+  const evaluation = withSecond
+    ? { first: prfInputV1(), second: prfInputEncryptedSecretV1() }
+    : { first: prfInputV1() };
+  return { prf: { eval: evaluation } } as PrfClientInputs;
 }
 
 const TIMEOUT_MS = 300_000;
@@ -91,12 +107,16 @@ function source(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function readPrfFirst(credential: PublicKeyCredential): Uint8Array | undefined {
+function readPrf(credential: PublicKeyCredential, which: 'first' | 'second'): Uint8Array | undefined {
   const results = credential.getClientExtensionResults() as PrfClientResults;
-  const first = results.prf?.results?.first;
-  if (first === undefined || first === null) return undefined;
-  const bytes = copy(first);
+  const output = results.prf?.results?.[which];
+  if (output === undefined || output === null) return undefined;
+  const bytes = copy(output);
   return bytes.length > 0 ? bytes : undefined;
+}
+
+function readPrfFirst(credential: PublicKeyCredential): Uint8Array | undefined {
+  return readPrf(credential, 'first');
 }
 
 function backupFlags(authenticatorData: ArrayBuffer | undefined): { backupEligible: boolean; backedUp: boolean } {
@@ -216,12 +236,14 @@ export class PasskeyCeremonies {
           await signalUnknown(credentialId);
           throw new PrfMismatchError();
         }
+        const prfSecond = readPrf(assertionCredential, 'second');
         return {
           credentialId,
           userHandle,
           attestation,
           assertion: credentialToJSON(assertionCredential),
           prfOutput,
+          ...(prfSecond ? { prfSecond } : {}),
           attachment,
           transports,
         };
@@ -238,6 +260,8 @@ export class PasskeyCeremonies {
     challenge?: Uint8Array;
     credentialId?: Uint8Array;
     continueCeremony?: boolean;
+    /** Also ask for the second PRF output (the imported seeds' slot key): login and unlock only. */
+    withSlotKey?: boolean;
   }): Promise<SeedAssertion> {
     this.requireTopLevelOrigin();
     if (!input.continueCeremony) this.requireActivation();
@@ -251,7 +275,7 @@ export class PasskeyCeremonies {
         ...(input.credentialId
           ? { allowCredentials: [{ type: 'public-key' as const, id: source(input.credentialId) }] }
           : {}),
-        extensions: { prf: { eval: { first: prfInputV1() } } } as PrfClientInputs,
+        extensions: prfInputs(input.withSlotKey === true),
       },
     };
 
@@ -260,10 +284,12 @@ export class PasskeyCeremonies {
     const credential = result;
     if (!credential) throw new PasskeyError('no-credential', 'The authenticator returned no assertion');
 
+    const prfSecond = readPrf(credential, 'second');
     return {
       credentialId: copy(credential.rawId),
       assertion: credentialToJSON(credential),
       prfOutput: readPrfFirst(credential),
+      ...(prfSecond ? { prfSecond } : {}),
       ...backupFlags((credential.response as AuthenticatorAssertionResponse).authenticatorData),
     };
   }
@@ -298,7 +324,8 @@ export class PasskeyCeremonies {
         allowCredentials: [{ type: 'public-key', id: source(credentialId) }],
         userVerification: 'required',
         timeout: TIMEOUT_MS,
-        extensions: { prf: { eval: { first: prfInputV1() } } } as PrfClientInputs,
+        // The confirming tap of a registration opens the new session: it gives the slot key as well.
+        extensions: prfInputs(true),
       },
     };
     const { result, run } = await this.call((signal) => this.credentials.get(this.withSignal(options, signal)));

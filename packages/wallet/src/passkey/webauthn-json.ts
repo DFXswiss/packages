@@ -7,12 +7,12 @@ export interface WebAuthnJsonHost {
 
 /** PRF client inputs as sent to `create()`/`get()` (not in every lib.dom). */
 export type PrfClientInputs = AuthenticationExtensionsClientInputs & {
-  prf?: { eval?: { first?: Uint8Array } };
+  prf?: { eval?: { first?: Uint8Array; second?: Uint8Array } };
 };
 
 /** PRF results as returned by `getClientExtensionResults()`. */
 export interface PrfClientResults {
-  prf?: { results?: { first?: BufferSource } };
+  prf?: { results?: { first?: BufferSource; second?: BufferSource } };
 }
 
 function host(): WebAuthnJsonHost {

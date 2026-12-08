@@ -11,14 +11,15 @@ import type {
 } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { walletApiBitcoinNetwork } from '../config/wallet-api';
+import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
 import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey, SeedAssertion } from '../passkey/ceremonies';
 import { normalizeWalletName } from '../passkey/wallet-name';
-import { base64UrlDecode, base64UrlEncode, equalBytes } from '../util/bytes';
+import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
+import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
@@ -48,6 +49,11 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
   addresses: WalletAddress[];
   /** Registering this seed's addresses failed; the session is valid, call `syncAddresses` again. */
   addressSyncError?: unknown;
+  /**
+   * The key of this passkey's slots of the imported seeds (M-03 part B), from the second PRF output; absent when the
+   * authenticator gave none (imports are unavailable then). Memory only; `ImportedWallets.wipe()` drops it.
+   */
+  slotKey?: SlotKey;
 }
 
 /**
@@ -118,11 +124,18 @@ export class WalletApiAuth {
         response: created.attestation,
       });
     } catch (error) {
-      session = await this.recoverRegistration(error, created, pending);
+      try {
+        session = await this.recoverRegistration(error, created, pending);
+      } catch (refused) {
+        // The registration failed for good: its PRF outputs are of no use any more.
+        wipeBytes(created.prfOutput, created.prfSecond);
+        throw refused;
+      }
       recovered = true;
     }
 
     const keys = this.keysFromPrf(created.prfOutput);
+    const slotKey = await this.slotKeyOf(created.prfSecond, session.accountId, created.credentialId);
     // A recovered registration may be a session of an existing account: read what it holds first and, as in
     // login(), refuse to register anything when it holds an address of another seed.
     let stored: WalletAddress[] = [];
@@ -134,7 +147,7 @@ export class WalletApiAuth {
     }
     const sync = await this.trySync(session.token, keys, families, stored);
     this.cacheCredential(created.credentialId, keys, families);
-    return { ...session, families, keys, state: 'unlocked', ...sync };
+    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -148,31 +161,55 @@ export class WalletApiAuth {
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
     const familiesRequest = this.families();
     familiesRequest.catch(() => undefined);
-    const { session, assertion } = await this.authenticate(credentialId, false);
-    const families = await familiesRequest;
-    if (!assertion.prfOutput) return { ...session, families, state: 'locked', addresses: [] };
+    const { session, assertion } = await this.authenticate(credentialId, false, true);
+    let families: WalletFamilies;
+    try {
+      families = await familiesRequest;
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
+    if (!assertion.prfOutput) {
+      wipeBytes(assertion.prfSecond);
+      return { ...session, families, state: 'locked', addresses: [] };
+    }
 
     const keys = this.keysFromPrf(assertion.prfOutput);
+    const slotKey = await this.slotKeyOf(assertion.prfSecond, session.accountId, assertion.credentialId);
     const stored = await this.deps.api.addresses(session.token);
     if (this.foreignAddress(stored, keys)) {
       return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
     }
     const sync = await this.trySync(session.token, keys, families, stored);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
-    return { ...session, families, keys, state: 'unlocked', ...sync };
+    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
-  /** Unlocks an authenticated session with a fresh PRF assertion against the cached seed check address. */
-  async unlock(): Promise<{ keys?: KeyRing; state: WalletState }> {
-    const assertion = await this.deps.ceremonies.assert({});
-    if (!assertion.prfOutput) return { state: 'locked' };
+  /**
+   * Unlocks an authenticated session with a fresh PRF assertion against the cached seed check address. With the
+   * session's `walletAccountId` the slot key of the imported seeds comes back as well (when the passkey gives it).
+   */
+  async unlock(walletAccountId?: string): Promise<{ keys?: KeyRing; state: WalletState; slotKey?: SlotKey }> {
+    const assertion = await this.deps.ceremonies.assert(walletAccountId ? { withSlotKey: true } : {});
+    if (!assertion.prfOutput) {
+      wipeBytes(assertion.prfSecond);
+      return { state: 'locked' };
+    }
 
     const id = base64UrlEncode(assertion.credentialId);
     const entry = this.deps.cache?.list().find((candidate) => candidate.credentialId === id);
-    if (!entry || entry.state !== 'active' || !entry.seedCheckAddress) return { state: 'locked' };
+    if (!entry || entry.state !== 'active' || !entry.seedCheckAddress) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      return { state: 'locked' };
+    }
 
     const keys = this.keysFromPrf(assertion.prfOutput);
-    return { keys, state: this.matchesSeedCheck(keys, entry.seedCheckAddress) ? 'unlocked' : 'seed-mismatch' };
+    const state = this.matchesSeedCheck(keys, entry.seedCheckAddress) ? 'unlocked' : 'seed-mismatch';
+    const slotKey =
+      state === 'unlocked' && walletAccountId
+        ? await this.slotKeyOf(assertion.prfSecond, walletAccountId, assertion.credentialId)
+        : (wipeBytes(assertion.prfSecond), undefined);
+    return { keys, state, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -278,9 +315,11 @@ export class WalletApiAuth {
 
   // ----------------------------------------------------------------------------------------------------------
 
+  /** `withSlotKey`: ask for the second PRF output too (a login that opens imported seeds). */
   private async authenticate(
     credentialId: Uint8Array | undefined,
     continueCeremony: boolean,
+    withSlotKey = false,
   ): Promise<{ session: WalletSessionResponse; assertion: SeedAssertion }> {
     const options = await this.deps.api.authenticateBegin(credentialId ? base64UrlEncode(credentialId) : undefined);
     if (options.rpId !== undefined) this.checkRpId(options.rpId);
@@ -288,8 +327,10 @@ export class WalletApiAuth {
       challenge: base64UrlDecode(options.challenge),
       credentialId,
       continueCeremony,
+      ...(withSlotKey ? { withSlotKey } : {}),
     });
     if (credentialId && !equalBytes(assertion.credentialId, credentialId)) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw new WalletError('credential-mismatch', 'The authenticator returned a different passkey');
     }
     try {
@@ -299,6 +340,7 @@ export class WalletApiAuth {
       });
       return { session, assertion };
     } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw this.refusal(error, assertion.credentialId);
     }
   }
@@ -320,7 +362,10 @@ export class WalletApiAuth {
       throw error;
     }
     try {
-      return (await this.authenticate(created.credentialId, true)).session;
+      // The retry only proves the stored credential; the keys come from the registration's own tap.
+      const { session, assertion } = await this.authenticate(created.credentialId, true);
+      wipeBytes(assertion.prfOutput);
+      return session;
     } catch (retryError) {
       const unknown =
         retryError instanceof PasskeyRefusedError && retryError.refusal.code === 'PasskeyCredentialNotFound';
@@ -474,6 +519,28 @@ export class WalletApiAuth {
     return error;
   }
 
+  /**
+   * The slot key of the imported seeds from the second PRF output (wiped by the derivation); none without it. A second
+   * output this device cannot use (not 32 bytes) leaves imports unavailable and never blocks the sign-in itself.
+   */
+  private async slotKeyOf(
+    prfSecond: Uint8Array | undefined,
+    walletAccountId: string,
+    credentialId: Uint8Array,
+  ): Promise<SlotKey | undefined> {
+    if (!prfSecond) return undefined;
+    try {
+      return await deriveSlotKey({
+        prfOutput: prfSecond,
+        walletAccountId,
+        credentialId: base64UrlEncode(credentialId),
+      });
+    } catch {
+      wipeBytes(prfSecond);
+      return undefined;
+    }
+  }
+
   private keysFromPrf(prfOutput: Uint8Array): KeyRing {
     return KeyRing.fromMnemonic(mnemonicFromPrfV1(prfOutput), {
       bitcoinNetwork: this.bitcoinNetwork,
@@ -534,16 +601,6 @@ function mayHaveBeenStored(error: unknown): boolean {
   const status = error.statusCode;
   if (status === 0 || status === 408 || status >= 500) return true;
   return status === 409 && error.code === 'PasskeyCredentialAlreadyRegistered';
-}
-
-/** The network a bech32/bech32m Bitcoin address names by its prefix; undefined for any other prefix. */
-function bitcoinNetworkOf(address: unknown): BitcoinNetwork | undefined {
-  if (typeof address !== 'string') return undefined;
-  const lower = address.toLowerCase();
-  if (lower.startsWith('bcrt1')) return 'regtest';
-  if (lower.startsWith('bc1')) return 'mainnet';
-  if (lower.startsWith('tb1')) return 'testnet4';
-  return undefined;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

@@ -157,6 +157,49 @@ export type {
   BitcoinVsizeEstimate,
   PreparedBitcoinSend,
 } from './session/bitcoin-send';
+// Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
+// stores them.
+export {
+  ENCRYPTED_SECRET_FORMAT_VERSION,
+  ENCRYPTED_SECRET_MAX_SLOTS,
+  EncryptedSecretUnreadableError,
+  prfInputEncryptedSecretV1,
+  deriveSlotKey,
+  encryptSecret,
+  decryptSecret,
+  addSlot as addEncryptedSecretSlot,
+} from './encrypted-secret/encrypted-secret';
+export type {
+  EncryptedPayload,
+  EncryptedSlot,
+  EncryptedSecretContext,
+  EncryptedSecretPurpose,
+  EncryptedSecretUnreadableReason,
+  SlotKey,
+} from './encrypted-secret/encrypted-secret';
+export {
+  BIP39_LANGUAGES,
+  BIP39_WORD_COUNTS,
+  ImportMnemonicError,
+  importMnemonicWords,
+  isElectrumSeed,
+  normalizeImportMnemonic,
+  normalizeBip39Passphrase,
+  suggestBip39Words,
+} from './imported-seed/bip39';
+export type { Bip39Language, ImportMnemonic, ImportMnemonicErrorCode } from './imported-seed/bip39';
+export { IMPORT_SCRIPT_TYPES, IMPORT_SPENDABLE_TYPES } from './imported-seed/script-types';
+export type { ImportScriptType } from './imported-seed/script-types';
+export { importAccounts, importAddress } from './imported-seed/descriptors';
+export type { ImportAccount } from './imported-seed/descriptors';
+export { IMPORT_NAME_MAX_LENGTH, normalizeImportName } from './imported-seed/payload';
+export { IMPORT_SEND_SCAN, ImportedWallets, MAX_IMPORTED_WALLETS } from './imported-seed/imported-wallets';
+export type {
+  ImportedWalletsDeps,
+  ImportedWalletsSession,
+  ImportedWalletEntry,
+  OpenedImportedWallet,
+} from './imported-seed/imported-wallets';
 export { IdleLock } from './session/idle-lock';
 export type { IdleDelay, IdleLockOptions } from './session/idle-lock';
 export { TabLock } from './session/tab-lock';

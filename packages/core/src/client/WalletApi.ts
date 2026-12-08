@@ -8,6 +8,8 @@ import {
   WalletBitcoinBalanceHistory,
   WalletBitcoinBalanceHistoryRequest,
   WalletBitcoinBlockchain,
+  WalletBitcoinDescriptorRequest,
+  WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
@@ -18,9 +20,14 @@ import {
   WalletCredential,
   WalletDiagnostic,
   WalletDiagnosticResponse,
+  WalletEncryptedSlot,
+  WalletEncryptedSlotRequest,
   WalletEvmRpcRequest,
   WalletFiatCurrency,
   WalletHistoryPeriod,
+  WalletImportedSeed,
+  WalletImportedSeedList,
+  WalletImportedSeedRequest,
   WalletRegisterBeginResponse,
   WalletRegisterFinishRequest,
   WalletRevokeBeginResponse,
@@ -225,6 +232,41 @@ export class WalletApi {
       { url: WalletApiUrl.bitcoinBalanceHistory(blockchain), method: 'POST', data: request },
       token,
     );
+  }
+
+  /** Registers a public account descriptor; with `importId` one of an imported seed (all four script types). */
+  async bitcoinRegisterDescriptor(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinDescriptorRequest,
+    token?: string,
+  ): Promise<WalletBitcoinDescriptorResponse> {
+    return this.sessionCall({ url: WalletApiUrl.bitcoinDescriptor(blockchain), method: 'POST', data: request }, token);
+  }
+
+  // --- Imported seeds (bearer; ciphertext made on the device, M-03 part B) ----------------------------------
+
+  async importedSeeds(token?: string): Promise<WalletImportedSeedList> {
+    return this.sessionCall({ url: WalletApiUrl.importedSeeds, method: 'GET' }, token);
+  }
+
+  async createImportedSeed(request: WalletImportedSeedRequest, token?: string): Promise<WalletImportedSeed> {
+    return this.sessionCall({ url: WalletApiUrl.importedSeeds, method: 'POST', data: request }, token);
+  }
+
+  async addImportedSeedSlot(
+    id: string,
+    slot: WalletEncryptedSlotRequest,
+    token?: string,
+  ): Promise<WalletEncryptedSlot> {
+    return this.sessionCall({ url: WalletApiUrl.importedSeedSlots(id), method: 'POST', data: slot }, token);
+  }
+
+  async deleteImportedSeed(id: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.importedSeedDelete(id), method: 'POST' }, token);
+  }
+
+  async deleteImportedSeedSlot(id: string, slotId: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.importedSeedSlotDelete(id, slotId), method: 'POST' }, token);
   }
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------

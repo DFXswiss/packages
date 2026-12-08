@@ -116,6 +116,51 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 
+  it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
+    // Through the package root (CONTRIBUTING, "Adding or changing an API call").
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    const api = rootUseWalletApi('wallet-session');
+    const expectCall = (path: RegExp, method: string, body?: unknown) => {
+      const [url, init] = lastCall();
+      expect(url).toMatch(path);
+      expect(init.method).toBe(method);
+      expect(authorization(init)).toBe('Bearer wallet-session');
+      if (body !== undefined) expect(JSON.parse(init.body as string)).toEqual(body);
+    };
+
+    const descriptor = { descriptor: 'tr([deadbeef/86h/1h/0h]tpub/<0;1>/*)', importId: 'i-1' };
+    await api.registerBitcoinDescriptor('BitcoinRegtest', descriptor);
+    expectCall(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/descriptor$/, 'POST', descriptor);
+
+    await api.getImportedSeeds();
+    expectCall(/\/v1\/wallet\/imported-seeds$/, 'GET');
+
+    const slot = {
+      v: 1 as const,
+      id: 's-1',
+      kind: 'passkey-prf' as const,
+      credentialId: 'c',
+      nonce: 'n',
+      wrappedKey: 'w',
+    };
+    const seed = {
+      id: 'i-1',
+      payload: { v: 1 as const, alg: 'A256GCM' as const, nonce: 'n', ciphertext: 'c' },
+      slots: [slot],
+    };
+    await api.createImportedSeed(seed);
+    expectCall(/\/v1\/wallet\/imported-seeds$/, 'POST', seed);
+
+    await api.addImportedSeedSlot('i-1', slot);
+    expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots$/, 'POST', slot);
+
+    await api.deleteImportedSeed('i-1');
+    expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/delete$/, 'POST');
+
+    await api.deleteImportedSeedSlot('i-1', 's-1');
+    expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots\/s-1\/delete$/, 'POST');
+  });
+
   it('signs out with the wallet session through the package root', async () => {
     // Imported the way a consumer does, so a missing export fails this test.
     const { useWalletApi: rootUseWalletApi } = await import('../index');
