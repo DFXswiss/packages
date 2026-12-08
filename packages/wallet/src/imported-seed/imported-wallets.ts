@@ -17,10 +17,12 @@ import {
   EncryptedSecretRandom,
   EncryptedSecretUnreadableError,
   EncryptedSlot,
+  SecretSlotKey,
   SlotKey,
   addSlot,
   decryptSecret,
   encryptSecret,
+  slotRequest,
 } from '../encrypted-secret/encrypted-secret';
 import { wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -59,8 +61,11 @@ export interface ImportedWalletsDeps {
 export interface ImportedWalletsSession {
   token: string;
   walletAccountId: string;
-  /** Absent when the passkey gave no second PRF output: imports are unavailable then. */
-  slotKey?: SlotKey;
+  /**
+   * The key of this session's slots: the passkey's (second PRF output), or the password key of a password account
+   * (`PasswordWallet.slotKey()`, a `passphrase` slot). Absent when neither exists: imports are unavailable then.
+   */
+  slotKey?: SecretSlotKey;
 }
 
 /** One stored import as the list shows it. `readable` false when this passkey has no slot for it (or it is damaged). */
@@ -83,7 +88,8 @@ function codeOf(error: unknown): string | undefined {
 
 /**
  * The imported seeds of a passkey wallet (M-03 part B): the user adds existing BIP-39 recovery words as further
- * wallets. Words, passphrase, and name are encrypted here under a key from the passkey's PRF output and stored on
+ * wallets. Words, passphrase, and name are encrypted here under a key from the passkey's PRF output (or, on a password
+ * account, from the personal password, `PasswordWallet.slotKey()`) and stored on
  * wallet-api, which cannot read them; each import registers its four public account descriptors (BIP-84, BIP-86,
  * BIP-49, BIP-44) so the sync service watches its addresses. Opened key rings live only in memory; {@link wipe} (lock,
  * sign-out) drops them and the slot key. Nothing here opens a connection except through `WalletApi`.
@@ -93,7 +99,7 @@ export class ImportedWallets {
   private readonly opening = new Map<string, Promise<OpenedImportedWallet>>();
   /** Imports removed in this session: an opening that was running drops what it built. */
   private readonly removed = new Set<string>();
-  private slotKey?: SlotKey;
+  private slotKey?: SecretSlotKey;
   /** Counts {@link wipe} calls, so an `open()` that was running during a lock drops what it built. */
   private generation = 0;
 
@@ -108,14 +114,15 @@ export class ImportedWallets {
     this.slotKey = session.slotKey;
   }
 
-  /** Whether imports can be read and added: the passkey gave its second PRF output. */
+  /** Whether imports can be read and added: the session has a slot key (the passkey's second PRF output or a password key). */
   get available(): boolean {
     return this.slotKey !== undefined;
   }
 
-  private key(): SlotKey {
+  private key(): SecretSlotKey {
     if (!this.slotKey) {
-      throw new WalletError('import-unavailable-no-prf', 'This passkey cannot open imported wallets');
+      // The code stays as it was for the app; the session has neither a PRF key nor a password key.
+      throw new WalletError('import-unavailable-no-prf', 'This session has no key to open imported wallets');
     }
     return this.slotKey;
   }
@@ -269,7 +276,7 @@ export class ImportedWallets {
       let stored: WalletImportedSeed;
       try {
         stored = await this.deps.api.createImportedSeed(
-          { id, payload, slots: slots.map((slot) => ({ ...slot, credentialId: slot.credentialId as string })) },
+          { id, payload, slots: slots.map(slotRequest) },
           this.session.token,
         );
       } catch (error) {
@@ -433,11 +440,7 @@ export class ImportedWallets {
       newKey,
       random: this.deps.random,
     });
-    await this.deps.api.addImportedSeedSlot(
-      id,
-      { ...slot, credentialId: slot.credentialId as string },
-      this.session.token,
-    );
+    await this.deps.api.addImportedSeedSlot(id, slotRequest(slot), this.session.token);
   }
 
   /** The imports this passkey alone can open: revoking it makes them unreadable (the app warns before). */
