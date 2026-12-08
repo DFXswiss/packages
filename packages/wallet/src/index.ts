@@ -181,7 +181,7 @@ export {
 export type { Bip39Language, ImportMnemonic, ImportMnemonicErrorCode } from './imported-seed/bip39';
 export { IMPORT_SCRIPT_TYPES, IMPORT_SPENDABLE_TYPES } from './imported-seed/script-types';
 export type { ImportScriptType } from './imported-seed/script-types';
-export { importAccounts, importAddress, descriptorChecksum } from './imported-seed/descriptors';
+export { importAccounts, importAddress } from './imported-seed/descriptors';
 export type { ImportAccount } from './imported-seed/descriptors';
 export { IMPORT_NAME_MAX_LENGTH, normalizeImportName } from './imported-seed/payload';
 export { IMPORT_SEND_SCAN, ImportedWallets, MAX_IMPORTED_WALLETS } from './imported-seed/imported-wallets';

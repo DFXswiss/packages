@@ -1,11 +1,6 @@
+import { descriptorChecksum } from '../derivation/descriptor';
 import { KeyRing } from '../derivation/keyring';
-import {
-  ImportAccount,
-  descriptorChecksum,
-  importAccounts,
-  importAddress,
-  importPurpose,
-} from '../imported-seed/descriptors';
+import { ImportAccount, importAccounts, importAddress, importPurpose } from '../imported-seed/descriptors';
 import {
   IMPORT_NAME_MAX_LENGTH,
   buildImportedSeedPlaintext,
@@ -86,7 +81,7 @@ describe('accounts of an imported seed (decision E-28)', () => {
       'Unknown script type',
     );
     expect(() => importAddress(account, 'mainnet', 2 as never, 0)).toThrow();
-    expect(() => descriptorChecksum('wpkh(ä)')).toThrow('Character outside the descriptor set');
+    expect(() => descriptorChecksum('wpkh(ä)')).toThrow('Descriptor contains a character outside BIP-380');
     // BIP-380 test vectors.
     expect(descriptorChecksum('raw(deadbeef)')).toBe('89f8spxm');
     expect(
