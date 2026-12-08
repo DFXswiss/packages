@@ -17,11 +17,12 @@ export interface ClientPaymentQuery {
 
 export type PaymentSummaryCurrency = 'CHF' | 'EUR' | 'USD';
 
+export type PaymentSummaryDays = 30 | 90 | 365;
+
 export type PaymentSummaryGranularity = 'day' | 'week' | 'month';
 
 export interface PaymentSummaryQuery {
-  from: Date;
-  to: Date;
+  days: PaymentSummaryDays;
   currency: PaymentSummaryCurrency;
   granularity: PaymentSummaryGranularity;
 }

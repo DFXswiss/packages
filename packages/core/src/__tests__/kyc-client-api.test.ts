@@ -5,6 +5,7 @@ import type {
   PaymentSummaryBreakdown,
   PaymentSummaryBucket,
   PaymentSummaryCurrency,
+  PaymentSummaryDays,
   PaymentSummaryGranularity,
   PaymentSummaryQuery,
 } from '../index';
@@ -19,6 +20,7 @@ describe('KycClientApi', () => {
   const to = new Date('2026-12-03T18:45:00.000Z');
   const payments = [{ uid: 'payment-uid', dfxReference: 1234 }];
   const summaryCurrency: PaymentSummaryCurrency = 'CHF';
+  const summaryDays: PaymentSummaryDays[] = [30, 90, 365];
   const summaryGranularity: PaymentSummaryGranularity = 'week';
   const assetBreakdown: PaymentSummaryBreakdown = { key: 'BTC', volume: '1000.00', transactions: 2 };
   const summaryBucket: PaymentSummaryBucket = {
@@ -28,8 +30,7 @@ describe('KycClientApi', () => {
     transactions: { buy: 2, sell: 1, swap: 1, total: 4 },
   };
   const summaryQuery: PaymentSummaryQuery = {
-    from,
-    to,
+    days: 90,
     currency: summaryCurrency,
     granularity: summaryGranularity,
   };
@@ -97,9 +98,21 @@ describe('KycClientApi', () => {
 
     await expect(api.getPaymentSummary('company-token', summaryQuery)).resolves.toEqual(summary);
     expect(request).toHaveBeenCalledWith({
-      url:
-        'kyc/client/payments/summary?from=2026-12-01T10%3A15%3A30.000Z&to=2026-12-03T18%3A45%3A00.000Z' +
-        '&currency=CHF&granularity=week',
+      url: 'kyc/client/payments/summary?days=90&currency=CHF&granularity=week',
+      method: 'GET',
+      version: 'v2',
+      token: 'company-token',
+    });
+  });
+
+  it.each(summaryDays)('requests the exact %i-day payment summary period', async (days) => {
+    const { http, request } = createMockHttpClient(summary);
+    const api = new KycClientApi(http);
+
+    await api.getPaymentSummary('company-token', { ...summaryQuery, days });
+
+    expect(request).toHaveBeenCalledWith({
+      url: `kyc/client/payments/summary?days=${days}&currency=CHF&granularity=week`,
       method: 'GET',
       version: 'v2',
       token: 'company-token',
