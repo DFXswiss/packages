@@ -96,7 +96,52 @@ export const WalletApiUrl = {
   sparkSend: (id: string) => `wallet/spark/send/${walletSegment(id)}`,
   sparkSendSignature: (id: string) => `wallet/spark/send/${walletSegment(id)}/signature`,
   sparkSendRefusal: (id: string) => `wallet/spark/send/${walletSegment(id)}/refusal`,
+  // Asset registry (switch `assetList`), portfolio (`portfolioHistory`), chain receipts (`chainReceipts`).
+  assets: 'wallet/assets',
+  portfolio: 'wallet/portfolio',
+  portfolioHistory: 'wallet/portfolio/history',
+  bitcoinTransactionReceipt: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/transactions/${walletSegment(txid)}/receipt`,
+  // Password wallet (`passwordWallet`).
+  seed: 'wallet/seed',
+  seedPasswordBegin: 'wallet/seed/password/begin',
+  seedPassword: 'wallet/seed/password',
+  // Wallet management (`walletManagement`).
+  wallets: 'wallet/wallets',
+  walletsAddresses: 'wallet/wallets/addresses',
+  walletsXpub: 'wallet/wallets/xpub',
+  walletsPrivateKey: 'wallet/wallets/private-key',
+  walletSlots: (id: string) => `wallet/wallets/${walletSegment(id)}/slots`,
+  walletSlotDelete: (id: string, slotId: string) =>
+    `wallet/wallets/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
+  walletDelete: (id: string) => `wallet/wallets/${walletSegment(id)}/delete`,
+  // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
+  dfxLink: 'wallet/dfx-link',
+  dfxLinkDelete: 'wallet/dfx-link/delete',
+  history: 'wallet/history',
+  historyEntry: (id: string) => `wallet/history/${walletSegment(id)}`,
+  historyReceipt: (id: string) => `wallet/history/${walletSegment(id)}/receipt`,
+  historyCoinTracking: 'wallet/history/export/cointracking',
+  // Fiat balances of the linked DFX account (`fiatBalances`).
+  fiat: 'wallet/fiat',
+  // DFX Ultra, the watch-only 2-of-3 multisig account (`ultra`).
+  ultraDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/descriptor`,
+  ultraAccount: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/account`,
+  ultraPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/prepare`,
+  ultraCombine: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/combine`,
+  ultraSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/submit`,
 };
+
+/**
+ * The query string of a wallet-api route (`?a=1&b=x`), every value percent-encoded; `undefined` values are left out,
+ * and without any value it is empty.
+ */
+export function walletQuery(params: Record<string, string | number | undefined>): string {
+  const parts = Object.entries(params)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+}
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */
 export type WalletApiErrorCode =
@@ -184,7 +229,57 @@ export type WalletApiErrorCode =
   | 'DescriptorRegisteredElsewhere'
   | 'DescriptorRegisteredInAccount'
   | 'DescriptorTypeRegistered'
-  | 'TooManyDescriptors';
+  | 'TooManyDescriptors'
+  // A feature that is deployed but switched off in this environment (`walletFeatures` of wallet-api): every route of
+  // the feature answers 403 before any other work. `GET /wallet/config` does not list the features.
+  | 'WalletFeatureDisabled'
+  // Portfolio and receipts.
+  | 'PortfolioRateLimited'
+  | 'PricesNotSynced'
+  | 'ReceiptRateLimited'
+  | 'TxidInvalid'
+  | 'LanguageInvalid'
+  | 'TransactionNotFound'
+  | 'TransactionDropped'
+  // Password wallet.
+  | 'SeedProtectionInvalid'
+  | 'SeedProtectionMismatch'
+  | 'WalletSeedExists'
+  | 'WalletSeedRateLimited'
+  | 'KdfParametersTooWeak'
+  | 'PassphraseSlotsMismatch'
+  | 'PlaintextSecretRefused'
+  | 'ChallengeLockBusy'
+  // Wallet management.
+  | 'ExtendedKeyInvalid'
+  | 'PublicKeyInvalid'
+  | 'WalletNotFound'
+  | 'TooManyWallets'
+  | 'AddressInOtherWallet'
+  | 'WalletPaymentPending'
+  | 'PasskeyWalletNotRemovable'
+  | 'WalletsRateLimited'
+  | 'PasskeyNotConfigured'
+  // DFX account link and merged history, business receipts.
+  | 'DfxCredentialInvalid'
+  | 'DfxLinkActive'
+  | 'DfxLinkNotConfigured'
+  | 'DfxHistoryRateLimited'
+  | 'HistoryCursorInvalid'
+  | 'HistoryEntryNotFound'
+  | 'ScopeInvalid'
+  // DFX Ultra.
+  | 'PsbtCountInvalid'
+  | 'SignatureRateLimited';
+
+/**
+ * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
+ * `WalletFeatureDisabled`). The app hides the feature then; the same request will be refused until a deploy switches
+ * it on. Read by `code`, never by message.
+ */
+export function isWalletFeatureDisabled(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'WalletFeatureDisabled';
+}
 
 /**
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
@@ -280,11 +375,24 @@ export interface WalletRegisterBeginResponse extends WalletCreationOptionsJSON {
   userHandle: string;
 }
 
+/**
+ * How the seed of a wallet account is protected, fixed at registration: `prf` (the default) derives it on the device
+ * from the passkey's PRF output; `password` (a passkey without PRF, switch `passwordWallet`) stores a seed the device
+ * drew and encrypted under a personal password (`GET`/`POST /wallet/seed`).
+ */
+export type WalletSeedProtection = 'prf' | 'password';
+
 /** `POST /wallet/register/finish` (public). */
 export interface WalletRegisterFinishRequest {
   challengeId: string;
   /** `RegistrationResponseJSON` of a platform authenticator, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
+  /**
+   * Absent means `prf`. Sent only for a password account: while the switch `passwordWallet` is off, a request that
+   * carries it is refused with 403 `WalletFeatureDisabled` (never silently registered as `prf`); another value is 400
+   * `SeedProtectionInvalid`.
+   */
+  seedProtection?: WalletSeedProtection;
 }
 
 /** `POST /wallet/authenticate/begin` (public). Without `credentialId` the options allow any discoverable credential. */
@@ -469,10 +577,16 @@ export interface WalletEncryptedPayload {
   ciphertext: string;
 }
 
-/** Slot kinds; `passphrase` is reserved for the project for passkeys without PRF (refused until it exists). */
+/**
+ * Slot kinds: `passkey-prf` (a key from the PRF output of one passkey) and `passphrase` (a key from the personal
+ * password with Argon2id; accepted while the switch `passwordWallet` is on, else 400 `SlotKindNotSupported`).
+ */
 export type WalletEncryptedSlotKind = 'passkey-prf' | 'passphrase';
 
-/** The data key, wrapped on the device for one key slot. */
+/**
+ * The data key, wrapped on the device for one `passkey-prf` key slot. A `passphrase` slot has its own shape,
+ * {@link WalletPassphraseSlotRequest}; `kind` keeps its earlier type so existing callers still compile.
+ */
 export interface WalletEncryptedSlotRequest {
   v: 1;
   /** Lower-case UUID chosen by the device. */
@@ -485,19 +599,60 @@ export interface WalletEncryptedSlotRequest {
   wrappedKey: string;
 }
 
-export interface WalletEncryptedSlot extends Omit<WalletEncryptedSlotRequest, 'credentialId'> {
+/**
+ * The Argon2id parameters of a `passphrase` slot, exactly these fields; wallet-api answers them in this field order,
+ * which is the order the device binds them into the associated data. Floors (400 `KdfParametersTooWeak`):
+ * `memoryKiB` 65536, `iterations` 3, `salt` 16 bytes; ceilings (400 `EncryptedSecretInvalid`): 1048576, 64, 64 bytes.
+ */
+export interface WalletPassphraseKdf {
+  name: 'argon2id';
+  version: 19;
+  memoryKiB: number;
+  iterations: number;
+  parallelism: 1;
+  /** Base64url, 16..64 bytes. */
+  salt: string;
+}
+
+/** The data key, wrapped on the device under a key from the personal password (switch `passwordWallet`). */
+export interface WalletPassphraseSlotRequest {
+  v: 1;
+  /** Lower-case UUID chosen by the device. */
+  id: string;
+  kind: 'passphrase';
+  kdf: WalletPassphraseKdf;
+  /** Absent or null: a passphrase slot belongs to no passkey. */
+  credentialId?: null;
+  nonce: string;
+  /** 48 bytes. */
+  wrappedKey: string;
+}
+
+/** A key slot as the device sends it. */
+export type WalletSlotRequest = WalletEncryptedSlotRequest | WalletPassphraseSlotRequest;
+
+/** A stored key slot; `credentialId` is null and `kdf` set exactly for a `passphrase` slot. */
+export interface WalletEncryptedSlot {
+  v: 1;
+  id: string;
+  kind: WalletEncryptedSlotKind;
   credentialId: string | null;
-  kdf: Record<string, unknown> | null;
+  kdf: WalletPassphraseKdf | null;
+  nonce: string;
+  wrappedKey: string;
   createdAt: string;
 }
 
-/** `POST /wallet/imported-seeds` (bearer). */
+/**
+ * `POST /wallet/imported-seeds` (bearer). While `passwordWallet` is on, at most one slot may be a `passphrase` slot and
+ * wallet-api refuses a body that carries a plaintext secret (400 `PlaintextSecretRefused`).
+ */
 export interface WalletImportedSeedRequest {
   /** Lower-case UUID chosen by the device; bound into the associated data. */
   id: string;
   payload: WalletEncryptedPayload;
   /** 1..10. */
-  slots: WalletEncryptedSlotRequest[];
+  slots: WalletSlotRequest[];
 }
 
 export interface WalletImportedSeed {
@@ -741,6 +896,559 @@ export interface WalletBitcoinBalanceHistory {
   complete: boolean;
   /** `false` on `Bitcoin`; `true` on `BitcoinTestnet4` and `BitcoinRegtest`, where the fiat values are test values. */
   testValue: boolean;
+}
+
+// --- Asset registry (switch `assetList`) --------------------------------------------------------------------
+
+/** Wallet families of the registry (`WalletFamilies` keys). */
+export type WalletAssetFamily = 'bitcoin' | 'evm' | 'spark';
+
+/** One network of `GET /wallet/assets`. */
+export interface WalletRegistryNetwork {
+  /** Stable key, e.g. `Bitcoin`, `BitcoinTestnet4`. */
+  id: string;
+  name: string;
+  family: WalletAssetFamily;
+  testnet: boolean;
+}
+
+/** One asset of `GET /wallet/assets`; the app shows only these, sorted by `sortOrder`. */
+export interface WalletRegistryAsset {
+  /** Stable key `<network id>:<symbol>`, e.g. `Bitcoin:BTC`; the `assetId` of the portfolio. */
+  id: string;
+  network: string;
+  family: WalletAssetFamily;
+  symbol: string;
+  name: string;
+  decimals: number;
+  type: 'native' | 'token';
+  /** Set exactly for a token. */
+  contractAddress: string | null;
+  /** Whether the app may offer sending and receiving it. */
+  send: boolean;
+  receive: boolean;
+  sortOrder: number;
+}
+
+/**
+ * `GET /wallet/assets` (public): the central, read-only registry of supported networks and assets. Entries of a family
+ * that is off and, on production, test networks are left out. 403 `WalletFeatureDisabled` while `assetList` is off.
+ */
+export interface WalletAssetRegistry {
+  networks: WalletRegistryNetwork[];
+  assets: WalletRegistryAsset[];
+  /** ISO 8601; moves whenever an entry is added, changed or removed. */
+  updatedAt: string;
+}
+
+// --- Portfolio (switch `portfolioHistory`) ------------------------------------------------------------------
+
+/** `synced`; `syncing` (initial synchronization, values unknown); `stale` (last known values, not current). */
+export type WalletSyncState = 'synced' | 'syncing' | 'stale';
+
+/** One asset of the portfolio. An unknown balance or value is `null` with its state, never 0. */
+export interface WalletPortfolioAsset {
+  /** `<network id>:<symbol>` of the asset registry. */
+  assetId: string;
+  /** `chain` today. */
+  source: 'chain' | string;
+  /** Integer of the smallest unit as a decimal string; null while unknown. */
+  balance: string | null;
+  value: number | null;
+  state: WalletSyncState;
+  /** A test network valued with the BTC mainnet price. */
+  testValue: boolean;
+}
+
+/** The fields both portfolio answers share. */
+export interface WalletPortfolioStatus {
+  currency: WalletFiatCurrency;
+  state: WalletSyncState;
+  /** ISO 8601; null before the sync service first computed the account. */
+  syncedAt: string | null;
+  /** ISO 8601. */
+  pricesSyncedAt: string | null;
+  pricesStale: boolean;
+  testValue: boolean;
+}
+
+/**
+ * `GET /wallet/portfolio?currency=` (bearer), answered from wallet-api's database. Errors: 400 `CurrencyInvalid`, 403
+ * `WalletFeatureDisabled`, 429 `PortfolioRateLimited`, 503 `PricesNotSynced`.
+ */
+export interface WalletPortfolio extends WalletPortfolioStatus {
+  /** Null while any asset's value is unknown (never a partial sum). */
+  total: number | null;
+  assets: WalletPortfolioAsset[];
+}
+
+export interface WalletPortfolioPoint {
+  /** Unix seconds. */
+  time: number;
+  /** Null while syncing. */
+  value: number | null;
+}
+
+/**
+ * `GET /wallet/portfolio/history?currency=&period=` (bearer): at most 120 points, oldest first, on a fixed grid; the
+ * last point equals `total` of the portfolio. Errors as the portfolio, and 400 `PeriodInvalid`.
+ */
+export interface WalletPortfolioHistory extends WalletPortfolioStatus {
+  period: WalletHistoryPeriod;
+  points: WalletPortfolioPoint[];
+}
+
+// --- Receipts (switch `chainReceipts`) -----------------------------------------------------------------------
+
+export type WalletReceiptLanguage = 'de' | 'en' | 'fr' | 'it';
+
+/** The query string of a receipt (`?currency=…&language=…&importId=…`), every value percent-encoded. */
+export function walletReceiptQuery(query: WalletReceiptQuery): string {
+  const { currency, language, importId } = query;
+  return `?${Object.entries({ currency, language, importId })
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+    .join('&')}`;
+}
+
+/**
+ * Query of `GET /wallet/bitcoin/:blockchain/transactions/:txid/receipt` (bearer). The answer is a PDF
+ * (`application/pdf`, as a download); errors 400 `TxidInvalid`/`CurrencyInvalid`/`LanguageInvalid`/`ImportIdInvalid`,
+ * 403 `WalletFamilyDisabled`/`WalletFeatureDisabled`, 404 `TransactionNotFound`, 409 `TransactionDropped`, 429
+ * `ReceiptRateLimited`, 503 `PricesNotSynced`.
+ */
+export interface WalletReceiptQuery {
+  currency: WalletFiatCurrency;
+  /** Default `en`. */
+  language?: WalletReceiptLanguage;
+  /** The wallet of the receipt: absent for the passkey wallet, else the id of an imported seed or wallet. */
+  importId?: string;
+}
+
+// --- Password wallet (switch `passwordWallet`) --------------------------------------------------------------
+
+/** An encrypted secret as wallet-api stores it (the shape of an imported seed). */
+export type WalletEncryptedSecret = WalletImportedSeed;
+
+/** `GET /wallet/seed` (bearer). `walletSeed` is null for a `prf` account and before a password account stored it. */
+export interface WalletSeedState {
+  seedProtection: WalletSeedProtection;
+  walletSeed: WalletEncryptedSecret | null;
+}
+
+/**
+ * `POST /wallet/seed` (bearer): the wallet's own seed, drawn and encrypted on the device, with exactly one passphrase
+ * slot. Once per `password` account (409 `WalletSeedExists`, 409 `SeedProtectionMismatch` for a `prf` account).
+ */
+export interface WalletSeedRequest {
+  /** Lower-case UUID chosen by the device. */
+  id: string;
+  payload: WalletEncryptedPayload;
+  slots: [WalletPassphraseSlotRequest];
+}
+
+/** `POST /wallet/seed/password/begin` (bearer): request options of the step-up assertion. */
+export type WalletSeedPasswordBeginResponse = WalletAuthenticateBeginResponse;
+
+export interface WalletSecretSlot<S> {
+  secretId: string;
+  slot: S;
+}
+
+/**
+ * `POST /wallet/seed/password` (bearer): one new passphrase slot for every secret of the account that has one, and no
+ * other (409 `PassphraseSlotsMismatch`), with a fresh passkey assertion on the challenge of `password/begin`.
+ */
+export interface WalletSeedPasswordRequest {
+  /** 1..21 entries, distinct secret and slot ids. */
+  slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
+  challengeId: string;
+  /** `AuthenticationResponseJSON`, PRF results stripped. */
+  response: WalletWebAuthnResponseJSON;
+}
+
+export interface WalletSeedPasswordResponse {
+  slots: WalletSecretSlot<WalletEncryptedSlot>[];
+}
+
+// --- Wallet management (switch `walletManagement`) ----------------------------------------------------------
+
+export type WalletKind = 'passkey' | 'seed' | 'private-key' | 'xpub' | 'address';
+
+/** Script types of the fixed addresses of a wallet. */
+export type WalletAddressScriptType = WalletBitcoinScriptType | 'sh' | 'wsh';
+
+export interface WalletListDescriptor {
+  descriptorId: string;
+  blockchain: WalletBitcoinBlockchain;
+  descriptor: string;
+  scriptType: WalletBitcoinScriptType;
+  scannedAt: string | null;
+}
+
+export interface WalletListAddress {
+  blockchain: WalletBitcoinBlockchain;
+  address: string;
+  scriptType: WalletAddressScriptType;
+  /** The single-key descriptor of a private-key wallet, the account descriptor of an xpub wallet. */
+  descriptor: string | null;
+  /** xpub wallet: receive (0) or change (1); null otherwise. */
+  chain: 0 | 1 | null;
+  index: number | null;
+  syncing: boolean;
+}
+
+/** One wallet of `GET /wallet/wallets`. Watch-only wallets carry no name; the device keeps it. */
+export interface WalletListEntry {
+  /** `passkey` for the passkey wallet, else a UUID (the `importId` of `account` and `balance-history`). */
+  id: string;
+  kind: WalletKind;
+  createdAt: string;
+  blockchains: WalletBitcoinBlockchain[];
+  watchOnly: boolean;
+  /** `['wpkh']` where `prepare` can spend the wallet's coins, else empty. */
+  spendableScriptTypes: WalletBitcoinScriptType[];
+  readOnlyReason: 'WatchOnly' | 'ScriptTypeNotSpendable' | null;
+  syncState: 'none' | 'syncing' | 'synced' | 'error';
+  /** The account descriptor of an xpub wallet, else null. */
+  descriptor: string | null;
+  descriptors: WalletListDescriptor[];
+  addresses: WalletListAddress[];
+  /** The ciphertext of a `seed` or `private-key` wallet, else null. */
+  secret: { payload: WalletEncryptedPayload; slots: WalletEncryptedSlot[] } | null;
+}
+
+/** `GET /wallet/wallets` (bearer): the passkey wallet first, then by creation. */
+export interface WalletList {
+  items: WalletListEntry[];
+}
+
+/** `POST /wallet/wallets/addresses` (bearer): a watch-only wallet of 1..50 addresses of any standard type. */
+export interface WalletAddressWalletRequest {
+  blockchain: WalletBitcoinBlockchain;
+  addresses: string[];
+}
+
+/**
+ * `POST /wallet/wallets/xpub` (bearer): a watch-only account key (depth 3), xpub/ypub/zpub on Bitcoin, tpub/upub/vpub on
+ * the test networks, optionally with its origin `[fingerprint/purpose'/coin'/account']`. Never a private key.
+ */
+export interface WalletXpubWalletRequest {
+  blockchain: WalletBitcoinBlockchain;
+  extendedKey: string;
+  /** For a key whose origin and version do not name one; default `pkh`. Every given source must agree. */
+  scriptType?: WalletBitcoinScriptType;
+}
+
+/**
+ * `POST /wallet/wallets/private-key` (bearer): a private key encrypted on the device (the format of the imported seeds,
+ * purpose `private-key`) and its public key, from which wallet-api derives the addresses it watches.
+ */
+export interface WalletPrivateKeyWalletRequest {
+  id: string;
+  payload: WalletEncryptedPayload;
+  slots: WalletSlotRequest[];
+  blockchain: WalletBitcoinBlockchain;
+  /** Hex: 33 bytes compressed, or 65 bytes uncompressed (P2PKH only). */
+  publicKey: string;
+}
+
+// --- DFX account link and merged history (switch `dfxHistory`) -------------------------------------------------
+// Every route needs a wallet session and answers 403 `WalletFeatureDisabled` while the switch is off, and 429
+// `DfxHistoryRateLimited` (with `Retry-After`) over the account's budget. wallet-api answers from its own database; only
+// its sync service reads the DFX account.
+
+export type WalletDfxLinkState = 'none' | 'active' | 'revoking' | 'refused' | 'revoked';
+
+/** `GET /wallet/dfx-link` (bearer), also the answer of `PUT`. */
+export interface WalletDfxLink {
+  state: WalletDfxLinkState;
+  linkedAt: string | null;
+  /** The last sync of the DFX history. */
+  lastSyncAt: string | null;
+  /** Short code of the last failure, e.g. `credential-refused`, `credential-unreadable`, `unreachable`. */
+  lastError: string | null;
+}
+
+/**
+ * `PUT /wallet/dfx-link` (bearer): the read-only history credential the DFX API issued to the signed-in user for this
+ * wallet (`POST /v1/history-grant` with the DFX login). wallet-api seals it at once to its sync service and never answers
+ * it. 400 `DfxCredentialInvalid`, 409 `DfxLinkActive` (unlink first), 503 `DfxLinkNotConfigured`.
+ */
+export interface WalletDfxLinkRequest {
+  credential: string;
+}
+
+/** `deposit` is an unassigned bank deposit; a payout is always part of its buy, sell or swap. */
+export type WalletHistoryKind = 'buy' | 'sell' | 'swap' | 'deposit' | 'send' | 'receive' | 'self' | 'referral';
+
+export type WalletHistoryState = 'pending' | 'processing' | 'completed' | 'failed' | 'returned' | 'unassigned';
+
+/** `in`: the wallet or the DFX account gains; `out`: it gives. */
+export type WalletHistoryDirection = 'in' | 'out';
+
+export interface WalletHistoryAssetLeg {
+  /** `<network id>:<symbol>` of the asset registry, e.g. `Bitcoin:BTC`. */
+  assetId: string;
+  /** Positive decimal string. */
+  amount: string;
+  direction: WalletHistoryDirection;
+}
+
+export interface WalletHistoryFiatLeg {
+  /** ISO code, e.g. `CHF`. */
+  currency: string;
+  /** Positive decimal string. */
+  amount: string;
+  direction: WalletHistoryDirection;
+}
+
+export interface WalletHistoryChainTxRef {
+  networkId: string;
+  txId: string;
+}
+
+/** One entry of the merged history: a DFX business transaction with its chain transactions, or a chain transaction. */
+export interface WalletHistoryEntry {
+  /** Stable: `d-<DFX uid>` or `c-<network id>-<txid>`. */
+  id: string;
+  kind: WalletHistoryKind;
+  state: WalletHistoryState;
+  /** ISO 8601. */
+  time: string;
+  legs: WalletHistoryAssetLeg[];
+  fiatLegs: WalletHistoryFiatLeg[];
+  chainTxIds: WalletHistoryChainTxRef[];
+  /** The uid of the DFX business transaction. */
+  dfxReference: string | null;
+}
+
+/** Query of `GET /wallet/history`: `limit` 1..100; `cursor` is the `nextCursor` of the previous page. */
+export interface WalletHistoryQuery {
+  limit?: number;
+  cursor?: string;
+}
+
+/** `GET /wallet/history?limit=&cursor=` (bearer), newest first. 400 `HistoryLimitInvalid`, `HistoryCursorInvalid`. */
+export interface WalletHistoryPage {
+  entries: WalletHistoryEntry[];
+  /** Null on the last page. */
+  nextCursor: string | null;
+  /** When the sync service last matched the history. */
+  matchedAt: string | null;
+}
+
+export interface WalletHistoryFee {
+  kind: 'network' | 'dfx' | 'payoutNetwork' | 'bank' | 'platform';
+  amount: string;
+  assetId?: string;
+  currency?: string;
+}
+
+export interface WalletHistoryRate {
+  from: string;
+  to: string;
+  /** Units of `from` per unit of `to`. */
+  rate: string;
+  /** `final` includes the fees. */
+  kind: 'exchange' | 'final';
+}
+
+export interface WalletHistoryChainTransaction extends WalletHistoryChainTxRef {
+  direction: 'in' | 'out' | 'self';
+  assetId: string;
+  amount: string | null;
+  /** False when only DFX reported the transaction (a network the wallet does not sync). */
+  synced: boolean;
+  confirmed: boolean;
+  blockTime: string | null;
+}
+
+/** `GET /wallet/history/:id` (bearer). 404 `HistoryEntryNotFound`. */
+export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
+  fees: WalletHistoryFee[];
+  rates: WalletHistoryRate[];
+  paymentMethod: 'bank' | 'instant' | 'card' | 'crypto' | null;
+  times: { created: string; updated: string; completed: string | null };
+  chainTransactions: WalletHistoryChainTransaction[];
+  /** The DFX state, e.g. `KycRequired` or `PayoutInProgress`. */
+  dfx: { uid: string; state: string; reason: string | null } | null;
+}
+
+// --- Business receipts and CoinTracking export (switch `businessReceipts`) -------------------------------------
+
+/**
+ * Query of `GET /wallet/history/:id/receipt` (bearer): the PDF receipt of a history entry (`application/pdf`, as a
+ * download). 400 `CurrencyInvalid`, `LanguageInvalid`, 403 `WalletFeatureDisabled` (`businessReceipts` or `dfxHistory`
+ * off), 404 `HistoryEntryNotFound`, 429 `ReceiptRateLimited` (shared with the chain receipt). A `send`, `receive` or
+ * `self` entry is answered by the chain receipt and so also with its answers: 403 `WalletFamilyDisabled`, 404
+ * `TransactionNotFound`, 409 `TransactionDropped`, 503 `PricesNotSynced`.
+ */
+export interface WalletHistoryReceiptQuery {
+  currency: WalletFiatCurrency;
+  language?: WalletReceiptLanguage;
+}
+
+/**
+ * `all`: every completed entry; `withoutDfxExport`: only what the DFX account's own CoinTracking export leaves out (bank
+ * deposits and payouts, chain transactions without a DFX transaction), so both exports together count nothing twice.
+ */
+export type WalletCoinTrackingScope = 'all' | 'withoutDfxExport';
+
+/** Query of `GET /wallet/history/export/cointracking` (bearer): a CSV (`text/csv`, as a download). 400 `ScopeInvalid`. */
+export interface WalletCoinTrackingQuery {
+  scope: WalletCoinTrackingScope;
+}
+
+// --- Fiat balances of the linked DFX account (switch `fiatBalances`) -------------------------------------------
+
+export type WalletFiatBalanceCurrency = 'EUR' | 'CHF';
+
+/** Amounts are decimal strings with two places. */
+export interface WalletFiatBalance {
+  currency: WalletFiatBalanceCurrency;
+  available: string;
+  /** Reserved for a buy or payout that is not settled yet. */
+  reserved: string;
+  /** Sale proceeds not credited yet; shown, not part of `total`. */
+  pending: string;
+  /** `available + reserved`. */
+  total: string;
+  state: 'ok' | 'stale';
+  syncedAt: string;
+}
+
+/**
+ * `GET /wallet/fiat` (bearer), answered from wallet-api's database. `notLinked` (no or a revoked DFX link) and
+ * `notSynced` (linked, never synced) come with `syncedAt` null and no balances; `stale` keeps the last synced amounts.
+ */
+export interface WalletFiatBalances {
+  syncedAt: string | null;
+  state: 'ok' | 'stale' | 'notLinked' | 'notSynced';
+  /** EUR, then CHF. */
+  balances: WalletFiatBalance[];
+}
+
+// --- DFX Ultra: watch-only 2-of-3 multisig account (switch `ultra`) ---------------------------------------------
+// Bitcoin family routes: 403 `WalletFamilyDisabled` while the family is off, 403 `WalletFeatureDisabled` while `ultra` is
+// off. Only public keys reach wallet-api; it never signs. A prepared payment is released with `bitcoinCancelPrepare`.
+
+/**
+ * `POST /wallet/ultra/:blockchain/descriptor` (bearer): `wsh(sortedmulti(2,K1,K2,K3))`, each key
+ * `[fingerprint/48h/coin h/account h/2h]xpub/<0;1>/*` (coin type 0 on Bitcoin, 1 on the test networks), with an optional
+ * `#checksum`; up to 5 per account and blockchain. 400 `DescriptorInvalid`, 409 `DescriptorRegisteredElsewhere`,
+ * `TooManyDescriptors`.
+ */
+export interface WalletUltraDescriptorRequest {
+  descriptor: string;
+}
+
+/** 201; the same key set again, in any order or spelling, answers the stored registration. */
+export interface WalletUltraDescriptorResponse {
+  /** The id of the Ultra account. */
+  id: string;
+  /** Normalized: hardened steps as `h`, fingerprints in lower case, with checksum. */
+  descriptor: string;
+  /** The first receive address (`/0/0`). */
+  firstAddress: string;
+}
+
+/** `POST /wallet/ultra/:blockchain/account` (bearer): one Ultra account, or without `id` every one. */
+export interface WalletUltraAccountRequest {
+  id?: string;
+  historyLimit?: number;
+}
+
+/** One Ultra account with the account view of the Bitcoin routes. */
+export interface WalletUltraWallet {
+  id: string;
+  descriptor: string;
+  /** When the sync service first scanned the gap limit. */
+  scannedAt: string | null;
+  blockchain: WalletBitcoinBlockchain;
+  tipHeight: number;
+  balance: WalletBitcoinBalance;
+  /** Receive addresses first, then change, by index. */
+  addresses: WalletBitcoinAddressSummary[];
+  utxos: WalletBitcoinAccountUtxo[];
+  history: WalletBitcoinHistoryEntry[];
+  historyLimit: number;
+  historyComplete: boolean;
+  syncedAt: string | null;
+  complete: boolean;
+  /** Submitted transactions of this Ultra account. */
+  outgoing: WalletBitcoinOutgoing[];
+}
+
+/** Answer of `POST /wallet/ultra/:blockchain/account`. 404 `DescriptorNotRegistered`. */
+export interface WalletUltraAccount {
+  /** In the order of registration. */
+  wallets: WalletUltraWallet[];
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/prepare` (bearer): exactly one of `amount` (integer sats as a decimal string) and
+ * `sendAll: true`; `feeRate` a choice (default `normal`) or integer sat/vB. 409 `AccountSyncPending` (with `Retry-After`)
+ * until the account is scanned and synced; the other answers are those of the Bitcoin `prepare`.
+ */
+export type WalletUltraPrepareRequest = {
+  id: string;
+  destination: string;
+  feeRate?: WalletBitcoinFeeRateChoice | number;
+} & ({ amount: string; sendAll?: never } | { sendAll: true; amount?: never });
+
+/**
+ * 201: an unsigned PSBT (base64) whose inputs carry `witnessUtxo`, `nonWitnessUtxo`, `witnessScript` and the BIP-32
+ * derivations of all three keys, as does the change output (change chain 1).
+ */
+export interface WalletUltraPrepare {
+  /** Pass to combine and submit. */
+  preparedId: string;
+  psbt: string;
+  /** The txid the signed transaction will have. */
+  txid: string;
+  expiresAt: string;
+  destination: string;
+  /** Sats reaching the destination. */
+  amount: number;
+  fee: number;
+  /** sat/vB. */
+  feeRate: number;
+  /** 0 without a change output. */
+  change: number;
+  changeAddress: string | null;
+  vsize: number;
+  inputs: WalletBitcoinPrepareInput[];
+  /** In transaction order. */
+  outputs: WalletBitcoinPrepareOutput[];
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/combine` (bearer): 1 to 3 partially signed PSBTs of the prepared payment. 400
+ * `PsbtCountInvalid`, `TransactionInvalid`, 404 `PrepareNotFound`, 410 `PrepareExpired`, 422 `TransactionMismatch`,
+ * `SignatureInvalid`, 429 `SignatureRateLimited` (shared with submit).
+ */
+export interface WalletUltraCombineRequest {
+  preparedId: string;
+  psbts: string[];
+}
+
+export interface WalletUltraCombineResponse {
+  /** The prepared PSBT with every valid signature, base64. */
+  psbt: string;
+  /** Valid signatures per input, in input order. */
+  signatures: number[];
+  /** Every input has two valid signatures; submit takes it. */
+  complete: boolean;
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/submit` (bearer): finalizes a PSBT with two valid signatures on every input (400
+ * `TransactionNotSigned` otherwise) and queues the broadcast; answered as the Bitcoin `submit`.
+ */
+export interface WalletUltraSubmitRequest {
+  preparedId: string;
+  psbt: string;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------

@@ -199,6 +199,194 @@ describe('useWalletApi', () => {
   });
 });
 
+describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet management', () => {
+  const passphraseSlot = {
+    v: 1 as const,
+    id: 's-1',
+    kind: 'passphrase' as const,
+    kdf: {
+      name: 'argon2id' as const,
+      version: 19 as const,
+      memoryKiB: 65536,
+      iterations: 3,
+      parallelism: 1 as const,
+      salt: 'AAAAAAAAAAAAAAAAAAAAAA',
+    },
+    nonce: 'n',
+    wrappedKey: 'w',
+  };
+  const payload = { v: 1 as const, alg: 'A256GCM' as const, nonce: 'n', ciphertext: 'c' };
+
+  async function rootApi(token?: string) {
+    // Through the package root (CONTRIBUTING, "Adding or changing an API call").
+    const { useWalletApi: rootUseWalletApi } = await import('../index');
+    return rootUseWalletApi(token);
+  }
+
+  function expectCall(path: RegExp, method: string, token: string, body?: unknown) {
+    const [url, init] = lastCall();
+    expect(url).toMatch(path);
+    expect(init.method).toBe(method);
+    expect(authorization(init)).toBe(token);
+    if (body === undefined) expect(init.body).toBeUndefined();
+    else expect(JSON.parse(init.body as string)).toEqual(body);
+  }
+
+  it('loads the asset registry without any token', async () => {
+    const api = await rootApi('wallet-session');
+    await api.getAssets();
+    expectCall(/\/v1\/wallet\/assets$/, 'GET', '');
+  });
+
+  it('reads the portfolio and its history with the wallet session', async () => {
+    const api = await rootApi('wallet-session');
+    await api.getPortfolio('chf');
+    expectCall(/\/v1\/wallet\/portfolio\?currency=chf$/, 'GET', 'Bearer wallet-session');
+    await api.getPortfolioHistory('usd', 'all');
+    expectCall(/\/v1\/wallet\/portfolio\/history\?currency=usd&period=all$/, 'GET', 'Bearer wallet-session');
+  });
+
+  it('downloads a receipt as a file', async () => {
+    const pdf = { size: 8 };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => pdf,
+      headers: new Map([['content-type', 'application/pdf']]),
+    });
+    const api = await rootApi('wallet-session');
+    const txid = 'cd'.repeat(32);
+    await expect(
+      api.getBitcoinTransactionReceipt('BitcoinTestnet4', txid, { currency: 'eur', language: 'fr', importId: 'i-1' }),
+    ).resolves.toEqual({ data: pdf, headers: { 'content-type': 'application/pdf' } });
+    expectCall(
+      new RegExp(
+        `/v1/wallet/bitcoin/BitcoinTestnet4/transactions/${txid}/receipt\\?currency=eur&language=fr&importId=i-1$`,
+      ),
+      'GET',
+      'Bearer wallet-session',
+    );
+  });
+
+  it('uses the seed routes with the wallet session', async () => {
+    const api = await rootApi('wallet-session');
+    await api.getWalletSeed();
+    expectCall(/\/v1\/wallet\/seed$/, 'GET', 'Bearer wallet-session');
+    const seed = { id: 'w-1', payload, slots: [passphraseSlot] as [typeof passphraseSlot] };
+    await api.storeWalletSeed(seed);
+    expectCall(/\/v1\/wallet\/seed$/, 'POST', 'Bearer wallet-session', seed);
+    await api.beginSeedPasswordChange();
+    expectCall(/\/v1\/wallet\/seed\/password\/begin$/, 'POST', 'Bearer wallet-session');
+    const change = { slots: [{ secretId: 'w-1', slot: passphraseSlot }], challengeId: 'c', response: { id: 'r' } };
+    await api.changeSeedPassword(change);
+    expectCall(/\/v1\/wallet\/seed\/password$/, 'POST', 'Bearer wallet-session', change);
+    await api.addImportedSeedSlot('i-1', passphraseSlot);
+    expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots$/, 'POST', 'Bearer wallet-session', passphraseSlot);
+  });
+
+  it('uses the wallet routes with the wallet session', async () => {
+    const api = await rootApi('wallet-session');
+    await api.getWallets();
+    expectCall(/\/v1\/wallet\/wallets$/, 'GET', 'Bearer wallet-session');
+    const addresses = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'] };
+    await api.createAddressWallet(addresses);
+    expectCall(/\/v1\/wallet\/wallets\/addresses$/, 'POST', 'Bearer wallet-session', addresses);
+    const xpub = { blockchain: 'Bitcoin' as const, extendedKey: 'zpub' };
+    await api.createXpubWallet(xpub);
+    expectCall(/\/v1\/wallet\/wallets\/xpub$/, 'POST', 'Bearer wallet-session', xpub);
+    const privateKey = { id: 'k-1', payload, slots: [passphraseSlot], blockchain: 'Bitcoin' as const, publicKey: '02' };
+    await api.createPrivateKeyWallet(privateKey);
+    expectCall(/\/v1\/wallet\/wallets\/private-key$/, 'POST', 'Bearer wallet-session', privateKey);
+    await api.addWalletSlot('k-1', passphraseSlot);
+    expectCall(/\/v1\/wallet\/wallets\/k-1\/slots$/, 'POST', 'Bearer wallet-session', passphraseSlot);
+    await api.deleteWalletSlot('k-1', 's-1');
+    expectCall(/\/v1\/wallet\/wallets\/k-1\/slots\/s-1\/delete$/, 'POST', 'Bearer wallet-session');
+    await api.deleteWallet('k-1');
+    expectCall(/\/v1\/wallet\/wallets\/k-1\/delete$/, 'POST', 'Bearer wallet-session');
+  });
+
+  it('uses the DFX link and the merged history with the wallet session', async () => {
+    const api = await rootApi('wallet-session');
+    await api.getDfxLink();
+    expectCall(/\/v1\/wallet\/dfx-link$/, 'GET', 'Bearer wallet-session');
+    await api.saveDfxLink({ credential: 'dfxh_c' });
+    expectCall(/\/v1\/wallet\/dfx-link$/, 'PUT', 'Bearer wallet-session', { credential: 'dfxh_c' });
+    await api.deleteDfxLink();
+    expectCall(/\/v1\/wallet\/dfx-link\/delete$/, 'POST', 'Bearer wallet-session');
+    await api.getHistory();
+    expectCall(/\/v1\/wallet\/history$/, 'GET', 'Bearer wallet-session');
+    await api.getHistory({ limit: 20, cursor: 'a+b' });
+    expectCall(/\/v1\/wallet\/history\?limit=20&cursor=a%2Bb$/, 'GET', 'Bearer wallet-session');
+    await api.getHistoryEntry('c-Bitcoin-ab');
+    expectCall(/\/v1\/wallet\/history\/c-Bitcoin-ab$/, 'GET', 'Bearer wallet-session');
+    await api.getFiatBalances();
+    expectCall(/\/v1\/wallet\/fiat$/, 'GET', 'Bearer wallet-session');
+  });
+
+  it('downloads a history receipt and the CoinTracking export as files', async () => {
+    const csv = { size: 3 };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => ({ size: 8 }),
+      headers: new Map([['content-type', 'application/pdf']]),
+    });
+    const api = await rootApi('wallet-session');
+    await expect(api.getHistoryReceipt('d-1', { currency: 'chf', language: 'de' })).resolves.toEqual({
+      data: { size: 8 },
+      headers: { 'content-type': 'application/pdf' },
+    });
+    expectCall(/\/v1\/wallet\/history\/d-1\/receipt\?currency=chf&language=de$/, 'GET', 'Bearer wallet-session');
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => csv,
+      headers: new Map([['content-type', 'text/csv']]),
+    });
+    await expect(api.getCoinTrackingExport({ scope: 'withoutDfxExport' })).resolves.toEqual({
+      data: csv,
+      headers: { 'content-type': 'text/csv' },
+    });
+    expectCall(/\/v1\/wallet\/history\/export\/cointracking\?scope=withoutDfxExport$/, 'GET', 'Bearer wallet-session');
+  });
+
+  it('uses the Ultra routes with the wallet session', async () => {
+    const api = await rootApi('wallet-session');
+    const descriptor = { descriptor: 'wsh(sortedmulti(2,a,b,c))' };
+    await api.registerUltraDescriptor('BitcoinRegtest', descriptor);
+    expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/descriptor$/, 'POST', 'Bearer wallet-session', descriptor);
+    await api.getUltraAccount('BitcoinRegtest');
+    expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/account$/, 'POST', 'Bearer wallet-session', {});
+    await api.getUltraAccount('Bitcoin', { id: 'u-1', historyLimit: 5 });
+    expectCall(/\/v1\/wallet\/ultra\/Bitcoin\/account$/, 'POST', 'Bearer wallet-session', {
+      id: 'u-1',
+      historyLimit: 5,
+    });
+    const prepare = { id: 'u-1', destination: 'bcrt1q', amount: '1000', feeRate: 3 };
+    await api.prepareUltraSend('BitcoinRegtest', prepare);
+    expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/prepare$/, 'POST', 'Bearer wallet-session', prepare);
+    const combine = { preparedId: 'p-1', psbts: ['cHNidP8A'] };
+    await api.combineUltraSignatures('BitcoinRegtest', combine);
+    expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/combine$/, 'POST', 'Bearer wallet-session', combine);
+    const submit = { preparedId: 'p-1', psbt: 'cHNidP8A' };
+    await api.submitUltraSend('BitcoinRegtest', submit);
+    expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/submit$/, 'POST', 'Bearer wallet-session', submit);
+  });
+
+  it('surfaces a switched-off feature by its code and keeps the customer session', async () => {
+    const { isWalletFeatureDisabled } = await import('../index');
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'Feature disabled' }),
+    });
+    const error = await (await rootApi('wallet-session')).getWallets().catch((e: unknown) => e);
+    expect(isWalletFeatureDisabled(error)).toBe(true);
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+});
+
 describe('simulate payment and payout', () => {
   it('simulates a buy payment with the customer session', async () => {
     await useBuy().simulatePaymentFor(12, { amount: 100, currency: 'CHF', idempotencyKey: 'k-1' });

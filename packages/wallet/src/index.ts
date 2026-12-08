@@ -178,6 +178,12 @@ export {
   encryptSecret,
   decryptSecret,
   addSlot as addEncryptedSecretSlot,
+  PASSPHRASE_KDF_LIMITS,
+  checkPassphraseKdf,
+  passphraseKdfText,
+  openDataKey,
+  decryptPayload,
+  slotRequest,
 } from './encrypted-secret/encrypted-secret';
 export type {
   EncryptedPayload,
@@ -185,8 +191,49 @@ export type {
   EncryptedSecretContext,
   EncryptedSecretPurpose,
   EncryptedSecretUnreadableReason,
+  PassphraseKdf,
+  PassphraseSlotKey,
+  SecretSlotKey,
   SlotKey,
 } from './encrypted-secret/encrypted-secret';
+// Password wallet (wallet-api `passwordWallet`): the seed of a passkey without PRF, under a personal password.
+export {
+  PASSPHRASE_KDF_DEFAULTS,
+  PASSWORD_MIN_LENGTH,
+  checkNewPassword,
+  derivePassphraseKey,
+  newPassphraseKdf,
+  nobleArgon2id,
+} from './encrypted-secret/passphrase';
+export type { Argon2idFunction } from './encrypted-secret/passphrase';
+export {
+  PasswordWallet,
+  WALLET_SEED_ENTROPY_BYTES,
+  decodeWalletSeedPlaintext,
+  encodeWalletSeedPlaintext,
+} from './password-wallet/password-wallet';
+export type {
+  PasswordChangeAssertion,
+  PasswordWalletDeps,
+  PasswordWalletSession,
+  WalletSeedPlaintext,
+} from './password-wallet/password-wallet';
+// Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
+export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
+export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
+export {
+  WalletManagement,
+  buildPrivateKeyWalletRequest,
+  decodePrivateKeyPlaintext,
+  decryptPrivateKeyWallet,
+  encodePrivateKeyPlaintext,
+} from './wallet-management/wallet-management';
+export type {
+  ManagedWallet,
+  PrivateKeyPlaintext,
+  WalletManagementDeps,
+  WalletManagementSession,
+} from './wallet-management/wallet-management';
 export {
   BIP39_LANGUAGES,
   BIP39_WORD_COUNTS,
