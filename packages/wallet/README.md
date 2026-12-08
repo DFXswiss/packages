@@ -495,10 +495,14 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 - `disconnect()`.
 
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
-`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: the account's
-`originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of an `xpub` wallet with script type
-`wpkh`; prepared payments of such a wallet carry the BIP-32 derivation the checks require (wallet-api, feature switch
-`hardwareWallets`).
+`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: today the
+account's `descriptor()` (`wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`) with
+`bitcoinRegisterDescriptor` (without `importId`). `BitcoinSend` with a signer asks `prepare` for `bip32Derivation: true`
+by itself (wallet-api feature switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is off; 422
+`DerivationUnknown` for addresses of no registered descriptor), so every input and the change carry the BIP-32
+derivation the checks require. The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the
+`extendedKey` of an `xpub` wallet with script type `wpkh`, the registration once wallet-api also takes the derivations
+of `xpub` wallets.
 
 ```typescript
 import { BitcoinSend } from '@dfx.swiss/wallet';

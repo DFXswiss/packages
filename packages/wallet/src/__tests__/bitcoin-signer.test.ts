@@ -11,6 +11,7 @@ import {
   BitcoinWatchAccount,
   KeyRing,
   KeyRingPsbtSigner,
+  bitcoinAccountDescriptor,
   buildBitcoinSendPsbt,
   describeBitcoinPsbt,
   describeBitcoinPsbtKeys,
@@ -122,11 +123,13 @@ function fakeApi(prepare: WalletBitcoinPrepare, submittedTxid?: (hex: string) =>
   }));
   const bitcoinAccount = jest.fn().mockResolvedValue({});
   const bitcoinFees = jest.fn();
+  const bitcoinCancelPrepare = jest.fn().mockResolvedValue(undefined);
   return {
-    api: { bitcoinPrepare, bitcoinSubmit, bitcoinAccount, bitcoinFees } as unknown as WalletApi,
+    api: { bitcoinPrepare, bitcoinSubmit, bitcoinAccount, bitcoinFees, bitcoinCancelPrepare } as unknown as WalletApi,
     bitcoinPrepare,
     bitcoinSubmit,
     bitcoinAccount,
+    bitcoinCancelPrepare,
   };
 }
 
@@ -175,6 +178,9 @@ describe('BitcoinWatchAccount', () => {
         expect(ACCOUNT.bitcoinAddress(chain, index)).toEqual(RING.bitcoinAddress(chain, index));
     }
     expect(ACCOUNT.originKey()).toBe(`[${info.fingerprint}/84'/1'/0']${info.xpub}`);
+    // The registration of wallet-api's descriptor route: the same descriptor the ring registers for itself.
+    expect(ACCOUNT.descriptor()).toBe(bitcoinAccountDescriptor(RING).multipath);
+    expect(ACCOUNT.descriptor()).toMatch(/^wpkh\(\[[0-9a-f]{8}\/84h\/1h\/0h\]tpub\w+\/<0;1>\/\*\)#[a-z0-9]{8}$/);
     expect(Object.values(ACCOUNT).some((value) => value instanceof Uint8Array)).toBe(false);
   });
 
@@ -438,7 +444,7 @@ describe('finalizeSignedBitcoinPsbt', () => {
 describe('BitcoinSend with an account and a signer', () => {
   it('prepares, has the signer sign, finalizes and submits the raw transaction', async () => {
     const prepare = prepareAnswer();
-    const { api, bitcoinSubmit } = fakeApi(prepare);
+    const { api, bitcoinSubmit, bitcoinPrepare } = fakeApi(prepare);
     const calls: Parameters<BitcoinPsbtSigner['signPsbt']>[] = [];
     const signer: BitcoinPsbtSigner = {
       signPsbt: async (...args) => {
@@ -463,6 +469,24 @@ describe('BitcoinSend with an account and a signer', () => {
     expect(context.summary).toEqual(result.prepared.summary);
     expect(context.keys.inputs.map((key) => key.path)).toEqual(["m/84'/1'/0'/0/0", "m/84'/1'/0'/0/1"]);
     expect(context.keys.outputs[1]?.path).toBe("m/84'/1'/0'/1/0");
+    // A public-only account asks wallet-api for the derivations (wallet-api, section "Hardware wallets").
+    expect(bitcoinPrepare.mock.calls[0][1]).toMatchObject({ bip32Derivation: true });
+  });
+
+  it('releases the prepared payment when the signer fails, and submits nothing', async () => {
+    const prepare = prepareAnswer();
+    const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeApi(prepare);
+    const refused = new Error('The user rejected the payment on the device');
+    const send = new BitcoinSend({
+      api,
+      account: ACCOUNT,
+      signer: { signPsbt: jest.fn().mockRejectedValue(refused) },
+      token: 't',
+      now: NOW,
+    });
+    await expect(send.send(PARAMS, () => true)).rejects.toBe(refused);
+    expect(bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', prepare.prepareId, 't');
+    expect(bitcoinSubmit).not.toHaveBeenCalled();
   });
 
   it('signs through the key ring signer as one implementation of the interface', async () => {

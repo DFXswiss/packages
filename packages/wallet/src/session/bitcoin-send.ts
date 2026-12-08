@@ -258,7 +258,7 @@ export class BitcoinSend {
    * device refuses the answer, the prepare is released on wallet-api ({@link cancel}) before the error is thrown.
    */
   async prepare(params: BitcoinSendParams): Promise<PreparedBitcoinSend> {
-    const request = prepareRequest(params);
+    const request = prepareRequest(params, !this.options.keys);
     const choice = request.feeRateSatPerVb === undefined ? request.feeRate : undefined;
     // Both are awaited to the end: a prepare wallet-api made is released when anything else fails.
     const [feesResult, prepareResult] = await Promise.allSettled([
@@ -720,7 +720,8 @@ function feeRateOfChoice(fees: WalletBitcoinFees | undefined, choice: WalletBitc
   return rate;
 }
 
-function prepareRequest(params: BitcoinSendParams): WalletBitcoinPrepareRequest {
+/** With `bip32Derivation` (a public-only account and its signer) wallet-api names the derivation of every own script. */
+function prepareRequest(params: BitcoinSendParams, bip32Derivation: boolean): WalletBitcoinPrepareRequest {
   const base = {
     addresses: params.addresses,
     changeAddress: params.changeAddress,
@@ -731,6 +732,7 @@ function prepareRequest(params: BitcoinSendParams): WalletBitcoinPrepareRequest 
     ...(params.rbf !== undefined ? { rbf: params.rbf } : {}),
     ...(params.includeUnconfirmed !== undefined ? { includeUnconfirmed: params.includeUnconfirmed } : {}),
     ...(params.allowOwnDestination !== undefined ? { allowOwnDestination: params.allowOwnDestination } : {}),
+    ...(bip32Derivation ? { bip32Derivation: true } : {}),
   };
   if (params.feeRateSatPerVb !== undefined) {
     const rate = params.feeRateSatPerVb;

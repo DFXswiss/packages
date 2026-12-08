@@ -164,6 +164,7 @@ export type WalletApiErrorCode =
   | 'SpendLockBusy'
   | 'TooManyAddresses'
   | 'DescriptorNotRegistered'
+  | 'DerivationUnknown'
   // Imported seeds (M-03 part B) and the descriptors of one wallet.
   | 'EncryptedSecretInvalid'
   | 'SlotKindNotSupported'
@@ -638,6 +639,12 @@ interface WalletBitcoinPrepareBase {
   includeUnconfirmed?: boolean;
   /** Default `false`. */
   allowOwnDestination?: boolean;
+  /**
+   * Default `false`. `true` for a hardware wallet (switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is
+   * off): every input and the change output carry the BIP-32 derivation of the registered descriptor they come from
+   * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
+   */
+  bip32Derivation?: boolean;
 }
 
 /** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */

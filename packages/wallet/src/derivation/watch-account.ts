@@ -1,6 +1,7 @@
 import { HDKey } from '@scure/bip32';
 import type { BitcoinNetwork } from '../config/environment';
 import { WalletError } from '../util/errors';
+import { descriptorChecksum } from './descriptor';
 import {
   BITCOIN_BIP32_VERSIONS,
   BITCOIN_COIN_TYPE,
@@ -115,6 +116,17 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
    */
   originKey(): string {
     return `[${this.info.fingerprint}${this.info.path.slice(1)}]${this.info.xpub}`;
+  }
+
+  /**
+   * The public account descriptor `wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`, the registration of
+   * a hardware wallet with wallet-api today (`bitcoinRegisterDescriptor` without `importId`): prepared payments of its
+   * addresses get the BIP-32 derivations the device and the checks of `BitcoinSend` need.
+   */
+  descriptor(): string {
+    const origin = `${this.info.fingerprint}${this.info.path.slice(1).replace(/'/g, 'h')}`;
+    const body = `wpkh([${origin}]${this.info.xpub}/<0;1>/*)`;
+    return `${body}#${descriptorChecksum(body)}`;
   }
 
   /** BIP-84 P2WPKH address of the receive (0) or change (1) chain. */
