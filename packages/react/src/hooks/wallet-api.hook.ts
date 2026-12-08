@@ -21,6 +21,24 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   walletReceiptQuery,
+  walletQuery,
+  WalletCoinTrackingQuery,
+  WalletDfxLink,
+  WalletDfxLinkRequest,
+  WalletFiatBalances,
+  WalletHistoryEntryDetail,
+  WalletHistoryPage,
+  WalletHistoryQuery,
+  WalletHistoryReceiptQuery,
+  WalletUltraAccount,
+  WalletUltraAccountRequest,
+  WalletUltraCombineRequest,
+  WalletUltraCombineResponse,
+  WalletUltraDescriptorRequest,
+  WalletUltraDescriptorResponse,
+  WalletUltraPrepare,
+  WalletUltraPrepareRequest,
+  WalletUltraSubmitRequest,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,
   WalletBitcoinBalanceHistory,
@@ -119,6 +137,42 @@ export interface WalletApiInterface {
   addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
   deleteWalletSlot: (id: string, slotId: string) => Promise<void>;
   deleteWallet: (id: string) => Promise<void>;
+  /** The link of the DFX account for the merged history (switch `dfxHistory`). */
+  getDfxLink: () => Promise<WalletDfxLink>;
+  /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
+  saveDfxLink: (request: WalletDfxLinkRequest) => Promise<WalletDfxLink>;
+  deleteDfxLink: () => Promise<void>;
+  /** The merged DFX and chain history, newest first (`GET wallet/history`). */
+  getHistory: (query?: WalletHistoryQuery) => Promise<WalletHistoryPage>;
+  getHistoryEntry: (id: string) => Promise<WalletHistoryEntryDetail>;
+  /** The PDF receipt of a history entry (switch `businessReceipts`); `data` is the PDF. */
+  getHistoryReceipt: (id: string, query: WalletHistoryReceiptQuery) => Promise<CustomFile>;
+  /** The CoinTracking CSV of the merged history (switch `businessReceipts`); `data` is the CSV. */
+  getCoinTrackingExport: (query: WalletCoinTrackingQuery) => Promise<CustomFile>;
+  /** EUR and CHF balances of the linked DFX account (`GET wallet/fiat`, switch `fiatBalances`). */
+  getFiatBalances: () => Promise<WalletFiatBalances>;
+  /** DFX Ultra (switch `ultra`): registers the public 2-of-3 descriptor. */
+  registerUltraDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorRequest,
+  ) => Promise<WalletUltraDescriptorResponse>;
+  getUltraAccount: (
+    blockchain: WalletBitcoinBlockchain,
+    request?: WalletUltraAccountRequest,
+  ) => Promise<WalletUltraAccount>;
+  /** An unsigned PSBT with the derivations of all three keys; the hardware devices sign it. */
+  prepareUltraSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraPrepareRequest,
+  ) => Promise<WalletUltraPrepare>;
+  combineUltraSignatures: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraCombineRequest,
+  ) => Promise<WalletUltraCombineResponse>;
+  submitUltraSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraSubmitRequest,
+  ) => Promise<WalletBitcoinSubmitResponse>;
 }
 
 /**
@@ -354,8 +408,118 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getDfxLink = useCallback(
+    () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const saveDfxLink = useCallback(
+    (request: WalletDfxLinkRequest) =>
+      sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'PUT', data: request }),
+    [sessionCall],
+  );
+
+  const deleteDfxLink = useCallback(
+    () => sessionCall<void>({ url: WalletApiUrl.dfxLinkDelete, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const getHistory = useCallback(
+    (query: WalletHistoryQuery = {}) =>
+      sessionCall<WalletHistoryPage>({
+        url: `${WalletApiUrl.history}${walletQuery({ limit: query.limit, cursor: query.cursor })}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getHistoryEntry = useCallback(
+    (id: string) => sessionCall<WalletHistoryEntryDetail>({ url: WalletApiUrl.historyEntry(id), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getHistoryReceipt = useCallback(
+    (id: string, query: WalletHistoryReceiptQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.historyReceipt(id)}${walletQuery({ currency: query.currency, language: query.language })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getCoinTrackingExport = useCallback(
+    (query: WalletCoinTrackingQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.historyCoinTracking}${walletQuery({ scope: query.scope })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getFiatBalances = useCallback(
+    () => sessionCall<WalletFiatBalances>({ url: WalletApiUrl.fiat, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const registerUltraDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorRequest) =>
+      sessionCall<WalletUltraDescriptorResponse>({
+        url: WalletApiUrl.ultraDescriptor(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getUltraAccount = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraAccountRequest = {}) =>
+      sessionCall<WalletUltraAccount>({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const prepareUltraSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraPrepareRequest) =>
+      sessionCall<WalletUltraPrepare>({ url: WalletApiUrl.ultraPrepare(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const combineUltraSignatures = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraCombineRequest) =>
+      sessionCall<WalletUltraCombineResponse>({
+        url: WalletApiUrl.ultraCombine(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitUltraSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraSubmitRequest) =>
+      sessionCall<WalletBitcoinSubmitResponse>({
+        url: WalletApiUrl.ultraSubmit(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
   return useMemo(
     () => ({
+      getDfxLink,
+      saveDfxLink,
+      deleteDfxLink,
+      getHistory,
+      getHistoryEntry,
+      getHistoryReceipt,
+      getCoinTrackingExport,
+      getFiatBalances,
+      registerUltraDescriptor,
+      getUltraAccount,
+      prepareUltraSend,
+      combineUltraSignatures,
+      submitUltraSend,
       getAssets,
       getPortfolio,
       getPortfolioHistory,
@@ -391,6 +555,19 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       deleteImportedSeedSlot,
     }),
     [
+      getDfxLink,
+      saveDfxLink,
+      deleteDfxLink,
+      getHistory,
+      getHistoryEntry,
+      getHistoryReceipt,
+      getCoinTrackingExport,
+      getFiatBalances,
+      registerUltraDescriptor,
+      getUltraAccount,
+      prepareUltraSend,
+      combineUltraSignatures,
+      submitUltraSend,
       getAssets,
       getPortfolio,
       getPortfolioHistory,

@@ -19,6 +19,24 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   walletReceiptQuery,
+  walletQuery,
+  WalletCoinTrackingQuery,
+  WalletDfxLink,
+  WalletDfxLinkRequest,
+  WalletFiatBalances,
+  WalletHistoryEntryDetail,
+  WalletHistoryPage,
+  WalletHistoryQuery,
+  WalletHistoryReceiptQuery,
+  WalletUltraAccount,
+  WalletUltraAccountRequest,
+  WalletUltraCombineRequest,
+  WalletUltraCombineResponse,
+  WalletUltraDescriptorRequest,
+  WalletUltraDescriptorResponse,
+  WalletUltraPrepare,
+  WalletUltraPrepareRequest,
+  WalletUltraSubmitRequest,
   WalletAuthenticateBeginResponse,
   WalletAuthenticateFinishRequest,
   WalletBitcoinAccount,
@@ -378,6 +396,104 @@ export class WalletApi {
 
   async deleteWallet(id: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
+  }
+
+  // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------
+
+  async dfxLink(token?: string): Promise<WalletDfxLink> {
+    return this.sessionCall({ url: WalletApiUrl.dfxLink, method: 'GET' }, token);
+  }
+
+  /** Hands the read-only history credential of the DFX login to wallet-api, which seals it for its sync service. */
+  async saveDfxLink(request: WalletDfxLinkRequest, token?: string): Promise<WalletDfxLink> {
+    return this.sessionCall({ url: WalletApiUrl.dfxLink, method: 'PUT', data: request }, token);
+  }
+
+  async deleteDfxLink(token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.dfxLinkDelete, method: 'POST' }, token);
+  }
+
+  async history(query: WalletHistoryQuery = {}, token?: string): Promise<WalletHistoryPage> {
+    const { limit, cursor } = query;
+    return this.sessionCall({ url: `${WalletApiUrl.history}${walletQuery({ limit, cursor })}`, method: 'GET' }, token);
+  }
+
+  async historyEntry(id: string, token?: string): Promise<WalletHistoryEntryDetail> {
+    return this.sessionCall({ url: WalletApiUrl.historyEntry(id), method: 'GET' }, token);
+  }
+
+  /** The PDF receipt of a history entry (switch `businessReceipts`); `data` is the PDF. */
+  async historyReceipt(id: string, query: WalletHistoryReceiptQuery, token?: string): Promise<CustomFile> {
+    const { currency, language } = query;
+    return this.sessionCall(
+      {
+        url: `${WalletApiUrl.historyReceipt(id)}${walletQuery({ currency, language })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      },
+      token,
+    );
+  }
+
+  /** The CoinTracking CSV of the merged history (switch `businessReceipts`); `data` is the CSV. */
+  async coinTrackingExport(query: WalletCoinTrackingQuery, token?: string): Promise<CustomFile> {
+    const { scope } = query;
+    return this.sessionCall(
+      {
+        url: `${WalletApiUrl.historyCoinTracking}${walletQuery({ scope })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      },
+      token,
+    );
+  }
+
+  // --- Fiat balances (bearer; switch `fiatBalances`) ------------------------------------------------------------
+
+  async fiatBalances(token?: string): Promise<WalletFiatBalances> {
+    return this.sessionCall({ url: WalletApiUrl.fiat, method: 'GET' }, token);
+  }
+
+  // --- DFX Ultra (bearer; switch `ultra`): public keys only, the hardware devices sign ----------------------------
+
+  async ultraRegisterDescriptor(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorRequest,
+    token?: string,
+  ): Promise<WalletUltraDescriptorResponse> {
+    return this.sessionCall({ url: WalletApiUrl.ultraDescriptor(blockchain), method: 'POST', data: request }, token);
+  }
+
+  async ultraAccount(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraAccountRequest = {},
+    token?: string,
+  ): Promise<WalletUltraAccount> {
+    return this.sessionCall({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }, token);
+  }
+
+  async ultraPrepare(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraPrepareRequest,
+    token?: string,
+  ): Promise<WalletUltraPrepare> {
+    return this.sessionCall({ url: WalletApiUrl.ultraPrepare(blockchain), method: 'POST', data: request }, token);
+  }
+
+  async ultraCombine(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraCombineRequest,
+    token?: string,
+  ): Promise<WalletUltraCombineResponse> {
+    return this.sessionCall({ url: WalletApiUrl.ultraCombine(blockchain), method: 'POST', data: request }, token);
+  }
+
+  async ultraSubmit(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraSubmitRequest,
+    token?: string,
+  ): Promise<WalletBitcoinSubmitResponse> {
+    return this.sessionCall({ url: WalletApiUrl.ultraSubmit(blockchain), method: 'POST', data: request }, token);
   }
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------

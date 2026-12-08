@@ -113,7 +113,33 @@ export const WalletApiUrl = {
   walletSlotDelete: (id: string, slotId: string) =>
     `wallet/wallets/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
   walletDelete: (id: string) => `wallet/wallets/${walletSegment(id)}/delete`,
+  // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
+  dfxLink: 'wallet/dfx-link',
+  dfxLinkDelete: 'wallet/dfx-link/delete',
+  history: 'wallet/history',
+  historyEntry: (id: string) => `wallet/history/${walletSegment(id)}`,
+  historyReceipt: (id: string) => `wallet/history/${walletSegment(id)}/receipt`,
+  historyCoinTracking: 'wallet/history/export/cointracking',
+  // Fiat balances of the linked DFX account (`fiatBalances`).
+  fiat: 'wallet/fiat',
+  // DFX Ultra, the watch-only 2-of-3 multisig account (`ultra`).
+  ultraDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/descriptor`,
+  ultraAccount: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/account`,
+  ultraPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/prepare`,
+  ultraCombine: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/combine`,
+  ultraSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/ultra/${walletSegment(blockchain)}/submit`,
 };
+
+/**
+ * The query string of a wallet-api route (`?a=1&b=x`), every value percent-encoded; `undefined` values are left out,
+ * and without any value it is empty.
+ */
+export function walletQuery(params: Record<string, string | number | undefined>): string {
+  const parts = Object.entries(params)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+}
 
 /** Error codes wallet-api answers with (`code` of the error body). Not exhaustive; unknown codes stay strings. */
 export type WalletApiErrorCode =
@@ -229,7 +255,19 @@ export type WalletApiErrorCode =
   | 'AddressInOtherWallet'
   | 'WalletPaymentPending'
   | 'PasskeyWalletNotRemovable'
-  | 'WalletsRateLimited';
+  | 'WalletsRateLimited'
+  | 'PasskeyNotConfigured'
+  // DFX account link and merged history, business receipts.
+  | 'DfxCredentialInvalid'
+  | 'DfxLinkActive'
+  | 'DfxLinkNotConfigured'
+  | 'DfxHistoryRateLimited'
+  | 'HistoryCursorInvalid'
+  | 'HistoryEntryNotFound'
+  | 'ScopeInvalid'
+  // DFX Ultra.
+  | 'PsbtCountInvalid'
+  | 'SignatureRateLimited';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -1104,6 +1142,302 @@ export interface WalletPrivateKeyWalletRequest {
   blockchain: WalletBitcoinBlockchain;
   /** Hex: 33 bytes compressed, or 65 bytes uncompressed (P2PKH only). */
   publicKey: string;
+}
+
+// --- DFX account link and merged history (switch `dfxHistory`) -------------------------------------------------
+// Every route needs a wallet session and answers 403 `WalletFeatureDisabled` while the switch is off, and 429
+// `DfxHistoryRateLimited` (with `Retry-After`) over the account's budget. wallet-api answers from its own database; only
+// its sync service reads the DFX account.
+
+export type WalletDfxLinkState = 'none' | 'active' | 'revoking' | 'refused' | 'revoked';
+
+/** `GET /wallet/dfx-link` (bearer), also the answer of `PUT`. */
+export interface WalletDfxLink {
+  state: WalletDfxLinkState;
+  linkedAt: string | null;
+  /** The last sync of the DFX history. */
+  lastSyncAt: string | null;
+  /** Short code of the last failure, e.g. `credential-refused`, `credential-unreadable`, `unreachable`. */
+  lastError: string | null;
+}
+
+/**
+ * `PUT /wallet/dfx-link` (bearer): the read-only history credential the DFX API issued to the signed-in user for this
+ * wallet (`POST /v1/history-grant` with the DFX login). wallet-api seals it at once to its sync service and never answers
+ * it. 400 `DfxCredentialInvalid`, 409 `DfxLinkActive` (unlink first), 503 `DfxLinkNotConfigured`.
+ */
+export interface WalletDfxLinkRequest {
+  credential: string;
+}
+
+/** `deposit` is an unassigned bank deposit; a payout is always part of its buy, sell or swap. */
+export type WalletHistoryKind = 'buy' | 'sell' | 'swap' | 'deposit' | 'send' | 'receive' | 'self' | 'referral';
+
+export type WalletHistoryState = 'pending' | 'processing' | 'completed' | 'failed' | 'returned' | 'unassigned';
+
+/** `in`: the wallet or the DFX account gains; `out`: it gives. */
+export type WalletHistoryDirection = 'in' | 'out';
+
+export interface WalletHistoryAssetLeg {
+  /** `<network id>:<symbol>` of the asset registry, e.g. `Bitcoin:BTC`. */
+  assetId: string;
+  /** Positive decimal string. */
+  amount: string;
+  direction: WalletHistoryDirection;
+}
+
+export interface WalletHistoryFiatLeg {
+  /** ISO code, e.g. `CHF`. */
+  currency: string;
+  /** Positive decimal string. */
+  amount: string;
+  direction: WalletHistoryDirection;
+}
+
+export interface WalletHistoryChainTxRef {
+  networkId: string;
+  txId: string;
+}
+
+/** One entry of the merged history: a DFX business transaction with its chain transactions, or a chain transaction. */
+export interface WalletHistoryEntry {
+  /** Stable: `d-<DFX uid>` or `c-<network id>-<txid>`. */
+  id: string;
+  kind: WalletHistoryKind;
+  state: WalletHistoryState;
+  /** ISO 8601. */
+  time: string;
+  legs: WalletHistoryAssetLeg[];
+  fiatLegs: WalletHistoryFiatLeg[];
+  chainTxIds: WalletHistoryChainTxRef[];
+  /** The uid of the DFX business transaction. */
+  dfxReference: string | null;
+}
+
+/** Query of `GET /wallet/history`: `limit` 1..100; `cursor` is the `nextCursor` of the previous page. */
+export interface WalletHistoryQuery {
+  limit?: number;
+  cursor?: string;
+}
+
+/** `GET /wallet/history?limit=&cursor=` (bearer), newest first. 400 `HistoryLimitInvalid`, `HistoryCursorInvalid`. */
+export interface WalletHistoryPage {
+  entries: WalletHistoryEntry[];
+  /** Null on the last page. */
+  nextCursor: string | null;
+  /** When the sync service last matched the history. */
+  matchedAt: string | null;
+}
+
+export interface WalletHistoryFee {
+  kind: 'network' | 'dfx' | 'payoutNetwork' | 'bank' | 'platform';
+  amount: string;
+  assetId?: string;
+  currency?: string;
+}
+
+export interface WalletHistoryRate {
+  from: string;
+  to: string;
+  /** Units of `from` per unit of `to`. */
+  rate: string;
+  /** `final` includes the fees. */
+  kind: 'exchange' | 'final';
+}
+
+export interface WalletHistoryChainTransaction extends WalletHistoryChainTxRef {
+  direction: 'in' | 'out' | 'self';
+  assetId: string;
+  amount: string | null;
+  /** False when only DFX reported the transaction (a network the wallet does not sync). */
+  synced: boolean;
+  confirmed: boolean;
+  blockTime: string | null;
+}
+
+/** `GET /wallet/history/:id` (bearer). 404 `HistoryEntryNotFound`. */
+export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
+  fees: WalletHistoryFee[];
+  rates: WalletHistoryRate[];
+  paymentMethod: 'bank' | 'instant' | 'card' | 'crypto' | null;
+  times: { created: string; updated: string; completed: string | null };
+  chainTransactions: WalletHistoryChainTransaction[];
+  /** The DFX state, e.g. `KycRequired` or `PayoutInProgress`. */
+  dfx: { uid: string; state: string; reason: string | null } | null;
+}
+
+// --- Business receipts and CoinTracking export (switch `businessReceipts`) -------------------------------------
+
+/**
+ * Query of `GET /wallet/history/:id/receipt` (bearer): the PDF receipt of a history entry (`application/pdf`, as a
+ * download). 400 `CurrencyInvalid`, `LanguageInvalid`, 404 `HistoryEntryNotFound`, 429 `ReceiptRateLimited` (shared
+ * with the chain receipt).
+ */
+export interface WalletHistoryReceiptQuery {
+  currency: WalletFiatCurrency;
+  language?: WalletReceiptLanguage;
+}
+
+/**
+ * `all`: every completed entry; `withoutDfxExport`: only what the DFX account's own CoinTracking export leaves out (bank
+ * deposits and payouts, chain transactions without a DFX transaction), so both exports together count nothing twice.
+ */
+export type WalletCoinTrackingScope = 'all' | 'withoutDfxExport';
+
+/** Query of `GET /wallet/history/export/cointracking` (bearer): a CSV (`text/csv`, as a download). 400 `ScopeInvalid`. */
+export interface WalletCoinTrackingQuery {
+  scope: WalletCoinTrackingScope;
+}
+
+// --- Fiat balances of the linked DFX account (switch `fiatBalances`) -------------------------------------------
+
+export type WalletFiatBalanceCurrency = 'EUR' | 'CHF';
+
+/** Amounts are decimal strings with two places. */
+export interface WalletFiatBalance {
+  currency: WalletFiatBalanceCurrency;
+  available: string;
+  /** Reserved for a buy or payout that is not settled yet. */
+  reserved: string;
+  /** Sale proceeds not credited yet; shown, not part of `total`. */
+  pending: string;
+  /** `available + reserved`. */
+  total: string;
+  state: 'ok' | 'stale';
+  syncedAt: string;
+}
+
+/**
+ * `GET /wallet/fiat` (bearer), answered from wallet-api's database. `notLinked` (no or a revoked DFX link) and
+ * `notSynced` (linked, never synced) come with `syncedAt` null and no balances; `stale` keeps the last synced amounts.
+ */
+export interface WalletFiatBalances {
+  syncedAt: string | null;
+  state: 'ok' | 'stale' | 'notLinked' | 'notSynced';
+  /** EUR, then CHF. */
+  balances: WalletFiatBalance[];
+}
+
+// --- DFX Ultra: watch-only 2-of-3 multisig account (switch `ultra`) ---------------------------------------------
+// Bitcoin family routes: 403 `WalletFamilyDisabled` while the family is off, 403 `WalletFeatureDisabled` while `ultra` is
+// off. Only public keys reach wallet-api; it never signs. A prepared payment is released with `bitcoinCancelPrepare`.
+
+/**
+ * `POST /wallet/ultra/:blockchain/descriptor` (bearer): `wsh(sortedmulti(2,K1,K2,K3))`, each key
+ * `[fingerprint/48h/coin h/account h/2h]xpub/<0;1>/*` (coin type 0 on Bitcoin, 1 on the test networks), with an optional
+ * `#checksum`; up to 5 per account and blockchain. 400 `DescriptorInvalid`, 409 `DescriptorRegisteredElsewhere`,
+ * `TooManyDescriptors`.
+ */
+export interface WalletUltraDescriptorRequest {
+  descriptor: string;
+}
+
+/** 201; the same key set again, in any order or spelling, answers the stored registration. */
+export interface WalletUltraDescriptorResponse {
+  /** The id of the Ultra account. */
+  id: string;
+  /** Normalized: hardened steps as `h`, fingerprints in lower case, with checksum. */
+  descriptor: string;
+  /** The first receive address (`/0/0`). */
+  firstAddress: string;
+}
+
+/** `POST /wallet/ultra/:blockchain/account` (bearer): one Ultra account, or without `id` every one. */
+export interface WalletUltraAccountRequest {
+  id?: string;
+  historyLimit?: number;
+}
+
+/** One Ultra account with the account view of the Bitcoin routes. */
+export interface WalletUltraWallet {
+  id: string;
+  descriptor: string;
+  /** When the sync service first scanned the gap limit. */
+  scannedAt: string | null;
+  blockchain: WalletBitcoinBlockchain;
+  tipHeight: number;
+  balance: WalletBitcoinBalance;
+  /** Receive addresses first, then change, by index. */
+  addresses: WalletBitcoinAddressSummary[];
+  utxos: WalletBitcoinAccountUtxo[];
+  history: WalletBitcoinHistoryEntry[];
+  historyLimit: number;
+  historyComplete: boolean;
+  syncedAt: string | null;
+  complete: boolean;
+  /** Submitted transactions of this Ultra account. */
+  outgoing: WalletBitcoinOutgoing[];
+}
+
+/** Answer of `POST /wallet/ultra/:blockchain/account`. 404 `DescriptorNotRegistered`. */
+export interface WalletUltraAccount {
+  /** In the order of registration. */
+  wallets: WalletUltraWallet[];
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/prepare` (bearer): exactly one of `amount` (integer sats as a decimal string) and
+ * `sendAll: true`; `feeRate` a choice (default `normal`) or integer sat/vB. 409 `AccountSyncPending` (with `Retry-After`)
+ * until the account is scanned and synced; the other answers are those of the Bitcoin `prepare`.
+ */
+export type WalletUltraPrepareRequest = {
+  id: string;
+  destination: string;
+  feeRate?: WalletBitcoinFeeRateChoice | number;
+} & ({ amount: string; sendAll?: never } | { sendAll: true; amount?: never });
+
+/**
+ * 201: an unsigned PSBT (base64) whose inputs carry `witnessUtxo`, `nonWitnessUtxo`, `witnessScript` and the BIP-32
+ * derivations of all three keys, as does the change output (change chain 1).
+ */
+export interface WalletUltraPrepare {
+  /** Pass to combine and submit. */
+  preparedId: string;
+  psbt: string;
+  /** The txid the signed transaction will have. */
+  txid: string;
+  expiresAt: string;
+  destination: string;
+  /** Sats reaching the destination. */
+  amount: number;
+  fee: number;
+  /** sat/vB. */
+  feeRate: number;
+  /** 0 without a change output. */
+  change: number;
+  changeAddress: string | null;
+  vsize: number;
+  inputs: WalletBitcoinPrepareInput[];
+  /** In transaction order. */
+  outputs: WalletBitcoinPrepareOutput[];
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/combine` (bearer): 1 to 3 partially signed PSBTs of the prepared payment. 400
+ * `PsbtCountInvalid`, `TransactionInvalid`, 404 `PrepareNotFound`, 410 `PrepareExpired`, 422 `TransactionMismatch`,
+ * `SignatureInvalid`, 429 `SignatureRateLimited` (shared with submit).
+ */
+export interface WalletUltraCombineRequest {
+  preparedId: string;
+  psbts: string[];
+}
+
+export interface WalletUltraCombineResponse {
+  /** The prepared PSBT with every valid signature, base64. */
+  psbt: string;
+  /** Valid signatures per input, in input order. */
+  signatures: number[];
+  /** Every input has two valid signatures; submit takes it. */
+  complete: boolean;
+}
+
+/**
+ * `POST /wallet/ultra/:blockchain/submit` (bearer): finalizes a PSBT with two valid signatures on every input (400
+ * `TransactionNotSigned` otherwise) and queues the broadcast; answered as the Bitcoin `submit`.
+ */
+export interface WalletUltraSubmitRequest {
+  preparedId: string;
+  psbt: string;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------
