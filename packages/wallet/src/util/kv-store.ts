@@ -1,7 +1,9 @@
 import { WalletError } from './errors';
 
 /**
- * Persistent key-value storage for local wallet data (never secrets). Entries are grouped in namespaces, e.g.
+ * Persistent key-value storage for local wallet data (never secrets, except the non-extractable data key of the
+ * password wallet's device unlock, namespace `password-device-unlock`, at most 7 days). Entries are grouped in
+ * namespaces, e.g.
  * one per wallet and data kind, so several wallets on one device stay separated. Values must be
  * structured-cloneable; they are stored and returned as copies.
  */

@@ -3,6 +3,7 @@ import {
   Argon2idFunction,
   DEVICE_UNLOCK_MAX_DAYS,
   DEVICE_UNLOCK_NAMESPACE,
+  KeyRing,
   KeyValueStore,
   MemoryKeyValueStore,
   PasswordWallet,
@@ -75,8 +76,14 @@ describe('PasswordWallet device unlock', () => {
     expect(server.requests).toHaveLength(requests);
 
     const entry = (await store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)) as Record<string, unknown>;
-    expect(Object.keys(entry).sort()).toEqual(['dataKey', 'expiresAt', 'secretId', 'v']);
-    expect(entry).toMatchObject({ v: 1, secretId: server.walletSeed?.id, expiresAt: '2026-12-09T00:00:00.000Z' });
+    expect(Object.keys(entry).sort()).toEqual(['createdAt', 'dataKey', 'expiresAt', 'secretId', 'seenAt', 'v']);
+    expect(entry).toMatchObject({
+      v: 1,
+      secretId: server.walletSeed?.id,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      expiresAt: '2026-12-09T00:00:00.000Z',
+      seenAt: '2026-12-08T00:00:00.000Z',
+    });
     const dataKey = entry.dataKey as CryptoKey;
     expect(dataKey.extractable).toBe(false);
     expect(dataKey.type).toBe('secret');
@@ -133,8 +140,15 @@ describe('PasswordWallet device unlock', () => {
       { ...valid, dataKey: extractable },
       { ...valid, expiresAt: 'tomorrow' },
       { ...valid, expiresAt: undefined },
-      // Ends more than seven days from now: the device clock was set back, or the entry was written by hand.
+      { ...valid, createdAt: undefined },
+      { ...valid, seenAt: undefined },
+      // Spans more than seven days: written by hand.
       { ...valid, expiresAt: new Date(START + 7 * DAY + 1).toISOString() },
+      // The device clock reads earlier than the password entry or the last use: it was set back.
+      { ...valid, createdAt: new Date(START + 1).toISOString(), seenAt: new Date(START + 1).toISOString() },
+      { ...valid, seenAt: new Date(START + 1).toISOString() },
+      // Last used before the password was entered: written by hand.
+      { ...valid, seenAt: new Date(START - 1).toISOString() },
     ];
     for (const entry of broken) {
       await store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, entry);
@@ -213,6 +227,60 @@ describe('PasswordWallet device unlock', () => {
     // Unlocked from the device, a password change still works and then holds the new password key.
     await fresh.changePassword({ currentPassword: NEW_PASSWORD, newPassword: PASSWORD, assert });
     expect(fresh.slotKey()).toMatchObject({ kind: 'passphrase' });
+  });
+
+  it('cannot renew its own entry without the password, and records each use against a clock set back', async () => {
+    const { store, wallet, make, clock } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 7 });
+
+    clock.now = START + 3 * DAY;
+    const fresh = make();
+    await fresh.unlockOnDevice(store);
+    expect(await code(fresh.rememberOnDevice({ store, days: 7 }))).toBe('password-required');
+    const entry = (await store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)) as Record<string, unknown>;
+    expect(entry).toMatchObject({
+      createdAt: new Date(START).toISOString(),
+      expiresAt: new Date(START + 7 * DAY).toISOString(),
+      seenAt: new Date(START + 3 * DAY).toISOString(),
+    });
+
+    // The clock set back to before that use ends the entry.
+    clock.now = START + 2 * DAY;
+    await expect(make().unlockOnDevice(store)).resolves.toBeUndefined();
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+
+    // With the password entered again, the entry starts anew.
+    clock.now = START + 3 * DAY;
+    await fresh.changePassword({
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+      assert: async () => ({ id: 'credential', response: { signature: 'c2ln' } }),
+    });
+    await expect(fresh.rememberOnDevice({ store, days: 7 })).resolves.toEqual(new Date(START + 10 * DAY));
+  });
+
+  it('keeps the password key of an instance that already held the seed', async () => {
+    const { store, wallet } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 1 });
+    const key = wallet.slotKey();
+    expect(key).toBeDefined();
+    await wallet.unlockOnDevice(store);
+    expect(wallet.slotKey()).toBe(key);
+  });
+
+  it('wipes the ring and opens nothing when the use cannot be recorded', async () => {
+    const { store, wallet, make } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 1 });
+    const fresh = make();
+    jest.spyOn(store, 'set').mockRejectedValueOnce(Object.assign(new Error('storage'), { code: 'storage-failed' }));
+    const wipe = jest.spyOn(KeyRing.prototype, 'wipe');
+    expect(await code(fresh.unlockOnDevice(store))).toBe('storage-failed');
+    expect(wipe).toHaveBeenCalledTimes(1);
+    expect(fresh.unlocked).toBe(false);
+    wipe.mockRestore();
   });
 
   it('forgets the entry of this account only', async () => {
