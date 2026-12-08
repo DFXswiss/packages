@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.4...@dfx.swiss/core@1.0.0-beta.5) (2026-12-08)
+
+### Features
+
+- **core,wallet:** ask wallet-api for the BIP-32 derivations of a hardware payment and give the account descriptor to register ([25d2a15](https://github.com/DFXswiss/packages/commit/25d2a1508a112e6d3f3e4b8817c20933ec5d2c42))
+
 # [1.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.3...@dfx.swiss/core@1.0.0-beta.4) (2026-12-08)
 
 **Note:** Version bump only for package @dfx.swiss/core
