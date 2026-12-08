@@ -62,6 +62,11 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
+  /**
+   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   */
+  cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
   registerBitcoinDescriptor: (
     blockchain: WalletBitcoinBlockchain,
@@ -175,6 +180,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const cancelBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
   const registerBitcoinDescriptor = useCallback(
     (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinDescriptorRequest) =>
       sessionCall<WalletBitcoinDescriptorResponse>({
@@ -227,6 +238,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
+      cancelBitcoinSend,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
@@ -247,6 +259,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBitcoinFees,
       prepareBitcoinSend,
       submitBitcoinSend,
+      cancelBitcoinSend,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
