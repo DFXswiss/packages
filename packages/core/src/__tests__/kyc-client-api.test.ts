@@ -1,7 +1,13 @@
-import { DfxApiClient } from '../client/DfxApiClient';
-import { DfxHttpClient } from '../client/DfxHttpClient';
-import { KycClientApi } from '../client/KycClientApi';
-import { ClientPaymentQuery } from '../definitions/kyc-client';
+import { DfxApiClient, DfxHttpClient, KycClientApi } from '../index';
+import type {
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryGranularity,
+  PaymentSummaryQuery,
+} from '../index';
 
 function createMockHttpClient(result: unknown) {
   const request = jest.fn().mockResolvedValue(result);
@@ -12,6 +18,36 @@ describe('KycClientApi', () => {
   const from = new Date('2026-12-01T10:15:30.000Z');
   const to = new Date('2026-12-03T18:45:00.000Z');
   const payments = [{ uid: 'payment-uid', dfxReference: 1234 }];
+  const summaryCurrency: PaymentSummaryCurrency = 'CHF';
+  const summaryGranularity: PaymentSummaryGranularity = 'week';
+  const assetBreakdown: PaymentSummaryBreakdown = { key: 'BTC', volume: '1000.00', transactions: 2 };
+  const summaryBucket: PaymentSummaryBucket = {
+    from: from.toISOString(),
+    to: to.toISOString(),
+    volume: { buy: '1000.00', sell: '234.50', total: '1234.50' },
+    transactions: { buy: 2, sell: 1, swap: 1, total: 4 },
+  };
+  const summaryQuery: PaymentSummaryQuery = {
+    from,
+    to,
+    currency: summaryCurrency,
+    granularity: summaryGranularity,
+  };
+  const summary: PaymentSummary = {
+    from: from.toISOString(),
+    to: to.toISOString(),
+    currency: summaryCurrency,
+    granularity: summaryGranularity,
+    volume: '1234.50',
+    transactions: 4,
+    averageVolume: '308.63',
+    incompleteAmounts: 1,
+    assets: [assetBreakdown],
+    fiat: [{ key: 'CHF', volume: '1234.50', transactions: 4, currency: 'CHF' }],
+    blockchains: [{ key: 'Bitcoin', volume: '1000.00', transactions: 2 }],
+    paymentMethods: [{ key: 'Bank', volume: '234.50', transactions: 2 }],
+    buckets: [summaryBucket],
+  };
 
   const cases: Array<[string, ClientPaymentQuery | undefined, string]> = [
     ['without a query', undefined, 'kyc/client/payments'],
@@ -54,6 +90,34 @@ describe('KycClientApi', () => {
     expect(http.getToken()).toBe('user-session-token');
     expect(request).not.toHaveBeenCalled();
   });
+
+  it('gets the payment summary from v2 with every required query parameter and the explicit token', async () => {
+    const { http, request } = createMockHttpClient(summary);
+    const api = new KycClientApi(http);
+
+    await expect(api.getPaymentSummary('company-token', summaryQuery)).resolves.toEqual(summary);
+    expect(request).toHaveBeenCalledWith({
+      url:
+        'kyc/client/payments/summary?from=2026-12-01T10%3A15%3A30.000Z&to=2026-12-03T18%3A45%3A00.000Z' +
+        '&currency=CHF&granularity=week',
+      method: 'GET',
+      version: 'v2',
+      token: 'company-token',
+    });
+  });
+
+  it.each([undefined, null, ''])(
+    'rejects a missing company token for the payment summary (%p) without making a request',
+    async (token) => {
+      const { http, request } = createMockHttpClient(summary);
+      const api = new KycClientApi(http);
+
+      await expect(api.getPaymentSummary(token as unknown as string, summaryQuery)).rejects.toThrow(
+        'No company token provided',
+      );
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
 
   it('is exposed by DfxApiClient', () => {
     const client = new DfxApiClient({ fetchFn: jest.fn() as unknown as typeof fetch });

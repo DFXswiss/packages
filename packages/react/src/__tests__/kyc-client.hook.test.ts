@@ -12,10 +12,51 @@ jest.mock('../contexts/auth.context', () => ({
 }));
 
 import * as ApiHook from '../hooks/api.hook';
-import { useKycClient } from '../hooks/kyc-client.hook';
+import { useKycClient } from '../index';
+import type {
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryGranularity,
+  PaymentSummaryQuery,
+} from '../index';
 
 const originalFetch = globalThis.fetch;
 const mockFetch = jest.fn();
+const summaryFrom = new Date('2026-12-01T10:15:30.000Z');
+const summaryTo = new Date('2026-12-03T18:45:00.000Z');
+const summaryCurrency: PaymentSummaryCurrency = 'CHF';
+const summaryGranularity: PaymentSummaryGranularity = 'week';
+const assetBreakdown: PaymentSummaryBreakdown = { key: 'BTC', volume: '1000.00', transactions: 2 };
+const summaryBucket: PaymentSummaryBucket = {
+  from: summaryFrom.toISOString(),
+  to: summaryTo.toISOString(),
+  volume: { buy: '1000.00', sell: '234.50', total: '1234.50' },
+  transactions: { buy: 2, sell: 1, swap: 1, total: 4 },
+};
+const summaryQuery: PaymentSummaryQuery = {
+  from: summaryFrom,
+  to: summaryTo,
+  currency: summaryCurrency,
+  granularity: summaryGranularity,
+};
+const summary: PaymentSummary = {
+  from: summaryFrom.toISOString(),
+  to: summaryTo.toISOString(),
+  currency: summaryCurrency,
+  granularity: summaryGranularity,
+  volume: '1234.50',
+  transactions: 4,
+  averageVolume: '308.63',
+  incompleteAmounts: 1,
+  assets: [assetBreakdown],
+  fiat: [{ key: 'CHF', volume: '1234.50', transactions: 4, currency: 'CHF' }],
+  blockchains: [{ key: 'Bitcoin', volume: '1000.00', transactions: 2 }],
+  paymentMethods: [{ key: 'Bank', volume: '234.50', transactions: 2 }],
+  buckets: [summaryBucket],
+};
 
 beforeEach(() => {
   jest.restoreAllMocks();
@@ -82,9 +123,10 @@ describe('useKycClient call configuration', () => {
     const client = useKycClient();
     const from = new Date('2026-12-01T10:15:30.000Z');
     const to = new Date('2026-12-03T18:45:00.000Z');
+    const query: ClientPaymentQuery = { from, to, limit: 100 };
 
     await expect(client.getPayments('company-token')).resolves.toEqual(payments);
-    await client.getPayments('company-token', { from, to, limit: 100 });
+    await client.getPayments('company-token', query);
 
     expect(call.mock.calls).toStrictEqual([
       [
@@ -114,6 +156,33 @@ describe('useKycClient call configuration', () => {
     await expect(useKycClient().getPayments(token as unknown as string)).rejects.toThrow('No company token provided');
     expect(call).not.toHaveBeenCalled();
   });
+
+  it('gets the payment summary from v2 with every query parameter and isolated auth handling', async () => {
+    const call = mockApiCall().mockResolvedValue(summary);
+
+    await expect(useKycClient().getPaymentSummary('company-token', summaryQuery)).resolves.toEqual(summary);
+    expect(call).toHaveBeenCalledWith({
+      url:
+        'kyc/client/payments/summary?from=2026-12-01T10%3A15%3A30.000Z&to=2026-12-03T18%3A45%3A00.000Z' +
+        '&currency=CHF&granularity=week',
+      method: 'GET',
+      version: 'v2',
+      token: 'company-token',
+      skipAuthHandling: true,
+    });
+  });
+
+  it.each([undefined, null, ''])(
+    'rejects a missing company token for the payment summary (%p) without making a call',
+    async (token) => {
+      const call = mockApiCall();
+
+      await expect(useKycClient().getPaymentSummary(token as unknown as string, summaryQuery)).rejects.toThrow(
+        'No company token provided',
+      );
+      expect(call).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('useKycClient token isolation', () => {
@@ -142,6 +211,22 @@ describe('useKycClient token isolation', () => {
     });
 
     await expect(useKycClient().getPayments('company-token')).rejects.toMatchObject({ statusCode: 401 });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('passes payment summary errors through without clearing the user session or retrying', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      json: async () => ({ statusCode: 401, message: 'Invalid credentials' }),
+    });
+
+    await expect(useKycClient().getPaymentSummary('company-token', summaryQuery)).rejects.toMatchObject({
+      statusCode: 401,
+    });
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockSetAuthToken).not.toHaveBeenCalled();

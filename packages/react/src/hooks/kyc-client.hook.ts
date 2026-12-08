@@ -1,13 +1,20 @@
 import { Utils } from '@dfx.swiss/core';
 import { useCallback, useMemo } from 'react';
 import { AuthUrl, CompanyChallenge, SignIn } from '../definitions/auth';
-import { ClientPayment, ClientPaymentQuery, KycClientUrl } from '../definitions/kyc-client';
+import {
+  ClientPayment,
+  ClientPaymentQuery,
+  KycClientUrl,
+  PaymentSummary,
+  PaymentSummaryQuery,
+} from '../definitions/kyc-client';
 import { useApi } from './api.hook';
 
 export interface KycClientInterface {
   getCompanyChallenge: (address: string) => Promise<string>;
   signInCompany: (address: string, signature: string, key?: string) => Promise<SignIn>;
   getPayments: (token: string, query?: ClientPaymentQuery) => Promise<ClientPayment[]>;
+  getPaymentSummary: (token: string, query: PaymentSummaryQuery) => Promise<PaymentSummary>;
 }
 
 export function useKycClient(): KycClientInterface {
@@ -47,8 +54,29 @@ export function useKycClient(): KycClientInterface {
     [call],
   );
 
+  const getPaymentSummary = useCallback(
+    async (token: string, query: PaymentSummaryQuery) => {
+      if (!token) throw new Error('No company token provided');
+
+      const params = Utils.buildQuery({
+        from: query.from,
+        to: query.to,
+        currency: query.currency,
+        granularity: query.granularity,
+      });
+      return call<PaymentSummary>({
+        url: `${KycClientUrl.paymentSummary}${params}`,
+        method: 'GET',
+        version: 'v2',
+        token,
+        skipAuthHandling: true,
+      });
+    },
+    [call],
+  );
+
   return useMemo(
-    () => ({ getCompanyChallenge, signInCompany, getPayments }),
-    [getCompanyChallenge, signInCompany, getPayments],
+    () => ({ getCompanyChallenge, signInCompany, getPayments, getPaymentSummary }),
+    [getCompanyChallenge, signInCompany, getPayments, getPaymentSummary],
   );
 }
