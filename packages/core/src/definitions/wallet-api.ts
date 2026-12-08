@@ -74,6 +74,8 @@ export const WalletApiUrl = {
   bitcoinFees: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/fees`,
   bitcoinPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/prepare`,
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
+  bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
   bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,

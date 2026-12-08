@@ -187,6 +187,7 @@ function fakeApi(prepare: WalletBitcoinPrepare) {
   return {
     bitcoinPrepare: jest.fn(async () => prepare),
     bitcoinSubmit: jest.fn(async () => ({ txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: false })),
+    bitcoinCancelPrepare: jest.fn(async (): Promise<void> => undefined),
     bitcoinAccount: jest.fn(async () => ({})),
     bitcoinFees: jest.fn(async () => ({
       blockchain: 'BitcoinRegtest',
@@ -354,6 +355,45 @@ describe('BitcoinSend', () => {
     const send = sender(api);
     await expect(send.send(PARAMS, () => false)).rejects.toMatchObject({ code: 'send-cancelled' });
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    // Its coins are released on wallet-api at once, not kept reserved for the prepare's lifetime.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', serverPrepare().prepareId, undefined);
+  });
+
+  it('releases the prepared payment when the review fails, and keeps the failure', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = sender(api);
+    const closed = new Error('screen closed');
+    await expect(
+      send.send(PARAMS, () => {
+        throw closed;
+      }),
+    ).rejects.toBe(closed);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('still reports a declined payment when wallet-api cannot release it', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinCancelPrepare.mockRejectedValueOnce(new Error('offline'));
+    const send = sender(api);
+    await expect(send.send(PARAMS, () => false)).rejects.toMatchObject({ code: 'send-cancelled' });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a prepared payment with the session token and passes a refusal on', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'wallet-token' });
+    await expect(send.cancel('p-1')).resolves.toBeUndefined();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'p-1', 'wallet-token');
+    const refusal = new Error('409 PrepareAlreadySubmitted');
+    api.bitcoinCancelPrepare.mockRejectedValueOnce(refusal);
+    await expect(send.cancel('p-2')).rejects.toBe(refusal);
+  });
+
+  it('does not release a payment the user confirmed', async () => {
+    const api = fakeApi(serverPrepare());
+    await sender(api).send(PARAMS, CONFIRM);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
   it('refuses to submit a transaction whose txid differs from the prepared one', async () => {
@@ -373,6 +413,8 @@ describe('BitcoinSend', () => {
       code: 'prepare-mismatch',
     });
     expect(confirm).not.toHaveBeenCalled();
+    // A payment this device refuses to sign is released on wallet-api as well.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(2);
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 

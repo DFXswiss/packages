@@ -311,6 +311,13 @@ describe('WalletApi Bitcoin', () => {
       data: { prepareId: 'p', transactionHex: '00' },
       token: 'other',
     });
+
+    await api.bitcoinCancelPrepare('BitcoinRegtest', 'p/1');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/cancel',
+      method: 'POST',
+      token: 's',
+    });
   });
 
   it('sends the receive scan and a submit by the prepare id alone', async () => {

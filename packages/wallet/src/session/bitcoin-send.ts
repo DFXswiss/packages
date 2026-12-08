@@ -231,17 +231,44 @@ export class BitcoinSend {
       choice !== undefined
         ? { satPerVb: feeRateOfChoice(fees, choice), exact: false }
         : { satPerVb: request.feeRateSatPerVb as number, exact: true };
-    const summary = verifyBitcoinPrepare(this.options.keys, prepare, {
-      blockchain: this.blockchain,
-      addresses: params.addresses,
-      changeAddress: params.changeAddress,
-      destination: params.destination,
-      amount: params.amount === 'max' ? 'max' : toSats(params.amount, 'amount'),
-      feeRate,
-      maxFee: params.maxFee === undefined ? undefined : toSats(params.maxFee, 'maxFee'),
-      scan: this.options.scan,
-    });
+    let summary: ReturnType<typeof verifyBitcoinPrepare>;
+    try {
+      summary = verifyBitcoinPrepare(this.options.keys, prepare, {
+        blockchain: this.blockchain,
+        addresses: params.addresses,
+        changeAddress: params.changeAddress,
+        destination: params.destination,
+        amount: params.amount === 'max' ? 'max' : toSats(params.amount, 'amount'),
+        feeRate,
+        maxFee: params.maxFee === undefined ? undefined : toSats(params.maxFee, 'maxFee'),
+        scan: this.options.scan,
+      });
+    } catch (error) {
+      // This device never signs it: release its coins on wallet-api instead of leaving them reserved.
+      await this.release(prepare.prepareId);
+      throw error;
+    }
     return { blockchain: this.blockchain, request, prepare, summary, feeRate, vsize: estimateBitcoinVsize(summary) };
+  }
+
+  /**
+   * Releases a prepared payment that will not be submitted (the user declined its review): wallet-api frees its coins
+   * for the next prepare at once instead of keeping them reserved for the prepare's lifetime, and a later submit of it
+   * is refused (410 `PrepareExpired`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (a submitted payment is never released). `send()` calls it by
+   * itself when the user declines.
+   */
+  cancel(prepareId: string): Promise<void> {
+    return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);
+  }
+
+  /** {@link cancel} without its failures: the coins come free at the prepare's expiry anyway. */
+  private async release(prepareId: string): Promise<void> {
+    try {
+      await this.cancel(prepareId);
+    } catch {
+      // Nothing to do: the prepare expires by itself.
+    }
   }
 
   /** Signs the verified PSBT locally; the signed transaction must have the prepared txid. */
@@ -362,7 +389,8 @@ export class BitcoinSend {
   /**
    * prepare → verify → `confirm` (the app shows `prepared.summary`, including the fee; `false` cancels) → sign →
    * submit. `confirm` is required: nothing is signed without the user seeing the fee. Throws
-   * `WalletError('send-cancelled')` when the user declines. Once signed, a failure is a {@link BitcoinSubmitError}
+   * `WalletError('send-cancelled')` when the user declines; then, and when `confirm` throws, the prepared payment is
+   * released on wallet-api ({@link cancel}) so its coins are free for the next payment at once. Once signed, a failure is a {@link BitcoinSubmitError}
    * carrying `prepared` and `signed`: the app must then call `submit()` with them and must not repeat `send()`,
    * because a new prepare spends other UTXOs and can pay a second time.
    */
@@ -374,7 +402,18 @@ export class BitcoinSend {
       throw new WalletError('confirm-required', 'send() needs a confirm callback that shows the payment');
     }
     const prepared = await this.prepare(params);
-    if ((await confirm(prepared)) !== true) throw new WalletError('send-cancelled', 'The payment was not confirmed');
+    let confirmed: boolean;
+    try {
+      confirmed = (await confirm(prepared)) === true;
+    } catch (error) {
+      await this.release(prepared.prepare.prepareId);
+      throw error;
+    }
+    if (!confirmed) {
+      // Declined: nothing is signed, and its coins are free again at once.
+      await this.release(prepared.prepare.prepareId);
+      throw new WalletError('send-cancelled', 'The payment was not confirmed');
+    }
     const signed = this.sign(prepared);
     const result = await this.submit(prepared, signed);
     return { ...result, prepared, signed };

@@ -82,6 +82,10 @@ describe('useWalletApi', () => {
     expect(lastCall()[0]).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/submit$/);
     expect(JSON.parse(lastCall()[1].body as string)).toEqual({ prepareId: 'p', psbt: 'cHNidP8=' });
 
+    await api.cancelBitcoinSend('BitcoinRegtest', 'p');
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p\/cancel$/);
+    expect(lastCall()[1].method).toBe('POST');
+
     await api.upsertAddress({ chain: 'bitcoin', address: 'bcrt1q…' });
     expect(lastCall()[1].method).toBe('PUT');
     await api.getCredentials();
