@@ -452,6 +452,55 @@ await wallets.add({ mnemonic, passphrase, name });
 const opened = await wallets.open(id);
 ```
 
+A passkey without PRF output can use imports on a password account: pass the password key
+(`PasswordWallet.slotKey()`) as `slotKey`; the import then gets a `passphrase` slot (below).
+
+## Password wallet
+
+A passkey without PRF output cannot derive the seed. Such an account registers with `seedProtection: 'password'`
+(wallet-api switch `passwordWallet`), and `PasswordWallet` keeps its seed under a personal password:
+
+- `create(password)` draws 16 bytes of entropy (12 English words, as derivation v1), encrypts them with the envelope
+  of the imported seeds (purpose `wallet-seed`) and one `passphrase` slot, stores the ciphertext
+  (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least
+  `PASSWORD_MIN_LENGTH` (10) characters.
+- The slot key is Argon2id of the password (Unicode NFKC, UTF-8) with `{ memoryKiB, iterations, parallelism: 1, salt }`
+  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused), imported at once as a
+  non-extractable AES-256-GCM key. The slot's associated data is
+  `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
+  JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
+- `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
+  `keys()` makes a new ring from it without the password; `lock()` (the app's auto-lock, sign-out) drops both. The
+  password is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
+- `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
+  and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
+  assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
+  (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
+  again with `slotKey()`. There is no reset of a lost password.
+- Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
+  several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
+  waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own
+  `argon2id` (`Argon2idFunction`) that runs the same computation in a worker of the app.
+
+## Wallet management
+
+`WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
+before anything is sent:
+
+- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin, and the
+  script type all its sources agree on. A WIF key, a private extended key, twelve or more words or 32 bytes of hex
+  pasted into these fields are refused here (`plaintext-secret-refused`, `extended-private-key`) and never sent.
+- `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
+  envelope (purpose `private-key`) under the session's slot key (passkey PRF or password) and sends only the
+  ciphertext and the public key. `revealPrivateKey(id)` opens it for the export screen.
+- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
+  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+
+`src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
+for passwords, derived keys, seed words, private keys and private extended keys, and against wallet-api's plaintext
+guard.
+
 ## Local storage
 
 Local wallet data (never secrets) is kept in IndexedDB (`dfx-wallet`) through the `KeyValueStore` interface;

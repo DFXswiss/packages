@@ -324,7 +324,8 @@ export class PasswordWallet {
    * Changes the password of every passphrase slot of the account at once (`POST wallet/seed/password`): each data key
    * is opened with `currentPassword` and wrapped again under `newPassword` with a fresh salt; no payload changes. The
    * service needs a fresh passkey assertion (`assert`), asked only after every slot opened, so a wrong current password
-   * fails (`slot-auth-failed`) before the passkey prompt and changes nothing.
+   * fails (`slot-auth-failed`) before the passkey prompt and changes nothing. While unlocked, {@link slotKey} is the new
+   * password key afterwards; objects made with the old one (`ImportedWallets`, `WalletManagement`) are made again with it.
    */
   async changePassword(input: {
     currentPassword: string;
