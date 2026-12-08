@@ -114,7 +114,9 @@ function prepareAnswer(options: PrepareOptions = {}): WalletBitcoinPrepare {
 function fakeApi(prepare: WalletBitcoinPrepare, submittedTxid?: (hex: string) => string) {
   const bitcoinPrepare = jest.fn().mockResolvedValue(prepare);
   const bitcoinSubmit = jest.fn(async (_chain: string, request: { transactionHex: string }) => ({
-    txid: submittedTxid ? submittedTxid(request.transactionHex) : Transaction.fromRaw(hexBytes(request.transactionHex)).id,
+    txid: submittedTxid
+      ? submittedTxid(request.transactionHex)
+      : Transaction.fromRaw(hexBytes(request.transactionHex)).id,
     status: 'queued',
     alreadySubmitted: false,
   }));
@@ -169,7 +171,8 @@ describe('BitcoinWatchAccount', () => {
     expect(ACCOUNT.scriptType).toBe('p2wpkh');
     expect(ACCOUNT.bitcoinAccount()).toEqual(info);
     for (const chain of [0, 1] as const) {
-      for (const index of [0, 7]) expect(ACCOUNT.bitcoinAddress(chain, index)).toEqual(RING.bitcoinAddress(chain, index));
+      for (const index of [0, 7])
+        expect(ACCOUNT.bitcoinAddress(chain, index)).toEqual(RING.bitcoinAddress(chain, index));
     }
     expect(ACCOUNT.originKey()).toBe(`[${info.fingerprint}/84'/1'/0']${info.xpub}`);
     expect(Object.values(ACCOUNT).some((value) => value instanceof Uint8Array)).toBe(false);
@@ -177,18 +180,27 @@ describe('BitcoinWatchAccount', () => {
 
   it('reads an xpub with its key origin; h and upper-case fingerprints are accepted', () => {
     const account = BitcoinWatchAccount.fromXpub(
-      { bitcoinNetwork: 'regtest', xpub: info.xpub, fingerprint: info.fingerprint.toUpperCase(), path: "m/84h/1h/0h" },
+      { bitcoinNetwork: 'regtest', xpub: info.xpub, fingerprint: info.fingerprint.toUpperCase(), path: 'm/84h/1h/0h' },
       { env: 'stg' },
     );
     expect(account.bitcoinAccount()).toEqual(info);
     expect(account.bitcoinAddress(1, 3).address).toBe(RING.bitcoinAddress(1, 3).address);
     const mainnet = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
-    const main = BitcoinWatchAccount.fromXpub({ ...mainnet.bitcoinAccount(), bitcoinNetwork: 'mainnet', scriptType: 'p2wpkh' });
+    const main = BitcoinWatchAccount.fromXpub({
+      ...mainnet.bitcoinAccount(),
+      bitcoinNetwork: 'mainnet',
+      scriptType: 'p2wpkh',
+    });
     expect(main.bitcoinAddress(0, 0).address).toBe('bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu');
   });
 
   it('refuses what is not a BIP-84 account xpub of the network', () => {
-    const base = { bitcoinNetwork: 'regtest' as const, xpub: info.xpub, fingerprint: info.fingerprint, path: info.path };
+    const base = {
+      bitcoinNetwork: 'regtest' as const,
+      xpub: info.xpub,
+      fingerprint: info.fingerprint,
+      path: info.path,
+    };
     const gate = { env: 'stg' as const };
     const code = (input: unknown, withGate = true) => {
       try {
@@ -220,7 +232,9 @@ describe('BitcoinWatchAccount', () => {
   });
 
   it('refuses an invalid chain or index', () => {
-    expect(() => ACCOUNT.bitcoinAddress(2 as 0, 0)).toThrow(expect.objectContaining({ code: 'invalid-derivation-path' }));
+    expect(() => ACCOUNT.bitcoinAddress(2 as 0, 0)).toThrow(
+      expect.objectContaining({ code: 'invalid-derivation-path' }),
+    );
     expect(() => ACCOUNT.bitcoinAddress(0, -1)).toThrow(expect.objectContaining({ code: 'invalid-derivation-path' }));
   });
 });
@@ -245,9 +259,13 @@ describe('PSBT checks against a public-only account', () => {
 
   it('requires a derivation on every input and own output', () => {
     const noInput = prepareAnswer({ edit: (tx) => tx.updateInput(1, { bip32Derivation: undefined }, true) }).psbt;
-    expect(() => describeBitcoinPsbt(ACCOUNT, noInput)).toThrow(expect.objectContaining({ code: 'missing-derivation' }));
+    expect(() => describeBitcoinPsbt(ACCOUNT, noInput)).toThrow(
+      expect.objectContaining({ code: 'missing-derivation' }),
+    );
     const noChange = prepareAnswer({ edit: (tx) => tx.updateOutput(1, { bip32Derivation: undefined }, true) }).psbt;
-    expect(() => describeBitcoinPsbt(ACCOUNT, noChange)).toThrow(expect.objectContaining({ code: 'missing-derivation' }));
+    expect(() => describeBitcoinPsbt(ACCOUNT, noChange)).toThrow(
+      expect.objectContaining({ code: 'missing-derivation' }),
+    );
     // A derivation of another fingerprint does not count.
     const otherFingerprint = prepareAnswer({
       edit: (tx) => {
@@ -285,7 +303,10 @@ describe('PSBT checks against a public-only account', () => {
           bip32Derivation: [
             [
               RING.bitcoinAddress(0, 1).publicKey,
-              { fingerprint: parseInt(RING.bitcoinAccount().fingerprint, 16), path: [0x80000054, 0x80000001, 0x80000000, 0, 1] },
+              {
+                fingerprint: parseInt(RING.bitcoinAccount().fingerprint, 16),
+                path: [0x80000054, 0x80000001, 0x80000000, 0, 1],
+              },
             ],
           ],
         });
@@ -295,13 +316,19 @@ describe('PSBT checks against a public-only account', () => {
     const reported = {
       ...onReceive,
       changeAddress: RECEIVE1,
-      outputs: onReceive.outputs.map((output) => (output.kind === 'change' ? { ...output, address: RECEIVE1 } : output)),
+      outputs: onReceive.outputs.map((output) =>
+        output.kind === 'change' ? { ...output, address: RECEIVE1 } : output,
+      ),
     };
     expect(() =>
       verifyBitcoinPrepare(ACCOUNT, reported, { ...expectation(reported), changeAddress: RECEIVE1 }),
-    ).toThrow(expect.objectContaining({ code: 'prepare-mismatch', message: 'Output 1 is not named as change of this account' }));
+    ).toThrow(
+      expect.objectContaining({ code: 'prepare-mismatch', message: 'Output 1 is not named as change of this account' }),
+    );
     // The ring accepts the same, as before.
-    expect(() => verifyBitcoinPrepare(RING, reported, { ...expectation(reported), changeAddress: RECEIVE1 })).not.toThrow();
+    expect(() =>
+      verifyBitcoinPrepare(RING, reported, { ...expectation(reported), changeAddress: RECEIVE1 }),
+    ).not.toThrow();
   });
 });
 
@@ -320,7 +347,9 @@ describe('finalizeSignedBitcoinPsbt', () => {
     expect(signed.hex).toBe(reference.hex);
     expect(signed.fee).toBe(reference.fee);
     // Bytes are accepted for both PSBTs; a finalized answer (witness) counts as well.
-    expect(finalizeSignedBitcoinPsbt(ACCOUNT, base64.decode(psbt), base64.decode(reference.psbt)).hex).toBe(reference.hex);
+    expect(finalizeSignedBitcoinPsbt(ACCOUNT, base64.decode(psbt), base64.decode(reference.psbt)).hex).toBe(
+      reference.hex,
+    );
   });
 
   it('ignores everything of the signed PSBT but the signatures', () => {
@@ -344,7 +373,9 @@ describe('finalizeSignedBitcoinPsbt', () => {
 
   it('refuses a missing signature or one of another key', () => {
     const one = partiallySigned(psbt, (tx) => tx.signIdx(privateKey(0, 0), 0, [SigHash.ALL]));
-    expect(() => finalizeSignedBitcoinPsbt(ACCOUNT, psbt, one)).toThrow(expect.objectContaining({ code: 'signature-missing' }));
+    expect(() => finalizeSignedBitcoinPsbt(ACCOUNT, psbt, one)).toThrow(
+      expect.objectContaining({ code: 'signature-missing' }),
+    );
     // A witness of another public key.
     const foreignWitness = partiallySigned(psbt, (tx) => {
       signBoth(tx);
@@ -375,11 +406,25 @@ describe('finalizeSignedBitcoinPsbt', () => {
     });
     expect(() => finalizeSignedBitcoinPsbt(ACCOUNT, psbt, otherDigest)).toThrow(invalid);
     expect(() =>
-      finalizeSignedBitcoinPsbt(ACCOUNT, psbt, replace((signature) => Uint8Array.from([...signature.subarray(0, -1), 0x83]))),
+      finalizeSignedBitcoinPsbt(
+        ACCOUNT,
+        psbt,
+        replace((signature) => Uint8Array.from([...signature.subarray(0, -1), 0x83])),
+      ),
     ).toThrow(invalid);
-    expect(() => finalizeSignedBitcoinPsbt(ACCOUNT, psbt, replace(() => Uint8Array.of(0x30, 0x01)))).toThrow(invalid);
     expect(() =>
-      finalizeSignedBitcoinPsbt(ACCOUNT, psbt, replace(() => Uint8Array.from([...new Uint8Array(70).fill(0x30), 0x01]))),
+      finalizeSignedBitcoinPsbt(
+        ACCOUNT,
+        psbt,
+        replace(() => Uint8Array.of(0x30, 0x01)),
+      ),
+    ).toThrow(invalid);
+    expect(() =>
+      finalizeSignedBitcoinPsbt(
+        ACCOUNT,
+        psbt,
+        replace(() => Uint8Array.from([...new Uint8Array(70).fill(0x30), 0x01])),
+      ),
     ).toThrow(invalid);
     const highS = replace((signature) => {
       const parsed = secp256k1.Signature.fromDER(signature.subarray(0, -1));

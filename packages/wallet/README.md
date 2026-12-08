@@ -48,8 +48,9 @@ this repository):
 - an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test: the Node.js network
   modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
   `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
-  `ethers`, `viem`, `web3`, and the `@breeztech/`, `@reown/` and `@walletconnect/` packages; another package with its
-  own connections is for the review;
+  `ethers`, `viem`, `web3`, the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below says); another
+  package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
   used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
   also under a string name, as a property of the module object, or read from it by destructuring);
@@ -73,6 +74,19 @@ among others: the global object or one of the names above passed on under anothe
 `window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
 listed violation (C2 to C5: the listed entry covers the import, not each call).
 
+**Extension for hardware wallets (device transport only).** The module `@dfx.swiss/wallet/hardware` (`src/hardware/`)
+loads the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
+Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
+WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Suite web popup on `suite.trezor.io`) or Trezor
+Suite on the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
+the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
+history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
+data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
+(`NETWORK_MODULES`) and exempts exactly their imports in `hardware/loader.ts`, listed one by one in
+`HARDWARE_TRANSPORT_EXEMPTIONS` of `src/__tests__/wallet-api-only.test.ts`; every other finding in `src/hardware/`
+counts, `KNOWN_VIOLATIONS` is unchanged, and the passkey wallet (`@dfx.swiss/wallet`) does not import the module. See
+[Hardware wallets](#hardware-wallets).
+
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
 stay violations. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api, and the
@@ -90,7 +104,9 @@ npm install @dfx.swiss/wallet
 The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
 (`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use and only behind the Spark switch,
 through the dynamic import in `src/spark/loader.ts`, and uses only its local signers; it does not depend on
-WalletConnect.
+WalletConnect. The package declares `exports`: `@dfx.swiss/wallet`, `@dfx.swiss/wallet/hardware` (section
+[Hardware wallets](#hardware-wallets); its device SDKs are optional peer dependencies) and, as before, the files
+below `dist/`.
 
 ## Spark device signer
 
@@ -426,6 +442,57 @@ try {
 
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.
+
+## Hardware wallets
+
+Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the private keys never leave the device.
+The signers live in the subpath export `@dfx.swiss/wallet/hardware` (`src/hardware/`), apart from the passkey wallet:
+`@dfx.swiss/wallet` itself never references a device SDK. The SDKs are optional peer dependencies, loaded only
+through the dynamic imports of `src/hardware/loader.ts` when a signer connects; an app that imports
+`@dfx.swiss/wallet/hardware` installs the SDKs of the devices it offers (a bundler resolves the imports at build
+time). A missing or broken SDK is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the
+cause). The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
+transport only (section [Wallet client rule](#wallet-client-rule-binding)).
+
+Every signer (`LedgerSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
+
+- `connect()`: opens the device, reads the master fingerprint and the account xpub of `m/84'/coin'/account'`
+  (`account`, default 0) and returns the `BitcoinWatchAccount`; an xpub that is not that node on the network is
+  `invalid-xpub` (for example the Ledger app of the other network);
+- `showAddress(chain, index)`: shows the receive (0) or change (1) address on the device and returns it only after it
+  matched the address derived from the xpub (`hardware-address-mismatch`); show the receive address this way before
+  handing it out;
+- `signPsbt(psbt, context)`: signs the PSBT `BitcoinSend` checked, for the connected account only
+  (`hardware-account-mismatch`); the device shows outputs and fee and the user confirms there;
+- `disconnect()`.
+
+A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
+`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: the account's
+`originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of an `xpub` wallet with script type
+`wpkh`; prepared payments of such a wallet carry the BIP-32 derivation the checks require (wallet-api, feature switch
+`hardwareWallets`).
+
+```typescript
+import { BitcoinSend } from '@dfx.swiss/wallet';
+import { LedgerSigner } from '@dfx.swiss/wallet/hardware';
+
+const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
+const account = await ledger.connect();
+await ledger.showAddress(0, 0); // the user compares the address on the device
+const send = new BitcoinSend({ api: api.wallet, account, signer: ledger, token });
+await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address, destination, amount }, confirm);
+```
+
+What each device does:
+
+| Device   | SDK (peer dependency)                                                              | Transport                                                               | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB); Web Bluetooth (`transport: 'webble'`): Nano X, Stax, Flex | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream. |
+| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect: Suite web popup or Trezor Suite, WebUSB                 | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`.              |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                       | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                          |
+
+Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
+as are multisig and wallet policies that need registration.
 
 ## Imported seeds
 

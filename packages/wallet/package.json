@@ -13,6 +13,25 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./hardware": {
+      "types": "./dist/hardware/index.d.ts",
+      "default": "./dist/hardware/index.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "hardware": [
+        "dist/hardware/index.d.ts"
+      ]
+    }
+  },
   "files": [
     "dist"
   ],
@@ -36,6 +55,30 @@
     "@scure/bip32": "1.7.0",
     "@scure/bip39": "1.6.0",
     "@scure/btc-signer": "1.8.1"
+  },
+  "peerDependencies": {
+    "@ledgerhq/hw-transport-web-ble": "^6.29.0",
+    "@ledgerhq/hw-transport-webhid": "^6.30.0",
+    "@trezor/connect-web": "^9.4.0 || ^10.0.0",
+    "bitbox-api": "^0.13.0",
+    "ledger-bitcoin": "^0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@ledgerhq/hw-transport-web-ble": {
+      "optional": true
+    },
+    "@ledgerhq/hw-transport-webhid": {
+      "optional": true
+    },
+    "@trezor/connect-web": {
+      "optional": true
+    },
+    "bitbox-api": {
+      "optional": true
+    },
+    "ledger-bitcoin": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
