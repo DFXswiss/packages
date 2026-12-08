@@ -196,7 +196,11 @@ export {
   nobleArgon2id,
 } from './encrypted-secret/passphrase';
 export type { Argon2idFunction } from './encrypted-secret/passphrase';
+export { passwordStrength } from './encrypted-secret/password-strength';
+export type { PasswordStrength } from './encrypted-secret/password-strength';
 export {
+  DEVICE_UNLOCK_MAX_DAYS,
+  DEVICE_UNLOCK_NAMESPACE,
   PasswordWallet,
   WALLET_SEED_ENTROPY_BYTES,
   decodeWalletSeedPlaintext,
