@@ -171,7 +171,16 @@ export {
   buildKycUrl,
 } from './definitions/kyc';
 export { KycClientUrl } from './definitions/kyc-client';
-export type { ClientPayment, ClientPaymentQuery } from './definitions/kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryGranularity,
+} from './definitions/kyc-client';
 export {
   Sell,
   SellPaymentInfo,

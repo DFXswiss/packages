@@ -1,8 +1,12 @@
-import { AuthApi } from '../client/AuthApi';
-import { DfxHttpClient } from '../client/DfxHttpClient';
-import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
-import { ApiException } from '../definitions/error';
-import { TfaLevel } from '../definitions/kyc';
+import {
+  AccountMergeReason,
+  AccountMergeStatus,
+  ApiException,
+  AuthApi,
+  AuthWalletType,
+  DfxHttpClient,
+  TfaLevel,
+} from '../index';
 
 function createMockHttpClient(responses: Array<{ resolve?: any; reject?: any }>) {
   let callIndex = 0;

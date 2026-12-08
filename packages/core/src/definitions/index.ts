@@ -111,7 +111,16 @@ export type {
   UserData,
 } from './kyc';
 export { KycClientUrl } from './kyc-client';
-export type { ClientPayment, ClientPaymentQuery } from './kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryGranularity,
+} from './kyc-client';
 export { LanguageUrl } from './language';
 export type { Language } from './language';
 export type { PriceStep } from './price-step';

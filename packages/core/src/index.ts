@@ -1,5 +1,5 @@
 // Client
-export { DfxApiClient } from './client';
+export { AuthApi, DfxApiClient, KycClientApi } from './client';
 export type { DfxApiClientConfig } from './client';
 export { DfxHttpClient, ResponseType } from './client';
 export type { DfxHttpClientConfig, RequestConfig, SpecialHandling } from './client';
@@ -207,6 +207,12 @@ export type {
   // KYC client
   ClientPayment,
   ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryGranularity,
   // Language
   Language,
   // Price Step
