@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.1...@dfx.swiss/core@1.0.0-beta.2) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet,core,react:** review 1 findings of the seed import ([c7c7095](https://github.com/DFXswiss/packages/commit/c7c7095f8932aedcf71cdde5852290a8542a21f0))
+- **wallet,core:** review 1 pass 2 findings of the seed import ([85ef3e4](https://github.com/DFXswiss/packages/commit/85ef3e416475c6fe6d31c0e23b80e8e102f638fc))
+- **wallet:** open() repairs missing descriptors of an import; nextAddress waits until the addresses are read; wipe leaves no reference to the slot key ([d68deee](https://github.com/DFXswiss/packages/commit/d68deee242b8224bc72696d01cf51be61c3c4eaf))
+
+### Features
+
+- **core,react,wallet:** encrypted seed import for the passkey wallet (M-03 part B) ([98f4459](https://github.com/DFXswiss/packages/commit/98f44593f5e17d6245886ebde362011beb72a7ab))
+- **core,wallet:** name an imported-seed delete refused while one of its payments is not final (import-payment-pending) ([750bb5e](https://github.com/DFXswiss/packages/commit/750bb5ee269371a295d40fde3e6c52f93b6da8bc))
+
+# [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.0...@dfx.swiss/core@1.0.0-beta.1) (2026-12-07)
+
+### Features
+
+- **core,wallet:** confirm revoking the last passkey ([366c102](https://github.com/DFXswiss/packages/commit/366c102bc0853d38e82e07e7b97879c5935ce456))
+
 # [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@0.10.0...@dfx.swiss/core@1.0.0-beta.0) (2026-12-07)
 
 ### Bug Fixes

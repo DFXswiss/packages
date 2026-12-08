@@ -76,6 +76,12 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
+  bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,
+  importedSeeds: 'wallet/imported-seeds',
+  importedSeedSlots: (id: string) => `wallet/imported-seeds/${walletSegment(id)}/slots`,
+  importedSeedDelete: (id: string) => `wallet/imported-seeds/${walletSegment(id)}/delete`,
+  importedSeedSlotDelete: (id: string, slotId: string) =>
+    `wallet/imported-seeds/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
   sparkSession: 'wallet/spark/session',
   sparkState: 'wallet/spark/state',
   sparkSignRequests: 'wallet/spark/sign-requests',
@@ -101,6 +107,7 @@ export type WalletApiErrorCode =
   | 'PasskeyCredentialAlreadyRegistered'
   | 'PasskeyCredentialNotFound'
   | 'PasskeyCredentialRevoked'
+  | 'LastCredential'
   | 'DiagnosticInvalid'
   | 'DiagnosticTooLarge'
   | 'EsploraNotConfigured'
@@ -154,7 +161,27 @@ export type WalletApiErrorCode =
   | 'FeeEstimatesStale'
   | 'SpendLockBusy'
   | 'TooManyAddresses'
-  | 'DescriptorNotRegistered';
+  | 'DescriptorNotRegistered'
+  // Imported seeds (M-03 part B) and the descriptors of one wallet.
+  | 'EncryptedSecretInvalid'
+  | 'SlotKindNotSupported'
+  | 'CredentialNotOwned'
+  | 'EncryptedSecretIdTaken'
+  | 'TooManyImportedSeeds'
+  | 'ImportedSeedNotFound'
+  | 'SlotNotFound'
+  | 'SlotExists'
+  | 'TooManySlots'
+  | 'LastSlot'
+  | 'ImportedSeedPaymentPending'
+  | 'ImportedSeedRateLimited'
+  | 'ImportIdInvalid'
+  | 'WalletSelectorInvalid'
+  | 'DescriptorInvalid'
+  | 'DescriptorRegisteredElsewhere'
+  | 'DescriptorRegisteredInAccount'
+  | 'DescriptorTypeRegistered'
+  | 'TooManyDescriptors';
 
 /**
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
@@ -282,8 +309,14 @@ export interface WalletSessionResponse {
 /** `POST /wallet/revoke/begin` (bearer). */
 export type WalletRevokeBeginResponse = WalletAuthenticateBeginResponse;
 
-/** `POST /wallet/revoke/finish` (bearer). */
-export type WalletRevokeFinishRequest = WalletAuthenticateFinishRequest;
+/**
+ * `POST /wallet/revoke/finish` (bearer). Revoking the last active passkey of the account needs `confirmLast: true`;
+ * without it wallet-api answers 409 `LastCredential`; the passkey stays active and the challenge is used up, so a new
+ * ceremony is needed.
+ */
+export interface WalletRevokeFinishRequest extends WalletAuthenticateFinishRequest {
+  confirmLast?: boolean;
+}
 
 export interface WalletRevokeFinishResponse {
   /** ISO 8601. Every session of the account issued before this instant is invalid. */
@@ -366,10 +399,23 @@ export interface WalletDiagnosticResponse {
 
 // --- Bitcoin ------------------------------------------------------------------------------------------------
 
+/** Script types of the account descriptors of an imported seed (BIP-84, BIP-86, BIP-49, BIP-44). */
+export type WalletBitcoinScriptType = 'wpkh' | 'tr' | 'sh-wpkh' | 'pkh';
+
+/**
+ * The wallet a descriptor-based read answers (M-03 part B): without `importId` the passkey wallet, with it one imported
+ * seed of the account, optionally only its descriptor of `scriptType`. Not together with `addresses`.
+ */
+export interface WalletBitcoinWalletSelector {
+  importId?: string;
+  scriptType?: WalletBitcoinScriptType;
+}
+
 /**
  * `POST /wallet/bitcoin/:blockchain/account` (bearer): `addresses`, or `receiveAddresses` for the receive scan of
  * wallet-api (the BIP-84 receive addresses from index 0, in derivation order; wallet-api watches only the first
- * `max(5, last used index + 1 + 5)` and answers `receiveIndex`, `receiveAddress` and `receiveAddressReused`).
+ * `max(5, last used index + 1 + 5)` and answers `receiveIndex`, `receiveAddress` and `receiveAddressReused`), or
+ * neither for the addresses of the registered descriptors of one wallet (`WalletBitcoinWalletSelector`, M-03 part B).
  */
 export type WalletBitcoinAccountRequest = {
   /** 1..100, default 50. */
@@ -379,13 +425,90 @@ export type WalletBitcoinAccountRequest = {
       /** 1..50 P2WPKH addresses of the network. */
       addresses: string[];
       receiveAddresses?: never;
+      importId?: never;
+      scriptType?: never;
     }
   | {
       /** 1..50 P2WPKH receive addresses of the network, from index 0. */
       receiveAddresses: string[];
       addresses?: never;
+      importId?: never;
+      scriptType?: never;
     }
+  | (WalletBitcoinWalletSelector & { addresses?: never; receiveAddresses?: never })
 );
+
+/** `POST /wallet/bitcoin/:blockchain/descriptor` (bearer). */
+export interface WalletBitcoinDescriptorRequest {
+  /** Public account descriptor; BIP-84 `wpkh(...)` for the passkey wallet, all four types with `importId`. */
+  descriptor: string;
+  /** The imported seed the descriptor belongs to. */
+  importId?: string;
+}
+
+export interface WalletBitcoinDescriptorResponse {
+  descriptorId: string;
+  /** The stored spelling, with checksum. */
+  descriptor: string;
+  /** When the sync service finished the gap-limit scan; null while it scans. */
+  scannedAt: string | null;
+}
+
+// --- Imported seeds (M-03 part B) ---------------------------------------------------------------------------
+
+/** AES-256-GCM ciphertext made on the device; binary fields base64url without padding. */
+export interface WalletEncryptedPayload {
+  v: 1;
+  alg: 'A256GCM';
+  /** 12 bytes. */
+  nonce: string;
+  /** 32..4096 bytes, tag included. */
+  ciphertext: string;
+}
+
+/** Slot kinds; `passphrase` is reserved for the project for passkeys without PRF (refused until it exists). */
+export type WalletEncryptedSlotKind = 'passkey-prf' | 'passphrase';
+
+/** The data key, wrapped on the device for one key slot. */
+export interface WalletEncryptedSlotRequest {
+  v: 1;
+  /** Lower-case UUID chosen by the device. */
+  id: string;
+  kind: WalletEncryptedSlotKind;
+  /** WebAuthn credential id (base64url) of an active passkey of the account. */
+  credentialId: string;
+  nonce: string;
+  /** 48 bytes. */
+  wrappedKey: string;
+}
+
+export interface WalletEncryptedSlot extends Omit<WalletEncryptedSlotRequest, 'credentialId'> {
+  credentialId: string | null;
+  kdf: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+/** `POST /wallet/imported-seeds` (bearer). */
+export interface WalletImportedSeedRequest {
+  /** Lower-case UUID chosen by the device; bound into the associated data. */
+  id: string;
+  payload: WalletEncryptedPayload;
+  /** 1..10. */
+  slots: WalletEncryptedSlotRequest[];
+}
+
+export interface WalletImportedSeed {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  payload: WalletEncryptedPayload;
+  slots: WalletEncryptedSlot[];
+}
+
+/** `GET /wallet/imported-seeds` (bearer). */
+export interface WalletImportedSeedList {
+  items: WalletImportedSeed[];
+}
 
 /** Integer satoshis. */
 export interface WalletBitcoinBalance {
@@ -399,6 +522,8 @@ export interface WalletBitcoinAddressSummary extends WalletBitcoinBalance {
   txCount: number;
   /** Drives the device's gap-limit discovery. */
   used: boolean;
+  /** Not synced yet (no balance yet); the client asks again. */
+  syncing?: boolean;
 }
 
 export interface WalletBitcoinAccountUtxo {
@@ -581,9 +706,9 @@ export interface WalletBitcoinSubmitResponse {
 }
 
 /** `POST /wallet/bitcoin/:blockchain/balance-history` (bearer). */
-export interface WalletBitcoinBalanceHistoryRequest {
-  /** 1..50 own addresses of the network. */
-  addresses: string[];
+export interface WalletBitcoinBalanceHistoryRequest extends WalletBitcoinWalletSelector {
+  /** 1..50 own addresses of the network; without them the registered descriptors of one wallet. */
+  addresses?: string[];
   currency: WalletFiatCurrency;
   period: WalletHistoryPeriod;
 }

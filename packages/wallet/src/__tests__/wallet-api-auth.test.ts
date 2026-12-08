@@ -9,6 +9,8 @@ import { CredentialCache } from '../passkey/credential-cache';
 import { InvalidWalletNameError } from '../passkey/errors';
 import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
+import * as bytes from '../util/bytes';
+import { isWalletError as isPublicWalletError } from '../index';
 
 const RP_ID = 'stg-app.dfx.swiss';
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
@@ -150,6 +152,134 @@ function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = []) {
 }
 
 afterEach(() => jest.restoreAllMocks());
+
+describe('slot key of the imported seeds (M-03 part B)', () => {
+  const SECOND = new Uint8Array(32).fill(0x5e);
+  /** A credential whose PRF results carry `first` and/or `second`. */
+  const withResults = (results: { first?: Uint8Array; second?: Uint8Array }): PublicKeyCredential =>
+    ({
+      ...(fakeCredential(undefined) as object),
+      getClientExtensionResults: () => ({ prf: { results } }),
+    }) as unknown as PublicKeyCredential;
+
+  it('derives it at login from the second PRF output, for this account and passkey', async () => {
+    const { credentials, flow } = setup();
+    const second = SECOND.slice();
+    credentials.nextGet = withResults({ first: PRF, second });
+    const result = await flow.login();
+    expect(result.state).toBe('unlocked');
+    expect(result.slotKey).toMatchObject({
+      kind: 'passkey-prf',
+      walletAccountId: 'account-1',
+      credentialId: base64url(CREDENTIAL_ID),
+    });
+    expect(result.slotKey?.key.extractable).toBe(false);
+  });
+
+  it('signs in without imports when the second output cannot be used', async () => {
+    const { credentials, flow } = setup();
+    const short = new Uint8Array(16).fill(7);
+    credentials.nextGet = withResults({ first: PRF, second: short });
+    const result = await flow.login();
+    expect(result.state).toBe('unlocked');
+    expect(result).not.toHaveProperty('slotKey');
+  });
+
+  it('has none without a second output, and drops the second output of a passkey without the first', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF });
+    expect(await flow.login()).not.toHaveProperty('slotKey');
+    credentials.nextGet = withResults({ second: SECOND.slice() });
+    const locked = await flow.login();
+    expect(locked.state).toBe('locked');
+    expect(locked).not.toHaveProperty('slotKey');
+  });
+
+  it('derives it at registration from the confirming tap', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    const result = await flow.register();
+    expect(result.slotKey).toMatchObject({ walletAccountId: 'account-1' });
+  });
+
+  it('derives it at unlock only with the account and a matching seed', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF });
+    await flow.login();
+
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    expect((await flow.unlock('account-1')).slotKey).toMatchObject({ walletAccountId: 'account-1' });
+
+    credentials.nextGet = withResults({ first: PRF, second: SECOND.slice() });
+    const withoutAccount = await flow.unlock();
+    expect(withoutAccount).toMatchObject({ state: 'unlocked' });
+    expect(withoutAccount).not.toHaveProperty('slotKey');
+
+    credentials.nextGet = withResults({ first: OTHER_PRF, second: SECOND.slice() });
+    const mismatch = await flow.unlock('account-1');
+    expect(mismatch.state).toBe('seed-mismatch');
+    expect(mismatch).not.toHaveProperty('slotKey');
+
+    credentials.nextGet = withResults({ second: SECOND.slice() });
+    expect(await flow.unlock('account-1')).toEqual({ state: 'locked' });
+  });
+
+  it('asks for the second PRF input only where a session uses imports', async () => {
+    const { credentials, flow } = setup();
+    const evalOf = (options: CredentialRequestOptions | undefined) =>
+      Object.keys((options?.publicKey?.extensions as { prf: { eval: object } }).prf.eval);
+    credentials.nextGet = withResults({ first: PRF });
+    await flow.login();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first', 'second']);
+    await flow.exportMnemonic();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.revoke('login-token');
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.unlock();
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first']);
+    await flow.unlock('account-1');
+    expect(evalOf(credentials.got[credentials.got.length - 1])).toEqual(['first', 'second']);
+  });
+
+  it('wipes both PRF outputs on every path that ends without a session', async () => {
+    const wiped = jest.spyOn(bytes, 'wipeBytes');
+    const outputs = () =>
+      wiped.mock.calls
+        .flat()
+        .filter((entry): entry is Uint8Array => entry instanceof Uint8Array && entry.length === 32);
+
+    // A login whose family request fails.
+    let flow = setup();
+    flow.api.config.mockRejectedValue(new Error('config down'));
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.login()).rejects.toThrow('config down');
+    expect(outputs()).toHaveLength(2);
+
+    // A registration wallet-api refuses for good.
+    wiped.mockClear();
+    flow = setup();
+    flow.api.registerFinish.mockRejectedValue(new ApiException(400, 'Cross-device', 'CrossDeviceRegistration'));
+    flow.credentials.nextCreate = fakeCredential(PRF);
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.register()).rejects.toBeDefined();
+    expect(outputs()).toHaveLength(2);
+
+    // A login whose passkey is another than the one asked for.
+    wiped.mockClear();
+    flow = setup();
+    flow.credentials.nextGet = withResults({ first: PRF, second: SECOND });
+    await expect(flow.flow.login(new Uint8Array([1, 2, 3]))).rejects.toMatchObject({ code: 'credential-mismatch' });
+    expect(outputs()).toHaveLength(2);
+    wiped.mockRestore();
+  });
+
+  it('stays locked at unlock for a passkey this device does not know', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF.slice(), second: SECOND.slice() });
+    expect(await flow.unlock('account-1')).toEqual({ state: 'locked' });
+  });
+});
 
 describe('network', () => {
   it('uses regtest outside PRD and maps the wallet-api blockchains', () => {
@@ -924,5 +1054,51 @@ describe('WalletApiAuth.revoke', () => {
 
     await expect(flow.revoke('wallet-token')).rejects.toMatchObject({ code: 'credential-mismatch' });
     expect(api.revokeFinish).not.toHaveBeenCalled();
+  });
+
+  it('sends confirmLast only when the caller confirms the last passkey', async () => {
+    const { api, credentials, flow } = setup();
+    credentials.nextGet = fakeCredential(PRF);
+    await flow.revoke('wallet-token', undefined, { confirmLast: false });
+    expect(api.revokeFinish.mock.calls[0][0]).not.toHaveProperty('confirmLast');
+
+    credentials.nextGet = fakeCredential(PRF);
+    await flow.revoke('wallet-token', undefined, { confirmLast: true });
+    expect(api.revokeFinish.mock.calls[1]).toEqual([
+      {
+        challengeId: '33333333-3333-4333-8333-333333333333',
+        response: expect.objectContaining({ id: 'test-credential' }),
+        confirmLast: true,
+      },
+      'wallet-token',
+    ]);
+  });
+
+  it.each([
+    ['the code', new ApiException(409, 'Conflict', 'LastCredential')],
+    ['the message', new ApiException(409, 'LastCredential')],
+  ])('turns 409 LastCredential (in %s) into a last-credential error and keeps the cache', async (_where, refusal) => {
+    const { api, credentials, cache, flow } = setup();
+    cache.put({ credentialId: base64url(CREDENTIAL_ID), rpId: RP_ID, state: 'active', createdAt: 1 });
+    credentials.nextGet = fakeCredential(PRF);
+    api.revokeFinish.mockRejectedValueOnce(refusal);
+
+    const error = await flow.revoke('wallet-token').catch((caught: unknown) => caught);
+
+    expect(isPublicWalletError(error, 'last-credential')).toBe(true);
+    expect((error as Error).cause).toBe(refusal);
+    expect(cache.list()[0].state).toBe('active');
+  });
+
+  it.each([
+    ['another 409', new ApiException(409, 'Conflict', 'AddressConflict')],
+    ['LastCredential with another status', new ApiException(400, 'Bad', 'LastCredential')],
+    ['a plain error', new Error('offline')],
+  ])('passes %s through unchanged', async (_name, failure) => {
+    const { api, credentials, flow } = setup();
+    credentials.nextGet = fakeCredential(PRF);
+    api.revokeFinish.mockRejectedValueOnce(failure);
+
+    await expect(flow.revoke('wallet-token', undefined, { confirmLast: true })).rejects.toBe(failure);
   });
 });

@@ -2,7 +2,9 @@
 
 Self-custodial wallet core of the [DFX.swiss](https://dfx.swiss) app: a 12-word seed derived from a passkey (WebAuthn PRF),
 Bitcoin, EVM and Spark accounts on that seed, and the flows that connect the wallet to the DFX API. Keys stay on the
-device; the DFX API never receives them and cannot sign.
+device; the DFX API never receives them and cannot sign. Imported seeds (section "Imported seeds") leave the device only
+as ciphertext made on the device under a key derived from the passkey's PRF output; wallet-api stores it and cannot
+decrypt it (owner approval of 2026-12-07, measure M-03 part B).
 
 > **Status:** under construction. The public API is not stable yet and changes without notice until `1.0.0`.
 
@@ -97,7 +99,8 @@ with proxy signers (wallet-api `docs/spark-spike.md`). Every signer call of the 
 wallet-api's database; the device reads it through wallet-api, checks it, signs locally and writes the answer back.
 **The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`). It is always on
 mainnet (D28). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
-own database, as it does for Bitcoin.
+own database, as it does for Bitcoin. This holds for Spark unchanged; the only seed that leaves the device is an imported
+seed, and only as ciphertext (section "Imported seeds").
 
 - **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
   `GET /v1/wallet/config`, which is `false` in every environment. While it is off, `SparkDeviceSession.connect` ends
@@ -169,6 +172,23 @@ await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepare
   confirmOnScreen(prepared.amountSat, prepared.feeSat),
 );
 await spark.disconnect();
+```
+
+## Watch-only descriptor
+
+`bitcoinAccountDescriptor(keys)` returns the public output descriptors of the BIP-84 Bitcoin account of a `KeyRing`,
+so another wallet can show the balance without being able to spend: the BIP-389 multipath descriptor
+`wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)#checksum` and the two single-chain descriptors (`…/0/*`, `…/1/*`) for
+wallets that do not read `<0;1>`. Test networks give `tpub` and `84h/1h`. Every descriptor carries its BIP-380 checksum
+(`descriptorChecksum`). `bitcoinSegwitAccountKey(keys)` returns the same account key in its SLIP-132 form (`zpub…`,
+`vpub…` on test networks): Electrum and BlueWallet read a plain `xpub` as a legacy account and would show other
+addresses. Both functions are pure: they read only the public account data and open no connection.
+
+```typescript
+import { bitcoinAccountDescriptor, bitcoinSegwitAccountKey } from '@dfx.swiss/wallet';
+
+const { multipath, receive, change } = bitcoinAccountDescriptor(keys);
+const zpub = bitcoinSegwitAccountKey(keys);
 ```
 
 ## Environments
@@ -251,7 +271,9 @@ The WebAuthn options come from the server; the credential goes back with PRF res
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (Bitcoin only
 at launch: no EVM or Spark address or proof is sent). On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
-nothing is registered, so an account never holds the addresses of two seeds. A stored Bitcoin address is compared
+nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
+add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
+to the stored addresses, and the seed check stays limited to them. A stored Bitcoin address is compared
 with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, `bcrt1` regtest),
 also when that is not the wallet's own network; an unknown prefix, or a network this environment may not derive
 (regtest on PRD), is a seed mismatch as well. The same rule applies to the cached seed check address of `unlock()`
@@ -259,6 +281,11 @@ and `exportMnemonic()`. When `register()` recovers a finish whose answer was los
 `PasskeyCredentialAlreadyRegistered`) by logging in, it reads the account's stored addresses first and returns
 `seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
 (`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
+
+`revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
+passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
+`last-credential`, the passkey stays active and the credential cache is unchanged. Pass `confirmLast` only after the
+user saw that nothing opens this wallet in the app afterwards and that only the recovery words remain.
 
 `register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
 `DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
@@ -381,6 +408,49 @@ try {
 
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.
+
+## Imported seeds
+
+Existing BIP-39 recovery words can be added as further wallets (measure M-03 part B, decisions E-24 to E-33 of
+2026-12-07). `ImportedWallets` does it on this device:
+
+- Words of any of the ten official wordlists, 12 to 24 words with checksum, NFKD (`normalizeImportMnemonic`; Electrum
+  seeds are refused, and valid BIP-39 words that also carry Electrum's seed mark are flagged `electrumLike` so the app
+  can ask), an optional BIP-39 passphrase, and a name are encrypted with AES-256-GCM (WebCrypto) under a
+  random data key; the data key is wrapped once per passkey (`encryptSecret`). The key of a slot is HKDF-SHA-256 over
+  the second PRF output of the passkey (`prfInputEncryptedSecretV1`, its own PRF input; login, the confirming tap of a
+  registration, and `unlock(walletAccountId)` ask for it together with the wallet's PRF input, one tap; every other
+  ceremony does not) with the wallet account and the credential in its info, and is a
+  non-extractable `CryptoKey` in memory only. The associated data binds format version, purpose, account, import id,
+  and slot.
+- wallet-api stores the ciphertext and the wrapped keys (`/v1/wallet/imported-seeds`) and cannot open them. It never
+  receives a word, a passphrase, a name, a PRF output, or a key.
+- Each import registers four public account descriptors (BIP-84, BIP-86, BIP-49, BIP-44, account 0); the sync service
+  of wallet-api watches their addresses, and `account` / `balance-history` answer one import at a time (`importId`).
+- `open()` loads an import into a `KeyRing` of its own (memory only); `BitcoinSend` with that ring, the import's
+  BIP-84 addresses and `scan: IMPORT_SEND_SCAN` (an existing wallet may have used many addresses) sends from it. Coins of the other three types are shown, not sent, in this release
+  (`IMPORT_SPENDABLE_TYPES`): wallet-api prepares and checks P2WPKH inputs only so far.
+- `open()` registers the four descriptors again (wallet-api answers a registered one as before), which repairs an
+  import whose `add()` stopped before its last descriptor. `nextAddress()` throws `import-syncing` while the sync
+  service has not read the import's addresses yet, so an existing wallet's used address is never handed out as new.
+- `remove()` throws `import-payment-pending` while a payment of the import is not final (wallet-api follows it through
+  the import's addresses); the import stays and can be opened again.
+- `wipe()` (lock, sign-out) drops every opened ring and the slot key (the object keeps no other reference to it; the
+  caller drops its own `login.slotKey`). Words and names are JavaScript strings while an import is open; they cannot be
+  overwritten, only dropped.
+- After the loss of every passkey of the account nothing can open the stored imports; the user adds the words again
+  (decision E-33). A passkey without PRF output cannot use imports (`import-unavailable-no-prf`); the passkey wallet
+  is not affected.
+
+```ts
+const wallets = new ImportedWallets(
+  { api: client.wallet, blockchain: 'Bitcoin', bitcoinNetwork: 'mainnet' },
+  { token: login.token, walletAccountId: login.accountId, slotKey: login.slotKey },
+);
+wallets.preview({ mnemonic }); // first bc1q… address, nothing sent
+await wallets.add({ mnemonic, passphrase, name });
+const opened = await wallets.open(id);
+```
 
 ## Local storage
 

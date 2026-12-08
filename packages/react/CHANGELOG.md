@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.1...@dfx.swiss/react@1.12.0-beta.2) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet,core,react:** review 1 findings of the seed import ([c7c7095](https://github.com/DFXswiss/packages/commit/c7c7095f8932aedcf71cdde5852290a8542a21f0))
+
+### Features
+
+- **core,react,wallet:** encrypted seed import for the passkey wallet (M-03 part B) ([98f4459](https://github.com/DFXswiss/packages/commit/98f44593f5e17d6245886ebde362011beb72a7ab))
+
+# [1.12.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.0...@dfx.swiss/react@1.12.0-beta.1) (2026-12-07)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
 # [1.12.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.11.0...@dfx.swiss/react@1.12.0-beta.0) (2026-12-07)
 
 ### Features
