@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.10...@dfx.swiss/wallet@1.0.0-beta.11) (2026-12-09)
+
+### Bug Fixes
+
+- **wallet:** renew the device unlock only after the password and detect a clock set back ([88ce739](https://github.com/DFXswiss/packages/commit/88ce73964789e1a01db58d15ae6caf49e4457091))
+
+### Features
+
+- **wallet:** keep a password wallet unlocked on this device and rate new passwords ([dc5753a](https://github.com/DFXswiss/packages/commit/dc5753ad5be97f873b48b56dbef4adaa2e201cfc))
+
 # [1.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.9...@dfx.swiss/wallet@1.0.0-beta.10) (2026-12-09)
 
 ### Bug Fixes
