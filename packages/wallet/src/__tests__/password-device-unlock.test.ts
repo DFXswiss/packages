@@ -3,6 +3,7 @@ import {
   Argon2idFunction,
   DEVICE_UNLOCK_MAX_DAYS,
   DEVICE_UNLOCK_NAMESPACE,
+  DEVICE_UNLOCK_USE_NAMESPACE,
   KeyRing,
   KeyValueStore,
   MemoryKeyValueStore,
@@ -103,6 +104,17 @@ describe('PasswordWallet device unlock', () => {
       'GET wallet/seed',
     ]);
     expect(sent.every((request) => request.body === undefined || !String(request.body).includes(PASSWORD))).toBe(true);
+    // The use goes into a record of its own, without the key; the entry with the key stays as it was written.
+    await expect(store.get(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT)).resolves.toEqual({
+      createdAt: '2026-12-08T00:00:00.000Z',
+      seenAt: '2026-12-08T00:00:00.000Z',
+    });
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toMatchObject({
+      secretId: entry.secretId,
+      createdAt: entry.createdAt,
+      expiresAt: entry.expiresAt,
+      seenAt: entry.seenAt,
+    });
   });
 
   it('refuses to remember a locked wallet and a number of days outside 1 to 7', async () => {
@@ -212,8 +224,96 @@ describe('PasswordWallet device unlock', () => {
       fresh.lock();
       return read(token);
     });
+    const wipe = jest.spyOn(KeyRing.prototype, 'wipe');
     expect(await code(fresh.unlockOnDevice(store))).toBe('wallet-locked');
+    expect(wipe).toHaveBeenCalledTimes(1);
+    wipe.mockRestore();
     expect(fresh.unlocked).toBe(false);
+    // The use is not recorded: the entry stays as the password entry wrote it.
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toMatchObject({
+      seenAt: new Date(START).toISOString(),
+    });
+  });
+
+  it('never writes back an entry that was removed or written anew while the seed was read', async () => {
+    const { server, store, wallet, make, clock } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 3 });
+    const original = (await store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)) as Record<string, unknown>;
+    const read = server.api.walletSeed.bind(server.api);
+    const during = async (change: () => Promise<void>) => {
+      const fresh = make();
+      jest.spyOn(server.api, 'walletSeed').mockImplementationOnce(async (token) => {
+        await change();
+        return read(token);
+      });
+      const wipe = jest.spyOn(KeyRing.prototype, 'wipe');
+      await expect(fresh.unlockOnDevice(store)).resolves.toBeUndefined();
+      expect(wipe).toHaveBeenCalledTimes(1);
+      wipe.mockRestore();
+      expect(fresh.unlocked).toBe(false);
+    };
+
+    // Switched off (forgetOnDevice, e.g. in another tab) while the seed was read: it stays off.
+    await during(() => make().forgetOnDevice(store));
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+
+    // The password was entered again in another tab: its new entry stays as it was written.
+    await store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, original);
+    clock.now = START + DAY;
+    await during(async () => {
+      await wallet.rememberOnDevice({ store, days: 3 });
+    });
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toMatchObject({
+      createdAt: new Date(START + DAY).toISOString(),
+      seenAt: new Date(START + DAY).toISOString(),
+    });
+
+    // The same password entry with another end (written by hand): not the entry that was read.
+    await store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, original);
+    const changed = { ...original, expiresAt: new Date(START + 2 * DAY).toISOString() };
+    await during(() => store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, changed));
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toEqual(changed);
+  });
+
+  it('keeps an entry removed while its use is recorded removed, and ignores the use record left behind', async () => {
+    const { store, wallet, make, clock } = setup();
+    const ring = await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 3 });
+    clock.now = START + DAY;
+    const set = store.set.bind(store);
+    // forgetOnDevice of another tab lands after the last check and before the use is written.
+    jest.spyOn(store, 'set').mockImplementationOnce(async (namespace, key, value) => {
+      await make().forgetOnDevice(store);
+      return set(namespace, key, value);
+    });
+    expect((await make().unlockOnDevice(store))?.mnemonic()).toBe(ring.mnemonic());
+    // Only the use record without a key came back; nothing opens from it.
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+    await expect(store.get(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT)).resolves.toEqual({
+      createdAt: new Date(START).toISOString(),
+      seenAt: new Date(START + DAY).toISOString(),
+    });
+    await expect(make().unlockOnDevice(store)).resolves.toBeUndefined();
+
+    // A new entry ignores the use record of the earlier one, also when that one reads later than the clock.
+    clock.now = START + 2 * DAY;
+    await wallet.rememberOnDevice({ store, days: 1 });
+    await store.set(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT, {
+      createdAt: new Date(START).toISOString(),
+      seenAt: new Date(START + 5 * DAY).toISOString(),
+    });
+    expect((await make().unlockOnDevice(store))?.mnemonic()).toBe(ring.mnemonic());
+  });
+
+  it('removes an entry whose use record is malformed', async () => {
+    const { store, wallet, make } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 1 });
+    await store.set(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT, { createdAt: new Date(START).toISOString(), seenAt: 7 });
+    await expect(make().unlockOnDevice(store)).resolves.toBeUndefined();
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+    await expect(store.get(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
   });
 
   it('keeps working after a password change, which re-wraps the slots but keeps the data key', async () => {
@@ -242,13 +342,18 @@ describe('PasswordWallet device unlock', () => {
     expect(entry).toMatchObject({
       createdAt: new Date(START).toISOString(),
       expiresAt: new Date(START + 7 * DAY).toISOString(),
+      seenAt: new Date(START).toISOString(),
+    });
+    await expect(store.get(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT)).resolves.toEqual({
+      createdAt: new Date(START).toISOString(),
       seenAt: new Date(START + 3 * DAY).toISOString(),
     });
 
-    // The clock set back to before that use ends the entry.
+    // The clock set back to before that use ends the entry, and its use record goes with it.
     clock.now = START + 2 * DAY;
     await expect(make().unlockOnDevice(store)).resolves.toBeUndefined();
     await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+    await expect(store.get(DEVICE_UNLOCK_USE_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
 
     // With the password entered again, the entry starts anew.
     clock.now = START + 3 * DAY;
@@ -287,9 +392,13 @@ describe('PasswordWallet device unlock', () => {
     const { store, wallet } = setup();
     await wallet.create(PASSWORD);
     await wallet.rememberOnDevice({ store, days: 1 });
+    wallet.lock();
+    await wallet.unlockOnDevice(store);
     await store.set(DEVICE_UNLOCK_NAMESPACE, 'another-account', { v: 1 });
+    await store.set(DEVICE_UNLOCK_USE_NAMESPACE, 'another-account', { createdAt: 'x', seenAt: 'x' });
     await wallet.forgetOnDevice(store);
     await expect(store.keys(DEVICE_UNLOCK_NAMESPACE)).resolves.toEqual(['another-account']);
+    await expect(store.keys(DEVICE_UNLOCK_USE_NAMESPACE)).resolves.toEqual(['another-account']);
     wallet.lock();
     await expect(wallet.unlockOnDevice(store)).resolves.toBeUndefined();
   });

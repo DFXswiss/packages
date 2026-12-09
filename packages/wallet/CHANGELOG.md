@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.8...@dfx.swiss/wallet@1.0.0-beta.9) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet:** accept a payment to an own receive address without a derivation on the signer path ([41a94dc](https://github.com/DFXswiss/packages/commit/41a94dcccf7a0e626f301542d084ce7c3533ceb9))
+- **wallet:** keep a password account locked on a login with PRF output ([25f19b3](https://github.com/DFXswiss/packages/commit/25f19b341bcc17378f10a4845d30fb2f4fca91d5))
+- **wallet:** load each hardware SDK from its own module and signer subpath ([2215029](https://github.com/DFXswiss/packages/commit/2215029604c64b495e92e851aa9cff9cccb07609))
+- **wallet:** read the Trezor master fingerprint from m/0' without a coin ([94aa8a3](https://github.com/DFXswiss/packages/commit/94aa8a31e05bb2288867570ca8436304b9fefdbe))
+
+### Features
+
+- **core,wallet:** ask wallet-api for the BIP-32 derivations of a hardware payment and give the account descriptor to register ([25d2a15](https://github.com/DFXswiss/packages/commit/25d2a1508a112e6d3f3e4b8817c20933ec5d2c42))
+- **wallet:** add hardwareSupport() with the device and platform table ([1b7aff7](https://github.com/DFXswiss/packages/commit/1b7aff79e9a8794f347d791e205884e6aa326f7c))
+- **wallet:** add Ledger, Trezor and BitBox02 signers under [@dfx](https://github.com/dfx).swiss/wallet/hardware ([949564b](https://github.com/DFXswiss/packages/commit/949564b6213b6aa7b133b73deeae75e73a66e049))
+- **wallet:** add PSBT signer interface and watch-only Bitcoin account ([3fcbe86](https://github.com/DFXswiss/packages/commit/3fcbe865836a5fc857fbdf74501f27a3507fc789))
+- **wallet:** register passkeys without PRF as password accounts and sign the password step-up ([08cf8d7](https://github.com/DFXswiss/packages/commit/08cf8d73c9bea5849aacef3178874cd52f978878))
+
 # [1.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.7...@dfx.swiss/wallet@1.0.0-beta.8) (2026-12-08)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

@@ -599,6 +599,80 @@ describe('superseding and signals', () => {
   });
 });
 
+describe('authenticator answers of unusual shape', () => {
+  it('signals a credential that a superseded create() still returned', async () => {
+    const credentials = new FakeCredentials();
+    let release!: (value: void) => void;
+    credentials.createHook = () => new Promise<void>((resolve) => (release = resolve));
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+    const win = fakeWindow();
+    const instance = ceremonies(credentials, win);
+
+    const pending = instance.createCredential({ challenge: new Uint8Array(32) });
+    instance.cancel();
+    release();
+
+    await expect(pending).rejects.toThrow(CeremonySupersededError);
+    expect(win.signalUnknown).toHaveBeenCalledWith({ credentialId: bytesToBase64Url(CREDENTIAL_ID), rpId: HOSTNAME });
+  });
+
+  it('keeps an unknown attachment as null and no transports when the response cannot list them', async () => {
+    const credentials = new FakeCredentials();
+    const created = attestationCredential({ prf: PRF_A }) as unknown as Record<string, unknown>;
+    const response = { ...(created.response as Record<string, unknown>) };
+    delete response.getTransports;
+    credentials.nextCreate = {
+      ...created,
+      authenticatorAttachment: 'hybrid',
+      response,
+    } as unknown as PublicKeyCredential;
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+
+    const confirmed = await (
+      await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32) })
+    ).confirm();
+
+    expect(confirmed.attachment).toBeNull();
+    expect(confirmed.transports).toEqual([]);
+  });
+
+  it('reads no backup flags from missing or short authenticator data and no id from a missing raw id', async () => {
+    const credentials = new FakeCredentials();
+    const base = assertionCredential({}) as unknown as Record<string, unknown>;
+    const response = base.response as Record<string, unknown>;
+    credentials.nextGet = {
+      ...base,
+      rawId: null,
+      response: { ...response, authenticatorData: undefined },
+    } as unknown as PublicKeyCredential;
+
+    const missing = await ceremonies(credentials).assert({});
+    expect(missing).toMatchObject({ backupEligible: false, backedUp: false });
+    expect(missing.credentialId).toHaveLength(0);
+
+    const short = new Uint8Array(10).fill(0xff);
+    credentials.nextGet = {
+      ...base,
+      response: { ...response, authenticatorData: short.buffer },
+    } as unknown as PublicKeyCredential;
+    await expect(ceremonies(credentials).assert({})).resolves.toMatchObject({
+      backupEligible: false,
+      backedUp: false,
+    });
+  });
+
+  it('treats a window whose top cannot be read as embedded', async () => {
+    const win = fakeWindow();
+    Object.defineProperty(win, 'top', {
+      get() {
+        throw new Error('Blocked a frame from accessing a cross-origin frame');
+      },
+    });
+
+    await expect(ceremonies(new FakeCredentials(), win).assert({})).rejects.toMatchObject({ code: 'embedded-context' });
+  });
+});
+
 describe('default credentials', () => {
   const originalNavigator = globalThis.navigator;
 
@@ -620,6 +694,34 @@ describe('default credentials', () => {
 
     expect(get).toHaveBeenCalled();
     expect(navCreate).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing with the dummy: no-credential', async () => {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+
+    const instance = new PasskeyCeremonies('prd', undefined, fakeWindow());
+    await expect(instance.createCredential({ challenge: new Uint8Array(32) })).rejects.toMatchObject({
+      code: 'no-credential',
+    });
+  });
+
+  it('uses the page itself as the window by default', async () => {
+    const originalLocation = (globalThis as { location?: unknown }).location;
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { hostname: HOSTNAME } });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'TestBrowser/1.0', userActivation: { isActive: true } },
+    });
+    try {
+      const credentials = new FakeCredentials();
+      credentials.nextGet = assertionCredential({});
+      const instance = new PasskeyCeremonies('prd', credentials);
+
+      expect(instance.rpId).toBe(HOSTNAME);
+      await expect(instance.assert({})).resolves.toMatchObject({ backupEligible: false });
+    } finally {
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: originalLocation });
+    }
   });
 
   it('uses the dummy when navigator has create but no credentials', async () => {

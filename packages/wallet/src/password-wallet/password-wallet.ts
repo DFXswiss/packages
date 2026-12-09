@@ -41,13 +41,19 @@ export const DEVICE_UNLOCK_MAX_DAYS = 7;
 /** Namespace of the device unlock entries in a {@link KeyValueStore}; the key is the wallet account id. */
 export const DEVICE_UNLOCK_NAMESPACE = 'password-device-unlock';
 
+/**
+ * Namespace of the last use of a device unlock entry ({@link PasswordWallet.unlockOnDevice}), kept apart from the entry
+ * so that only {@link PasswordWallet.rememberOnDevice} ever writes the data key; the key is the wallet account id.
+ */
+export const DEVICE_UNLOCK_USE_NAMESPACE = 'password-device-unlock-use';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * What {@link PasswordWallet.rememberOnDevice} stores: the data key of the wallet seed as the non-extractable
  * `CryptoKey` itself (IndexedDB keeps it as a structured clone; its bytes cannot be read or exported), the id of the
- * secret it opens, when the password was entered (`createdAt`), when it ends and when it was last used (`seenAt`, so a
- * device clock set back before that use ends it). No password, no password key, no seed and no key bytes.
+ * secret it opens, when the password was entered (`createdAt`), when it ends, and `seenAt` (the same time as
+ * `createdAt`; later uses go into {@link DeviceUnlockUse}). No password, no password key, no seed and no key bytes.
  */
 interface DeviceUnlockEntry {
   v: 1;
@@ -58,9 +64,28 @@ interface DeviceUnlockEntry {
   seenAt: string;
 }
 
+/**
+ * The last use of the device unlock entry with this `createdAt`, written by {@link PasswordWallet.unlockOnDevice} so a
+ * device clock set back before that use ends the entry. It holds no key: a use written after the entry was removed
+ * cannot open anything, and a use of an earlier entry (another `createdAt`) is ignored.
+ */
+interface DeviceUnlockUse {
+  createdAt: string;
+  seenAt: string;
+}
+
 function isDeviceDataKey(value: unknown): value is CryptoKey {
   const key = value as Partial<CryptoKey> | null;
   return typeof key === 'object' && key !== null && key.type === 'secret' && key.extractable === false;
+}
+
+/** Whether the stored value is still the entry that was read: not removed, and not replaced by a new password entry. */
+function sameDeviceEntry(current: Partial<DeviceUnlockEntry> | undefined, entry: DeviceUnlockEntry): boolean {
+  return (
+    current?.secretId === entry.secretId &&
+    current.createdAt === entry.createdAt &&
+    current.expiresAt === entry.expiresAt
+  );
 }
 
 /** BIP-39 entropy of a drawn wallet seed: 16 bytes, 12 English words, as the seed of derivation v1. */
@@ -415,16 +440,19 @@ export class PasswordWallet {
   /**
    * The valid device unlock entry of this account, or undefined. An entry is removed when it is malformed, has ended,
    * spans more than {@link DEVICE_UNLOCK_MAX_DAYS}, or when the device clock now reads earlier than the password entry or
-   * the entry's last use (a clock set back). A clock set back between two uses within the span is not detected: the
-   * expiry is a promise of this device's clock, not of wallet-api.
+   * the entry's last use (a clock set back; a malformed use of this entry counts as such). A clock set back between two
+   * uses within the span is not detected: the expiry is a promise of this device's clock, not of wallet-api.
    */
   private async deviceEntry(store: KeyValueStore): Promise<DeviceUnlockEntry | undefined> {
-    const entry = await store.get<Partial<DeviceUnlockEntry>>(DEVICE_UNLOCK_NAMESPACE, this.session.walletAccountId);
+    const account = this.session.walletAccountId;
+    const entry = await store.get<Partial<DeviceUnlockEntry>>(DEVICE_UNLOCK_NAMESPACE, account);
     if (entry === undefined) return undefined;
+    const use = await store.get<Partial<DeviceUnlockUse>>(DEVICE_UNLOCK_USE_NAMESPACE, account);
     const time = (value: unknown) => (typeof value === 'string' ? Date.parse(value) : NaN);
     const createdAt = time(entry?.createdAt);
     const expiresAt = time(entry?.expiresAt);
-    const seenAt = time(entry?.seenAt);
+    const usedAt = use?.createdAt === entry?.createdAt ? time(use?.seenAt) : -Infinity;
+    const seenAt = Math.max(time(entry?.seenAt), usedAt);
     const now = this.now();
     const valid =
       entry?.v === 1 &&
@@ -482,8 +510,10 @@ export class PasswordWallet {
    * when no valid entry exists, when it has ended, or when the stored seed is another one or does not open with it;
    * such an entry is removed and the password is needed. Refused for a `prf` account (`seed-protection-mismatch`).
    * Opened this way, {@link slotKey} is undefined (the password key exists only after the password was entered), unless
-   * this instance already held the same seed with its password key, which it keeps. Each use records its time in the
-   * entry (`seenAt`).
+   * this instance already held the same seed with its password key, which it keeps. Each use records its time in a
+   * record of its own without the key ({@link DEVICE_UNLOCK_USE_NAMESPACE}); the entry with the key is never written
+   * here, so a removed entry is never written back. An entry removed ({@link forgetOnDevice}, also in another tab) or
+   * written anew while the seed was read opens nothing; a lock in that time fails with `wallet-locked`.
    */
   async unlockOnDevice(store: KeyValueStore): Promise<KeyRing | undefined> {
     const generation = this.generation;
@@ -503,10 +533,19 @@ export class PasswordWallet {
       return undefined;
     }
     try {
-      await store.set(DEVICE_UNLOCK_NAMESPACE, this.session.walletAccountId, {
-        ...entry,
-        seenAt: new Date(this.now()).toISOString(),
-      });
+      // While the seed was read, a lock or a forgetOnDevice (also of another tab) may have come: then nothing opens. A
+      // removal after this check leaves at most a use record without a key behind.
+      this.stillUnlocked(generation);
+      const current = await store.get<Partial<DeviceUnlockEntry>>(
+        DEVICE_UNLOCK_NAMESPACE,
+        this.session.walletAccountId,
+      );
+      if (!sameDeviceEntry(current, entry)) {
+        ring.wipe();
+        return undefined;
+      }
+      const use: DeviceUnlockUse = { createdAt: entry.createdAt, seenAt: new Date(this.now()).toISOString() };
+      await store.set(DEVICE_UNLOCK_USE_NAMESPACE, this.session.walletAccountId, use);
     } catch (error) {
       ring.wipe();
       throw error;
@@ -521,9 +560,13 @@ export class PasswordWallet {
     return entry ? new Date(entry.expiresAt) : undefined;
   }
 
-  /** Removes the device unlock of this account from `store` (switched off, sign-out of this device, revoke). */
-  forgetOnDevice(store: KeyValueStore): Promise<void> {
-    return store.delete(DEVICE_UNLOCK_NAMESPACE, this.session.walletAccountId);
+  /**
+   * Removes the device unlock of this account from `store` (switched off, sign-out of this device, revoke): the entry
+   * with the key first, then its use record.
+   */
+  async forgetOnDevice(store: KeyValueStore): Promise<void> {
+    await store.delete(DEVICE_UNLOCK_NAMESPACE, this.session.walletAccountId);
+    await store.delete(DEVICE_UNLOCK_USE_NAMESPACE, this.session.walletAccountId);
   }
 
   /**
