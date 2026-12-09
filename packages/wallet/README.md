@@ -643,6 +643,18 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
   waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own
   `argon2id` (`Argon2idFunction`) that runs the same computation in a worker of the app.
+- Stay unlocked on this device (opt-in, off unless the app calls it): `rememberOnDevice({ store, days })` keeps the
+  held data key of the wallet seed in a `KeyValueStore` (the app's IndexedDB, namespace `password-device-unlock`,
+  keyed by the wallet account) for 1 to `DEVICE_UNLOCK_MAX_DAYS` (7) days and answers when it ends. The entry holds
+  the non-extractable `CryptoKey` itself, the secret id and its times; no password, password key, seed or key bytes,
+  and nothing is sent. It is allowed only after the password was entered on this instance (`create`, `unlock`,
+  `changePassword`): a wallet opened from the device cannot renew its own entry (`password-required`).
+  `unlockOnDevice(store)` opens the wallet with it, without the password, and is meant to run only after the app's
+  passkey sign-in of the account; it answers `undefined` (and removes the entry) when there is none, it has ended, it
+  spans more than seven days, the device clock reads earlier than the password entry or its last use, or the stored
+  seed is another one. Opened this way, `slotKey()` stays `undefined` until the password is entered. `lock()` keeps
+  the entry; `forgetOnDevice(store)` removes it (switched off, revoke), `deviceUnlockUntil(store)` reads its end. The
+  expiry follows this device's clock: a clock set back between two uses is not detected.
 
 ## Wallet management
 
@@ -670,5 +682,6 @@ plaintext guards refuse.
 
 ## Local storage
 
-Local wallet data (never secrets) is kept in IndexedDB (`dfx-wallet`) through the `KeyValueStore` interface;
+Local wallet data (never secrets, except the non-extractable data key of the password wallet's device unlock above,
+for at most seven days) is kept in IndexedDB (`dfx-wallet`) through the `KeyValueStore` interface;
 `MemoryKeyValueStore` serves tests and platforms without IndexedDB.
