@@ -442,6 +442,12 @@ export interface WalletCredential {
   backedUp: boolean;
   revokedAt: string | null;
   createdAt: string;
+  /**
+   * `true` on the only active passkey of the account, `false` on every other row (also on every row while two or more
+   * passkeys are active or none is). A client warns before blocking that passkey from this field and does not count
+   * the list itself (measure M-05). Absent from a wallet-api that does not send it yet; treat that as `false`.
+   */
+  lastActive?: boolean;
 }
 
 // --- Addresses ----------------------------------------------------------------------------------------------
