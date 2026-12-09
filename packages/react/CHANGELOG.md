@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.5...@dfx.swiss/react@1.12.0-beta.6) (2026-12-09)
+
+### Bug Fixes
+
+- **react:** show a route list the API leaves out as no routes ([4b721f0](https://github.com/DFXswiss/packages/commit/4b721f0ec9a3775fa94a976b5c03a9ec840af604)), closes [#316](https://github.com/DFXswiss/packages/issues/316)
+
 # [1.12.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.4...@dfx.swiss/react@1.12.0-beta.5) (2026-12-08)
 
 **Note:** Version bump only for package @dfx.swiss/react
