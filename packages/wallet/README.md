@@ -657,6 +657,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
   `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
   end. The expiry follows this device's clock: a clock set back between two uses is not detected.
+- `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
+  (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
+  characters. It is a hint against obvious choices, not an estimate of the time to guess it.
 
 ## Wallet management
 
