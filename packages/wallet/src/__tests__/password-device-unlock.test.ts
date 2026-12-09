@@ -212,8 +212,56 @@ describe('PasswordWallet device unlock', () => {
       fresh.lock();
       return read(token);
     });
+    const wipe = jest.spyOn(KeyRing.prototype, 'wipe');
     expect(await code(fresh.unlockOnDevice(store))).toBe('wallet-locked');
+    expect(wipe).toHaveBeenCalledTimes(1);
+    wipe.mockRestore();
     expect(fresh.unlocked).toBe(false);
+    // The use is not recorded: the entry stays as the password entry wrote it.
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toMatchObject({
+      seenAt: new Date(START).toISOString(),
+    });
+  });
+
+  it('never writes back an entry that was removed or written anew while the seed was read', async () => {
+    const { server, store, wallet, make, clock } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 3 });
+    const original = (await store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)) as Record<string, unknown>;
+    const read = server.api.walletSeed.bind(server.api);
+    const during = async (change: () => Promise<void>) => {
+      const fresh = make();
+      jest.spyOn(server.api, 'walletSeed').mockImplementationOnce(async (token) => {
+        await change();
+        return read(token);
+      });
+      const wipe = jest.spyOn(KeyRing.prototype, 'wipe');
+      await expect(fresh.unlockOnDevice(store)).resolves.toBeUndefined();
+      expect(wipe).toHaveBeenCalledTimes(1);
+      wipe.mockRestore();
+      expect(fresh.unlocked).toBe(false);
+    };
+
+    // Switched off (forgetOnDevice, e.g. in another tab) while the seed was read: it stays off.
+    await during(() => make().forgetOnDevice(store));
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toBeUndefined();
+
+    // The password was entered again in another tab: its new entry stays as it was written.
+    await store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, original);
+    clock.now = START + DAY;
+    await during(async () => {
+      await wallet.rememberOnDevice({ store, days: 3 });
+    });
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toMatchObject({
+      createdAt: new Date(START + DAY).toISOString(),
+      seenAt: new Date(START + DAY).toISOString(),
+    });
+
+    // The same password entry with another end (written by hand): not the entry that was read.
+    await store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, original);
+    const changed = { ...original, expiresAt: new Date(START + 2 * DAY).toISOString() };
+    await during(() => store.set(DEVICE_UNLOCK_NAMESPACE, ACCOUNT, changed));
+    await expect(store.get(DEVICE_UNLOCK_NAMESPACE, ACCOUNT)).resolves.toEqual(changed);
   });
 
   it('keeps working after a password change, which re-wraps the slots but keeps the data key', async () => {

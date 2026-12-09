@@ -63,6 +63,15 @@ function isDeviceDataKey(value: unknown): value is CryptoKey {
   return typeof key === 'object' && key !== null && key.type === 'secret' && key.extractable === false;
 }
 
+/** Whether the stored value is still the entry that was read: not removed, and not replaced by a new password entry. */
+function sameDeviceEntry(current: Partial<DeviceUnlockEntry> | undefined, entry: DeviceUnlockEntry): boolean {
+  return (
+    current?.secretId === entry.secretId &&
+    current.createdAt === entry.createdAt &&
+    current.expiresAt === entry.expiresAt
+  );
+}
+
 /** BIP-39 entropy of a drawn wallet seed: 16 bytes, 12 English words, as the seed of derivation v1. */
 export const WALLET_SEED_ENTROPY_BYTES = 16;
 
@@ -483,7 +492,8 @@ export class PasswordWallet {
    * such an entry is removed and the password is needed. Refused for a `prf` account (`seed-protection-mismatch`).
    * Opened this way, {@link slotKey} is undefined (the password key exists only after the password was entered), unless
    * this instance already held the same seed with its password key, which it keeps. Each use records its time in the
-   * entry (`seenAt`).
+   * entry (`seenAt`). An entry removed ({@link forgetOnDevice}, also in another tab) or written anew while the seed was
+   * read opens nothing and is not written back; a lock in that time fails with `wallet-locked`.
    */
   async unlockOnDevice(store: KeyValueStore): Promise<KeyRing | undefined> {
     const generation = this.generation;
@@ -503,6 +513,17 @@ export class PasswordWallet {
       return undefined;
     }
     try {
+      // While the seed was read, a lock or a forgetOnDevice (also of another tab) may have come: the use is then not
+      // recorded, so a removed entry is never written back.
+      this.stillUnlocked(generation);
+      const current = await store.get<Partial<DeviceUnlockEntry>>(
+        DEVICE_UNLOCK_NAMESPACE,
+        this.session.walletAccountId,
+      );
+      if (!sameDeviceEntry(current, entry)) {
+        ring.wipe();
+        return undefined;
+      }
       await store.set(DEVICE_UNLOCK_NAMESPACE, this.session.walletAccountId, {
         ...entry,
         seenAt: new Date(this.now()).toISOString(),
