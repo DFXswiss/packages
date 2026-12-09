@@ -210,6 +210,7 @@ export type { Argon2idFunction } from './encrypted-secret/passphrase';
 export {
   DEVICE_UNLOCK_MAX_DAYS,
   DEVICE_UNLOCK_NAMESPACE,
+  DEVICE_UNLOCK_USE_NAMESPACE,
   PasswordWallet,
   WALLET_SEED_ENTROPY_BYTES,
   decodeWalletSeedPlaintext,

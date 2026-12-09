@@ -652,9 +652,11 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `unlockOnDevice(store)` opens the wallet with it, without the password, and is meant to run only after the app's
   passkey sign-in of the account; it answers `undefined` (and removes the entry) when there is none, it has ended, it
   spans more than seven days, the device clock reads earlier than the password entry or its last use, or the stored
-  seed is another one. Opened this way, `slotKey()` stays `undefined` until the password is entered. `lock()` keeps
-  the entry; `forgetOnDevice(store)` removes it (switched off, revoke), `deviceUnlockUntil(store)` reads its end. The
-  expiry follows this device's clock: a clock set back between two uses is not detected.
+  seed is another one. Opened this way, `slotKey()` stays `undefined` until the password is entered. Each use is
+  recorded in a record of its own without the key (namespace `password-device-unlock-use`), so only
+  `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
+  `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
+  end. The expiry follows this device's clock: a clock set back between two uses is not detected.
 
 ## Wallet management
 
