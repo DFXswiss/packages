@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.9...@dfx.swiss/wallet@1.0.0-beta.10) (2026-12-09)
+
+### Bug Fixes
+
+- **wallet:** never write back a device unlock removed while the seed was read ([e1d75e9](https://github.com/DFXswiss/packages/commit/e1d75e9c57583efa3f7cce5d8be15f67e46a06c0))
+- **wallet:** record device unlock uses apart from the entry that holds the key ([a456271](https://github.com/DFXswiss/packages/commit/a456271a6695b079f41e7d41ca393a6b99a92529))
+
+### Features
+
+- **wallet:** keep a password wallet unlocked on this device for up to seven days ([9f23206](https://github.com/DFXswiss/packages/commit/9f23206ec5dadcbbe09baf79c2de6624a123f107))
+
 # [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.8...@dfx.swiss/wallet@1.0.0-beta.9) (2026-12-08)
 
 ### Bug Fixes
