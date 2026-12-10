@@ -160,7 +160,12 @@ describe('WalletApi entries and assets of the fiat balance', () => {
     expect(lastCall(mock)).toEqual({ url: `wallet/history/f-${'A'.repeat(43)}`, method: 'GET', token: 'wallet-token' });
     expect(answer.fiatMovements?.map((movement) => movement.type)).toEqual(['PayoutReserved', type]);
     // An entry without movements has no such field.
-    const chain: WalletHistoryEntryDetail = { ...detail, id: 'c-Bitcoin-ab', kind: 'receive', fiatMovements: undefined };
+    const chain: WalletHistoryEntryDetail = {
+      ...detail,
+      id: 'c-Bitcoin-ab',
+      kind: 'receive',
+      fiatMovements: undefined,
+    };
     expect(chain.fiatMovements).toBeUndefined();
   });
 

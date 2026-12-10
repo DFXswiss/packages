@@ -1250,7 +1250,8 @@ export interface WalletHistoryEntry {
   chainTxIds: WalletHistoryChainTxRef[];
   /**
    * The DFX reference: the uid of the DFX business transaction, or for an entry of the fiat balance the id of its DFX
-   * order (or the uid of the DFX transaction its movement names); null for a chain transaction.
+   * order, else the uid of the DFX transaction its movement names; null for a chain transaction and for a movement of
+   * the fiat balance with neither.
    */
   dfxReference: string | null;
 }

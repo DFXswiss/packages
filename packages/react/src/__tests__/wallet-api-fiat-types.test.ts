@@ -23,7 +23,19 @@ describe('wallet-api types of the fiat balance through @dfx.swiss/react', () => 
     };
     const assetId: WalletPortfolioFiatAssetId = 'fiat:CHF';
     const source: WalletPortfolioSource = 'fiat';
-    const asset: WalletPortfolioAsset = { assetId, source, balance: '5000', value: 50, state: 'synced', testValue: false };
-    expect([kind, movement.type, asset.assetId, asset.source]).toEqual(['payout', 'DepositCredited', 'fiat:CHF', 'fiat']);
+    const asset: WalletPortfolioAsset = {
+      assetId,
+      source,
+      balance: '5000',
+      value: 50,
+      state: 'synced',
+      testValue: false,
+    };
+    expect([kind, movement.type, asset.assetId, asset.source]).toEqual([
+      'payout',
+      'DepositCredited',
+      'fiat:CHF',
+      'fiat',
+    ]);
   });
 });
