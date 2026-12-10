@@ -60,7 +60,7 @@ export interface PaymentSummary {
   averageVolume: string;
   incompleteAmounts: number;
   assets: PaymentSummaryBreakdown[];
-  fiat: PaymentSummaryBreakdown[];
+  fiats: PaymentSummaryBreakdown[];
   blockchains: PaymentSummaryBreakdown[];
   paymentMethods: PaymentSummaryBreakdown[];
   buckets: PaymentSummaryBucket[];
