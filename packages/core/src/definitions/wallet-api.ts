@@ -1181,7 +1181,7 @@ export interface WalletDfxLink {
 
 /**
  * `PUT /wallet/dfx-link` (bearer): the read-only history credential the DFX API issued to the signed-in user for this
- * wallet (`POST /v1/history-grant` with the DFX login). wallet-api seals it at once to its sync service and never answers
+ * wallet (`POST /v1/historyGrant` with the DFX login). wallet-api seals it at once to its sync service and never answers
  * it. 400 `DfxCredentialInvalid`, 409 `DfxLinkActive` (unlink first), 503 `DfxLinkNotConfigured`.
  */
 export interface WalletDfxLinkRequest {
