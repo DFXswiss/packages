@@ -8,8 +8,14 @@ import {
   type WalletApiErrorCode,
   type WalletDfxLink,
   type WalletFiatBalances,
+  type WalletFiatMovement,
+  type WalletFiatMovementType,
   type WalletHistoryEntryDetail,
+  type WalletHistoryKind,
   type WalletHistoryPage,
+  type WalletPortfolio,
+  type WalletPortfolioFiatAssetId,
+  type WalletPortfolioSource,
   type WalletUltraAccount,
   type WalletUltraPrepareRequest,
 } from '../index';
@@ -115,6 +121,67 @@ describe('WalletApi DFX link and merged history', () => {
     expect(mock.request).not.toHaveBeenCalled();
     expect(WalletApiUrl.historyEntry('a/../b')).toBe('wallet/history/a%2F..%2Fb');
     expect(WalletApiUrl.historyReceipt('export')).toBe('wallet/history/export/receipt');
+  });
+});
+
+describe('WalletApi entries and assets of the fiat balance', () => {
+  it('answers a returned payout of the fiat balance with its movements as wallet-api sends it', async () => {
+    const movements: WalletFiatMovement[] = [
+      { id: 'm1', type: 'PayoutReserved', currency: 'CHF', amount: '250.00', direction: 'out', time: '2026-12-01' },
+      { id: 'm2', type: 'PayoutReturned', currency: 'CHF', amount: '250.00', direction: 'in', time: '2026-12-02' },
+    ];
+    const kind: WalletHistoryKind = 'payout';
+    const type: WalletFiatMovementType = 'PayoutReturned';
+    const detail: WalletHistoryEntryDetail = {
+      id: `f-${'A'.repeat(43)}`,
+      kind,
+      state: 'returned',
+      time: '2026-12-01T00:00:00.000Z',
+      legs: [],
+      // What was paid, and what came back.
+      fiatLegs: [
+        { currency: 'CHF', amount: '250.00', direction: 'out' },
+        { currency: 'CHF', amount: '250.00', direction: 'in' },
+      ],
+      chainTxIds: [],
+      dfxReference: 'order-17',
+      fees: [],
+      rates: [],
+      paymentMethod: 'bank',
+      times: { created: '2026-12-01', updated: '2026-12-02', completed: '2026-12-02' },
+      chainTransactions: [],
+      dfx: null,
+      fiatMovements: movements,
+    };
+    const mock = createMockHttpClient(detail);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    const answer = await api.historyEntry(detail.id);
+    expect(lastCall(mock)).toEqual({ url: `wallet/history/f-${'A'.repeat(43)}`, method: 'GET', token: 'wallet-token' });
+    expect(answer.fiatMovements?.map((movement) => movement.type)).toEqual(['PayoutReserved', type]);
+    // An entry without movements has no such field.
+    const chain: WalletHistoryEntryDetail = { ...detail, id: 'c-Bitcoin-ab', kind: 'receive', fiatMovements: undefined };
+    expect(chain.fiatMovements).toBeUndefined();
+  });
+
+  it('answers the fiat balances as portfolio assets of the source fiat', async () => {
+    const asset: WalletPortfolioFiatAssetId = 'fiat:EUR';
+    const source: WalletPortfolioSource = 'fiat';
+    const portfolio: WalletPortfolio = {
+      currency: 'chf',
+      state: 'synced',
+      syncedAt: null,
+      pricesSyncedAt: null,
+      pricesStale: false,
+      testValue: false,
+      total: 108,
+      assets: [{ assetId: asset, source, balance: '12000', value: 108, state: 'synced', testValue: false }],
+    };
+    const mock = createMockHttpClient(portfolio);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    await expect(api.portfolio('chf')).resolves.toBe(portfolio);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/portfolio?currency=chf', method: 'GET', token: 'wallet-token' });
   });
 });
 
