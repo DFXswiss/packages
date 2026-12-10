@@ -259,6 +259,7 @@ export type WalletApiErrorCode =
   | 'WalletPaymentPending'
   | 'PasskeyWalletNotRemovable'
   | 'WalletsRateLimited'
+  | 'WalletFilterInvalid'
   | 'PasskeyNotConfigured'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'

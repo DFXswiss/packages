@@ -274,6 +274,21 @@ describe('isWalletFeatureDisabled', () => {
     expect((error as ApiException).code).toBe(code);
   });
 
+  it('passes the refusal of a wrong wallet list filter on by its code', async () => {
+    const fetchFn = jest.fn(async () => ({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      json: async () => ({ statusCode: 400, code: 'WalletFilterInvalid', message: 'Invalid filter' }),
+    }));
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: 'https://api.example/v1', fetchFn: fetchFn as never }));
+    const error = await api.wallets('t', { kind: 'xpub' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiException);
+    const code: WalletApiErrorCode = 'WalletFilterInvalid';
+    expect((error as ApiException).code).toBe(code);
+    expect(isWalletFeatureDisabled(error)).toBe(false);
+  });
+
   it('is false for every other value', () => {
     for (const value of [undefined, null, 'WalletFeatureDisabled', 403, { code: 'WalletFamilyDisabled' }, {}]) {
       expect(isWalletFeatureDisabled(value)).toBe(false);

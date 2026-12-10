@@ -134,8 +134,10 @@ export interface WalletApiInterface {
   storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
   beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
   changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
-  /** The wallets of the account (switch `walletManagement`). */
-  /** Without a query every wallet; with `kind` or `blockchain` only those (wallet-api filters). */
+  /**
+   * The wallets of the account (switch `walletManagement`): without a query every wallet; with `kind` or `blockchain`
+   * only those (wallet-api filters).
+   */
   getWallets: (query?: WalletListQuery) => Promise<WalletList>;
   createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
   createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
