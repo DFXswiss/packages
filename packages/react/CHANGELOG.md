@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.7...@dfx.swiss/react@1.12.0-beta.8) (2026-12-10)
+
+### Features
+
+- **react:** let a useApi call send request headers of its own ([5f151df](https://github.com/DFXswiss/packages/commit/5f151df111cbdf3d2a0ae98689baf92029743e25))
+
 # [1.12.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.6...@dfx.swiss/react@1.12.0-beta.7) (2026-12-10)
 
 ### Bug Fixes
