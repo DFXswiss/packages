@@ -260,6 +260,7 @@ export type {
   WalletListAddress,
   WalletListDescriptor,
   WalletListEntry,
+  WalletListQuery,
   WalletPassphraseKdf,
   WalletPassphraseSlotRequest,
   WalletPortfolio,

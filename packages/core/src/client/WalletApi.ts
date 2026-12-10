@@ -7,6 +7,7 @@ import {
   WalletEncryptedSecret,
   WalletList,
   WalletListEntry,
+  WalletListQuery,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -378,8 +379,9 @@ export class WalletApi {
 
   // --- Wallet management (bearer; switch `walletManagement`) ------------------------------------------------
 
-  async wallets(token?: string): Promise<WalletList> {
-    return this.sessionCall({ url: WalletApiUrl.wallets, method: 'GET' }, token);
+  async wallets(token?: string, query?: WalletListQuery): Promise<WalletList> {
+    const filter = walletQuery({ kind: query?.kind, blockchain: query?.blockchain });
+    return this.sessionCall({ url: `${WalletApiUrl.wallets}${filter}`, method: 'GET' }, token);
   }
 
   async createAddressWallet(request: WalletAddressWalletRequest, token?: string): Promise<WalletListEntry> {

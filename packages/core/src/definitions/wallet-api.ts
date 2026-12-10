@@ -259,6 +259,7 @@ export type WalletApiErrorCode =
   | 'WalletPaymentPending'
   | 'PasskeyWalletNotRemovable'
   | 'WalletsRateLimited'
+  | 'WalletFilterInvalid'
   | 'PasskeyNotConfigured'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'
@@ -1130,6 +1131,16 @@ export interface WalletListEntry {
 /** `GET /wallet/wallets` (bearer): the passkey wallet first, then by creation. */
 export interface WalletList {
   items: WalletListEntry[];
+}
+
+/**
+ * The optional filter of `GET /wallet/wallets?kind=&blockchain=`: only the wallets of that `kind`, and only those whose
+ * `blockchains` hold that `blockchain`. An absent value is no filter. 400 `WalletFilterInvalid` for an unknown kind,
+ * 403 `WalletFamilyDisabled` while the family of the network is off, 404 `EsploraNotConfigured` for an unknown network.
+ */
+export interface WalletListQuery {
+  kind?: WalletKind;
+  blockchain?: WalletBitcoinBlockchain;
 }
 
 /** `POST /wallet/wallets/addresses` (bearer): a watch-only wallet of 1..50 addresses of any standard type. */

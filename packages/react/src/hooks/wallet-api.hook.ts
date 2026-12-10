@@ -9,6 +9,7 @@ import {
   WalletEncryptedSecret,
   WalletList,
   WalletListEntry,
+  WalletListQuery,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -133,8 +134,11 @@ export interface WalletApiInterface {
   storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
   beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
   changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
-  /** The wallets of the account (switch `walletManagement`). */
-  getWallets: () => Promise<WalletList>;
+  /**
+   * The wallets of the account (switch `walletManagement`): without a query every wallet; with `kind` or `blockchain`
+   * only those (wallet-api filters).
+   */
+  getWallets: (query?: WalletListQuery) => Promise<WalletList>;
   createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
   createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
   /** Built on the device by `@dfx.swiss/wallet` (`buildPrivateKeyWalletRequest`): the key only leaves it encrypted. */
@@ -380,7 +384,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const getWallets = useCallback(
-    () => sessionCall<WalletList>({ url: WalletApiUrl.wallets, method: 'GET' }),
+    (query: WalletListQuery = {}) =>
+      sessionCall<WalletList>({
+        url: `${WalletApiUrl.wallets}${walletQuery({ kind: query.kind, blockchain: query.blockchain })}`,
+        method: 'GET',
+      }),
     [sessionCall],
   );
 
