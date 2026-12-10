@@ -44,7 +44,7 @@ describe('KycClientApi', () => {
     averageVolume: '308.63',
     incompleteAmounts: 1,
     assets: [assetBreakdown],
-    fiat: [{ key: 'CHF', volume: '1234.50', transactions: 4, currency: 'CHF' }],
+    fiats: [{ key: 'CHF', volume: '1234.50', transactions: 4, currency: 'CHF' }],
     blockchains: [{ key: 'Bitcoin', volume: '1000.00', transactions: 2 }],
     paymentMethods: [{ key: 'Bank', volume: '234.50', transactions: 2 }],
     buckets: [summaryBucket],
