@@ -1232,13 +1232,15 @@ export interface WalletHistoryChainTxRef {
 
 /**
  * One entry of the merged history: a DFX business transaction with its chain transactions, a chain transaction, or an
- * order of the fiat balance of the linked DFX account. A failed or returned entry shows what was paid (`out`) and,
- * as a further leg `in`, what came back (a released reservation, a returned payout, a chargeback).
+ * order of the fiat balance of the linked DFX account. A failed or returned entry shows what was paid and what came
+ * back: for a buy, sell, swap or payout the paid leg is `out` and what came back (a released reservation, a returned
+ * payout, a chargeback) is a further leg `in`; a returned deposit keeps its `in` leg and shows the amount sent back to
+ * the sender as a leg `out`.
  */
 export interface WalletHistoryEntry {
   /**
    * Stable: `d-<DFX uid>`, `c-<network id>-<txid>`, or `f-<hash>` for an entry of the fiat balance (an opaque hash of
-   * its order, 43 base64url characters).
+   * its order or of its single movement, 43 base64url characters).
    */
   id: string;
   kind: WalletHistoryKind;
