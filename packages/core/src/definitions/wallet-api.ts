@@ -946,13 +946,22 @@ export interface WalletAssetRegistry {
 /** `synced`; `syncing` (initial synchronization, values unknown); `stale` (last known values, not current). */
 export type WalletSyncState = 'synced' | 'syncing' | 'stale';
 
+/**
+ * Where a portfolio asset comes from: `chain` (the wallets synced from the chain) or `fiat` (the EUR and CHF balances
+ * of the linked DFX account, while the switches `fiatBalances` and `dfxHistory` are on).
+ */
+export type WalletPortfolioSource = 'chain' | 'fiat';
+
+/** The portfolio assets of the fiat balances (source `fiat`); their balance is in cents. */
+export type WalletPortfolioFiatAssetId = 'fiat:EUR' | 'fiat:CHF';
+
 /** One asset of the portfolio. An unknown balance or value is `null` with its state, never 0. */
 export interface WalletPortfolioAsset {
-  /** `<network id>:<symbol>` of the asset registry. */
-  assetId: string;
-  /** `chain` today. */
-  source: 'chain' | string;
-  /** Integer of the smallest unit as a decimal string; null while unknown. */
+  /** `<network id>:<symbol>` of the asset registry, or `fiat:EUR` / `fiat:CHF` of the source `fiat`. */
+  assetId: WalletPortfolioFiatAssetId | string;
+  /** A later source may follow; show an unknown one like any other asset. */
+  source: WalletPortfolioSource | string;
+  /** Integer of the smallest unit (sats for BTC, cents for a fiat balance) as a decimal string; null while unknown. */
   balance: string | null;
   value: number | null;
   state: WalletSyncState;
@@ -1179,8 +1188,21 @@ export interface WalletDfxLinkRequest {
   credential: string;
 }
 
-/** `deposit` is an unassigned bank deposit; a payout is always part of its buy, sell or swap. */
-export type WalletHistoryKind = 'buy' | 'sell' | 'swap' | 'deposit' | 'send' | 'receive' | 'self' | 'referral';
+/**
+ * `deposit` is an unassigned bank deposit or a deposit to the fiat balance; `payout` is a bank payout from the fiat
+ * balance of the linked DFX account (the payout of a sale stays part of its `sell`); `buy` and `sell` are also a buy
+ * from and a sale into the fiat balance.
+ */
+export type WalletHistoryKind =
+  | 'buy'
+  | 'sell'
+  | 'swap'
+  | 'deposit'
+  | 'send'
+  | 'receive'
+  | 'self'
+  | 'referral'
+  | 'payout';
 
 export type WalletHistoryState = 'pending' | 'processing' | 'completed' | 'failed' | 'returned' | 'unassigned';
 
@@ -1208,9 +1230,18 @@ export interface WalletHistoryChainTxRef {
   txId: string;
 }
 
-/** One entry of the merged history: a DFX business transaction with its chain transactions, or a chain transaction. */
+/**
+ * One entry of the merged history: a DFX business transaction with its chain transactions, a chain transaction, or an
+ * order of the fiat balance of the linked DFX account. A failed or returned entry shows what was paid and what came
+ * back: for a buy, sell, swap or payout the paid leg is `out` and what came back (a released reservation, a returned
+ * payout, a chargeback) is a further leg `in`; a returned deposit keeps its `in` leg and shows the amount sent back to
+ * the sender as a leg `out`.
+ */
 export interface WalletHistoryEntry {
-  /** Stable: `d-<DFX uid>` or `c-<network id>-<txid>`. */
+  /**
+   * Stable: `d-<DFX uid>`, `c-<network id>-<txid>`, or `f-<hash>` for an entry of the fiat balance (an opaque hash of
+   * its order or of its single movement, 43 base64url characters).
+   */
   id: string;
   kind: WalletHistoryKind;
   state: WalletHistoryState;
@@ -1219,7 +1250,11 @@ export interface WalletHistoryEntry {
   legs: WalletHistoryAssetLeg[];
   fiatLegs: WalletHistoryFiatLeg[];
   chainTxIds: WalletHistoryChainTxRef[];
-  /** The uid of the DFX business transaction. */
+  /**
+   * The DFX reference: the uid of the DFX business transaction, or for an entry of the fiat balance the id of its DFX
+   * order, else the uid of the DFX transaction its movement names; null for a chain transaction and for a movement of
+   * the fiat balance with neither.
+   */
   dfxReference: string | null;
 }
 
@@ -1273,6 +1308,38 @@ export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
   chainTransactions: WalletHistoryChainTransaction[];
   /** The DFX state, e.g. `KycRequired` or `PayoutInProgress`. */
   dfx: { uid: string; state: string; reason: string | null } | null;
+  /**
+   * The movements of the fiat balance the entry is made of (an entry of the fiat balance) or that belong to it (a DFX
+   * business transaction that moved the balance), oldest first. Absent on every other entry and while the switch
+   * `fiatBalances` is off.
+   */
+  fiatMovements?: WalletFiatMovement[];
+}
+
+/** The movements of a fiat balance as the DFX API names them; a later type may follow. */
+export type WalletFiatMovementType =
+  | 'DepositCredited'
+  | 'BuyReserved'
+  | 'BuyReservationReleased'
+  | 'BuySettled'
+  | 'SaleProceedsCredited'
+  | 'PayoutReserved'
+  | 'PayoutSent'
+  | 'PayoutReturned';
+
+/** One movement of a fiat balance of the linked DFX account, in the detail of a history entry. */
+export interface WalletFiatMovement {
+  /** The DFX id of the movement. */
+  id: string;
+  type: WalletFiatMovementType | string;
+  /** ISO code, `EUR` or `CHF`. */
+  currency: string;
+  /** Positive decimal string with two places. */
+  amount: string;
+  /** `in` adds to the available balance (deposit, sale proceeds, release, returned payout); `out` takes from it. */
+  direction: WalletHistoryDirection;
+  /** ISO 8601. */
+  time: string;
 }
 
 // --- Business receipts and CoinTracking export (switch `businessReceipts`) -------------------------------------
