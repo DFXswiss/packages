@@ -10,6 +10,7 @@ import {
   type WalletApiErrorCode,
   type WalletAssetRegistry,
   type WalletList,
+  type WalletListQuery,
   type WalletPassphraseSlotRequest,
   type WalletPortfolio,
   type WalletPortfolioHistory,
@@ -190,6 +191,20 @@ describe('WalletApi wallet management', () => {
     api.setSessionToken('wallet-token');
 
     await expect(api.wallets()).resolves.toBe(list);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
+
+    const xpubs: WalletListQuery = { kind: 'xpub', blockchain: 'BitcoinTestnet4' };
+    await expect(api.wallets(undefined, xpubs)).resolves.toBe(list);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets?kind=xpub&blockchain=BitcoinTestnet4',
+      method: 'GET',
+      token: 'wallet-token',
+    });
+    await api.wallets('other-token', { kind: 'address' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?kind=address', method: 'GET', token: 'other-token' });
+    await api.wallets(undefined, { blockchain: 'Bitcoin' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?blockchain=Bitcoin', method: 'GET', token: 'wallet-token' });
+    await api.wallets(undefined, {});
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
 
     const addresses = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'] };

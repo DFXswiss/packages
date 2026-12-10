@@ -1132,6 +1132,16 @@ export interface WalletList {
   items: WalletListEntry[];
 }
 
+/**
+ * The optional filter of `GET /wallet/wallets?kind=&blockchain=`: only the wallets of that `kind`, and only those whose
+ * `blockchains` hold that `blockchain`. An absent value is no filter. 400 `WalletFilterInvalid` for an unknown kind,
+ * 403 `WalletFamilyDisabled` while the family of the network is off, 404 `EsploraNotConfigured` for an unknown network.
+ */
+export interface WalletListQuery {
+  kind?: WalletKind;
+  blockchain?: WalletBitcoinBlockchain;
+}
+
 /** `POST /wallet/wallets/addresses` (bearer): a watch-only wallet of 1..50 addresses of any standard type. */
 export interface WalletAddressWalletRequest {
   blockchain: WalletBitcoinBlockchain;
