@@ -19,6 +19,9 @@ import {
   WalletSeedState,
   WalletSlotRequest,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   walletReceiptQuery,
   walletQuery,
   WalletCoinTrackingQuery,
@@ -400,6 +403,16 @@ export class WalletApi {
 
   async createXpubWallet(request: WalletXpubWalletRequest, token?: string): Promise<WalletListEntry> {
     return this.sessionCall({ url: WalletApiUrl.walletsXpub, method: 'POST', data: request }, token);
+  }
+
+  /** A watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`, `pkh`); same answer as the xpub. */
+  async createDescriptorWallet(request: WalletDescriptorWalletRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletsDescriptor, method: 'POST', data: request }, token);
+  }
+
+  /** Which script types of an account key without a fixed type hold coins; stores nothing (poll while `!complete`). */
+  async xpubCandidates(request: WalletXpubCandidatesRequest, token?: string): Promise<WalletXpubCandidates> {
+    return this.sessionCall({ url: WalletApiUrl.walletsXpubCandidates, method: 'POST', data: request }, token);
   }
 
   /** A private-key wallet; the key only ever leaves the device encrypted (`@dfx.swiss/wallet`). */

@@ -16,7 +16,7 @@ jest.mock('../contexts/fiat.context', () => ({ useFiatContext: () => ({ currenci
 import { useBuy } from '../hooks/buy.hook';
 import { useSell } from '../hooks/sell.hook';
 import { useWalletApi } from '../hooks/wallet-api.hook';
-import type { WalletListQuery } from '../index';
+import type { WalletDescriptorWalletRequest, WalletListQuery, WalletXpubCandidatesRequest } from '../index';
 
 const mockFetch = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -319,6 +319,12 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const xpub = { blockchain: 'Bitcoin' as const, extendedKey: 'zpub' };
     await api.createXpubWallet(xpub);
     expectCall(/\/v1\/wallet\/wallets\/xpub$/, 'POST', 'Bearer wallet-session', xpub);
+    const descriptor: WalletDescriptorWalletRequest = { blockchain: 'Bitcoin', descriptor: 'wpkh(zpub/<0;1>/*)' };
+    await api.createDescriptorWallet(descriptor);
+    expectCall(/\/v1\/wallet\/wallets\/descriptor$/, 'POST', 'Bearer wallet-session', descriptor);
+    const candidates: WalletXpubCandidatesRequest = { blockchain: 'Bitcoin', extendedKey: 'xpub' };
+    await api.xpubCandidates(candidates);
+    expectCall(/\/v1\/wallet\/wallets\/xpub\/candidates$/, 'POST', 'Bearer wallet-session', candidates);
     const privateKey = { id: 'k-1', payload, slots: [passphraseSlot], blockchain: 'Bitcoin' as const, publicKey: '02' };
     await api.createPrivateKeyWallet(privateKey);
     expectCall(/\/v1\/wallet\/wallets\/private-key$/, 'POST', 'Bearer wallet-session', privateKey);

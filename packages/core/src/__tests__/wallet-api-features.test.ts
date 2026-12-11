@@ -9,6 +9,9 @@ import {
   walletReceiptQuery,
   type WalletApiErrorCode,
   type WalletAssetRegistry,
+  type WalletDescriptorWalletRequest,
+  type WalletXpubCandidates,
+  type WalletXpubCandidatesRequest,
   type WalletList,
   type WalletListQuery,
   type WalletPassphraseSlotRequest,
@@ -220,6 +223,26 @@ describe('WalletApi wallet management', () => {
     await api.createXpubWallet(xpub);
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/xpub', method: 'POST', data: xpub, token: 'wallet-token' });
 
+    const descriptor: WalletDescriptorWalletRequest = { blockchain: 'Bitcoin', descriptor: 'wpkh(xpub/<0;1>/*)' };
+    await api.createDescriptorWallet(descriptor);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/descriptor',
+      method: 'POST',
+      data: descriptor,
+      token: 'wallet-token',
+    });
+    await api.createDescriptorWallet(descriptor, 'other');
+    expect(lastCall(mock)).toMatchObject({ token: 'other' });
+
+    const candidatesRequest: WalletXpubCandidatesRequest = { blockchain: 'Bitcoin', extendedKey: 'xpub' };
+    await api.xpubCandidates(candidatesRequest, 'other');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/xpub/candidates',
+      method: 'POST',
+      data: candidatesRequest,
+      token: 'other',
+    });
+
     const privateKey: WalletPrivateKeyWalletRequest = {
       id: 'k',
       payload: PAYLOAD,
@@ -246,6 +269,35 @@ describe('WalletApi wallet management', () => {
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/k/slots/s/delete', method: 'POST', token: 'wallet-token' });
     await api.deleteWallet('k');
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/k/delete', method: 'POST', token: 'wallet-token' });
+  });
+
+  it('answers the xpub candidates as wallet-api sends them', async () => {
+    const answer: WalletXpubCandidates = {
+      candidates: [
+        {
+          scriptType: 'wpkh',
+          descriptor: 'wpkh(xpub/<0;1>/*)#checksum',
+          state: 'used',
+          txCount: 2,
+          balance: { confirmed: 1000, unconfirmed: 0, total: 1000 },
+        },
+        {
+          scriptType: 'tr',
+          descriptor: 'tr(xpub/<0;1>/*)#checksum',
+          state: 'syncing',
+          txCount: 0,
+          balance: { confirmed: 0, unconfirmed: 0, total: 0 },
+        },
+      ],
+      complete: false,
+    };
+    const mock = createMockHttpClient(answer);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    await expect(api.xpubCandidates({ blockchain: 'BitcoinTestnet4', extendedKey: 'tpub' })).resolves.toBe(answer);
+    expect(lastCall(mock).token).toBe('wallet-token');
+    const codes: WalletApiErrorCode[] = ['DescriptorChecksumInvalid', 'DescriptorKindNotSupported'];
+    expect(codes).toHaveLength(2);
   });
 
   it('keeps caller ids inside wallet/', async () => {
