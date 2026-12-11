@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.10...@dfx.swiss/react@1.12.0-beta.11) (2026-12-11)
+
+### Features
+
+- **core:** add the wallet session reload secret ([5852322](https://github.com/DFXswiss/packages/commit/58523224f16bf7250b5ef19c97d6d4bc87024b69))
+
 # [1.12.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.9...@dfx.swiss/react@1.12.0-beta.10) (2026-12-10)
 
 ### Bug Fixes

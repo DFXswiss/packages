@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.8...@dfx.swiss/core@1.0.0-beta.9) (2026-12-11)
+
+### Features
+
+- **core:** add the wallet session reload secret ([5852322](https://github.com/DFXswiss/packages/commit/58523224f16bf7250b5ef19c97d6d4bc87024b69))
+
 # [1.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.7...@dfx.swiss/core@1.0.0-beta.8) (2026-12-10)
 
 ### Bug Fixes
