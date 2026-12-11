@@ -500,8 +500,7 @@ export interface WalletConfig {
  * `{ bitcoin: { chf, eur, usd }, sourceTime, syncedAt, ageSeconds, stale }`. `sourceTime` (ISO) is the oldest source
  * time of the currencies, `syncedAt` (ISO) the last successful sync, `ageSeconds` the seconds since then, and `stale`
  * is true once that is more than 60 seconds ago (the prices are still answered). Error: 503 `PricesNotSynced` while
- * no price is stored. This type models only `bitcoin`: it types every field as a record of numbers, which
- * `sourceTime`, `syncedAt`, `ageSeconds` and `stale` are not, so read only `bitcoin` through it.
+ * no price is stored.
  */
 export type WalletApiPrices = Record<string, Record<string, number>>;
 
