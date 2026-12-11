@@ -656,6 +656,14 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
   `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
   end. The expiry follows this device's clock: a clock set back between two uses is not detected.
+- `slotKeyFromPassword(password)` gives the password key without opening the wallet seed, e.g. for a wallet opened
+  with `unlockOnDevice`, which holds none: the app asks for the password when the user adds a private key or recovery
+  words and passes the key to `WalletManagement` or `ImportedWallets`, without a lock and a new unlock. It runs
+  Argon2id with the parameters of the stored seed's passphrase slot and checks the key against that slot (its data key
+  opens as a non-extractable `CryptoKey` and is dropped; the seed is not decrypted). A wrong password fails as in
+  `unlock` (`EncryptedSecretUnreadableError`, `slot-auth-failed`); also `wallet-seed-missing`,
+  `seed-protection-mismatch`, `no-slot`, and `wallet-locked` after a lock meanwhile. While the instance holds the same
+  seed, `slotKey()` answers the key afterwards and `rememberOnDevice` may renew the entry.
 - `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.

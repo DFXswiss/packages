@@ -346,6 +346,36 @@ export class PasswordWallet {
     return this.remember(generation, await this.ring(walletSeed, dataKey), { secret: walletSeed, dataKey, key });
   }
 
+  /**
+   * The password key from `password` alone, without opening the wallet seed: Argon2id with the parameters of the
+   * stored seed's passphrase slot (as {@link unlock}), checked against that slot, whose data key opens as a
+   * non-extractable `CryptoKey` and is dropped; the seed's payload is not decrypted. For a wallet opened with
+   * {@link unlockOnDevice}, which holds no password key: the app gets the slot key of new imports and private keys
+   * (`ImportedWallets`, `WalletManagement`) without a lock and a new unlock. While this instance holds the same seed,
+   * {@link slotKey} answers the key afterwards (and {@link rememberOnDevice} may renew the entry). A wrong password fails
+   * as in {@link unlock} (`EncryptedSecretUnreadableError`, `slot-auth-failed`), as do `wallet-seed-missing`,
+   * `seed-protection-mismatch` and a seed without a passphrase slot (`no-slot`); a lock meanwhile with `wallet-locked`.
+   * Argon2id wipes the password bytes and its output (`derivePassphraseKey`); no key bytes stay in memory.
+   */
+  async slotKeyFromPassword(password: string): Promise<PassphraseSlotKey> {
+    const generation = this.generation;
+    const { walletSeed } = await this.passwordState();
+    if (!walletSeed) throw new WalletError('wallet-seed-missing', 'No wallet seed is stored yet');
+    const slot = passphraseSlot(walletSeed.slots as EncryptedSlot[]);
+    if (!slot) throw new EncryptedSecretUnreadableError('no-slot');
+    const key = await this.derive(password, slot.kdf);
+    // The check: the stored slot opens with this key (a wrong password fails here); its data key is not kept.
+    await openDataKey({
+      context: this.context(walletSeed.id),
+      slots: walletSeed.slots as EncryptedSlot[],
+      slotKey: key,
+    });
+    this.stillUnlocked(generation);
+    // Held only while this instance is unlocked with this very seed (`secret` and `dataKey` are set together).
+    if (this.secret?.id === walletSeed.id) this.passphraseKey = key;
+    return key;
+  }
+
   /** A new key ring from the held data key, without the password (e.g. after the app wiped its ring). */
   async keys(): Promise<KeyRing> {
     const { secret, dataKey } = this;
