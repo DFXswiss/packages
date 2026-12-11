@@ -377,7 +377,8 @@ it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit t
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
 While wallet-api's feature `fiatValues` is on, the prepare answer carries `fiat` (`prepared.prepare.fiat`): the
-values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime` and `stale`. The
+values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime`, `stale` and
+`testValue` (a test network valued at the BTC mainnet price). The
 package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
 checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
 

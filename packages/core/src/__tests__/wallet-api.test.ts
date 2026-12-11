@@ -332,6 +332,7 @@ describe('WalletApi prices', () => {
       value: '108.77',
       sourceTime: '2026-12-01T10:00:00.000Z',
       stale: false,
+      testValue: false,
     };
     const mock = createMockHttpClient(value);
     const api = new RootWalletApi(mock);
@@ -347,6 +348,12 @@ describe('WalletApi prices', () => {
     expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=2100000000000000&currency=usd');
     await api.btcValue('0', 'eur');
     expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=0&currency=eur');
+    await api.btcValue(1, 'chf', 'BitcoinTestnet4');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/prices/btc/value?sats=1&currency=chf&blockchain=BitcoinTestnet4',
+      method: 'GET',
+      token: false,
+    });
   });
 
   it('reaches /v1/wallet/prices/btc/value on the API host and surfaces WalletFeatureDisabled', async () => {

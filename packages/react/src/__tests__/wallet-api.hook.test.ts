@@ -115,6 +115,7 @@ describe('useWalletApi', () => {
       value: '108.77',
       sourceTime: '2026-12-01T10:00:00.000Z',
       stale: false,
+      testValue: false,
     };
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => value });
     await expect(rootUseWalletApi('wallet-session').getBtcValue(150_000, 'chf')).resolves.toEqual(value);
@@ -125,6 +126,8 @@ describe('useWalletApi', () => {
 
     await rootUseWalletApi().getBtcValue(10n, 'usd');
     expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=usd$/);
+    await rootUseWalletApi().getBtcValue(10, 'eur', 'BitcoinRegtest');
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=eur&blockchain=BitcoinRegtest$/);
   });
 
   it('posts the Bitcoin balance history with the wallet session', async () => {
