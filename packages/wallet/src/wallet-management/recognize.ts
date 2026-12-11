@@ -135,16 +135,19 @@ function checkAddress(
   return { reason: NETWORKS.some((other) => isAddressOn(address, other)) ? 'wrong-network' : 'unknown' };
 }
 
+/** Whether a token is an address (or BIP-21 URI) of any network; `recognizeAddresses` then names a wrong network. */
+function isAnyAddress(token: string, network: BitcoinNetwork): boolean {
+  const checked = checkAddress(token, network);
+  return !('reason' in checked) || checked.reason === 'wrong-network';
+}
+
 /**
  * Whether the input is one BIP-21 URI with raw spaces in its query: one line, and no later piece is an address or a URI
  * of its own (`bitcoin:A?amount=1 B` is two entries, so B is never dropped).
  */
 function isSingleUri(input: string, pieces: string[], network: BitcoinNetwork): boolean {
   if (pieces.length < 2 || !BIP21_LINE.test(input)) return false;
-  return pieces.slice(1).every((piece) => {
-    const checked = checkAddress(piece, network);
-    return 'reason' in checked && checked.reason === 'unknown';
-  });
+  return pieces.slice(1).every((piece) => !isAnyAddress(piece, network));
 }
 
 function recognizeAddresses(tokens: string[], network: BitcoinNetwork): RecognizedImport {
@@ -258,6 +261,9 @@ export function recognizeWalletImport(text: string, bitcoinNetwork: BitcoinNetwo
     const key = recognizeKey(tokens[0], bitcoinNetwork);
     if (key) return key;
   }
+  // Addresses first: a base58 address may hold no digit but its leading `1` (vanity, burn and testnet `m`/`n`
+  // addresses) and would otherwise pass for a word. No BIP-39 word is a valid address (base58check).
+  if (tokens.every((token) => isAnyAddress(token, bitcoinNetwork))) return recognizeAddresses(tokens, bitcoinNetwork);
   const words = seedWords(tokens);
   if (words) return recognizeSeed(words.join(' '));
   return recognizeAddresses(tokens, bitcoinNetwork);

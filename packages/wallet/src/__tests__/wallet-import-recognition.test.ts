@@ -44,6 +44,21 @@ const TB1 = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
 const P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
 const P2SH = '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy';
 
+/** The Counterparty burn address: a valid mainnet P2PKH address with no digit but its leading `1`. */
+const COUNTERPARTY = '1CounterpartyXXXXXXXXXXXXXXXUWLpVr';
+
+/**
+ * A base58 address of `version` (0x00 P2PKH, 0x05 P2SH, 0x6f/0xc4 on the test networks) with no digit after its first
+ * character: the first such key hash in a fixed sequence (about one in 250 qualifies).
+ */
+function digitFreeAddress(version: number, seed: number): string {
+  for (let index = 0; ; index++) {
+    const hash = sha256(new Uint8Array([seed, index & 0xff, index >> 8])).slice(0, 20);
+    const address = base58check.encode(concatBytes(new Uint8Array([version]), hash));
+    if (!/[1-9]/.test(address.slice(1))) return address;
+  }
+}
+
 const WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 const ABOUT = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const ART = `${'abandon '.repeat(23)}art`;
@@ -104,6 +119,30 @@ describe('recognizeWalletImport', () => {
       unsupported('unknown'),
     );
     expect(recognizeWalletImport(`bitcoin:${BC1}?amount=0.1 ${TB1}`, 'mainnet')).toEqual(unsupported('wrong-network'));
+  });
+
+  it('reads base58 addresses without digits as addresses, not as words', () => {
+    const mainnet = [COUNTERPARTY, digitFreeAddress(0x00, 1), digitFreeAddress(0x05, 2)];
+    const testnet = [digitFreeAddress(0x6f, 3), digitFreeAddress(0x6f, 4), digitFreeAddress(0xc4, 5)];
+    for (const address of [...mainnet, ...testnet]) expect(address.slice(1)).not.toMatch(/[1-9]/);
+    expect(testnet[0]).toMatch(/^[mn]/);
+    for (const address of mainnet) {
+      expect(recognizeWalletImport(address, 'mainnet')).toEqual({ kind: 'addresses', addresses: [address] });
+    }
+    for (const address of testnet) {
+      expect(recognizeWalletImport(address, 'testnet4')).toEqual({ kind: 'addresses', addresses: [address] });
+    }
+    expect(recognizeWalletImport(mainnet.join('\n'), 'mainnet')).toEqual({ kind: 'addresses', addresses: mainnet });
+    expect(recognizeWalletImport(`${testnet.join(', ')}; ${TB1}`, 'testnet4')).toEqual({
+      kind: 'addresses',
+      addresses: [...testnet, TB1],
+    });
+    expect(recognizeWalletImport(testnet.join(' '), 'regtest')).toEqual({ kind: 'addresses', addresses: testnet });
+    // Of another network they are named so, as any address.
+    expect(recognizeWalletImport(testnet.join(' '), 'mainnet')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport(`${COUNTERPARTY} ${testnet[0]}`, 'mainnet')).toEqual(unsupported('wrong-network'));
+    // Words next to such an address stay no seed.
+    expect(recognizeWalletImport(`${COUNTERPARTY} abandon`, 'mainnet')).toEqual(unsupported('unknown'));
   });
 
   it('refuses addresses of another network, unknown entries and more than 50 addresses', () => {
