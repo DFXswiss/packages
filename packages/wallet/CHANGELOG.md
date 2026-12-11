@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.14...@dfx.swiss/wallet@1.0.0-beta.15) (2026-12-11)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.13...@dfx.swiss/wallet@1.0.0-beta.14) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.12...@dfx.swiss/wallet@1.0.0-beta.13) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.11...@dfx.swiss/wallet@1.0.0-beta.12) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.10...@dfx.swiss/wallet@1.0.0-beta.11) (2026-12-09)
 
 ### Bug Fixes

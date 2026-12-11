@@ -7,6 +7,7 @@ import {
   WalletEncryptedSecret,
   WalletList,
   WalletListEntry,
+  WalletListQuery,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -68,6 +69,7 @@ import {
   WalletRevokeBeginResponse,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletSessionReloadSecret,
   WalletSessionResponse,
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
@@ -149,6 +151,15 @@ export class WalletApi {
    */
   async logout(token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.logout, method: 'POST' }, token);
+  }
+
+  /**
+   * The reload secret of the session (switch `sessionReloadSecret`): the same for the whole session, handed out only
+   * while it is live (401 `SessionInvalid` afterwards; 403 `WalletFeatureDisabled` while the switch is off). Keep it
+   * in memory only.
+   */
+  async sessionReloadSecret(token?: string): Promise<WalletSessionReloadSecret> {
+    return this.sessionCall({ url: WalletApiUrl.sessionReloadSecret, method: 'POST' }, token);
   }
 
   // --- Addresses --------------------------------------------------------------------------------------------
@@ -378,8 +389,9 @@ export class WalletApi {
 
   // --- Wallet management (bearer; switch `walletManagement`) ------------------------------------------------
 
-  async wallets(token?: string): Promise<WalletList> {
-    return this.sessionCall({ url: WalletApiUrl.wallets, method: 'GET' }, token);
+  async wallets(token?: string, query?: WalletListQuery): Promise<WalletList> {
+    const filter = walletQuery({ kind: query?.kind, blockchain: query?.blockchain });
+    return this.sessionCall({ url: `${WalletApiUrl.wallets}${filter}`, method: 'GET' }, token);
   }
 
   async createAddressWallet(request: WalletAddressWalletRequest, token?: string): Promise<WalletListEntry> {

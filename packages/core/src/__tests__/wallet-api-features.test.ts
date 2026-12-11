@@ -10,6 +10,7 @@ import {
   type WalletApiErrorCode,
   type WalletAssetRegistry,
   type WalletList,
+  type WalletListQuery,
   type WalletPassphraseSlotRequest,
   type WalletPortfolio,
   type WalletPortfolioHistory,
@@ -192,6 +193,20 @@ describe('WalletApi wallet management', () => {
     await expect(api.wallets()).resolves.toBe(list);
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
 
+    const xpubs: WalletListQuery = { kind: 'xpub', blockchain: 'BitcoinTestnet4' };
+    await expect(api.wallets(undefined, xpubs)).resolves.toBe(list);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets?kind=xpub&blockchain=BitcoinTestnet4',
+      method: 'GET',
+      token: 'wallet-token',
+    });
+    await api.wallets('other-token', { kind: 'address' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?kind=address', method: 'GET', token: 'other-token' });
+    await api.wallets(undefined, { blockchain: 'Bitcoin' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?blockchain=Bitcoin', method: 'GET', token: 'wallet-token' });
+    await api.wallets(undefined, {});
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
+
     const addresses = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'] };
     await api.createAddressWallet(addresses);
     expect(lastCall(mock)).toEqual({
@@ -257,6 +272,21 @@ describe('isWalletFeatureDisabled', () => {
     expect(isWalletFeatureDisabled(error)).toBe(true);
     const code: WalletApiErrorCode = 'WalletFeatureDisabled';
     expect((error as ApiException).code).toBe(code);
+  });
+
+  it('passes the refusal of a wrong wallet list filter on by its code', async () => {
+    const fetchFn = jest.fn(async () => ({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      json: async () => ({ statusCode: 400, code: 'WalletFilterInvalid', message: 'Invalid filter' }),
+    }));
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: 'https://api.example/v1', fetchFn: fetchFn as never }));
+    const error = await api.wallets('t', { kind: 'xpub' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiException);
+    const code: WalletApiErrorCode = 'WalletFilterInvalid';
+    expect((error as ApiException).code).toBe(code);
+    expect(isWalletFeatureDisabled(error)).toBe(false);
   });
 
   it('is false for every other value', () => {

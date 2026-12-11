@@ -3,6 +3,36 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.8...@dfx.swiss/core@1.0.0-beta.9) (2026-12-11)
+
+### Features
+
+- **core:** add the wallet session reload secret ([5852322](https://github.com/DFXswiss/packages/commit/58523224f16bf7250b5ef19c97d6d4bc87024b69))
+
+# [1.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.7...@dfx.swiss/core@1.0.0-beta.8) (2026-12-10)
+
+### Bug Fixes
+
+- **core:** name the wallet list filter refusal WalletFilterInvalid ([59b24ad](https://github.com/DFXswiss/packages/commit/59b24add4d5edc19674cc591f713c54012e0ad3d))
+
+### Features
+
+- **core,react:** filter the wallet list by kind and blockchain ([13817e2](https://github.com/DFXswiss/packages/commit/13817e2fd9b99d3d1dcbc3a117793f0a4c11d363))
+
+# [1.0.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.6...@dfx.swiss/core@1.0.0-beta.7) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [1.0.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.5...@dfx.swiss/core@1.0.0-beta.6) (2026-12-10)
+
+### Bug Fixes
+
+- **core,react:** format the fiat type tests and state when dfxReference is null ([55cc825](https://github.com/DFXswiss/packages/commit/55cc825e084398b7a5d78242914fb94ca22f3751))
+
+### Features
+
+- **core,react:** type the fiat entries of the wallet history and the fiat assets of the portfolio ([6264f96](https://github.com/DFXswiss/packages/commit/6264f96b334152d8dee9bc056691a29df3e3dfe1))
+
 # [1.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.4...@dfx.swiss/core@1.0.0-beta.5) (2026-12-08)
 
 ### Features

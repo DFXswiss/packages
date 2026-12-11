@@ -9,6 +9,7 @@ import {
   WalletEncryptedSecret,
   WalletList,
   WalletListEntry,
+  WalletListQuery,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -60,6 +61,7 @@ import {
   WalletImportedSeed,
   WalletImportedSeedList,
   WalletImportedSeedRequest,
+  WalletSessionReloadSecret,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -75,6 +77,11 @@ export interface WalletApiInterface {
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
+  /**
+   * The reload secret of the session (`POST wallet/session/reload-secret`, switch `sessionReloadSecret`), handed out
+   * only while the session is live. Keep it in memory only.
+   */
+  getSessionReloadSecret: () => Promise<WalletSessionReloadSecret>;
   getAddresses: () => Promise<WalletAddress[]>;
   upsertAddress: (request: WalletUpsertAddressRequest) => Promise<WalletAddress>;
   /** Balance, UTXOs and capped history of up to 50 own addresses. */
@@ -133,8 +140,11 @@ export interface WalletApiInterface {
   storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
   beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
   changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
-  /** The wallets of the account (switch `walletManagement`). */
-  getWallets: () => Promise<WalletList>;
+  /**
+   * The wallets of the account (switch `walletManagement`): without a query every wallet; with `kind` or `blockchain`
+   * only those (wallet-api filters).
+   */
+  getWallets: (query?: WalletListQuery) => Promise<WalletList>;
   createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
   createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
   /** Built on the device by `@dfx.swiss/wallet` (`buildPrivateKeyWalletRequest`): the key only leaves it encrypted. */
@@ -222,6 +232,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const logout = useCallback(() => sessionCall<void>({ url: WalletApiUrl.logout, method: 'POST' }), [sessionCall]);
+
+  const getSessionReloadSecret = useCallback(
+    () => sessionCall<WalletSessionReloadSecret>({ url: WalletApiUrl.sessionReloadSecret, method: 'POST' }),
+    [sessionCall],
+  );
 
   const getAddresses = useCallback(
     () => sessionCall<WalletAddress[]>({ url: WalletApiUrl.addresses, method: 'GET' }),
@@ -380,7 +395,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const getWallets = useCallback(
-    () => sessionCall<WalletList>({ url: WalletApiUrl.wallets, method: 'GET' }),
+    (query: WalletListQuery = {}) =>
+      sessionCall<WalletList>({
+        url: `${WalletApiUrl.wallets}${walletQuery({ kind: query.kind, blockchain: query.blockchain })}`,
+        method: 'GET',
+      }),
     [sessionCall],
   );
 
@@ -551,6 +570,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBtcPriceHistory,
       getCredentials,
       logout,
+      getSessionReloadSecret,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,
@@ -600,6 +620,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBtcPriceHistory,
       getCredentials,
       logout,
+      getSessionReloadSecret,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,

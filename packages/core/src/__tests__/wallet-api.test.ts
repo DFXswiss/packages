@@ -231,6 +231,30 @@ describe('WalletApi sign-out (through the package root)', () => {
   });
 });
 
+describe('WalletApi reload secret of the session (through the package root)', () => {
+  it('posts wallet/session/reload-secret with the explicit or stored wallet session and returns the secret', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const root = await import('../index');
+    expect(root.WalletApiUrl.sessionReloadSecret).toBe('wallet/session/reload-secret');
+    const answer: import('../index').WalletSessionReloadSecret = {
+      secret: 'q3v1Zt8l0m9n2b4c6d8e0f1g3h5j7k9l1m3n5p7r9s0',
+    };
+    const mock = createMockHttpClient(answer);
+    const api = new root.WalletApi(mock);
+
+    await expect(api.sessionReloadSecret('explicit')).resolves.toEqual(answer);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/session/reload-secret', method: 'POST', token: 'explicit' });
+
+    api.setSessionToken('stored');
+    await api.sessionReloadSecret();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/session/reload-secret', method: 'POST', token: 'stored' });
+
+    api.setSessionToken(undefined);
+    await api.sessionReloadSecret();
+    expect(lastCall(mock)).toEqual({ url: 'wallet/session/reload-secret', method: 'POST', token: false });
+  });
+});
+
 describe('WalletApi addresses, config and data', () => {
   it('uses the documented paths', async () => {
     const mock = createMockHttpClient({});
