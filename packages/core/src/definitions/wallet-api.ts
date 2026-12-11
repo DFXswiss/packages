@@ -787,8 +787,19 @@ export interface WalletBitcoinAccount {
 /** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
 export interface WalletBitcoinFees {
   blockchain: WalletBitcoinBlockchain;
-  source: 'esplora' | 'fallback';
+  /**
+   * `sync`: the node's estimates stored by wallet-api's sync service. `fallback`: fixed rates of BitcoinTestnet4 and
+   * BitcoinRegtest outside production while there is no estimate.
+   */
+  source: 'sync' | 'fallback';
   unit: 'sat/vB';
+  /**
+   * When the sync service stored the estimates (ISO), null without them. wallet-api always sends it; optional so that
+   * fees built by a caller (fixtures, mocks) keep compiling.
+   */
+  syncedAt?: string | null;
+  /** True when the estimates are older than 2 minutes. Always sent, optional like `syncedAt`. */
+  stale?: boolean;
   rates: { fast: number; normal: number; slow: number };
 }
 

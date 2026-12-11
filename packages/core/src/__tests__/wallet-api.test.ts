@@ -9,6 +9,7 @@ import {
   WalletApi as PublicWalletApi,
   walletApiRefusal,
   type WalletApiErrorCode as PublicWalletApiErrorCode,
+  type WalletBitcoinFees as PublicWalletBitcoinFees,
   type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
 } from '../index';
 
@@ -320,6 +321,36 @@ describe('WalletApi prices', () => {
       statusCode: 503,
       code: 'PriceSourceNotConfigured',
     });
+  });
+});
+
+describe('WalletApi Bitcoin fees', () => {
+  // The answers of wallet-api's GET fees (README "GET fees", src/bitcoin/bitcoin-fees.dto.ts), typed through the
+  // package root: a type that does not match them fails to compile.
+  const synced: PublicWalletBitcoinFees = {
+    blockchain: 'Bitcoin',
+    source: 'sync',
+    unit: 'sat/vB',
+    rates: { fast: 12, normal: 6, slow: 2 },
+    syncedAt: '2026-12-01T10:00:05.000Z',
+    stale: false,
+  };
+  const fallback: PublicWalletBitcoinFees = {
+    blockchain: 'BitcoinRegtest',
+    source: 'fallback',
+    unit: 'sat/vB',
+    rates: { fast: 3, normal: 2, slow: 1 },
+    syncedAt: null,
+    stale: false,
+  };
+
+  it('answers the sync and the fallback rates of wallet-api as they come', async () => {
+    for (const answer of [synced, fallback]) {
+      const api = new PublicWalletApi(createMockHttpClient(answer));
+      api.setSessionToken('s');
+      const fees: PublicWalletBitcoinFees = await api.bitcoinFees(answer.blockchain);
+      expect(fees).toEqual(answer);
+    }
   });
 });
 
