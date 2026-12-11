@@ -215,7 +215,6 @@ DFXswiss/app.
 
 5. Version 1 of the following is frozen. Changing an input, a constant, an order or an encoding changes or breaks every
    wallet or every stored secret:
-
    - Seed derivation v1 (`packages/wallet/src/derivation/v1.ts:12-24`, `:32-48`, `:75-77`): PRF input
      (`prf.eval.first`, `passkey/ceremonies.ts:94-95`) is SHA-256 of the UTF-8 label `dfx.swiss/passkey-seed/prf/v1`;
      HKDF-SHA-256 over the 32-byte PRF output with salt `dfx.swiss/passkey-seed/hkdf/v1` and info `bip39-entropy-128`
@@ -236,7 +235,7 @@ DFXswiss/app.
      The binding is the credential id of a `passkey-prf` slot, or the Argon2id parameters of a `passphrase` slot as
      JSON without white space, fields in exactly the order `name, version, memoryKiB, iterations, parallelism, salt`
      (`encrypted-secret.ts:56-64`, `:225`, `:249-251`). The password key is Argon2id version 0x13 with one lane and 32
-     bytes of output, over the password in Unicode NFKC as UTF-8 (`passphrase.ts:34-49`).
+     bytes of output, over the password in Unicode NFKC as UTF-8 (`passphrase.ts:26-49`, `:101-106`).
 
    - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
      `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
