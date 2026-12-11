@@ -137,6 +137,23 @@ describe('verifyBitcoinCancelPrepare', () => {
     );
   });
 
+  it('refuses a reported fee rate the fee does not pay, and a fee above the rate for the reported vsize', () => {
+    // 392 sat for 110 vB is 3.6 sat/vB: reported as 4; 5 is more than the fee pays.
+    expect(cancelMessage((p) => ({ ...p, feeRate: 5 }))).toContain('higher than the fee pays');
+    // 438 sat fits 4 sat/vB for the estimated 110 vB, but not for the reported 109 vB.
+    expect(() => verifyBitcoinCancelPrepare(ring(), { ...serverCancel({ fee: 438 }), vsize: 109 }, EXPECTED)).toThrow(
+      'does not fit the reported fee rate',
+    );
+    expect(verifyBitcoinCancelPrepare(ring(), serverCancel({ fee: 438 }), EXPECTED).fee).toBe(438n);
+  });
+
+  it('refuses a fee above the limit this device sets', () => {
+    expect(() => verifyBitcoinCancelPrepare(ring(), serverCancel(), { ...EXPECTED, maxFee: 391n })).toThrow(
+      'exceeds the limit of 391 sat',
+    );
+    expect(verifyBitcoinCancelPrepare(ring(), serverCancel(), { ...EXPECTED, maxFee: 392n }).fee).toBe(392n);
+  });
+
   it('never takes an input amount from wallet-api’s word', () => {
     expect(() => verifyBitcoinCancelPrepare(ring(), serverCancel({ understate: 500 }), EXPECTED)).toThrow(WalletError);
   });
@@ -225,6 +242,20 @@ describe('BitcoinSend cancellation of a sent payment', () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(BitcoinSubmitError);
     expect(error).toMatchObject({ code: 'submit-unknown', prepared: { prepare: serverCancel() } });
+  });
+
+  it('keeps to the fee limit the app passes, and checks it before wallet-api is asked', async () => {
+    const api = fakeApi();
+    await expect(sender(api).cancelPayment(PAYMENT, () => true, { maxFee: 391 })).rejects.toMatchObject({
+      code: 'cancel-mismatch',
+    });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    await expect(sender(api).cancelPayment(PAYMENT, () => true, { maxFee: 392n })).resolves.toMatchObject({
+      txid: serverCancel().txid,
+    });
+    await expect(sender(api).prepareCancel(PAYMENT, { maxFee: -1 })).rejects.toMatchObject({ code: 'invalid-amount' });
+    expect(api.bitcoinPrepareCancel).toHaveBeenCalledTimes(2);
   });
 
   it('needs a confirm callback and the keys of this device', async () => {

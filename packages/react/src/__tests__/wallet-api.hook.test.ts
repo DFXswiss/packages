@@ -126,6 +126,20 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 
+  it('prepares the cancellation of a sent payment with the wallet session (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const prepared: import('../index').WalletBitcoinCancelPrepare | undefined = undefined;
+    expect(prepared).toBeUndefined();
+    await root.useWalletApi('wallet-session').prepareBitcoinCancel('BitcoinRegtest', 'a'.repeat(64));
+    const [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/outgoing/${'a'.repeat(64)}/cancel$`));
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+    const states: import('../index').WalletBitcoinCancellationState[] = ['pending'];
+    const cancellation: import('../index').WalletBitcoinCancellation | null = null;
+    expect([states, cancellation]).toEqual([['pending'], null]);
+  });
+
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
     // Through the package root (CONTRIBUTING, "Adding or changing an API call").
     const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');

@@ -391,8 +391,9 @@ wallet-api decides whether the payment can be cancelled (the `cancellable` flag 
 replacement and its fee (BIP 125 / full RBF: every input of the payment, one output back to an own address of the
 wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-mismatch`): the reported payment, every
 input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
-reported own `refundAddress`, and refund, fee, fee rate and vsize as the PSBT proves them. The fee is wallet-api's, so
-`confirm` must show `prepared.prepare.fee` and `refund` before anything is signed. It is released, signed and
+reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
+over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.

@@ -507,9 +507,10 @@ export class BitcoinSend {
    * Only with `keys`: a public-only account throws `async-signer` (wallet-api names no derivation for a cancellation).
    * A refusal of wallet-api is its `ApiException` (read it with `walletApiRefusal`).
    */
-  async prepareCancel(txid: string): Promise<PreparedBitcoinCancel> {
+  async prepareCancel(txid: string, options?: { maxFee?: number | bigint }): Promise<PreparedBitcoinCancel> {
     const keys = this.options.keys;
     if (!keys) throw new WalletError('async-signer', 'A cancellation is signed with the keys of this device');
+    const maxFee = options?.maxFee === undefined ? undefined : toSats(options.maxFee, 'maxFee');
     const prepare = await this.options.api.bitcoinPrepareCancel(this.blockchain, txid, this.options.token);
     let summary: BitcoinPsbtSummary;
     try {
@@ -517,6 +518,7 @@ export class BitcoinSend {
         blockchain: this.blockchain,
         txid,
         scan: this.options.scan,
+        maxFee,
       });
     } catch (error) {
       await this.release(prepare.prepareId);
@@ -534,11 +536,12 @@ export class BitcoinSend {
   async cancelPayment(
     txid: string,
     confirm: (prepared: PreparedBitcoinCancel) => boolean | Promise<boolean>,
+    options?: { maxFee?: number | bigint },
   ): Promise<WalletBitcoinSubmitResponse & { prepared: PreparedBitcoinCancel; signed: SignedBitcoinTransaction }> {
     if (typeof confirm !== 'function') {
       throw new WalletError('confirm-required', 'cancelPayment() needs a confirm callback that shows the fee');
     }
-    const prepared = await this.prepareCancel(txid);
+    const prepared = await this.prepareCancel(txid, options);
     let confirmed: boolean;
     try {
       confirmed = (await confirm(prepared)) === true;
@@ -756,12 +759,13 @@ export function verifyBitcoinPrepare(
  * outpoint does not prove) when it cancels another payment, spends anything but the reported inputs, each with the key
  * of its reported own address, has another output than exactly one to the reported own `refundAddress`, or when its
  * refund, fee, total, fee rate or vsize differ from what the PSBT proves. Money can only go back to this wallet; the
- * fee is wallet-api's (the replacement rules decide it) and is shown to the user before signing.
+ * fee is wallet-api's (the replacement rules decide it) and is shown to the user before signing; `maxFee` adds an
+ * absolute cap of this device, as for a payment.
  */
 export function verifyBitcoinCancelPrepare(
   keys: KeyRing,
   prepare: WalletBitcoinCancelPrepare,
-  expected: { blockchain: WalletBitcoinBlockchain; txid: string; scan?: number },
+  expected: { blockchain: WalletBitcoinBlockchain; txid: string; scan?: number; maxFee?: bigint },
 ): BitcoinPsbtSummary {
   const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
   const network = keys.bitcoinNetwork;
@@ -817,7 +821,14 @@ export function verifyBitcoinCancelPrepare(
   ) {
     fail(`The reported vsize of ${String(prepare.vsize)} vB does not fit the PSBT (${vsize.min}..${vsize.max} vB)`);
   }
-  if (summary.fee > BigInt(rate * vsize.max)) fail('The fee does not fit the reported fee rate');
+  // wallet-api reports the rate rounded up from the fee over the reported vsize: rate - 1 < fee / vsize <= rate.
+  if (summary.fee > BigInt(rate * vsize.max) || summary.fee > BigInt(rate * prepare.vsize)) {
+    fail('The fee does not fit the reported fee rate');
+  }
+  if (summary.fee <= BigInt((rate - 1) * prepare.vsize)) fail('The reported fee rate is higher than the fee pays');
+  if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {
+    fail(`The fee of ${summary.fee} sat exceeds the limit of ${expected.maxFee} sat`);
+  }
   return summary;
 }
 
