@@ -628,8 +628,7 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   once as a non-extractable AES-256-GCM key. A new slot asks for at most 256 MiB
   (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`, `checkNewPassphraseKdf`; more is `invalid-kdf`, as wallet-api refuses it),
   so a phone or a browser extension can unlock it; a stored slot of up to 1 GiB, the former ceiling, still opens, but
-  until the next password change no further secret (an import, a private key) can be wrapped under its key
-  (`invalid-kdf`). The slot's associated data is
+  until the next password change no further secret (an import) can be wrapped under its key (`invalid-kdf`). The slot's associated data is
   `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
   JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
 - `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
