@@ -408,12 +408,13 @@ export async function encryptSecret(input: {
 
 /**
  * A slot as wallet-api takes it: a `passkey-prf` slot with its passkey, a `passphrase` slot with its parameters and
- * without `credentialId`.
+ * without `credentialId`. wallet-api checks every slot it is sent as a new slot, so the parameters take the ceiling of a
+ * new slot ({@link checkNewPassphraseKdf}).
  */
 export function slotRequest(slot: EncryptedSlot): WalletSlotRequest {
   const { id, nonce, wrappedKey } = slot;
   return slot.kind === 'passphrase'
-    ? { v: 1, id, kind: 'passphrase', kdf: checkPassphraseKdf(slot.kdf), nonce, wrappedKey }
+    ? { v: 1, id, kind: 'passphrase', kdf: checkNewPassphraseKdf(slot.kdf), nonce, wrappedKey }
     : { v: 1, id, kind: 'passkey-prf', credentialId: slot.credentialId as string, nonce, wrappedKey };
 }
 

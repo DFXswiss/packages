@@ -442,6 +442,15 @@ describe('passphrase slots of the encrypted secret format', () => {
       wrappedKey: base64UrlEncode(new Uint8Array(wrapped)),
     };
     await expect(decryptSecret({ context, payload, slots: [stored], slotKey: oldKey })).resolves.toEqual(plaintext);
+    // Until the password changes, no further secret (an import) can be wrapped under the stored parameters.
+    const imported = {
+      ...context,
+      purpose: 'imported-seed' as const,
+      secretId: '00000000-0000-4000-8000-0000000000b2',
+    };
+    await expect(encryptSecret({ context: imported, plaintext, slotKeys: [oldKey] })).rejects.toMatchObject({
+      code: 'invalid-kdf',
+    });
     // A password change re-wraps the same data key under the parameters of a new slot.
     const moved = await addEncryptedSecretSlot({
       context,
@@ -453,6 +462,18 @@ describe('passphrase slots of the encrypted secret format', () => {
     await expect(
       decryptSecret({ context, payload, slots: [moved], slotKey: await key('the new password') }),
     ).resolves.toEqual(plaintext);
+    // With the new password the import works again.
+    await expect(
+      encryptSecret({ context: imported, plaintext, slotKeys: [await key('the new password')] }),
+    ).resolves.toMatchObject({ slots: [{ kind: 'passphrase', kdf: KDF }] });
+  });
+
+  it('builds no wallet-api request for a slot above 256 MiB', async () => {
+    const { slots } = await encryptSecret({ context, plaintext, slotKeys: [await key()] });
+    expect(slotRequest(slots[0])).toMatchObject({ kind: 'passphrase', kdf: KDF });
+    expect(() => slotRequest({ ...slots[0], kdf: { ...KDF, memoryKiB: 262145 } })).toThrow(
+      expect.objectContaining({ code: 'invalid-kdf' }),
+    );
   });
 
   it('holds the unlocked data key only as a non-extractable key', async () => {

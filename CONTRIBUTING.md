@@ -202,9 +202,9 @@ DFXswiss/app.
    and derive the seed.
 3. The domain `app.dfx.swiss` is never given up, let lapse or put to another use. No code of a third party is ever
    hosted under it, and no other host that serves code lives below it (CONTRIBUTING.md of DFXswiss/app, section
-   "Staging"). Its host must always be able to serve static files under `/.well-known/` with status 200 and without a
-   redirect: later clients prove there that they belong to the RP ID (`assetlinks.json` for Android,
-   `apple-app-site-association` for iOS and macOS, `webauthn` for related origins).
+   "Staging"). Its host must always be able to serve static files under `/.well-known/` with status 200, without a
+   redirect and as `application/json`: later clients prove there that they belong to the RP ID (`assetlinks.json` for
+   Android, `apple-app-site-association` for iOS and macOS, `webauthn` for related origins).
 4. Later clients join through the same RP ID, never through a new one: a browser extension with a host permission for
    the RP ID's host, an Android app through Digital Asset Links, an iOS or macOS app through Associated Domains, another
    web origin through Related Origin Requests. Each signs in with the same passkey and derives the same seed. The
@@ -258,7 +258,8 @@ DFXswiss/app.
    `encrypted-secret.ts:228-246`; wallet-api `MAX_KDF_MEMORY_KIB`), because phones and browser extensions run Argon2id
    in one JavaScript thread and must unlock what a desktop set up; the defaults are 64 MiB and 3 passes
    (`passphrase.ts:20-21`). A stored slot of up to 1 GiB, the former ceiling, still opens (`PASSPHRASE_KDF_LIMITS`), and
-   a password change moves it to the parameters of a new slot. Raising the ceiling needs the owner's decision.
+   a password change moves it to the parameters of a new slot; until then no further secret is wrapped under its key
+   (`invalid-kdf`). Raising the ceiling needs the owner's decision.
 9. A pull request that changes anything listed in 5 to 8 other than by a new version beside it, or that changes a
    known-answer vector of v1, is rejected; reviews report it as a defect.
 
