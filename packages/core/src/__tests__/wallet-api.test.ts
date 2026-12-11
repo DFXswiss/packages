@@ -321,6 +321,54 @@ describe('WalletApi prices', () => {
       code: 'PriceSourceNotConfigured',
     });
   });
+
+  // Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call").
+  const { WalletApi: RootWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+
+  it('loads the BTC value of sats publicly with sats and currency in the query', async () => {
+    const value: import('../index').WalletBtcValue = {
+      sats: '150000',
+      currency: 'chf',
+      value: '108.77',
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      stale: false,
+    };
+    const mock = createMockHttpClient(value);
+    const api = new RootWalletApi(mock);
+    api.setSessionToken('s');
+
+    await expect(api.btcValue(150_000, 'chf')).resolves.toEqual(value);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/prices/btc/value?sats=150000&currency=chf',
+      method: 'GET',
+      token: false,
+    });
+    await api.btcValue(2_100_000_000_000_000n, 'usd');
+    expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=2100000000000000&currency=usd');
+    await api.btcValue('0', 'eur');
+    expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=0&currency=eur');
+  });
+
+  it('reaches /v1/wallet/prices/btc/value on the API host and surfaces WalletFeatureDisabled', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ sats: '1', currency: 'eur', value: '0.00', sourceTime: 't', stale: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'WalletFeatureDisabled' }, 403),
+      );
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+    client.setToken('customer-token');
+
+    await expect(client.wallet.btcValue(1, 'eur')).resolves.toMatchObject({ value: '0.00', stale: true });
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://stg.api.dfx.swiss/v1/wallet/prices/btc/value?sats=1&currency=eur');
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+
+    await expect(client.wallet.btcValue(1, 'eur')).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'WalletFeatureDisabled',
+    });
+  });
 });
 
 describe('WalletApi Bitcoin', () => {

@@ -107,6 +107,26 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('');
   });
 
+  it('loads the BTC value of sats without any token (through the package root)', async () => {
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    const value: import('../index').WalletBtcValue = {
+      sats: '150000',
+      currency: 'chf',
+      value: '108.77',
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      stale: false,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => value });
+    await expect(rootUseWalletApi('wallet-session').getBtcValue(150_000, 'chf')).resolves.toEqual(value);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=150000&currency=chf$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+
+    await rootUseWalletApi().getBtcValue(10n, 'usd');
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=usd$/);
+  });
+
   it('posts the Bitcoin balance history with the wallet session', async () => {
     const request = { addresses: ['bcrt1q…'], currency: 'eur' as const, period: 'all' as const };
     await useWalletApi('wallet-session').getBitcoinBalanceHistory('BitcoinRegtest', request);

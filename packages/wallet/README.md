@@ -376,6 +376,11 @@ number of at least 1 without that cap, so a class above 1000 sat/vB is the bound
 it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
+While wallet-api's feature `fiatValues` is on, the prepare answer carries `fiat` (`prepared.prepare.fiat`): the
+values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime` and `stale`. The
+package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
+checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
+
 wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
 submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
 next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api

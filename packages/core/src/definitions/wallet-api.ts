@@ -64,6 +64,8 @@ export const WalletApiUrl = {
   prices: 'wallet/prices',
   btcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
     `wallet/prices/btc/history?currency=${encodeURIComponent(currency)}&period=${encodeURIComponent(period)}`,
+  btcValue: (sats: string, currency: WalletFiatCurrency) =>
+    `wallet/prices/btc/value?sats=${encodeURIComponent(sats)}&currency=${encodeURIComponent(currency)}`,
   ensAddress: 'wallet/ens/address',
   ensName: 'wallet/ens/name',
   lnurl: 'wallet/lnurl',
@@ -512,6 +514,24 @@ export interface WalletBtcPricePoint {
   price: number;
 }
 
+/**
+ * `GET /wallet/prices/btc/value?sats=&currency=` (public, wallet-api feature `fiatValues`): the value of an amount of
+ * sats in one currency at the stored BTC price. Errors: 403 `WalletFeatureDisabled` while the feature is off, 400
+ * `CurrencyInvalid`/`SatsInvalid` (an integer from 0 to 21 million BTC in sats without leading zeros), 503
+ * `PricesNotSynced`.
+ */
+export interface WalletBtcValue {
+  /** The sats asked for, as a decimal string. */
+  sats: string;
+  currency: WalletFiatCurrency;
+  /** The value in `currency`: a decimal string with 2 decimals, rounded half-up. */
+  value: string;
+  /** Source time of the price, ISO 8601. */
+  sourceTime: string;
+  /** `true` once the price is older than 60 seconds; it is still answered. */
+  stale: boolean;
+}
+
 // --- Diagnostics --------------------------------------------------------------------------------------------
 
 /** `POST /wallet/diagnostics` (optional bearer): any JSON object up to 16 KiB serialized. */
@@ -856,7 +876,29 @@ export interface WalletBitcoinPrepare {
   uneconomicalUtxos: number;
   inputs: WalletBitcoinPrepareInput[];
   outputs: WalletBitcoinPrepareOutput[];
+  /**
+   * wallet-api feature `fiatValues`: the values of `amount` and `fee` at the stored BTC prices. Absent while the feature
+   * is off or no price is stored. For display only: it is no part of the checks of the PSBT.
+   */
+  fiat?: WalletBitcoinPrepareFiat;
 }
+
+/** The values of a prepared payment in one currency: decimal strings with 2 decimals, rounded half-up. */
+export interface WalletBitcoinPrepareFiatValue {
+  /** Value of `amount`, the sats reaching the destination. */
+  amount: string;
+  /** Value of `fee`. */
+  fee: string;
+}
+
+/**
+ * `fiat` of `POST /wallet/bitcoin/:blockchain/prepare`: each currency with a stored price (a currency without one is
+ * absent), and `sourceTime` and `stale` of the oldest of these prices.
+ */
+export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, WalletBitcoinPrepareFiatValue>> & {
+  sourceTime: string;
+  stale: boolean;
+};
 
 /**
  * `POST /wallet/bitcoin/:blockchain/submit` (bearer): at most one of `transactionHex` or `psbt` (signed). Without
