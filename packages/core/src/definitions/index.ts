@@ -375,6 +375,7 @@ export type {
   WalletImportedSeedRequest,
   WalletBitcoinDirection,
   WalletBitcoinFeeRateChoice,
+  WalletBitcoinFeeRateLimits,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
   WalletBitcoinOutgoing,

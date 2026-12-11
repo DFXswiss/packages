@@ -515,7 +515,14 @@ describe('walletApiRefusal', () => {
       [null, undefined],
     ]) {
       expect(
-        walletApiRefusal({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false, min, max }),
+        walletApiRefusal({
+          statusCode: 422,
+          code: 'FeeRateOutOfRange',
+          userMessage: sentence,
+          retryable: false,
+          min,
+          max,
+        }),
       ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false });
     }
   });
