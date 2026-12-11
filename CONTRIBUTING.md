@@ -187,8 +187,8 @@ CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
 3. A violation is anything that leaves a password session with less than a PRF session: a
    function or class that refuses a `passphrase` key or checks for `passkey-prf`, PRF output,
    the login state `unlocked` or `seedProtection === 'prf'` without the same path for a
-   password session; an error that names PRF for a feature (such as
-   `private-key-needs-passkey`); and a capability of a PRF session (a flow, an export, a
+   password session; an error that names PRF or the passkey for a feature (such as
+   `import-unavailable-no-prf` or `private-key-needs-passkey`); and a capability of a PRF session (a flow, an export, a
    restore) that has no counterpart for a password session.
 4. Allowed differences are only those of the factor itself: registering a password account,
    creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
