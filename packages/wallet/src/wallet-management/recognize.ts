@@ -12,7 +12,7 @@ import {
 import { descriptorChecksum } from '../derivation/descriptor';
 import { seedFromMnemonic } from '../derivation/v1';
 import { normalizeImportMnemonic } from '../imported-seed/bip39';
-import type { ImportScriptType } from '../imported-seed/script-types';
+import { IMPORT_SPENDABLE_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif } from './keys';
@@ -43,13 +43,26 @@ export type RecognizedImport =
   | { kind: 'seed'; mnemonic: string; wordCount: number }
   | { kind: 'unsupported'; reason: UnsupportedImportReason };
 
-/** The confirmation of an import: what it will add, without any secret. */
+/**
+ * The confirmation of an import: what it will add, as data for the app to word in its language. No field holds a
+ * secret (no words, no passphrase, no private key).
+ */
 export interface ImportPreview {
   kind: RecognizedImport['kind'];
   /** Whether the wallet can only be watched (no key on the device). */
   watchOnly: boolean;
-  /** Lines to show; never a secret. */
-  summary: string[];
+  /** Whether this app can send from it: recovery words (their BIP-84 coins) and a compressed WIF key (P2WPKH). */
+  canSend: boolean;
+  /** Seed: the number of recovery words. */
+  wordCount?: number;
+  /** Seed: its first BIP-84 receive address; private key: its address; addresses: the first one. */
+  firstAddress?: string;
+  /** Addresses: how many (after merging duplicates). */
+  addressCount?: number;
+  /** xpub and descriptor: the account key without origin, first 8 and last 6 characters (`xpub6CUG...a1b2c3`). */
+  keyShort?: string;
+  /** xpub and descriptor: the script type when known; private key: `wpkh` (compressed) or `pkh` (uncompressed). */
+  scriptType?: ImportScriptType;
 }
 
 /** The most addresses one watch-only wallet takes (wallet-api). */
@@ -79,13 +92,6 @@ const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Objec
   pkh: 'pkh',
   tr: 'tr',
   sh: 'sh-wpkh',
-});
-
-const SCRIPT_TYPE_LABEL: Readonly<Record<ImportScriptType, string>> = Object.freeze({
-  wpkh: 'Native SegWit (BIP-84)',
-  tr: 'Taproot (BIP-86)',
-  'sh-wpkh': 'Nested SegWit (BIP-49)',
-  pkh: 'Legacy (BIP-44)',
 });
 
 function unsupported(reason: UnsupportedImportReason): RecognizedImport {
@@ -268,10 +274,6 @@ function shorten(key: string): string {
   return `${key.slice(0, 8)}...${key.slice(-6)}`;
 }
 
-function scriptTypeLine(scriptType: ImportScriptType | undefined): string[] {
-  return scriptType ? [`Script type: ${SCRIPT_TYPE_LABEL[scriptType]}`] : [];
-}
-
 /** The first BIP-84 receive address of recovery words without passphrase. */
 function firstSeedAddress(mnemonic: string, network: BitcoinNetwork): string {
   const seed = seedFromMnemonic(normalizeImportMnemonic(mnemonic).mnemonic, '');
@@ -284,36 +286,40 @@ function firstSeedAddress(mnemonic: string, network: BitcoinNetwork): string {
   }
 }
 
-/** The address of a WIF key: P2WPKH for a compressed key, P2PKH for an uncompressed one (as wallet-api watches it). */
-function privateKeyAddress(wif: string, network: BitcoinNetwork): string {
+/**
+ * The address and type of a WIF key: P2WPKH for a compressed key, P2PKH for an uncompressed one (as wallet-api watches
+ * it).
+ */
+function privateKeyAddress(wif: string, network: BitcoinNetwork): { address: string; scriptType: ImportScriptType } {
   const { privateKey, publicKey, compressed } = parseWif(wif, network);
   wipeBytes(privateKey);
-  return compressed ? p2wpkhAddress(publicKey, network) : (btc.p2pkh(publicKey, btcNetwork(network)).address as string);
+  return compressed
+    ? { address: p2wpkhAddress(publicKey, network), scriptType: 'wpkh' }
+    : { address: btc.p2pkh(publicKey, btcNetwork(network)).address as string, scriptType: 'pkh' };
 }
 
 /**
- * What an import will add, for the confirmation: never the secret. Seed: the word count and the first BIP-84 receive
- * address; WIF: its address; xpub and descriptor: the key shortened and the script type when known; addresses: their
- * count and the first one.
+ * What an import will add, for the confirmation, as data the app words in its language; never a secret. Seed: the word
+ * count and the first BIP-84 receive address; WIF: its address and type; xpub and descriptor: the key shortened and the
+ * script type when known; addresses: their count and the first one.
  */
 export function importPreview(recognized: RecognizedImport, bitcoinNetwork: BitcoinNetwork): ImportPreview {
   switch (recognized.kind) {
-    case 'addresses': {
-      const count = recognized.addresses.length;
+    case 'addresses':
       return {
         kind: 'addresses',
         watchOnly: true,
-        summary: [`${count} ${count === 1 ? 'address' : 'addresses'}`, `First address: ${recognized.addresses[0]}`],
+        canSend: false,
+        addressCount: recognized.addresses.length,
+        firstAddress: recognized.addresses[0],
       };
-    }
     case 'xpub':
       return {
         kind: 'xpub',
         watchOnly: true,
-        summary: [
-          `Extended public key: ${shorten(recognized.extendedKey.replace(/^\[[^\]]*\]/, ''))}`,
-          ...scriptTypeLine(recognized.scriptType),
-        ],
+        canSend: false,
+        keyShort: shorten(recognized.extendedKey.replace(/^\[[^\]]*\]/, '')),
+        ...(recognized.scriptType ? { scriptType: recognized.scriptType } : {}),
       };
     case 'descriptor': {
       const match = SINGLE_KEY.exec(recognized.descriptor.replace(/#.*$/s, ''));
@@ -321,25 +327,30 @@ export function importPreview(recognized: RecognizedImport, bitcoinNetwork: Bitc
       return {
         kind: 'descriptor',
         watchOnly: true,
-        summary: [`Descriptor key: ${shorten(key)}`, ...scriptTypeLine(recognized.scriptType)],
+        canSend: false,
+        keyShort: shorten(key),
+        scriptType: recognized.scriptType,
       };
     }
-    case 'private-key':
+    case 'private-key': {
+      const { address, scriptType } = privateKeyAddress(recognized.wif, bitcoinNetwork);
       return {
         kind: 'private-key',
         watchOnly: false,
-        summary: [`Address: ${privateKeyAddress(recognized.wif, bitcoinNetwork)}`],
+        canSend: IMPORT_SPENDABLE_TYPES.has(scriptType),
+        firstAddress: address,
+        scriptType,
       };
+    }
     case 'seed':
       return {
         kind: 'seed',
         watchOnly: false,
-        summary: [
-          `${recognized.wordCount} recovery words`,
-          `First address: ${firstSeedAddress(recognized.mnemonic, bitcoinNetwork)}`,
-        ],
+        canSend: true,
+        wordCount: recognized.wordCount,
+        firstAddress: firstSeedAddress(recognized.mnemonic, bitcoinNetwork),
       };
     default:
-      return { kind: 'unsupported', watchOnly: true, summary: [] };
+      return { kind: 'unsupported', watchOnly: true, canSend: false };
   }
 }

@@ -705,9 +705,11 @@ app asks `xpubCandidates`), `descriptor` (as `addDescriptor` takes it), `private
 with a `reason` (`extended-private-key`, `wrong-network`, `descriptor-checksum`, `descriptor-not-supported`,
 `descriptor-private-key`, `seed-checksum`, `too-many-addresses`, `unknown`). Nothing is logged, and no error carries the
 input. A CompactSeedQR (binary) cannot be read: the app's scanners deliver text only, which does not keep its bytes.
-`importPreview(recognized, network)` gives the confirmation without any secret: the word count and the first BIP-84
-receive address of a seed, the address of a WIF key, the shortened key and the script type of a key or descriptor,
-the count and the first of the addresses.
+`importPreview(recognized, network)` gives the confirmation as data, which the app words in its own languages, and
+never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed WIF key), and as they apply
+`wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
+or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
+when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
 
 ## Local storage
 

@@ -211,66 +211,84 @@ describe('importPreview', () => {
   const preview = (input: string, network: 'mainnet' | 'testnet4' = 'mainnet'): ImportPreview =>
     importPreview(recognizeWalletImport(input, network), network);
 
-  it('shows addresses by count and the first one', () => {
+  const short = `${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`;
+
+  it('gives addresses by count and the first one', () => {
     expect(preview(BC1)).toEqual({
       kind: 'addresses',
       watchOnly: true,
-      summary: ['1 address', `First address: ${BC1}`],
+      canSend: false,
+      addressCount: 1,
+      firstAddress: BC1,
     });
-    expect(preview(`${P2PKH} ${BC1}`)).toEqual({
+    expect(preview(`${P2PKH} ${BC1} ${P2PKH}`)).toEqual({
       kind: 'addresses',
       watchOnly: true,
-      summary: ['2 addresses', `First address: ${P2PKH}`],
+      canSend: false,
+      addressCount: 2,
+      firstAddress: P2PKH,
     });
   });
 
-  it('shortens keys and names the script type when it is known', () => {
-    expect(preview(XPUB)).toEqual({
+  it('shortens keys and gives the script type when it is known', () => {
+    expect(preview(XPUB)).toEqual({ kind: 'xpub', watchOnly: true, canSend: false, keyShort: short });
+    expect(preview(`[d34db33f/86h/0h/0h]${XPUB}`)).toEqual({
       kind: 'xpub',
       watchOnly: true,
-      summary: [`Extended public key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`],
+      canSend: false,
+      keyShort: short,
+      scriptType: 'tr',
     });
-    expect(preview(`[d34db33f/86h/0h/0h]${XPUB}`).summary).toEqual([
-      `Extended public key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`,
-      'Script type: Taproot (BIP-86)',
-    ]);
     expect(preview(withChecksum(`sh(wpkh([d34db33f/49h/0h/0h]${XPUB}/<0;1>/*))`))).toEqual({
       kind: 'descriptor',
       watchOnly: true,
-      summary: [`Descriptor key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`, 'Script type: Nested SegWit (BIP-49)'],
+      canSend: false,
+      keyShort: short,
+      scriptType: 'sh-wpkh',
     });
-    expect(preview(`wpkh(${XPUB}/0/*)`).summary[1]).toBe('Script type: Native SegWit (BIP-84)');
-    expect(preview(`pkh(${XPUB}/0/*)`).summary[1]).toBe('Script type: Legacy (BIP-44)');
+    expect(preview(`pkh(${XPUB}/0/*)`)).toMatchObject({ keyShort: short, scriptType: 'pkh' });
     // A descriptor the caller made by hand is shortened as a whole.
     expect(
       importPreview(
         { kind: 'descriptor', descriptor: 'wpkh(abcdefghijklmnopqrstuvwxyz)', scriptType: 'wpkh' },
         'mainnet',
-      ).summary[0],
-    ).toBe('Descriptor key: wpkh(abc...vwxyz)');
+      ).keyShort,
+    ).toBe('wpkh(abc...vwxyz)');
   });
 
-  it('shows the address of a private key and of recovery words, never the secret', () => {
+  it('gives the address of a private key and of recovery words and whether they can send, never the secret', () => {
     const compressed = preview(MAIN_WIF);
     expect(compressed).toEqual({
       kind: 'private-key',
       watchOnly: false,
-      summary: [expect.stringMatching(/^Address: bc1q/)],
+      canSend: true,
+      firstAddress: expect.stringMatching(/^bc1q/),
+      scriptType: 'wpkh',
     });
-    expect(preview(MAIN_WIF_UNCOMPRESSED).summary).toEqual([expect.stringMatching(/^Address: 1/)]);
-    expect(preview(TEST_WIF, 'testnet4').summary).toEqual([expect.stringMatching(/^Address: tb1q/)]);
+    // An uncompressed key is watched as P2PKH, which this app does not send from.
+    expect(preview(MAIN_WIF_UNCOMPRESSED)).toEqual({
+      kind: 'private-key',
+      watchOnly: false,
+      canSend: false,
+      firstAddress: expect.stringMatching(/^1/),
+      scriptType: 'pkh',
+    });
+    expect(preview(TEST_WIF, 'testnet4').firstAddress).toMatch(/^tb1q/);
     // BIP-84 test vector: the first receive address of "abandon … about".
     expect(preview(ABOUT)).toEqual({
       kind: 'seed',
       watchOnly: false,
-      summary: ['12 recovery words', 'First address: bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu'],
+      canSend: true,
+      wordCount: 12,
+      firstAddress: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
     });
-    expect(preview(ABOUT, 'testnet4').summary[1]).toMatch(/^First address: tb1q/);
+    expect(preview(ART)).toMatchObject({ wordCount: 24 });
+    expect(preview(ABOUT, 'testnet4').firstAddress).toMatch(/^tb1q/);
     const text = JSON.stringify([compressed, preview(ABOUT), preview(MAIN_WIF_UNCOMPRESSED)]);
     for (const secret of [MAIN_WIF, MAIN_WIF_UNCOMPRESSED, 'abandon']) expect(text).not.toContain(secret);
   });
 
-  it('shows nothing for an input that cannot be added', () => {
-    expect(preview('nothing')).toEqual({ kind: 'unsupported', watchOnly: true, summary: [] });
+  it('gives nothing for an input that cannot be added', () => {
+    expect(preview('nothing')).toEqual({ kind: 'unsupported', watchOnly: true, canSend: false });
   });
 });
