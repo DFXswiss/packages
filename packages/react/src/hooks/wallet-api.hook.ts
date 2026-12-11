@@ -61,6 +61,7 @@ import {
   WalletImportedSeed,
   WalletImportedSeedList,
   WalletImportedSeedRequest,
+  WalletSessionReloadSecret,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -76,6 +77,11 @@ export interface WalletApiInterface {
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
+  /**
+   * The reload secret of the session (`POST wallet/session/reload-secret`, switch `sessionReloadSecret`), handed out
+   * only while the session is live. Keep it in memory only.
+   */
+  getSessionReloadSecret: () => Promise<WalletSessionReloadSecret>;
   getAddresses: () => Promise<WalletAddress[]>;
   upsertAddress: (request: WalletUpsertAddressRequest) => Promise<WalletAddress>;
   /** Balance, UTXOs and capped history of up to 50 own addresses. */
@@ -226,6 +232,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const logout = useCallback(() => sessionCall<void>({ url: WalletApiUrl.logout, method: 'POST' }), [sessionCall]);
+
+  const getSessionReloadSecret = useCallback(
+    () => sessionCall<WalletSessionReloadSecret>({ url: WalletApiUrl.sessionReloadSecret, method: 'POST' }),
+    [sessionCall],
+  );
 
   const getAddresses = useCallback(
     () => sessionCall<WalletAddress[]>({ url: WalletApiUrl.addresses, method: 'GET' }),
@@ -559,6 +570,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBtcPriceHistory,
       getCredentials,
       logout,
+      getSessionReloadSecret,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,
@@ -608,6 +620,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getBtcPriceHistory,
       getCredentials,
       logout,
+      getSessionReloadSecret,
       getAddresses,
       upsertAddress,
       getBitcoinAccount,

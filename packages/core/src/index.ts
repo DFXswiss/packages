@@ -473,6 +473,7 @@ export type {
   WalletRevokeBeginResponse,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletSessionReloadSecret,
   WalletSessionResponse,
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,

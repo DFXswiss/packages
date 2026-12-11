@@ -183,6 +183,21 @@ describe('useWalletApi', () => {
     expect(mockSetAuthToken).not.toHaveBeenCalled();
   });
 
+  it('asks for the reload secret with the wallet session through the package root', async () => {
+    // Imported the way a consumer does, so a missing export fails this test.
+    const { useWalletApi: rootUseWalletApi } = await import('../index');
+    const answer: import('../index').WalletSessionReloadSecret = {
+      secret: 'q3v1Zt8l0m9n2b4c6d8e0f1g3h5j7k9l1m3n5p7r9s0',
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    await expect(rootUseWalletApi('wallet-session').getSessionReloadSecret()).resolves.toEqual(answer);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/session\/reload-secret$/);
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
   it('does not clear the customer session on a wallet 401', async () => {
     mockFetch.mockResolvedValue({
       ok: false,
