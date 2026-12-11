@@ -616,7 +616,7 @@ export interface WalletEncryptedSlotRequest {
  * The Argon2id parameters of a `passphrase` slot, exactly these fields; wallet-api answers them in this field order,
  * which is the order the device binds them into the associated data. Floors (400 `KdfParametersTooWeak`):
  * `memoryKiB` 65536, `iterations` 3, `salt` 16 bytes; ceilings of a slot sent to it (400 `EncryptedSecretInvalid`):
- * 262144 (256 MiB), 64, 64 bytes. A slot stored before the memory ceiling fell from 1048576 is still answered as stored.
+ * 262144 (256 MiB), 64, 64 bytes. A slot stored before the memory ceiling fell from 1048576 is answered as stored.
  */
 export interface WalletPassphraseKdf {
   name: 'argon2id';

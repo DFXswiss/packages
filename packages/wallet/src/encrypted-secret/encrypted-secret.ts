@@ -227,9 +227,9 @@ export function checkPassphraseKdf(value: unknown): PassphraseKdf {
 
 /**
  * Memory ceiling of the Argon2id parameters of a new `passphrase` slot: 256 MiB, as wallet-api checks every slot it is
- * sent (README.md of wallet-api, "Password wallet"). Argon2id runs single-threaded in JavaScript on the device; a phone,
- * a browser extension or another later client must still unlock with the parameters a desktop chose, so no new slot asks
- * for more. A stored slot with more memory (up to {@link PASSPHRASE_KDF_LIMITS}) still opens.
+ * sent (README.md of wallet-api, "Password wallet"). Argon2id runs single-threaded in JavaScript on the device; a
+ * phone or a browser extension must still unlock with the parameters a desktop chose, so no new slot asks for more.
+ * A stored slot with more memory (up to {@link PASSPHRASE_KDF_LIMITS}) still opens.
  */
 export const PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB = 262144;
 
@@ -358,7 +358,7 @@ async function wrapSlot(
   if (slotKey.walletAccountId !== context.walletAccountId) {
     throw new WalletError('invalid-encrypted-secret', 'The slot key belongs to another wallet account');
   }
-  // Every slot this wraps is a new slot for wallet-api, so it takes the ceiling of a new slot before anything is sealed.
+  // Every slot this wraps is a new slot for wallet-api, so it takes the ceiling of a new slot before it is sealed.
   const kdf = slotKey.kind === 'passphrase' ? checkNewPassphraseKdf(slotKey.kdf) : null;
   const binding = slotBinding(slotKey);
   const id = random.uuid();
@@ -408,8 +408,8 @@ export async function encryptSecret(input: {
 
 /**
  * A slot as wallet-api takes it: a `passkey-prf` slot with its passkey, a `passphrase` slot with its parameters and
- * without `credentialId`. wallet-api checks every slot it is sent as a new slot, so the parameters take the ceiling of a
- * new slot ({@link checkNewPassphraseKdf}).
+ * without `credentialId`. wallet-api checks every slot it is sent as a new slot, so the parameters take the ceiling of
+ * a new slot ({@link checkNewPassphraseKdf}).
  */
 export function slotRequest(slot: EncryptedSlot): WalletSlotRequest {
   const { id, nonce, wrappedKey } = slot;
