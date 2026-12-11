@@ -496,14 +496,20 @@ export interface WalletConfig {
 // --- Prices -------------------------------------------------------------------------------------------------
 
 /**
- * `GET /wallet/prices` (public): the JSON of the configured price source, passed through. Its shape depends on
- * the source; on STG it is `{ bitcoin: { chf, eur, usd } }`.
+ * `GET /wallet/prices` (public): the current BTC prices that wallet-api's sync service stored, in every environment
+ * `{ bitcoin: { chf, eur, usd }, sourceTime, syncedAt, ageSeconds, stale }`. `sourceTime` (ISO) is the oldest source
+ * time of the currencies, `syncedAt` (ISO) the last successful sync, `ageSeconds` the seconds since then, and `stale`
+ * is true once that is more than 60 seconds ago (the prices are still answered). Error: 503 `PricesNotSynced` while
+ * no price is stored. This type models only `bitcoin`: it types every field as a record of numbers, which
+ * `sourceTime`, `syncedAt`, `ageSeconds` and `stale` are not, so read only `bitcoin` through it.
  */
 export type WalletApiPrices = Record<string, Record<string, number>>;
 
 /**
- * One point of `GET /wallet/prices/btc/history?currency=&period=` (public, at most 120 points). Errors: 400
- * `CurrencyInvalid`/`PeriodInvalid`, 503 `PriceSourceNotConfigured`, 502 `OutboundRequestFailed`.
+ * One point of `GET /wallet/prices/btc/history?currency=chf|eur|usd&period=1d|1w|1m|1y|all` (public, oldest first,
+ * at most 120 points), read from the series wallet-api's sync service stores. Errors: 400 `CurrencyInvalid` /
+ * `PeriodInvalid` (missing, repeated, or not exactly one of the lower-case values), 503 `PricesNotSynced` while the
+ * series is not stored yet.
  */
 export interface WalletBtcPricePoint {
   /** Unix seconds. */
