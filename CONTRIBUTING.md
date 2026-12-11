@@ -246,9 +246,9 @@ DFXswiss/app.
 
 6. Every input of a derivation, a key or an associated data is a constant that is the same on every platform, or an
    input of the user (the PRF output, the password) or an id wallet-api stores (wallet account, credential, secret and
-   slot ids, the Argon2id parameters). Nothing specific to an origin, a host, a browser, an operating system, a device or
-   an app build enters it: no origin or RP ID text, user agent, client data, authenticator data, credential public key,
-   device id or local setting.
+   slot ids, the Argon2id parameters). Nothing specific to an origin, a host, a browser, an operating system, a device
+   or an app build enters it: no origin or RP ID text, user agent, client data, authenticator data, credential public
+   key, device id or local setting.
 7. A change comes only as a new version beside the old one: new labels (`.../v2`), a new `v` of the envelope or of the
    payload, a new path added beside the old ones, each with known-answer vectors of its own. Old versions stay readable
    forever: no version is removed, the v1 vectors never change, and nothing rewrites a stored secret into a new version
