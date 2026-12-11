@@ -70,7 +70,14 @@ const MAX_ADDRESSES = 50;
 /** What separates the entries of an address list. */
 const SEPARATORS = /[\s,;]+/u;
 /** One BIP-21 URI (any case of the scheme); the query, which may hold spaces in a label, is ignored. */
-const BIP21 = /^bitcoin:(?:\/\/)?([^?\s]*)(?:\?.*)?$/is;
+const BIP21 = /^bitcoin:(?:\/\/)?([^?\s]*)(?:\?.*)?$/i;
+/**
+ * The whole input is one line holding one BIP-21 URI whose query has raw spaces (a label such as `Shop (Zurich)`);
+ * a second line never belongs to it.
+ */
+const BIP21_LINE = /^bitcoin:(?:\/\/)?[^?\s]*\?[^\r\n]*$/i;
+/** How a descriptor starts: its script function. Other text with a `(` (a label, a note) is no descriptor. */
+const DESCRIPTOR_START = /^[a-z_]+\(/;
 /** List numbering in front of a recovery word (`1.`, `2)`, `3:`, `4`). */
 const NUMBERING = /^\d+[.):]?/u;
 const WORD = /^\p{L}[\p{L}\p{M}]*$/u;
@@ -126,6 +133,18 @@ function checkAddress(
   const address = UPPER_BECH32.test(text) ? text.toLowerCase() : text;
   if (isAddressOn(address, network)) return { address };
   return { reason: NETWORKS.some((other) => isAddressOn(address, other)) ? 'wrong-network' : 'unknown' };
+}
+
+/**
+ * Whether the input is one BIP-21 URI with raw spaces in its query: one line, and no later piece is an address or a URI
+ * of its own (`bitcoin:A?amount=1 B` is two entries, so B is never dropped).
+ */
+function isSingleUri(input: string, pieces: string[], network: BitcoinNetwork): boolean {
+  if (pieces.length < 2 || !BIP21_LINE.test(input)) return false;
+  return pieces.slice(1).every((piece) => {
+    const checked = checkAddress(piece, network);
+    return 'reason' in checked && checked.reason === 'unknown';
+  });
 }
 
 function recognizeAddresses(tokens: string[], network: BitcoinNetwork): RecognizedImport {
@@ -232,8 +251,9 @@ export function recognizeWalletImport(text: string, bitcoinNetwork: BitcoinNetwo
   const input = typeof text === 'string' ? text.trim() : '';
   if (input.length === 0) return unsupported('unknown');
   if (/^\d+$/.test(input)) return SEED_QR.test(input) ? recognizeSeedQr(input) : unsupported('unknown');
-  if (input.includes('(')) return recognizeDescriptor(input, bitcoinNetwork);
-  const tokens = BIP21.test(input) ? [input] : input.split(SEPARATORS).filter((token) => token.length > 0);
+  if (DESCRIPTOR_START.test(input)) return recognizeDescriptor(input, bitcoinNetwork);
+  const pieces = input.split(SEPARATORS).filter((token) => token.length > 0);
+  const tokens = isSingleUri(input, pieces, bitcoinNetwork) ? [input] : pieces;
   if (tokens.length === 1) {
     const key = recognizeKey(tokens[0], bitcoinNetwork);
     if (key) return key;
@@ -277,11 +297,20 @@ function shorten(key: string): string {
 /** The first BIP-84 receive address of recovery words without passphrase. */
 function firstSeedAddress(mnemonic: string, network: BitcoinNetwork): string {
   const seed = seedFromMnemonic(normalizeImportMnemonic(mnemonic).mnemonic, '');
-  const root = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
   try {
-    return p2wpkhAddress(root.derive(`m/84'/${BITCOIN_COIN_TYPE[network]}'/0'/0/0`).publicKey as Uint8Array, network);
+    const root = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
+    try {
+      // The derived node holds its own private key: it is wiped as well as the root and the seed.
+      const child = root.derive(`m/84'/${BITCOIN_COIN_TYPE[network]}'/0'/0/0`);
+      try {
+        return p2wpkhAddress(child.publicKey as Uint8Array, network);
+      } finally {
+        child.wipePrivateData();
+      }
+    } finally {
+      root.wipePrivateData();
+    }
   } finally {
-    root.wipePrivateData();
     wipeBytes(seed);
   }
 }

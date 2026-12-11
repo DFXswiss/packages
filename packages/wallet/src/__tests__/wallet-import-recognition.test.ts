@@ -76,6 +76,36 @@ describe('recognizeWalletImport', () => {
     expect(recognizeWalletImport(TB1, 'testnet4')).toEqual({ kind: 'addresses', addresses: [TB1] });
   });
 
+  it('reads a BIP-21 URI with brackets and spaces in its label as one address, not as a descriptor', () => {
+    for (const uri of [
+      `bitcoin:${BC1}?label=Shop (Zurich)`,
+      `bitcoin:${BC1}?label=Shop%20(Zurich)&amount=0.1`,
+      `BITCOIN:${BC1.toUpperCase()}?label=Shop (Zurich) and more`,
+    ]) {
+      expect(recognizeWalletImport(uri, 'mainnet')).toEqual({ kind: 'addresses', addresses: [BC1] });
+    }
+  });
+
+  it('never drops an entry after a BIP-21 query, on the next line or on the same line', () => {
+    expect(recognizeWalletImport(`bitcoin:${BC1}?amount=0.1\n${P2PKH}`, 'mainnet')).toEqual({
+      kind: 'addresses',
+      addresses: [BC1, P2PKH],
+    });
+    expect(recognizeWalletImport(`bitcoin:${BC1}?amount=0.1\r\nbitcoin:${P2SH}?label=b`, 'mainnet')).toEqual({
+      kind: 'addresses',
+      addresses: [BC1, P2SH],
+    });
+    expect(recognizeWalletImport(`bitcoin:${BC1}?amount=0.1 ${P2PKH}`, 'mainnet')).toEqual({
+      kind: 'addresses',
+      addresses: [BC1, P2PKH],
+    });
+    // A label with spaces before a second line: the line is split, and its rest is no address.
+    expect(recognizeWalletImport(`bitcoin:${BC1}?label=Shop (Zurich)\n${P2PKH}`, 'mainnet')).toEqual(
+      unsupported('unknown'),
+    );
+    expect(recognizeWalletImport(`bitcoin:${BC1}?amount=0.1 ${TB1}`, 'mainnet')).toEqual(unsupported('wrong-network'));
+  });
+
   it('refuses addresses of another network, unknown entries and more than 50 addresses', () => {
     expect(recognizeWalletImport(TB1, 'mainnet')).toEqual(unsupported('wrong-network'));
     expect(recognizeWalletImport(`${BC1} ${TB1}`, 'mainnet')).toEqual(unsupported('wrong-network'));
@@ -286,6 +316,19 @@ describe('importPreview', () => {
     expect(preview(ABOUT, 'testnet4').firstAddress).toMatch(/^tb1q/);
     const text = JSON.stringify([compressed, preview(ABOUT), preview(MAIN_WIF_UNCOMPRESSED)]);
     for (const secret of [MAIN_WIF, MAIN_WIF_UNCOMPRESSED, 'abandon']) expect(text).not.toContain(secret);
+  });
+
+  it('wipes the private data of every node it derives for the first seed address', () => {
+    const wipe = jest.spyOn(HDKey.prototype, 'wipePrivateData');
+    try {
+      preview(ABOUT);
+      const nodes = wipe.mock.contexts as HDKey[];
+      // The root (depth 0) and the derived receive node (depth 5), both without their private key afterwards.
+      expect(nodes.map((node) => node.depth).sort()).toEqual([0, 5]);
+      for (const node of nodes) expect(node.privateKey).toBeNull();
+    } finally {
+      wipe.mockRestore();
+    }
   });
 
   it('gives nothing for an input that cannot be added', () => {
