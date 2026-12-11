@@ -115,6 +115,8 @@ export class DfxHttpClient {
       typeof body?.retryable === 'boolean' ? body.retryable : undefined,
       typeof body?.prepareId === 'string' ? body.prepareId : undefined,
       typeof body?.userMessage === 'string' ? body.userMessage : undefined,
+      Number.isSafeInteger(body?.min) ? body?.min : undefined,
+      Number.isSafeInteger(body?.max) ? body?.max : undefined,
     );
   }
 

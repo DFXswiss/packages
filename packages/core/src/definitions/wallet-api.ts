@@ -169,6 +169,8 @@ export type WalletApiErrorCode =
   | 'DestinationWrongNetwork'
   | 'AmountInvalid'
   | 'FeeRateChoiceInvalid'
+  // Feature `customFeeRate`: a `feeRateSatPerVb` outside `custom` of `GET fees`; the refusal carries `min` and `max`.
+  | 'FeeRateOutOfRange'
   | 'DestinationIsOwnAddress'
   | 'InsufficientFunds'
   | 'AmountBelowDust'
@@ -288,7 +290,8 @@ export function isWalletFeatureDisabled(error: unknown): boolean {
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
- * payment that is still being sent (`PaymentUnresolved`).
+ * payment that is still being sent (`PaymentUnresolved`); `min` and `max` are the bounds of a custom fee rate in
+ * sat/vB (`FeeRateOutOfRange`).
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -296,6 +299,8 @@ export interface WalletApiRefusal {
   userMessage: string;
   retryable: boolean;
   prepareId?: string;
+  min?: number;
+  max?: number;
 }
 
 /**
@@ -306,7 +311,7 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId } = error as Partial<WalletApiRefusal>;
+  const { statusCode, code, userMessage, retryable, prepareId, min, max } = error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -315,7 +320,15 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   ) {
     return undefined;
   }
-  return { statusCode, code, userMessage, retryable, ...(typeof prepareId === 'string' ? { prepareId } : {}) };
+  return {
+    statusCode,
+    code,
+    userMessage,
+    retryable,
+    ...(typeof prepareId === 'string' ? { prepareId } : {}),
+    ...(Number.isSafeInteger(min) ? { min } : {}),
+    ...(Number.isSafeInteger(max) ? { max } : {}),
+  };
 }
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
@@ -790,6 +803,19 @@ export interface WalletBitcoinFees {
   source: 'esplora' | 'fallback';
   unit: 'sat/vB';
   rates: { fast: number; normal: number; slow: number };
+  /**
+   * Feature `customFeeRate` of wallet-api: the bounds of `feeRateSatPerVb` in prepare, from these rates. Absent while
+   * the feature is off (or on a wallet-api without it): then there are no bounds to show.
+   */
+  custom?: WalletBitcoinFeeRateLimits;
+}
+
+/** The integer bounds of a custom fee rate in sat/vB, both included (feature `customFeeRate` of wallet-api). */
+export interface WalletBitcoinFeeRateLimits {
+  /** The relay minimum, 1 sat/vB. */
+  min: number;
+  /** Five times the `fast` rate, at least 10 and at most 1000 sat/vB. */
+  max: number;
 }
 
 export type WalletBitcoinFeeRateChoice = 'fast' | 'normal' | 'slow';
@@ -856,6 +882,12 @@ export interface WalletBitcoinPrepare {
   uneconomicalUtxos: number;
   inputs: WalletBitcoinPrepareInput[];
   outputs: WalletBitcoinPrepareOutput[];
+  /**
+   * Feature `customFeeRate` of wallet-api: the bounds `feeRateSatPerVb` was checked against. Only for
+   * `feeRateSatPerVb` while the feature is on; a rate outside them is refused with 422 `FeeRateOutOfRange`, whose
+   * refusal ({@link walletApiRefusal}) carries `min` and `max`.
+   */
+  feeRateLimits?: WalletBitcoinFeeRateLimits;
 }
 
 /**

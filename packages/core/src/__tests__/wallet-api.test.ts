@@ -502,6 +502,24 @@ describe('walletApiRefusal', () => {
     });
   });
 
+  it('reads the integer bounds of FeeRateOutOfRange (feature customFeeRate), and nothing else under their names', () => {
+    const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
+    expect(
+      walletApiRefusal(
+        new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 15),
+      ),
+    ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false, min: 1, max: 15 });
+    for (const [min, max] of [
+      ['1', '15'],
+      [1.5, Number.NaN],
+      [null, undefined],
+    ]) {
+      expect(
+        walletApiRefusal({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false, min, max }),
+      ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false });
+    }
+  });
+
   it('answers undefined for anything that is no refusal with a retry hint', () => {
     for (const error of [
       undefined,
