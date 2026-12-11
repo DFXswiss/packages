@@ -107,7 +107,7 @@ const SLIP132_STANDARD_VERSION: Readonly<Record<number, number>> = Object.freeze
   0x045f1cf6: 0x043587cf, // vpub -> tpub
 });
 
-const DESCRIPTOR_SCRIPT_TYPE:Readonly<Record<string, ImportScriptType>> = Object.freeze({
+const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
   wpkh: 'wpkh',
   pkh: 'pkh',
   tr: 'tr',

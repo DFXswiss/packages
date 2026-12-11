@@ -264,12 +264,7 @@ describe('recognizeWalletImport', () => {
       ],
       [`sh(wpkh(${YPUB}/0/*))`, `sh(wpkh(${XPUB}/0/*))`, 'sh-wpkh', 'mainnet'],
       [withChecksum(`wpkh(${VPUB}/<0;1>/*)`), withChecksum(`wpkh(${TPUB}/<0;1>/*)`), 'wpkh', 'testnet4'],
-      [
-        `sh(wpkh([d34db33f/49h/1h/0h]${UPUB}/0/*))`,
-        `sh(wpkh([d34db33f/49h/1h/0h]${TPUB}/0/*))`,
-        'sh-wpkh',
-        'testnet4',
-      ],
+      [`sh(wpkh([d34db33f/49h/1h/0h]${UPUB}/0/*))`, `sh(wpkh([d34db33f/49h/1h/0h]${TPUB}/0/*))`, 'sh-wpkh', 'testnet4'],
     ];
     for (const [input, descriptor, scriptType, network] of cases) {
       expect(recognizeWalletImport(input, network)).toEqual({ kind: 'descriptor', descriptor, scriptType });

@@ -34,7 +34,7 @@ function vpubOf(tpub: string): string {
   payload.set([0x04, 0x5f, 0x1c, 0xf6], 0);
   return base58check.encode(payload);
 }
-const SEED_WORDS ='legal winner thank year wave sausage worth useful legal winner thank yellow';
+const SEED_WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 
 const passkey = (fill = 3, credentialId = 'Y3JlZA') =>
   deriveSlotKey({ prfOutput: new Uint8Array(32).fill(fill), walletAccountId: ACCOUNT, credentialId });
