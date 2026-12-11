@@ -3,6 +3,7 @@ import type {
   WalletApiRefusal,
   WalletBitcoinAccount,
   WalletBitcoinBlockchain,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinFeeRateChoice,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
@@ -116,7 +117,7 @@ export const MAX_PREPARE_FEE_RATE = 1000;
  * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one;
  * offer to submit again only on `submit-unknown` or when `refusal.retryable` is true.
  */
-export class BitcoinSubmitError extends WalletError {
+export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBitcoinSend> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
   readonly response?: WalletBitcoinSubmitResponse;
   /** wallet-api's refusal with its user message and retry hint, when wallet-api sent one. */
@@ -125,7 +126,8 @@ export class BitcoinSubmitError extends WalletError {
   constructor(
     code: 'submit-unknown' | 'submit-refused',
     message: string,
-    readonly prepared: PreparedBitcoinSend,
+    /** A payment (`PreparedBitcoinSend`) or a cancellation (`PreparedBitcoinCancel`). */
+    readonly prepared: P,
     readonly signed: SignedBitcoinTransaction,
     options?: { cause?: unknown; response?: WalletBitcoinSubmitResponse; refusal?: WalletApiRefusal },
   ) {
@@ -133,6 +135,12 @@ export class BitcoinSubmitError extends WalletError {
     this.response = options?.response;
     this.refusal = options?.refusal;
   }
+}
+
+/** What `sign` and `submit` need of a prepared payment or cancellation. */
+export interface SubmittableBitcoinPayment {
+  blockchain: WalletBitcoinBlockchain;
+  prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'expiresAt' | 'psbt' | 'txid'>;
 }
 
 /** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
@@ -319,7 +327,7 @@ export class BitcoinSend {
    * Signs the verified PSBT locally with `keys`; the signed transaction must have the prepared txid. With a `signer`
    * it throws `async-signer`: use {@link signAsync}.
    */
-  sign(prepared: PreparedBitcoinSend): SignedBitcoinTransaction {
+  sign(prepared: SubmittableBitcoinPayment): SignedBitcoinTransaction {
     if (!this.options.keys)
       throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
     return checkTxid(prepared, signBitcoinPsbt(this.options.keys, prepared.prepare.psbt, this.options.scan));
@@ -358,8 +366,8 @@ export class BitcoinSend {
    * Unknown outcomes are remembered per `prepareId` in this instance. When resuming with a new instance (e.g.
    * after a reload), pass `{ outcomeUnknown: true }` if an earlier attempt ended in `submit-unknown`.
    */
-  async submit(
-    prepared: PreparedBitcoinSend,
+  async submit<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>(
+    prepared: P,
     signed: SignedBitcoinTransaction,
     submitOptions?: { outcomeUnknown?: boolean },
   ): Promise<WalletBitcoinSubmitResponse> {
@@ -484,6 +492,68 @@ export class BitcoinSend {
       signed = this.options.keys ? this.sign(prepared) : await this.signAsync(prepared);
     } catch (error) {
       // Not signed (for example `txid-mismatch`): nothing can be submitted, so its coins are released as well.
+      await this.release(prepared.prepare.prepareId);
+      throw error;
+    }
+    const result = await this.submit(prepared, signed);
+    return { ...result, prepared, signed };
+  }
+
+  /**
+   * Prepares the cancellation of the wallet's unconfirmed payment `txid` on wallet-api (feature `bitcoinCancel`) and
+   * verifies it on this device ({@link verifyBitcoinCancelPrepare}): wallet-api decides whether the payment can be
+   * cancelled, builds the replacement and its fee; this device only checks that it spends the wallet's own coins and
+   * pays them back to the wallet. When the device refuses it, it is released on wallet-api before the error is thrown.
+   * Only with `keys`: a public-only account throws `async-signer` (wallet-api names no derivation for a cancellation).
+   * A refusal of wallet-api is its `ApiException` (read it with `walletApiRefusal`).
+   */
+  async prepareCancel(txid: string): Promise<PreparedBitcoinCancel> {
+    const keys = this.options.keys;
+    if (!keys) throw new WalletError('async-signer', 'A cancellation is signed with the keys of this device');
+    const prepare = await this.options.api.bitcoinPrepareCancel(this.blockchain, txid, this.options.token);
+    let summary: BitcoinPsbtSummary;
+    try {
+      summary = verifyBitcoinCancelPrepare(keys, prepare, {
+        blockchain: this.blockchain,
+        txid,
+        scan: this.options.scan,
+      });
+    } catch (error) {
+      await this.release(prepare.prepareId);
+      throw error;
+    }
+    return { blockchain: this.blockchain, prepare, summary };
+  }
+
+  /**
+   * prepareCancel → `confirm` (the app shows the fee and the refund of `prepared.prepare`; `false` declines) → sign →
+   * submit, like {@link send}: declined (`send-cancelled`), a throwing `confirm` and a failed signature release the
+   * prepared cancellation; once signed, a failure is a {@link BitcoinSubmitError} with `prepared` and `signed`, to be
+   * submitted again with `submit()`. wallet-api then follows the replacement in the account answer (`cancellation`).
+   */
+  async cancelPayment(
+    txid: string,
+    confirm: (prepared: PreparedBitcoinCancel) => boolean | Promise<boolean>,
+  ): Promise<WalletBitcoinSubmitResponse & { prepared: PreparedBitcoinCancel; signed: SignedBitcoinTransaction }> {
+    if (typeof confirm !== 'function') {
+      throw new WalletError('confirm-required', 'cancelPayment() needs a confirm callback that shows the fee');
+    }
+    const prepared = await this.prepareCancel(txid);
+    let confirmed: boolean;
+    try {
+      confirmed = (await confirm(prepared)) === true;
+    } catch (error) {
+      await this.release(prepared.prepare.prepareId);
+      throw error;
+    }
+    if (!confirmed) {
+      await this.release(prepared.prepare.prepareId);
+      throw new WalletError('send-cancelled', 'The cancellation was not confirmed');
+    }
+    let signed: SignedBitcoinTransaction;
+    try {
+      signed = this.sign(prepared);
+    } catch (error) {
       await this.release(prepared.prepare.prepareId);
       throw error;
     }
@@ -680,6 +750,86 @@ export function verifyBitcoinPrepare(
 }
 
 /**
+ * Checks wallet-api's prepared cancellation of the payment `txid` (feature `bitcoinCancel`) before anything is signed
+ * and returns the PSBT summary. Refuses (code `cancel-mismatch`, or the PSBT codes of `describeBitcoinPsbt`, e.g.
+ * `foreign-input` for an input this wallet holds no key of, or `previous-output-mismatch` for an input amount its
+ * outpoint does not prove) when it cancels another payment, spends anything but the reported inputs, each with the key
+ * of its reported own address, has another output than exactly one to the reported own `refundAddress`, or when its
+ * refund, fee, total, fee rate or vsize differ from what the PSBT proves. Money can only go back to this wallet; the
+ * fee is wallet-api's (the replacement rules decide it) and is shown to the user before signing.
+ */
+export function verifyBitcoinCancelPrepare(
+  keys: KeyRing,
+  prepare: WalletBitcoinCancelPrepare,
+  expected: { blockchain: WalletBitcoinBlockchain; txid: string; scan?: number },
+): BitcoinPsbtSummary {
+  const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
+  const network = keys.bitcoinNetwork;
+  const fail = (message: string): never => {
+    throw new WalletError('cancel-mismatch', message);
+  };
+  if (prepare.blockchain !== expected.blockchain)
+    fail(`Prepared for ${prepare.blockchain}, not ${expected.blockchain}`);
+  if (prepare.replacesTxid?.toLowerCase() !== expected.txid.toLowerCase()) {
+    fail('The prepared cancellation replaces another payment');
+  }
+  if (!findBitcoinKey(keys, prepare.refundAddress, scan)) fail('The refund address is not an address of this wallet');
+
+  const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
+  if (summary.inputs.length !== prepare.inputs.length) fail('The PSBT inputs differ from the reported inputs');
+  let totalInput = 0n;
+  summary.inputs.forEach((input, i) => {
+    const reported = prepare.inputs[i];
+    if (input.txid !== reported.txid.toLowerCase() || input.vout !== reported.vout) {
+      fail(`Input ${i} is not the reported outpoint`);
+    }
+    if (input.amount !== toSats(reported.value, `input ${i} value`)) fail(`Input ${i} has another value`);
+    const key = findBitcoinKey(keys, reported.address, scan);
+    if (!key || keys.bitcoinAddress(key.chain, key.index).path !== input.path) {
+      fail(`Input ${i} is not held by the key of ${reported.address}`);
+    }
+    totalInput += input.amount;
+  });
+  if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
+
+  // Exactly one output, to the own refund address, with the reported refund.
+  const refundScript = bytesToHex(bitcoinOutputScript(prepare.refundAddress, network));
+  if (summary.outputs.length !== 1 || prepare.outputs.length !== 1) fail('A cancellation has exactly one output');
+  const [output] = summary.outputs;
+  if (output.script !== refundScript || prepare.outputs[0].address !== prepare.refundAddress) {
+    fail('The output does not pay the refund address');
+  }
+  if (output.amount !== toSats(prepare.refund, 'refund') || prepare.outputs[0].value !== prepare.refund) {
+    fail('The refund differs from the reported one');
+  }
+  if (summary.fee !== toSats(prepare.fee, 'fee')) fail('The fee differs from the reported fee');
+
+  // The reported rate and size must fit what the PSBT is: the fee pays at most the rate for the largest vsize.
+  const rate = prepare.feeRate;
+  if (typeof rate !== 'number' || !Number.isSafeInteger(rate) || rate < 1) {
+    fail(`Invalid reported fee rate: ${String(rate)}`);
+  }
+  const vsize = estimateBitcoinVsize(summary);
+  if (
+    !Number.isSafeInteger(prepare.vsize) ||
+    prepare.vsize < vsize.min - FEE_VSIZE_TOLERANCE ||
+    prepare.vsize > vsize.max + FEE_VSIZE_TOLERANCE
+  ) {
+    fail(`The reported vsize of ${String(prepare.vsize)} vB does not fit the PSBT (${vsize.min}..${vsize.max} vB)`);
+  }
+  if (summary.fee > BigInt(rate * vsize.max)) fail('The fee does not fit the reported fee rate');
+  return summary;
+}
+
+/** A cancellation checked on this device: what the review shows and what is signed. */
+export interface PreparedBitcoinCancel {
+  blockchain: WalletBitcoinBlockchain;
+  prepare: WalletBitcoinCancelPrepare;
+  /** Decoded from the PSBT on this device. */
+  summary: BitcoinPsbtSummary;
+}
+
+/**
  * vsize of the signed transaction of a PSBT whose inputs are all P2WPKH (which `describeBitcoinPsbt` enforces):
  * 41 bytes plus a 108 (or 107) weight-unit witness per input, every output from its script, version, locktime,
  * counts and the segwit marker. `max` assumes 72-byte signatures, `min` 71-byte ones.
@@ -700,7 +850,7 @@ export function estimateBitcoinVsize(summary: Pick<BitcoinPsbtSummary, 'inputs' 
   };
 }
 
-function checkTxid(prepared: PreparedBitcoinSend, signed: SignedBitcoinTransaction): SignedBitcoinTransaction {
+function checkTxid(prepared: SubmittableBitcoinPayment, signed: SignedBitcoinTransaction): SignedBitcoinTransaction {
   if (signed.txid !== prepared.prepare.txid.toLowerCase()) {
     throw new WalletError('txid-mismatch', 'The signed transaction differs from the prepared one');
   }

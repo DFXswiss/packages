@@ -48,6 +48,7 @@ import {
   WalletBitcoinDescriptorRequest,
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
@@ -275,6 +276,21 @@ export class WalletApi {
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Prepares the replacement that cancels the account's unconfirmed payment `txid` (`POST outgoing/:txid/cancel`, 201,
+   * feature `bitcoinCancel`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with `bitcoinSubmit`;
+   * release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409 `PaymentConfirmed`,
+   * `PaymentNotBroadcast`, `PaymentNotCancellable`, `CancelPending`, `PaymentHasDescendants`, `PaymentUnresolved`; 422
+   * `CancelNotAffordable`.
+   */
+  async bitcoinPrepareCancel(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    token?: string,
+  ): Promise<WalletBitcoinCancelPrepare> {
+    return this.sessionCall({ url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid), method: 'POST' }, token);
   }
 
   /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */
