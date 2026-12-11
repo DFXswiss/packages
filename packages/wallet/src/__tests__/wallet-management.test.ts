@@ -11,6 +11,7 @@ import {
   decryptPrivateKeyWallet,
   decryptSecret,
   derivePassphraseKey,
+  descriptorChecksum,
   deriveSlotKey,
   encodePrivateKeyPlaintext,
   newPassphraseKdf,
@@ -26,7 +27,14 @@ const TPUB = HDKey.fromMasterSeed(new Uint8Array(32).fill(1), BITCOIN_BIP32_VERS
 const MAINNET_XPUB = HDKey.fromMasterSeed(new Uint8Array(32).fill(1), BITCOIN_BIP32_VERSIONS.mainnet).derive(
   "m/84'/0'/0'",
 ).publicExtendedKey;
-const SEED_WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
+/** The SLIP-132 vpub of a tpub: the same key bytes under version 0x045f1cf6. */
+function vpubOf(tpub: string): string {
+  const base58check = createBase58check(sha256);
+  const payload = Uint8Array.from(base58check.decode(tpub));
+  payload.set([0x04, 0x5f, 0x1c, 0xf6], 0);
+  return base58check.encode(payload);
+}
+const SEED_WORDS ='legal winner thank year wave sausage worth useful legal winner thank yellow';
 
 const passkey = (fill = 3, credentialId = 'Y3JlZA') =>
   deriveSlotKey({ prfOutput: new Uint8Array(32).fill(fill), walletAccountId: ACCOUNT, credentialId });
@@ -330,6 +338,15 @@ describe('WalletManagement', () => {
     await expect(management.addDescriptor(` ${descriptor} `)).resolves.toMatchObject({ kind: 'xpub' });
     expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor });
     expect(server.requests[server.requests.length - 1].url).toMatch(/\/v1\/wallet\/wallets\/descriptor$/);
+
+    // A SLIP-132 vpub goes out as the tpub of the same key, with the checksum of what is sent.
+    const vpub = vpubOf(TPUB.publicExtendedKey);
+    const sentForm = `wpkh(${TPUB.publicExtendedKey}/<0;1>/*)`;
+    await management.addDescriptor(`wpkh(${vpub}/<0;1>/*)#${descriptorChecksum(`wpkh(${vpub}/<0;1>/*)`)}`);
+    expect(lastBody(server)).toEqual({
+      blockchain: 'BitcoinTestnet4',
+      descriptor: `${sentForm}#${descriptorChecksum(sentForm)}`,
+    });
 
     const sent = server.requests.length;
     for (const [input, code] of [

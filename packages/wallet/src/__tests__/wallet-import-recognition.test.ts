@@ -7,6 +7,7 @@ import {
   descriptorChecksum,
   importAddress,
   importPreview,
+  parseAccountDescriptor,
   recognizeWalletImport,
   type ImportPreview,
   type RecognizedImport,
@@ -241,7 +242,6 @@ describe('recognizeWalletImport', () => {
       [`sh(wpkh([d34db33f/49'/0'/0']${XPUB}/0/*))`, 'sh-wpkh'],
       [`tr(${XPUB}/<0;1>/*)`, 'tr'],
       [`pkh([d34db33f]${XPUB}/0/*)`, 'pkh'],
-      [`wpkh(${ZPUB}/0/*)`, 'wpkh'],
       [`wpkh([d34db33f/84h/1h/0h]${TPUB}/<0;1>/*)`, 'wpkh'],
     ]) {
       expect(recognizeWalletImport(descriptor, descriptor.includes('tpub') ? 'testnet4' : 'mainnet')).toEqual({
@@ -250,6 +250,50 @@ describe('recognizeWalletImport', () => {
         scriptType,
       });
     }
+  });
+
+  it('turns a SLIP-132 key in a descriptor into xpub/tpub with a new checksum, as wallet-api takes it', () => {
+    const VPUB = withVersion(TPUB, 0x045f1cf6);
+    const UPUB = withVersion(TPUB, 0x044a5262);
+    const cases: [string, string, string, 'mainnet' | 'testnet4'][] = [
+      [
+        withChecksum(`wpkh([d34db33f/84h/0h/0h]${ZPUB}/<0;1>/*)`),
+        withChecksum(`wpkh([d34db33f/84h/0h/0h]${XPUB}/<0;1>/*)`),
+        'wpkh',
+        'mainnet',
+      ],
+      [`sh(wpkh(${YPUB}/0/*))`, `sh(wpkh(${XPUB}/0/*))`, 'sh-wpkh', 'mainnet'],
+      [withChecksum(`wpkh(${VPUB}/<0;1>/*)`), withChecksum(`wpkh(${TPUB}/<0;1>/*)`), 'wpkh', 'testnet4'],
+      [
+        `sh(wpkh([d34db33f/49h/1h/0h]${UPUB}/0/*))`,
+        `sh(wpkh([d34db33f/49h/1h/0h]${TPUB}/0/*))`,
+        'sh-wpkh',
+        'testnet4',
+      ],
+    ];
+    for (const [input, descriptor, scriptType, network] of cases) {
+      expect(recognizeWalletImport(input, network)).toEqual({ kind: 'descriptor', descriptor, scriptType });
+      expect(parseAccountDescriptor(input, network)).toEqual({ descriptor, scriptType });
+    }
+    // The checksum of the input is checked as it was written; a SLIP-132 key keeps its own script type.
+    const zpub = `wpkh(${ZPUB}/<0;1>/*)`;
+    expect(recognizeWalletImport(`${zpub}#${descriptorChecksum(`wpkh(${XPUB}/<0;1>/*)`)}`, 'mainnet')).toEqual(
+      unsupported('descriptor-checksum'),
+    );
+    expect(recognizeWalletImport(`tr(${ZPUB}/<0;1>/*)`, 'mainnet')).toEqual(unsupported('descriptor-not-supported'));
+    expect(recognizeWalletImport(`wpkh(${VPUB}/<0;1>/*)`, 'mainnet')).toEqual(unsupported('wrong-network'));
+  });
+
+  it('refuses descriptors longer than wallet-api takes (300 characters)', () => {
+    const long = `wsh(sortedmulti(2,${XPUB}/0/*,${XPUB}/1/*,${XPUB}/2/*))`;
+    expect(long.length).toBeGreaterThan(300);
+    expect(recognizeWalletImport(long, 'mainnet')).toEqual(unsupported('descriptor-not-supported'));
+    expect(recognizeWalletImport(`note(${'x'.repeat(300)})`, 'mainnet')).toEqual(unsupported('unknown'));
+    expect(() => parseAccountDescriptor('x'.repeat(301), 'mainnet')).toThrow(
+      expect.objectContaining({ code: 'invalid-descriptor' }),
+    );
+    // A real account descriptor is far below the limit.
+    expect(withChecksum(`sh(wpkh([d34db33f/49h/0h/0h]${XPUB}/<0;1>/*))`).length).toBeLessThan(200);
   });
 
   it('refuses descriptors with a private key, a wrong checksum, another kind or another network', () => {

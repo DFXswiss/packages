@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { createBase58check } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { wordlist as english } from '@scure/bip39/wordlists/english';
 import * as btc from '@scure/btc-signer';
@@ -94,7 +96,18 @@ const ACCOUNT_ORIGIN = /^\[[0-9a-fA-F]{8}(?:\/\d+['hH]){3}\]$/;
 /** Any other output descriptor (BIP-380 to BIP-386): recognised, but not a single-key account. */
 const OTHER_DESCRIPTOR = /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
 
-const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
+/** The longest descriptor wallet-api takes. */
+const MAX_DESCRIPTOR_LENGTH = 300;
+const base58check = createBase58check(sha256);
+/** SLIP-132 public versions and the standard BIP-32 version of their network (xpub, tpub). */
+const SLIP132_STANDARD_VERSION: Readonly<Record<number, number>> = Object.freeze({
+  0x049d7cb2: 0x0488b21e, // ypub -> xpub
+  0x04b24746: 0x0488b21e, // zpub -> xpub
+  0x044a5262: 0x043587cf, // upub -> tpub
+  0x045f1cf6: 0x043587cf, // vpub -> tpub
+});
+
+const DESCRIPTOR_SCRIPT_TYPE:Readonly<Record<string, ImportScriptType>> = Object.freeze({
   wpkh: 'wpkh',
   pkh: 'pkh',
   tr: 'tr',
@@ -208,8 +221,26 @@ function seedWords(tokens: string[]): string[] | undefined {
   return words.length > 0 && words.every((word) => WORD.test(word)) ? words : undefined;
 }
 
+/**
+ * The account key in the standard BIP-32 version: a SLIP-132 ypub/zpub becomes an xpub, a upub/vpub a tpub (same key
+ * bytes). wallet-api, like Bitcoin Core, takes descriptors over xpub/tpub only. Other keys stay as they are.
+ */
+function standardExtendedKey(key: string): string {
+  // The key passed `parseExtendedPublicKey`, so it decodes.
+  const payload = base58check.decode(key);
+  const version = SLIP132_STANDARD_VERSION[new DataView(payload.buffer, payload.byteOffset).getUint32(0)];
+  if (version === undefined) return key;
+  const standard = Uint8Array.from(payload);
+  new DataView(standard.buffer).setUint32(0, version);
+  return base58check.encode(standard);
+}
+
 function recognizeDescriptor(input: string, network: BitcoinNetwork): RecognizedImport {
   if (looksLikePlaintextSecret(input)) return unsupported('descriptor-private-key');
+  // wallet-api's limit; a single-key account descriptor is far shorter (about 170 characters).
+  if (input.length > MAX_DESCRIPTOR_LENGTH) {
+    return unsupported(OTHER_DESCRIPTOR.test(input) ? 'descriptor-not-supported' : 'unknown');
+  }
   const hash = input.lastIndexOf('#');
   const body = hash < 0 ? input : input.slice(0, hash);
   if (hash >= 0) {
@@ -234,7 +265,15 @@ function recognizeDescriptor(input: string, network: BitcoinNetwork): Recognized
     if (codeOf(error) === 'extended-key-script-type-conflict') return unsupported('descriptor-not-supported');
     return unsupported('unknown');
   }
-  return { kind: 'descriptor', descriptor: input, scriptType };
+  // A SLIP-132 key (exported so by some wallets) is sent as xpub/tpub with a new checksum; the input's was checked above.
+  const standard = standardExtendedKey(key);
+  if (standard === key) return { kind: 'descriptor', descriptor: input, scriptType };
+  const normalised = body.replace(key, standard);
+  return {
+    kind: 'descriptor',
+    descriptor: hash < 0 ? normalised : `${normalised}#${descriptorChecksum(normalised)}`,
+    scriptType,
+  };
 }
 
 /**
@@ -244,7 +283,8 @@ function recognizeDescriptor(input: string, network: BitcoinNetwork): Recognized
  * - `xpub`: an account xpub/ypub/zpub (tpub/upub/vpub) with or without its `[fingerprint/path]` origin; `scriptType`
  *   only when the origin's purpose or the SLIP-132 version fixes it (else wallet-api's candidates decide);
  * - `descriptor`: a single-key account descriptor `wpkh`, `tr`, `sh(wpkh)` or `pkh` over `[origin]xpub/<0;1>/*` or
- *   `/0/*`, its checksum checked when present;
+ *   `/0/*`, at most 300 characters, its checksum checked when present; a SLIP-132 key comes back as xpub/tpub with a
+ *   new checksum;
  * - `private-key`: a WIF key of the network;
  * - `seed`: BIP-39 recovery words (12 to 24, checksum valid; numbering is dropped), also a Standard SeedQR;
  * - `unsupported` with the reason otherwise.
