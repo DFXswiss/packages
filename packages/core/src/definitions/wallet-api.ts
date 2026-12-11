@@ -55,6 +55,8 @@ export const WalletApiUrl = {
   revokeFinish: 'wallet/revoke/finish',
   credentials: 'wallet/credentials',
   logout: 'wallet/logout',
+  // The reload secret of the session (`sessionReloadSecret`).
+  sessionReloadSecret: 'wallet/session/reload-secret',
   addresses: 'wallet/addresses',
   config: 'wallet/config',
   chains: 'wallet/chains',
@@ -416,6 +418,16 @@ export interface WalletAuthenticateFinishRequest {
 export interface WalletSessionResponse {
   token: string;
   accountId: string;
+}
+
+/**
+ * `POST /wallet/session/reload-secret` (bearer, switch `sessionReloadSecret`): the reload secret of the session of the
+ * token, 32 random bytes in base64url without padding, the same for the whole session. wallet-api hands it out only
+ * while the session is live (401 `SessionInvalid` afterwards) and erases it at sign-out and revocation. A device that
+ * keeps something over a page reload encrypts it under this secret as well, and holds the secret in memory only.
+ */
+export interface WalletSessionReloadSecret {
+  secret: string;
 }
 
 /** `POST /wallet/revoke/begin` (bearer). */

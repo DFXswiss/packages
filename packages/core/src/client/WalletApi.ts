@@ -69,6 +69,7 @@ import {
   WalletRevokeBeginResponse,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletSessionReloadSecret,
   WalletSessionResponse,
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
@@ -150,6 +151,15 @@ export class WalletApi {
    */
   async logout(token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.logout, method: 'POST' }, token);
+  }
+
+  /**
+   * The reload secret of the session (switch `sessionReloadSecret`): the same for the whole session, handed out only
+   * while it is live (401 `SessionInvalid` afterwards; 403 `WalletFeatureDisabled` while the switch is off). Keep it
+   * in memory only.
+   */
+  async sessionReloadSecret(token?: string): Promise<WalletSessionReloadSecret> {
+    return this.sessionCall({ url: WalletApiUrl.sessionReloadSecret, method: 'POST' }, token);
   }
 
   // --- Addresses --------------------------------------------------------------------------------------------
