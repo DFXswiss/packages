@@ -1,0 +1,345 @@
+import { HDKey } from '@scure/bip32';
+import { wordlist as english } from '@scure/bip39/wordlists/english';
+import * as btc from '@scure/btc-signer';
+import type { BitcoinNetwork } from '../config/environment';
+import {
+  BITCOIN_BASE58_VERSIONS,
+  BITCOIN_BIP32_VERSIONS,
+  BITCOIN_COIN_TYPE,
+  BITCOIN_HRP,
+  p2wpkhAddress,
+} from '../derivation/bitcoin-keys';
+import { descriptorChecksum } from '../derivation/descriptor';
+import { seedFromMnemonic } from '../derivation/v1';
+import { normalizeImportMnemonic } from '../imported-seed/bip39';
+import type { ImportScriptType } from '../imported-seed/script-types';
+import { wipeBytes } from '../util/bytes';
+import { WalletError } from '../util/errors';
+import { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif } from './keys';
+
+/**
+ * Recognition of what a user pastes, types or scans into the one "Add wallet" field (wallet-api `walletManagement`):
+ * addresses and BIP-21 URIs, account extended public keys, single-key account descriptors, WIF keys and BIP-39 words
+ * (also Standard SeedQR). Pure and offline: nothing is sent, logged or thrown with the input in a message.
+ */
+
+/** Why an input cannot be added. */
+export type UnsupportedImportReason =
+  | 'extended-private-key'
+  | 'wrong-network'
+  | 'descriptor-checksum'
+  | 'descriptor-not-supported'
+  | 'descriptor-private-key'
+  | 'seed-checksum'
+  | 'too-many-addresses'
+  | 'unknown';
+
+/** What an input is, as {@link recognizeWalletImport} reads it. */
+export type RecognizedImport =
+  | { kind: 'addresses'; addresses: string[] }
+  | { kind: 'xpub'; extendedKey: string; scriptType?: ImportScriptType }
+  | { kind: 'descriptor'; descriptor: string; scriptType: ImportScriptType }
+  | { kind: 'private-key'; wif: string }
+  | { kind: 'seed'; mnemonic: string; wordCount: number }
+  | { kind: 'unsupported'; reason: UnsupportedImportReason };
+
+/** The confirmation of an import: what it will add, without any secret. */
+export interface ImportPreview {
+  kind: RecognizedImport['kind'];
+  /** Whether the wallet can only be watched (no key on the device). */
+  watchOnly: boolean;
+  /** Lines to show; never a secret. */
+  summary: string[];
+}
+
+/** The most addresses one watch-only wallet takes (wallet-api). */
+const MAX_ADDRESSES = 50;
+/** What separates the entries of an address list. */
+const SEPARATORS = /[\s,;]+/u;
+/** One BIP-21 URI (any case of the scheme); the query, which may hold spaces in a label, is ignored. */
+const BIP21 = /^bitcoin:(?:\/\/)?([^?\s]*)(?:\?.*)?$/is;
+/** List numbering in front of a recovery word (`1.`, `2)`, `3:`, `4`). */
+const NUMBERING = /^\d+[.):]?/u;
+const WORD = /^\p{L}[\p{L}\p{M}]*$/u;
+/** Standard SeedQR: four digits per word index of the English list, 12 or 24 words. */
+const SEED_QR = /^(?:\d{48}|\d{96})$/;
+const NETWORKS = Object.keys(BITCOIN_HRP) as BitcoinNetwork[];
+const UPPER_BECH32 = /^(?:BC|TB|BCRT)1[0-9A-Z]+$/;
+
+// A single-key account descriptor: `[origin]key/<0;1>/*` or `key/0/*` inside wpkh, pkh, tr or sh(wpkh).
+const KEY = String.raw`(\[[0-9a-fA-F]{8}(?:/\d+['hH]?)*\])?([1-9A-HJ-NP-Za-km-z]+)/(?:<0;1>|0)/\*`;
+const SINGLE_KEY = new RegExp(String.raw`^(?:(wpkh|pkh|tr)\(${KEY}\)|sh\(wpkh\(${KEY}\)\))$`);
+/** The origin `parseExtendedPublicKey` checks: fingerprint and three hardened steps. */
+const ACCOUNT_ORIGIN = /^\[[0-9a-fA-F]{8}(?:\/\d+['hH]){3}\]$/;
+/** Any other output descriptor (BIP-380 to BIP-386): recognised, but not a single-key account. */
+const OTHER_DESCRIPTOR = /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
+
+const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
+  wpkh: 'wpkh',
+  pkh: 'pkh',
+  tr: 'tr',
+  sh: 'sh-wpkh',
+});
+
+const SCRIPT_TYPE_LABEL: Readonly<Record<ImportScriptType, string>> = Object.freeze({
+  wpkh: 'Native SegWit (BIP-84)',
+  tr: 'Taproot (BIP-86)',
+  'sh-wpkh': 'Nested SegWit (BIP-49)',
+  pkh: 'Legacy (BIP-44)',
+});
+
+function unsupported(reason: UnsupportedImportReason): RecognizedImport {
+  return { kind: 'unsupported', reason };
+}
+
+function codeOf(error: unknown): unknown {
+  return (error as { code?: unknown })?.code;
+}
+
+function btcNetwork(network: BitcoinNetwork) {
+  return { bech32: BITCOIN_HRP[network], ...BITCOIN_BASE58_VERSIONS[network] };
+}
+
+function isAddressOn(address: string, network: BitcoinNetwork): boolean {
+  try {
+    btc.Address(btcNetwork(network)).decode(address);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** An address of `network` (a BIP-21 URI gives its address; an upper-case bech32 address is read in lower case). */
+function checkAddress(
+  token: string,
+  network: BitcoinNetwork,
+): { address: string } | { reason: UnsupportedImportReason } {
+  const uri = BIP21.exec(token);
+  const text = uri ? uri[1] : token;
+  // A bech32 address in capitals (as QR codes carry it) is read in lower case; a base58 address keeps its case.
+  const address = UPPER_BECH32.test(text) ? text.toLowerCase() : text;
+  if (isAddressOn(address, network)) return { address };
+  return { reason: NETWORKS.some((other) => isAddressOn(address, other)) ? 'wrong-network' : 'unknown' };
+}
+
+function recognizeAddresses(tokens: string[], network: BitcoinNetwork): RecognizedImport {
+  const addresses = new Set<string>();
+  let wrongNetwork = false;
+  for (const token of tokens) {
+    const checked = checkAddress(token, network);
+    if ('address' in checked) addresses.add(checked.address);
+    else if (checked.reason === 'wrong-network') wrongNetwork = true;
+    else return unsupported('unknown');
+  }
+  if (wrongNetwork) return unsupported('wrong-network');
+  if (addresses.size > MAX_ADDRESSES) return unsupported('too-many-addresses');
+  return { kind: 'addresses', addresses: [...addresses] };
+}
+
+/** An extended key or a WIF key, or undefined when the token is neither. */
+function recognizeKey(token: string, network: BitcoinNetwork): RecognizedImport | undefined {
+  try {
+    const parsed = parseExtendedPublicKey(token, network);
+    // Only an origin or a SLIP-132 version fixes the type; otherwise the parser's default `pkh` is no statement.
+    const fixed = token.startsWith('[') || parsed.scriptType !== 'pkh';
+    return { kind: 'xpub', extendedKey: parsed.extendedKey, ...(fixed ? { scriptType: parsed.scriptType } : {}) };
+  } catch (error) {
+    if (codeOf(error) === 'extended-private-key') return unsupported('extended-private-key');
+    if (codeOf(error) === 'extended-key-wrong-network') return unsupported('wrong-network');
+    if (codeOf(error) === 'extended-key-script-type-conflict') return unsupported('unknown');
+  }
+  try {
+    wipeBytes(parseWif(token, network).privateKey);
+    return { kind: 'private-key', wif: token };
+  } catch (error) {
+    if (codeOf(error) === 'private-key-wrong-network') return unsupported('wrong-network');
+  }
+  return undefined;
+}
+
+function recognizeSeed(text: string): RecognizedImport {
+  try {
+    const { mnemonic, wordCount } = normalizeImportMnemonic(text);
+    return { kind: 'seed', mnemonic, wordCount };
+  } catch (error) {
+    // An Electrum seed fails the BIP-39 checksum as well.
+    const code = codeOf(error);
+    return unsupported(code === 'mnemonic-checksum' || code === 'mnemonic-electrum' ? 'seed-checksum' : 'unknown');
+  }
+}
+
+function recognizeSeedQr(digits: string): RecognizedImport {
+  const words = (digits.match(/\d{4}/g) as string[]).map((group) => english[Number(group)]);
+  if (words.some((word) => word === undefined)) return unsupported('unknown');
+  return recognizeSeed(words.join(' '));
+}
+
+/** The words of a list of recovery words (numbering dropped), or undefined when an entry is no word. */
+function seedWords(tokens: string[]): string[] | undefined {
+  const words = tokens.map((token) => token.replace(NUMBERING, '')).filter((word) => word.length > 0);
+  return words.length > 0 && words.every((word) => WORD.test(word)) ? words : undefined;
+}
+
+function recognizeDescriptor(input: string, network: BitcoinNetwork): RecognizedImport {
+  if (looksLikePlaintextSecret(input)) return unsupported('descriptor-private-key');
+  const hash = input.lastIndexOf('#');
+  const body = hash < 0 ? input : input.slice(0, hash);
+  if (hash >= 0) {
+    let expected: string;
+    try {
+      expected = descriptorChecksum(body);
+    } catch {
+      return unsupported('unknown');
+    }
+    if (input.slice(hash + 1) !== expected) return unsupported('descriptor-checksum');
+  }
+  const match = SINGLE_KEY.exec(body);
+  if (!match) return unsupported(OTHER_DESCRIPTOR.test(body) ? 'descriptor-not-supported' : 'unknown');
+  const scriptType = DESCRIPTOR_SCRIPT_TYPE[match[1] ?? 'sh'];
+  const origin = match[2] ?? match[4];
+  const key = (match[3] ?? match[5]) as string;
+  try {
+    // The origin is checked where the parser reads it (fingerprint and three hardened steps); wallet-api decides others.
+    parseExtendedPublicKey(origin && ACCOUNT_ORIGIN.test(origin) ? `${origin}${key}` : key, network, scriptType);
+  } catch (error) {
+    if (codeOf(error) === 'extended-key-wrong-network') return unsupported('wrong-network');
+    if (codeOf(error) === 'extended-key-script-type-conflict') return unsupported('descriptor-not-supported');
+    return unsupported('unknown');
+  }
+  return { kind: 'descriptor', descriptor: input, scriptType };
+}
+
+/**
+ * What a pasted, typed or scanned text is, for `bitcoinNetwork`:
+ * - `addresses`: 1 to 50 addresses of the network, separated by whitespace, `,` or `;`, duplicates merged; a BIP-21
+ *   `bitcoin:` URI (any case, query ignored) gives its address;
+ * - `xpub`: an account xpub/ypub/zpub (tpub/upub/vpub) with or without its `[fingerprint/path]` origin; `scriptType`
+ *   only when the origin's purpose or the SLIP-132 version fixes it (else wallet-api's candidates decide);
+ * - `descriptor`: a single-key account descriptor `wpkh`, `tr`, `sh(wpkh)` or `pkh` over `[origin]xpub/<0;1>/*` or
+ *   `/0/*`, its checksum checked when present;
+ * - `private-key`: a WIF key of the network;
+ * - `seed`: BIP-39 recovery words (12 to 24, checksum valid; numbering is dropped), also a Standard SeedQR;
+ * - `unsupported` with the reason otherwise.
+ * Nothing is sent or logged; no error carries the input.
+ */
+export function recognizeWalletImport(text: string, bitcoinNetwork: BitcoinNetwork): RecognizedImport {
+  const input = typeof text === 'string' ? text.trim() : '';
+  if (input.length === 0) return unsupported('unknown');
+  if (/^\d+$/.test(input)) return SEED_QR.test(input) ? recognizeSeedQr(input) : unsupported('unknown');
+  if (input.includes('(')) return recognizeDescriptor(input, bitcoinNetwork);
+  const tokens = BIP21.test(input) ? [input] : input.split(SEPARATORS).filter((token) => token.length > 0);
+  if (tokens.length === 1) {
+    const key = recognizeKey(tokens[0], bitcoinNetwork);
+    if (key) return key;
+  }
+  const words = seedWords(tokens);
+  if (words) return recognizeSeed(words.join(' '));
+  return recognizeAddresses(tokens, bitcoinNetwork);
+}
+
+/**
+ * Checks a single-key account descriptor before it is sent (`WalletManagement.addDescriptor`): a private key in it is
+ * `plaintext-secret-refused`, a wrong checksum `descriptor-checksum`, another kind (e.g. multisig)
+ * `descriptor-not-supported`, a key of another network `extended-key-wrong-network`, anything else
+ * `invalid-descriptor`. No message carries the input.
+ */
+export function parseAccountDescriptor(
+  input: string,
+  bitcoinNetwork: BitcoinNetwork,
+): { descriptor: string; scriptType: ImportScriptType } {
+  const recognized = recognizeDescriptor(typeof input === 'string' ? input.trim() : '', bitcoinNetwork);
+  if (recognized.kind === 'descriptor') return { descriptor: recognized.descriptor, scriptType: recognized.scriptType };
+  switch ((recognized as { reason: UnsupportedImportReason }).reason) {
+    case 'descriptor-private-key':
+      throw new WalletError('plaintext-secret-refused', 'This descriptor holds a private key: it is not sent');
+    case 'descriptor-checksum':
+      throw new WalletError('descriptor-checksum', 'The descriptor does not match its checksum');
+    case 'descriptor-not-supported':
+      throw new WalletError('descriptor-not-supported', 'Only single-key account descriptors can be added');
+    case 'wrong-network':
+      throw new WalletError('extended-key-wrong-network', 'This key belongs to another network');
+    default:
+      throw new WalletError('invalid-descriptor', 'This is not an account descriptor');
+  }
+}
+
+/** First 8 and last 6 characters of a key, for the confirmation. */
+function shorten(key: string): string {
+  return `${key.slice(0, 8)}...${key.slice(-6)}`;
+}
+
+function scriptTypeLine(scriptType: ImportScriptType | undefined): string[] {
+  return scriptType ? [`Script type: ${SCRIPT_TYPE_LABEL[scriptType]}`] : [];
+}
+
+/** The first BIP-84 receive address of recovery words without passphrase. */
+function firstSeedAddress(mnemonic: string, network: BitcoinNetwork): string {
+  const seed = seedFromMnemonic(normalizeImportMnemonic(mnemonic).mnemonic, '');
+  const root = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
+  try {
+    return p2wpkhAddress(root.derive(`m/84'/${BITCOIN_COIN_TYPE[network]}'/0'/0/0`).publicKey as Uint8Array, network);
+  } finally {
+    root.wipePrivateData();
+    wipeBytes(seed);
+  }
+}
+
+/** The address of a WIF key: P2WPKH for a compressed key, P2PKH for an uncompressed one (as wallet-api watches it). */
+function privateKeyAddress(wif: string, network: BitcoinNetwork): string {
+  const { privateKey, publicKey, compressed } = parseWif(wif, network);
+  wipeBytes(privateKey);
+  return compressed ? p2wpkhAddress(publicKey, network) : (btc.p2pkh(publicKey, btcNetwork(network)).address as string);
+}
+
+/**
+ * What an import will add, for the confirmation: never the secret. Seed: the word count and the first BIP-84 receive
+ * address; WIF: its address; xpub and descriptor: the key shortened and the script type when known; addresses: their
+ * count and the first one.
+ */
+export function importPreview(recognized: RecognizedImport, bitcoinNetwork: BitcoinNetwork): ImportPreview {
+  switch (recognized.kind) {
+    case 'addresses': {
+      const count = recognized.addresses.length;
+      return {
+        kind: 'addresses',
+        watchOnly: true,
+        summary: [`${count} ${count === 1 ? 'address' : 'addresses'}`, `First address: ${recognized.addresses[0]}`],
+      };
+    }
+    case 'xpub':
+      return {
+        kind: 'xpub',
+        watchOnly: true,
+        summary: [
+          `Extended public key: ${shorten(recognized.extendedKey.replace(/^\[[^\]]*\]/, ''))}`,
+          ...scriptTypeLine(recognized.scriptType),
+        ],
+      };
+    case 'descriptor': {
+      const match = SINGLE_KEY.exec(recognized.descriptor.replace(/#.*$/s, ''));
+      const key = match ? ((match[3] ?? match[5]) as string) : recognized.descriptor;
+      return {
+        kind: 'descriptor',
+        watchOnly: true,
+        summary: [`Descriptor key: ${shorten(key)}`, ...scriptTypeLine(recognized.scriptType)],
+      };
+    }
+    case 'private-key':
+      return {
+        kind: 'private-key',
+        watchOnly: false,
+        summary: [`Address: ${privateKeyAddress(recognized.wif, bitcoinNetwork)}`],
+      };
+    case 'seed':
+      return {
+        kind: 'seed',
+        watchOnly: false,
+        summary: [
+          `${recognized.wordCount} recovery words`,
+          `First address: ${firstSeedAddress(recognized.mnemonic, bitcoinNetwork)}`,
+        ],
+      };
+    default:
+      return { kind: 'unsupported', watchOnly: true, summary: [] };
+  }
+}

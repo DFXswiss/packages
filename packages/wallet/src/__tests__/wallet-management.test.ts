@@ -2,8 +2,9 @@ import { sha256 } from '@noble/hashes/sha2';
 import { HDKey } from '@scure/bip32';
 import { createBase58check } from '@scure/base';
 import {
+  BitcoinNetwork,
   ImportedWallets,
-  SlotKey,
+  SecretSlotKey,
   WalletManagement,
   buildPrivateKeyWalletRequest,
   decodePrivateKeyPlaintext,
@@ -22,18 +23,31 @@ const ACCOUNT = '00000000-0000-4000-8000-0000000000a1';
 const KEY = new Uint8Array(32).fill(0x22);
 const WIF = createBase58check(sha256).encode(concatBytes(new Uint8Array([0xef]), KEY, new Uint8Array([1])));
 const TPUB = HDKey.fromMasterSeed(new Uint8Array(32).fill(1), BITCOIN_BIP32_VERSIONS.testnet4).derive("m/84'/1'/0'");
+const MAINNET_XPUB = HDKey.fromMasterSeed(new Uint8Array(32).fill(1), BITCOIN_BIP32_VERSIONS.mainnet).derive(
+  "m/84'/0'/0'",
+).publicExtendedKey;
+const SEED_WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 
 const passkey = (fill = 3, credentialId = 'Y3JlZA') =>
   deriveSlotKey({ prfOutput: new Uint8Array(32).fill(fill), walletAccountId: ACCOUNT, credentialId });
 
-async function setup(slotKey?: SlotKey | null) {
+const passwordKey = () =>
+  derivePassphraseKey({
+    password: 'a long password',
+    kdf: newPassphraseKdf(),
+    walletAccountId: ACCOUNT,
+    argon2id: async () => new Uint8Array(32).fill(4),
+  });
+
+async function setup(slotKey?: SecretSlotKey | null, network: BitcoinNetwork = 'testnet4') {
   const server = new FakeWalletServer();
   const key = slotKey === null ? undefined : (slotKey ?? (await passkey()));
   const management = new WalletManagement(
     {
       api: server.api,
-      blockchain: 'BitcoinTestnet4',
-      bitcoinNetwork: 'testnet4',
+      blockchain: network === 'regtest' ? 'BitcoinRegtest' : 'BitcoinTestnet4',
+      bitcoinNetwork: network,
+      env: 'dev',
       now: () => new Date('2026-12-08T00:00:00.000Z'),
     },
     { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: key },
@@ -147,13 +161,8 @@ describe('buildPrivateKeyWalletRequest', () => {
     expect(opened.createdAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
-  it('refuses a password key, which wallet-api does not take on private keys, before anything is sent', async () => {
-    const password = await derivePassphraseKey({
-      password: 'a long password',
-      kdf: newPassphraseKdf(),
-      walletAccountId: ACCOUNT,
-      argon2id: async () => new Uint8Array(32).fill(4),
-    });
+  it('takes a password key like a passkey key; wallet-api decides whether it stores it', async () => {
+    const password = await passwordKey();
     const base = {
       wif: WIF,
       name: 'Paper key',
@@ -161,19 +170,30 @@ describe('buildPrivateKeyWalletRequest', () => {
       bitcoinNetwork: 'testnet4' as const,
       walletAccountId: ACCOUNT,
     };
-    await expect(buildPrivateKeyWalletRequest({ ...base, slotKeys: [password] })).rejects.toMatchObject({
-      code: 'private-key-needs-passkey',
-    });
+    const request = await buildPrivateKeyWalletRequest({ ...base, slotKeys: [password] });
+    expect(request.slots).toEqual([expect.objectContaining({ kind: 'passphrase' })]);
     await expect(
-      buildPrivateKeyWalletRequest({ ...base, slotKeys: [await passkey(), password] }),
-    ).rejects.toMatchObject({
-      code: 'private-key-needs-passkey',
+      decryptPrivateKeyWallet({
+        walletAccountId: ACCOUNT,
+        id: request.id,
+        secret: request as never,
+        slotKey: password,
+      }),
+    ).resolves.toMatchObject({ wif: WIF, name: 'Paper key' });
+    const both = await buildPrivateKeyWalletRequest({ ...base, slotKeys: [await passkey(), password] });
+    expect(both.slots.map((slot) => slot.kind)).toEqual(['passkey-prf', 'passphrase']);
+
+    // A password account adds it through WalletManagement; while wallet-api's `passwordWallet` is off it answers 400.
+    const { server, management } = await setup(password);
+    await expect(management.addPrivateKey({ wif: WIF, name: 'Paper key' })).resolves.toMatchObject({
+      kind: 'private-key',
     });
-    // The stand-in answers such a request as wallet-api#93 does.
-    const server = new FakeWalletServer();
-    const request = await buildPrivateKeyWalletRequest({ ...base, slotKeys: [await passkey()] });
-    const slot = { ...request.slots[0], kind: 'passphrase' } as never;
-    await expect(server.api.createPrivateKeyWallet({ ...request, slots: [slot] }, 't')).rejects.toMatchObject({
+    await expect(management.revealPrivateKey(server.wallets[0].id as string)).resolves.toEqual({
+      wif: WIF,
+      name: 'Paper key',
+    });
+    server.passwordWallet = false;
+    await expect(management.addPrivateKey({ wif: WIF, name: 'Paper key' })).rejects.toMatchObject({
       code: 'SlotKindNotSupported',
     });
   });
@@ -302,6 +322,97 @@ describe('WalletManagement', () => {
     await expect(locked.management.addPrivateKey({ wif: WIF, name: 'a' })).rejects.toMatchObject({
       code: 'wallet-locked',
     });
+  });
+
+  it('adds a descriptor wallet after checking it, and refuses one with a private key', async () => {
+    const { server, management } = await setup();
+    const descriptor = `wpkh([d34db33f/84h/1h/0h]${TPUB.publicExtendedKey}/<0;1>/*)`;
+    await expect(management.addDescriptor(` ${descriptor} `)).resolves.toMatchObject({ kind: 'xpub' });
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor });
+    expect(server.requests[server.requests.length - 1].url).toMatch(/\/v1\/wallet\/wallets\/descriptor$/);
+
+    const sent = server.requests.length;
+    for (const [input, code] of [
+      [`wpkh(${TPUB.privateExtendedKey}/<0;1>/*)`, 'plaintext-secret-refused'],
+      [`${descriptor}#aaaaaaaa`, 'descriptor-checksum'],
+      [`wsh(multi(1,${TPUB.publicExtendedKey}/0/*))`, 'descriptor-not-supported'],
+      [`wpkh(${MAINNET_XPUB}/<0;1>/*)`, 'extended-key-wrong-network'],
+      ['wpkh(tpub1234/0/*)', 'invalid-descriptor'],
+      ['wallet(x)', 'invalid-descriptor'],
+      [5 as unknown as string, 'invalid-descriptor'],
+    ]) {
+      await expect(management.addDescriptor(input)).rejects.toMatchObject({ code });
+    }
+    expect(server.requests).toHaveLength(sent);
+  });
+
+  it('asks wallet-api for the script types of a bare account key', async () => {
+    const { server, management } = await setup();
+    const answer = {
+      candidates: [
+        {
+          scriptType: 'wpkh',
+          descriptor: 'wpkh(tpub/<0;1>/*)#x',
+          state: 'used',
+          txCount: 1,
+          balance: { confirmed: 1, unconfirmed: 0, total: 1 },
+        },
+      ],
+      complete: true,
+    };
+    server.candidates = answer;
+    await expect(management.xpubCandidates(` ${TPUB.publicExtendedKey} `)).resolves.toEqual(answer);
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', extendedKey: TPUB.publicExtendedKey });
+    expect(server.requests[server.requests.length - 1].url).toMatch(/\/v1\/wallet\/wallets\/xpub\/candidates$/);
+    const sent = server.requests.length;
+    await expect(management.xpubCandidates(TPUB.privateExtendedKey)).rejects.toMatchObject({
+      code: 'extended-private-key',
+    });
+    expect(server.requests).toHaveLength(sent);
+  });
+
+  it.each([
+    ['a passkey (PRF) key', () => passkey()],
+    ['a password key', () => passwordKey()],
+  ])('adds recovery words encrypted under %s', async (_name, key) => {
+    const slotKey = await key();
+    const { server, management } = await setup(slotKey);
+    await expect(
+      management.addSeed({ mnemonic: SEED_WORDS, passphrase: 'extra', name: 'Old wallet' }),
+    ).resolves.toMatchObject({ readable: true, name: 'Old wallet', wordCount: 12, hasPassphrase: true });
+    expect(server.importedSeeds).toHaveLength(1);
+    expect(server.importedSeeds[0].slots).toEqual([expect.objectContaining({ kind: slotKey.kind })]);
+    expect(server.requests.some((request) => (request.body ?? '').includes('legal winner'))).toBe(false);
+    const imports = new ImportedWallets(
+      { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+      { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey },
+    );
+    await expect(imports.revealWords(server.importedSeeds[0].id as string)).resolves.toEqual({
+      words: SEED_WORDS.split(' '),
+      passphrase: 'extra',
+    });
+  });
+
+  it('adds recovery words on regtest with the environment it is given', async () => {
+    const { server, management } = await setup(undefined, 'regtest');
+    await management.addSeed({ mnemonic: SEED_WORDS, name: 'Regtest' });
+    expect(server.importedSeeds).toHaveLength(1);
+  });
+
+  it('refuses recovery words while locked and drops an add that a lock overtook', async () => {
+    const locked = await setup(null);
+    await expect(locked.management.addSeed({ mnemonic: SEED_WORDS, name: 'a' })).rejects.toMatchObject({
+      code: 'wallet-locked',
+    });
+    const { server, management } = await setup();
+    const adding = management.addSeed({ mnemonic: SEED_WORDS, name: 'a' });
+    management.wipe();
+    await expect(adding).rejects.toMatchObject({ code: 'wallet-locked' });
+    expect(server.importedSeeds).toEqual([]);
+    const again = await setup();
+    await expect(
+      again.management.addSeed({ mnemonic: SEED_WORDS.replace('yellow', 'winner'), name: 'a' }),
+    ).rejects.toMatchObject({ code: 'mnemonic-checksum' });
   });
 
   it('tells a pending payment apart when a wallet cannot be removed', async () => {

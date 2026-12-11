@@ -24,6 +24,10 @@ export class FakeWalletServer {
   addresses: { chain: string; address: string }[] = [];
   /** Routes answered with 403 `WalletFeatureDisabled`. */
   readonly disabled = new Set<string>();
+  /** wallet-api's switch `passwordWallet`: while off, a private key under a passphrase slot is refused. */
+  passwordWallet = true;
+  /** The answer of `POST wallets/xpub/candidates`. */
+  candidates: Json = { candidates: [], complete: true };
   /** The last password change wallet-api took. */
   passwordChange?: Json;
 
@@ -114,8 +118,8 @@ export class FakeWalletServer {
     }
     if (route === 'GET wallets') return this.answer(200, { items: this.wallets });
     if (route === 'POST wallets/private-key') {
-      // As wallet-api#93: private keys take passkey slots only.
-      if ((data.slots as Json[]).some((slot) => slot.kind !== 'passkey-prf')) {
+      // As wallet-api: passphrase slots only while its switch `passwordWallet` is on.
+      if (!this.passwordWallet && (data.slots as Json[]).some((slot) => slot.kind !== 'passkey-prf')) {
         return this.answer(400, { statusCode: 400, code: 'SlotKindNotSupported', message: 'Slot kind not supported' });
       }
       const { payload, slots } = this.stored(data);
@@ -123,11 +127,13 @@ export class FakeWalletServer {
       this.wallets.push(wallet);
       return this.answer(201, wallet);
     }
-    if (route === 'POST wallets/xpub' || route === 'POST wallets/addresses') {
+    if (route === 'POST wallets/xpub/candidates') return this.answer(200, this.candidates);
+    if (route === 'POST wallets/xpub' || route === 'POST wallets/addresses' || route === 'POST wallets/descriptor') {
       const wallet = {
         id: `w-${this.wallets.length}`,
-        kind: route.endsWith('xpub') ? 'xpub' : 'address',
+        kind: route.endsWith('addresses') ? 'address' : 'xpub',
         secret: null,
+        ...(route.endsWith('descriptor') ? { descriptor: data.descriptor } : {}),
       };
       this.wallets.push(wallet);
       return this.answer(201, wallet);

@@ -1,0 +1,276 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { createBase58check } from '@scure/base';
+import { HDKey } from '@scure/bip32';
+import { wordlist as english } from '@scure/bip39/wordlists/english';
+// Through the package root, as the app uses them (CONTRIBUTING, "Adding or changing an API call").
+import {
+  descriptorChecksum,
+  importAddress,
+  importPreview,
+  recognizeWalletImport,
+  type ImportPreview,
+  type RecognizedImport,
+  type UnsupportedImportReason,
+} from '../index';
+import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
+import { concatBytes } from '../util/bytes';
+
+const base58check = createBase58check(sha256);
+
+const MAIN_ROOT = HDKey.fromMasterSeed(new Uint8Array(32).fill(7), BITCOIN_BIP32_VERSIONS.mainnet);
+const TEST_ROOT = HDKey.fromMasterSeed(new Uint8Array(32).fill(7), BITCOIN_BIP32_VERSIONS.testnet4);
+const XPUB = MAIN_ROOT.derive("m/84'/0'/0'").publicExtendedKey;
+const XPRV = MAIN_ROOT.derive("m/84'/0'/0'").privateExtendedKey;
+const TPUB = TEST_ROOT.derive("m/84'/1'/0'").publicExtendedKey;
+
+/** The same key under another SLIP-132 version (ypub, zpub, …). */
+function withVersion(key: string, version: number): string {
+  const payload = Uint8Array.from(base58check.decode(key));
+  payload.set([version >>> 24, (version >>> 16) & 0xff, (version >>> 8) & 0xff, version & 0xff], 0);
+  return base58check.encode(payload);
+}
+const YPUB = withVersion(XPUB, 0x049d7cb2);
+const ZPUB = withVersion(XPUB, 0x04b24746);
+
+const KEY = new Uint8Array(32).fill(0x44);
+const wif = (version: number, compressed = true) =>
+  base58check.encode(concatBytes(new Uint8Array([version]), KEY, new Uint8Array(compressed ? [1] : [])));
+const MAIN_WIF = wif(0x80);
+const MAIN_WIF_UNCOMPRESSED = wif(0x80, false);
+const TEST_WIF = wif(0xef);
+
+const BC1 = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+const TB1 = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
+const P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
+const P2SH = '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy';
+
+const WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
+const ABOUT = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const ART = `${'abandon '.repeat(23)}art`;
+
+const seedQr = (words: string) =>
+  words
+    .split(' ')
+    .map((word) => String(english.indexOf(word)).padStart(4, '0'))
+    .join('');
+
+const unsupported = (reason: UnsupportedImportReason): RecognizedImport => ({ kind: 'unsupported', reason });
+
+function withChecksum(descriptor: string): string {
+  return `${descriptor}#${descriptorChecksum(descriptor)}`;
+}
+
+describe('recognizeWalletImport', () => {
+  it('reads addresses of the network, BIP-21 URIs and lists, and merges duplicates', () => {
+    expect(recognizeWalletImport(` ${BC1} `, 'mainnet')).toEqual({ kind: 'addresses', addresses: [BC1] });
+    expect(recognizeWalletImport(BC1.toUpperCase(), 'mainnet')).toEqual({ kind: 'addresses', addresses: [BC1] });
+    expect(recognizeWalletImport(`BITCOIN:${BC1.toUpperCase()}?amount=0.1&label=My Wallet`, 'mainnet')).toEqual({
+      kind: 'addresses',
+      addresses: [BC1],
+    });
+    expect(recognizeWalletImport(`bitcoin://${P2PKH}`, 'mainnet')).toEqual({ kind: 'addresses', addresses: [P2PKH] });
+    expect(recognizeWalletImport(`${BC1}, ${P2PKH};${P2SH}\n bitcoin:${BC1}`, 'mainnet')).toEqual({
+      kind: 'addresses',
+      addresses: [BC1, P2PKH, P2SH],
+    });
+    expect(recognizeWalletImport(TB1, 'testnet4')).toEqual({ kind: 'addresses', addresses: [TB1] });
+  });
+
+  it('refuses addresses of another network, unknown entries and more than 50 addresses', () => {
+    expect(recognizeWalletImport(TB1, 'mainnet')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport(`${BC1} ${TB1}`, 'mainnet')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport(`${TB1} ${BC1}`, 'testnet4')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport(`${BC1} abc123`, 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport(`${TB1} abc123`, 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport('bitcoin:?lightning=lnbc1', 'mainnet')).toEqual(unsupported('unknown'));
+    const many = Array.from({ length: 51 }, (_, index) =>
+      importAddress({ scriptType: 'wpkh', xpub: XPUB }, 'mainnet', 0, index),
+    );
+    expect(recognizeWalletImport(many.join('\n'), 'mainnet')).toEqual(unsupported('too-many-addresses'));
+    expect(recognizeWalletImport([...many.slice(0, 50), many[0]].join(' '), 'mainnet')).toMatchObject({
+      kind: 'addresses',
+      addresses: many.slice(0, 50),
+    });
+  });
+
+  it('reads account keys with the script type only where the origin or version fixes it', () => {
+    expect(recognizeWalletImport(XPUB, 'mainnet')).toEqual({ kind: 'xpub', extendedKey: XPUB });
+    expect(recognizeWalletImport(`bitcoin:${XPUB}`, 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport(YPUB, 'mainnet')).toEqual({ kind: 'xpub', extendedKey: YPUB, scriptType: 'sh-wpkh' });
+    expect(recognizeWalletImport(ZPUB, 'mainnet')).toEqual({ kind: 'xpub', extendedKey: ZPUB, scriptType: 'wpkh' });
+    expect(recognizeWalletImport(`[d34db33f/44'/0'/0']${XPUB}`, 'mainnet')).toEqual({
+      kind: 'xpub',
+      extendedKey: `[d34db33f/44'/0'/0']${XPUB}`,
+      scriptType: 'pkh',
+    });
+    expect(recognizeWalletImport(`[d34db33f/86h/0h/0h]${XPUB}`, 'mainnet')).toEqual({
+      kind: 'xpub',
+      extendedKey: `[d34db33f/86h/0h/0h]${XPUB}`,
+      scriptType: 'tr',
+    });
+    expect(recognizeWalletImport(TPUB, 'testnet4')).toEqual({ kind: 'xpub', extendedKey: TPUB });
+    expect(recognizeWalletImport(TPUB, 'regtest')).toEqual({ kind: 'xpub', extendedKey: TPUB });
+  });
+
+  it('refuses private extended keys, keys of another network and keys whose sources disagree', () => {
+    expect(recognizeWalletImport(XPRV, 'mainnet')).toEqual(unsupported('extended-private-key'));
+    expect(recognizeWalletImport(TPUB, 'mainnet')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport(`[d34db33f/84'/0'/0']${YPUB}`, 'mainnet')).toEqual(unsupported('unknown'));
+  });
+
+  it('reads WIF keys of the network', () => {
+    expect(recognizeWalletImport(` ${MAIN_WIF} `, 'mainnet')).toEqual({ kind: 'private-key', wif: MAIN_WIF });
+    expect(recognizeWalletImport(MAIN_WIF_UNCOMPRESSED, 'mainnet')).toEqual({
+      kind: 'private-key',
+      wif: MAIN_WIF_UNCOMPRESSED,
+    });
+    expect(recognizeWalletImport(TEST_WIF, 'regtest')).toEqual({ kind: 'private-key', wif: TEST_WIF });
+    expect(recognizeWalletImport(TEST_WIF, 'mainnet')).toEqual(unsupported('wrong-network'));
+  });
+
+  it('reads recovery words, also numbered or separated by commas, and checks their checksum', () => {
+    const seed = { kind: 'seed', mnemonic: WORDS, wordCount: 12 };
+    expect(recognizeWalletImport(WORDS, 'mainnet')).toEqual(seed);
+    expect(recognizeWalletImport(WORDS.toUpperCase().split(' ').join(',\n'), 'mainnet')).toEqual(seed);
+    expect(
+      recognizeWalletImport(
+        WORDS.split(' ')
+          .map((word, index) => `${index + 1}. ${word}`)
+          .join('\n'),
+        'mainnet',
+      ),
+    ).toEqual(seed);
+    expect(recognizeWalletImport(ART, 'mainnet')).toEqual({ kind: 'seed', mnemonic: ART, wordCount: 24 });
+    expect(recognizeWalletImport(WORDS.replace('yellow', 'legal'), 'mainnet')).toEqual(unsupported('seed-checksum'));
+    expect(recognizeWalletImport(WORDS.split(' ').slice(0, 11).join(' '), 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport('hello', 'mainnet')).toEqual(unsupported('unknown'));
+  });
+
+  it('reads a Standard SeedQR of 12 and 24 words', () => {
+    expect(recognizeWalletImport(seedQr(WORDS), 'mainnet')).toEqual({ kind: 'seed', mnemonic: WORDS, wordCount: 12 });
+    expect(recognizeWalletImport(seedQr(ART), 'testnet4')).toEqual({ kind: 'seed', mnemonic: ART, wordCount: 24 });
+    expect(recognizeWalletImport(seedQr(WORDS.replace('yellow', 'legal')), 'mainnet')).toEqual(
+      unsupported('seed-checksum'),
+    );
+    expect(recognizeWalletImport('9999'.repeat(12), 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport('1'.repeat(47), 'mainnet')).toEqual(unsupported('unknown'));
+  });
+
+  it('reads single-key account descriptors with or without checksum', () => {
+    const wpkh = `wpkh([d34db33f/84h/0h/0h]${XPUB}/<0;1>/*)`;
+    expect(recognizeWalletImport(wpkh, 'mainnet')).toEqual({
+      kind: 'descriptor',
+      descriptor: wpkh,
+      scriptType: 'wpkh',
+    });
+    expect(recognizeWalletImport(` ${withChecksum(wpkh)} `, 'mainnet')).toEqual({
+      kind: 'descriptor',
+      descriptor: withChecksum(wpkh),
+      scriptType: 'wpkh',
+    });
+    for (const [descriptor, scriptType] of [
+      [`sh(wpkh([d34db33f/49'/0'/0']${XPUB}/0/*))`, 'sh-wpkh'],
+      [`tr(${XPUB}/<0;1>/*)`, 'tr'],
+      [`pkh([d34db33f]${XPUB}/0/*)`, 'pkh'],
+      [`wpkh(${ZPUB}/0/*)`, 'wpkh'],
+      [`wpkh([d34db33f/84h/1h/0h]${TPUB}/<0;1>/*)`, 'wpkh'],
+    ]) {
+      expect(recognizeWalletImport(descriptor, descriptor.includes('tpub') ? 'testnet4' : 'mainnet')).toEqual({
+        kind: 'descriptor',
+        descriptor,
+        scriptType,
+      });
+    }
+  });
+
+  it('refuses descriptors with a private key, a wrong checksum, another kind or another network', () => {
+    const wpkh = `wpkh(${XPUB}/<0;1>/*)`;
+    expect(recognizeWalletImport(`wpkh(${XPRV}/<0;1>/*)`, 'mainnet')).toEqual(unsupported('descriptor-private-key'));
+    expect(recognizeWalletImport(`wpkh(${MAIN_WIF})`, 'mainnet')).toEqual(unsupported('descriptor-private-key'));
+    expect(recognizeWalletImport(`${wpkh}#qqqqqqqq`, 'mainnet')).toEqual(unsupported('descriptor-checksum'));
+    expect(recognizeWalletImport('wpkh(é)#qqqqqqqq', 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport(withChecksum(`wsh(sortedmulti(2,${XPUB}/0/*,${XPUB}/1/*))`), 'mainnet')).toEqual(
+      unsupported('descriptor-not-supported'),
+    );
+    expect(recognizeWalletImport(`addr(${BC1})`, 'mainnet')).toEqual(unsupported('descriptor-not-supported'));
+    expect(recognizeWalletImport(`tr([d34db33f/84h/0h/0h]${XPUB}/<0;1>/*)`, 'mainnet')).toEqual(
+      unsupported('descriptor-not-supported'),
+    );
+    expect(recognizeWalletImport(`wpkh(${TPUB}/<0;1>/*)`, 'mainnet')).toEqual(unsupported('wrong-network'));
+    expect(recognizeWalletImport('wpkh(xpub1234/0/*)', 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport('see (below)', 'mainnet')).toEqual(unsupported('unknown'));
+  });
+
+  it('answers unknown for empty and non-text input', () => {
+    expect(recognizeWalletImport('  ', 'mainnet')).toEqual(unsupported('unknown'));
+    expect(recognizeWalletImport(undefined as unknown as string, 'mainnet')).toEqual(unsupported('unknown'));
+  });
+});
+
+describe('importPreview', () => {
+  const preview = (input: string, network: 'mainnet' | 'testnet4' = 'mainnet'): ImportPreview =>
+    importPreview(recognizeWalletImport(input, network), network);
+
+  it('shows addresses by count and the first one', () => {
+    expect(preview(BC1)).toEqual({
+      kind: 'addresses',
+      watchOnly: true,
+      summary: ['1 address', `First address: ${BC1}`],
+    });
+    expect(preview(`${P2PKH} ${BC1}`)).toEqual({
+      kind: 'addresses',
+      watchOnly: true,
+      summary: ['2 addresses', `First address: ${P2PKH}`],
+    });
+  });
+
+  it('shortens keys and names the script type when it is known', () => {
+    expect(preview(XPUB)).toEqual({
+      kind: 'xpub',
+      watchOnly: true,
+      summary: [`Extended public key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`],
+    });
+    expect(preview(`[d34db33f/86h/0h/0h]${XPUB}`).summary).toEqual([
+      `Extended public key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`,
+      'Script type: Taproot (BIP-86)',
+    ]);
+    expect(preview(withChecksum(`sh(wpkh([d34db33f/49h/0h/0h]${XPUB}/<0;1>/*))`))).toEqual({
+      kind: 'descriptor',
+      watchOnly: true,
+      summary: [`Descriptor key: ${XPUB.slice(0, 8)}...${XPUB.slice(-6)}`, 'Script type: Nested SegWit (BIP-49)'],
+    });
+    expect(preview(`wpkh(${XPUB}/0/*)`).summary[1]).toBe('Script type: Native SegWit (BIP-84)');
+    expect(preview(`pkh(${XPUB}/0/*)`).summary[1]).toBe('Script type: Legacy (BIP-44)');
+    // A descriptor the caller made by hand is shortened as a whole.
+    expect(
+      importPreview(
+        { kind: 'descriptor', descriptor: 'wpkh(abcdefghijklmnopqrstuvwxyz)', scriptType: 'wpkh' },
+        'mainnet',
+      ).summary[0],
+    ).toBe('Descriptor key: wpkh(abc...vwxyz)');
+  });
+
+  it('shows the address of a private key and of recovery words, never the secret', () => {
+    const compressed = preview(MAIN_WIF);
+    expect(compressed).toEqual({
+      kind: 'private-key',
+      watchOnly: false,
+      summary: [expect.stringMatching(/^Address: bc1q/)],
+    });
+    expect(preview(MAIN_WIF_UNCOMPRESSED).summary).toEqual([expect.stringMatching(/^Address: 1/)]);
+    expect(preview(TEST_WIF, 'testnet4').summary).toEqual([expect.stringMatching(/^Address: tb1q/)]);
+    // BIP-84 test vector: the first receive address of "abandon … about".
+    expect(preview(ABOUT)).toEqual({
+      kind: 'seed',
+      watchOnly: false,
+      summary: ['12 recovery words', 'First address: bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu'],
+    });
+    expect(preview(ABOUT, 'testnet4').summary[1]).toMatch(/^First address: tb1q/);
+    const text = JSON.stringify([compressed, preview(ABOUT), preview(MAIN_WIF_UNCOMPRESSED)]);
+    for (const secret of [MAIN_WIF, MAIN_WIF_UNCOMPRESSED, 'abandon']) expect(text).not.toContain(secret);
+  });
+
+  it('shows nothing for an input that cannot be added', () => {
+    expect(preview('nothing')).toEqual({ kind: 'unsupported', watchOnly: true, summary: [] });
+  });
+});
