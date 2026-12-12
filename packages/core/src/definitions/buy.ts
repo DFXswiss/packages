@@ -146,8 +146,8 @@ export interface BuyPaymentInfo {
   /**
    * Explicit personal IBAN provider (e.g. PersonalIbanProvider.FRICK / "Frick").
    * Fail-closed on the API.
-   * `PersonalIbanProvider.YAPEAL` selects the customer's EXISTING legacy Yapeal
-   * personal IBAN and never issues a new one.
+   * `PersonalIbanProvider.YAPEAL` is accepted for compatibility, but the API treats it like an
+   * unset selector: it neither issues nor selects a Yapeal IBAN for the quote.
    */
   personalIbanProvider?: PersonalIbanProvider;
 }

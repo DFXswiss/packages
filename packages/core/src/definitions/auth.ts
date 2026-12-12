@@ -18,7 +18,12 @@ export interface MailLoginCode {
 }
 
 export interface SignMessage {
+  /** Deprecated static sign message, accepted by the API only during the transition to the challenge. */
   message: string;
+  /** Single-use sign-in challenge: sign it verbatim and send it back unchanged with the signature. */
+  challenge?: string;
+  /** Expiry of `challenge` (ISO date); request a new one after it. */
+  challengeExpiryDate?: string;
 }
 
 export interface SignIn {

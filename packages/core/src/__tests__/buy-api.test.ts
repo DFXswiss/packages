@@ -1,7 +1,15 @@
 import { BuyApi } from '../client/BuyApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
 import { Asset } from '../definitions/asset';
-import { Buy, BuyPaymentInfo, CreateVirtualIban, PersonalIbanProvider, VirtualIban, VirtualIbanStatus } from '../index';
+import {
+  Buy,
+  BuyPaymentInfo,
+  CreateVirtualIban,
+  DfxApiClient,
+  PersonalIbanProvider,
+  VirtualIban,
+  VirtualIbanStatus,
+} from '../index';
 import { Fiat } from '../definitions/fiat';
 import { TransactionError } from '../definitions/transaction';
 
@@ -77,6 +85,22 @@ describe('BuyApi', () => {
         method: 'POST',
         data: { currency: 'EUR' },
       });
+    });
+
+    it('reaches the call as client.buy from the package root with the session token', async () => {
+      const fetchFn = jest
+        .fn()
+        .mockResolvedValue({ ok: true, status: 201, json: jest.fn().mockResolvedValue(virtualIban) });
+      const client = new DfxApiClient({ apiUrl: 'https://api.dfx.swiss/v1', fetchFn });
+      client.setToken('session');
+
+      await expect(client.buy.createPersonalIban({ currency: 'EUR' })).resolves.toEqual(virtualIban);
+
+      const [url, init] = fetchFn.mock.calls[0];
+      expect(url).toBe('https://api.dfx.swiss/v1/buy/personalIban');
+      expect(init.method).toBe('POST');
+      expect(init.headers.Authorization).toBe('Bearer session');
+      expect(JSON.parse(init.body)).toEqual({ currency: 'EUR' });
     });
 
     it('propagates API rejections instead of resolving', async () => {
