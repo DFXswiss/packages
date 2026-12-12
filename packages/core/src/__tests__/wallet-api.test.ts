@@ -7,6 +7,7 @@ import { ApiException } from '../definitions/error';
 import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
 import {
   WalletApi as PublicWalletApi,
+  type WalletApiPrices as PublicWalletApiPrices,
   walletApiRefusal,
   type WalletApiErrorCode as PublicWalletApiErrorCode,
   type WalletBitcoinFees as PublicWalletBitcoinFees,
@@ -312,6 +313,32 @@ describe('WalletApi addresses, config and data', () => {
 });
 
 describe('WalletApi prices', () => {
+  // The answer of wallet-api's GET /v1/wallet/prices (README "Prices", src/prices/prices.service.ts), typed through the
+  // package root: a type that does not match it fails to compile. A currency without a stored price is absent.
+  it('types the current prices as wallet-api answers them', async () => {
+    const answer: PublicWalletApiPrices = {
+      bitcoin: { chf: 72514.31, eur: 77810.2, usd: 90233.5 },
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      syncedAt: '2026-12-01T10:00:05.000Z',
+      ageSeconds: 12,
+      stale: false,
+    };
+    const partial: PublicWalletApiPrices = { ...answer, bitcoin: { chf: 72514.31 }, stale: true };
+    const mock = createMockHttpClient(answer);
+    const prices: PublicWalletApiPrices = await new PublicWalletApi(mock).prices();
+    expect(prices).toEqual(answer);
+    const stale: boolean = partial.stale;
+    const usd: number | undefined = partial.bitcoin.usd;
+    expect({ stale, usd }).toEqual({ stale: true, usd: undefined });
+  });
+
+  it('lists no error code that wallet-api never raises', () => {
+    // @ts-expect-error -- wallet-api answers 503 PricesNotSynced; PriceSourceNotConfigured is raised nowhere
+    const gone: PublicWalletApiErrorCode = 'PriceSourceNotConfigured';
+    const prices: PublicWalletApiErrorCode = 'PricesNotSynced';
+    expect([gone, prices]).toEqual(['PriceSourceNotConfigured', 'PricesNotSynced']);
+  });
+
   it('loads the BTC price history publicly with currency and period in the query', async () => {
     const points = [{ time: 1764460800, price: 72000.5 }];
     const mock = createMockHttpClient(points);
@@ -334,7 +361,7 @@ describe('WalletApi prices', () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse([{ time: 1, price: 2 }]))
       .mockResolvedValueOnce(
-        jsonResponse({ statusCode: 503, code: 'PriceSourceNotConfigured', message: 'No price source' }, 503),
+        jsonResponse({ statusCode: 503, code: 'PricesNotSynced', message: 'PricesNotSynced' }, 503),
       );
     const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
     client.setToken('customer-token');
@@ -346,7 +373,7 @@ describe('WalletApi prices', () => {
 
     await expect(client.wallet.btcPriceHistory('eur', '1y')).rejects.toMatchObject({
       statusCode: 503,
-      code: 'PriceSourceNotConfigured',
+      code: 'PricesNotSynced',
     });
   });
 });

@@ -187,7 +187,6 @@ export type WalletApiErrorCode =
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
-  | 'PriceSourceNotConfigured'
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
   | 'SparkIdentityMismatch'
@@ -520,7 +519,16 @@ export interface WalletConfig {
  * is true once that is more than 60 seconds ago (the prices are still answered). Error: 503 `PricesNotSynced` while
  * no price is stored.
  */
-export type WalletApiPrices = Record<string, Record<string, number>>;
+export interface WalletApiPrices {
+  /** Price of 1 BTC per currency; a currency the sync service has no price for yet is absent. */
+  bitcoin: { chf?: number; eur?: number; usd?: number };
+  /** ISO 8601. */
+  sourceTime: string;
+  /** ISO 8601. */
+  syncedAt: string;
+  ageSeconds: number;
+  stale: boolean;
+}
 
 /**
  * One point of `GET /wallet/prices/btc/history?currency=chf|eur|usd&period=1d|1w|1m|1y|all` (public, oldest first,
