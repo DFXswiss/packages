@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.14...@dfx.swiss/react@1.12.0-beta.15) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
 # [1.12.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.13...@dfx.swiss/react@1.12.0-beta.14) (2026-12-12)
 
 ### Features
