@@ -49,7 +49,8 @@ export interface CustodyInterface {
    * Quotes an order and reserves it. Nothing moves until the order is confirmed.
    *
    * The custody token from signup is required, not the session token. It is not optional on
-   * purpose: leaving it out would send the session token instead and fail on the API side.
+   * purpose: leaving it out would send the session token instead and fail on the API side. A 401 is
+   * passed to the caller as it is (an expired custody token), never retried with the session token.
    */
   createOrder: (data: CreateCustodyOrder, token: string) => Promise<CustodyOrder>;
   /**
@@ -141,19 +142,19 @@ export function useCustody(): CustodyInterface {
 
   const createOrder = useCallback(
     async (data: CreateCustodyOrder, token: string) =>
-      call<CustodyOrder>({ url: CustodyUrl.order, method: 'POST', data, token }),
+      call<CustodyOrder>({ url: CustodyUrl.order, method: 'POST', data, token, skipAuthHandling: true }),
     [call],
   );
 
   const createAccountOrder = useCallback(
     async (id: PersistedCustodyAccountId, data: CreateCustodyOrder, token: string) =>
-      call<CustodyOrder>({ url: CustodyUrl.accountOrder(id), method: 'POST', data, token }),
+      call<CustodyOrder>({ url: CustodyUrl.accountOrder(id), method: 'POST', data, token, skipAuthHandling: true }),
     [call],
   );
 
   const confirmOrder = useCallback(
     async (orderId: number, token: string) =>
-      call<void>({ url: CustodyUrl.confirmOrder(orderId), method: 'POST', token }),
+      call<void>({ url: CustodyUrl.confirmOrder(orderId), method: 'POST', token, skipAuthHandling: true }),
     [call],
   );
 

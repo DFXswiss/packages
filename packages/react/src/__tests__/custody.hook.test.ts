@@ -93,9 +93,10 @@ describe('useCustody', () => {
     await custody.confirmOrder(42, 'custody-token');
 
     expect(configs()).toEqual([
-      { url: 'custody/order', method: 'POST', data: order, token: 'custody-token' },
-      { url: 'custody/account/7/order', method: 'POST', data: order, token: 'custody-token' },
-      { url: 'custody/order/42/confirm', method: 'POST', token: 'custody-token' },
+      // skipAuthHandling: a 401 of the custody token must not be retried with the session token.
+      { url: 'custody/order', method: 'POST', data: order, token: 'custody-token', skipAuthHandling: true },
+      { url: 'custody/account/7/order', method: 'POST', data: order, token: 'custody-token', skipAuthHandling: true },
+      { url: 'custody/order/42/confirm', method: 'POST', token: 'custody-token', skipAuthHandling: true },
     ]);
   });
 
