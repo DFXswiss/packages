@@ -222,6 +222,11 @@ export interface UpdatePaymentLink {
 }
 
 export interface AssignPaymentLink {
+  /**
+   * The unique id of the blank payment link, as carried by its QR code. Optional in this type so
+   * existing callers still compile, but the API requires it to assign a blank payment link.
+   */
+  uniqueId?: string;
   publicName: string;
 }
 
