@@ -9,6 +9,7 @@ export type { AssetListParams } from './AssetApi';
 export { BankApi } from './BankApi';
 export { BankAccountApi } from './BankAccountApi';
 export type { CreateBankAccount, UpdateBankAccount } from './BankAccountApi';
+export { BlockchainApi } from './BlockchainApi';
 export { BuyApi } from './BuyApi';
 export { CountryApi } from './CountryApi';
 export { FiatApi } from './FiatApi';
