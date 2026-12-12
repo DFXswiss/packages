@@ -152,11 +152,43 @@ describe('isWalletFeatureEnabled', () => {
 
   it('counts the config of an older wallet-api, without features, as off', () => {
     const older: WalletConfig = { families: { bitcoin: true, spark: false, evm: false } };
-    const names: WalletFeatureName[] = ['walletSettings', 'walletNames', 'opaqueHistoryIds'];
+    const names: WalletFeatureName[] = ['walletSettings', 'walletNames', 'opaqueHistoryIds', 'lastPasskeyConfirmation'];
     for (const name of names) {
       expect(isWalletFeatureEnabled(older, name)).toBe(false);
       expect(isWalletFeatureEnabled(undefined, name)).toBe(false);
     }
+  });
+
+  it('names exactly the switches of wallet-api (WALLET_FEATURES)', () => {
+    // A Record needs every name of the union and refuses any other key, so the type check fails on a missing or an
+    // extra switch.
+    const all: Record<WalletFeatureName, true> = {
+      assetList: true,
+      bitcoinCancel: true,
+      businessReceipts: true,
+      chainReceipts: true,
+      customFeeRate: true,
+      dfxHistory: true,
+      fiatBalances: true,
+      fiatValues: true,
+      hardwareWallets: true,
+      lastPasskeyConfirmation: true,
+      opaqueHistoryIds: true,
+      passwordWallet: true,
+      portfolioHistory: true,
+      sessionReloadSecret: true,
+      ultra: true,
+      walletManagement: true,
+      walletNames: true,
+      walletSettings: true,
+    };
+    expect(Object.keys(all)).toHaveLength(18);
+    expect(
+      isWalletFeatureEnabled(
+        { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
+        'lastPasskeyConfirmation',
+      ),
+    ).toBe(true);
   });
 
   it('reads the config through the client', async () => {

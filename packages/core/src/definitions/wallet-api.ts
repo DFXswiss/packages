@@ -550,6 +550,7 @@ export type WalletFeatureName =
   | 'fiatBalances'
   | 'fiatValues'
   | 'hardwareWallets'
+  | 'lastPasskeyConfirmation'
   | 'opaqueHistoryIds'
   | 'passwordWallet'
   | 'portfolioHistory'

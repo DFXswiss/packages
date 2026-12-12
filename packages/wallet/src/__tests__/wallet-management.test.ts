@@ -352,6 +352,26 @@ describe('WalletManagement', () => {
     expect((await management.list()).map(({ name }) => name)).toEqual([null, null, null, null]);
   });
 
+  // Wallet names need no key, only the wallet session token: a password session names its wallets like a PRF session,
+  // with its password key and also while it holds no key (after `unlockOnDevice`).
+  it.each([
+    ['a password key', () => passwordKey()],
+    ['no key', async () => null],
+  ])('names and renames wallets in a password session with %s', async (_label, slotKey) => {
+    const { server, management } = await setup(await slotKey());
+    const cold = await management.addAddresses(['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'], { name: 'Cold' });
+    expect(cold.name).toBe('Cold');
+    const renamed = await management.rename(cold.id, 'Savings');
+    expect(server.requests[server.requests.length - 1]).toMatchObject({
+      url: `https://api.example/v1/wallet/wallets/${cold.id}/name`,
+      method: 'POST',
+      headers: expect.objectContaining({ Authorization: 'Bearer wallet-token' }),
+    });
+    expect(lastBody(server)).toEqual({ name: 'Savings' });
+    expect(renamed.name).toBe('Savings');
+    expect((await management.list()).map(({ name }) => name)).toEqual(['Savings']);
+  });
+
   it('tells a refused name and a wallet that keeps its name on the device apart', async () => {
     const { server, management } = await setup();
     const cold = await management.addAddresses(['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx']);
