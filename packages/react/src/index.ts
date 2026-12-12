@@ -61,7 +61,15 @@ export { Blockchain } from './definitions/blockchain';
 export { Buy, BuyPaymentInfo, PdfDocument, BuyUrl, SimulateBankPayment } from './definitions/buy';
 /** Personal IBAN provider values accepted by buy payment-info requests. */
 export { PersonalIbanProvider } from './definitions/buy';
-export { VirtualIbanStatus, VirtualIban } from './definitions/buy';
+export {
+  CreateVirtualIban,
+  VirtualIban,
+  VirtualIbanStatus,
+  normalizePersonalIban,
+  toPersonalIbanProvider,
+  isUnrecognizedPersonalIbanSelector,
+  toPersonalIbanProviderRequest,
+} from './definitions/buy';
 export { Country, CountryUrl } from './definitions/country';
 export {
   CustodyUrl,
@@ -137,6 +145,26 @@ export {
   PaymentLinkMerchantInfo,
   PaymentRoutesUrl,
   PaymentLinksUrl,
+  PaymentStandard,
+  C2BPaymentMethod,
+  ManualPaymentMethod,
+  TransferMethod,
+  TransferAmount,
+  PaymentAmount,
+  PaymentQuote,
+  PayRequestAmount,
+  PayRequestTransferAmount,
+  PayerDataField,
+  PayerDataRecord,
+  PaymentLinkRequestBase,
+  PaymentLinkPayRequest,
+  PaymentLinkPayTerminal,
+  PaymentLinkPayResponse,
+  PaymentLinkHistory,
+  PaymentLinkHistoryPayment,
+  PaymentLinkPaymentQuery,
+  PaymentLinkHistoryQuery,
+  hasPaymentQuote,
 } from './definitions/route';
 export { InfoBanner, SettingsUrl } from './definitions/settings';
 export { PriceStep } from './definitions/price-step';
@@ -324,6 +352,10 @@ export type {
   WalletSlotRequest,
   WalletSyncState,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidate,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,

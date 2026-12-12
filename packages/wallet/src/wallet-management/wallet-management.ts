@@ -4,8 +4,9 @@ import type {
   WalletEncryptedPayload,
   WalletListEntry,
   WalletPrivateKeyWalletRequest,
+  WalletXpubCandidates,
 } from '@dfx.swiss/core';
-import type { BitcoinNetwork } from '../config/environment';
+import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import {
   EncryptedSecretContext,
   EncryptedSecretRandom,
@@ -16,11 +17,13 @@ import {
   encryptSecret,
   slotRequest,
 } from '../encrypted-secret/encrypted-secret';
+import { ImportedWalletEntry, ImportedWallets } from '../imported-seed/imported-wallets';
 import { decodeImportedSeedPlaintext, normalizeImportName } from '../imported-seed/payload';
 import type { ImportScriptType } from '../imported-seed/script-types';
 import { bytesToHex, bytesToUtf8, utf8ToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif } from './keys';
+import { parseAccountDescriptor } from './recognize';
 
 /** What the device encrypts for one private-key wallet. Exists only in memory; the service stores it encrypted. */
 export interface PrivateKeyPlaintext {
@@ -68,8 +71,8 @@ function context(walletAccountId: string, secretId: string): EncryptedSecretCont
 
 /**
  * The request of `POST wallet/wallets/private-key` for a WIF key: the key, its name and the time are encrypted on this
- * device under `slotKeys` (purpose `private-key`, the envelope of the imported seeds); only the public key goes in
- * plaintext. The key is checked against `network` first.
+ * device under `slotKeys` (purpose `private-key`, the envelope of the imported seeds; a passkey PRF key or a password
+ * key); only the public key goes in plaintext. The key is checked against `network` first.
  */
 export async function buildPrivateKeyWalletRequest(input: {
   wif: string;
@@ -81,11 +84,8 @@ export async function buildPrivateKeyWalletRequest(input: {
   random?: EncryptedSecretRandom;
   now?: Date;
 }): Promise<WalletPrivateKeyWalletRequest> {
-  // wallet-api keeps private keys only under passkey slots (a passphrase slot answers 400 `SlotKindNotSupported`), so a
-  // password account cannot add one yet; refused here before anything is encrypted or sent.
-  if (input.slotKeys.some((key) => key.kind !== 'passkey-prf')) {
-    throw new WalletError('private-key-needs-passkey', 'Private keys can be added only with a passkey that has PRF');
-  }
+  // Passkey (PRF) and password keys alike; wallet-api answers 400 `SlotKindNotSupported` for a passphrase slot while
+  // its switch `passwordWallet` is off.
   const wif = typeof input.wif === 'string' ? input.wif.trim() : '';
   const { privateKey, publicKey } = parseWif(wif, input.bitcoinNetwork);
   wipeBytes(privateKey);
@@ -136,6 +136,9 @@ export interface WalletManagementDeps {
   api: WalletApi;
   blockchain: WalletBitcoinBlockchain;
   bitcoinNetwork: BitcoinNetwork;
+  /** For `addSeed` on regtest, as `ImportedWalletsDeps` (the gate of `KeyRing`). */
+  env?: WalletEnv;
+  regtestEnvs?: readonly WalletEnv[];
   /** Injectable randomness of the format, for tests only. */
   random?: EncryptedSecretRandom;
   now?: () => Date;
@@ -174,6 +177,8 @@ export class WalletManagement {
   private readonly session: Omit<WalletManagementSession, 'slotKey'>;
   /** Counts {@link wipe} calls, so work that was running during a lock hands out and stores nothing. */
   private generation = 0;
+  /** The seeds of `addSeed`; wiped with this object. */
+  private readonly imports: ImportedWallets;
 
   constructor(
     private readonly deps: WalletManagementDeps,
@@ -181,6 +186,7 @@ export class WalletManagement {
   ) {
     this.session = { token: session.token, walletAccountId: session.walletAccountId };
     this.slotKey = session.slotKey;
+    this.imports = new ImportedWallets(deps, session);
   }
 
   private key(): SecretSlotKey {
@@ -261,8 +267,49 @@ export class WalletManagement {
   }
 
   /**
-   * A private-key wallet: the WIF key is encrypted here under the session's passkey key; only its public key is sent.
-   * A password key is refused (`private-key-needs-passkey`): wallet-api takes no passphrase slot on private keys.
+   * A watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`, `pkh`), checked here first
+   * (`parseAccountDescriptor`); a private key in it is refused and never sent.
+   */
+  async addDescriptor(descriptor: string): Promise<WalletListEntry> {
+    const parsed = parseAccountDescriptor(descriptor, this.deps.bitcoinNetwork);
+    return this.deps.api.createDescriptorWallet(
+      { blockchain: this.deps.blockchain, descriptor: parsed.descriptor },
+      this.session.token,
+    );
+  }
+
+  /**
+   * The script types of an account key whose origin and version fix none, with their use on the chain, so the user
+   * can choose (`addDescriptor` with the chosen candidate's descriptor). Stores nothing; ask again while `!complete`.
+   */
+  async xpubCandidates(extendedKey: string): Promise<WalletXpubCandidates> {
+    const parsed = parseExtendedPublicKey(extendedKey, this.deps.bitcoinNetwork);
+    return this.deps.api.xpubCandidates(
+      { blockchain: this.deps.blockchain, extendedKey: parsed.extendedKey },
+      this.session.token,
+    );
+  }
+
+  /**
+   * A wallet of BIP-39 recovery words (the flow of `ImportedWallets.add`): words, passphrase and name are encrypted here
+   * under the session's key (passkey PRF or password) and stored with the four public account descriptors.
+   */
+  async addSeed(input: { mnemonic: string; passphrase?: string; name: string }): Promise<ImportedWalletEntry> {
+    this.key();
+    try {
+      return await this.imports.add(input);
+    } catch (error) {
+      // A lock while the words were encrypted: the code of this class, not the imports' own.
+      if (codeOf(error) === 'import-unavailable-no-prf') {
+        throw new WalletError('wallet-locked', 'The wallet was locked', { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * A private-key wallet: the WIF key is encrypted here under the session's key (passkey PRF or password); only its
+   * public key is sent. wallet-api refuses a password key with 400 `SlotKindNotSupported` while `passwordWallet` is off.
    */
   async addPrivateKey(input: { wif: string; name: string }): Promise<WalletListEntry> {
     const generation = this.generation;
@@ -316,5 +363,6 @@ export class WalletManagement {
   wipe(): void {
     this.generation++;
     this.slotKey = undefined;
+    this.imports.wipe();
   }
 }

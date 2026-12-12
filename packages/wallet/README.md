@@ -659,9 +659,8 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (`ImportedWallets.wipe()`, `WalletManagement.wipe()`) at the same time, as for the passkey's slot key. The password
   is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
 - `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
-  and of every private-key wallet with a passphrase slot (none can exist while wallet-api refuses them) under the new
-  password, asks the passkey for the step-up assertion (`assert` gets the request options) only after every slot
-  opened, and sends all new slots at once
+  and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
+  assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
   again with `slotKey()`. There is no reset of a lost password.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
@@ -682,6 +681,14 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
   `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
   end. The expiry follows this device's clock: a clock set back between two uses is not detected.
+- `slotKeyFromPassword(password)` gives the password key without opening the wallet seed, e.g. for a wallet opened
+  with `unlockOnDevice`, which holds none: the app asks for the password when the user adds a private key or recovery
+  words and passes the key to `WalletManagement` or `ImportedWallets`, without a lock and a new unlock. It runs
+  Argon2id with the parameters of the stored seed's passphrase slot and checks the key against that slot (its data key
+  opens as a non-extractable `CryptoKey` and is dropped; the seed is not decrypted). A wrong password fails as in
+  `unlock` (`EncryptedSecretUnreadableError`, `slot-auth-failed`); also `wallet-seed-missing`,
+  `seed-protection-mismatch`, `no-slot`, and `wallet-locked` after a lock meanwhile. While the instance holds the same
+  seed, `slotKey()` answers the key afterwards and `rememberOnDevice` may renew the entry.
 - `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.
@@ -699,16 +706,46 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
+- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
+  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
+  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+  sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
+  the checksum of the input is checked as written
+  (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
+  `invalid-descriptor`). `xpubCandidates(extendedKey)` asks wallet-api which script types of a key whose origin and
+  version fix none hold coins (`POST wallet/wallets/xpub/candidates`, stores nothing; ask again while `complete` is
+  false); the chosen candidate's `descriptor` goes to `addDescriptor`.
 - `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
-  envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public
-  key. wallet-api takes no passphrase slot on a private key, so a password key is refused here
-  (`private-key-needs-passkey`). `revealPrivateKey(id)` opens it for the export screen.
+  envelope (purpose `private-key`) under the session's slot key, a passkey PRF key or a password key alike, and sends
+  only the ciphertext and the public key. wallet-api decides about a password key: it answers 400
+  `SlotKindNotSupported` while its switch `passwordWallet` is off. `revealPrivateKey(id)` opens it for the export
+  screen.
+- `addSeed({ mnemonic, passphrase?, name })` adds BIP-39 recovery words through the flow of `ImportedWallets.add`
+  (encrypted here under the session's PRF or password key, four account descriptors registered). Pass `env` (and
+  `regtestEnvs`) in the deps on regtest, as for `ImportedWallets`.
 - `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
   `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
 plaintext guards refuse.
+
+### Recognising what the user adds
+
+The app's one "Add wallet" field (paste, type or scan) reads its text with `recognizeWalletImport(text, network)`,
+pure and offline. It answers one of: `addresses` (1 to 50 addresses of the network separated by whitespace, `,` or
+`;`, duplicates merged; a BIP-21 `bitcoin:` URI in any case gives its address, its query is ignored), `xpub` (an account
+key with or without origin; `scriptType` only when the origin's purpose or the SLIP-132 version fixes it, otherwise the
+app asks `xpubCandidates`), `descriptor` (as `addDescriptor` takes it), `private-key` (a WIF key of the network), `seed`
+(BIP-39 words with a valid checksum, numbering dropped, also a Standard SeedQR of 48 or 96 digits) or `unsupported`
+with a `reason` (`extended-private-key`, `wrong-network`, `descriptor-checksum`, `descriptor-not-supported`,
+`descriptor-private-key`, `seed-checksum`, `too-many-addresses`, `unknown`). Nothing is logged, and no error carries the
+input. A CompactSeedQR (binary) cannot be read: the app's scanners deliver text only, which does not keep its bytes.
+`importPreview(recognized, network)` gives the confirmation as data, which the app words in its own languages, and
+never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed WIF key), and as they apply
+`wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
+or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
+when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
 
 ## Local storage
 

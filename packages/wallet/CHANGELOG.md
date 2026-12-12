@@ -3,6 +3,32 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.22...@dfx.swiss/wallet@1.0.0-beta.23) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.21...@dfx.swiss/wallet@1.0.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet:** keep BIP-21 queries on their line and wipe the derived seed node ([d54a4c7](https://github.com/DFXswiss/packages/commit/d54a4c70ccfc95f2b05fca47d1d4715eec3c5d1e))
+- **wallet:** read base58 addresses without digits as addresses, not as words ([0f249ae](https://github.com/DFXswiss/packages/commit/0f249aed7043b7c3e96600bbec31acfd8135e30f))
+
+### Features
+
+- **wallet:** derive the password key without opening the wallet seed ([2e183c9](https://github.com/DFXswiss/packages/commit/2e183c942f8497cfcc127b810815bc8f40e3f7a3))
+- **wallet:** give the import preview as data instead of English text ([45fcfb2](https://github.com/DFXswiss/packages/commit/45fcfb2ba4b3ffa420cddeb9c7f74a7595ecc87d))
+- **wallet:** recognise what a user adds as a wallet and add descriptors and seeds ([fe99539](https://github.com/DFXswiss/packages/commit/fe9953920c0b96326fcdf9de40ea407ac5136b00))
+- **wallet:** send SLIP-132 descriptor keys as xpub/tpub and keep descriptors within 300 characters ([8d460f4](https://github.com/DFXswiss/packages/commit/8d460f483d02534e4926630f64874ccf5b65f1b0))
+
+# [1.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.20...@dfx.swiss/wallet@1.0.0-beta.21) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.19...@dfx.swiss/wallet@1.0.0-beta.20) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.18...@dfx.swiss/wallet@1.0.0-beta.19) (2026-12-12)
 
 ### Features

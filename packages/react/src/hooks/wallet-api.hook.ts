@@ -21,6 +21,9 @@ import {
   WalletSeedState,
   WalletSlotRequest,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   walletReceiptQuery,
   walletQuery,
   WalletCoinTrackingQuery,
@@ -164,6 +167,10 @@ export interface WalletApiInterface {
   getWallets: (query?: WalletListQuery) => Promise<WalletList>;
   createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
   createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
+  /** A watch-only wallet of a single-key account descriptor; same answer as `createXpubWallet`. */
+  createDescriptorWallet: (request: WalletDescriptorWalletRequest) => Promise<WalletListEntry>;
+  /** Which script types of an account key without a fixed type hold coins; stores nothing. */
+  xpubCandidates: (request: WalletXpubCandidatesRequest) => Promise<WalletXpubCandidates>;
   /** Built on the device by `@dfx.swiss/wallet` (`buildPrivateKeyWalletRequest`): the key only leaves it encrypted. */
   createPrivateKeyWallet: (request: WalletPrivateKeyWalletRequest) => Promise<WalletListEntry>;
   addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
@@ -447,6 +454,18 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const createDescriptorWallet = useCallback(
+    (request: WalletDescriptorWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsDescriptor, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const xpubCandidates = useCallback(
+    (request: WalletXpubCandidatesRequest) =>
+      sessionCall<WalletXpubCandidates>({ url: WalletApiUrl.walletsXpubCandidates, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const createPrivateKeyWallet = useCallback(
     (request: WalletPrivateKeyWalletRequest) =>
       sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsPrivateKey, method: 'POST', data: request }),
@@ -593,6 +612,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getWallets,
       createAddressWallet,
       createXpubWallet,
+      createDescriptorWallet,
+      xpubCandidates,
       createPrivateKeyWallet,
       addWalletSlot,
       deleteWalletSlot,
@@ -645,6 +666,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getWallets,
       createAddressWallet,
       createXpubWallet,
+      createDescriptorWallet,
+      xpubCandidates,
       createPrivateKeyWallet,
       addWalletSlot,
       deleteWalletSlot,
