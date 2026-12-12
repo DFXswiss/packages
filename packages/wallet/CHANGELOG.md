@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.18...@dfx.swiss/wallet@1.0.0-beta.19) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
+# [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.17...@dfx.swiss/wallet@1.0.0-beta.18) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+### Features
+
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+# [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.16...@dfx.swiss/wallet@1.0.0-beta.17) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
+# [1.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.15...@dfx.swiss/wallet@1.0.0-beta.16) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.14...@dfx.swiss/wallet@1.0.0-beta.15) (2026-12-11)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

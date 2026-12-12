@@ -191,7 +191,7 @@ function fakeApi(prepare: WalletBitcoinPrepare) {
     bitcoinAccount: jest.fn(async () => ({})),
     bitcoinFees: jest.fn(async () => ({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2, slow: 1 },
     })),
@@ -324,6 +324,44 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinFees).not.toHaveBeenCalled();
   });
 
+  it('passes the custom fee rate bounds of fees() and of a prepare through (feature customFeeRate)', async () => {
+    const api = fakeApi({ ...serverPrepare(), feeRateLimits: { min: 1, max: 10 } });
+    const fees = {
+      blockchain: 'BitcoinRegtest',
+      source: 'fallback',
+      unit: 'sat/vB',
+      rates: { fast: 2, normal: 2, slow: 1 },
+      custom: { min: 1, max: 10 },
+    };
+    api.bitcoinFees.mockResolvedValueOnce(fees as never);
+    const send = sender(api);
+    await expect(send.fees()).resolves.toEqual(fees);
+    const prepared = await send.prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 2 });
+    expect(prepared.prepare.feeRateLimits).toEqual({ min: 1, max: 10 });
+    expect(prepared.feeRate).toEqual({ satPerVb: 2, exact: true });
+  });
+
+  it('passes the refusal of a custom fee rate outside the bounds on with its user message and bounds', async () => {
+    const api = fakeApi(serverPrepare());
+    const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
+    api.bitcoinPrepare.mockRejectedValueOnce(
+      new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 10),
+    );
+    const error = await sender(api)
+      .prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 11 })
+      .catch((e: unknown) => e);
+    expect(walletApiRefusal(error)).toEqual({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      userMessage: sentence,
+      retryable: false,
+      min: 1,
+      max: 10,
+    });
+    // Nothing was prepared, so nothing is released.
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
   it('asks for the normal fee rate explicitly when none is chosen', async () => {
     const api = fakeApi(serverPrepare());
     await sender(api).prepare({ ...PARAMS, feeRate: undefined });
@@ -348,6 +386,37 @@ describe('BitcoinSend', () => {
       code: 'confirm-required',
     });
     expect(api.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  // wallet-api feature `fiatValues`: `fiat` of the prepare answer reaches the review unchanged, for display only.
+  it('hands the fiat values of the prepare answer to the review unchanged', async () => {
+    const fiat = {
+      chf: { amount: '36.26', fee: '0.32' },
+      usd: { amount: '45.12', fee: '0.40' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: false,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fiat });
+    const confirm = jest.fn(() => true);
+    const result = await sender(api).send(PARAMS, confirm);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ prepare: expect.objectContaining({ fiat }) }));
+    expect(result.prepared.prepare.fiat).toEqual(fiat);
+    expect(result.prepared.summary.fee).toBe(442n);
+  });
+
+  it('checks the PSBT the same way with fiat values: a mismatch is still refused before the review', async () => {
+    const fiat = {
+      chf: { amount: '0.01', fee: '0.00' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: true,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fee: 441, fiat });
+    const confirm = jest.fn(() => true);
+    await expect(sender(api).send(PARAMS, confirm)).rejects.toMatchObject({ code: 'prepare-mismatch' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
   it('does not sign or submit when the user declines', async () => {
@@ -455,7 +524,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: {} as never,
     });
@@ -487,7 +556,7 @@ describe('BitcoinSend', () => {
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
-        source: 'esplora',
+        source: 'sync',
         unit: 'sat/vB',
         rates: { fast: 1200, normal: 2, slow: 1 },
       });
@@ -516,7 +585,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2.5, slow: 1 },
     });

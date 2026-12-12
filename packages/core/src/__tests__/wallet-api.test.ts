@@ -7,8 +7,10 @@ import { ApiException } from '../definitions/error';
 import { WalletBitcoinBalanceHistory } from '../definitions/wallet-api';
 import {
   WalletApi as PublicWalletApi,
+  type WalletApiPrices as PublicWalletApiPrices,
   walletApiRefusal,
   type WalletApiErrorCode as PublicWalletApiErrorCode,
+  type WalletBitcoinFees as PublicWalletBitcoinFees,
   type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
 } from '../index';
 
@@ -136,6 +138,33 @@ describe('WalletApi passkeys', () => {
 
     api.setSessionToken(undefined);
     expect(api.getSessionToken()).toBeUndefined();
+  });
+
+  it('hands the credential list on with lastActive as wallet-api sends it (M-05)', async () => {
+    const rows = [
+      {
+        id: 'new',
+        backupEligible: true,
+        backedUp: false,
+        revokedAt: null,
+        createdAt: '2026-12-09T10:00:00.000Z',
+        lastActive: true,
+      },
+      {
+        id: 'old',
+        backupEligible: true,
+        backedUp: false,
+        revokedAt: '2026-12-05T10:00:00.000Z',
+        createdAt: '2026-12-01T10:00:00.000Z',
+        lastActive: false,
+      },
+    ];
+    const api = new PublicWalletApi(createMockHttpClient(rows));
+
+    const credentials = await api.credentials('wallet-token');
+
+    expect(credentials).toEqual(rows);
+    expect(credentials.map((credential) => credential.lastActive)).toEqual([true, false]);
   });
 
   it('sends the confirmation for the last passkey in the revoke finish body', async () => {
@@ -284,6 +313,32 @@ describe('WalletApi addresses, config and data', () => {
 });
 
 describe('WalletApi prices', () => {
+  // The answer of wallet-api's GET /v1/wallet/prices (README "Prices", src/prices/prices.service.ts), typed through the
+  // package root: a type that does not match it fails to compile. A currency without a stored price is absent.
+  it('types the current prices as wallet-api answers them', async () => {
+    const answer: PublicWalletApiPrices = {
+      bitcoin: { chf: 72514.31, eur: 77810.2, usd: 90233.5 },
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      syncedAt: '2026-12-01T10:00:05.000Z',
+      ageSeconds: 12,
+      stale: false,
+    };
+    const partial: PublicWalletApiPrices = { ...answer, bitcoin: { chf: 72514.31 }, stale: true };
+    const mock = createMockHttpClient(answer);
+    const prices: PublicWalletApiPrices = await new PublicWalletApi(mock).prices();
+    expect(prices).toEqual(answer);
+    const stale: boolean = partial.stale;
+    const usd: number | undefined = partial.bitcoin.usd;
+    expect({ stale, usd }).toEqual({ stale: true, usd: undefined });
+  });
+
+  it('lists no error code that wallet-api never raises', () => {
+    // @ts-expect-error -- wallet-api answers 503 PricesNotSynced; PriceSourceNotConfigured is raised nowhere
+    const gone: PublicWalletApiErrorCode = 'PriceSourceNotConfigured';
+    const prices: PublicWalletApiErrorCode = 'PricesNotSynced';
+    expect([gone, prices]).toEqual(['PriceSourceNotConfigured', 'PricesNotSynced']);
+  });
+
   it('loads the BTC price history publicly with currency and period in the query', async () => {
     const points = [{ time: 1764460800, price: 72000.5 }];
     const mock = createMockHttpClient(points);
@@ -306,7 +361,7 @@ describe('WalletApi prices', () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse([{ time: 1, price: 2 }]))
       .mockResolvedValueOnce(
-        jsonResponse({ statusCode: 503, code: 'PriceSourceNotConfigured', message: 'No price source' }, 503),
+        jsonResponse({ statusCode: 503, code: 'PricesNotSynced', message: 'PricesNotSynced' }, 503),
       );
     const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
     client.setToken('customer-token');
@@ -318,8 +373,93 @@ describe('WalletApi prices', () => {
 
     await expect(client.wallet.btcPriceHistory('eur', '1y')).rejects.toMatchObject({
       statusCode: 503,
-      code: 'PriceSourceNotConfigured',
+      code: 'PricesNotSynced',
     });
+  });
+
+  // Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call").
+  const { WalletApi: RootWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+
+  it('loads the BTC value of sats publicly with sats and currency in the query', async () => {
+    const value: import('../index').WalletBtcValue = {
+      sats: '150000',
+      currency: 'chf',
+      value: '108.77',
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      stale: false,
+      testValue: false,
+    };
+    const mock = createMockHttpClient(value);
+    const api = new RootWalletApi(mock);
+    api.setSessionToken('s');
+
+    await expect(api.btcValue(150_000, 'chf')).resolves.toEqual(value);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/prices/btc/value?sats=150000&currency=chf',
+      method: 'GET',
+      token: false,
+    });
+    await api.btcValue(2_100_000_000_000_000n, 'usd');
+    expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=2100000000000000&currency=usd');
+    await api.btcValue('0', 'eur');
+    expect(lastCall(mock).url).toBe('wallet/prices/btc/value?sats=0&currency=eur');
+    await api.btcValue(1, 'chf', 'BitcoinTestnet4');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/prices/btc/value?sats=1&currency=chf&blockchain=BitcoinTestnet4',
+      method: 'GET',
+      token: false,
+    });
+  });
+
+  it('reaches /v1/wallet/prices/btc/value on the API host and surfaces WalletFeatureDisabled', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ sats: '1', currency: 'eur', value: '0.00', sourceTime: 't', stale: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'WalletFeatureDisabled' }, 403),
+      );
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+    client.setToken('customer-token');
+
+    await expect(client.wallet.btcValue(1, 'eur')).resolves.toMatchObject({ value: '0.00', stale: true });
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://stg.api.dfx.swiss/v1/wallet/prices/btc/value?sats=1&currency=eur');
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+
+    await expect(client.wallet.btcValue(1, 'eur')).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'WalletFeatureDisabled',
+    });
+  });
+});
+
+describe('WalletApi Bitcoin fees', () => {
+  // The answers of wallet-api's GET fees (README "GET fees", src/bitcoin/bitcoin-fees.dto.ts), typed through the
+  // package root: a type that does not match them fails to compile.
+  const synced: PublicWalletBitcoinFees = {
+    blockchain: 'Bitcoin',
+    source: 'sync',
+    unit: 'sat/vB',
+    rates: { fast: 12, normal: 6, slow: 2 },
+    syncedAt: '2026-12-01T10:00:05.000Z',
+    stale: false,
+  };
+  const fallback: PublicWalletBitcoinFees = {
+    blockchain: 'BitcoinRegtest',
+    source: 'fallback',
+    unit: 'sat/vB',
+    rates: { fast: 3, normal: 2, slow: 1 },
+    syncedAt: null,
+    stale: false,
+  };
+
+  it('answers the sync and the fallback rates of wallet-api as they come', async () => {
+    for (const answer of [synced, fallback]) {
+      const api = new PublicWalletApi(createMockHttpClient(answer));
+      api.setSessionToken('s');
+      const fees: PublicWalletBitcoinFees = await api.bitcoinFees(answer.blockchain);
+      expect(fees).toEqual(answer);
+    }
   });
 });
 
@@ -500,6 +640,31 @@ describe('walletApiRefusal', () => {
       userMessage: 'Refused.',
       retryable: false,
     });
+  });
+
+  it('reads the integer bounds of FeeRateOutOfRange (feature customFeeRate), and nothing else under their names', () => {
+    const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
+    expect(
+      walletApiRefusal(
+        new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 15),
+      ),
+    ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false, min: 1, max: 15 });
+    for (const [min, max] of [
+      ['1', '15'],
+      [1.5, Number.NaN],
+      [null, undefined],
+    ]) {
+      expect(
+        walletApiRefusal({
+          statusCode: 422,
+          code: 'FeeRateOutOfRange',
+          userMessage: sentence,
+          retryable: false,
+          min,
+          max,
+        }),
+      ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false });
+    }
   });
 
   it('answers undefined for anything that is no refusal with a retry hint', () => {

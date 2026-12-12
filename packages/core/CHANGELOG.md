@@ -3,6 +3,42 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.12...@dfx.swiss/core@1.0.0-beta.13) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
+# [1.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.11...@dfx.swiss/core@1.0.0-beta.12) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+- fix(core)!: type GET prices as wallet-api answers it and drop PriceSourceNotConfigured ([77a4291](https://github.com/DFXswiss/packages/commit/77a429125850098adb9775d81bd9ba6b4f350cf7))
+
+### Features
+
+- **core,react:** export WalletBitcoinFeeRateLimits from the package roots ([8625b24](https://github.com/DFXswiss/packages/commit/8625b240306833115c482fcd3e640aa702a7060a))
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+### BREAKING CHANGES
+
+- WalletApiPrices is an interface of the real GET /wallet/prices answer instead of a record of records: code that indexes it with other keys, or reads the non-bitcoin fields as records, no longer compiles. WalletApiErrorCode no longer contains 'PriceSourceNotConfigured'.
+
+# [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.10...@dfx.swiss/core@1.0.0-beta.11) (2026-12-12)
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
+# [1.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.9...@dfx.swiss/core@1.0.0-beta.10) (2026-12-12)
+
+### Features
+
+- **core:** WalletCredential carries lastActive from wallet-api's credential list (M-05) ([a5c6f10](https://github.com/DFXswiss/packages/commit/a5c6f109aee069dfb4ce74ccbf212d73eeede0e7))
+
 # [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.8...@dfx.swiss/core@1.0.0-beta.9) (2026-12-11)
 
 ### Features

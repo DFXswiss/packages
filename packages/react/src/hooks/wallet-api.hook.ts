@@ -51,11 +51,13 @@ import {
   WalletBitcoinDescriptorRequest,
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
+  WalletBtcValue,
   WalletConfig,
   WalletCredential,
   WalletEncryptedSlot,
@@ -77,6 +79,16 @@ export interface WalletApiInterface {
   getPrices: () => Promise<WalletApiPrices>;
   /** BTC price series, at most 120 points (`GET wallet/prices/btc/history`, public). */
   getBtcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletBtcPricePoint[]>;
+  /**
+   * Value of `sats` in `currency` at the stored BTC price (`GET wallet/prices/btc/value`, public, switch `fiatValues`;
+   * rejects with code `WalletFeatureDisabled` while it is off). With the `blockchain` of the coins, `testValue` marks a
+   * test network.
+   */
+  getBtcValue: (
+    sats: number | bigint | string,
+    currency: WalletFiatCurrency,
+    blockchain?: WalletBitcoinBlockchain,
+  ) => Promise<WalletBtcValue>;
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
@@ -112,6 +124,11 @@ export interface WalletApiInterface {
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Prepares the replacement that cancels an unconfirmed payment of the account (`POST outgoing/:txid/cancel`, feature
+   * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
+   */
+  prepareBitcoinCancel: (blockchain: WalletBitcoinBlockchain, txid: string) => Promise<WalletBitcoinCancelPrepare>;
   /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
   registerBitcoinDescriptor: (
     blockchain: WalletBitcoinBlockchain,
@@ -233,6 +250,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [publicCall],
   );
 
+  const getBtcValue = useCallback(
+    (sats: number | bigint | string, currency: WalletFiatCurrency, blockchain?: WalletBitcoinBlockchain) =>
+      publicCall<WalletBtcValue>({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' }),
+    [publicCall],
+  );
+
   const getCredentials = useCallback(
     () => sessionCall<WalletCredential[]>({ url: WalletApiUrl.credentials, method: 'GET' }),
     [sessionCall],
@@ -305,6 +328,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinCancel = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string) =>
+      sessionCall<WalletBitcoinCancelPrepare>({
+        url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid),
+        method: 'POST',
+      }),
     [sessionCall],
   );
 
@@ -589,6 +621,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getConfig,
       getPrices,
       getBtcPriceHistory,
+      getBtcValue,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -600,6 +633,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
@@ -641,6 +675,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getConfig,
       getPrices,
       getBtcPriceHistory,
+      getBtcValue,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -652,6 +687,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
