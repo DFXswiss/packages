@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2';
+import { createBase58check } from '@scure/base';
 import {
   Argon2idFunction,
   DEVICE_UNLOCK_MAX_DAYS,
@@ -8,6 +9,7 @@ import {
   KeyValueStore,
   MemoryKeyValueStore,
   PasswordWallet,
+  WalletManagement,
 } from '../index';
 import { base64UrlEncode, concatBytes } from '../util/bytes';
 import { FakeWalletServer } from './helpers/fake-wallet-server';
@@ -424,5 +426,107 @@ describe('PasswordWallet device unlock', () => {
     expect(until.getTime()).toBeGreaterThanOrEqual(before + 2 * DAY);
     expect(until.getTime()).toBeLessThanOrEqual(Date.now() + 2 * DAY);
     expect(await code(wallet.unlockOnDevice(failing))).toBe('storage-failed');
+  });
+});
+
+describe('PasswordWallet.slotKeyFromPassword', () => {
+  const KEY = new Uint8Array(32).fill(0x55);
+  const WIF = createBase58check(sha256).encode(concatBytes(new Uint8Array([0xef]), KEY, new Uint8Array([1])));
+  const WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
+
+  it('gives a wallet opened from the device the password key for new private keys and seeds', async () => {
+    const { server, store, wallet, make } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 7 });
+    const fresh = make();
+    await fresh.unlockOnDevice(store);
+    expect(fresh.slotKey()).toBeUndefined();
+
+    const sent = server.requests.length;
+    const key = await fresh.slotKeyFromPassword(PASSWORD);
+    expect(key).toMatchObject({ kind: 'passphrase', walletAccountId: ACCOUNT, kdf: { name: 'argon2id' } });
+    expect(key.key.extractable).toBe(false);
+    // Only the stored seed was read; nothing was sent.
+    const calls = server.requests.slice(sent).map((request) => `${request.method} ${new URL(request.url).pathname}`);
+    expect(calls).toEqual(['GET /v1/wallet/seed']);
+    // The instance holds it now: slotKey() answers it, and the password entry may renew the device unlock.
+    expect(fresh.slotKey()).toBe(key);
+    expect(fresh.unlocked).toBe(true);
+    await expect(fresh.rememberOnDevice({ store, days: 7 })).resolves.toBeInstanceOf(Date);
+
+    // With it, a private key and recovery words are added and open again under the password.
+    const management = new WalletManagement(
+      { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+      { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: key },
+    );
+    const created = await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    await management.addSeed({ mnemonic: WORDS, name: 'Old wallet' });
+    const again = await make().slotKeyFromPassword(PASSWORD);
+    const reopened = new WalletManagement(
+      { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+      { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: again },
+    );
+    await expect(reopened.revealPrivateKey(created.id)).resolves.toEqual({ wif: WIF, name: 'Paper key' });
+    expect((await reopened.list()).map(({ name }) => name)).toContain('Paper key');
+    expect(server.importedSeeds[0].slots).toEqual([expect.objectContaining({ kind: 'passphrase' })]);
+  });
+
+  it('refuses a wrong password as unlock does and keeps no key', async () => {
+    const { store, wallet, make } = setup();
+    await wallet.create(PASSWORD);
+    await wallet.rememberOnDevice({ store, days: 1 });
+    const fresh = make();
+    await fresh.unlockOnDevice(store);
+    await expect(fresh.slotKeyFromPassword(NEW_PASSWORD)).rejects.toMatchObject({
+      code: 'encrypted-secret-unreadable',
+      reason: 'slot-auth-failed',
+    });
+    expect(fresh.slotKey()).toBeUndefined();
+    expect(fresh.unlocked).toBe(true);
+  });
+
+  it('answers the key to a locked instance without holding it, and keeps another seed apart', async () => {
+    const { server, wallet, make } = setup();
+    await wallet.create(PASSWORD);
+    const locked = make();
+    await expect(locked.slotKeyFromPassword(PASSWORD)).resolves.toMatchObject({ kind: 'passphrase' });
+    expect(locked.slotKey()).toBeUndefined();
+    expect(locked.unlocked).toBe(false);
+
+    // The stored seed is another one than the instance holds: the key is answered, not held.
+    const held = wallet.slotKey();
+    server.walletSeed = null;
+    await make().create(PASSWORD);
+    await expect(wallet.slotKeyFromPassword(PASSWORD)).resolves.toMatchObject({ kind: 'passphrase' });
+    expect(wallet.slotKey()).toBe(held);
+  });
+
+  it('refuses without a seed, for a prf account, without a passphrase slot and after a lock', async () => {
+    const { server, wallet, make } = setup();
+    expect(await code(wallet.slotKeyFromPassword(PASSWORD))).toBe('wallet-seed-missing');
+    server.seedProtection = 'prf';
+    expect(await code(wallet.slotKeyFromPassword(PASSWORD))).toBe('seed-protection-mismatch');
+    server.seedProtection = 'password';
+    await wallet.create(PASSWORD);
+    const stored = server.walletSeed as Record<string, unknown>;
+    server.walletSeed = { ...stored, slots: [] };
+    await expect(make().slotKeyFromPassword(PASSWORD)).rejects.toMatchObject({ reason: 'no-slot' });
+    server.walletSeed = stored;
+
+    const holder: { wallet?: PasswordWallet } = {};
+    const locking = new PasswordWallet(
+      {
+        api: server.api,
+        bitcoinNetwork: 'testnet4',
+        argon2id: async (password, salt, options) => {
+          holder.wallet?.lock();
+          return fastArgon(password, salt, options);
+        },
+      },
+      { token: 'wallet-token', walletAccountId: ACCOUNT },
+    );
+    holder.wallet = locking;
+    expect(await code(locking.slotKeyFromPassword(PASSWORD))).toBe('wallet-locked');
+    expect(locking.slotKey()).toBeUndefined();
   });
 });

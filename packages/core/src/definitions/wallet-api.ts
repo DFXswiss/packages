@@ -119,6 +119,8 @@ export const WalletApiUrl = {
   wallets: 'wallet/wallets',
   walletsAddresses: 'wallet/wallets/addresses',
   walletsXpub: 'wallet/wallets/xpub',
+  walletsXpubCandidates: 'wallet/wallets/xpub/candidates',
+  walletsDescriptor: 'wallet/wallets/descriptor',
   walletsPrivateKey: 'wallet/wallets/private-key',
   walletSlots: (id: string) => `wallet/wallets/${walletSegment(id)}/slots`,
   walletSlotDelete: (id: string, slotId: string) =>
@@ -236,6 +238,8 @@ export type WalletApiErrorCode =
   | 'ImportIdInvalid'
   | 'WalletSelectorInvalid'
   | 'DescriptorInvalid'
+  | 'DescriptorChecksumInvalid'
+  | 'DescriptorKindNotSupported'
   | 'DescriptorRegisteredElsewhere'
   | 'DescriptorRegisteredInAccount'
   | 'DescriptorTypeRegistered'
@@ -1367,8 +1371,46 @@ export interface WalletXpubWalletRequest {
 }
 
 /**
+ * `POST /wallet/wallets/descriptor` (bearer): a watch-only wallet of a single-key account descriptor, `wpkh(…)`, `tr(…)`,
+ * `sh(wpkh(…))` or `pkh(…)` over `[origin]xpub/<0;1>/*` or `xpub/0/*`, with or without its BIP-380 checksum. Never a
+ * private key. 400 `DescriptorInvalid`, `DescriptorChecksumInvalid`, `DescriptorKindNotSupported` (e.g. multisig); 409
+ * `TooManyWallets`, `DescriptorRegisteredInAccount`, `TooManyAddresses`; 429 `WalletsRateLimited`.
+ */
+export interface WalletDescriptorWalletRequest {
+  blockchain: WalletBitcoinBlockchain;
+  descriptor: string;
+}
+
+/**
+ * `POST /wallet/wallets/xpub/candidates` (bearer): which script types of an account extended public key whose origin and
+ * version name none have been used, so the user can choose. Stores nothing. 400 `ExtendedKeyInvalid`, 409
+ * `TooManyAddresses`, 429 `WalletsRateLimited`.
+ */
+export interface WalletXpubCandidatesRequest {
+  blockchain: WalletBitcoinBlockchain;
+  extendedKey: string;
+}
+
+/** One script type of {@link WalletXpubCandidates}; `syncing` while wallet-api is still reading its addresses. */
+export interface WalletXpubCandidate {
+  scriptType: WalletBitcoinScriptType;
+  /** The account descriptor of this script type, as `POST /wallet/wallets/descriptor` takes it. */
+  descriptor: string;
+  state: 'used' | 'unused' | 'syncing';
+  txCount: number;
+  balance: WalletBitcoinBalance;
+}
+
+/** The answer of `POST /wallet/wallets/xpub/candidates`; `complete` false while a candidate is still `syncing`. */
+export interface WalletXpubCandidates {
+  candidates: WalletXpubCandidate[];
+  complete: boolean;
+}
+
+/**
  * `POST /wallet/wallets/private-key` (bearer): a private key encrypted on the device (the format of the imported seeds,
- * purpose `private-key`) and its public key, from which wallet-api derives the addresses it watches.
+ * purpose `private-key`) and its public key, from which wallet-api derives the addresses it watches. Passkey (PRF) and
+ * passphrase slots alike; a passphrase slot answers 400 `SlotKindNotSupported` while wallet-api's `passwordWallet` is off.
  */
 export interface WalletPrivateKeyWalletRequest {
   id: string;

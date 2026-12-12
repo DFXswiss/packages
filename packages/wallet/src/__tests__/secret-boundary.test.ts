@@ -17,6 +17,7 @@ const PASSWORD = 'first password 1';
 const NEW_PASSWORD = 'second password 2';
 const IMPORT_WORDS = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 const IMPORT_PASSPHRASE = 'import passphrase';
+const SECOND_IMPORT_WORDS = 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above';
 const PRIVATE_KEY = new Uint8Array(32).fill(0x33);
 const WIF = createBase58check(sha256).encode(concatBytes(new Uint8Array([0xef]), PRIVATE_KEY, new Uint8Array([1])));
 const ACCOUNT_NODE = HDKey.fromMasterSeed(new Uint8Array(32).fill(4), BITCOIN_BIP32_VERSIONS.testnet4).derive(
@@ -141,8 +142,14 @@ describe('secret boundary of the device flows', () => {
       { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
       { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: wallet.slotKey() },
     );
-    await expect(management.addPrivateKey({ wif: WIF, name: 'Paper key' })).rejects.toMatchObject({
-      code: 'private-key-needs-passkey',
+    await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    // The recognising import: a seed through WalletManagement, a descriptor and the candidates of a bare key.
+    await management.addSeed({ mnemonic: SECOND_IMPORT_WORDS, passphrase: IMPORT_PASSPHRASE, name: 'Second wallet' });
+    const node = ACCOUNT_NODE.publicExtendedKey;
+    await management.addDescriptor(`wpkh(${node}/<0;1>/*)`);
+    await management.xpubCandidates(node);
+    await expect(management.addDescriptor(`wpkh(${ACCOUNT_NODE.privateExtendedKey}/<0;1>/*)`)).rejects.toMatchObject({
+      code: 'plaintext-secret-refused',
     });
     const prfOutput = new Uint8Array(32).fill(6);
     const prfCopy = prfOutput.slice();
@@ -202,6 +209,7 @@ describe('secret boundary of the device flows', () => {
       NEW_PASSWORD,
       walletWords,
       IMPORT_WORDS,
+      SECOND_IMPORT_WORDS,
       IMPORT_PASSPHRASE,
       WIF,
       PRIVATE_KEY,
