@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.18...@dfx.swiss/core@1.0.0-beta.19) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** follow the custody invitation flow and add account orders ([340a6f5](https://github.com/DFXswiss/packages/commit/340a6f574c006362b743193b1f0b20b2749e024a))
+- **core,react:** match the custody order contract to what the API serves ([c305121](https://github.com/DFXswiss/packages/commit/c3051210a65b4e1c226c639c6337361a3bc8ed64))
+- **core,react:** tighten the custody contract ([da0ebcd](https://github.com/DFXswiss/packages/commit/da0ebcd9c32d761187f3b6855bbcad4499699896))
+- **react:** never retry a custody order with the session token ([f1b7e22](https://github.com/DFXswiss/packages/commit/f1b7e229b55b22463218f54fa03361f448c3168d))
+
+### Features
+
+- **core,react:** add the custody client ([fcd83e3](https://github.com/DFXswiss/packages/commit/fcd83e3e3b1792d90a07f9bfc4ba892c0ab19e15))
+
 # [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.17...@dfx.swiss/core@1.0.0-beta.18) (2026-12-12)
 
 ### Bug Fixes
