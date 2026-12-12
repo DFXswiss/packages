@@ -1,0 +1,676 @@
+import { useCallback, useMemo } from 'react';
+import { CustomFile } from '../definitions/file';
+import {
+  WalletAddress,
+  WalletAddressWalletRequest,
+  WalletApiPrices,
+  WalletApiUrl,
+  WalletAssetRegistry,
+  WalletEncryptedSecret,
+  WalletList,
+  WalletListEntry,
+  WalletListQuery,
+  WalletPortfolio,
+  WalletPortfolioHistory,
+  WalletPrivateKeyWalletRequest,
+  WalletReceiptQuery,
+  WalletSeedPasswordBeginResponse,
+  WalletSeedPasswordRequest,
+  WalletSeedPasswordResponse,
+  WalletSeedRequest,
+  WalletSeedState,
+  WalletSlotRequest,
+  WalletXpubWalletRequest,
+  walletReceiptQuery,
+  walletQuery,
+  WalletCoinTrackingQuery,
+  WalletDfxLink,
+  WalletDfxLinkRequest,
+  WalletFiatBalances,
+  WalletHistoryEntryDetail,
+  WalletHistoryPage,
+  WalletHistoryQuery,
+  WalletHistoryReceiptQuery,
+  WalletUltraAccount,
+  WalletUltraAccountRequest,
+  WalletUltraCombineRequest,
+  WalletUltraCombineResponse,
+  WalletUltraDescriptorRequest,
+  WalletUltraDescriptorResponse,
+  WalletUltraPrepare,
+  WalletUltraPrepareRequest,
+  WalletUltraSubmitRequest,
+  WalletBitcoinAccount,
+  WalletBitcoinAccountRequest,
+  WalletBitcoinBalanceHistory,
+  WalletBitcoinBalanceHistoryRequest,
+  WalletBitcoinBlockchain,
+  WalletBitcoinDescriptorRequest,
+  WalletBitcoinDescriptorResponse,
+  WalletBitcoinFees,
+  WalletBitcoinCancelPrepare,
+  WalletBitcoinPrepare,
+  WalletBitcoinPrepareRequest,
+  WalletBitcoinSubmitRequest,
+  WalletBitcoinSubmitResponse,
+  WalletBtcPricePoint,
+  WalletBtcValue,
+  WalletConfig,
+  WalletCredential,
+  WalletEncryptedSlot,
+  WalletFiatCurrency,
+  WalletHistoryPeriod,
+  WalletImportedSeed,
+  WalletImportedSeedList,
+  WalletImportedSeedRequest,
+  WalletSessionReloadSecret,
+  WalletUpsertAddressRequest,
+} from '../definitions/wallet-api';
+import { CallConfig, ResponseType, useApi } from './api.hook';
+
+/** wallet-api (`/v1/wallet/*`) for the passkey wallet screens. */
+export interface WalletApiInterface {
+  /** The families the app shows (`GET wallet/config`, public). */
+  getConfig: () => Promise<WalletConfig>;
+  /** Current prices of the configured source (`GET wallet/prices`, public), e.g. `{ bitcoin: { chf, eur, usd } }`. */
+  getPrices: () => Promise<WalletApiPrices>;
+  /** BTC price series, at most 120 points (`GET wallet/prices/btc/history`, public). */
+  getBtcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletBtcPricePoint[]>;
+  /**
+   * Value of `sats` in `currency` at the stored BTC price (`GET wallet/prices/btc/value`, public, switch `fiatValues`;
+   * rejects with code `WalletFeatureDisabled` while it is off). With the `blockchain` of the coins, `testValue` marks a
+   * test network.
+   */
+  getBtcValue: (
+    sats: number | bigint | string,
+    currency: WalletFiatCurrency,
+    blockchain?: WalletBitcoinBlockchain,
+  ) => Promise<WalletBtcValue>;
+  getCredentials: () => Promise<WalletCredential[]>;
+  /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
+  logout: () => Promise<void>;
+  /**
+   * The reload secret of the session (`POST wallet/session/reload-secret`, switch `sessionReloadSecret`), handed out
+   * only while the session is live. Keep it in memory only.
+   */
+  getSessionReloadSecret: () => Promise<WalletSessionReloadSecret>;
+  getAddresses: () => Promise<WalletAddress[]>;
+  upsertAddress: (request: WalletUpsertAddressRequest) => Promise<WalletAddress>;
+  /** Balance, UTXOs and capped history of up to 50 own addresses. */
+  getBitcoinAccount: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinAccountRequest,
+  ) => Promise<WalletBitcoinAccount>;
+  /** Balance of up to 50 own addresses over a period, in sats and fiat, at most 120 points. */
+  getBitcoinBalanceHistory: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinBalanceHistoryRequest,
+  ) => Promise<WalletBitcoinBalanceHistory>;
+  getBitcoinFees: (blockchain: WalletBitcoinBlockchain) => Promise<WalletBitcoinFees>;
+  /** Server-side coin selection; verify and sign the PSBT on the device (`@dfx.swiss/wallet` `BitcoinSend`). */
+  prepareBitcoinSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinPrepareRequest,
+  ) => Promise<WalletBitcoinPrepare>;
+  submitBitcoinSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinSubmitRequest,
+  ) => Promise<WalletBitcoinSubmitResponse>;
+  /**
+   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   */
+  cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Prepares the replacement that cancels an unconfirmed payment of the account (`POST outgoing/:txid/cancel`, feature
+   * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
+   */
+  prepareBitcoinCancel: (blockchain: WalletBitcoinBlockchain, txid: string) => Promise<WalletBitcoinCancelPrepare>;
+  /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
+  registerBitcoinDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletBitcoinDescriptorRequest,
+  ) => Promise<WalletBitcoinDescriptorResponse>;
+  /** The account's imported seeds: ciphertexts made on the device, opened only there. */
+  getImportedSeeds: () => Promise<WalletImportedSeedList>;
+  createImportedSeed: (request: WalletImportedSeedRequest) => Promise<WalletImportedSeed>;
+  addImportedSeedSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
+  deleteImportedSeed: (id: string) => Promise<void>;
+  deleteImportedSeedSlot: (id: string, slotId: string) => Promise<void>;
+  /**
+   * The supported networks and assets (`GET wallet/assets`, public). Like every call of a feature that is switched off,
+   * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
+   */
+  getAssets: () => Promise<WalletAssetRegistry>;
+  /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
+  getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
+  /** The pre-computed value history, at most 120 points (`GET wallet/portfolio/history`). */
+  getPortfolioHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletPortfolioHistory>;
+  /** The PDF receipt of an own Bitcoin transaction (switch `chainReceipts`); `data` is the PDF. */
+  getBitcoinTransactionReceipt: (
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    query: WalletReceiptQuery,
+  ) => Promise<CustomFile>;
+  /** Seed protection and the device-encrypted seed of a password account (switch `passwordWallet`). */
+  getWalletSeed: () => Promise<WalletSeedState>;
+  storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
+  beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
+  changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
+  /**
+   * The wallets of the account (switch `walletManagement`): without a query every wallet; with `kind` or `blockchain`
+   * only those (wallet-api filters).
+   */
+  getWallets: (query?: WalletListQuery) => Promise<WalletList>;
+  createAddressWallet: (request: WalletAddressWalletRequest) => Promise<WalletListEntry>;
+  createXpubWallet: (request: WalletXpubWalletRequest) => Promise<WalletListEntry>;
+  /** Built on the device by `@dfx.swiss/wallet` (`buildPrivateKeyWalletRequest`): the key only leaves it encrypted. */
+  createPrivateKeyWallet: (request: WalletPrivateKeyWalletRequest) => Promise<WalletListEntry>;
+  addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
+  deleteWalletSlot: (id: string, slotId: string) => Promise<void>;
+  deleteWallet: (id: string) => Promise<void>;
+  /** The link of the DFX account for the merged history (switch `dfxHistory`). */
+  getDfxLink: () => Promise<WalletDfxLink>;
+  /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
+  saveDfxLink: (request: WalletDfxLinkRequest) => Promise<WalletDfxLink>;
+  deleteDfxLink: () => Promise<void>;
+  /** The merged DFX and chain history, newest first (`GET wallet/history`). */
+  getHistory: (query?: WalletHistoryQuery) => Promise<WalletHistoryPage>;
+  getHistoryEntry: (id: string) => Promise<WalletHistoryEntryDetail>;
+  /** The PDF receipt of a history entry (switch `businessReceipts`); `data` is the PDF. */
+  getHistoryReceipt: (id: string, query: WalletHistoryReceiptQuery) => Promise<CustomFile>;
+  /** The CoinTracking CSV of the merged history (switch `businessReceipts`); `data` is the CSV. */
+  getCoinTrackingExport: (query: WalletCoinTrackingQuery) => Promise<CustomFile>;
+  /** EUR and CHF balances of the linked DFX account (`GET wallet/fiat`, switch `fiatBalances`). */
+  getFiatBalances: () => Promise<WalletFiatBalances>;
+  /** DFX Ultra (switch `ultra`): registers the public 2-of-3 descriptor. */
+  registerUltraDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorRequest,
+  ) => Promise<WalletUltraDescriptorResponse>;
+  getUltraAccount: (
+    blockchain: WalletBitcoinBlockchain,
+    request?: WalletUltraAccountRequest,
+  ) => Promise<WalletUltraAccount>;
+  /** An unsigned PSBT with the derivations of all three keys; the hardware devices sign it. */
+  prepareUltraSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraPrepareRequest,
+  ) => Promise<WalletUltraPrepare>;
+  combineUltraSignatures: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraCombineRequest,
+  ) => Promise<WalletUltraCombineResponse>;
+  submitUltraSend: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraSubmitRequest,
+  ) => Promise<WalletBitcoinSubmitResponse>;
+}
+
+/**
+ * wallet-api calls with the wallet session `sessionToken` (from the passkey login), never with the DFX customer
+ * session: without a wallet token the session routes go out without one and answer 401 `SessionRequired`. A 401
+ * neither clears the customer session nor retries.
+ */
+export function useWalletApi(sessionToken?: string): WalletApiInterface {
+  const { call } = useApi();
+
+  const publicCall = useCallback(
+    <T>(config: Omit<CallConfig, 'token' | 'skipAuthHandling'>) =>
+      call<T>({ ...config, token: false, skipAuthHandling: true }),
+    [call],
+  );
+
+  const sessionCall = useCallback(
+    <T>(config: Omit<CallConfig, 'token' | 'skipAuthHandling'>) =>
+      call<T>({ ...config, token: sessionToken || false, skipAuthHandling: true }),
+    [call, sessionToken],
+  );
+
+  const getConfig = useCallback(
+    () => publicCall<WalletConfig>({ url: WalletApiUrl.config, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getPrices = useCallback(
+    () => publicCall<WalletApiPrices>({ url: WalletApiUrl.prices, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getBtcPriceHistory = useCallback(
+    (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      publicCall<WalletBtcPricePoint[]>({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getBtcValue = useCallback(
+    (sats: number | bigint | string, currency: WalletFiatCurrency, blockchain?: WalletBitcoinBlockchain) =>
+      publicCall<WalletBtcValue>({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getCredentials = useCallback(
+    () => sessionCall<WalletCredential[]>({ url: WalletApiUrl.credentials, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const logout = useCallback(() => sessionCall<void>({ url: WalletApiUrl.logout, method: 'POST' }), [sessionCall]);
+
+  const getSessionReloadSecret = useCallback(
+    () => sessionCall<WalletSessionReloadSecret>({ url: WalletApiUrl.sessionReloadSecret, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const getAddresses = useCallback(
+    () => sessionCall<WalletAddress[]>({ url: WalletApiUrl.addresses, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const upsertAddress = useCallback(
+    (request: WalletUpsertAddressRequest) =>
+      sessionCall<WalletAddress>({ url: WalletApiUrl.addresses, method: 'PUT', data: request }),
+    [sessionCall],
+  );
+
+  const getBitcoinAccount = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinAccountRequest) =>
+      sessionCall<WalletBitcoinAccount>({
+        url: WalletApiUrl.bitcoinAccount(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getBitcoinBalanceHistory = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinBalanceHistoryRequest) =>
+      sessionCall<WalletBitcoinBalanceHistory>({
+        url: WalletApiUrl.bitcoinBalanceHistory(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getBitcoinFees = useCallback(
+    (blockchain: WalletBitcoinBlockchain) =>
+      sessionCall<WalletBitcoinFees>({ url: WalletApiUrl.bitcoinFees(blockchain), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest) =>
+      sessionCall<WalletBitcoinPrepare>({
+        url: WalletApiUrl.bitcoinPrepare(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinSubmitRequest) =>
+      sessionCall<WalletBitcoinSubmitResponse>({
+        url: WalletApiUrl.bitcoinSubmit(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const cancelBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinCancel = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string) =>
+      sessionCall<WalletBitcoinCancelPrepare>({
+        url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid),
+        method: 'POST',
+      }),
+    [sessionCall],
+  );
+
+  const registerBitcoinDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinDescriptorRequest) =>
+      sessionCall<WalletBitcoinDescriptorResponse>({
+        url: WalletApiUrl.bitcoinDescriptor(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getImportedSeeds = useCallback(
+    () => sessionCall<WalletImportedSeedList>({ url: WalletApiUrl.importedSeeds, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const createImportedSeed = useCallback(
+    (request: WalletImportedSeedRequest) =>
+      sessionCall<WalletImportedSeed>({ url: WalletApiUrl.importedSeeds, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const addImportedSeedSlot = useCallback(
+    (id: string, slot: WalletSlotRequest) =>
+      sessionCall<WalletEncryptedSlot>({ url: WalletApiUrl.importedSeedSlots(id), method: 'POST', data: slot }),
+    [sessionCall],
+  );
+
+  const deleteImportedSeed = useCallback(
+    (id: string) => sessionCall<void>({ url: WalletApiUrl.importedSeedDelete(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const deleteImportedSeedSlot = useCallback(
+    (id: string, slotId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.importedSeedSlotDelete(id, slotId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const getAssets = useCallback(
+    () => publicCall<WalletAssetRegistry>({ url: WalletApiUrl.assets, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getPortfolio = useCallback(
+    (currency: WalletFiatCurrency) =>
+      sessionCall<WalletPortfolio>({
+        url: `${WalletApiUrl.portfolio}?currency=${encodeURIComponent(currency)}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getPortfolioHistory = useCallback(
+    (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      sessionCall<WalletPortfolioHistory>({
+        url: `${WalletApiUrl.portfolioHistory}?currency=${encodeURIComponent(currency)}&period=${encodeURIComponent(period)}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getBitcoinTransactionReceipt = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string, query: WalletReceiptQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.bitcoinTransactionReceipt(blockchain, txid)}${walletReceiptQuery(query)}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getWalletSeed = useCallback(
+    () => sessionCall<WalletSeedState>({ url: WalletApiUrl.seed, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const storeWalletSeed = useCallback(
+    (request: WalletSeedRequest) =>
+      sessionCall<WalletEncryptedSecret>({ url: WalletApiUrl.seed, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const beginSeedPasswordChange = useCallback(
+    () => sessionCall<WalletSeedPasswordBeginResponse>({ url: WalletApiUrl.seedPasswordBegin, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const changeSeedPassword = useCallback(
+    (request: WalletSeedPasswordRequest) =>
+      sessionCall<WalletSeedPasswordResponse>({ url: WalletApiUrl.seedPassword, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getWallets = useCallback(
+    (query: WalletListQuery = {}) =>
+      sessionCall<WalletList>({
+        url: `${WalletApiUrl.wallets}${walletQuery({ kind: query.kind, blockchain: query.blockchain })}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const createAddressWallet = useCallback(
+    (request: WalletAddressWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsAddresses, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const createXpubWallet = useCallback(
+    (request: WalletXpubWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsXpub, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const createPrivateKeyWallet = useCallback(
+    (request: WalletPrivateKeyWalletRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletsPrivateKey, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const addWalletSlot = useCallback(
+    (id: string, slot: WalletSlotRequest) =>
+      sessionCall<WalletEncryptedSlot>({ url: WalletApiUrl.walletSlots(id), method: 'POST', data: slot }),
+    [sessionCall],
+  );
+
+  const deleteWalletSlot = useCallback(
+    (id: string, slotId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.walletSlotDelete(id, slotId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const deleteWallet = useCallback(
+    (id: string) => sessionCall<void>({ url: WalletApiUrl.walletDelete(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const getDfxLink = useCallback(
+    () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const saveDfxLink = useCallback(
+    (request: WalletDfxLinkRequest) =>
+      sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'PUT', data: request }),
+    [sessionCall],
+  );
+
+  const deleteDfxLink = useCallback(
+    () => sessionCall<void>({ url: WalletApiUrl.dfxLinkDelete, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const getHistory = useCallback(
+    (query: WalletHistoryQuery = {}) =>
+      sessionCall<WalletHistoryPage>({
+        url: `${WalletApiUrl.history}${walletQuery({ limit: query.limit, cursor: query.cursor })}`,
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const getHistoryEntry = useCallback(
+    (id: string) => sessionCall<WalletHistoryEntryDetail>({ url: WalletApiUrl.historyEntry(id), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getHistoryReceipt = useCallback(
+    (id: string, query: WalletHistoryReceiptQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.historyReceipt(id)}${walletQuery({ currency: query.currency, language: query.language })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getCoinTrackingExport = useCallback(
+    (query: WalletCoinTrackingQuery) =>
+      sessionCall<CustomFile>({
+        url: `${WalletApiUrl.historyCoinTracking}${walletQuery({ scope: query.scope })}`,
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      }),
+    [sessionCall],
+  );
+
+  const getFiatBalances = useCallback(
+    () => sessionCall<WalletFiatBalances>({ url: WalletApiUrl.fiat, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const registerUltraDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorRequest) =>
+      sessionCall<WalletUltraDescriptorResponse>({
+        url: WalletApiUrl.ultraDescriptor(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getUltraAccount = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraAccountRequest = {}) =>
+      sessionCall<WalletUltraAccount>({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const prepareUltraSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraPrepareRequest) =>
+      sessionCall<WalletUltraPrepare>({ url: WalletApiUrl.ultraPrepare(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const combineUltraSignatures = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraCombineRequest) =>
+      sessionCall<WalletUltraCombineResponse>({
+        url: WalletApiUrl.ultraCombine(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitUltraSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraSubmitRequest) =>
+      sessionCall<WalletBitcoinSubmitResponse>({
+        url: WalletApiUrl.ultraSubmit(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  return useMemo(
+    () => ({
+      getDfxLink,
+      saveDfxLink,
+      deleteDfxLink,
+      getHistory,
+      getHistoryEntry,
+      getHistoryReceipt,
+      getCoinTrackingExport,
+      getFiatBalances,
+      registerUltraDescriptor,
+      getUltraAccount,
+      prepareUltraSend,
+      combineUltraSignatures,
+      submitUltraSend,
+      getAssets,
+      getPortfolio,
+      getPortfolioHistory,
+      getBitcoinTransactionReceipt,
+      getWalletSeed,
+      storeWalletSeed,
+      beginSeedPasswordChange,
+      changeSeedPassword,
+      getWallets,
+      createAddressWallet,
+      createXpubWallet,
+      createPrivateKeyWallet,
+      addWalletSlot,
+      deleteWalletSlot,
+      deleteWallet,
+      getConfig,
+      getPrices,
+      getBtcPriceHistory,
+      getBtcValue,
+      getCredentials,
+      logout,
+      getSessionReloadSecret,
+      getAddresses,
+      upsertAddress,
+      getBitcoinAccount,
+      getBitcoinBalanceHistory,
+      getBitcoinFees,
+      prepareBitcoinSend,
+      submitBitcoinSend,
+      cancelBitcoinSend,
+      prepareBitcoinCancel,
+      registerBitcoinDescriptor,
+      getImportedSeeds,
+      createImportedSeed,
+      addImportedSeedSlot,
+      deleteImportedSeed,
+      deleteImportedSeedSlot,
+    }),
+    [
+      getDfxLink,
+      saveDfxLink,
+      deleteDfxLink,
+      getHistory,
+      getHistoryEntry,
+      getHistoryReceipt,
+      getCoinTrackingExport,
+      getFiatBalances,
+      registerUltraDescriptor,
+      getUltraAccount,
+      prepareUltraSend,
+      combineUltraSignatures,
+      submitUltraSend,
+      getAssets,
+      getPortfolio,
+      getPortfolioHistory,
+      getBitcoinTransactionReceipt,
+      getWalletSeed,
+      storeWalletSeed,
+      beginSeedPasswordChange,
+      changeSeedPassword,
+      getWallets,
+      createAddressWallet,
+      createXpubWallet,
+      createPrivateKeyWallet,
+      addWalletSlot,
+      deleteWalletSlot,
+      deleteWallet,
+      getConfig,
+      getPrices,
+      getBtcPriceHistory,
+      getBtcValue,
+      getCredentials,
+      logout,
+      getSessionReloadSecret,
+      getAddresses,
+      upsertAddress,
+      getBitcoinAccount,
+      getBitcoinBalanceHistory,
+      getBitcoinFees,
+      prepareBitcoinSend,
+      submitBitcoinSend,
+      cancelBitcoinSend,
+      prepareBitcoinCancel,
+      registerBitcoinDescriptor,
+      getImportedSeeds,
+      createImportedSeed,
+      addImportedSeedSlot,
+      deleteImportedSeed,
+      deleteImportedSeedSlot,
+    ],
+  );
+}

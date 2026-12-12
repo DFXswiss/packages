@@ -1,4 +1,4 @@
-import { PropsWithChildren, useContext, useEffect, useState } from 'react';
+import { PropsWithChildren, useContext, useEffect, useState, type JSX } from 'react';
 import DfxIcon, { IconColor, IconSize, IconVariant } from './DfxIcon';
 import { AlignContent, ThemeContext } from './StyledDataTable';
 import StyledInfoText, { StyledInfoTextSize } from './StyledInfoText';

@@ -4,10 +4,18 @@ export const AuthUrl = {
   signIn: 'auth/signIn',
   signUp: 'auth/signUp',
   signInWithMail: 'auth/mail',
+  signInWithMailCode: 'auth/mail/code',
   tfa: 'auth/2fa',
   lnurl: 'lnurla',
   lnurlStatus: 'lnurla/status',
+  merge: 'auth/merge',
+  mergeConfirm: 'auth/merge/confirm',
+  mergeReject: 'auth/merge/reject',
 };
+
+export interface MailLoginCode {
+  secret: string;
+}
 
 export interface SignMessage {
   message: string;
@@ -28,6 +36,35 @@ export type LnurlAuthStatus =
       accessToken: string;
     }
   | { isComplete: false };
+
+export enum AccountMergeStatus {
+  OPEN = 'Open',
+  COMPLETED = 'Completed',
+  REJECTED = 'Rejected',
+  EXPIRED = 'Expired',
+}
+
+export enum AccountMergeReason {
+  MAIL = 'Mail',
+  IBAN = 'Iban',
+  IDENT_DOCUMENT = 'IdentDocument',
+}
+
+/** Read-only view of an account merge request. Only an open request carries the details. */
+export interface AccountMergePreview {
+  status: AccountMergeStatus;
+  reason?: AccountMergeReason;
+  /** Masked addresses of the account that gets added. */
+  addresses?: string[];
+  /** Masked mail of the account the addresses are added to, left out when there is none. */
+  accountMail?: string;
+}
+
+export interface AccountMergeConfirmation {
+  kycHash: string;
+  /** Set only when the caller's session belongs to one of the two accounts. */
+  accessToken?: string;
+}
 
 export enum AuthWalletType {
   METAMASK = 'MetaMask',

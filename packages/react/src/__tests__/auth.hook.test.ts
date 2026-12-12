@@ -1,0 +1,248 @@
+const mockCall = jest.fn();
+
+jest.mock('react', () => ({
+  ...jest.requireActual('react'),
+  useCallback: (fn: unknown) => fn,
+  useMemo: (factory: () => unknown) => factory(),
+}));
+
+jest.mock('../hooks/api.hook', () => ({
+  useApi: () => ({ call: mockCall }),
+}));
+
+import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
+import { TfaLevel } from '../definitions/kyc';
+import { useAuth } from '../hooks/auth.hook';
+
+describe('useAuth', () => {
+  beforeEach(() => {
+    mockCall.mockReset();
+  });
+
+  it('requests a mail login code without an authentication token', async () => {
+    mockCall.mockResolvedValue({ secret: 'mail-login-secret' });
+
+    const auth = useAuth();
+
+    await expect(
+      auth.requestMailLoginCode('user@example.com', 'https://example.com/redirect', 'recommendation', 'wallet'),
+    ).resolves.toEqual({ secret: 'mail-login-secret' });
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth/mail',
+      method: 'POST',
+      data: {
+        mail: 'user@example.com',
+        redirectUri: 'https://example.com/redirect',
+        recommendationCode: 'recommendation',
+        wallet: 'wallet',
+        withCode: true,
+      },
+      token: false,
+    });
+  });
+
+  it('signs in with a mail code without an authentication token', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await expect(auth.signInWithMailCode('mail-login-secret', '123456')).resolves.toEqual({
+      accessToken: 'access-token',
+    });
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth/mail/code',
+      method: 'POST',
+      data: { secret: 'mail-login-secret', code: '123456' },
+      token: false,
+    });
+  });
+
+  it('returns the sign message for an address', async () => {
+    mockCall.mockResolvedValue({ message: 'sign this' });
+
+    const auth = useAuth();
+
+    await expect(auth.getSignMessage('0x123')).resolves.toBe('sign this');
+    expect(mockCall).toHaveBeenCalledWith({ url: 'auth/signMessage?address=0x123', method: 'GET' });
+  });
+
+  it('authenticates with all parameters and a numeric wallet as walletId', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await expect(
+      auth.authenticate('0x123', '0xabc', 'key', 'special', '42', 'ref', AuthWalletType.METAMASK, 'reco', 'de'),
+    ).resolves.toEqual({ accessToken: 'access-token' });
+    expect(mockCall).toHaveBeenCalledTimes(1);
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth',
+      method: 'POST',
+      data: {
+        address: '0x123',
+        signature: '0xabc',
+        key: 'key',
+        usedRef: 'ref',
+        specialCode: 'special',
+        walletType: AuthWalletType.METAMASK,
+        recommendationCode: 'reco',
+        language: 'de',
+        walletId: 42,
+      },
+    });
+  });
+
+  it('retries authentication without a token on 409', async () => {
+    mockCall.mockRejectedValueOnce({ statusCode: 409 }).mockResolvedValueOnce({ accessToken: 'retry-token' });
+
+    const auth = useAuth();
+
+    await expect(auth.authenticate('0x123', '0xabc')).resolves.toEqual({ accessToken: 'retry-token' });
+    expect(mockCall).toHaveBeenCalledTimes(2);
+    expect(mockCall.mock.calls[1][0]).toMatchObject({ url: 'auth', method: 'POST', token: false });
+  });
+
+  it('passes other authentication errors through without a retry', async () => {
+    const error = { statusCode: 401, message: 'Unauthorized' };
+    mockCall.mockRejectedValue(error);
+
+    const auth = useAuth();
+
+    await expect(auth.authenticate('0x123', '0xabc')).rejects.toBe(error);
+    expect(mockCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in with the wallet type', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.signIn('0x123', '0xabc', 'key', 'special', AuthWalletType.LEDGER);
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth/signIn',
+      method: 'POST',
+      data: {
+        address: '0x123',
+        signature: '0xabc',
+        key: 'key',
+        usedRef: undefined,
+        specialCode: 'special',
+        walletType: AuthWalletType.LEDGER,
+        recommendationCode: undefined,
+        language: undefined,
+      },
+    });
+  });
+
+  it('signs up with a non-numeric wallet as wallet name', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.signUp('0x123', '0xabc', undefined, undefined, 'DFX Bitcoin', 'ref');
+    const { url, method, data } = mockCall.mock.calls[0][0];
+    expect({ url, method }).toEqual({ url: 'auth/signUp', method: 'POST' });
+    expect(data.wallet).toBe('DFX Bitcoin');
+    expect(data.usedRef).toBe('ref');
+    expect(data).not.toHaveProperty('walletId');
+  });
+
+  it('requests a mail login link with the session token when there is one', async () => {
+    mockCall.mockResolvedValue(undefined);
+
+    const auth = useAuth();
+
+    await auth.signInWithMail('user@example.com', 'https://example.com/redirect', 'reco', 'wallet');
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth/mail',
+      method: 'POST',
+      data: {
+        mail: 'user@example.com',
+        redirectUri: 'https://example.com/redirect',
+        recommendationCode: 'reco',
+        wallet: 'wallet',
+      },
+    });
+  });
+
+  it('checks and sets up 2FA with and without a level', async () => {
+    mockCall.mockResolvedValue({ type: 'App' });
+
+    const auth = useAuth();
+
+    await auth.check2fa(TfaLevel.STRICT);
+    await auth.check2fa();
+    await auth.setup2fa(TfaLevel.BASIC);
+    await auth.setup2fa();
+    expect(mockCall.mock.calls).toEqual([
+      [{ url: 'auth/2fa?level=Strict', method: 'GET' }],
+      [{ url: 'auth/2fa', method: 'GET' }],
+      [{ url: 'auth/2fa?level=Basic', method: 'POST' }],
+      [{ url: 'auth/2fa', method: 'POST' }],
+    ]);
+  });
+
+  it('verifies a 2FA token', async () => {
+    mockCall.mockResolvedValue(undefined);
+
+    const auth = useAuth();
+
+    await auth.verify2fa('123456');
+    expect(mockCall).toHaveBeenCalledWith({ url: 'auth/2fa/verify', method: 'POST', data: { token: '123456' } });
+  });
+
+  it('creates an LNURL auth and reads its status', async () => {
+    mockCall.mockResolvedValueOnce({ k1: 'k1-value', lnurl: 'lnurl1abc' }).mockResolvedValueOnce({ isComplete: false });
+
+    const auth = useAuth();
+
+    await expect(auth.createLnurlAuth()).resolves.toEqual({ k1: 'k1-value', lnurl: 'lnurl1abc' });
+    await expect(auth.getLnurlAuth('k1-value')).resolves.toEqual({ isComplete: false });
+    expect(mockCall.mock.calls).toEqual([
+      [{ url: 'lnurla', method: 'POST' }],
+      [{ url: 'lnurla/status?k1=k1-value', method: 'GET' }],
+    ]);
+  });
+
+  it('loads the merge preview without an authentication token and encodes the code', async () => {
+    const preview = {
+      status: AccountMergeStatus.OPEN,
+      reason: AccountMergeReason.IBAN,
+      addresses: ['0x12***1234'],
+      accountMail: 'mast***@example.com',
+    };
+    mockCall.mockResolvedValue(preview);
+
+    const auth = useAuth();
+
+    await expect(auth.getMergePreview('a b&c')).resolves.toEqual(preview);
+    expect(mockCall).toHaveBeenCalledWith({ url: 'auth/merge?code=a%20b%26c', method: 'GET', token: false });
+  });
+
+  it('confirms a merge with the session token when there is one', async () => {
+    mockCall.mockResolvedValue({ kycHash: 'kyc-hash', accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await expect(auth.confirmMerge('merge-code')).resolves.toEqual({
+      kycHash: 'kyc-hash',
+      accessToken: 'access-token',
+    });
+    // No token key: the API hook falls back to the stored session token, if any.
+    expect(mockCall).toHaveBeenCalledWith({ url: 'auth/merge/confirm', method: 'POST', data: { code: 'merge-code' } });
+  });
+
+  it('rejects a merge without an authentication token', async () => {
+    mockCall.mockResolvedValue(undefined);
+
+    const auth = useAuth();
+
+    await expect(auth.rejectMerge('merge-code')).resolves.toBeUndefined();
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth/merge/reject',
+      method: 'POST',
+      data: { code: 'merge-code' },
+      token: false,
+    });
+  });
+});

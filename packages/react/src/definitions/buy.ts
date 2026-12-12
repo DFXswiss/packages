@@ -8,4 +8,11 @@ export {
   isUnrecognizedPersonalIbanSelector,
   toPersonalIbanProviderRequest,
 } from '@dfx.swiss/core';
-export type { Buy, BuyPaymentInfo, CreateVirtualIban, PdfDocument, VirtualIban } from '@dfx.swiss/core';
+export type {
+  Buy,
+  BuyPaymentInfo,
+  CreateVirtualIban,
+  PdfDocument,
+  SimulateBankPayment,
+  VirtualIban,
+} from '@dfx.swiss/core';

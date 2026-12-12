@@ -4,12 +4,16 @@ import {
   normalizePersonalIban,
   toPersonalIbanProvider,
   toPersonalIbanProviderRequest,
-} from '../definitions/buy';
+} from '../index';
 
 describe('personal IBAN selectors', () => {
   describe('normalizePersonalIban', () => {
     it.each(['Frick', 'frick', 'FRICK', 'FrIcK'])('maps %s to the canonical provider spelling', (value) => {
       expect(normalizePersonalIban(value)).toBe(PersonalIbanProvider.FRICK);
+    });
+
+    it.each(['Yapeal', 'yapeal', 'YAPEAL'])('maps %s to the canonical spelling of every provider', (value) => {
+      expect(normalizePersonalIban(value)).toBe(PersonalIbanProvider.YAPEAL);
     });
 
     it('returns undefined for an unset selector', () => {
