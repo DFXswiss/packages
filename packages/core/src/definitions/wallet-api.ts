@@ -82,6 +82,9 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  // Cancelling a sent payment with a replacement (`bitcoinCancel`).
+  bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
   bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,
@@ -173,6 +176,8 @@ export type WalletApiErrorCode =
   | 'DestinationWrongNetwork'
   | 'AmountInvalid'
   | 'FeeRateChoiceInvalid'
+  // Feature `customFeeRate`: a `feeRateSatPerVb` outside `custom` of `GET fees`; the refusal carries `min` and `max`.
+  | 'FeeRateOutOfRange'
   | 'DestinationIsOwnAddress'
   | 'InsufficientFunds'
   | 'AmountBelowDust'
@@ -188,7 +193,6 @@ export type WalletApiErrorCode =
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
-  | 'PriceSourceNotConfigured'
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
   | 'SparkIdentityMismatch'
@@ -277,7 +281,16 @@ export type WalletApiErrorCode =
   | 'ScopeInvalid'
   // DFX Ultra.
   | 'PsbtCountInvalid'
-  | 'SignatureRateLimited';
+  | 'SignatureRateLimited'
+  // Cancelling a payment (`bitcoinCancel`).
+  | 'PaymentNotFound'
+  | 'PaymentConfirmed'
+  | 'PaymentNotBroadcast'
+  | 'PaymentNotCancellable'
+  | 'CancelPending'
+  | 'PaymentHasDescendants'
+  | 'CancelNotAffordable'
+  | 'PaymentCancelled';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -292,7 +305,8 @@ export function isWalletFeatureDisabled(error: unknown): boolean {
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
- * payment that is still being sent (`PaymentUnresolved`).
+ * payment that is still being sent (`PaymentUnresolved`); `min` and `max` are the bounds of a custom fee rate in
+ * sat/vB (`FeeRateOutOfRange`).
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -300,6 +314,8 @@ export interface WalletApiRefusal {
   userMessage: string;
   retryable: boolean;
   prepareId?: string;
+  min?: number;
+  max?: number;
 }
 
 /**
@@ -310,7 +326,7 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId } = error as Partial<WalletApiRefusal>;
+  const { statusCode, code, userMessage, retryable, prepareId, min, max } = error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -319,7 +335,15 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   ) {
     return undefined;
   }
-  return { statusCode, code, userMessage, retryable, ...(typeof prepareId === 'string' ? { prepareId } : {}) };
+  return {
+    statusCode,
+    code,
+    userMessage,
+    retryable,
+    ...(typeof prepareId === 'string' ? { prepareId } : {}),
+    ...(Number.isSafeInteger(min) ? { min } : {}),
+    ...(Number.isSafeInteger(max) ? { max } : {}),
+  };
 }
 
 // --- WebAuthn JSON (shapes of @simplewebauthn/server, base64url strings) -----------------------------------
@@ -459,6 +483,12 @@ export interface WalletCredential {
   backedUp: boolean;
   revokedAt: string | null;
   createdAt: string;
+  /**
+   * `true` on the only active passkey of the account, `false` on every other row (also on every row while two or more
+   * passkeys are active or none is). A client warns before blocking that passkey from this field and does not count
+   * the list itself (measure M-05). Absent from a wallet-api that does not send it yet; treat that as `false`.
+   */
+  lastActive?: boolean;
 }
 
 // --- Addresses ----------------------------------------------------------------------------------------------
@@ -500,14 +530,28 @@ export interface WalletConfig {
 // --- Prices -------------------------------------------------------------------------------------------------
 
 /**
- * `GET /wallet/prices` (public): the JSON of the configured price source, passed through. Its shape depends on
- * the source; on STG it is `{ bitcoin: { chf, eur, usd } }`.
+ * `GET /wallet/prices` (public): the current BTC prices that wallet-api's sync service stored, in every environment
+ * `{ bitcoin: { chf, eur, usd }, sourceTime, syncedAt, ageSeconds, stale }`. `sourceTime` (ISO) is the oldest source
+ * time of the currencies, `syncedAt` (ISO) the last successful sync, `ageSeconds` the seconds since then, and `stale`
+ * is true once that is more than 60 seconds ago (the prices are still answered). Error: 503 `PricesNotSynced` while
+ * no price is stored.
  */
-export type WalletApiPrices = Record<string, Record<string, number>>;
+export interface WalletApiPrices {
+  /** Price of 1 BTC per currency; a currency the sync service has no price for yet is absent. */
+  bitcoin: { chf?: number; eur?: number; usd?: number };
+  /** ISO 8601. */
+  sourceTime: string;
+  /** ISO 8601. */
+  syncedAt: string;
+  ageSeconds: number;
+  stale: boolean;
+}
 
 /**
- * One point of `GET /wallet/prices/btc/history?currency=&period=` (public, at most 120 points). Errors: 400
- * `CurrencyInvalid`/`PeriodInvalid`, 503 `PriceSourceNotConfigured`, 502 `OutboundRequestFailed`.
+ * One point of `GET /wallet/prices/btc/history?currency=chf|eur|usd&period=1d|1w|1m|1y|all` (public, oldest first,
+ * at most 120 points), read from the series wallet-api's sync service stores. Errors: 400 `CurrencyInvalid` /
+ * `PeriodInvalid` (missing, repeated, or not exactly one of the lower-case values), 503 `PricesNotSynced` while the
+ * series is not stored yet.
  */
 export interface WalletBtcPricePoint {
   /** Unix seconds. */
@@ -754,10 +798,31 @@ export interface WalletBitcoinHistoryEntry {
 /**
  * Status of a submitted payment in wallet-api's outbox: `queued` (wallet-api holds the signed payment, the node has
  * not accepted it yet: the payment is unresolved), `broadcast` (the node took it), `confirmed` (in a block),
- * `rejected` (the node refused it) or `failed` (not accepted within 24 hours). Only the sync service of wallet-api
- * moves it.
+ * `rejected` (the node refused it), `failed` (not accepted within 24 hours) or `replaced` (a cancelling replacement of
+ * it is in a block, so it never will be; feature `bitcoinCancel`). Only the sync service of wallet-api moves it.
  */
-export type WalletBitcoinOutgoingStatus = 'queued' | 'broadcast' | 'rejected' | 'failed' | 'confirmed';
+export type WalletBitcoinOutgoingStatus = 'queued' | 'broadcast' | 'rejected' | 'failed' | 'confirmed' | 'replaced';
+
+/**
+ * The state of the newest cancelling replacement of a payment (feature `bitcoinCancel`): `pending` (being sent or
+ * waiting for a block), `cancelled` (in a block; the refund is back in the wallet), `confirmedFirst` (the payment
+ * reached a block first, so it was not cancelled) or `failed` (the node refused the replacement while the payment is
+ * still unconfirmed; it may be cancelled again).
+ */
+export type WalletBitcoinCancellationState = 'pending' | 'cancelled' | 'confirmedFirst' | 'failed';
+
+/** The newest cancelling replacement of a payment, as wallet-api reports it. */
+export interface WalletBitcoinCancellation {
+  /** Txid of the replacement. */
+  txid: string;
+  state: WalletBitcoinCancellationState;
+  /** Satoshis; the fee of the replacement. */
+  fee: number;
+  /** Satoshis the replacement pays back to the wallet. */
+  refund: number;
+  /** The node's reason, for `failed` only. */
+  reason: string | null;
+}
 
 /** A submitted payment of the account (`outgoing[]` and `unresolvedPayment` of the account answer). */
 export interface WalletBitcoinOutgoing {
@@ -777,6 +842,53 @@ export interface WalletBitcoinOutgoing {
   attempts: number;
   /** The node's reason, for `rejected` and `failed` only. */
   reason: string | null;
+  /**
+   * Set on a cancelling replacement: the txid of the payment it cancels; its `destination` is the wallet's own. Absent
+   * from a wallet-api without the feature `bitcoinCancel`.
+   */
+  replacesTxid?: string | null;
+  /**
+   * `true` when `bitcoinPrepareCancel` would prepare a cancellation of this payment now; wallet-api decides it (always
+   * `false` while its feature `bitcoinCancel` is off). Absent from a wallet-api without the feature.
+   */
+  cancellable?: boolean;
+  /** Its newest cancelling replacement, or null. Absent from a wallet-api without the feature. */
+  cancellation?: WalletBitcoinCancellation | null;
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/outgoing/:txid/cancel` (bearer, feature `bitcoinCancel`): the prepared replacement
+ * that cancels an unconfirmed payment of the account. It spends every input of the payment and pays everything but its
+ * fee to `refundAddress`, an own address of the wallet. Sign `psbt` and submit it with `prepareId` like a payment
+ * (`bitcoinSubmit`); release it with `bitcoinCancelPrepare` when the user declines.
+ */
+export interface WalletBitcoinCancelPrepare {
+  prepareId: string;
+  expiresAt: string;
+  blockchain: WalletBitcoinBlockchain;
+  /** The payment it cancels. */
+  replacesTxid: string;
+  /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`; one output. */
+  psbt: string;
+  /** Submit only accepts a transaction with exactly this txid. */
+  txid: string;
+  refundAddress: string;
+  /** Satoshis back to the wallet. */
+  refund: number;
+  /** Satoshis; the fee of the replacement. */
+  fee: number;
+  /** sat/vB, rounded up. */
+  feeRate: number;
+  /** Upper bound of the virtual size of the signed replacement. */
+  vsize: number;
+  /** Satoshis; the fee of the payment it cancels. */
+  originalFee: number;
+  /** Satoshis; what the payment it cancels pays to its destination. */
+  originalAmount: number;
+  totalInput: number;
+  inputs: WalletBitcoinPrepareInput[];
+  /** The one output, to `refundAddress`. */
+  outputs: WalletBitcoinPrepareOutput[];
 }
 
 export interface WalletBitcoinAccount {
@@ -815,9 +927,33 @@ export interface WalletBitcoinAccount {
 /** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
 export interface WalletBitcoinFees {
   blockchain: WalletBitcoinBlockchain;
-  source: 'esplora' | 'fallback';
+  /**
+   * `sync`: the node's estimates stored by wallet-api's sync service. `fallback`: fixed rates of BitcoinTestnet4 and
+   * BitcoinRegtest outside production while there is no estimate.
+   */
+  source: 'sync' | 'fallback';
   unit: 'sat/vB';
+  /**
+   * When the sync service stored the estimates (ISO), null without them. wallet-api always sends it; optional so that
+   * fees built by a caller (fixtures, mocks) keep compiling.
+   */
+  syncedAt?: string | null;
+  /** True when the estimates are older than 2 minutes. Always sent, optional like `syncedAt`. */
+  stale?: boolean;
   rates: { fast: number; normal: number; slow: number };
+  /**
+   * Feature `customFeeRate` of wallet-api: the bounds of `feeRateSatPerVb` in prepare, from these rates. Absent while
+   * the feature is off (or on a wallet-api without it): then there are no bounds to show.
+   */
+  custom?: WalletBitcoinFeeRateLimits;
+}
+
+/** The integer bounds of a custom fee rate in sat/vB, both included (feature `customFeeRate` of wallet-api). */
+export interface WalletBitcoinFeeRateLimits {
+  /** The relay minimum, 1 sat/vB. */
+  min: number;
+  /** Five times the `fast` rate, at least 10 and at most 1000 sat/vB. */
+  max: number;
 }
 
 export type WalletBitcoinFeeRateChoice = 'fast' | 'normal' | 'slow';
@@ -884,6 +1020,12 @@ export interface WalletBitcoinPrepare {
   uneconomicalUtxos: number;
   inputs: WalletBitcoinPrepareInput[];
   outputs: WalletBitcoinPrepareOutput[];
+  /**
+   * Feature `customFeeRate` of wallet-api: the bounds `feeRateSatPerVb` was checked against. Only for
+   * `feeRateSatPerVb` while the feature is on; a rate outside them is refused with 422 `FeeRateOutOfRange`, whose
+   * refusal ({@link walletApiRefusal}) carries `min` and `max`.
+   */
+  feeRateLimits?: WalletBitcoinFeeRateLimits;
   /**
    * wallet-api feature `fiatValues`: the values of `amount` and `fee` at the stored BTC prices. Absent while the feature
    * is off or no price is stored. For display only: it is no part of the checks of the PSBT.

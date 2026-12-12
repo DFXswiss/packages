@@ -48,6 +48,7 @@ import {
   WalletBitcoinDescriptorRequest,
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
@@ -120,6 +121,11 @@ export interface WalletApiInterface {
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Prepares the replacement that cancels an unconfirmed payment of the account (`POST outgoing/:txid/cancel`, feature
+   * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
+   */
+  prepareBitcoinCancel: (blockchain: WalletBitcoinBlockchain, txid: string) => Promise<WalletBitcoinCancelPrepare>;
   /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
   registerBitcoinDescriptor: (
     blockchain: WalletBitcoinBlockchain,
@@ -315,6 +321,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinCancel = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string) =>
+      sessionCall<WalletBitcoinCancelPrepare>({
+        url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid),
+        method: 'POST',
+      }),
     [sessionCall],
   );
 
@@ -597,6 +612,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
@@ -648,6 +664,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,

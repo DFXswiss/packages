@@ -191,7 +191,7 @@ function fakeApi(prepare: WalletBitcoinPrepare) {
     bitcoinAccount: jest.fn(async () => ({})),
     bitcoinFees: jest.fn(async () => ({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2, slow: 1 },
     })),
@@ -322,6 +322,44 @@ describe('BitcoinSend', () => {
     const request = (api.bitcoinPrepare.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
     expect(request).not.toHaveProperty('feeRate');
     expect(api.bitcoinFees).not.toHaveBeenCalled();
+  });
+
+  it('passes the custom fee rate bounds of fees() and of a prepare through (feature customFeeRate)', async () => {
+    const api = fakeApi({ ...serverPrepare(), feeRateLimits: { min: 1, max: 10 } });
+    const fees = {
+      blockchain: 'BitcoinRegtest',
+      source: 'fallback',
+      unit: 'sat/vB',
+      rates: { fast: 2, normal: 2, slow: 1 },
+      custom: { min: 1, max: 10 },
+    };
+    api.bitcoinFees.mockResolvedValueOnce(fees as never);
+    const send = sender(api);
+    await expect(send.fees()).resolves.toEqual(fees);
+    const prepared = await send.prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 2 });
+    expect(prepared.prepare.feeRateLimits).toEqual({ min: 1, max: 10 });
+    expect(prepared.feeRate).toEqual({ satPerVb: 2, exact: true });
+  });
+
+  it('passes the refusal of a custom fee rate outside the bounds on with its user message and bounds', async () => {
+    const api = fakeApi(serverPrepare());
+    const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
+    api.bitcoinPrepare.mockRejectedValueOnce(
+      new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 10),
+    );
+    const error = await sender(api)
+      .prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 11 })
+      .catch((e: unknown) => e);
+    expect(walletApiRefusal(error)).toEqual({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      userMessage: sentence,
+      retryable: false,
+      min: 1,
+      max: 10,
+    });
+    // Nothing was prepared, so nothing is released.
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
   it('asks for the normal fee rate explicitly when none is chosen', async () => {
@@ -486,7 +524,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: {} as never,
     });
@@ -518,7 +556,7 @@ describe('BitcoinSend', () => {
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
-        source: 'esplora',
+        source: 'sync',
         unit: 'sat/vB',
         rates: { fast: 1200, normal: 2, slow: 1 },
       });
@@ -547,7 +585,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2.5, slow: 1 },
     });
