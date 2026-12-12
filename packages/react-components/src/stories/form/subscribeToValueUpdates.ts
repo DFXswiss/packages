@@ -29,10 +29,19 @@ function isSubject(subject: unknown): subject is Subject {
   return typeof (subject as Subject | undefined)?.subscribe === 'function';
 }
 
-// Subscribes and returns the unsubscribe; a subject or an unsubscribe that throws costs only this subscription.
+// Subscribes and returns the unsubscribe; a subject or an unsubscribe that throws costs only this subscription. Only
+// object payloads reach next, and an error of next stays inside this subscriber, so the form's own update goes on.
 function listen(subject: Subject, next: (payload: Payload) => void): Stop {
+  const guarded = (payload: unknown) => {
+    if (typeof payload !== 'object' || payload === null) return;
+    try {
+      next(payload as Payload);
+    } catch {
+      // an update this subscriber cannot read clears no text; the form value itself is unaffected
+    }
+  };
   try {
-    const subscription = subject.subscribe({ next });
+    const subscription = subject.subscribe({ next: guarded });
     return () => {
       try {
         subscription.unsubscribe();
@@ -50,8 +59,9 @@ function listen(subject: Subject, next: (payload: Payload) => void): Stop {
 // watch(callback) itself uses: 7.40.0 to 7.43.2 have `_subjects.watch` and 7.43.3 to 7.54.x `_subjects.values`, which
 // carry only value updates; from 7.55.0 `_subjects.state` carries every update of the form, and a value update is one
 // with `values`, which newer versions add only while a subscriber of the values of that field is registered
-// (`_subscribe`). A control of any other shape gets no subscription: the field keeps working, only a value set from
-// outside that equals the current value does not clear the text the field shows.
+// (`_subscribe`). A control of any other shape gets no subscription: the field keeps working, and a value set from
+// outside that differs from the current one replaces the text the field shows (the component compares the values
+// itself); only a set to the value the field has goes unseen.
 export function subscribeToValueUpdates(
   control: Control<any>,
   name: string,

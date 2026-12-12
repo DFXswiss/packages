@@ -19,6 +19,16 @@ function isOutsideUpdate({ name: updated, type }: FormValueUpdate, name: string)
   return !type && (!updated || updated === name || name.startsWith(`${updated}.`));
 }
 
+// Reports each new form value after the render. The value is only known inside the Controller's render function,
+// where no hook may run.
+function ValueWatch<V>({ value, onValue }: { value: V; onValue: (value: V) => void }) {
+  useEffect(() => {
+    onValue(value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return null;
+}
+
 interface StyledSearchDropdownProps<T> extends ControlProps {
   placeholder?: string;
   full?: boolean;
@@ -70,6 +80,8 @@ function StyledSearchDropdown<T>({
   const settleLatest = useRef<(() => void) | undefined>(undefined);
   // set while an item click blurs the input, so that blur does not settle the text the item replaces
   const choosing = useRef(false);
+  // the last value this component passed to the form; any other value was set from outside
+  const emitted = useRef<T | null | undefined>(undefined);
 
   const [errorId] = useState(() => `dfx-search-dropdown-error-${++nextErrorId}`);
   const [isOpen, setIsOpen] = useState(false);
@@ -82,17 +94,30 @@ function StyledSearchDropdown<T>({
   const formContext = useFormContext() as ReturnType<typeof useFormContext> | null;
   const formControl: Control<any> = control ?? (formContext?.control as Control<any>);
 
-  // A value set from outside replaces whatever the field shows (typed or unmatched text), also when the form value
-  // stays the same, such as null after unmatched text.
+  function clearText() {
+    setSearch(undefined);
+    setUnmatched(false);
+  }
+
+  // A value set from outside replaces whatever the field shows (typed or unmatched text). Two ways find it: the
+  // value updates of the form, which also report a set to the value the field has (such as null after unmatched
+  // text), and, needing no internals of react-hook-form, a form value that differs from the last one this component
+  // passed to the form.
   useEffect(
     () =>
       subscribeToValueUpdates(formControl, name, (update) => {
-        if (!isOutsideUpdate(update, name)) return;
-        setSearch(undefined);
-        setUnmatched(false);
+        if (isOutsideUpdate(update, name)) clearText();
       }),
     [formControl, name],
   );
+
+  // compared by label as well: the form may hand back a copy of the item this component passed to it
+  function onFormValue(value: T | null | undefined) {
+    const own = emitted.current;
+    if (value === own || (value != null && own != null && labelFunc(value) === labelFunc(own))) return;
+    emitted.current = value;
+    clearText();
+  }
 
   const visibleItems = items.filter((i) => filterFunc(i, search));
 
@@ -178,7 +203,11 @@ function StyledSearchDropdown<T>({
   return (
     <Controller
       control={control}
-      render={({ field: { onChange, onBlur, value } }) => {
+      render={({ field: { onChange: setFormValue, onBlur, value } }) => {
+        const onChange = (newValue: T | null) => {
+          emitted.current = newValue;
+          setFormValue(newValue);
+        };
         const isFocused = inputHasFocus() && isOpen;
         const largeInput = isFocused || !value;
 
@@ -190,6 +219,7 @@ function StyledSearchDropdown<T>({
 
         return (
           <div className={`relative ${full ? 'w-full' : ''}`}>
+            <ValueWatch value={value} onValue={onFormValue} />
             <StyledVerticalStack gap={1} full={full}>
               {label && (
                 <label

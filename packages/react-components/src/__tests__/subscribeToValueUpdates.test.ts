@@ -69,6 +69,26 @@ describe('subscribeToValueUpdates', () => {
     expect(stopValues).toHaveBeenCalled();
   });
 
+  it.each([
+    ['values', 'values', {}],
+    ['state', 'state', { values: {} }],
+  ])('passes on no payload of %s that is no object, and keeps an error of onUpdate inside', (_, key, extra) => {
+    const s = subject();
+    const onUpdate = jest.fn((u: FormValueUpdate) => {
+      if (u.name === 'bad') throw new Error('cannot read');
+    });
+    subscribeToValueUpdates(asControl({ _subjects: { [key]: s } }), 'country', onUpdate);
+
+    for (const payload of [null, undefined, 'x', 1]) {
+      expect(() => s.next(payload as unknown as Payload)).not.toThrow();
+    }
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    expect(() => s.next({ name: 'bad', ...extra })).not.toThrow();
+    s.next({ name: 'country', ...extra });
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
   describe('a control of an unknown shape gets no subscription and throws nothing', () => {
     it.each([
       ['no control', undefined],

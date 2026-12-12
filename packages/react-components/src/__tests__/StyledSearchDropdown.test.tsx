@@ -571,11 +571,20 @@ describe('StyledSearchDropdown', () => {
       act(() => root.render(<UnknownShapeHarness />));
       expect(input().value).toBe('Austria');
 
-      // typing, choosing and the unmatched mark work as with every other control
+      // typing keeps its text through its own value changes; choosing and the unmatched mark work as with every
+      // other control
       focus();
       fill('Schweiz');
+      await flush();
       expect(form?.getValues('country')).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Schweiz');
+      fill('Schwei');
+      await flush();
+      expect(form?.getValues('country')).toBeNull();
+      expect(input().value).toBe('Schwei');
       fill('Deu');
+      await flush();
+      expect(input().value).toBe('Deu');
       act(() => listButtons()[0].click());
       await flush();
       expect(form?.getValues('country')).toEqual(COUNTRIES[1]);
@@ -586,15 +595,31 @@ describe('StyledSearchDropdown', () => {
       await flush();
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
 
-      // an outside set that changes the value shows; only one to the same value keeps the text
+      // without the value updates only a set to the value the field has (null) keeps the text
       await act(async () => {
         form?.setValue('country', null);
       });
       expect(input().value).toBe('XYZ');
+
+      // a set to another value replaces the text and its mark, found by comparing the values
       await act(async () => {
         form?.setValue('country', COUNTRIES[2]);
       });
       expect(form?.getValues('country')).toEqual(COUNTRIES[2]);
+      expect(input().value).toBe('Austria');
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).toBeUndefined();
+
+      focus();
+      fill('XYZ');
+      blur();
+      await flush();
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+      await act(async () => {
+        form?.reset({ country: COUNTRIES[1] });
+      });
+      expect(input().value).toBe('Germany');
+      expect(errorText()).toBeUndefined();
     });
 
     it('uses the control of a FormProvider when no control is passed', async () => {
