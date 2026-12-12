@@ -9,13 +9,11 @@
 module.exports = [
   'src/client/DfxApiClient.ts',
   'src/client/KycApi.ts',
-  'src/client/PaymentLinksApi.ts',
   'src/client/SupportApi.ts',
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
   'src/definitions/compliance.ts',
   'src/definitions/kyc.ts',
-  'src/definitions/route.ts',
   'src/definitions/support.ts',
   'src/definitions/transaction.ts',
   'src/utils.ts',

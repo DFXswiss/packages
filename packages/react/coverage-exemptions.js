@@ -23,7 +23,6 @@ module.exports = [
   'src/hooks/buy.hook.ts',
   'src/hooks/fiat.hook.ts',
   'src/hooks/kyc.hook.ts',
-  'src/hooks/payment-routes.hook.ts',
   'src/hooks/sell.hook.ts',
   'src/hooks/support.hook.ts',
   'src/hooks/swap.hook.ts',

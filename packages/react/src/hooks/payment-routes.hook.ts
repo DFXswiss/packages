@@ -7,13 +7,18 @@ import {
   CreatePaymentLinkPayment,
   PaymentLink,
   PaymentLinkConfig,
+  PaymentLinkHistory,
+  PaymentLinkHistoryQuery,
   PaymentLinkMerchantInfo,
+  PaymentLinkPaymentQuery,
   PaymentLinkPos,
   PaymentLinksUrl,
   PaymentRoute,
   PaymentRoutes,
   PaymentRoutesUrl,
   PaymentRouteType,
+  PaymentStandard,
+  PaymentStandardType,
   UpdatePaymentLink,
   UpdatePaymentLinkConfig,
 } from '../definitions/route';
@@ -59,6 +64,20 @@ export interface PaymentRoutesInterface {
     language?: string,
   ) => Promise<CustomFile>;
   createPosLink: (linkId?: string, externalLinkId?: string, externalPaymentId?: string) => Promise<PaymentLinkPos>;
+  /** The payment standards the API supports. Public - no session needed. */
+  getPaymentStandards: () => Promise<PaymentStandard[]>;
+  getPaymentStandard: (id: PaymentStandardType) => Promise<PaymentStandard>;
+  /**
+   * Long-polls until the payment changes (its status or, in multiple mode, its transaction count),
+   * then returns the link with that payment. It also resolves on a timeout - read the returned status.
+   */
+  waitForPaymentLinkPayment: (query: PaymentLinkPaymentQuery) => Promise<PaymentLink>;
+  confirmPaymentLinkPayment: (query: PaymentLinkPaymentQuery) => Promise<PaymentLink>;
+  /**
+   * Payment links with their payments within a period: the one link of `externalLinkId`, or every link
+   * of the account. Without `status` the API returns completed payments only.
+   */
+  getPaymentLinkHistory: (query: PaymentLinkHistoryQuery) => Promise<PaymentLinkHistory[]>;
 }
 
 export function usePaymentRoutes(): PaymentRoutesInterface {
@@ -229,6 +248,47 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
     [call],
   );
 
+  const getPaymentStandards = useCallback(async (): Promise<PaymentStandard[]> => {
+    return call<PaymentStandard[]>({ url: PaymentLinksUrl.standard, method: 'GET', token: false });
+  }, [call]);
+
+  const getPaymentStandard = useCallback(
+    async (id: PaymentStandardType): Promise<PaymentStandard> => {
+      return call<PaymentStandard>({ url: PaymentLinksUrl.standardById(id), method: 'GET', token: false });
+    },
+    [call],
+  );
+
+  const waitForPaymentLinkPayment = useCallback(
+    async (query: PaymentLinkPaymentQuery): Promise<PaymentLink> => {
+      return call<PaymentLink>({
+        url: `${PaymentLinksUrl.paymentWait}${Utils.buildQuery({ ...query })}`,
+        method: 'GET',
+      });
+    },
+    [call],
+  );
+
+  const confirmPaymentLinkPayment = useCallback(
+    async (query: PaymentLinkPaymentQuery): Promise<PaymentLink> => {
+      return call<PaymentLink>({
+        url: `${PaymentLinksUrl.paymentConfirm}${Utils.buildQuery({ ...query })}`,
+        method: 'PUT',
+      });
+    },
+    [call],
+  );
+
+  const getPaymentLinkHistory = useCallback(
+    async (query: PaymentLinkHistoryQuery): Promise<PaymentLinkHistory[]> => {
+      return call<PaymentLinkHistory[]>({
+        url: `${PaymentLinksUrl.history}${Utils.buildQuery({ ...query })}`,
+        method: 'GET',
+      });
+    },
+    [call],
+  );
+
   return useMemo(
     () => ({
       getPaymentRoutes,
@@ -245,6 +305,11 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
       getPaymentMerchantInfo,
       getPaymentStickers,
       createPosLink,
+      getPaymentStandards,
+      getPaymentStandard,
+      waitForPaymentLinkPayment,
+      confirmPaymentLinkPayment,
+      getPaymentLinkHistory,
     }),
     [
       getPaymentRoutes,
@@ -261,6 +326,11 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
       getPaymentMerchantInfo,
       getPaymentStickers,
       createPosLink,
+      getPaymentStandards,
+      getPaymentStandard,
+      waitForPaymentLinkPayment,
+      confirmPaymentLinkPayment,
+      getPaymentLinkHistory,
     ],
   );
 }

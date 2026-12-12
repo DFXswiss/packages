@@ -5,10 +5,15 @@ import {
   UpdatePaymentLink,
   AssignPaymentLink,
   CreatePaymentLinkPayment,
+  PaymentLinkHistory,
+  PaymentLinkHistoryQuery,
+  PaymentLinkPaymentQuery,
   PaymentLinkRecipient,
   PaymentLinkConfig,
   UpdatePaymentLinkConfig,
   PaymentLinkPos,
+  PaymentStandard,
+  PaymentStandardType,
   PaymentLinkMerchantInfo,
 } from '../definitions/route';
 import { CustomFile } from '../definitions/file';
@@ -75,6 +80,46 @@ export class PaymentLinksApi {
   async createPos(params: Record<string, string>): Promise<PaymentLinkPos> {
     const query = Utils.buildQuery(params);
     return this.http.request<PaymentLinkPos>({ url: `${PaymentLinksUrl.pos}${query}`, method: 'PUT' });
+  }
+
+  /** The payment standards the API supports. Public - no session needed. */
+  async getStandards(): Promise<PaymentStandard[]> {
+    return this.http.request<PaymentStandard[]>({ url: PaymentLinksUrl.standard, method: 'GET', token: false });
+  }
+
+  async getStandard(id: PaymentStandardType): Promise<PaymentStandard> {
+    return this.http.request<PaymentStandard>({
+      url: PaymentLinksUrl.standardById(id),
+      method: 'GET',
+      token: false,
+    });
+  }
+
+  /**
+   * Long-polls until the payment changes (its status or, in multiple mode, its transaction count),
+   * then returns the link with that payment.
+   *
+   * It also resolves on a timeout, and a payment in multiple mode comes back still pending after each
+   * transaction - read the returned status instead of assuming the payment is final.
+   */
+  async waitForPayment(params: PaymentLinkPaymentQuery): Promise<PaymentLink> {
+    const query = Utils.buildQuery({ ...params });
+    return this.http.request<PaymentLink>({ url: `${PaymentLinksUrl.paymentWait}${query}`, method: 'GET' });
+  }
+
+  async confirmPayment(params: PaymentLinkPaymentQuery): Promise<PaymentLink> {
+    const query = Utils.buildQuery({ ...params });
+    return this.http.request<PaymentLink>({ url: `${PaymentLinksUrl.paymentConfirm}${query}`, method: 'PUT' });
+  }
+
+  /**
+   * Payment links with their payments within a period: the one link of `externalLinkId`, or every link
+   * of the account when no `externalLinkId` is given. Without `status` the API returns completed
+   * payments only.
+   */
+  async getHistory(params: PaymentLinkHistoryQuery): Promise<PaymentLinkHistory[]> {
+    const query = Utils.buildQuery({ ...params });
+    return this.http.request<PaymentLinkHistory[]>({ url: `${PaymentLinksUrl.history}${query}`, method: 'GET' });
   }
 
   /** The public merchant info of a route, given by route id or label. Public - no session needed. */
