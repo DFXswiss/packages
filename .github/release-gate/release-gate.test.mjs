@@ -1,0 +1,683 @@
+// Tests of the release gate: node --test .github/release-gate/release-gate.test.mjs
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { CONTEXT, evaluate, hasMalformedRecord, listTargets, parseRecorders, parseRecords, run } from './release-gate.mjs';
+
+const HEAD = 'a'.repeat(40);
+const OTHER = 'b'.repeat(40);
+
+function record(kind, head = HEAD, result = 'pass') {
+  return `<!-- A38-RELEASE-RECORD:v1 ${JSON.stringify({ kind, head, result })} -->`;
+}
+
+function comment(id, login, body, { type = 'User', created = null, edited = false, app = null } = {}) {
+  const created_at = created || new Date(Date.UTC(2026, 11, 12, 0, 0, id)).toISOString();
+  const updated_at = edited ? new Date(Date.parse(created_at) + 60_000).toISOString() : created_at;
+  return { id, created_at, updated_at, performed_via_github_app: app, user: { login, type }, body };
+}
+
+const BOTH = `Release review and security review passed.\n${record('release-review')}\n${record('cloudflare-security-review')}`;
+
+describe('parseRecords', () => {
+  it('reads every well-formed record of a body', () => {
+    assert.deepEqual(parseRecords(BOTH), [
+      { kind: 'release-review', head: HEAD, result: 'pass' },
+      { kind: 'cloudflare-security-review', head: HEAD, result: 'pass' },
+    ]);
+  });
+
+  it('ignores malformed records', () => {
+    const bodies = [
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD.toUpperCase()}","result":"pass"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD.slice(1)}","result":"pass"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"passed"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"security-review","head":"${HEAD}","result":"pass"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"pass","extra":1} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"pass" -->`,
+      `<!-- A38-RELEASE-RECORD:v2 {"kind":"release-review","head":"${HEAD}","result":"pass"} -->`,
+      `<!-- A38-RELEASE-RECORD:v1 ["release-review","${HEAD}","pass"] -->`,
+      `A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"pass"}`,
+    ];
+    for (const body of bodies) assert.deepEqual(parseRecords(body), [], body);
+    assert.deepEqual(parseRecords(undefined), []);
+  });
+});
+
+describe('hasMalformedRecord', () => {
+  const BROKEN = `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"fail" -->`;
+
+  it('finds a marker that does not parse', () => {
+    assert.equal(hasMalformedRecord(BROKEN), true);
+    assert.equal(hasMalformedRecord(`${BOTH}\n${BROKEN}`), true);
+    assert.equal(hasMalformedRecord('The A38-RELEASE-RECORD:v1 line is missing.'), true);
+    assert.equal(hasMalformedRecord(record('release-review', HEAD.toUpperCase())), true);
+  });
+
+  it('finds nothing in well-formed records or without the marker', () => {
+    assert.equal(hasMalformedRecord(BOTH), false);
+    assert.equal(hasMalformedRecord(record('release-review', OTHER, 'fail')), false);
+    assert.equal(hasMalformedRecord('A note.'), false);
+    assert.equal(hasMalformedRecord(`<!-- A38-RELEASE-RECORD:v2 {"kind":"release-review"} -->`), false);
+    assert.equal(hasMalformedRecord(undefined), false);
+  });
+});
+
+describe('parseRecorders', () => {
+  it('reads a JSON array or a comma-separated list in lower case', () => {
+    assert.deepEqual(parseRecorders('["Alice","bob-2"]'), new Set(['alice', 'bob-2']));
+    assert.deepEqual(parseRecorders(' Alice , bob-2 '), new Set(['alice', 'bob-2']));
+    assert.deepEqual(parseRecorders('alice'), new Set(['alice']));
+  });
+
+  it('gives no recorder for an unset, empty or malformed value', () => {
+    for (const value of [
+      undefined,
+      null,
+      '',
+      '   ',
+      '[]',
+      '[',
+      '{"recorders":["alice"]}',
+      '["alice",1]',
+      '["alice","al ice"]',
+      'alice;bob',
+      'alice,,bob',
+      'alice,bob,',
+      'alice, -bob',
+      'alice bob',
+    ]) {
+      assert.deepEqual(parseRecorders(value), new Set(), String(value));
+    }
+  });
+});
+
+describe('evaluate', () => {
+  const writers = new Set(['alice', 'bob']);
+  const recorders = new Set(['alice', 'bob']);
+  const judge = (comments, extra = {}) => evaluate({ head: HEAD, comments, recorders, writers, ...extra });
+
+  it('passes when both kinds passed on the head', () => {
+    const outcome = judge([comment(1, 'alice', BOTH)]);
+    assert.equal(outcome.state, 'success');
+    assert.deepEqual(outcome.results, { 'release-review': 'pass', 'cloudflare-security-review': 'pass' });
+  });
+
+  it('accepts the two records in separate comments of different recorders', () => {
+    const comments = [
+      comment(1, 'alice', record('release-review')),
+      comment(2, 'bob', record('cloudflare-security-review')),
+    ];
+    assert.equal(judge(comments).state, 'success');
+  });
+
+  it('matches the recorder list without case', () => {
+    assert.equal(judge([comment(1, 'Alice', BOTH)], { writers: new Set(['Alice']) }).state, 'success');
+  });
+
+  it('fails when one kind is missing', () => {
+    for (const kind of ['release-review', 'cloudflare-security-review']) {
+      const outcome = judge([comment(1, 'alice', record(kind))]);
+      assert.equal(outcome.state, 'failure');
+      assert.match(outcome.description, /missing/);
+    }
+  });
+
+  it('fails without any record', () => {
+    assert.equal(judge([]).state, 'failure');
+  });
+
+  it('fails when the records name another head', () => {
+    const body = `${record('release-review', OTHER)}\n${record('cloudflare-security-review', OTHER)}`;
+    assert.equal(judge([comment(1, 'alice', body)]).state, 'failure');
+  });
+
+  it('fails when the author has no write access', () => {
+    assert.equal(judge([comment(1, 'alice', BOTH)], { writers: new Set(['bob']) }).state, 'failure');
+  });
+
+  it('fails when the author is not on the recorder list', () => {
+    assert.equal(judge([comment(1, 'alice', BOTH)], { recorders: new Set(['bob']) }).state, 'failure');
+  });
+
+  it('fails with an empty recorder list', () => {
+    assert.equal(judge([comment(1, 'alice', BOTH)], { recorders: new Set() }).state, 'failure');
+  });
+
+  it('fails when the author is no User, even one listed as recorder and writer', () => {
+    for (const type of ['Bot', 'Organization', 'Mannequin']) {
+      const extra = { recorders: new Set(['helper']), writers: new Set(['helper']) };
+      assert.equal(judge([comment(1, 'helper', BOTH, { type })], extra).state, 'failure', type);
+    }
+  });
+
+  it('fails an edited record comment as edited', () => {
+    const outcome = judge([comment(1, 'alice', BOTH, { edited: true })]);
+    assert.equal(outcome.state, 'failure');
+    assert.deepEqual(outcome.results, { 'release-review': 'edited', 'cloudflare-security-review': 'edited' });
+    assert.equal(
+      outcome.description,
+      `${HEAD.slice(0, 12)}: edited record - post a new record comment (release review, Cloudflare security review)`,
+    );
+  });
+
+  it('fails a record comment posted through a GitHub App as edited', () => {
+    const outcome = judge([comment(1, 'alice', BOTH, { app: { id: 1, slug: 'helper' } })]);
+    assert.equal(outcome.state, 'failure');
+    assert.equal(outcome.results['release-review'], 'edited');
+  });
+
+  it('never lets an older pass count again after a newer edited record: both kinds are blocked', () => {
+    const comments = [comment(1, 'alice', BOTH), comment(2, 'bob', record('release-review', HEAD, 'fail'), { edited: true })];
+    const outcome = judge(comments);
+    assert.equal(outcome.state, 'failure');
+    assert.deepEqual(outcome.results, { 'release-review': 'edited', 'cloudflare-security-review': 'edited' });
+  });
+
+  it('never lets an older pass count again after a newer record posted through an app', () => {
+    const comments = [comment(1, 'alice', BOTH), comment(2, 'bob', record('release-review', HEAD, 'fail'), { app: { id: 1 } })];
+    assert.equal(judge(comments).state, 'failure');
+  });
+
+  it('blocks both kinds for any edited comment of a recorder, whatever it holds now', () => {
+    for (const body of [
+      'A note.',
+      `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"fail" -->`,
+      record('release-review', OTHER, 'fail'),
+      record('release-review', HEAD, 'pass'),
+    ]) {
+      const outcome = judge([comment(1, 'alice', BOTH), comment(2, 'bob', body, { edited: true })]);
+      assert.deepEqual(outcome.results, { 'release-review': 'edited', 'cloudflare-security-review': 'edited' }, body);
+      assert.equal(outcome.state, 'failure', body);
+    }
+  });
+
+  it('blocks both kinds for an edited comment of a listed recorder without write access', () => {
+    const comments = [comment(1, 'alice', BOTH), comment(2, 'carol', 'A note.', { edited: true })];
+    const outcome = judge(comments, { recorders: new Set(['alice', 'carol']) });
+    assert.deepEqual(outcome.results, { 'release-review': 'edited', 'cloudflare-security-review': 'edited' });
+    assert.equal(outcome.state, 'failure');
+  });
+
+  it('clears a block only per kind, by a newer clean counting record of that kind', () => {
+    const blocked = [comment(1, 'alice', BOTH), comment(2, 'bob', 'A note.', { edited: true })];
+    const one = judge([...blocked, comment(3, 'alice', record('release-review'))]);
+    assert.deepEqual(one.results, { 'release-review': 'pass', 'cloudflare-security-review': 'edited' });
+    assert.equal(one.state, 'failure');
+    assert.match(one.description, /edited record - post a new record comment \(Cloudflare security review\)$/);
+    const both = judge([...blocked, comment(3, 'alice', record('release-review')), comment(4, 'bob', record('cloudflare-security-review'))]);
+    assert.equal(both.state, 'success');
+  });
+
+  it('does not clear a block by a record that does not count', () => {
+    const blocked = [comment(1, 'alice', BOTH), comment(2, 'bob', 'A note.', { edited: true })];
+    for (const [later, extra] of [
+      [comment(3, 'carol', BOTH), { recorders: new Set(['alice', 'bob', 'carol']) }],
+      [comment(3, 'mallory', BOTH), { writers: new Set(['alice', 'bob', 'mallory']) }],
+      [comment(3, 'alice', BOTH, { edited: true }), {}],
+      [comment(3, 'alice', record('release-review', OTHER)), {}],
+    ]) {
+      assert.equal(judge([...blocked, later], extra).state, 'failure', later.user.login);
+    }
+  });
+
+  it('blocks both kinds for a malformed record of a recorder, also one without write access', () => {
+    const broken = `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"${HEAD}","result":"fail" -->`;
+    for (const [login, extra] of [
+      ['bob', {}],
+      ['carol', { recorders: new Set(['alice', 'bob', 'carol']) }],
+    ]) {
+      const outcome = judge([comment(1, 'alice', BOTH), comment(2, login, broken)], extra);
+      assert.deepEqual(outcome.results, { 'release-review': 'malformed', 'cloudflare-security-review': 'malformed' }, login);
+      assert.equal(outcome.state, 'failure', login);
+      assert.equal(
+        outcome.description,
+        `${HEAD.slice(0, 12)}: malformed record - post a new record comment (release review, Cloudflare security review)`,
+      );
+    }
+  });
+
+  it('blocks both kinds when a recorder comment with a good record also holds a broken one', () => {
+    const body = `${BOTH}\n<!-- A38-RELEASE-RECORD:v1 not json -->`;
+    assert.equal(judge([comment(1, 'alice', body)]).state, 'failure');
+  });
+
+  it('lets no unlisted author block with a malformed record', () => {
+    const comments = [comment(1, 'alice', BOTH), comment(2, 'mallory', '<!-- A38-RELEASE-RECORD:v1 broken -->')];
+    assert.equal(judge(comments, { writers: new Set(['alice', 'mallory']) }).state, 'success');
+  });
+
+  it('clears a malformed block by newer clean records', () => {
+    const comments = [comment(1, 'bob', '<!-- A38-RELEASE-RECORD:v1 broken -->'), comment(2, 'alice', BOTH)];
+    assert.equal(judge(comments).state, 'success');
+  });
+
+  it('names the reason of the newest block that still holds', () => {
+    const comments = [
+      comment(1, 'bob', 'A note.', { edited: true }),
+      comment(2, 'alice', record('release-review')),
+      comment(3, 'bob', '<!-- A38-RELEASE-RECORD:v1 broken -->'),
+      comment(4, 'alice', record('cloudflare-security-review')),
+      comment(5, 'bob', 'Another note.', { app: { id: 1 } }),
+      comment(6, 'alice', record('release-review')),
+    ];
+    const outcome = judge(comments);
+    assert.deepEqual(outcome.results, { 'release-review': 'pass', 'cloudflare-security-review': 'edited' });
+    assert.match(outcome.description, /: edited record - post a new record comment \(Cloudflare security review\)$/);
+    const mixed = judge(comments.slice(0, 3).concat([comment(4, 'alice', record('cloudflare-security-review'))]));
+    assert.deepEqual(mixed.results, { 'release-review': 'malformed', 'cloudflare-security-review': 'pass' });
+    assert.match(mixed.description, /: malformed record - post a new record comment \(release review\)$/);
+  });
+
+  it('keeps a block that is newer than the clean record', () => {
+    const comments = [comment(1, 'alice', BOTH), comment(2, 'bob', BOTH), comment(3, 'alice', 'A note.', { app: { id: 1 } })];
+    assert.equal(judge(comments).state, 'failure');
+  });
+
+  it('lets no unlisted author block a kind with an edited or app-posted record', () => {
+    for (const [login, options] of [
+      ['mallory', { edited: true }],
+      ['mallory', { app: { id: 1 } }],
+      ['helper', { type: 'Bot', edited: true }],
+    ]) {
+      const comments = [comment(1, 'alice', BOTH), comment(2, login, record('cloudflare-security-review', HEAD, 'fail'), options)];
+      const outcome = judge(comments, { writers: new Set(['alice', 'bob', login]) });
+      assert.equal(outcome.state, 'success', login);
+      assert.equal(outcome.results['cloudflare-security-review'], 'pass', login);
+    }
+  });
+
+  it('lets a newer unedited record replace an edited one', () => {
+    const comments = [comment(1, 'alice', BOTH, { edited: true }), comment(2, 'bob', BOTH)];
+    assert.equal(judge(comments).state, 'success');
+  });
+
+  it('fails when a record says fail', () => {
+    const body = `${record('release-review')}\n${record('cloudflare-security-review', HEAD, 'fail')}`;
+    const outcome = judge([comment(1, 'alice', body)]);
+    assert.equal(outcome.state, 'failure');
+    assert.equal(outcome.results['cloudflare-security-review'], 'fail');
+  });
+
+  it('lets a newer fail override an older pass', () => {
+    assert.equal(judge([comment(1, 'alice', BOTH), comment(2, 'bob', record('release-review', HEAD, 'fail'))]).state, 'failure');
+  });
+
+  it('lets a newer pass override an older fail', () => {
+    assert.equal(judge([comment(1, 'alice', record('release-review', HEAD, 'fail')), comment(2, 'bob', BOTH)]).state, 'success');
+  });
+
+  it('orders by creation time, not by the order of the list', () => {
+    const comments = [
+      comment(2, 'bob', record('release-review', HEAD, 'fail'), { created: '2026-12-12T10:00:00Z' }),
+      comment(1, 'alice', BOTH, { created: '2026-12-12T09:00:00Z' }),
+    ];
+    assert.equal(judge(comments).state, 'failure');
+  });
+
+  it('orders comments of the same second by id', () => {
+    const created = '2026-12-12T10:00:00Z';
+    const comments = [
+      comment(8, 'bob', record('release-review', HEAD, 'fail'), { created }),
+      comment(7, 'alice', BOTH, { created }),
+    ];
+    assert.equal(judge(comments).state, 'failure');
+  });
+
+  it('counts pass and fail of one kind in one comment as fail', () => {
+    assert.equal(judge([comment(1, 'alice', `${BOTH}\n${record('release-review', HEAD, 'fail')}`)]).state, 'failure');
+  });
+
+  it('ignores a record of another head in a newer comment', () => {
+    assert.equal(judge([comment(1, 'alice', BOTH), comment(2, 'bob', record('release-review', OTHER, 'fail'))]).state, 'success');
+  });
+
+  it('fails for an unknown head', () => {
+    for (const head of [undefined, '', HEAD.slice(1), HEAD.toUpperCase()]) {
+      assert.equal(evaluate({ head, comments: [comment(1, 'alice', BOTH)], recorders, writers }).state, 'failure');
+    }
+  });
+
+  it('keeps the description within the 140 characters of a status', () => {
+    const outcome = judge([]);
+    assert.ok(outcome.description.length <= 140, outcome.description);
+  });
+});
+
+function fakeGitHub({
+  pr,
+  comments = [],
+  permissions = {},
+  defaultBranch = 'trunk',
+  current = null,
+  pulls = [],
+  fail = {},
+}) {
+  const statuses = [];
+  const permissionCalls = [];
+  const calls = [];
+  const reply = (status, body) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const page = (items, searchParams) => {
+    const number = Number(searchParams.get('page'));
+    const perPage = Number(searchParams.get('per_page'));
+    return reply(200, items.slice((number - 1) * perPage, number * perPage));
+  };
+  const fetchImpl = async (url, init = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    const method = init.method || 'GET';
+    calls.push(`${method} ${pathname}`);
+    assert.equal(init.headers.Authorization, 'Bearer token');
+    if (method === 'GET' && pathname === '/repos/o/r') return reply(200, { default_branch: defaultBranch });
+    if (method === 'GET' && pathname === '/repos/o/r/pulls/7') return reply(200, pr);
+    if (method === 'GET' && pathname === '/repos/o/r/pulls') {
+      assert.equal(searchParams.get('state'), 'open');
+      assert.equal(searchParams.get('base'), 'main');
+      return page(pulls, searchParams);
+    }
+    if (method === 'GET' && pathname.startsWith('/repos/o/r/contents/')) {
+      // A recorder list in a file of any branch: the gate must never read it.
+      const text = JSON.stringify({ recorders: ['alice', 'bob', 'mallory'] });
+      return reply(200, { encoding: 'base64', content: Buffer.from(text).toString('base64') });
+    }
+    if (method === 'GET' && pathname === '/repos/o/r/issues/7/comments') {
+      if (fail.comments) return reply(502, { message: 'Bad Gateway' });
+      return page(comments, searchParams);
+    }
+    const permission = pathname.match(/^\/repos\/o\/r\/collaborators\/([^/]+)\/permission$/);
+    if (method === 'GET' && permission) {
+      const login = decodeURIComponent(permission[1]);
+      permissionCalls.push(login);
+      if (fail.permission) return reply(500, { message: 'Server Error (upstream answered 404, HTTP 404 Not Found)' });
+      if (!(login in permissions)) return reply(404, { message: 'Not Found' });
+      return reply(200, { permission: permissions[login] });
+    }
+    if (method === 'GET' && pathname === `/repos/o/r/commits/${HEAD}/status`) {
+      if (fail.statusRead) return reply(500, { message: 'Server Error' });
+      const list = current ? [{ context: 'other', state: 'success', description: '' }, current] : [];
+      return reply(200, { statuses: list });
+    }
+    if (method === 'POST' && pathname === `/repos/o/r/statuses/${HEAD}`) {
+      if (fail.status) return reply(403, { message: 'Resource not accessible by integration' });
+      statuses.push(JSON.parse(init.body));
+      return reply(201, {});
+    }
+    return reply(599, { message: `unexpected ${method} ${pathname}` });
+  };
+  return { fetchImpl, statuses, permissionCalls, calls };
+}
+
+const ENV = {
+  GITHUB_REPOSITORY: 'o/r',
+  PR_NUMBER: '7',
+  GITHUB_TOKEN: 'token',
+  GITHUB_EVENT_NAME: 'issue_comment',
+  GITHUB_REF: 'refs/heads/trunk',
+  A38_RELEASE_RECORDERS: 'alice,bob',
+  EVENT_HEAD_SHA: HEAD,
+  RUN_URL: 'https://example.test/run/1',
+};
+const OPEN_INTO_MAIN = { state: 'open', base: { ref: 'main' }, head: { sha: HEAD, ref: 'develop' } };
+const quiet = () => {};
+const gate = (gh, env = ENV) => run({ env, fetchImpl: gh.fetchImpl, log: quiet });
+
+describe('run', () => {
+  it('posts success on the head when both records of a listed writer exist', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    const outcome = await gate(gh);
+    assert.equal(outcome.state, 'success');
+    assert.equal(gh.statuses.length, 1);
+    assert.equal(gh.statuses[0].context, CONTEXT);
+    assert.equal(gh.statuses[0].context, 'Release gate (main)');
+    assert.equal(gh.statuses[0].state, 'success');
+    assert.equal(gh.statuses[0].target_url, ENV.RUN_URL);
+  });
+
+  it('posts failure when the records are missing', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', 'Looks fine.')] });
+    assert.equal((await gate(gh)).state, 'failure');
+    assert.deepEqual(
+      gh.statuses.map((s) => s.state),
+      ['failure'],
+    );
+    assert.deepEqual(gh.permissionCalls, []);
+  });
+
+  it('counts maintain and admin as write access', async () => {
+    for (const permission of ['maintain', 'admin']) {
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: permission } });
+      assert.equal((await gate(gh)).state, 'success');
+    }
+  });
+
+  it('does not count read or triage access or a non-collaborator', async () => {
+    for (const permissions of [{ alice: 'read' }, { alice: 'triage' }, { alice: 'none' }, {}]) {
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions });
+      assert.equal((await gate(gh)).state, 'failure');
+      assert.equal(gh.statuses[0].state, 'failure');
+    }
+  });
+
+  it('counts no record when the recorder variable is unset, empty or malformed', async () => {
+    for (const recorders of [undefined, '', 'alice;bob', '["alice",1]']) {
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'admin' } });
+      const outcome = await gate(gh, { ...ENV, A38_RELEASE_RECORDERS: recorders });
+      assert.equal(outcome.state, 'failure', String(recorders));
+      assert.deepEqual(
+        gh.statuses.map((s) => s.state),
+        ['failure'],
+      );
+      assert.deepEqual(gh.permissionCalls, []);
+    }
+  });
+
+  it('never reads a recorder list from a file of any branch', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'mallory', BOTH)], permissions: { mallory: 'write' } });
+    assert.equal((await gate(gh)).state, 'failure');
+    const unset = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.equal((await gate(unset, { ...ENV, A38_RELEASE_RECORDERS: undefined })).state, 'failure');
+    for (const calls of [gh.calls, unset.calls]) {
+      assert.deepEqual(
+        calls.filter((call) => call.includes('/contents/')),
+        [],
+      );
+    }
+  });
+
+  it('takes the recorders from the variable as a JSON array', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.equal((await gate(gh, { ...ENV, A38_RELEASE_RECORDERS: '["Alice"]' })).state, 'success');
+  });
+
+  it('asks no permission for an author who is no User, unlisted, or whose comment was edited or came through an app', async () => {
+    const comments = [
+      comment(1, 'helper', BOTH, { type: 'Bot' }),
+      comment(2, 'carol', BOTH),
+      comment(3, 'alice', BOTH, { edited: true }),
+      comment(4, 'bob', BOTH, { app: { id: 1 } }),
+    ];
+    const gh = fakeGitHub({
+      pr: OPEN_INTO_MAIN,
+      comments,
+      permissions: { helper: 'admin', carol: 'admin', alice: 'admin', bob: 'admin' },
+    });
+    assert.equal((await gate(gh, { ...ENV, A38_RELEASE_RECORDERS: 'helper,alice,bob' })).state, 'failure');
+    assert.deepEqual(gh.permissionCalls, []);
+  });
+
+  it('reads every page of comments', async () => {
+    const filler = Array.from({ length: 150 }, (_, i) => comment(i + 1, 'carol', `comment ${i}`));
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [...filler, comment(151, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.equal((await gate(gh)).state, 'success');
+  });
+
+  it('reads the next page when a page is exactly full', async () => {
+    const filler = Array.from({ length: 100 }, (_, i) => comment(i + 1, 'carol', `comment ${i}`));
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [...filler, comment(101, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.equal((await gate(gh)).state, 'success');
+  });
+
+  it('does not post an unchanged status again', async () => {
+    const first = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    const outcome = await gate(first);
+    const current = { context: CONTEXT, state: outcome.state, description: outcome.description };
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' }, current });
+    assert.equal((await gate(gh)).posted, false);
+    assert.deepEqual(gh.statuses, []);
+  });
+
+  it('withdraws a success when a later evaluation fails, even with the same description', async () => {
+    const first = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [], permissions: {} });
+    const failed = await gate(first);
+    const current = { context: CONTEXT, state: 'success', description: failed.description };
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [], current });
+    assert.equal((await gate(gh)).posted, true);
+    assert.deepEqual(
+      gh.statuses.map((s) => s.state),
+      ['failure'],
+    );
+  });
+
+  it('posts when the current status cannot be read', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [], fail: { statusRead: true } });
+    assert.equal((await gate(gh)).posted, true);
+    assert.equal(gh.statuses.length, 1);
+  });
+
+  it('posts no status for a pull request into another branch', async () => {
+    const gh = fakeGitHub({ pr: { ...OPEN_INTO_MAIN, base: { ref: 'develop' } }, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.deepEqual(await gate(gh), { skipped: 'base' });
+    assert.deepEqual(gh.statuses, []);
+  });
+
+  it('posts no status for a closed pull request', async () => {
+    const gh = fakeGitHub({ pr: { ...OPEN_INTO_MAIN, state: 'closed' }, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.deepEqual(await gate(gh), { skipped: 'state' });
+    assert.deepEqual(gh.statuses, []);
+  });
+
+  it('fails the run of a pull_request event when the gate does not pass, after posting failure', async () => {
+    const env = { ...ENV, GITHUB_EVENT_NAME: 'pull_request' };
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', record('release-review'))], permissions: { alice: 'write' } });
+    await assert.rejects(gate(gh, env), /Release gate \(main\) does not pass for a{40}/);
+    assert.deepEqual(
+      gh.statuses.map((s) => s.state),
+      ['failure'],
+    );
+  });
+
+  it('fails the run of a pull_request event also when the failure was posted before', async () => {
+    const env = { ...ENV, GITHUB_EVENT_NAME: 'pull_request' };
+    const first = await gate(fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [] }));
+    const current = { context: CONTEXT, state: first.state, description: first.description };
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [], current });
+    await assert.rejects(gate(gh, env), /does not pass/);
+    assert.deepEqual(gh.statuses, []);
+  });
+
+  it('ends the run of a pull_request event green when the gate passes', async () => {
+    const env = { ...ENV, GITHUB_EVENT_NAME: 'pull_request' };
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+    assert.equal((await gate(gh, env)).state, 'success');
+  });
+
+  it('fails a pull_request run whose event head is not the judged head, without a status', async () => {
+    for (const eventHead of [OTHER, undefined, '']) {
+      const env = { ...ENV, GITHUB_EVENT_NAME: 'pull_request', EVENT_HEAD_SHA: eventHead };
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+      await assert.rejects(gate(gh, env), /the head moved/, String(eventHead));
+      assert.deepEqual(gh.statuses, []);
+    }
+  });
+
+  it('ignores the event head on every other trigger', async () => {
+    for (const event of ['issue_comment', 'schedule', 'workflow_dispatch']) {
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } });
+      const outcome = await gate(gh, { ...ENV, GITHUB_EVENT_NAME: event, EVENT_HEAD_SHA: '' });
+      assert.equal(outcome.state, 'success', event);
+    }
+  });
+
+  it('ends the run of every other trigger green when the gate does not pass', async () => {
+    for (const event of ['issue_comment', 'schedule', 'workflow_dispatch']) {
+      const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [] });
+      const outcome = await gate(gh, { ...ENV, GITHUB_EVENT_NAME: event });
+      assert.equal(outcome.state, 'failure', event);
+      assert.deepEqual(
+        gh.statuses.map((s) => s.state),
+        ['failure'],
+      );
+    }
+  });
+
+  it('evaluates a dispatch only on the default branch', async () => {
+    const options = { pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' } };
+    const other = fakeGitHub(options);
+    const dispatch = { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/forged' };
+    await assert.rejects(gate(other, dispatch), /only on the default branch/);
+    assert.deepEqual(other.statuses, []);
+    const own = fakeGitHub(options);
+    assert.equal((await gate(own, { ...dispatch, GITHUB_REF: 'refs/heads/trunk' })).state, 'success');
+  });
+
+  it('posts error and fails when the comments cannot be read', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, fail: { comments: true } });
+    await assert.rejects(gate(gh), /answered 502/);
+    assert.deepEqual(
+      gh.statuses.map((s) => s.state),
+      ['error'],
+    );
+  });
+
+  it('posts error and fails when a permission cannot be read, also when the HTTP 500 body mentions 404', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], fail: { permission: true } });
+    await assert.rejects(gate(gh), /answered 500/);
+    assert.deepEqual(gh.permissionCalls, ['alice']);
+    assert.deepEqual(
+      gh.statuses.map((s) => s.state),
+      ['error'],
+    );
+  });
+
+  it('fails when the status cannot be posted', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN, comments: [comment(1, 'alice', BOTH)], permissions: { alice: 'write' }, fail: { status: true } });
+    await assert.rejects(gate(gh), /answered 403/);
+  });
+
+  it('refuses malformed input before any request', async () => {
+    const gh = fakeGitHub({ pr: OPEN_INTO_MAIN });
+    for (const env of [
+      { ...ENV, PR_NUMBER: '7; rm' },
+      { ...ENV, PR_NUMBER: '0' },
+      { ...ENV, PR_NUMBER: undefined },
+      { ...ENV, GITHUB_REPOSITORY: 'o/r/../x' },
+      { ...ENV, GITHUB_TOKEN: '' },
+    ]) {
+      await assert.rejects(gate(gh, env), /missing or malformed|is missing/);
+    }
+    assert.deepEqual(gh.calls, []);
+  });
+});
+
+describe('listTargets', () => {
+  const pulls = Array.from({ length: 101 }, (_, i) => ({ number: i + 1 }));
+
+  it('lists every open pull request into main for the schedule', async () => {
+    const gh = fakeGitHub({ pulls });
+    const env = { ...ENV, GITHUB_EVENT_NAME: 'schedule', PR_NUMBER: '' };
+    assert.deepEqual(await listTargets({ env, fetchImpl: gh.fetchImpl }), pulls.map((pr) => pr.number));
+  });
+
+  it('names the event pull request otherwise', async () => {
+    const gh = fakeGitHub({});
+    assert.deepEqual(await listTargets({ env: ENV, fetchImpl: gh.fetchImpl }), [7]);
+  });
+
+  it('refuses a dispatch from another branch and a malformed number', async () => {
+    const gh = fakeGitHub({});
+    const dispatch = { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/forged' };
+    await assert.rejects(listTargets({ env: dispatch, fetchImpl: gh.fetchImpl }), /only on the default branch/);
+    await assert.rejects(listTargets({ env: { ...ENV, PR_NUMBER: 'x' }, fetchImpl: gh.fetchImpl }), /malformed/);
+  });
+});

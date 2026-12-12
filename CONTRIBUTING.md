@@ -300,8 +300,10 @@ This is a **public** repository. GitHub-hosted runners still execute PR CI
 The author report runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
-`bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
-main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
+`bash scripts/check-react-19.sh` and the tests of the release gate (`node --test
+.github/release-gate/release-gate.test.mjs`, `node .github/release-gate/mutation-check.mjs`). Publish, Storybook
+deploy, the release bot, the release gate's evaluation and the main-branch ancestry check are excluded. Two steps of
+that job run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
@@ -332,9 +334,12 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
   minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
+- `release-gate.yml` (pull request into `main` from `develop`, a comment with a release record, or a dispatch):
+  `targets` 2 minutes, then `evaluate` 3 minutes, which may wait behind the evaluation of the same pull request:
+  2 + 3 + 3 = 8 minutes.
 - Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
-  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
-  dispatches).
+  requests (45 minutes), `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
+  dispatches) and the scheduled sweep of `release-gate.yml` over the open pull requests into `main` every 15 minutes.
 
 The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
 pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
@@ -354,7 +359,11 @@ pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_targ
 `issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
 statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
 checks out or runs pull request code; it reads the base manifest and the head workflow files
-through the API as data only. Every action from outside this repository is pinned to a full
+through the API as data only. `release-gate.yml` holds only `statuses: write` besides read scopes: it skips the
+pull request event of every head other than this repository's `develop` (so no fork pull request runs it), and a
+comment, scheduled or dispatched run uses the gate code of the default branch and reads the pull request through the
+API as data only. Every
+action from outside this repository is pinned to a full
 commit SHA.
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
@@ -377,6 +386,75 @@ counts at least one defect; a newer well-formed second review with
 `blocks_merge` false clears that. The merger does not click Approve and run
 workflows. Do not ask a maintainer to approve workflow runs. Post the A38
 report on the current head.
+
+### Test and review protocol
+
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/1b72cc376872b26da45aa2c7dd8deb73d7aa9293/docs/a38.md#test-and-review-protocol)
+([ADR-1065](https://github.com/DFXswiss/agent/blob/1b72cc376872b26da45aa2c7dd8deb73d7aa9293/docs/platform/adr/1065-a38-test-and-review-protocol.md))
+applies on top of every rule above; it replaces and weakens none. This repository's row:
+
+- Branches `develop` and `main`, no `staging`.
+- Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
+  infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
+  has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
+- Heavy suites: none.
+- Release pull request `develop` -> `main`: before every merge, on exactly its head, its whole `PR CI` run as today,
+  the release review and the Cloudflare security review, each passed. A new head needs both again.
+
+### Release gate (main)
+
+`release-gate.yml` enforces the two reviews with the commit status `Release gate (main)` on the head of a pull request
+into `main`. It is `success` only when, for exactly that head SHA, the newest counting record of each kind in a
+comment of the pull request says `pass`. Each review is recorded by one line in a pull request comment (the release
+review comment and the security review comment carry it; a lower-case 40-character head, exactly these three keys, on
+one line):
+
+```text
+<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<head sha>","result":"pass"} -->
+<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<head sha>","result":"pass"} -->
+```
+
+- A record counts only when its comment's author is of type `User` (no bot, app, organization or mannequin), is listed
+  in the Actions repository variable `A38_RELEASE_RECORDERS` (a JSON array of logins or a comma-separated list), and
+  has write, maintain or admin access; and the comment was never edited (`updated_at` equals `created_at`) and was not
+  posted through a GitHub App. Only administrators change the variable; no file of any branch can name a recorder. An
+  unset, empty or malformed variable lets no record count.
+- Any edited comment of a listed recorder, or any comment posted through a GitHub App in a recorder's name, blocks
+  both kinds (`edited record - post a new record comment`), whatever it holds now: the API cannot show the body before
+  the edit, so an edit that removed or broke a newer `fail` record never lets an older `pass` count again. A comment of
+  a listed recorder that carries the marker but holds a record that does not parse blocks both kinds the same way
+  (`malformed record - post a new record comment`). A block of a
+  kind is cleared by a newer clean (unedited, not App-posted) record of that kind from a listed recorder with write
+  access. To correct a record, post a new comment. Comments of anyone not listed never count and never block, so a
+  stranger cannot hold a release by posting and editing a comment.
+- On a `pull_request` event the job fails when the head it judged is not the event's head
+  (`github.event.pull_request.head.sha`); the newer head gets its own event.
+- Residual gap, stated openly: a deleted comment leaves no trace. A token with write access to issues (a person with
+  write access, or a workflow token with `issues: write` on a branch) can delete a recorder's newer `fail` record so an
+  older `pass` counts again. An edit within the same second as the comment's creation keeps `updated_at` equal to
+  `created_at` and is invisible to the gate.
+- A newer record of a kind for the head replaces an older one (creation time, then comment ID); `fail` blocks, and a
+  comment with both `pass` and `fail` of one kind counts as `fail`. Records of another head and malformed records do
+  not count.
+- The status is evaluated again on every event of the release pull request, on every created, edited or deleted
+  comment that carries a record or carried one before an edit, every 15 minutes for every open pull request into `main` (so a later `fail` record, a
+  deleted record or a changed recorder list withdraws a success without a comment event), and by hand on the default
+  branch (`gh workflow run release-gate.yml --ref <default branch> -f pr=<number>`; a dispatch on another branch is
+  refused). Every trigger evaluates a pull request in one concurrency group, keyed by its number. A head that no run
+  has evaluated yet has no status: the required check stays pending and the merge stays blocked.
+- On the release pull request's own `pull_request` event (`develop` -> `main` from this repository) the job
+  `evaluate` fails when the gate does not pass for the head, so the ruleset "Require workflows to pass" carries the
+  verdict. After the records arrive, a person re-runs that failed job (`gh run rerun <run id> --failed`); a record
+  comment alone turns only the status green. Every other trigger only posts the status and ends green.
+- An error of the evaluation posts `error`, and a missing or failed run posts nothing; both block the merge. An
+  unchanged result is not posted again. The job runs the gate's tests and its mutation check
+  (`.github/release-gate/`) before each evaluation.
+- The status alone can be forged: any account that can push a branch can add a workflow there that posts
+  `Release gate (main)` with the source GitHub Actions. The administrators therefore set, all required: the status
+  check `Release gate (main)` on `main` with the expected source GitHub Actions; the ruleset "Require workflows to
+  pass" on `main`, pinned to `.github/workflows/release-gate.yml` on the default branch; and the variable
+  `A38_RELEASE_RECORDERS`. Where that ruleset is unavailable, the gate does not hold against a forged status. The A38
+  guard does not judge the gate, and its scope (`.github/pr-guard.json`, `main` excluded) is unchanged.
 
 ## Git & pull requests
 

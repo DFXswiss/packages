@@ -218,3 +218,10 @@ jobs:
       # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
       - name: Build and test the React packages on React 19
         run: bash scripts/check-react-19.sh
+
+      # The release gate of main (release-gate.yml) runs its tests before every evaluation; this step runs them for the
+      # change that brings them, before it reaches main. CONTRIBUTING.md, "Release gate (main)".
+      - name: Test the release gate
+        run: |
+          node --test .github/release-gate/release-gate.test.mjs
+          node .github/release-gate/mutation-check.mjs
