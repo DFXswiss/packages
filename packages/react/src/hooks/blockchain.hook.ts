@@ -14,8 +14,9 @@ export interface BlockchainInterface {
   /**
    * On-chain balances of an address.
    *
-   * The response reports asset ids, not assets - match them against the asset list. Assets the
-   * address holds no balance of may be missing from the response entirely.
+   * The response reports asset ids, not assets - match them against the asset list. An asset the
+   * address holds nothing of is reported with balance 0; assets of another blockchain and tokens
+   * without a contract address are left out.
    */
   getBalances: (data: GetBlockchainBalances) => Promise<BlockchainBalances>;
   /** Builds an unsigned transfer. Signing it needs a chain-specific library and stays with the caller. */
