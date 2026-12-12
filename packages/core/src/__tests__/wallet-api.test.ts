@@ -138,6 +138,33 @@ describe('WalletApi passkeys', () => {
     expect(api.getSessionToken()).toBeUndefined();
   });
 
+  it('hands the credential list on with lastActive as wallet-api sends it (M-05)', async () => {
+    const rows = [
+      {
+        id: 'new',
+        backupEligible: true,
+        backedUp: false,
+        revokedAt: null,
+        createdAt: '2026-12-09T10:00:00.000Z',
+        lastActive: true,
+      },
+      {
+        id: 'old',
+        backupEligible: true,
+        backedUp: false,
+        revokedAt: '2026-12-05T10:00:00.000Z',
+        createdAt: '2026-12-01T10:00:00.000Z',
+        lastActive: false,
+      },
+    ];
+    const api = new PublicWalletApi(createMockHttpClient(rows));
+
+    const credentials = await api.credentials('wallet-token');
+
+    expect(credentials).toEqual(rows);
+    expect(credentials.map((credential) => credential.lastActive)).toEqual([true, false]);
+  });
+
   it('sends the confirmation for the last passkey in the revoke finish body', async () => {
     const mock = createMockHttpClient({ revokedAt: '2026-12-04T00:00:00.000Z' });
     const api = new PublicWalletApi(mock);
