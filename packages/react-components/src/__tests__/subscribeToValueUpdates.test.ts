@@ -16,13 +16,17 @@ function subject() {
   };
 }
 
-const asControl = (internals: object) => internals as unknown as Control<any>;
+const asControl = (internals: unknown) => internals as Control<any>;
+
+function throwing(): never {
+  throw new Error('internal change');
+}
 
 // The component tests run on the react-hook-form of the lock file; these check the shapes of the other versions.
 describe('subscribeToValueUpdates', () => {
   it.each([
-    ['7.40 to 7.44 (_subjects.watch)', 'watch'],
-    ['7.45 to 7.54 (_subjects.values)', 'values'],
+    ['7.40.0 to 7.43.2 (_subjects.watch)', 'watch'],
+    ['7.43.3 to 7.54.x (_subjects.values)', 'values'],
   ])('passes every update of %s on', (_, key) => {
     const values = subject();
     const updates: FormValueUpdate[] = [];
@@ -39,7 +43,7 @@ describe('subscribeToValueUpdates', () => {
     expect(values.observers.size).toBe(0);
   });
 
-  it('passes on only the value updates of 7.55 and later (_subjects.state with values)', () => {
+  it('passes on only the value updates of 7.55.0 and later (_subjects.state with values)', () => {
     const state = subject();
     const stopValues = jest.fn();
     const _subscribe = jest.fn(() => stopValues);
@@ -65,13 +69,64 @@ describe('subscribeToValueUpdates', () => {
     expect(stopValues).toHaveBeenCalled();
   });
 
-  it('works without _subscribe on a state subject', () => {
-    const state = subject();
-    const updates: FormValueUpdate[] = [];
-    const stop = subscribeToValueUpdates(asControl({ _subjects: { state } }), 'country', (u) => updates.push(u));
+  describe('a control of an unknown shape gets no subscription and throws nothing', () => {
+    it.each([
+      ['no control', undefined],
+      ['no _subjects', {}],
+      ['empty _subjects', { _subjects: {} }],
+      ['subjects without subscribe', { _subjects: { values: {}, watch: { subscribe: 'x' }, state: null } }],
+    ])('%s', (_, internals) => {
+      const onUpdate = jest.fn();
+      let stop: () => void = () => undefined;
+      expect(() => (stop = subscribeToValueUpdates(asControl(internals), 'country', onUpdate))).not.toThrow();
+      expect(stop).not.toThrow();
+      expect(onUpdate).not.toHaveBeenCalled();
+    });
 
-    state.next({ name: 'country', values: {} });
-    expect(updates).toHaveLength(1);
-    expect(stop).not.toThrow();
+    it('uses a later subject when an earlier one has no subscribe', () => {
+      const watch = subject();
+      const onUpdate = jest.fn();
+      subscribeToValueUpdates(asControl({ _subjects: { values: {}, watch } }), 'country', onUpdate);
+
+      watch.next({ name: 'country' });
+      expect(onUpdate).toHaveBeenCalledWith({ name: 'country' });
+    });
+
+    it.each([
+      ['values', 'values'],
+      ['state', 'state'],
+    ])('a subscribe of %s that throws', (_, key) => {
+      const stop = subscribeToValueUpdates(
+        asControl({ _subjects: { [key]: { subscribe: throwing } } }),
+        'c',
+        jest.fn(),
+      );
+      expect(stop).not.toThrow();
+    });
+
+    it.each([
+      ['values', 'values'],
+      ['state', 'state'],
+    ])('an unsubscribe of %s that throws', (_, key) => {
+      const subscribe = () => ({ unsubscribe: throwing });
+      const stop = subscribeToValueUpdates(asControl({ _subjects: { [key]: { subscribe } } }), 'c', jest.fn());
+      expect(stop).not.toThrow();
+    });
+
+    it.each([
+      ['is no function', 'x'],
+      ['throws', throwing],
+      ['returns no function', () => 'x'],
+      ['returns a stop that throws', () => throwing],
+    ])('a _subscribe that %s', (_, _subscribe) => {
+      const state = subject();
+      const onUpdate = jest.fn();
+      const stop = subscribeToValueUpdates(asControl({ _subjects: { state }, _subscribe }), 'country', onUpdate);
+
+      state.next({ name: 'country', values: {} });
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(stop).not.toThrow();
+      expect(state.observers.size).toBe(0);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { createRef, useEffect } from 'react';
+import { createRef, useEffect, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { FieldError, FormProvider, useForm, UseFormReturn } from 'react-hook-form';
@@ -539,6 +539,62 @@ describe('StyledSearchDropdown', () => {
       await flush();
       expect(last()).toBeNull();
       expect(input().value).toBe('Deutschlan');
+    });
+
+    // A react-hook-form whose internals the component does not know: subscribeToValueUpdates finds no `_subjects` on
+    // the control, while the Controller (which reads them itself in older versions) gets the real ones.
+    it('keeps the field working with a control whose internals it does not know', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      function UnknownShapeHarness() {
+        const methods = useForm<Record<string, unknown>>({ defaultValues: { country: COUNTRIES[2] } });
+        form = methods;
+        const [control] = useState(
+          () =>
+            new Proxy(methods.control, {
+              get: (target, key, receiver) =>
+                key === '_subjects' && new Error().stack?.includes('subscribeToValueUpdates')
+                  ? undefined
+                  : Reflect.get(target, key, receiver),
+            }),
+        );
+        return (
+          <StyledSearchDropdown<Country>
+            control={control}
+            name="country"
+            items={COUNTRIES}
+            labelFunc={labelFunc}
+            filterFunc={filterFunc}
+            matchFunc={matchFunc}
+          />
+        );
+      }
+      act(() => root.render(<UnknownShapeHarness />));
+      expect(input().value).toBe('Austria');
+
+      // typing, choosing and the unmatched mark work as with every other control
+      focus();
+      fill('Schweiz');
+      expect(form?.getValues('country')).toEqual(COUNTRIES[0]);
+      fill('Deu');
+      act(() => listButtons()[0].click());
+      await flush();
+      expect(form?.getValues('country')).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+      focus();
+      fill('XYZ');
+      blur();
+      await flush();
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+
+      // an outside set that changes the value still shows; only one to the same value keeps the text
+      await act(async () => {
+        form?.setValue('country', null);
+      });
+      expect(input().value).toBe('XYZ');
+      await act(async () => {
+        form?.setValue('country', COUNTRIES[2]);
+      });
+      expect(form?.getValues('country')).toEqual(COUNTRIES[2]);
     });
 
     it('uses the control of a FormProvider when no control is passed', async () => {
