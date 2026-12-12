@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.18...@dfx.swiss/react@1.12.0-beta.19) (2026-12-12)
+
+### Bug Fixes
+
+- **react:** keep the hook interface out of the package root ([b2d7b33](https://github.com/DFXswiss/packages/commit/b2d7b33ced6678ad086fa7b20a9ce7fd789293b8))
+
+### Features
+
+- **core,react:** add the personal IBAN client contract ([1c2dd09](https://github.com/DFXswiss/packages/commit/1c2dd09439fa0a863607480e4b190933323b1bb1))
+
 # [1.12.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.17...@dfx.swiss/react@1.12.0-beta.18) (2026-12-12)
 
 ### Features
