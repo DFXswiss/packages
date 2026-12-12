@@ -691,7 +691,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
 before anything is sent:
 
-- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+- `addAddresses(addresses, { name? })` and `addExtendedKey(key, scriptType?, { name? })` add watch-only wallets; with
+  wallet-api's switch `walletNames` the name is stored there with the wallet (it is ignored while the switch is off).
+  `parseExtendedPublicKey`
   takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
   type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
   all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
@@ -703,8 +705,21 @@ before anything is sent:
   envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public
   key. wallet-api takes no passphrase slot on a private key, so a password key is refused here
   (`private-key-needs-passkey`). `revealPrivateKey(id)` opens it for the export screen.
-- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
-  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+- `list()` answers every wallet with its name: a seed or private-key wallet's from its ciphertext when this session can
+  decrypt it, an `address` or `xpub` wallet's as wallet-api stores it (switch `walletNames`; null without one and
+  while the switch is off). `rename(id, name)` sets or clears (null) the name of an `address` or `xpub` wallet on
+  wallet-api; a refused name throws `invalid-wallet-name`, a seed or private-key wallet `wallet-name-not-supported`
+  (its name stays inside its ciphertext). `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is
+  not final.
+
+### Opaque history ids
+
+With wallet-api's switch `opaqueHistoryIds` every entry of the merged history has an opaque id (`h-` and 22 base64url
+characters) that does not reveal the txid, and every row of the Bitcoin and Ultra account answers (`history`,
+`outgoing`, `unresolvedPayment`) and both submit answers carry it as `historyId`. `BitcoinSend` hands these answers to
+the app unchanged (`account`, `receiveAccount`, `outcome`, `submit`, `send`, `cancelPayment`), so the app opens the
+entry of a payment with `WalletApi.historyEntry(historyId)`. Read `historyId` as optional: it is absent while the
+switch is off and from an older wallet-api; then the entry has its old id.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's

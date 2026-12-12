@@ -242,6 +242,7 @@ export type {
   PrivateKeyPlaintext,
   WalletManagementDeps,
   WalletManagementSession,
+  WatchOnlyWalletOptions,
 } from './wallet-management/wallet-management';
 export {
   BIP39_LANGUAGES,

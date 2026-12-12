@@ -150,13 +150,28 @@ export interface WalletManagementSession {
 
 /**
  * One wallet of the list with the name this device can read: a `seed` or `private-key` wallet's name from its
- * ciphertext (`readable` false when the key of this session opens none of its slots); watch-only and passkey wallets
- * have no stored name (`name` null, the app keeps one on the device).
+ * ciphertext (`readable` false when the key of this session opens none of its slots); an `address` or `xpub` wallet's
+ * name as wallet-api stores it (feature `walletNames`), null without one, while the feature is off and for the passkey
+ * wallet.
  */
 export interface ManagedWallet {
   wallet: WalletListEntry;
   name: string | null;
   readable: boolean;
+}
+
+/** Options of a new watch-only wallet. */
+export interface WatchOnlyWalletOptions {
+  /**
+   * The name wallet-api stores with the wallet (feature `walletNames`): it trims it and takes 1 to 64 characters
+   * without control characters (400 `WalletNameInvalid` otherwise); null or absent for none.
+   */
+  name?: string | null;
+}
+
+/** The `name` field of a create request: only when the caller gave one, so an older wallet-api sees the old body. */
+function watchOnlyName(name: string | null | undefined): { name?: string | null } {
+  return name === undefined ? {} : { name };
 }
 
 function codeOf(error: unknown): unknown {
@@ -223,7 +238,7 @@ export class WalletManagement {
     const result: ManagedWallet[] = [];
     for (const wallet of items) {
       if (!wallet.secret) {
-        result.push({ wallet, name: null, readable: true });
+        result.push({ wallet, name: wallet.name ?? null, readable: true });
         continue;
       }
       try {
@@ -238,8 +253,11 @@ export class WalletManagement {
     return result;
   }
 
-  /** A watch-only wallet of 1 to 50 addresses. A pasted secret is refused here (`plaintext-secret-refused`). */
-  async addAddresses(addresses: string[]): Promise<WalletListEntry> {
+  /**
+   * A watch-only wallet of 1 to 50 addresses. A pasted secret is refused here (`plaintext-secret-refused`). `name` is
+   * stored by wallet-api with the new wallet (feature `walletNames`; ignored while it is off).
+   */
+  async addAddresses(addresses: string[], options?: WatchOnlyWalletOptions): Promise<WalletListEntry> {
     const list = (Array.isArray(addresses) ? addresses : []).map((address) => String(address).trim());
     if (list.length === 0 || list.length > 50) {
       throw new WalletError('invalid-address', 'A watch-only wallet needs 1 to 50 addresses');
@@ -248,16 +266,56 @@ export class WalletManagement {
     if (looksLikePlaintextSecret(list)) {
       throw new WalletError('plaintext-secret-refused', 'This is a secret, not an address: it is not sent');
     }
-    return this.deps.api.createAddressWallet({ blockchain: this.deps.blockchain, addresses: list }, this.session.token);
-  }
-
-  /** A watch-only wallet of an account extended public key; a private key is refused here and never sent. */
-  async addExtendedKey(extendedKey: string, scriptType?: ImportScriptType): Promise<WalletListEntry> {
-    const parsed = parseExtendedPublicKey(extendedKey, this.deps.bitcoinNetwork, scriptType);
-    return this.deps.api.createXpubWallet(
-      { blockchain: this.deps.blockchain, extendedKey: parsed.extendedKey, ...(scriptType ? { scriptType } : {}) },
+    const name = watchOnlyName(options?.name);
+    return this.deps.api.createAddressWallet(
+      { blockchain: this.deps.blockchain, addresses: list, ...name },
       this.session.token,
     );
+  }
+
+  /**
+   * A watch-only wallet of an account extended public key; a private key is refused here and never sent. `name` as for
+   * {@link addAddresses}; an xpub wallet that exists already keeps its name.
+   */
+  async addExtendedKey(
+    extendedKey: string,
+    scriptType?: ImportScriptType,
+    options?: WatchOnlyWalletOptions,
+  ): Promise<WalletListEntry> {
+    const parsed = parseExtendedPublicKey(extendedKey, this.deps.bitcoinNetwork, scriptType);
+    const name = watchOnlyName(options?.name);
+    return this.deps.api.createXpubWallet(
+      {
+        blockchain: this.deps.blockchain,
+        extendedKey: parsed.extendedKey,
+        ...(scriptType ? { scriptType } : {}),
+        ...name,
+      },
+      this.session.token,
+    );
+  }
+
+  /**
+   * Sets or clears (null) the name of an `address` or `xpub` wallet on wallet-api (feature `walletNames`) and answers
+   * the wallet. A seed or private-key wallet keeps its name inside its ciphertext: wallet-api refuses those with 409
+   * `WalletNameNotSupported`, passed on as `wallet-name-not-supported`; a name it refuses (400 `WalletNameInvalid`) as
+   * `invalid-wallet-name`. Every other failure is passed on as it is.
+   */
+  async rename(id: string, name: string | null): Promise<WalletListEntry> {
+    try {
+      return await this.deps.api.renameWallet(id, { name }, this.session.token);
+    } catch (error) {
+      const code = codeOf(error);
+      if (code === 'WalletNameInvalid') {
+        throw new WalletError('invalid-wallet-name', 'This wallet name is not accepted', { cause: error });
+      }
+      if (code === 'WalletNameNotSupported') {
+        throw new WalletError('wallet-name-not-supported', 'This wallet keeps its name on the device', {
+          cause: error,
+        });
+      }
+      throw error;
+    }
   }
 
   /**

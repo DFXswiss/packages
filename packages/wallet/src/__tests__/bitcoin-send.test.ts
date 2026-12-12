@@ -851,6 +851,30 @@ describe('BitcoinSend', () => {
     expect(second).toEqual({ receiveAddresses: first.receiveAddresses, historyLimit: 10 });
   });
 
+  it('hands the opaque historyId of wallet-api to the app unchanged (wallet-api#146)', async () => {
+    const historyId = `h-${'Ab0_-'.repeat(4)}Ab`;
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    const payment = { txid: prepare.txid, status: 'queued', historyId };
+    const account = {
+      history: [{ txid: prepare.txid, historyId }],
+      outgoing: [payment],
+      unresolvedPayment: payment,
+    };
+    api.bitcoinAccount.mockResolvedValueOnce(account).mockResolvedValueOnce(account);
+    const send = sender(api);
+    for (const answer of [await send.receiveAccount(), await send.account([RECEIVE0])]) {
+      expect(answer.history[0].historyId).toBe(historyId);
+      expect(answer.outgoing?.[0].historyId).toBe(historyId);
+      expect(answer.unresolvedPayment?.historyId).toBe(historyId);
+    }
+
+    const submitted = { txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: false, historyId };
+    api.bitcoinSubmit.mockResolvedValueOnce(submitted).mockResolvedValueOnce({ ...submitted, status: 'queued' });
+    await expect(send.send(PARAMS, CONFIRM)).resolves.toMatchObject({ historyId, txid: prepare.txid });
+    await expect(send.outcome(prepare.prepareId)).resolves.toMatchObject({ historyId, status: 'queued' });
+  });
+
   it('keeps prepared and signed when the server answers the submit with another txid', async () => {
     const prepare = serverPrepare();
     const api = fakeApi(prepare);
