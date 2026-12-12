@@ -213,11 +213,13 @@ describe('CustodyApi', () => {
   });
 
   describe('access grants', () => {
-    it('grants access on an account', async () => {
-      const mockHttp = createMockHttpClient({});
+    it('invites to an account and resolves without a body, as the API answers 202', async () => {
+      const mockHttp = createMockHttpClient(undefined);
       const api = new CustodyApi(mockHttp);
 
-      await api.grantAccess(3, { mail: 'someone@example.com', accessLevel: CustodyAccessLevel.READ });
+      await expect(
+        api.grantAccess(3, { mail: 'someone@example.com', accessLevel: CustodyAccessLevel.READ }),
+      ).resolves.toBeUndefined();
 
       expect(mockHttp.request).toHaveBeenCalledWith({
         url: 'custody/account/3/access',
@@ -258,6 +260,58 @@ describe('CustodyApi', () => {
         { url: 'custody/account/3/access', method: 'GET' },
         { url: 'custody/account/3/access/9', method: 'PUT', data: { accessLevel: CustodyAccessLevel.WRITE } },
       ]);
+    });
+  });
+
+  describe('invitations', () => {
+    it('lists, accepts and declines the invitations addressed to the caller', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+
+      await api.getInvitations();
+      await api.acceptInvitation(5);
+      await api.declineInvitation(6);
+
+      expect(mockHttp.request.mock.calls.map((c: any[]) => c[0])).toEqual([
+        { url: 'custody/account/invitation', method: 'GET' },
+        { url: 'custody/account/invitation/5/accept', method: 'PUT' },
+        { url: 'custody/account/invitation/6', method: 'DELETE' },
+      ]);
+    });
+
+    it('lists and withdraws the invitations an account has sent', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+
+      await api.listSentInvitations(3);
+      await api.withdrawInvitation(3, 6);
+
+      expect(mockHttp.request.mock.calls.map((c: any[]) => c[0])).toEqual([
+        { url: 'custody/account/3/invitation', method: 'GET' },
+        { url: 'custody/account/3/invitation/6', method: 'DELETE' },
+      ]);
+    });
+  });
+
+  describe('account orders', () => {
+    it('books an order on a specific account with the custody token', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+      const order = {
+        type: CustodyOrderType.SWAP,
+        sourceAsset: 'ZCHF',
+        targetAsset: 'dEURO',
+        sourceAmount: 1,
+      } as const;
+
+      await api.createAccountOrder(7, order, 'custody-token');
+
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'custody/account/7/order',
+        method: 'POST',
+        data: order,
+        token: 'custody-token',
+      });
     });
   });
 

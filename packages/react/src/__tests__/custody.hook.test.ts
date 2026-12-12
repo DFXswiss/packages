@@ -89,10 +89,12 @@ describe('useCustody', () => {
     };
 
     await custody.createOrder(order, 'custody-token');
+    await custody.createAccountOrder(7, order, 'custody-token');
     await custody.confirmOrder(42, 'custody-token');
 
     expect(configs()).toEqual([
       { url: 'custody/order', method: 'POST', data: order, token: 'custody-token' },
+      { url: 'custody/account/7/order', method: 'POST', data: order, token: 'custody-token' },
       { url: 'custody/order/42/confirm', method: 'POST', token: 'custody-token' },
     ]);
   });
@@ -126,6 +128,24 @@ describe('useCustody', () => {
       },
       { url: 'custody/account/3/access/9', method: 'PUT', data: { accessLevel: CustodyAccessLevel.WRITE } },
       { url: 'custody/account/3/access/9', method: 'DELETE' },
+    ]);
+  });
+
+  it('handles the invitations of the caller and of an account', async () => {
+    const custody = useCustody();
+
+    await custody.getInvitations();
+    await custody.acceptInvitation(5);
+    await custody.declineInvitation(6);
+    await custody.getSentInvitations(3);
+    await custody.withdrawInvitation(3, 6);
+
+    expect(configs()).toEqual([
+      { url: 'custody/account/invitation', method: 'GET' },
+      { url: 'custody/account/invitation/5/accept', method: 'PUT' },
+      { url: 'custody/account/invitation/6', method: 'DELETE' },
+      { url: 'custody/account/3/invitation', method: 'GET' },
+      { url: 'custody/account/3/invitation/6', method: 'DELETE' },
     ]);
   });
 });

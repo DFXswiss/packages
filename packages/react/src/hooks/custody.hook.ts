@@ -8,6 +8,8 @@ import {
   CustodyAccount,
   CustodyAccountAccess,
   CustodyAccountId,
+  CustodyAccountInvitation,
+  CustodyAccountSentInvitation,
   CustodyAuth,
   CustodyBalance,
   CustodyHistory,
@@ -50,6 +52,12 @@ export interface CustodyInterface {
    * purpose: leaving it out would send the session token instead and fail on the API side.
    */
   createOrder: (data: CreateCustodyOrder, token: string) => Promise<CustodyOrder>;
+  /**
+   * Quotes an order on a specific account the caller owns or holds write access to, booked against that
+   * account rather than the caller's own Safe. Persisted id only - for the legacy account use createOrder.
+   * Requires the custody token, like createOrder.
+   */
+  createAccountOrder: (id: PersistedCustodyAccountId, data: CreateCustodyOrder, token: string) => Promise<CustodyOrder>;
   /** Confirms a quoted order. Requires the custody token, like createOrder. */
   confirmOrder: (orderId: number, token: string) => Promise<void>;
   /** Balance report of the caller's own custody account, as a base64 encoded PDF. */
@@ -57,16 +65,25 @@ export interface CustodyInterface {
   getAccountPdf: (id: CustodyAccountId, params: CustodyPdfQuery) => Promise<PdfDocument>;
   getAccess: (id: PersistedCustodyAccountId) => Promise<CustodyAccountAccess[]>;
   /**
-   * Grants access to an account. Unlike the other three access calls, this one also takes the legacy
-   * marker - the API resolves it here but not when reading, changing or revoking a grant.
+   * Invites the person behind the e-mail address to an account. Nothing is granted until the recipient
+   * accepts; the API answers the same, with no body, whether the address is registered or not. Unlike the
+   * other access calls, this one also takes the legacy marker.
    */
-  grantAccess: (id: CustodyAccountId, data: CreateCustodyAccountAccess) => Promise<CustodyAccountAccess>;
+  grantAccess: (id: CustodyAccountId, data: CreateCustodyAccountAccess) => Promise<void>;
   updateAccess: (
     id: PersistedCustodyAccountId,
     accessId: number,
     data: UpdateCustodyAccountAccess,
   ) => Promise<CustodyAccountAccess>;
   revokeAccess: (id: PersistedCustodyAccountId, accessId: number) => Promise<void>;
+  /** Open access invitations addressed to the caller. */
+  getInvitations: () => Promise<CustodyAccountInvitation[]>;
+  /** Accepts an invitation and returns the account the caller now has access to. */
+  acceptInvitation: (invitationId: number) => Promise<CustodyAccount>;
+  declineInvitation: (invitationId: number) => Promise<void>;
+  /** Open invitations the account has sent. */
+  getSentInvitations: (id: PersistedCustodyAccountId) => Promise<CustodyAccountSentInvitation[]>;
+  withdrawInvitation: (id: PersistedCustodyAccountId, invitationId: number) => Promise<void>;
 }
 
 export function useCustody(): CustodyInterface {
@@ -128,6 +145,12 @@ export function useCustody(): CustodyInterface {
     [call],
   );
 
+  const createAccountOrder = useCallback(
+    async (id: PersistedCustodyAccountId, data: CreateCustodyOrder, token: string) =>
+      call<CustodyOrder>({ url: CustodyUrl.accountOrder(id), method: 'POST', data, token }),
+    [call],
+  );
+
   const confirmOrder = useCallback(
     async (orderId: number, token: string) =>
       call<void>({ url: CustodyUrl.confirmOrder(orderId), method: 'POST', token }),
@@ -154,7 +177,7 @@ export function useCustody(): CustodyInterface {
 
   const grantAccess = useCallback(
     async (id: CustodyAccountId, data: CreateCustodyAccountAccess) =>
-      call<CustodyAccountAccess>({ url: CustodyUrl.accountAccess(id), method: 'POST', data }),
+      call<void>({ url: CustodyUrl.accountAccess(id), method: 'POST', data }),
     [call],
   );
 
@@ -167,6 +190,34 @@ export function useCustody(): CustodyInterface {
   const revokeAccess = useCallback(
     async (id: PersistedCustodyAccountId, accessId: number) =>
       call<void>({ url: CustodyUrl.accountAccessById(id, accessId), method: 'DELETE' }),
+    [call],
+  );
+
+  const getInvitations = useCallback(
+    async () => call<CustodyAccountInvitation[]>({ url: CustodyUrl.invitation, method: 'GET' }),
+    [call],
+  );
+
+  const acceptInvitation = useCallback(
+    async (invitationId: number) =>
+      call<CustodyAccount>({ url: CustodyUrl.acceptInvitation(invitationId), method: 'PUT' }),
+    [call],
+  );
+
+  const declineInvitation = useCallback(
+    async (invitationId: number) => call<void>({ url: CustodyUrl.invitationById(invitationId), method: 'DELETE' }),
+    [call],
+  );
+
+  const getSentInvitations = useCallback(
+    async (id: PersistedCustodyAccountId) =>
+      call<CustodyAccountSentInvitation[]>({ url: CustodyUrl.accountInvitation(id), method: 'GET' }),
+    [call],
+  );
+
+  const withdrawInvitation = useCallback(
+    async (id: PersistedCustodyAccountId, invitationId: number) =>
+      call<void>({ url: CustodyUrl.accountInvitationById(id, invitationId), method: 'DELETE' }),
     [call],
   );
 
@@ -184,6 +235,7 @@ export function useCustody(): CustodyInterface {
       getOrders,
       getAccountOrders,
       createOrder,
+      createAccountOrder,
       confirmOrder,
       getPdf,
       getAccountPdf,
@@ -191,6 +243,11 @@ export function useCustody(): CustodyInterface {
       grantAccess,
       updateAccess,
       revokeAccess,
+      getInvitations,
+      acceptInvitation,
+      declineInvitation,
+      getSentInvitations,
+      withdrawInvitation,
     }),
     [
       signup,
@@ -205,6 +262,7 @@ export function useCustody(): CustodyInterface {
       getOrders,
       getAccountOrders,
       createOrder,
+      createAccountOrder,
       confirmOrder,
       getPdf,
       getAccountPdf,
@@ -212,6 +270,11 @@ export function useCustody(): CustodyInterface {
       grantAccess,
       updateAccess,
       revokeAccess,
+      getInvitations,
+      acceptInvitation,
+      declineInvitation,
+      getSentInvitations,
+      withdrawInvitation,
     ],
   );
 }

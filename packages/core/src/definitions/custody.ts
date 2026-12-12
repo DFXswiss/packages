@@ -42,6 +42,14 @@ export const CustodyUrl = {
   accountPdf: (id: CustodyAccountId) => `custody/account/${id}/pdf`,
   accountAccess: (id: CustodyAccountId) => `custody/account/${id}/access`,
   accountAccessById: (id: PersistedCustodyAccountId, accessId: number) => `custody/account/${id}/access/${accessId}`,
+  /** GET: open access invitations addressed to the caller. */
+  invitation: 'custody/account/invitation',
+  acceptInvitation: (invitationId: number) => `custody/account/invitation/${invitationId}/accept`,
+  invitationById: (invitationId: number) => `custody/account/invitation/${invitationId}`,
+  /** GET: open invitations the account has sent. */
+  accountInvitation: (id: PersistedCustodyAccountId) => `custody/account/${id}/invitation`,
+  accountInvitationById: (id: PersistedCustodyAccountId, invitationId: number) =>
+    `custody/account/${id}/invitation/${invitationId}`,
 };
 
 export enum CustodyAddressType {
@@ -140,6 +148,32 @@ export interface CreateCustodyAccountAccess {
 
 export interface UpdateCustodyAccountAccess {
   accessLevel: CustodyAccessLevel;
+}
+
+/** The account an invitation is for, as the recipient sees it. */
+export interface CustodyInvitationAccount {
+  id: number;
+  title: string;
+}
+
+/** An open access invitation addressed to the caller. */
+export interface CustodyAccountInvitation {
+  id: number;
+  account: CustodyInvitationAccount;
+  /** The access level the recipient receives on acceptance. */
+  accessLevel: CustodyAccessLevel;
+  /** After this time the invitation can no longer be accepted. */
+  expiresAt: Date;
+}
+
+/** An open invitation an account has sent. */
+export interface CustodyAccountSentInvitation {
+  id: number;
+  /** The access level the recipient receives on acceptance. */
+  accessLevel: CustodyAccessLevel;
+  created: Date;
+  /** After this time the invitation can no longer be accepted. */
+  expiresAt: Date;
 }
 
 export interface CustodyAsset {

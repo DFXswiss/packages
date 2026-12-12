@@ -6,6 +6,8 @@ import {
   CustodyAccount,
   CustodyAccountAccess,
   CustodyAccountId,
+  CustodyAccountInvitation,
+  CustodyAccountSentInvitation,
   CustodyAuth,
   CustodyBalance,
   CustodyHistory,
@@ -87,6 +89,19 @@ export class CustodyApi {
     return this.http.request<CustodyOrder>({ url: CustodyUrl.order, method: 'POST', data, token });
   }
 
+  /**
+   * Quotes an order on a specific account the caller owns or holds write access to, booked against
+   * that account rather than the caller's own Safe. Takes a persisted id only - for the legacy account
+   * use createOrder. Requires the custody token, like createOrder.
+   */
+  async createAccountOrder(
+    id: PersistedCustodyAccountId,
+    data: CreateCustodyOrder,
+    token: string,
+  ): Promise<CustodyOrder> {
+    return this.http.request<CustodyOrder>({ url: CustodyUrl.accountOrder(id), method: 'POST', data, token });
+  }
+
   /** Confirms a quoted order. Requires the custody token, like createOrder. */
   async confirmOrder(orderId: number, token: string): Promise<void> {
     return this.http.request<void>({ url: CustodyUrl.confirmOrder(orderId), method: 'POST', token });
@@ -108,11 +123,12 @@ export class CustodyApi {
   }
 
   /**
-   * Grants access to an account. Unlike the other three access calls, this one also takes the legacy
-   * marker - the API resolves it here but not when reading, changing or revoking a grant.
+   * Invites the person behind the e-mail address to an account. Nothing is granted until the recipient
+   * accepts the invitation (acceptInvitation); the API answers the same, with no body, whether the
+   * address is registered or not. Unlike the other access calls, this one also takes the legacy marker.
    */
-  async grantAccess(id: CustodyAccountId, data: CreateCustodyAccountAccess): Promise<CustodyAccountAccess> {
-    return this.http.request<CustodyAccountAccess>({ url: CustodyUrl.accountAccess(id), method: 'POST', data });
+  async grantAccess(id: CustodyAccountId, data: CreateCustodyAccountAccess): Promise<void> {
+    return this.http.request<void>({ url: CustodyUrl.accountAccess(id), method: 'POST', data });
   }
 
   async updateAccess(
@@ -129,5 +145,31 @@ export class CustodyApi {
 
   async revokeAccess(id: PersistedCustodyAccountId, accessId: number): Promise<void> {
     return this.http.request<void>({ url: CustodyUrl.accountAccessById(id, accessId), method: 'DELETE' });
+  }
+
+  /** Open access invitations addressed to the caller. */
+  async getInvitations(): Promise<CustodyAccountInvitation[]> {
+    return this.http.request<CustodyAccountInvitation[]>({ url: CustodyUrl.invitation, method: 'GET' });
+  }
+
+  /** Accepts an invitation and returns the account the caller now has access to. */
+  async acceptInvitation(invitationId: number): Promise<CustodyAccount> {
+    return this.http.request<CustodyAccount>({ url: CustodyUrl.acceptInvitation(invitationId), method: 'PUT' });
+  }
+
+  async declineInvitation(invitationId: number): Promise<void> {
+    return this.http.request<void>({ url: CustodyUrl.invitationById(invitationId), method: 'DELETE' });
+  }
+
+  /** Open invitations the account has sent. */
+  async listSentInvitations(id: PersistedCustodyAccountId): Promise<CustodyAccountSentInvitation[]> {
+    return this.http.request<CustodyAccountSentInvitation[]>({ url: CustodyUrl.accountInvitation(id), method: 'GET' });
+  }
+
+  async withdrawInvitation(id: PersistedCustodyAccountId, invitationId: number): Promise<void> {
+    return this.http.request<void>({
+      url: CustodyUrl.accountInvitationById(id, invitationId),
+      method: 'DELETE',
+    });
   }
 }
