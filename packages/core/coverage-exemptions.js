@@ -7,7 +7,6 @@
  * cover it fully, and never add a file to it. New files are gated from their first commit.
  */
 module.exports = [
-  'src/client/DfxApiClient.ts',
   'src/client/KycApi.ts',
   'src/client/PaymentLinksApi.ts',
   'src/client/SupportApi.ts',
