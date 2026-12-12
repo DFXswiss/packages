@@ -11,6 +11,16 @@ export const DEFAULT_UNMATCHED_MESSAGE = 'Please select an entry from the list';
 // ids that link the error text to the input; not useId, because Storybook renders with React 17
 let nextErrorId = 0;
 
+// Reports each new form value after the render. The value is only known inside the Controller's render function,
+// where no hook may run, and the control may come from a Form without a FormProvider, so useWatch cannot read it.
+function ValueWatch<V>({ value, onValue }: { value: V; onValue: (value: V) => void }) {
+  useEffect(() => {
+    onValue(value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return null;
+}
+
 interface StyledSearchDropdownProps<T> extends ControlProps {
   placeholder?: string;
   full?: boolean;
@@ -60,6 +70,8 @@ function StyledSearchDropdown<T>({
   const dropdownRef = useRef<HTMLDivElement>(null);
   // settles the text of the latest render; the mousedown listener outlives renders that change the text
   const settleLatest = useRef<(() => void) | undefined>(undefined);
+  // the last value this component passed to the form; any other value was set from outside (setValue, reset)
+  const emitted = useRef<T | null | undefined>(undefined);
 
   const [errorId] = useState(() => `dfx-search-dropdown-error-${++nextErrorId}`);
   const [isOpen, setIsOpen] = useState(false);
@@ -97,9 +109,9 @@ function StyledSearchDropdown<T>({
       !inputRef.current?.contains(e.target)
     ) {
       setIsOpen(false);
-      // with the focus in the list or nowhere (list opened with the arrow), no blur of the input settles the text; with
-      // matchFunc also while the input keeps the focus (a tap outside on iOS may close the list without a blur)
-      (matchFunc || inputRef.current !== document.activeElement) && settleLatest.current?.();
+      // a closed list never keeps unsettled text, also while the input keeps the focus (a tap outside on iOS may close
+      // the list without a blur): with matchFunc the text is settled, without it the filter text is dropped
+      settleLatest.current?.();
     }
   }
 
@@ -142,10 +154,24 @@ function StyledSearchDropdown<T>({
     }
   }
 
+  // a value set from outside replaces whatever the field still shows (typed or unmatched text)
+  // compared by label: the form may hand back a copy of the item this component passed to it
+  function onFormValue(value: T | null | undefined) {
+    const own = emitted.current;
+    if (value === own || (value != null && own != null && labelFunc(value) === labelFunc(own))) return;
+    emitted.current = value;
+    setSearch(undefined);
+    setUnmatched(false);
+  }
+
   return (
     <Controller
       control={control}
-      render={({ field: { onChange, onBlur, value } }) => {
+      render={({ field: { onChange: setFormValue, onBlur, value } }) => {
+        const onChange = (newValue: T | null) => {
+          emitted.current = newValue;
+          setFormValue(newValue);
+        };
         const isFocused = inputRef.current === document.activeElement && isOpen;
         const largeInput = isFocused || !value;
 
@@ -157,6 +183,7 @@ function StyledSearchDropdown<T>({
 
         return (
           <div className={`relative ${full ? 'w-full' : ''}`}>
+            <ValueWatch value={value} onValue={onFormValue} />
             <StyledVerticalStack gap={1} full={full}>
               {label && (
                 <label

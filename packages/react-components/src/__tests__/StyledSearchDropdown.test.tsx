@@ -1,7 +1,7 @@
 import { createRef, useEffect } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import { FieldError, useForm } from 'react-hook-form';
+import { FieldError, useForm, UseFormReturn } from 'react-hook-form';
 import StyledSearchDropdown, { DEFAULT_UNMATCHED_MESSAGE } from '../stories/form/StyledSearchDropdown';
 import { AssetIconVariant } from '../stories/DfxAssetIcon';
 
@@ -29,16 +29,19 @@ type HarnessProps = Partial<Parameters<typeof StyledSearchDropdown<Country>>[0]>
   defaultValue?: Country;
   externalError?: FieldError;
   onSubmit?: (value: Country | null | undefined) => void;
+  onForm?: (form: UseFormReturn<Record<string, unknown>>) => void;
 };
 
-function Harness({ onValue, defaultValue, externalError, onSubmit, ...props }: HarnessProps) {
+function Harness({ onValue, defaultValue, externalError, onSubmit, onForm, ...props }: HarnessProps) {
   // loosely typed form values: under strict types a typed form's control does not match the Control<any> of ControlProps
+  const form = useForm<Record<string, unknown>>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
   const {
     control,
     watch,
     handleSubmit,
     formState: { errors },
-  } = useForm<Record<string, unknown>>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
+  } = form;
+  onForm?.(form);
   const country = watch('country') as Country | undefined;
 
   useEffect(() => {
@@ -329,19 +332,23 @@ describe('StyledSearchDropdown', () => {
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
     });
 
-    it('keeps the filter text without matchFunc on a click outside while the input keeps the focus', async () => {
+    it('drops the filter text without matchFunc on a click outside while the input keeps the focus', async () => {
       const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[0] });
       focus();
+      // a filter text that does not match the selected Switzerland
       fill('Deu');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Germany']);
 
       act(() => {
         document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       });
       await flush();
 
+      // the closed field shows the form value again, not the filter text
+      expect(document.activeElement).toBe(input());
       expect(listButtons()).toHaveLength(0);
       expect(last()).toEqual(COUNTRIES[0]);
-      expect(input().value).toBe('Deu');
+      expect(input().value).toBe('Switzerland');
     });
 
     it('drops typed text without matchFunc when the field is left', async () => {
@@ -413,6 +420,61 @@ describe('StyledSearchDropdown', () => {
       expect(last()).toBeNull();
       expect(input().value).toBe('a');
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+  });
+
+  describe('value set from outside', () => {
+    async function leaveUnmatched(onForm: (form: UseFormReturn<Record<string, unknown>>) => void) {
+      const result = render({ defaultValue: COUNTRIES[0], onForm });
+      focus();
+      fill('XYZ');
+      blur();
+      await flush();
+      expect(input().value).toBe('XYZ');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+      return result;
+    }
+
+    it('replaces unmatched text and its error on setValue', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      const { last } = await leaveUnmatched((f) => (form = f));
+
+      await act(async () => {
+        form?.setValue('country', COUNTRIES[2], { shouldValidate: true });
+      });
+
+      expect(last()).toEqual(COUNTRIES[2]);
+      expect(errorText()).toBeUndefined();
+      expect(input().value).toBe('Austria');
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('replaces unmatched text and its error on reset', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      const { last } = await leaveUnmatched((f) => (form = f));
+
+      await act(async () => {
+        form?.reset({ country: COUNTRIES[1] });
+      });
+
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('replaces typed text while the input has the focus', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      render({ matchFunc: undefined, onForm: (f) => (form = f) });
+      focus();
+      fill('Deu');
+
+      await act(async () => {
+        form?.setValue('country', COUNTRIES[0]);
+      });
+
+      expect(input().value).toBe('Switzerland');
     });
   });
 
