@@ -31,12 +31,13 @@ type HarnessProps = Partial<Parameters<typeof StyledSearchDropdown<Country>>[0]>
 };
 
 function Harness({ onValue, defaultValue, externalError, ...props }: HarnessProps) {
+  // loosely typed form values: under strict types a typed form's control does not match the Control<any> of ControlProps
   const {
     control,
     watch,
     formState: { errors },
-  } = useForm<{ country?: Country }>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
-  const country = watch('country');
+  } = useForm<Record<string, unknown>>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
+  const country = watch('country') as Country | undefined;
 
   useEffect(() => {
     onValue?.(country);

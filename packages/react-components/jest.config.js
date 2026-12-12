@@ -6,15 +6,27 @@ const dir = (pkg) => path.dirname(require.resolve(`${pkg}/package.json`, { paths
 const REACT = dir('react');
 const REACT_DOM = dir('react-dom');
 
-// Component tests render into jsdom. No coverage gate here (CONTRIBUTING.md, "Tests"): the gate covers core, react
-// and wallet; a file under test in this package is still expected to be covered completely by its test.
+// Component tests render into jsdom. They run on the Jest 27 that react-scripts already installs (hoisted to the
+// root), with babel-jest, so the tests add no package to the lock file; the `test` script type-checks them with
+// tsc first (tsconfig.test.json). No coverage gate here (CONTRIBUTING.md, "Tests"): the gate covers core, react and
+// wallet; a file under test in this package is still expected to be covered completely by its test.
 module.exports = {
-  preset: 'ts-jest',
   testEnvironment: 'jsdom',
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.test.ts?(x)'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.test.json' }],
+    '^.+\\.tsx?$': [
+      'babel-jest',
+      {
+        babelrc: false,
+        configFile: false,
+        presets: [
+          ['@babel/preset-env', { targets: { node: 'current' } }],
+          ['@babel/preset-react', { runtime: 'automatic' }],
+          '@babel/preset-typescript',
+        ],
+      },
+    ],
   },
   moduleNameMapper: {
     '^react$': REACT,
