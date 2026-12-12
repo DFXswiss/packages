@@ -17,9 +17,11 @@ const client = new DfxApiClient({
   apiUrl: 'https://api.dfx.swiss/v1', // optional, this is the default
 });
 
-// Authenticate
-const message = await client.auth.getSignMessage(walletAddress);
-const signIn = await client.auth.authenticate({ address, signature });
+// Authenticate: sign the single-use challenge (valid 5 minutes) and send it back unchanged.
+// `message` is the deprecated static text, signed only when the API issues no challenge.
+const { message, challenge } = await client.auth.getSignInfo(address);
+const signature = await wallet.signMessage(challenge ?? message);
+const signIn = await client.auth.authenticate({ address, signature, challenge });
 client.setToken(signIn.accessToken);
 
 // Use API

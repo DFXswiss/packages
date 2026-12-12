@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.13...@dfx.swiss/core@1.0.0-beta.14) (2026-12-12)
+
+### Features
+
+- **core,react:** pass the single-use sign-in challenge (SEC-084) ([3b21ef7](https://github.com/DFXswiss/packages/commit/3b21ef70e64c17f867a87e61e1d8fbf368d5a3e7))
+
 # [1.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.12...@dfx.swiss/core@1.0.0-beta.13) (2026-12-12)
 
 ### Features
