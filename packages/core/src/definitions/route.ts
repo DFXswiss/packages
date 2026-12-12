@@ -280,6 +280,32 @@ export interface TransferAmount {
   available: boolean;
 }
 
+/**
+ * An asset amount of a quoted pay request. The API sends the quoted amounts as fixed-point decimal
+ * strings (e.g. `"0.00000001"`), so they keep their precision; convert them before calculating.
+ */
+export interface PayRequestAmount {
+  asset: string;
+  amount?: string;
+}
+
+/** A transfer method of a quoted pay request, with its amounts as decimal strings. */
+export interface PayRequestTransferAmount extends Omit<TransferAmount, 'assets'> {
+  assets: PayRequestAmount[];
+}
+
+/** A payer datum a wallet may or must send with the payment. */
+export interface PayerDataField {
+  mandatory: boolean;
+}
+
+/** The payer data an OpenCryptoPay request asks for. `cashback` is present only while the API offers it. */
+export interface PayerDataRecord {
+  refund: PayerDataField;
+  cashback?: PayerDataField;
+  wallet: PayerDataField;
+}
+
 export interface PaymentQuote {
   id: string;
   expiration: Date;
@@ -305,15 +331,21 @@ export interface PaymentLinkRequestBase {
   transferAmounts: TransferAmount[];
 }
 
-/** A payable request: a payment is active and quoted. */
-export interface PaymentLinkPayRequest extends PaymentLinkRequestBase {
+/**
+ * A payable request: a payment is active and quoted. Its transfer amounts are decimal strings, while
+ * the requested amount stays a number.
+ */
+export interface PaymentLinkPayRequest extends Omit<PaymentLinkRequestBase, 'transferAmounts'> {
   tag: string;
   callback: string;
   metadata: string;
   minSendable: number;
   maxSendable: number;
+  /** Sent on OpenCryptoPay requests. */
+  payerData?: PayerDataRecord;
   quote: PaymentQuote;
   requestedAmount: PaymentAmount;
+  transferAmounts: PayRequestTransferAmount[];
 }
 
 /**

@@ -96,10 +96,11 @@ export class PaymentLinksApi {
   }
 
   /**
-   * Long-polls until the payment reaches a final state, then returns the link with that payment.
+   * Long-polls until the payment changes (its status or, in multiple mode, its transaction count),
+   * then returns the link with that payment.
    *
-   * The request stays open for as long as the API keeps it open, and it resolves on a timeout as
-   * well - read the returned status instead of assuming the payment moved.
+   * It also resolves on a timeout, and a payment in multiple mode comes back still pending after each
+   * transaction - read the returned status instead of assuming the payment is final.
    */
   async waitForPayment(params: PaymentLinkPaymentQuery): Promise<PaymentLink> {
     const query = Utils.buildQuery({ ...params });
@@ -111,7 +112,11 @@ export class PaymentLinksApi {
     return this.http.request<PaymentLink>({ url: `${PaymentLinksUrl.paymentConfirm}${query}`, method: 'PUT' });
   }
 
-  /** Payments of a link within a period. Without `status` the API returns completed payments only. */
+  /**
+   * Payment links with their payments within a period: the one link of `externalLinkId`, or every link
+   * of the account when no `externalLinkId` is given. Without `status` the API returns completed
+   * payments only.
+   */
   async getHistory(params: PaymentLinkHistoryQuery): Promise<PaymentLinkHistory[]> {
     const query = Utils.buildQuery({ ...params });
     return this.http.request<PaymentLinkHistory[]>({ url: `${PaymentLinksUrl.history}${query}`, method: 'GET' });

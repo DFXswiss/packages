@@ -1,6 +1,7 @@
 import { DfxHttpClient } from '../client/DfxHttpClient';
 import { PaymentLinksApi } from '../client/PaymentLinksApi';
 import {
+  Blockchain,
   PaymentLinkMode,
   PaymentLinkPayResponse,
   PaymentLinkPaymentStatus,
@@ -216,8 +217,13 @@ describe('hasPaymentQuote', () => {
       metadata: '[]',
       minSendable: 1,
       maxSendable: 2,
+      payerData: { refund: { mandatory: false }, wallet: { mandatory: false } },
       quote: { id: 'q1', expiration: new Date(), payment: 'pay1' },
       requestedAmount: { asset: 'CHF', amount: 1 },
+      // The API sends quoted transfer amounts as decimal strings.
+      transferAmounts: [
+        { method: Blockchain.LIGHTNING, minFee: 0, assets: [{ asset: 'BTC', amount: '0.00000001' }], available: true },
+      ],
     };
 
     expect(hasPaymentQuote(response)).toBe(true);
