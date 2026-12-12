@@ -115,6 +115,12 @@ function StyledSearchDropdown<T>({
     }
   }
 
+  // Inside a shadow root, document.activeElement is the shadow host, never the input: ask the input's own root.
+  function inputHasFocus(): boolean {
+    const input = inputRef.current;
+    return !!input && (input.getRootNode() as Document | ShadowRoot).activeElement === input;
+  }
+
   function isInList(node: EventTarget | null): boolean {
     return Utils.isNode(node) && !!dropdownRef.current?.contains(node);
   }
@@ -172,7 +178,7 @@ function StyledSearchDropdown<T>({
           emitted.current = newValue;
           setFormValue(newValue);
         };
-        const isFocused = inputRef.current === document.activeElement && isOpen;
+        const isFocused = inputHasFocus() && isOpen;
         const largeInput = isFocused || !value;
 
         const backgroundColor = isDisabled || (isOpen && !isFocused) ? ' bg-dfxGray-400/50' : ' bg-white';
@@ -242,7 +248,7 @@ function StyledSearchDropdown<T>({
                             setSearch(val);
                             setUnmatched(false);
 
-                            if (inputRef.current !== document.activeElement) {
+                            if (!inputHasFocus()) {
                               // set without focus, e.g. by the browser's autofill: no blur follows, settle now
                               settle(val, onChange);
                               onBlur();

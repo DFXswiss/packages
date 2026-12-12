@@ -71,11 +71,14 @@ function Harness({ onValue, defaultValue, externalError, onSubmit, onForm, ...pr
 
 let container: HTMLDivElement;
 let root: Root;
+// where the helpers look for the rendered elements: the container, or a shadow root
+let scope: ParentNode;
 
 beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
+  scope = container;
 });
 
 afterEach(() => {
@@ -89,9 +92,9 @@ function render(props: HarnessProps = {}) {
   return { values, last: () => values[values.length - 1] };
 }
 
-const input = () => container.querySelector('input') as HTMLInputElement;
-const errorText = () => container.querySelector('p.text-dfxRed-100')?.textContent;
-const listButtons = () => Array.from(container.querySelectorAll('div.absolute.bg-white button')) as HTMLButtonElement[];
+const input = () => scope.querySelector('input') as HTMLInputElement;
+const errorText = () => scope.querySelector('p.text-dfxRed-100')?.textContent;
+const listButtons = () => Array.from(scope.querySelectorAll('div.absolute.bg-white button')) as HTMLButtonElement[];
 
 // sets the value the way a browser does (bypassing React's value tracker) and fires the given native event
 function fill(value: string, eventType: 'input' | 'change' = 'input') {
@@ -123,7 +126,7 @@ async function pressEnterAndSubmit() {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   });
   await act(async () => {
-    (container.querySelector('form') as HTMLFormElement).dispatchEvent(
+    (scope.querySelector('form') as HTMLFormElement).dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -706,6 +709,104 @@ describe('StyledSearchDropdown', () => {
     it('renders without a label', () => {
       render({ label: undefined });
       expect(container.querySelector('label')).toBeNull();
+    });
+  });
+
+  // a consumer renders its widget in a closed shadow root: there document.activeElement is the host, not the input
+  describe('inside a closed shadow root', () => {
+    let host: HTMLDivElement;
+
+    beforeEach(() => {
+      act(() => root.unmount());
+      host = document.createElement('div');
+      container.appendChild(host);
+      const shadow = host.attachShadow({ mode: 'closed' });
+      const mount = document.createElement('div');
+      shadow.appendChild(mount);
+      root = createRoot(mount);
+      scope = shadow;
+    });
+
+    it('filters while typing without matchFunc and keeps the value', async () => {
+      const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[0] });
+      focus();
+      expect(document.activeElement).toBe(host);
+
+      fill('Ger');
+      await flush();
+
+      expect(input().value).toBe('Ger');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Germany']);
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('follows the text while typing with matchFunc, without error or touching the field', async () => {
+      const { last } = render();
+      focus();
+
+      fill('Ger');
+      await flush();
+
+      expect(input().value).toBe('Ger');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Germany']);
+      expect(last()).toBeNull();
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      // a touched field would show the required rule's message for the empty value
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('opens the list again on typing after an item was chosen', async () => {
+      const { last } = render();
+      focus();
+      fill('Schw');
+      act(() => listButtons()[0].click());
+      await flush();
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(listButtons()).toHaveLength(0);
+
+      fill('Öst');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Austria']);
+      expect(input().value).toBe('Öst');
+    });
+
+    it('still selects the item of an autofill without focus', async () => {
+      const { last } = render();
+
+      fill('Schweiz', 'change');
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+    });
+
+    it('settles the text on blur', async () => {
+      const { last } = render();
+      focus();
+      fill('deutschland');
+      blur();
+      await flush();
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+
+      focus();
+      fill('Atl');
+      blur();
+      await flush();
+      expect(last()).toBeNull();
+      expect(input().value).toBe('Atl');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('drops the filter text without matchFunc on blur', async () => {
+      const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[0] });
+      focus();
+      fill('Ger');
+      blur();
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
     });
   });
 });
