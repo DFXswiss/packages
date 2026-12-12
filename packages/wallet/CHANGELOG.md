@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.17...@dfx.swiss/wallet@1.0.0-beta.18) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+### Features
+
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
 # [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.16...@dfx.swiss/wallet@1.0.0-beta.17) (2026-12-12)
 
 ### Bug Fixes

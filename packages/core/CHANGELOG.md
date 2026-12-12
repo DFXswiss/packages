@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.11...@dfx.swiss/core@1.0.0-beta.12) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+- fix(core)!: type GET prices as wallet-api answers it and drop PriceSourceNotConfigured ([77a4291](https://github.com/DFXswiss/packages/commit/77a429125850098adb9775d81bd9ba6b4f350cf7))
+
+### Features
+
+- **core,react:** export WalletBitcoinFeeRateLimits from the package roots ([8625b24](https://github.com/DFXswiss/packages/commit/8625b240306833115c482fcd3e640aa702a7060a))
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+### BREAKING CHANGES
+
+- WalletApiPrices is an interface of the real GET /wallet/prices answer instead of a record of records: code that indexes it with other keys, or reads the non-bitcoin fields as records, no longer compiles. WalletApiErrorCode no longer contains 'PriceSourceNotConfigured'.
+
 # [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.10...@dfx.swiss/core@1.0.0-beta.11) (2026-12-12)
 
 ### Features

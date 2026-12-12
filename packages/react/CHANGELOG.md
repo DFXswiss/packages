@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.13...@dfx.swiss/react@1.12.0-beta.14) (2026-12-12)
+
+### Features
+
+- **core,react:** export WalletBitcoinFeeRateLimits from the package roots ([8625b24](https://github.com/DFXswiss/packages/commit/8625b240306833115c482fcd3e640aa702a7060a))
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
 # [1.12.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.12...@dfx.swiss/react@1.12.0-beta.13) (2026-12-12)
 
 ### Bug Fixes
