@@ -1485,6 +1485,11 @@ export interface WalletNameRequest {
 export interface WalletDescriptorWalletRequest {
   blockchain: WalletBitcoinBlockchain;
   descriptor: string;
+  /**
+   * {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. An xpub wallet that exists already
+   * keeps its name.
+   */
+  name?: string | null;
 }
 
 /**

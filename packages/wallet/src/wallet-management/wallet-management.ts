@@ -326,12 +326,14 @@ export class WalletManagement {
 
   /**
    * A watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`, `pkh`), checked here first
-   * (`parseAccountDescriptor`); a private key in it is refused and never sent.
+   * (`parseAccountDescriptor`); a private key in it is refused and never sent. `name` as for {@link addExtendedKey}; an
+   * xpub wallet that exists already keeps its name.
    */
-  async addDescriptor(descriptor: string): Promise<WalletListEntry> {
+  async addDescriptor(descriptor: string, options?: WatchOnlyWalletOptions): Promise<WalletListEntry> {
     const parsed = parseAccountDescriptor(descriptor, this.deps.bitcoinNetwork);
+    const name = watchOnlyName(options?.name);
     return this.deps.api.createDescriptorWallet(
-      { blockchain: this.deps.blockchain, descriptor: parsed.descriptor },
+      { blockchain: this.deps.blockchain, descriptor: parsed.descriptor, ...name },
       this.session.token,
     );
   }

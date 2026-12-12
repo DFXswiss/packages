@@ -336,9 +336,25 @@ describe('WalletManagement', () => {
       extendedKey: TPUB.publicExtendedKey,
       scriptType: 'wpkh',
     });
+    const descriptor = `wpkh(${TPUB.publicExtendedKey}/<0;1>/*)`;
+    const hardware = await management.addDescriptor(descriptor, { name: ' Hardware ' });
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor, name: ' Hardware ' });
+    expect(hardware.name).toBe('Hardware');
+    await management.addDescriptor(descriptor, { name: null });
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor, name: null });
+    await management.addDescriptor(descriptor, {});
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor });
     server.wallets.unshift({ id: 'passkey', kind: 'passkey', secret: null });
 
-    expect((await management.list()).map(({ name }) => name)).toEqual([null, 'Cold', null, null]);
+    expect((await management.list()).map(({ name }) => name)).toEqual([
+      null,
+      'Cold',
+      null,
+      null,
+      'Hardware',
+      null,
+      null,
+    ]);
     const renamed = await management.rename(cold.id, 'Savings');
     expect(server.requests[server.requests.length - 1]).toMatchObject({
       url: `https://api.example/v1/wallet/wallets/${cold.id}/name`,
@@ -349,7 +365,7 @@ describe('WalletManagement', () => {
     expect(renamed.name).toBe('Savings');
     await management.rename(cold.id, null);
     expect(lastBody(server)).toEqual({ name: null });
-    expect((await management.list()).map(({ name }) => name)).toEqual([null, null, null, null]);
+    expect((await management.list()).map(({ name }) => name)).toEqual([null, null, null, null, 'Hardware', null, null]);
   });
 
   // Wallet names need no key, only the wallet session token: a password session names its wallets like a PRF session,
@@ -369,7 +385,11 @@ describe('WalletManagement', () => {
     });
     expect(lastBody(server)).toEqual({ name: 'Savings' });
     expect(renamed.name).toBe('Savings');
-    expect((await management.list()).map(({ name }) => name)).toEqual(['Savings']);
+    const descriptor = `wpkh(${TPUB.publicExtendedKey}/<0;1>/*)`;
+    const hardware = await management.addDescriptor(descriptor, { name: 'Hardware' });
+    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', descriptor, name: 'Hardware' });
+    expect(hardware.name).toBe('Hardware');
+    expect((await management.list()).map(({ name }) => name)).toEqual(['Savings', 'Hardware']);
   });
 
   it('tells a refused name and a wallet that keeps its name on the device apart', async () => {

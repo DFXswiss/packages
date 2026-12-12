@@ -11,6 +11,7 @@ import {
   type WalletBitcoinOutgoing,
   type WalletBitcoinSubmitResponse,
   type WalletConfig,
+  type WalletDescriptorWalletRequest,
   type WalletDisplayCurrency,
   type WalletFeatureName,
   type WalletFeatures,
@@ -127,6 +128,19 @@ describe('WalletApi wallet names', () => {
     });
     await api.createXpubWallet(xpub);
     expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/xpub', method: 'POST', data: xpub, token: 'wallet-token' });
+    const descriptors: WalletDescriptorWalletRequest[] = [
+      { blockchain: 'Bitcoin', descriptor: 'wpkh(xpub/<0;1>/*)', name: 'Hardware' },
+      { blockchain: 'Bitcoin', descriptor: 'wpkh(xpub/<0;1>/*)', name: null },
+    ];
+    for (const descriptor of descriptors) {
+      await api.createDescriptorWallet(descriptor);
+      expect(lastCall(mock)).toEqual({
+        url: 'wallet/wallets/descriptor',
+        method: 'POST',
+        data: descriptor,
+        token: 'wallet-token',
+      });
+    }
   });
 
   it('names the codes of names and settings', () => {

@@ -708,9 +708,10 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
-- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
-  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
-  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+- `addDescriptor(descriptor, { name? })` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`,
+  `sh(wpkh)`, `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api
+  takes them), checked first by `parseAccountDescriptor`; `name` as for `addExtendedKey` (sent only when given, an xpub
+  wallet that exists already keeps its name). A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
   sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
   the checksum of the input is checked as written
   (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
