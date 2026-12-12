@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.21...@dfx.swiss/react@1.12.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** describe the unsigned transaction payload accurately ([7a1173c](https://github.com/DFXswiss/packages/commit/7a1173c56209b6fa84844ab65b8c34c0386ffa98))
+
+### Features
+
+- **core,react:** add the blockchain helper client ([d7adaaa](https://github.com/DFXswiss/packages/commit/d7adaaa5d589b657a4dc226cb9e8862b6942e8e5))
+
 # [1.12.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.20...@dfx.swiss/react@1.12.0-beta.21) (2026-12-12)
 
 ### Bug Fixes
