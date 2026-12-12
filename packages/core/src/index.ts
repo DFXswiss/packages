@@ -43,6 +43,10 @@ export {
   BuyUrl,
   PersonalIbanProvider,
   VirtualIbanStatus,
+  normalizePersonalIban,
+  toPersonalIbanProvider,
+  isUnrecognizedPersonalIbanSelector,
+  toPersonalIbanProviderRequest,
   // Country
   CountryUrl,
   // Error
@@ -153,6 +157,7 @@ export type {
   // Buy
   Buy,
   BuyPaymentInfo,
+  CreateVirtualIban,
   PdfDocument,
   SimulateBankPayment,
   VirtualIban,
@@ -435,6 +440,10 @@ export type {
   WalletSlotRequest,
   WalletSyncState,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidate,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,
