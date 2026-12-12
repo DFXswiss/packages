@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.17...@dfx.swiss/core@1.0.0-beta.18) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** make the pay request recipient optional and test through the root ([c80b6db](https://github.com/DFXswiss/packages/commit/c80b6db4a5886ea7b3562ec0280e64ee3b7c870a))
+- **core,react:** match the pay request contract and add the pay flow hooks ([30e8468](https://github.com/DFXswiss/packages/commit/30e846865890afcca1ce120f64d88b1228275bd3))
+- **core:** correct the payment link pay flow contract ([06bbcf7](https://github.com/DFXswiss/packages/commit/06bbcf7d7231020e79a8acbe4b600f2bbd626ebc))
+
+### Features
+
+- **core,react:** add the payment link pay flow contract ([f07c6ac](https://github.com/DFXswiss/packages/commit/f07c6ac868a6ffd8e8d81d54e3e4d68323fb5293))
+
 # [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.16...@dfx.swiss/core@1.0.0-beta.17) (2026-12-12)
 
 ### Bug Fixes
