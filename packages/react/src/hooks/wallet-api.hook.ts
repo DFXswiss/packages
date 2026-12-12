@@ -54,6 +54,7 @@ import {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
+  WalletBtcValue,
   WalletConfig,
   WalletCredential,
   WalletEncryptedSlot,
@@ -75,6 +76,16 @@ export interface WalletApiInterface {
   getPrices: () => Promise<WalletApiPrices>;
   /** BTC price series, at most 120 points (`GET wallet/prices/btc/history`, public). */
   getBtcPriceHistory: (currency: WalletFiatCurrency, period: WalletHistoryPeriod) => Promise<WalletBtcPricePoint[]>;
+  /**
+   * Value of `sats` in `currency` at the stored BTC price (`GET wallet/prices/btc/value`, public, switch `fiatValues`;
+   * rejects with code `WalletFeatureDisabled` while it is off). With the `blockchain` of the coins, `testValue` marks a
+   * test network.
+   */
+  getBtcValue: (
+    sats: number | bigint | string,
+    currency: WalletFiatCurrency,
+    blockchain?: WalletBitcoinBlockchain,
+  ) => Promise<WalletBtcValue>;
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
@@ -229,6 +240,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const getBtcPriceHistory = useCallback(
     (currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
       publicCall<WalletBtcPricePoint[]>({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getBtcValue = useCallback(
+    (sats: number | bigint | string, currency: WalletFiatCurrency, blockchain?: WalletBitcoinBlockchain) =>
+      publicCall<WalletBtcValue>({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' }),
     [publicCall],
   );
 
@@ -583,6 +600,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getConfig,
       getPrices,
       getBtcPriceHistory,
+      getBtcValue,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -634,6 +652,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getConfig,
       getPrices,
       getBtcPriceHistory,
+      getBtcValue,
       getCredentials,
       logout,
       getSessionReloadSecret,

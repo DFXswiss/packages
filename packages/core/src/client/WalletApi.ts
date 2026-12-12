@@ -54,6 +54,7 @@ import {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
+  WalletBtcValue,
   WalletConfig,
   WalletCredential,
   WalletDiagnostic,
@@ -195,6 +196,19 @@ export class WalletApi {
   /** BTC price series of `period` in `currency` (at most 120 points); public. */
   async btcPriceHistory(currency: WalletFiatCurrency, period: WalletHistoryPeriod): Promise<WalletBtcPricePoint[]> {
     return this.publicCall({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' });
+  }
+
+  /**
+   * Value of `sats` (an integer, 0 to 21 million BTC) in `currency` at the stored BTC price; public. With the
+   * `blockchain` of the coins, `testValue` marks a test network. wallet-api feature `fiatValues` (403
+   * `WalletFeatureDisabled` while it is off).
+   */
+  async btcValue(
+    sats: number | bigint | string,
+    currency: WalletFiatCurrency,
+    blockchain?: WalletBitcoinBlockchain,
+  ): Promise<WalletBtcValue> {
+    return this.publicCall({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' });
   }
 
   async ensAddress<T = unknown>(name: string): Promise<T> {

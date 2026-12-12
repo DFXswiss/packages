@@ -388,6 +388,37 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
+  // wallet-api feature `fiatValues`: `fiat` of the prepare answer reaches the review unchanged, for display only.
+  it('hands the fiat values of the prepare answer to the review unchanged', async () => {
+    const fiat = {
+      chf: { amount: '36.26', fee: '0.32' },
+      usd: { amount: '45.12', fee: '0.40' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: false,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fiat });
+    const confirm = jest.fn(() => true);
+    const result = await sender(api).send(PARAMS, confirm);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ prepare: expect.objectContaining({ fiat }) }));
+    expect(result.prepared.prepare.fiat).toEqual(fiat);
+    expect(result.prepared.summary.fee).toBe(442n);
+  });
+
+  it('checks the PSBT the same way with fiat values: a mismatch is still refused before the review', async () => {
+    const fiat = {
+      chf: { amount: '0.01', fee: '0.00' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: true,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fee: 441, fiat });
+    const confirm = jest.fn(() => true);
+    await expect(sender(api).send(PARAMS, confirm)).rejects.toMatchObject({ code: 'prepare-mismatch' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
   it('does not sign or submit when the user declines', async () => {
     const api = fakeApi(serverPrepare());
     const send = sender(api);

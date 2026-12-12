@@ -382,6 +382,12 @@ only 1..1000 itself, and a rate outside the bounds is refused by wallet-api with
 `ApiException` whose refusal (`walletApiRefusal`) carries `userMessage`, `retryable: false`, `min` and `max`. A
 prepare with such a rate carries `feeRateLimits` from wallet-api in `prepare`.
 
+While wallet-api's feature `fiatValues` is on, the prepare answer carries `fiat` (`prepared.prepare.fiat`): the
+values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime`, `stale` and
+`testValue` (a test network valued at the BTC mainnet price). The
+package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
+checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
+
 wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
 submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
 next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
