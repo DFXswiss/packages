@@ -28,13 +28,15 @@ type HarnessProps = Partial<Parameters<typeof StyledSearchDropdown<Country>>[0]>
   onValue?: (value: Country | undefined) => void;
   defaultValue?: Country;
   externalError?: FieldError;
+  onSubmit?: (value: Country | null | undefined) => void;
 };
 
-function Harness({ onValue, defaultValue, externalError, ...props }: HarnessProps) {
+function Harness({ onValue, defaultValue, externalError, onSubmit, ...props }: HarnessProps) {
   // loosely typed form values: under strict types a typed form's control does not match the Control<any> of ControlProps
   const {
     control,
     watch,
+    handleSubmit,
     formState: { errors },
   } = useForm<Record<string, unknown>>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
   const country = watch('country') as Country | undefined;
@@ -44,7 +46,7 @@ function Harness({ onValue, defaultValue, externalError, ...props }: HarnessProp
   }, [country, onValue]);
 
   return (
-    <div>
+    <form onSubmit={handleSubmit((data) => onSubmit?.(data.country as Country | null | undefined))}>
       <StyledSearchDropdown<Country>
         control={control}
         name="country"
@@ -60,7 +62,7 @@ function Harness({ onValue, defaultValue, externalError, ...props }: HarnessProp
       <button type="button" id="outside">
         outside
       </button>
-    </div>
+    </form>
   );
 }
 
@@ -109,6 +111,19 @@ async function flush() {
   // react-hook-form validates asynchronously
   await act(async () => {
     await Promise.resolve();
+  });
+}
+
+// what a browser does on Enter in a text field of a form: keydown on the input, then the form's implicit submission
+async function pressEnterAndSubmit() {
+  act(() => {
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await act(async () => {
+    (container.querySelector('form') as HTMLFormElement).dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -216,9 +231,10 @@ describe('StyledSearchDropdown', () => {
       const { last } = render({ defaultValue: COUNTRIES[0] });
       focus();
 
+      // the value follows the text while typing: no unique match, no value (the mark waits for the blur)
       fill('Schwei');
-      expect(last()).toEqual(COUNTRIES[0]);
-      expect(errorText()).toBeUndefined();
+      expect(last()).toBeNull();
+      expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
 
       blur();
       await flush();
@@ -244,6 +260,88 @@ describe('StyledSearchDropdown', () => {
 
       expect(last()).toEqual(COUNTRIES[2]);
       expect(input().value).toBe('Austria');
+    });
+
+    it('submits no stale value on Enter with unmatched text while the input has the focus', async () => {
+      const submitted: (Country | null | undefined)[] = [];
+      const { last } = render({ defaultValue: COUNTRIES[0], onSubmit: (v) => submitted.push(v) });
+      focus();
+      fill('Atlantis');
+      expect(last()).toBeNull();
+
+      await pressEnterAndSubmit();
+
+      expect(submitted).toEqual([]);
+      expect(document.activeElement).toBe(input());
+      expect(input().value).toBe('Atlantis');
+      expect(input().getAttribute('aria-invalid')).toBe('true');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('submits the unique match on Enter and shows its label', async () => {
+      const submitted: (Country | null | undefined)[] = [];
+      render({ defaultValue: COUNTRIES[0], onSubmit: (v) => submitted.push(v) });
+      focus();
+      fill('deutschland');
+
+      await pressEnterAndSubmit();
+
+      expect(submitted).toEqual([COUNTRIES[1]]);
+      expect(input().value).toBe('Germany');
+      expect(listButtons()).toHaveLength(0);
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('ignores other keys and Enter without matchFunc', async () => {
+      const submitted: (Country | null | undefined)[] = [];
+      const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[0], onSubmit: (v) => submitted.push(v) });
+      focus();
+      fill('Deu');
+      act(() => {
+        input().dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      });
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Germany']);
+
+      await pressEnterAndSubmit();
+
+      // without matchFunc typing never changes the value; Enter keeps the filter text and the open list
+      expect(submitted).toEqual([COUNTRIES[0]]);
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Deu');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Germany']);
+    });
+
+    it('settles unmatched text on a click outside while the input keeps the focus', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[0] });
+      focus();
+      fill('a');
+
+      // e.g. a tap outside on iOS Safari: mousedown outside without a blur of the input
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      await flush();
+
+      expect(document.activeElement).toBe(input());
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toBeNull();
+      expect(input().value).toBe('a');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('keeps the filter text without matchFunc on a click outside while the input keeps the focus', async () => {
+      const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[0] });
+      focus();
+      fill('Deu');
+
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      await flush();
+
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Deu');
     });
 
     it('drops typed text without matchFunc when the field is left', async () => {
@@ -291,9 +389,10 @@ describe('StyledSearchDropdown', () => {
 
       expect(listButtons()).toHaveLength(1);
       expect(input().value).toBe('Schw');
-      // the field counts as touched, so only the required rule speaks, not the unmatched text
+      // the field counts as touched, so only the required rule speaks, not the unmatched text; the value followed
+      // the text while typing (no unique match: null)
       expect(errorText()).toBe('Mandatory field');
-      expect(last()).toBeUndefined();
+      expect(last()).toBeNull();
     });
 
     it('closes the list on a click outside and settles the text', async () => {
@@ -357,7 +456,9 @@ describe('StyledSearchDropdown', () => {
 
       expect(listButtons()).toHaveLength(count);
       expect(input().value).toBe('a');
-      expect(last()).toBeUndefined();
+      // not settled: no unmatched mark yet, the value followed the text while typing
+      expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
+      expect(last()).toBeNull();
     });
 
     it('settles unmatched text when the focus leaves the list', async () => {

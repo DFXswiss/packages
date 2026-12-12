@@ -97,8 +97,9 @@ function StyledSearchDropdown<T>({
       !inputRef.current?.contains(e.target)
     ) {
       setIsOpen(false);
-      // with the focus in the list or nowhere (list opened with the arrow), no blur of the input settles the text
-      inputRef.current !== document.activeElement && settleLatest.current?.();
+      // with the focus in the list or nowhere (list opened with the arrow), no blur of the input settles the text; with
+      // matchFunc also while the input keeps the focus (a tap outside on iOS may close the list without a blur)
+      (matchFunc || inputRef.current !== document.activeElement) && settleLatest.current?.();
     }
   }
 
@@ -223,8 +224,15 @@ function StyledSearchDropdown<T>({
 
                             // typing opens the list again, e.g. after an item was chosen and the input kept the focus
                             setIsOpen(true);
-                            const match = findMatch(val);
-                            if (match !== undefined) onChange(match);
+                            // with matchFunc the value follows the text: a unique match or empty (null), never the
+                            // item chosen before, so a submit while the input has the focus never sends stale data
+                            if (matchFunc) onChange(findMatch(val) ?? null);
+                          }}
+                          onKeyDown={(e) => {
+                            // Enter submits the form while the input has the focus: settle (and mark) the text first
+                            if (e.key !== 'Enter' || !matchFunc) return;
+                            setIsOpen(false);
+                            settle(search, onChange);
                           }}
                           placeholder={placeholder}
                           value={search ?? (value ? labelFunc(value) : '')}
