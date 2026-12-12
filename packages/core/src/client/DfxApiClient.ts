@@ -10,6 +10,7 @@ import { BankAccountApi } from './BankAccountApi';
 import { BlockchainApi } from './BlockchainApi';
 import { BuyApi } from './BuyApi';
 import { CountryApi } from './CountryApi';
+import { CustodyApi } from './CustodyApi';
 import { FiatApi } from './FiatApi';
 import { KycApi } from './KycApi';
 import { LanguageApi } from './LanguageApi';
@@ -46,6 +47,7 @@ export class DfxApiClient {
   readonly blockchain: BlockchainApi;
   readonly buy: BuyApi;
   readonly country: CountryApi;
+  readonly custody: CustodyApi;
   readonly fiat: FiatApi;
   readonly kyc: KycApi;
   readonly language: LanguageApi;
@@ -75,6 +77,7 @@ export class DfxApiClient {
     this.blockchain = new BlockchainApi(this.http);
     this.buy = new BuyApi(this.http);
     this.country = new CountryApi(this.http);
+    this.custody = new CustodyApi(this.http);
     this.fiat = new FiatApi(this.http);
     this.kyc = new KycApi(this.http);
     this.language = new LanguageApi(this.http);

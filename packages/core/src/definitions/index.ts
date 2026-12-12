@@ -49,6 +49,46 @@ export {
   toPersonalIbanProviderRequest,
 } from './buy';
 export type { Buy, BuyPaymentInfo, CreateVirtualIban, PdfDocument, SimulateBankPayment, VirtualIban } from './buy';
+export {
+  CustodyUrl,
+  LegacyCustodyAccountId,
+  toCustodyAccountId,
+  CustodyAddressType,
+  CustodyAccessLevel,
+  CustodyOrderType,
+  CustodyOrderStatus,
+  CustodyOrderHistoryStatus,
+  CustodyValueCurrency,
+} from './custody';
+export type {
+  CustodyAccountId,
+  PersistedCustodyAccountId,
+  CustodyAuth,
+  CustodySignup,
+  CustodyUser,
+  CustodyAccount,
+  CreateCustodyAccount,
+  UpdateCustodyAccount,
+  CustodyAccountAccess,
+  CreateCustodyAccountAccess,
+  UpdateCustodyAccountAccess,
+  CustodyInvitationAccount,
+  CustodyAccountInvitation,
+  CustodyAccountSentInvitation,
+  CustodyAsset,
+  CustodyFiatValue,
+  CustodyAssetBalance,
+  CustodyBalance,
+  CustodyHistoryEntry,
+  CustodyHistory,
+  CustodyOrderHistory,
+  CustodyOrderBuyInfo,
+  CustodyOrderPaymentInfo,
+  CustodyOrder,
+  CreateCustodyOrder,
+  CreatableCustodyOrderType,
+  CustodyPdfQuery,
+} from './custody';
 export { CountryUrl } from './country';
 export type { Country } from './country';
 export { ApiException } from './error';

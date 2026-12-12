@@ -1,4 +1,4 @@
-import { Blockchain, DfxApiClient } from '../index';
+import { Blockchain, CustodyAccessLevel, DfxApiClient } from '../index';
 
 describe('DfxApiClient', () => {
   it('talks to the production API when no URL is given', () => {
@@ -16,6 +16,23 @@ describe('DfxApiClient', () => {
     expect(client.getApiUrl()).toBe('https://stg.api.dfx.swiss/v1');
     expect(client.getBaseUrl()).toBe('https://stg.api.dfx.swiss');
     expect(client.getToken()).toBe('session');
+  });
+
+  it('reaches the custody calls as client.custody with the configured URL and session', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValue({ ok: true, status: 202, json: jest.fn().mockRejectedValue(new Error()) });
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+    client.setToken('session');
+
+    await expect(
+      client.custody.grantAccess(3, { mail: 'a@example.com', accessLevel: CustodyAccessLevel.READ }),
+    ).resolves.toBeUndefined();
+
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe('https://stg.api.dfx.swiss/v1/custody/account/3/access');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer session');
   });
 
   it('reaches the blockchain helpers as client.blockchain with the configured URL and session', async () => {

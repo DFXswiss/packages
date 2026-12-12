@@ -12,6 +12,7 @@ export type { CreateBankAccount, UpdateBankAccount } from './BankAccountApi';
 export { BlockchainApi } from './BlockchainApi';
 export { BuyApi } from './BuyApi';
 export { CountryApi } from './CountryApi';
+export { CustodyApi } from './CustodyApi';
 export { FiatApi } from './FiatApi';
 export { KycApi } from './KycApi';
 export { LanguageApi } from './LanguageApi';
