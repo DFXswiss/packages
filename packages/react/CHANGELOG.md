@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.16...@dfx.swiss/react@1.12.0-beta.17) (2026-12-12)
+
+### Features
+
+- **core,react:** add the unique id to the payment link assignment ([4f3dd85](https://github.com/DFXswiss/packages/commit/4f3dd85d06aff7b1a78e984ac44dcad48b0b1494))
+
 # [1.12.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.15...@dfx.swiss/react@1.12.0-beta.16) (2026-12-12)
 
 ### Features
