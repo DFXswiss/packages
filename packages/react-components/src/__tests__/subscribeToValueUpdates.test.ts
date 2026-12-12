@@ -43,7 +43,7 @@ describe('subscribeToValueUpdates', () => {
     expect(values.observers.size).toBe(0);
   });
 
-  it('passes on only the value updates of 7.55.0 and later (_subjects.state with values)', () => {
+  it('passes on only the value updates from 7.55.0 (_subjects.state with values)', () => {
     const state = subject();
     const stopValues = jest.fn();
     const _subscribe = jest.fn(() => stopValues);
@@ -83,7 +83,7 @@ describe('subscribeToValueUpdates', () => {
       expect(onUpdate).not.toHaveBeenCalled();
     });
 
-    it('uses a later subject when an earlier one has no subscribe', () => {
+    it('uses the watch subject when the values subject has no subscribe', () => {
       const watch = subject();
       const onUpdate = jest.fn();
       subscribeToValueUpdates(asControl({ _subjects: { values: {}, watch } }), 'country', onUpdate);

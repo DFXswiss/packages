@@ -37,7 +37,7 @@ function listen(subject: Subject, next: (payload: Payload) => void): Stop {
       try {
         subscription.unsubscribe();
       } catch {
-        // the form stops calling a subscriber it no longer knows; nothing else depends on it
+        // a failed unsubscribe leaves only this subscriber with the form; nothing else depends on it
       }
     };
   } catch {
@@ -50,8 +50,8 @@ function listen(subject: Subject, next: (payload: Payload) => void): Stop {
 // watch(callback) itself uses: 7.40.0 to 7.43.2 have `_subjects.watch` and 7.43.3 to 7.54.x `_subjects.values`, which
 // carry only value updates; from 7.55.0 `_subjects.state` carries every update of the form, and a value update is one
 // with `values`, which newer versions add only while a subscriber of the values of that field is registered
-// (`_subscribe`). A control of any other shape gets no subscription: the field works as before, only a value set
-// from outside that equals the current value does not clear the text the field shows.
+// (`_subscribe`). A control of any other shape gets no subscription: the field keeps working, only a value set from
+// outside that equals the current value does not clear the text the field shows.
 export function subscribeToValueUpdates(
   control: Control<any>,
   name: string,
@@ -72,7 +72,7 @@ export function subscribeToValueUpdates(
       const stop = internals._subscribe({ name, exact: true, formState: { values: true }, callback: noop });
       if (typeof stop === 'function') stopValues = stop;
     } catch {
-      // without the values subscriber newer versions report fewer value updates; the field works as before
+      // without the values subscriber newer versions report fewer value updates; the field keeps working
     }
   }
   const stopState = listen(state, (payload) => 'values' in payload && onUpdate(payload));

@@ -248,7 +248,7 @@ describe('StyledSearchDropdown', () => {
       expect(input().value).toBe('Schwei');
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
 
-      // typing again removes the mark until the field is left again
+      // typing removes the mark; leaving the field settles the text
       focus();
       fill('Schweiz');
       expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
@@ -476,7 +476,7 @@ describe('StyledSearchDropdown', () => {
         (form: UseFormReturn<Record<string, unknown>>) => form.resetField('country', { defaultValue: null }),
         undefined,
       ],
-    ])('clears unmatched text and its mark on %s to null, the value it already has', async (_, set, formError) => {
+    ])('clears unmatched text and its mark on %s to null, the value it has', async (_, set, formError) => {
       let form: UseFormReturn<Record<string, unknown>> | undefined;
       const { last } = await leaveUnmatched((f) => (form = f));
       expect(last()).toBeNull();
@@ -586,7 +586,7 @@ describe('StyledSearchDropdown', () => {
       await flush();
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
 
-      // an outside set that changes the value still shows; only one to the same value keeps the text
+      // an outside set that changes the value shows; only one to the same value keeps the text
       await act(async () => {
         form?.setValue('country', null);
       });
