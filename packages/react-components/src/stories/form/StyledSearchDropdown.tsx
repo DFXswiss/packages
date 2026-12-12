@@ -132,7 +132,7 @@ function StyledSearchDropdown<T>({
     return matches.length === 1 ? matches[0] : undefined;
   }
 
-  // Decides what the typed (or autofilled) text means once the user is no longer typing in the field:
+  // Decides what the typed (or autofilled) text means once the user has stopped typing in the field:
   // a unique match selects the item, text without a unique match empties the value and stays marked as error.
   // The empty value is null, not undefined: react-hook-form shows the default value again for undefined.
   function settle(text: string | undefined, onChange: (value: T | null) => void) {
@@ -162,7 +162,7 @@ function StyledSearchDropdown<T>({
     }
   }
 
-  // a value set from outside replaces whatever the field still shows (typed or unmatched text)
+  // a value set from outside replaces whatever the field shows (typed or unmatched text)
   // compared by label: the form may hand back a copy of the item this component passed to it
   function onFormValue(value: T | null | undefined) {
     const own = emitted.current;
@@ -252,7 +252,7 @@ function StyledSearchDropdown<T>({
                             setUnmatched(false);
 
                             if (!inputHasFocus()) {
-                              // set without focus, e.g. by the browser's autofill: no blur follows, settle now
+                              // set without focus, e.g. by the browser's autofill: no blur follows, settle here
                               settle(val, onChange);
                               onBlur();
                               return;
@@ -260,8 +260,9 @@ function StyledSearchDropdown<T>({
 
                             // typing opens the list again, e.g. after an item was chosen and the input kept the focus
                             setIsOpen(true);
-                            // with matchFunc the value follows the text: a unique match or empty (null), never the
-                            // item chosen before, so a submit while the input has the focus never sends stale data
+                            // with matchFunc the value follows the text: a unique match or empty (null), never an
+                            // item the text does not match, so a submit while the input has the focus sends no stale
+                            // data
                             if (matchFunc) onChange(findMatch(val) ?? null);
                           }}
                           onKeyDown={(e) => {
@@ -310,8 +311,8 @@ function StyledSearchDropdown<T>({
                     key={index}
                     type="button"
                     onClick={() => {
-                      // leave the input, so an on-screen keyboard closes as it did when the tapped item took the
-                      // focus; the chosen item replaces the text, so this blur settles nothing
+                      // leave the input, so an on-screen keyboard closes; the chosen item replaces the text, so this
+                      // blur settles nothing
                       choosing.current = true;
                       inputRef.current?.blur();
                       choosing.current = false;

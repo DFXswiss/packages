@@ -201,7 +201,7 @@ describe('StyledSearchDropdown', () => {
 
       expect(last()).toBeNull();
       expect(input().value).toBe('');
-      // the field is touched now, so the required rule shows its own message
+      // the emptied field is touched, so the required rule shows its own message
       expect(errorText()).toBe('Mandatory field');
     });
 
@@ -233,7 +233,7 @@ describe('StyledSearchDropdown', () => {
       expect(listButtons()).toHaveLength(0);
     });
 
-    it('marks unmatched text as error after leaving the field, also when an item was selected before', async () => {
+    it('marks unmatched text as error after leaving the field, also with a selected item', async () => {
       const { last } = render({ defaultValue: COUNTRIES[0] });
       focus();
 
@@ -366,7 +366,7 @@ describe('StyledSearchDropdown', () => {
       expect(input().value).toBe('');
     });
 
-    it('selects an item of the list without blurring the input before the click', async () => {
+    it('selects an item of the list while its mousedown keeps the focus in the input', async () => {
       const { last } = render();
       focus();
       fill('Schw');
@@ -555,7 +555,7 @@ describe('StyledSearchDropdown', () => {
 
       expect(listButtons()).toHaveLength(count);
       expect(input().value).toBe('a');
-      // not settled: no unmatched mark yet, the value followed the text while typing
+      // not settled: no unmatched mark, the value followed the text while typing
       expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
       expect(last()).toBeNull();
     });
@@ -824,7 +824,7 @@ describe('StyledSearchDropdown', () => {
       expect(input().value).toBe('Öst');
     });
 
-    it('still selects the item of an autofill without focus', async () => {
+    it('selects the item of an autofill without focus', async () => {
       const { last } = render();
 
       fill('Schweiz', 'change');
