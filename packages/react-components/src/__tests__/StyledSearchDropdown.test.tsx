@@ -147,6 +147,9 @@ describe('StyledSearchDropdown', () => {
       expect(input().getAttribute('aria-invalid')).toBe('true');
       expect(input().className).toContain('border-dfxRed-100');
       expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+      const describedBy = input().getAttribute('aria-describedby');
+      expect(describedBy).toBeTruthy();
+      expect(document.getElementById(describedBy as string)?.textContent).toBe(DEFAULT_UNMATCHED_MESSAGE);
     });
 
     it('shows the given message for text without a match', async () => {
@@ -313,6 +316,112 @@ describe('StyledSearchDropdown', () => {
     });
   });
 
+  describe('after an item was chosen', () => {
+    it('opens the list again on a click into the still focused field and on typing', async () => {
+      const { last } = render();
+      focus();
+      fill('Schw');
+      act(() => listButtons()[0].click());
+      await flush();
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(listButtons()).toHaveLength(0);
+      expect(document.activeElement).toBe(input());
+
+      act(() => input().click());
+      expect(listButtons()).toHaveLength(3);
+
+      act(() => listButtons()[1].click());
+      await flush();
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(listButtons()).toHaveLength(0);
+
+      fill('Öster');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Austria']);
+    });
+  });
+
+  describe('keyboard (Tab) through the list', () => {
+    // jsdom has no Tab navigation: focus() moves the focus and fires blur/focusout with relatedTarget, as Tab does
+    it('keeps the list open while the focus moves between input and items', async () => {
+      const { last } = render();
+      focus();
+      fill('a');
+      const count = listButtons().length;
+      expect(count).toBeGreaterThan(1);
+
+      act(() => listButtons()[0].focus());
+      act(() => listButtons()[1].focus());
+      act(() => input().focus());
+      await flush();
+
+      expect(listButtons()).toHaveLength(count);
+      expect(input().value).toBe('a');
+      expect(last()).toBeUndefined();
+    });
+
+    it('settles unmatched text when the focus leaves the list', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[1] });
+      focus();
+      fill('a');
+      act(() => listButtons()[0].focus());
+
+      const outside = container.querySelector('#outside') as HTMLButtonElement;
+      act(() => outside.focus());
+      await flush();
+
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toBeNull();
+      expect(input().value).toBe('a');
+      expect(input().getAttribute('aria-invalid')).toBe('true');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('selects a unique match when the focus leaves the list', async () => {
+      const { last } = render();
+      focus();
+      fill('deutschland');
+      act(() => listButtons()[0].focus());
+      act(() => (document.activeElement as HTMLElement).blur());
+      await flush();
+
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('chooses the focused item with Enter (click)', async () => {
+      const { last } = render();
+      focus();
+      fill('a');
+      act(() => listButtons()[0].focus());
+      act(() => (document.activeElement as HTMLButtonElement).click());
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('settles the latest text on a click outside while an item has the focus', async () => {
+      const { last } = render();
+      focus();
+      fill('x');
+      fill('a');
+      act(() => listButtons()[0].focus());
+
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      await flush();
+
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toBeNull();
+      expect(input().value).toBe('a');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+  });
+
   describe('list opened with the arrow', () => {
     it('toggles the list and closes it on a click outside', async () => {
       render();
@@ -369,6 +478,12 @@ describe('StyledSearchDropdown', () => {
       render({ externalError: { type: 'custom', message: 'Server says no' } });
       expect(errorText()).toBe('Server says no');
       expect(input().getAttribute('aria-invalid')).toBe('true');
+      expect(container.querySelector('p.text-dfxRed-100')?.id).toBe(input().getAttribute('aria-describedby'));
+    });
+
+    it('links no error text without an error', () => {
+      render();
+      expect(input().hasAttribute('aria-describedby')).toBe(false);
     });
 
     it('renders icon, description, price and balance of the selected item and the list', () => {
@@ -418,6 +533,10 @@ describe('StyledSearchDropdown', () => {
       act(() => root.render(<Harness disabled />));
       expect(input().disabled).toBe(true);
       expect(input().className).toContain('bg-dfxGray-400/50');
+
+      // a click on the disabled field opens nothing
+      act(() => (input().parentElement?.parentElement?.parentElement?.parentElement as HTMLDivElement).click());
+      expect(listButtons()).toHaveLength(0);
     });
 
     it('renders without a label', () => {

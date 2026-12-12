@@ -8,6 +8,9 @@ import DfxAssetIcon, { AssetIconVariant } from '../DfxAssetIcon';
 
 export const DEFAULT_UNMATCHED_MESSAGE = 'Please select an entry from the list';
 
+// ids that link the error text to the input; not useId, because Storybook renders with React 17
+let nextErrorId = 0;
+
 interface StyledSearchDropdownProps<T> extends ControlProps {
   placeholder?: string;
   full?: boolean;
@@ -55,7 +58,10 @@ function StyledSearchDropdown<T>({
 }: StyledSearchDropdownProps<T>) {
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  // settles the text of the latest render; the mousedown listener outlives renders that change the text
+  const settleLatest = useRef<(() => void) | undefined>(undefined);
 
+  const [errorId] = useState(() => `dfx-search-dropdown-error-${++nextErrorId}`);
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState<string | undefined>();
   // text that matched no item when the field was left (or autofilled); the form value is then empty
@@ -91,9 +97,13 @@ function StyledSearchDropdown<T>({
       !inputRef.current?.contains(e.target)
     ) {
       setIsOpen(false);
-      // an open list without a focused input (opened with the arrow) has no blur to settle the text
-      inputRef.current !== document.activeElement && setSearch(undefined);
+      // with the focus in the list or nowhere (list opened with the arrow), no blur of the input settles the text
+      inputRef.current !== document.activeElement && settleLatest.current?.();
     }
+  }
+
+  function isInList(node: EventTarget | null): boolean {
+    return Utils.isNode(node) && !!dropdownRef.current?.contains(node);
   }
 
   function findMatch(text: string): T | undefined {
@@ -142,6 +152,7 @@ function StyledSearchDropdown<T>({
         inputClasses += backgroundColor;
 
         const shownError = unmatched ? unmatchedMessage : error?.message;
+        settleLatest.current = () => settle(search, onChange);
 
         return (
           <div className={`relative ${full ? 'w-full' : ''}`}>
@@ -167,7 +178,12 @@ function StyledSearchDropdown<T>({
 
                 <div
                   className={`flex flex-row gap-2 items-center w-full h-full ${largeInput ? '' : inputClasses}`}
-                  onClick={() => inputRef.current?.focus()}
+                  onClick={() => {
+                    if (isDisabled) return;
+                    inputRef.current?.focus();
+                    // the input may have kept the focus (e.g. after choosing an item), so onFocus does not fire
+                    setIsOpen(true);
+                  }}
                 >
                   {!largeInput && assetIconFunc && (
                     <div>
@@ -184,10 +200,12 @@ function StyledSearchDropdown<T>({
                           type="text"
                           name={autocomplete ?? name}
                           aria-invalid={hasError}
+                          aria-describedby={shownError ? errorId : undefined}
                           onFocus={() => setIsOpen(true)}
                           onBlur={(e: FocusEvent<HTMLInputElement>) => {
                             onBlur();
-                            if (Utils.isNode(e.relatedTarget) && dropdownRef.current?.contains(e.relatedTarget)) return;
+                            // the focus moves into the list (click or Tab): the list settles when it loses the focus
+                            if (isInList(e.relatedTarget)) return;
                             setIsOpen(false);
                             settle(search, onChange);
                           }}
@@ -203,6 +221,8 @@ function StyledSearchDropdown<T>({
                               return;
                             }
 
+                            // typing opens the list again, e.g. after an item was chosen and the input kept the focus
+                            setIsOpen(true);
                             const match = findMatch(val);
                             if (match !== undefined) onChange(match);
                           }}
@@ -233,6 +253,13 @@ function StyledSearchDropdown<T>({
                 className="absolute bg-white rounded-b border-x border-b border-dfxGray-500 w-full z-10 overflow-y-auto max-h-[15rem]"
                 // keep the focus in the input, so choosing an item does not blur it first
                 onMouseDown={(e) => e.preventDefault()}
+                // the items stay in the tab order (keyboard users choose with Tab and Enter); leaving the list with
+                // Tab for anything but the input or another item closes it and settles the text like a blur
+                onBlur={(e: FocusEvent<HTMLDivElement>) => {
+                  if (e.relatedTarget === inputRef.current || isInList(e.relatedTarget)) return;
+                  setIsOpen(false);
+                  settle(search, onChange);
+                }}
               >
                 {visibleItems.map((item, index) => (
                   <button
@@ -276,7 +303,11 @@ function StyledSearchDropdown<T>({
               </div>
             )}
 
-            {shownError && <p className="text-start text-sm text-dfxRed-100 pl-3">{shownError}</p>}
+            {shownError && (
+              <p id={errorId} className="text-start text-sm text-dfxRed-100 pl-3">
+                {shownError}
+              </p>
+            )}
           </div>
         );
       }}
