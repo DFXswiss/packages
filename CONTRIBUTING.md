@@ -277,7 +277,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
   `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
   and run end within 4 + 4 = 8 minutes.
-- Push to `main`: `publish.yaml` as above, 9 minutes.
+- Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
+  dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
 - Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
   run of the same pull request number: 3 + 3 = 6 minutes.
 - Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
@@ -301,8 +302,8 @@ is opened with `GITHUB_TOKEN`.
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
 (below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
-request (npm on a push to `develop` or `main`, Storybook on a push to `develop`, or by
-`workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
+request (npm beta on a push to `develop`, npm stable only by a `workflow_dispatch` on `main`, Storybook
+on a push to `develop`, or by `workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
 pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
 `issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
 statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
@@ -356,9 +357,10 @@ CHANGE`, …) directly determines the version bump. Use `feat!:` or a
 
 ## Versioning & releases — do not hand-bump
 
-Versioning and publishing are fully automated by the publish workflow
+Versioning and publishing are done by the publish workflow
 (`.github/workflows/publish.yaml`) using Lerna, and packages are versioned
-independently (`lerna.json`: `"version": "independent"`).
+independently (`lerna.json`: `"version": "independent"`). Beta releases run
+automatically; the stable release is started by a person (below).
 
 **Feature PRs must touch source only.** Do **not** manually edit in a feature PR:
 
@@ -368,29 +370,36 @@ independently (`lerna.json`: `"version": "independent"`).
 
 When changes land on `develop`, a separate `Publish` commit (authored by the release
 workflow) bumps the affected package versions, updates the per-package `CHANGELOG.md`
-and syncs `package-lock.json`, then publishes beta versions to npm. Pushing to `main`
-graduates them to stable. (Reference: PR #181 changed only `src/` files; the following
-`Publish` commit performed all version and changelog updates.)
+and syncs `package-lock.json`, then publishes beta versions to npm. (Reference: PR #181
+changed only `src/` files; the following `Publish` commit performed all version and
+changelog updates.)
+
+### Stable release by hand
+
+Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
+for these approvals exists, no production rollout starts by itself. A push to `main`,
+including the merge of a `develop -> main` release pull request, therefore publishes
+nothing. The stable release (graduate to stable versions, publish them under `latest`, then
+sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+via `workflow_dispatch`, after the release pull request is merged. `lerna publish
+from-package` publishes whatever is missing, so the same dispatch also recovers a stable
+release that failed halfway. A dispatch on `develop` re-publishes beta.
 
 ### When a release does not publish
 
 GitHub skips every push- and pull-request-triggered workflow when the head commit
 message contains `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or
-`[actions skip]` anywhere, body included. The `develop -> main` merge commit lists the
-messages of all commits the release PR brings in, so a single marker in one of them
-skips `Publish packages` on `main`: no stable publish and no sync back to `develop`
-(this happened with #250).
+`[actions skip]` anywhere, body included. A single marker in a commit pushed to `develop`
+skips `Publish packages` there: no beta publish (with #250 a marker in a release merge
+skipped the then automatic stable publish on `main`).
 
 - Do not put a skip marker in a commit message that lands on `develop`.
 - The release sync commit's subject is `chore: sync main into develop after release`.
   It has no skip marker. It is always created as a merge commit (`--no-ff`), so the
   subject is set even when `develop` is an ancestor of `main`. `Publish packages` and
   `Auto Release PR` skip their work when a push's first line is that subject, so the
-  sync itself does not publish or open another release PR. A later release merge that
-  only quotes the subject further down still publishes.
-- Before merging a release PR, check the merge commit message for skip markers and
-  delete those lines.
-- If a release did not publish, run `Publish packages` on `main` via
+  sync itself does not publish or open another release PR.
+- If a beta release did not publish, run `Publish packages` on `develop` via
   `workflow_dispatch`; `lerna publish from-package` publishes whatever is missing.
 
 ### When the workflow cannot run at all
