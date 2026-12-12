@@ -163,6 +163,45 @@ wallet-api, which answers from its database; only its sync service contacts the 
 servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
+## Password wallets are equal to PRF wallets
+
+**A password wallet is a full passkey wallet.** This is binding, decided by the owner on
+2026-12-11, and every review checks it: "Password-protected wallets must be absolutely equal
+to passkey wallets. With a passkey that has PRF, the PRF module signs (unlocks the key
+material); with a passkey without PRF, the password signs." The same rule is in the
+CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
+
+1. An account of the passkey wallet keeps its seed in one of two ways (wallet-api
+   `seedProtection`): `prf`, derived from the PRF output of the passkey (`WalletApiAuth`), or
+   `password`, a ciphertext opened with the personal password (`PasswordWallet`). The two
+   differ in one thing only: the factor that unlocks the secrets. Everything
+   `@dfx.swiss/wallet` offers a PRF session it offers a password session alike.
+2. Where a function needs a key to encrypt, open or sign (the wallet seed, imported seeds,
+   imported private keys, every later secret), the password key (`PasswordWallet.slotKey()`,
+   kind `passphrase`) takes the role that the PRF slot key (kind `passkey-prf`) has for an
+   account with PRF. `ImportedWallets`, `WalletManagement`, the request builders and every
+   later class or function that takes a `SecretSlotKey` accept both kinds alike. Where a PRF
+   session confirms with its passkey, a password session takes the password. When a password
+   session holds no key (after `unlockOnDevice`), the function fails with an error the app can
+   answer by asking for the password; the feature does not disappear.
+3. A violation is anything that leaves a password session with less than a PRF session: a
+   function or class that refuses a `passphrase` key or checks for `passkey-prf`, PRF output,
+   the login state `unlocked` or `seedProtection === 'prf'` without the same path for a
+   password session; an error that names PRF or the passkey for a feature (such as
+   `import-unavailable-no-prf` or `private-key-needs-passkey`); and a capability of a PRF session (a flow, an export, a
+   restore) that has no counterpart for a password session.
+4. Allowed differences are only those of the factor itself: registering a password account,
+   creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
+   the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
+   difference needs a decision of the owner, written into this section.
+5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
+   a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
+   key and with a `passphrase` key, or with a PRF session and with a password session.
+6. Reviews report every violation as a defect, also one that a change only keeps or copies.
+   The violations known when this rule was written are listed in pull request #324. They are
+   fixed in pull requests of their own; no new one may be added, and a pull request that
+   changes such a place brings it in line.
+
 ## Adding or changing an API call
 
 An API call reaches consumers through several files in up to three packages, and they change in
