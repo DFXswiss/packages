@@ -113,9 +113,9 @@ export class PaymentLinksApi {
   }
 
   /**
-   * Payment links with their payments within a period: the one link of `externalLinkId`, or every link
-   * of the account when no `externalLinkId` is given. Without `status` the API returns completed
-   * payments only.
+   * Payment links with their payments within a period: the one link of `externalLinkId`, or, with a
+   * session and no `externalLinkId`, every link of the account. With an access `key` the API needs
+   * `externalLinkId` and answers 400 without it. Without `status` it returns completed payments only.
    */
   async getHistory(params: PaymentLinkHistoryQuery): Promise<PaymentLinkHistory[]> {
     const query = Utils.buildQuery({ ...params });

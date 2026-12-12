@@ -74,8 +74,9 @@ export interface PaymentRoutesInterface {
   waitForPaymentLinkPayment: (query: PaymentLinkPaymentQuery) => Promise<PaymentLink>;
   confirmPaymentLinkPayment: (query: PaymentLinkPaymentQuery) => Promise<PaymentLink>;
   /**
-   * Payment links with their payments within a period: the one link of `externalLinkId`, or every link
-   * of the account. Without `status` the API returns completed payments only.
+   * Payment links with their payments within a period: the one link of `externalLinkId`, or, with a
+   * session and no `externalLinkId`, every link of the account. With an access `key` the API needs
+   * `externalLinkId`. Without `status` it returns completed payments only.
    */
   getPaymentLinkHistory: (query: PaymentLinkHistoryQuery) => Promise<PaymentLinkHistory[]>;
 }

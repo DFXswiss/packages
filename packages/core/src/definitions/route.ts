@@ -324,7 +324,8 @@ export interface PaymentLinkRequestBase {
   standard: PaymentStandardType;
   possibleStandards: PaymentStandardType[];
   displayQr: boolean;
-  recipient: PaymentLinkRecipient;
+  /** The public recipient of the link; absent when there is nothing to show. */
+  recipient?: PaymentLinkRecipient;
   mode: PaymentLinkMode;
   route?: string;
   currency?: string;
@@ -388,7 +389,11 @@ export interface PaymentLinkHistory extends Omit<PaymentLink, 'payment'> {
   totalCompletedAmount: number;
 }
 
-/** Identifies a payment link, or a payment on it. The API needs at least one of these. */
+/**
+ * Identifies a payment link, or a payment on it. With a session the API needs one of the three ids; with an
+ * access `key` it reads only `externalLinkId` or `externalPaymentId` and answers 400 when neither is given (a
+ * `linkId` alone is not enough there).
+ */
 export interface PaymentLinkPaymentQuery {
   linkId?: string;
   externalLinkId?: string;
@@ -399,6 +404,7 @@ export interface PaymentLinkPaymentQuery {
 
 export interface PaymentLinkHistoryQuery {
   externalLinkId?: string;
+  /** Payment link access key, for terminals that hold no session; it needs `externalLinkId` as well. */
   key?: string;
   /** Defaults to completed payments only when omitted. */
   status?: PaymentLinkPaymentStatus[];
