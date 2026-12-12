@@ -191,7 +191,7 @@ function fakeApi(prepare: WalletBitcoinPrepare) {
     bitcoinAccount: jest.fn(async () => ({})),
     bitcoinFees: jest.fn(async () => ({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2, slow: 1 },
     })),
@@ -455,7 +455,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: {} as never,
     });
@@ -487,7 +487,7 @@ describe('BitcoinSend', () => {
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
-        source: 'esplora',
+        source: 'sync',
         unit: 'sat/vB',
         rates: { fast: 1200, normal: 2, slow: 1 },
       });
@@ -516,7 +516,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2.5, slow: 1 },
     });
