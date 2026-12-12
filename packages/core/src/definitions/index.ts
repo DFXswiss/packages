@@ -39,8 +39,16 @@ export type {
   BroadcastTransaction,
   BroadcastResult,
 } from './blockchain';
-export { BuyUrl, PersonalIbanProvider, VirtualIbanStatus } from './buy';
-export type { Buy, BuyPaymentInfo, PdfDocument, SimulateBankPayment, VirtualIban } from './buy';
+export {
+  BuyUrl,
+  PersonalIbanProvider,
+  VirtualIbanStatus,
+  normalizePersonalIban,
+  toPersonalIbanProvider,
+  isUnrecognizedPersonalIbanSelector,
+  toPersonalIbanProviderRequest,
+} from './buy';
+export type { Buy, BuyPaymentInfo, CreateVirtualIban, PdfDocument, SimulateBankPayment, VirtualIban } from './buy';
 export { CountryUrl } from './country';
 export type { Country } from './country';
 export { ApiException } from './error';
@@ -132,6 +140,9 @@ export {
   PaymentQuoteStatus,
   MinCompletionStatus,
   PaymentLinkBlockchain,
+  C2BPaymentMethod,
+  ManualPaymentMethod,
+  hasPaymentQuote,
 } from './route';
 export type {
   MinAmount,
@@ -153,6 +164,23 @@ export type {
   UpdatePaymentLink,
   AssignPaymentLink,
   PaymentLinkPos,
+  PaymentStandard,
+  TransferMethod,
+  TransferAmount,
+  PaymentAmount,
+  PaymentQuote,
+  PayRequestAmount,
+  PayRequestTransferAmount,
+  PayerDataField,
+  PayerDataRecord,
+  PaymentLinkRequestBase,
+  PaymentLinkPayRequest,
+  PaymentLinkPayTerminal,
+  PaymentLinkPayResponse,
+  PaymentLinkHistory,
+  PaymentLinkHistoryPayment,
+  PaymentLinkPaymentQuery,
+  PaymentLinkHistoryQuery,
   PaymentLinkMerchantAsset,
   PaymentLinkMerchantTransfer,
   PaymentLinkMerchantInfo,
@@ -354,6 +382,10 @@ export type {
   WalletSlotRequest,
   WalletSyncState,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidate,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,
