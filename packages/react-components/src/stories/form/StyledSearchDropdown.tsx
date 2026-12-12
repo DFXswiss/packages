@@ -72,6 +72,8 @@ function StyledSearchDropdown<T>({
   const settleLatest = useRef<(() => void) | undefined>(undefined);
   // the last value this component passed to the form; any other value was set from outside (setValue, reset)
   const emitted = useRef<T | null | undefined>(undefined);
+  // set while an item click blurs the input, so that blur does not settle the text the item replaces
+  const choosing = useRef(false);
 
   const [errorId] = useState(() => `dfx-search-dropdown-error-${++nextErrorId}`);
   const [isOpen, setIsOpen] = useState(false);
@@ -238,8 +240,9 @@ function StyledSearchDropdown<T>({
                           onFocus={() => setIsOpen(true)}
                           onBlur={(e: FocusEvent<HTMLInputElement>) => {
                             onBlur();
-                            // the focus moves into the list (click or Tab): the list settles when it loses the focus
-                            if (isInList(e.relatedTarget)) return;
+                            // an item is being chosen, or the focus moves into the list (Tab): the list settles when it
+                            // loses the focus
+                            if (choosing.current || isInList(e.relatedTarget)) return;
                             setIsOpen(false);
                             settle(search, onChange);
                           }}
@@ -307,6 +310,11 @@ function StyledSearchDropdown<T>({
                     key={index}
                     type="button"
                     onClick={() => {
+                      // leave the input, so an on-screen keyboard closes as it did when the tapped item took the
+                      // focus; the chosen item replaces the text, so this blur settles nothing
+                      choosing.current = true;
+                      inputRef.current?.blur();
+                      choosing.current = false;
                       onChange(item);
                       setUnmatched(false);
                       setSearch(undefined);

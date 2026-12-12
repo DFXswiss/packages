@@ -366,7 +366,7 @@ describe('StyledSearchDropdown', () => {
       expect(input().value).toBe('');
     });
 
-    it('selects an item of the list without blurring the input first', async () => {
+    it('selects an item of the list without blurring the input before the click', async () => {
       const { last } = render();
       focus();
       fill('Schw');
@@ -482,17 +482,35 @@ describe('StyledSearchDropdown', () => {
   });
 
   describe('after an item was chosen', () => {
-    it('opens the list again on a click into the still focused field and on typing', async () => {
+    // choosing leaves the input (an on-screen keyboard closes); the blur must not settle the replaced text
+    it.each([
+      ['with matchFunc', matchFunc],
+      ['without matchFunc', undefined],
+    ])('leaves the input and keeps the chosen item %s', async (_, match) => {
+      const { last } = render({ matchFunc: match, defaultValue: COUNTRIES[2] });
+      focus();
+      fill('Schw');
+      act(() => listButtons()[0].click());
+      await flush();
+
+      expect(document.activeElement).not.toBe(input());
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).toBeUndefined();
+      expect(listButtons()).toHaveLength(0);
+    });
+
+    it('opens the list again on a click into the field and on typing', async () => {
       const { last } = render();
       focus();
       fill('Schw');
       act(() => listButtons()[0].click());
       await flush();
       expect(last()).toEqual(COUNTRIES[0]);
-      expect(listButtons()).toHaveLength(0);
-      expect(document.activeElement).toBe(input());
 
       act(() => input().click());
+      expect(document.activeElement).toBe(input());
       expect(listButtons()).toHaveLength(3);
 
       act(() => listButtons()[1].click());
@@ -500,8 +518,24 @@ describe('StyledSearchDropdown', () => {
       expect(last()).toEqual(COUNTRIES[1]);
       expect(listButtons()).toHaveLength(0);
 
+      focus();
       fill('Öster');
+      await flush();
       expect(listButtons().map((b) => b.textContent)).toEqual(['Austria']);
+    });
+
+    it('opens the list again on a click into the field that kept the focus (after Enter)', async () => {
+      render();
+      focus();
+      fill('deutschland');
+      act(() => {
+        input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(listButtons()).toHaveLength(0);
+      expect(document.activeElement).toBe(input());
+
+      act(() => input().click());
+      expect(listButtons()).toHaveLength(3);
     });
   });
 
@@ -756,7 +790,24 @@ describe('StyledSearchDropdown', () => {
       expect(errorText()).toBeUndefined();
     });
 
-    it('opens the list again on typing after an item was chosen', async () => {
+    it.each([
+      ['with matchFunc', matchFunc],
+      ['without matchFunc', undefined],
+    ])('leaves the input after a choice and keeps the item %s', async (_, match) => {
+      const { last } = render({ matchFunc: match });
+      focus();
+      fill('Schw');
+      act(() => listButtons()[0].click());
+      await flush();
+
+      expect(input().getRootNode()).not.toBe(document);
+      expect((input().getRootNode() as ShadowRoot).activeElement).toBeNull();
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('opens the list again on a click into the field and on typing after an item was chosen', async () => {
       const { last } = render();
       focus();
       fill('Schw');
@@ -765,7 +816,10 @@ describe('StyledSearchDropdown', () => {
       expect(last()).toEqual(COUNTRIES[0]);
       expect(listButtons()).toHaveLength(0);
 
+      act(() => input().click());
+      expect(listButtons()).toHaveLength(3);
       fill('Öst');
+      await flush();
       expect(listButtons().map((b) => b.textContent)).toEqual(['Austria']);
       expect(input().value).toBe('Öst');
     });
