@@ -25,11 +25,14 @@ module.exports = {
   moduleNameMapper: {
     '^@dfx.swiss/core$': '<rootDir>/../core/src/index.ts',
   },
-  // Every source file counts, also files no test imports. `index.ts` only re-exports.
-  collectCoverageFrom: ['src/**/*.ts', '!src/**/__tests__/**', '!src/index.ts'],
+  // Every source file counts, also files no test imports. `index.ts` and `hardware/index.ts` (the subpath export
+  // `@dfx.swiss/wallet/hardware`) only re-export.
+  collectCoverageFrom: ['src/**/*.ts', '!src/**/__tests__/**', '!src/index.ts', '!src/hardware/index.ts'],
   coverageReporters: ['text', 'text-summary'],
   coverageThreshold: {
     global: FULL,
     ...Object.fromEntries(exemptions.map((file) => [path.join(__dirname, file), REPORTED_ONLY])),
   },
+  // Fails the coverage run while an exempt file already reaches 100 % on every metric: the list only shrinks.
+  testResultsProcessor: path.join(__dirname, '../../scripts/coverage-exemptions-processor.js'),
 };

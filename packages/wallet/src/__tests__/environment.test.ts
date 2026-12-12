@@ -1,6 +1,8 @@
 import {
   isWalletEnv,
+  LOCAL_DEV_HOST,
   RP_IDS,
+  rpIdFor,
   SIGN_MESSAGE_PREFIX,
   WALLET_ENVS,
   WALLET_NETWORKS,
@@ -65,5 +67,19 @@ describe('environment', () => {
       (RP_IDS as Record<WalletEnv, string>).prd = 'dfx.swiss';
     }).toThrow(TypeError);
     expect(RP_IDS.prd).toBe('app.dfx.swiss');
+  });
+
+  it('uses localhost as RP ID only for a DEV or STG build served from localhost', () => {
+    expect(LOCAL_DEV_HOST).toBe('localhost');
+    expect(rpIdFor('stg', 'localhost')).toBe('localhost');
+    expect(rpIdFor('dev', 'localhost')).toBe('localhost');
+    expect(rpIdFor('loc', 'localhost')).toBe('localhost');
+    expect(rpIdFor('prd', 'localhost')).toBe('app.dfx.swiss');
+    for (const env of WALLET_ENVS) {
+      expect(rpIdFor(env, RP_IDS[env])).toBe(RP_IDS[env]);
+      expect(rpIdFor(env, undefined)).toBe(RP_IDS[env]);
+      expect(rpIdFor(env, '127.0.0.1')).toBe(RP_IDS[env]);
+      expect(rpIdFor(env, 'wallet.localhost')).toBe(RP_IDS[env]);
+    }
   });
 });

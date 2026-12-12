@@ -1,6 +1,7 @@
 import type { WalletEnv } from '../config/environment';
-import { RP_IDS } from '../config/environment';
+import { rpIdFor } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
+import { prfInputEncryptedSecretV1 } from '../encrypted-secret/encrypted-secret';
 import { equalBytes } from '../util/bytes';
 import { randomBytes } from '../util/random';
 import { CeremonyGate, CeremonyRun } from './ceremony-gate';
@@ -42,6 +43,13 @@ export interface PendingSeedPasskey {
   readonly credentialId: Uint8Array;
   /** Tap 2: the confirming `get()` that proves the credential and yields the PRF output. */
   confirm(): Promise<CreatedSeedPasskey>;
+  /**
+   * Tap 2 of a registration that may become a password account (wallet-api switch `passwordWallet`): a passkey whose
+   * authenticator gives no PRF output, neither on `create()` nor on the confirming `get()`, comes back as a
+   * {@link CreatedPasswordPasskey} instead of failing with `PrfUnavailableError`. A credential that gave PRF output on
+   * `create()` but none on `get()` still fails, and so does a confirmation without any assertion.
+   */
+  confirm(options: { allowPassword: true }): Promise<CreatedSeedPasskey | CreatedPasswordPasskey>;
   /** Drops the aborted registration and tells the platform the credential is unknown. */
   abort(): Promise<void>;
 }
@@ -54,8 +62,16 @@ export interface CreatedSeedPasskey {
   /** The confirming `get()` result serialized for the API (PRF results stripped). */
   assertion: WebAuthnJson;
   prfOutput: Uint8Array;
+  /** Second PRF output (`prfInputEncryptedSecretV1`): the key of the imported seeds' slots (M-03 part B), if given. */
+  prfSecond?: Uint8Array;
   attachment: AuthenticatorAttachment | null;
   transports: string[];
+}
+
+/** A confirmed passkey without PRF output: it proves the account, the seed is kept under a password instead. */
+export interface CreatedPasswordPasskey extends Omit<CreatedSeedPasskey, 'prfOutput' | 'prfSecond'> {
+  prfOutput?: undefined;
+  prfSecond?: undefined;
 }
 
 export interface SeedAssertion {
@@ -63,8 +79,21 @@ export interface SeedAssertion {
   /** The `get()` result serialized for the API (PRF results stripped). */
   assertion: WebAuthnJson;
   prfOutput?: Uint8Array;
+  /** Second PRF output for the imported seeds' slot key, when the authenticator gives it. */
+  prfSecond?: Uint8Array;
   backupEligible: boolean;
   backedUp: boolean;
+}
+
+/**
+ * The PRF inputs of a ceremony that reads the seed: `first` derives the passkey wallet (v1, frozen); `second`, only
+ * when the caller opens a session that uses imported seeds, the slot key of those (one tap yields both).
+ */
+function prfInputs(withSecond: boolean): PrfClientInputs {
+  const evaluation = withSecond
+    ? { first: prfInputV1(), second: prfInputEncryptedSecretV1() }
+    : { first: prfInputV1() };
+  return { prf: { eval: evaluation } } as PrfClientInputs;
 }
 
 const TIMEOUT_MS = 300_000;
@@ -91,12 +120,16 @@ function source(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function readPrfFirst(credential: PublicKeyCredential): Uint8Array | undefined {
+function readPrf(credential: PublicKeyCredential, which: 'first' | 'second'): Uint8Array | undefined {
   const results = credential.getClientExtensionResults() as PrfClientResults;
-  const first = results.prf?.results?.first;
-  if (first === undefined || first === null) return undefined;
-  const bytes = copy(first);
+  const output = results.prf?.results?.[which];
+  if (output === undefined || output === null) return undefined;
+  const bytes = copy(output);
   return bytes.length > 0 ? bytes : undefined;
+}
+
+function readPrfFirst(credential: PublicKeyCredential): Uint8Array | undefined {
+  return readPrf(credential, 'first');
 }
 
 function backupFlags(authenticatorData: ArrayBuffer | undefined): { backupEligible: boolean; backedUp: boolean } {
@@ -131,11 +164,13 @@ export class PasskeyCeremonies {
   constructor(
     private readonly env: WalletEnv,
     private readonly credentials: CeremonyCredentials = defaultCredentials(),
-    private readonly win: CeremonyWindow = (globalThis as unknown as CeremonyWindow) ?? {
-      location: { hostname: '' },
-      navigator: { userAgent: '' },
-    },
+    private readonly win: CeremonyWindow = globalThis as unknown as CeremonyWindow,
   ) {}
+
+  /** RP ID of every ceremony of this page: {@link rpIdFor} of the environment and the page host. */
+  get rpId(): string {
+    return rpIdFor(this.env, this.win.location.hostname);
+  }
 
   /** Tap 1 of the registration: creates the credential with the PRF extension and returns the pending passkey. */
   async createCredential(input: {
@@ -160,7 +195,7 @@ export class PasskeyCeremonies {
     const options: CredentialCreationOptions = {
       publicKey: {
         challenge: source(input.challenge),
-        rp: { id: RP_IDS[this.env], name: 'DFX' },
+        rp: { id: this.rpId, name: 'DFX' },
         user: { id: userId, name: label, displayName: label },
         pubKeyCredParams: CRED_PARAMS,
         authenticatorSelection: {
@@ -201,26 +236,29 @@ export class PasskeyCeremonies {
     const attestation = credentialToJSON(credential);
     const prfFromCreate = readPrfFirst(credential);
 
-    const derivePrf = (id: Uint8Array) => this.derivePrf(id, input.challenge);
+    const confirmingGet = (id: Uint8Array) => this.confirmingGet(id, input.challenge);
     const signalUnknown = (id: Uint8Array) => this.signalUnknownCredential(id);
+    const confirm = (async (options?: { allowPassword?: boolean }) => {
+      const assertionCredential = await confirmingGet(credentialId);
+      const prfOutput = assertionCredential ? readPrfFirst(assertionCredential) : undefined;
+      // Without PRF output only a password registration goes on, and only when create() gave none either.
+      const passwordAccount = !prfOutput && !prfFromCreate && options?.allowPassword === true;
+      if (!assertionCredential || (!prfOutput && !passwordAccount)) {
+        await signalUnknown(credentialId);
+        throw new PrfUnavailableError();
+      }
+      const base = { credentialId, userHandle, attestation, assertion: credentialToJSON(assertionCredential) };
+      if (!prfOutput) return { ...base, attachment, transports };
+      if (prfFromCreate && !equalBytes(prfOutput, prfFromCreate)) {
+        await signalUnknown(credentialId);
+        throw new PrfMismatchError();
+      }
+      const prfSecond = readPrf(assertionCredential, 'second');
+      return { ...base, prfOutput, ...(prfSecond ? { prfSecond } : {}), attachment, transports };
+    }) as PendingSeedPasskey['confirm'];
     return {
       credentialId,
-      async confirm(): Promise<CreatedSeedPasskey> {
-        const { prfOutput, credential: assertionCredential } = await derivePrf(credentialId);
-        if (prfFromCreate && !equalBytes(prfOutput, prfFromCreate)) {
-          await signalUnknown(credentialId);
-          throw new PrfMismatchError();
-        }
-        return {
-          credentialId,
-          userHandle,
-          attestation,
-          assertion: credentialToJSON(assertionCredential),
-          prfOutput,
-          attachment,
-          transports,
-        };
-      },
+      confirm,
       async abort(): Promise<void> {
         await signalUnknown(credentialId);
       },
@@ -228,11 +266,14 @@ export class PasskeyCeremonies {
   }
 
   /** A login assertion with PRF output when the authenticator provides it.
-   * `continueCeremony` is only for a retry inside a ceremony that already ran create(). */
+   * `continueCeremony` skips the user-activation check: only for a retry inside a ceremony that already ran create(),
+   * and for the step-up of a password change, which asks the passkey after its Argon2id derivations. */
   async assert(input: {
     challenge?: Uint8Array;
     credentialId?: Uint8Array;
     continueCeremony?: boolean;
+    /** Also ask for the second PRF output (the imported seeds' slot key): login and unlock only. */
+    withSlotKey?: boolean;
   }): Promise<SeedAssertion> {
     this.requireTopLevelOrigin();
     if (!input.continueCeremony) this.requireActivation();
@@ -240,13 +281,13 @@ export class PasskeyCeremonies {
     const options: CredentialRequestOptions = {
       publicKey: {
         challenge: source(input.challenge ?? randomBytes(32)),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
         userVerification: 'required',
         timeout: TIMEOUT_MS,
         ...(input.credentialId
           ? { allowCredentials: [{ type: 'public-key' as const, id: source(input.credentialId) }] }
           : {}),
-        extensions: { prf: { eval: { first: prfInputV1() } } } as PrfClientInputs,
+        extensions: prfInputs(input.withSlotKey === true),
       },
     };
 
@@ -255,10 +296,12 @@ export class PasskeyCeremonies {
     const credential = result;
     if (!credential) throw new PasskeyError('no-credential', 'The authenticator returned no assertion');
 
+    const prfSecond = readPrf(credential, 'second');
     return {
       credentialId: copy(credential.rawId),
       assertion: credentialToJSON(credential),
       prfOutput: readPrfFirst(credential),
+      ...(prfSecond ? { prfSecond } : {}),
       ...backupFlags((credential.response as AuthenticatorAssertionResponse).authenticatorData),
     };
   }
@@ -268,7 +311,7 @@ export class PasskeyCeremonies {
     try {
       await this.win.PublicKeyCredential?.signalUnknownCredential?.({
         credentialId: bytesToBase64Url(credentialId),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
       });
     } catch {
       // signalling is advisory; a rejection must never break the ceremony
@@ -280,30 +323,23 @@ export class PasskeyCeremonies {
     this.gate.cancelActive();
   }
 
-  /** Tap 2 helper: the confirming `get()` restricted to the new credential; PRF output is mandatory.
+  /** Tap 2 helper: the confirming `get()` restricted to the new credential; the caller checks its PRF output.
    * The gesture that opened tap 1 does not survive that dialog, so this prompt is not gated on it. */
-  private async derivePrf(
-    credentialId: Uint8Array,
-    challenge: Uint8Array,
-  ): Promise<{ prfOutput: Uint8Array; credential: PublicKeyCredential }> {
+  private async confirmingGet(credentialId: Uint8Array, challenge: Uint8Array): Promise<PublicKeyCredential | null> {
     const options: CredentialRequestOptions = {
       publicKey: {
         challenge: source(challenge),
-        rpId: RP_IDS[this.env],
+        rpId: this.rpId,
         allowCredentials: [{ type: 'public-key', id: source(credentialId) }],
         userVerification: 'required',
         timeout: TIMEOUT_MS,
-        extensions: { prf: { eval: { first: prfInputV1() } } } as PrfClientInputs,
+        // The confirming tap of a registration opens the new session: it gives the slot key as well.
+        extensions: prfInputs(true),
       },
     };
     const { result, run } = await this.call((signal) => this.credentials.get(this.withSignal(options, signal)));
     run.checkCurrent();
-    const prfOutput = result ? readPrfFirst(result) : undefined;
-    if (!prfOutput || !result) {
-      await this.signalUnknownCredential(credentialId);
-      throw new PrfUnavailableError();
-    }
-    return { prfOutput, credential: result };
+    return result;
   }
 
   /** Runs one gated WebAuthn call: user gesture, superseding, and the platform-appropriate signal. */
@@ -329,8 +365,8 @@ export class PasskeyCeremonies {
   }
 
   private requireTopLevelOrigin(): void {
-    if (this.win.location.hostname !== RP_IDS[this.env]) {
-      throw new WrongOriginError(this.win.location.hostname, RP_IDS[this.env]);
+    if (this.win.location.hostname !== this.rpId) {
+      throw new WrongOriginError(this.win.location.hostname, this.rpId);
     }
     // `top` is only readable on same-origin pages; a cross-origin access throws and means embedded (NG3).
     try {

@@ -1,4 +1,4 @@
-import { PropsWithChildren, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { PropsWithChildren, createContext, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Utils } from '../utils';
 import {
   SupportIssue,
@@ -40,7 +40,7 @@ export function SupportChatContextProvider(props: PropsWithChildren): JSX.Elemen
   const { getIssues, getIssue, createIssue, createMessage, fetchFileData } = useSupportChat();
 
   const currUnsettledMessageId = useRef(0);
-  const supportIssueRef = useRef<SupportIssue>();
+  const supportIssueRef = useRef<SupportIssue | undefined>(undefined);
   const isLoadingRef = useRef(false);
   // Ref (not state): the interval callback closes once on [sync]; state would go stale and
   // the overlap guard would never see isSyncing flip to true between ticks.

@@ -1,9 +1,15 @@
 import type { WalletApi, WalletBitcoinPrepare } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
+import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { Transaction } from '@scure/btc-signer';
 import { base64 } from '@scure/base';
 import { KeyRing } from '../derivation/keyring';
-import { BitcoinSend, BitcoinSubmitError, estimateBitcoinVsize, verifyBitcoinPrepare } from '../session/bitcoin-send';
+import {
+  BitcoinSend,
+  BitcoinSubmitError,
+  RECEIVE_ADDRESS_COUNT,
+  estimateBitcoinVsize,
+  verifyBitcoinPrepare,
+} from '../index';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
@@ -181,10 +187,11 @@ function fakeApi(prepare: WalletBitcoinPrepare) {
   return {
     bitcoinPrepare: jest.fn(async () => prepare),
     bitcoinSubmit: jest.fn(async () => ({ txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: false })),
+    bitcoinCancelPrepare: jest.fn(async (): Promise<void> => undefined),
     bitcoinAccount: jest.fn(async () => ({})),
     bitcoinFees: jest.fn(async () => ({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2, slow: 1 },
     })),
@@ -317,6 +324,44 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinFees).not.toHaveBeenCalled();
   });
 
+  it('passes the custom fee rate bounds of fees() and of a prepare through (feature customFeeRate)', async () => {
+    const api = fakeApi({ ...serverPrepare(), feeRateLimits: { min: 1, max: 10 } });
+    const fees = {
+      blockchain: 'BitcoinRegtest',
+      source: 'fallback',
+      unit: 'sat/vB',
+      rates: { fast: 2, normal: 2, slow: 1 },
+      custom: { min: 1, max: 10 },
+    };
+    api.bitcoinFees.mockResolvedValueOnce(fees as never);
+    const send = sender(api);
+    await expect(send.fees()).resolves.toEqual(fees);
+    const prepared = await send.prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 2 });
+    expect(prepared.prepare.feeRateLimits).toEqual({ min: 1, max: 10 });
+    expect(prepared.feeRate).toEqual({ satPerVb: 2, exact: true });
+  });
+
+  it('passes the refusal of a custom fee rate outside the bounds on with its user message and bounds', async () => {
+    const api = fakeApi(serverPrepare());
+    const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
+    api.bitcoinPrepare.mockRejectedValueOnce(
+      new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 10),
+    );
+    const error = await sender(api)
+      .prepare({ ...PARAMS, feeRate: undefined, feeRateSatPerVb: 11 })
+      .catch((e: unknown) => e);
+    expect(walletApiRefusal(error)).toEqual({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      userMessage: sentence,
+      retryable: false,
+      min: 1,
+      max: 10,
+    });
+    // Nothing was prepared, so nothing is released.
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
   it('asks for the normal fee rate explicitly when none is chosen', async () => {
     const api = fakeApi(serverPrepare());
     await sender(api).prepare({ ...PARAMS, feeRate: undefined });
@@ -343,11 +388,81 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
+  // wallet-api feature `fiatValues`: `fiat` of the prepare answer reaches the review unchanged, for display only.
+  it('hands the fiat values of the prepare answer to the review unchanged', async () => {
+    const fiat = {
+      chf: { amount: '36.26', fee: '0.32' },
+      usd: { amount: '45.12', fee: '0.40' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: false,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fiat });
+    const confirm = jest.fn(() => true);
+    const result = await sender(api).send(PARAMS, confirm);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ prepare: expect.objectContaining({ fiat }) }));
+    expect(result.prepared.prepare.fiat).toEqual(fiat);
+    expect(result.prepared.summary.fee).toBe(442n);
+  });
+
+  it('checks the PSBT the same way with fiat values: a mismatch is still refused before the review', async () => {
+    const fiat = {
+      chf: { amount: '0.01', fee: '0.00' },
+      sourceTime: '2026-11-27T23:59:55.000Z',
+      stale: true,
+      testValue: true,
+    };
+    const api = fakeApi({ ...serverPrepare(), fee: 441, fiat });
+    const confirm = jest.fn(() => true);
+    await expect(sender(api).send(PARAMS, confirm)).rejects.toMatchObject({ code: 'prepare-mismatch' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
   it('does not sign or submit when the user declines', async () => {
     const api = fakeApi(serverPrepare());
     const send = sender(api);
     await expect(send.send(PARAMS, () => false)).rejects.toMatchObject({ code: 'send-cancelled' });
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    // Its coins are released on wallet-api at once, not kept reserved for the prepare's lifetime.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', serverPrepare().prepareId, undefined);
+  });
+
+  it('releases the prepared payment when the review fails, and keeps the failure', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = sender(api);
+    const closed = new Error('screen closed');
+    await expect(
+      send.send(PARAMS, () => {
+        throw closed;
+      }),
+    ).rejects.toBe(closed);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('still reports a declined payment when wallet-api cannot release it', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinCancelPrepare.mockRejectedValueOnce(new Error('offline'));
+    const send = sender(api);
+    await expect(send.send(PARAMS, () => false)).rejects.toMatchObject({ code: 'send-cancelled' });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a prepared payment with the session token and passes a refusal on', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'wallet-token' });
+    await expect(send.cancel('p-1')).resolves.toBeUndefined();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'p-1', 'wallet-token');
+    const refusal = new Error('409 PrepareAlreadySubmitted');
+    api.bitcoinCancelPrepare.mockRejectedValueOnce(refusal);
+    await expect(send.cancel('p-2')).rejects.toBe(refusal);
+  });
+
+  it('does not release a payment the user confirmed', async () => {
+    const api = fakeApi(serverPrepare());
+    await sender(api).send(PARAMS, CONFIRM);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
   it('refuses to submit a transaction whose txid differs from the prepared one', async () => {
@@ -355,6 +470,8 @@ describe('BitcoinSend', () => {
     const send = sender(api);
     await expect(send.send(PARAMS, CONFIRM)).rejects.toMatchObject({ code: 'txid-mismatch' });
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    // Never signed, so never submitted: its coins are released on wallet-api.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an inflated fee with a matching lower change before asking the user', async () => {
@@ -367,6 +484,8 @@ describe('BitcoinSend', () => {
       code: 'prepare-mismatch',
     });
     expect(confirm).not.toHaveBeenCalled();
+    // A payment this device refuses to sign is released on wallet-api as well.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(2);
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
@@ -405,11 +524,31 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: {} as never,
     });
     await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    // The prepare wallet-api made is never signed: it is released.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', serverPrepare().prepareId, undefined);
+  });
+
+  it('releases the prepare when fees() fails, and passes the failure on', async () => {
+    const api = fakeApi(serverPrepare());
+    const down = new Error('fees unavailable');
+    api.bitcoinFees.mockRejectedValueOnce(down);
+    await expect(sender(api).send(PARAMS, CONFIRM)).rejects.toBe(down);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('passes a refused prepare on without a release, also when fees() fails as well', async () => {
+    const api = fakeApi(serverPrepare());
+    const refused = new Error('422 InsufficientFunds');
+    api.bitcoinPrepare.mockRejectedValueOnce(refused);
+    api.bitcoinFees.mockRejectedValueOnce(new Error('fees unavailable'));
+    await expect(sender(api).prepare(PARAMS)).rejects.toBe(refused);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
   it('accepts a fees() class rate above 1000 sat/vB and bounds the fee by it, not by 1000', async () => {
@@ -417,7 +556,7 @@ describe('BitcoinSend', () => {
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
-        source: 'esplora',
+        source: 'sync',
         unit: 'sat/vB',
         rates: { fast: 1200, normal: 2, slow: 1 },
       });
@@ -446,7 +585,7 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     api.bitcoinFees.mockResolvedValueOnce({
       blockchain: 'BitcoinRegtest',
-      source: 'esplora',
+      source: 'sync',
       unit: 'sat/vB',
       rates: { fast: 5, normal: 2.5, slow: 1 },
     });
@@ -573,6 +712,143 @@ describe('BitcoinSend', () => {
     // Without the mark a new instance knows of no lost answer: a plain 4xx stays a refusal.
     const unmarked = await submitError(sender(api).submit(first.prepared, first.signed));
     expect(unmarked.code).toBe('submit-refused');
+  });
+
+  /** A refusal of a wallet-api that owns the payment life cycle: with its user message and retry hint. */
+  const refusal = (status: number, code: string, retryable: boolean, prepareId?: string) =>
+    new ApiException(status, code, code, undefined, retryable, prepareId, `${code} for the user.`);
+
+  it('takes a refusal with a retry hint as the stored outcome, also after a lost answer', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit
+      .mockRejectedValueOnce(new ApiException(0, 'Network error'))
+      .mockRejectedValueOnce(refusal(422, 'BroadcastRejected', false));
+    const error = await submitError(sender(api).send(PARAMS, CONFIRM));
+    expect(error.code).toBe('submit-refused');
+    expect(error.message).toBe('BroadcastRejected for the user.');
+    expect(error.refusal).toEqual({
+      statusCode: 422,
+      code: 'BroadcastRejected',
+      userMessage: 'BroadcastRejected for the user.',
+      retryable: false,
+    });
+    expect(error.signed.txid).toBe(prepare.txid);
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(2);
+
+    // A new instance that was told of the lost answer gets the same: the service's answer is the outcome.
+    api.bitcoinSubmit.mockReset();
+    api.bitcoinSubmit.mockRejectedValueOnce(refusal(410, 'PrepareExpired', false));
+    const resumed = await submitError(sender(api).submit(error.prepared, error.signed, { outcomeUnknown: true }));
+    expect(resumed.code).toBe('submit-refused');
+    expect(resumed.refusal?.code).toBe('PrepareExpired');
+  });
+
+  it('does not retry a final 5xx that wallet-api marks as not retryable', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinSubmit.mockRejectedValue(refusal(502, 'BroadcastFailed', false));
+    const error = await submitError(sender(api).send(PARAMS, CONFIRM));
+    expect(error.code).toBe('submit-refused');
+    expect(error.refusal).toMatchObject({ code: 'BroadcastFailed', retryable: false });
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a retryable 5xx refusal, and refuses a retryable 4xx at once with its retry hint', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit
+      .mockRejectedValueOnce(refusal(503, 'SpendLockBusy', true))
+      .mockResolvedValueOnce({ txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: false });
+    await expect(sender(api).send(PARAMS, CONFIRM)).resolves.toMatchObject({ txid: prepare.txid });
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(2);
+
+    const blocked = fakeApi(prepare);
+    blocked.bitcoinSubmit.mockRejectedValue(refusal(409, 'PaymentUnresolved', true, 'other-prepare'));
+    const error = await submitError(sender(blocked).send(PARAMS, CONFIRM));
+    expect(error.code).toBe('submit-refused');
+    expect(error.refusal).toEqual({
+      statusCode: 409,
+      code: 'PaymentUnresolved',
+      userMessage: 'PaymentUnresolved for the user.',
+      retryable: true,
+      prepareId: 'other-prepare',
+    });
+    expect(blocked.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the amount rule to wallet-api: 0 is sent, and its refusal carries the user message', async () => {
+    const api = fakeApi(serverPrepare());
+    api.bitcoinPrepare.mockRejectedValueOnce(
+      new ApiException(400, 'AmountInvalid', 'AmountInvalid', undefined, false, undefined, 'Enter a valid amount.'),
+    );
+    const error = await sender(api)
+      .prepare({ ...PARAMS, amount: 0 })
+      .catch((e) => e);
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      expect.objectContaining({ amount: '0' }),
+      undefined,
+    );
+    expect(walletApiRefusal(error)).toMatchObject({ code: 'AmountInvalid', userMessage: 'Enter a valid amount.' });
+    // A negative or fractional amount is no amount in sats at all: refused on this device before any request.
+    for (const amount of [-1, 1.5]) {
+      await expect(sender(api).prepare({ ...PARAMS, amount })).rejects.toMatchObject({ code: 'invalid-amount' });
+    }
+    expect(api.bitcoinPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a lost answer unknown when a retryable refusal follows that says nothing about this payment', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit
+      .mockRejectedValueOnce(new ApiException(0, 'Network error'))
+      .mockRejectedValueOnce(refusal(409, 'PaymentUnresolved', true, 'other-prepare'));
+    const send = sender(api);
+    const error = await submitError(send.send(PARAMS, CONFIRM));
+    // The first attempt may still be queued once the other payment left `queued`: not "nothing was sent".
+    expect(error.code).toBe('submit-unknown');
+    expect(error.refusal).toMatchObject({ code: 'PaymentUnresolved', retryable: true, prepareId: 'other-prepare' });
+    // The lost answer is still remembered: a later 4xx without retryable stays unknown too.
+    api.bitcoinSubmit.mockReset();
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(401, 'SessionInvalid', 'SessionInvalid'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-unknown');
+    // A final refusal is the stored outcome and ends the memory.
+    api.bitcoinSubmit.mockRejectedValueOnce(refusal(410, 'PrepareExpired', false));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-refused');
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(401, 'SessionInvalid', 'SessionInvalid'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-refused');
+  });
+
+  it('reads the outcome of a payment by its prepare id alone', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    api.bitcoinSubmit.mockResolvedValueOnce({
+      txid: prepare.txid,
+      prepareId: prepare.prepareId,
+      alreadySubmitted: true,
+      status: 'queued',
+    });
+    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'session' });
+    await expect(send.outcome(prepare.prepareId)).resolves.toMatchObject({ status: 'queued', alreadySubmitted: true });
+    expect(api.bitcoinSubmit).toHaveBeenCalledWith('BitcoinRegtest', { prepareId: prepare.prepareId }, 'session');
+  });
+
+  it('asks wallet-api for the receive scan with the first 50 receive addresses of this device', async () => {
+    const api = fakeApi(serverPrepare());
+    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'session' });
+    await send.receiveAccount();
+    await send.receiveAccount(10);
+    const [[, first, token], [, second]] = api.bitcoinAccount.mock.calls as unknown as [
+      string,
+      { receiveAddresses: string[]; historyLimit?: number },
+      string,
+    ][];
+    expect(RECEIVE_ADDRESS_COUNT).toBe(50);
+    expect(first.receiveAddresses).toHaveLength(RECEIVE_ADDRESS_COUNT);
+    expect(first.receiveAddresses.slice(0, 2)).toEqual([RECEIVE0, RECEIVE1]);
+    expect(first.historyLimit).toBeUndefined();
+    expect(token).toBe('session');
+    expect(second).toEqual({ receiveAddresses: first.receiveAddresses, historyLimit: 10 });
   });
 
   it('keeps prepared and signed when the server answers the submit with another txid', async () => {

@@ -1,0 +1,315 @@
+// Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call"): a
+// missing export fails these tests.
+import {
+  ApiException,
+  DfxHttpClient,
+  WalletApi,
+  WalletApiUrl,
+  isWalletFeatureDisabled,
+  walletReceiptQuery,
+  type WalletApiErrorCode,
+  type WalletAssetRegistry,
+  type WalletList,
+  type WalletListQuery,
+  type WalletPassphraseSlotRequest,
+  type WalletPortfolio,
+  type WalletPortfolioHistory,
+  type WalletPrivateKeyWalletRequest,
+  type WalletSeedPasswordRequest,
+  type WalletSeedRequest,
+  type WalletSeedState,
+} from '../index';
+
+function createMockHttpClient(resolve?: unknown) {
+  const request = jest.fn().mockImplementation(() => Promise.resolve(resolve));
+  return { request } as unknown as DfxHttpClient & { request: jest.Mock };
+}
+
+function lastCall(mock: ReturnType<typeof createMockHttpClient>) {
+  const calls = mock.request.mock.calls;
+  return calls[calls.length - 1][0];
+}
+
+const PASSPHRASE_SLOT: WalletPassphraseSlotRequest = {
+  v: 1,
+  id: '0193002d-0000-7000-8000-000000000002',
+  kind: 'passphrase',
+  kdf: {
+    name: 'argon2id',
+    version: 19,
+    memoryKiB: 65536,
+    iterations: 3,
+    parallelism: 1,
+    salt: 'AAAAAAAAAAAAAAAAAAAAAA',
+  },
+  nonce: 'bm9uY2Vub25jZW5v',
+  wrappedKey: 'd3JhcHBlZA',
+};
+
+const PAYLOAD = { v: 1 as const, alg: 'A256GCM' as const, nonce: 'bm9uY2Vub25jZW5v', ciphertext: 'Y2lwaGVy' };
+
+describe('WalletApi asset registry, portfolio and receipts', () => {
+  it('loads the asset registry without any token', async () => {
+    const registry: WalletAssetRegistry = { networks: [], assets: [], updatedAt: '2026-12-07T00:00:00.000Z' };
+    const mock = createMockHttpClient(registry);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    await expect(api.assets()).resolves.toBe(registry);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/assets', method: 'GET', token: false });
+  });
+
+  it('reads the portfolio and its history with the wallet session, explicit token first', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+
+    await api.portfolio('chf');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/portfolio?currency=chf', method: 'GET', token: 'wallet-token' });
+    await api.portfolioHistory('eur', '1w', 'other');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/portfolio/history?currency=eur&period=1w',
+      method: 'GET',
+      token: 'other',
+    });
+  });
+
+  it('downloads a receipt as a file with the encoded query', async () => {
+    const mock = createMockHttpClient({ data: 'pdf', headers: {} });
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    const txid = 'ab'.repeat(32);
+
+    await api.bitcoinTransactionReceipt('Bitcoin', txid, { currency: 'chf' });
+    expect(lastCall(mock)).toEqual({
+      url: `wallet/bitcoin/Bitcoin/transactions/${txid}/receipt?currency=chf`,
+      method: 'GET',
+      responseType: 'blob',
+      token: 'wallet-token',
+    });
+    await api.bitcoinTransactionReceipt('BitcoinRegtest', txid, { currency: 'usd', language: 'de', importId: 'a b' });
+    expect(lastCall(mock).url).toBe(
+      `wallet/bitcoin/BitcoinRegtest/transactions/${txid}/receipt?currency=usd&language=de&importId=a%20b`,
+    );
+  });
+
+  it('keeps a hostile txid inside wallet/ and builds no request', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    await expect(api.bitcoinTransactionReceipt('Bitcoin', '..', { currency: 'chf' })).rejects.toThrow(
+      'Path segment leaves wallet-api',
+    );
+    expect(mock.request).not.toHaveBeenCalled();
+    expect(WalletApiUrl.bitcoinTransactionReceipt('Bitcoin', 'a/../b')).toBe(
+      'wallet/bitcoin/Bitcoin/transactions/a%2F..%2Fb/receipt',
+    );
+  });
+
+  it('builds the receipt query from the given fields only', () => {
+    expect(walletReceiptQuery({ currency: 'chf' })).toBe('?currency=chf');
+    expect(walletReceiptQuery({ currency: 'eur', importId: '&x=1' })).toBe('?currency=eur&importId=%26x%3D1');
+  });
+
+  it('receives the PDF through the real HTTP client', async () => {
+    const pdf = new Blob(['%PDF-1.7']);
+    const fetchFn = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/pdf']]),
+      blob: async () => pdf,
+    }));
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: 'https://api.example/v1', fetchFn: fetchFn as never }));
+    const file = await api.bitcoinTransactionReceipt('Bitcoin', 'ab'.repeat(32), { currency: 'chf' }, 't');
+    expect(file).toEqual({ data: pdf, headers: { 'content-type': 'application/pdf' } });
+    expect(fetchFn).toHaveBeenCalledWith(
+      `https://api.example/v1/wallet/bitcoin/Bitcoin/transactions/${'ab'.repeat(32)}/receipt?currency=chf`,
+      expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer t' }) }),
+    );
+  });
+});
+
+describe('WalletApi password wallet', () => {
+  it('sends seedProtection only when given', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    await api.registerFinish({ challengeId: 'c', response: { id: 'r' }, seedProtection: 'password' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/register/finish',
+      method: 'POST',
+      data: { challengeId: 'c', response: { id: 'r' }, seedProtection: 'password' },
+      token: false,
+    });
+  });
+
+  it('uses the seed routes with the wallet session', async () => {
+    const state: WalletSeedState = { seedProtection: 'password', walletSeed: null };
+    const mock = createMockHttpClient(state);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+
+    await expect(api.walletSeed()).resolves.toBe(state);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/seed', method: 'GET', token: 'wallet-token' });
+
+    const seed: WalletSeedRequest = { id: 's', payload: PAYLOAD, slots: [PASSPHRASE_SLOT] };
+    await api.storeWalletSeed(seed);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/seed', method: 'POST', data: seed, token: 'wallet-token' });
+
+    await api.seedPasswordBegin('explicit');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/seed/password/begin', method: 'POST', token: 'explicit' });
+
+    const change: WalletSeedPasswordRequest = {
+      slots: [{ secretId: 's', slot: PASSPHRASE_SLOT }],
+      challengeId: 'c',
+      response: { id: 'r' },
+    };
+    await api.changeSeedPassword(change);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/seed/password',
+      method: 'POST',
+      data: change,
+      token: 'wallet-token',
+    });
+  });
+
+  it('adds a passphrase slot to an imported seed', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    await api.addImportedSeedSlot('i', PASSPHRASE_SLOT, 't');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/imported-seeds/i/slots',
+      method: 'POST',
+      data: PASSPHRASE_SLOT,
+      token: 't',
+    });
+  });
+});
+
+describe('WalletApi wallet management', () => {
+  it('uses every wallet route with the wallet session', async () => {
+    const list: WalletList = { items: [] };
+    const mock = createMockHttpClient(list);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+
+    await expect(api.wallets()).resolves.toBe(list);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
+
+    const xpubs: WalletListQuery = { kind: 'xpub', blockchain: 'BitcoinTestnet4' };
+    await expect(api.wallets(undefined, xpubs)).resolves.toBe(list);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets?kind=xpub&blockchain=BitcoinTestnet4',
+      method: 'GET',
+      token: 'wallet-token',
+    });
+    await api.wallets('other-token', { kind: 'address' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?kind=address', method: 'GET', token: 'other-token' });
+    await api.wallets(undefined, { blockchain: 'Bitcoin' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets?blockchain=Bitcoin', method: 'GET', token: 'wallet-token' });
+    await api.wallets(undefined, {});
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets', method: 'GET', token: 'wallet-token' });
+
+    const addresses = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'] };
+    await api.createAddressWallet(addresses);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/addresses',
+      method: 'POST',
+      data: addresses,
+      token: 'wallet-token',
+    });
+
+    const xpub = { blockchain: 'Bitcoin' as const, extendedKey: 'xpub', scriptType: 'wpkh' as const };
+    await api.createXpubWallet(xpub);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/xpub', method: 'POST', data: xpub, token: 'wallet-token' });
+
+    const privateKey: WalletPrivateKeyWalletRequest = {
+      id: 'k',
+      payload: PAYLOAD,
+      slots: [PASSPHRASE_SLOT],
+      blockchain: 'Bitcoin',
+      publicKey: '02'.padEnd(66, '1'),
+    };
+    await api.createPrivateKeyWallet(privateKey, 'other');
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/private-key',
+      method: 'POST',
+      data: privateKey,
+      token: 'other',
+    });
+
+    await api.addWalletSlot('k', PASSPHRASE_SLOT);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/k/slots',
+      method: 'POST',
+      data: PASSPHRASE_SLOT,
+      token: 'wallet-token',
+    });
+    await api.deleteWalletSlot('k', 's');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/k/slots/s/delete', method: 'POST', token: 'wallet-token' });
+    await api.deleteWallet('k');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/k/delete', method: 'POST', token: 'wallet-token' });
+  });
+
+  it('keeps caller ids inside wallet/', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    await expect(api.deleteWallet('..')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.deleteWalletSlot('k', '.')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.addWalletSlot('..', PASSPHRASE_SLOT)).rejects.toThrow('Path segment leaves wallet-api');
+    expect(mock.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('isWalletFeatureDisabled', () => {
+  it('reads the switched-off feature by its code from a real wallet-api answer', async () => {
+    const fetchFn = jest.fn(async () => ({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'Feature disabled' }),
+    }));
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: 'https://api.example/v1', fetchFn: fetchFn as never }));
+    const error = await api.portfolio('chf', 't').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiException);
+    expect(isWalletFeatureDisabled(error)).toBe(true);
+    const code: WalletApiErrorCode = 'WalletFeatureDisabled';
+    expect((error as ApiException).code).toBe(code);
+  });
+
+  it('passes the refusal of a wrong wallet list filter on by its code', async () => {
+    const fetchFn = jest.fn(async () => ({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      json: async () => ({ statusCode: 400, code: 'WalletFilterInvalid', message: 'Invalid filter' }),
+    }));
+    const api = new WalletApi(new DfxHttpClient({ apiUrl: 'https://api.example/v1', fetchFn: fetchFn as never }));
+    const error = await api.wallets('t', { kind: 'xpub' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiException);
+    const code: WalletApiErrorCode = 'WalletFilterInvalid';
+    expect((error as ApiException).code).toBe(code);
+    expect(isWalletFeatureDisabled(error)).toBe(false);
+  });
+
+  it('is false for every other value', () => {
+    for (const value of [undefined, null, 'WalletFeatureDisabled', 403, { code: 'WalletFamilyDisabled' }, {}]) {
+      expect(isWalletFeatureDisabled(value)).toBe(false);
+    }
+    expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
+  });
+
+  it('types the portfolio answers with unknown values as null', () => {
+    const portfolio: WalletPortfolio = {
+      currency: 'chf',
+      state: 'syncing',
+      syncedAt: null,
+      pricesSyncedAt: '2026-12-07T11:59:40.000Z',
+      pricesStale: false,
+      testValue: false,
+      total: null,
+      assets: [
+        { assetId: 'Bitcoin:BTC', source: 'chain', balance: null, value: null, state: 'syncing', testValue: false },
+      ],
+    };
+    const history: WalletPortfolioHistory = { ...portfolio, period: '1d', points: [{ time: 1, value: null }] };
+    expect(history.points[0].value).toBeNull();
+  });
+});

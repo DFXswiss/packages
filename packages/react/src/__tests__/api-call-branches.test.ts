@@ -139,7 +139,80 @@ describe('useApi responses', () => {
       statusCode: 400,
       message: 'bad',
       code: 'Bad',
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
     });
+
+    // A wallet-api refusal of the payment routes keeps its retry hint, its payment and its user sentence.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'PaymentUnresolved',
+          code: 'PaymentUnresolved',
+          retryable: true,
+          prepareId: 'p-1',
+          userMessage: 'Another payment is being sent.',
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'PaymentUnresolved',
+      code: 'PaymentUnresolved',
+      retryable: true,
+      prepareId: 'p-1',
+      userMessage: 'Another payment is being sent.',
+    });
+    // Fields of another type are not taken.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'x',
+          code: 'X',
+          retryable: 'yes',
+          prepareId: 1,
+          userMessage: 2,
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
+    });
+
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) keeps the integer bounds of a custom fee rate.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          statusCode: 422,
+          message: 'FeeRateOutOfRange',
+          code: 'FeeRateOutOfRange',
+          retryable: false,
+          userMessage: 'Not possible.',
+          min: 1,
+          max: 15,
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'FeeRateOutOfRange',
+      min: 1,
+      max: 15,
+    });
+    mockFetch.mockResolvedValueOnce(
+      response({ ok: false, status: 422, json: async () => ({ statusCode: 422, message: 'x', min: 1.5, max: '9' }) }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 
     mockFetch.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),

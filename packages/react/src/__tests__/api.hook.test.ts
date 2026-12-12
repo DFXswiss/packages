@@ -12,6 +12,11 @@ jest.mock('../contexts/auth.context', () => ({
 }));
 
 import { useApi } from '../hooks/api.hook';
+import { CallConfig, useApi as useApiFromRoot } from '../index';
+
+// The headers option is public API: a consumer types it through the package root.
+const typedThroughRoot: Pick<CallConfig, 'headers'> = { headers: { 'Idempotency-Key': 'typed-through-root-01' } };
+void typedThroughRoot;
 
 describe('useApi', () => {
   const originalFetch = globalThis.fetch;
@@ -93,5 +98,87 @@ describe('useApi', () => {
     expect((firstInit.headers as Record<string, string>).Authorization).toBe('Bearer stored-session');
     expect((retryInit.headers as Record<string, string>).Authorization).toBe('Bearer refreshed-session');
     expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
+  describe('headers of a call', () => {
+    beforeEach(() => {
+      mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => ({ id: 7 }) });
+    });
+
+    it('sends the headers of the call next to its own', async () => {
+      const api = useApiFromRoot();
+
+      await expect(
+        api.call({
+          url: 'fiatBalance/buy',
+          method: 'POST',
+          data: { amount: 1 },
+          headers: { 'Idempotency-Key': '0b7e2a51-5f4e-4c1b-9d6a-3f1e8c2d4b7a' },
+        }),
+      ).resolves.toEqual({ id: 7 });
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      expect(init.headers).toEqual({
+        'Idempotency-Key': '0b7e2a51-5f4e-4c1b-9d6a-3f1e8c2d4b7a',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer stored-session',
+      });
+      expect(init.body).toBe(JSON.stringify({ amount: 1 }));
+    });
+
+    it('never lets a header of the call replace Authorization or Content-Type, in any case', async () => {
+      const api = useApiFromRoot();
+
+      await api.call({
+        url: 'fiatBalance/payout',
+        method: 'POST',
+        data: {},
+        headers: {
+          authorization: 'Bearer other',
+          'CONTENT-TYPE': 'text/plain',
+          Authorization: 'Bearer other',
+          'Idempotency-Key': 'key-of-the-payout-0001',
+        },
+      });
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      expect(init.headers).toEqual({
+        'Idempotency-Key': 'key-of-the-payout-0001',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer stored-session',
+      });
+    });
+
+    it('sends only its own headers when the call has none', async () => {
+      const api = useApiFromRoot();
+
+      await api.call({ url: 'user', method: 'GET', noJson: true, token: false });
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      expect(init.headers).toEqual({ Authorization: '' });
+    });
+
+    it('keeps the headers of the call when a 401 is retried with the refreshed token', async () => {
+      mockGetAuthToken.mockReturnValueOnce('stored-session').mockReturnValue('refreshed-session');
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ statusCode: 401, message: 'Unauthorized' }),
+      });
+      const api = useApiFromRoot();
+
+      await api.call({
+        url: 'fiatBalance/buy',
+        method: 'POST',
+        data: {},
+        headers: { 'Idempotency-Key': 'same-key-0123456789' },
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const retryInit = mockFetch.mock.calls[1][1] as RequestInit;
+      expect((retryInit.headers as Record<string, string>)['Idempotency-Key']).toBe('same-key-0123456789');
+      expect((retryInit.headers as Record<string, string>).Authorization).toBe('Bearer refreshed-session');
+    });
   });
 });

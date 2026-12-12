@@ -3,6 +3,27 @@ import { DfxHttpClient } from '../client/DfxHttpClient';
 import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 import { TfaLevel } from '../definitions/kyc';
+import { DfxApiClient } from '../index';
+import type { AuthenticateParams, SignMessage } from '../index';
+
+// A client built through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
+function createRootClient(responses: unknown[]) {
+  let callIndex = 0;
+  const fetchFn = jest
+    .fn()
+    .mockImplementation(() =>
+      Promise.resolve({ ok: true, status: 200, json: async () => responses[callIndex++] } as unknown as Response),
+    );
+  const client = new DfxApiClient({ apiUrl: 'https://api.dfx.swiss/v1', fetchFn });
+  const requests = () =>
+    fetchFn.mock.calls.map(([url, init]: [string, RequestInit]) => ({
+      url,
+      method: init.method,
+      headers: init.headers as Record<string, string>,
+      body: init.body !== undefined ? JSON.parse(init.body as string) : undefined,
+    }));
+  return { client, requests };
+}
 
 function createMockHttpClient(responses: Array<{ resolve?: any; reject?: any }>) {
   let callIndex = 0;
@@ -127,6 +148,65 @@ describe('AuthApi', () => {
         method: 'GET',
         token: false,
       });
+    });
+
+    it('returns the sign message with the sign-in challenge and its expiry', async () => {
+      const response: SignMessage = {
+        message: 'sign this',
+        challenge: 'sign this_Valid_until:_2026-12-04T10:05:00.000Z_Nonce:_abc',
+        challengeExpiryDate: '2026-12-04T10:05:00.000Z',
+      };
+      const { client, requests } = createRootClient([response]);
+      client.setToken('session-token');
+
+      await expect(client.auth.getSignInfo('bc1 q&x')).resolves.toEqual(response);
+      expect(requests()).toEqual([
+        {
+          url: 'https://api.dfx.swiss/v1/auth/signMessage?address=bc1%20q%26x',
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          body: undefined,
+        },
+      ]);
+    });
+
+    it('returns the sign message without a challenge from an API that issues none', async () => {
+      const { client } = createRootClient([{ message: 'sign this' }]);
+
+      await expect(client.auth.getSignInfo('0x123')).resolves.toEqual({ message: 'sign this' });
+    });
+
+    it('sends the challenge with authenticate, sign in and sign up', async () => {
+      const { client, requests } = createRootClient([{ accessToken: 'a' }, { accessToken: 'b' }, { accessToken: 'c' }]);
+      const params: AuthenticateParams = { address: '0x123', signature: '0xabc', challenge: 'the challenge' };
+
+      await expect(client.auth.authenticate(params)).resolves.toEqual({ accessToken: 'a' });
+      await expect(client.auth.signIn(params)).resolves.toEqual({ accessToken: 'b' });
+      await expect(client.auth.signUp(params)).resolves.toEqual({ accessToken: 'c' });
+
+      expect(requests().map(({ url, method, body }) => [url, method, body])).toEqual([
+        ['https://api.dfx.swiss/v1/auth', 'POST', { address: '0x123', signature: '0xabc', challenge: 'the challenge' }],
+        [
+          'https://api.dfx.swiss/v1/auth/signIn',
+          'POST',
+          { address: '0x123', signature: '0xabc', challenge: 'the challenge' },
+        ],
+        [
+          'https://api.dfx.swiss/v1/auth/signUp',
+          'POST',
+          { address: '0x123', signature: '0xabc', challenge: 'the challenge' },
+        ],
+      ]);
+    });
+
+    it('leaves the challenge out of the body when none or an empty one is given', async () => {
+      const { client, requests } = createRootClient([{ accessToken: 'a' }, { accessToken: 'b' }]);
+
+      await client.auth.authenticate({ address: '0x123', signature: '0xabc' });
+      await client.auth.signIn({ address: '0x123', signature: '0xabc', challenge: '' });
+
+      expect(requests()[0].body).not.toHaveProperty('challenge');
+      expect(requests()[1].body).not.toHaveProperty('challenge');
     });
 
     it('signs in without a session token', async () => {

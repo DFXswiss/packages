@@ -171,7 +171,88 @@ describe('DfxHttpClient', () => {
       message: 'merged',
       code: 'Merged',
       switchToCode: 'abc',
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
     });
+
+    // wallet-api's refusals of the payment routes carry a retry hint, and PaymentUnresolved the payment.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'PaymentUnresolved',
+          userMessage: 'Another payment is being sent.',
+          code: 'PaymentUnresolved',
+          retryable: true,
+          prepareId: 'p-1',
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'PaymentUnresolved',
+      userMessage: 'Another payment is being sent.',
+      code: 'PaymentUnresolved',
+      retryable: true,
+      prepareId: 'p-1',
+    });
+    // Fields of another type are not taken.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'x',
+          code: 'X',
+          retryable: 'true',
+          prepareId: 7,
+          userMessage: 1,
+        }),
+      }),
+    );
+    const odd = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(odd.retryable).toBeUndefined();
+    expect(odd.prepareId).toBeUndefined();
+    expect(odd.userMessage).toBeUndefined();
+
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the integer bounds of a custom fee rate.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          statusCode: 422,
+          message: 'FeeRateOutOfRange',
+          userMessage: 'Not possible.',
+          code: 'FeeRateOutOfRange',
+          retryable: false,
+          min: 1,
+          max: 15,
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      retryable: false,
+      min: 1,
+      max: 15,
+    });
+    // Bounds that are no integer are not taken.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({ statusCode: 422, message: 'x', code: 'X', min: '1', max: 1.5 }),
+      }),
+    );
+    const bounds = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(bounds.min).toBeUndefined();
+    expect(bounds.max).toBeUndefined();
 
     fetchFn.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),
