@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.16...@dfx.swiss/wallet@1.0.0-beta.17) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
 # [1.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.15...@dfx.swiss/wallet@1.0.0-beta.16) (2026-12-12)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

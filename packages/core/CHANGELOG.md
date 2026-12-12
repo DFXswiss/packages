@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.10...@dfx.swiss/core@1.0.0-beta.11) (2026-12-12)
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
 # [1.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.9...@dfx.swiss/core@1.0.0-beta.10) (2026-12-12)
 
 ### Features

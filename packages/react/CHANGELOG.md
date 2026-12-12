@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.12...@dfx.swiss/react@1.12.0-beta.13) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
 # [1.12.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.11...@dfx.swiss/react@1.12.0-beta.12) (2026-12-12)
 
 **Note:** Version bump only for package @dfx.swiss/react
