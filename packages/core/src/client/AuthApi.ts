@@ -1,4 +1,14 @@
-import { AuthUrl, AuthWalletType, SignMessage, SignIn, LnurlAuth, LnurlAuthStatus } from '../definitions/auth';
+import {
+  AuthUrl,
+  AuthWalletType,
+  SignMessage,
+  SignIn,
+  LnurlAuth,
+  LnurlAuthStatus,
+  MailLoginCode,
+  AccountMergePreview,
+  AccountMergeConfirmation,
+} from '../definitions/auth';
 import { ApiException } from '../definitions/error';
 import { TfaLevel, TfaSetup } from '../definitions/kyc';
 import { Utils } from '../utils';
@@ -84,6 +94,29 @@ export class AuthApi {
     });
   }
 
+  async requestMailLoginCode(
+    mail: string,
+    redirectUri?: string,
+    recommendationCode?: string,
+    wallet?: string,
+  ): Promise<MailLoginCode> {
+    return this.http.request({
+      url: AuthUrl.signInWithMail,
+      method: 'POST',
+      data: { mail, redirectUri, recommendationCode, wallet, withCode: true },
+      token: false,
+    });
+  }
+
+  async signInWithMailCode(secret: string, code: string): Promise<SignIn> {
+    return this.http.request({
+      url: AuthUrl.signInWithMailCode,
+      method: 'POST',
+      data: { secret, code },
+      token: false,
+    });
+  }
+
   async check2fa(level?: TfaLevel): Promise<TfaSetup> {
     const query = Utils.buildQuery({ level });
     return this.http.request<TfaSetup>({ url: `${AuthUrl.tfa}${query}`, method: 'GET' });
@@ -109,6 +142,22 @@ export class AuthApi {
       method: 'GET',
       token: false,
     });
+  }
+
+  /** Read-only preview of an account merge request; needs no login. */
+  async getMergePreview(code: string): Promise<AccountMergePreview> {
+    const query = Utils.buildQuery({ code });
+    return this.http.request<AccountMergePreview>({ url: `${AuthUrl.merge}${query}`, method: 'GET', token: false });
+  }
+
+  /** Confirms an account merge request; sends the session token when there is one. */
+  async confirmMerge(code: string): Promise<AccountMergeConfirmation> {
+    return this.http.request<AccountMergeConfirmation>({ url: AuthUrl.mergeConfirm, method: 'POST', data: { code } });
+  }
+
+  /** Rejects an account merge request; needs no login. */
+  async rejectMerge(code: string): Promise<void> {
+    return this.http.request({ url: AuthUrl.mergeReject, method: 'POST', data: { code }, token: false });
   }
 
   private buildSignUpParams(params: AuthenticateParams): SignUpRequest {

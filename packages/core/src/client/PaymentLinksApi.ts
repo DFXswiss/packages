@@ -14,6 +14,7 @@ import {
   PaymentLinkPos,
   PaymentStandard,
   PaymentStandardType,
+  PaymentLinkMerchantInfo,
 } from '../definitions/route';
 import { CustomFile } from '../definitions/file';
 import { Utils } from '../utils';
@@ -114,5 +115,15 @@ export class PaymentLinksApi {
   async getHistory(params: PaymentLinkHistoryQuery): Promise<PaymentLinkHistory[]> {
     const query = Utils.buildQuery({ ...params });
     return this.http.request<PaymentLinkHistory[]>({ url: `${PaymentLinksUrl.history}${query}`, method: 'GET' });
+  }
+
+  /** The public merchant info of a route, given by route id or label. Public - no session needed. */
+  async getMerchantInfo(route: string): Promise<PaymentLinkMerchantInfo> {
+    const query = Utils.buildQuery({ route });
+    return this.http.request<PaymentLinkMerchantInfo>({
+      url: `${PaymentLinksUrl.merchant}${query}`,
+      method: 'GET',
+      token: false,
+    });
   }
 }

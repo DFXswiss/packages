@@ -5,8 +5,10 @@ import {
   PaymentLinkPayResponse,
   PaymentLinkPaymentStatus,
   PaymentStandardType,
+  ResponseType,
   hasPaymentQuote,
-} from '../definitions/route';
+} from '../index';
+import type { PaymentLinkHistoryQuery, PaymentLinkPaymentQuery, PaymentStandard } from '../index';
 
 function createMockHttpClient(response?: any) {
   const requestMock = jest.fn().mockResolvedValue(response);
@@ -35,10 +37,13 @@ const requestBase = {
 describe('PaymentLinksApi pay flow', () => {
   describe('getStandards', () => {
     it('reads the public standard list without a token', async () => {
-      const mockHttp = createMockHttpClient([]);
+      const standards: PaymentStandard[] = [
+        { id: PaymentStandardType.OPEN_CRYPTO_PAY, label: 'OpenCryptoPay', description: 'Open standard' },
+      ];
+      const mockHttp = createMockHttpClient(standards);
       const api = new PaymentLinksApi(mockHttp);
 
-      await api.getStandards();
+      await expect(api.getStandards()).resolves.toEqual(standards);
 
       expect(mockHttp.request).toHaveBeenCalledWith({
         url: 'paymentLink/standard',
@@ -92,7 +97,8 @@ describe('PaymentLinksApi pay flow', () => {
       const mockHttp = createMockHttpClient({});
       const api = new PaymentLinksApi(mockHttp);
 
-      await api.confirmPayment({ externalPaymentId: 'p1', key: 'k' });
+      const query: PaymentLinkPaymentQuery = { externalPaymentId: 'p1', key: 'k' };
+      await api.confirmPayment(query);
 
       expect(mockHttp.request).toHaveBeenCalledWith({
         url: 'paymentLink/payment/confirm?externalPaymentId=p1&key=k',
@@ -106,11 +112,12 @@ describe('PaymentLinksApi pay flow', () => {
       const mockHttp = createMockHttpClient([]);
       const api = new PaymentLinksApi(mockHttp);
 
-      await api.getHistory({
+      const query: PaymentLinkHistoryQuery = {
         externalLinkId: 'ext1',
         status: [PaymentLinkPaymentStatus.PENDING, PaymentLinkPaymentStatus.COMPLETED],
         from: new Date('2026-01-01T00:00:00.000Z'),
-      });
+      };
+      await api.getHistory(query);
 
       expect(mockHttp.request).toHaveBeenCalledWith({
         url: 'paymentLink/history?externalLinkId=ext1&status=Pending,Completed&from=2026-01-01T00%3A00%3A00.000Z',
@@ -126,6 +133,77 @@ describe('PaymentLinksApi pay flow', () => {
 
       expect(mockHttp.request).toHaveBeenCalledWith({ url: 'paymentLink/history', method: 'GET' });
     });
+  });
+});
+
+describe('PaymentLinksApi link management', () => {
+  it('lists links with and without a filter', async () => {
+    const mockHttp = createMockHttpClient([]);
+    const api = new PaymentLinksApi(mockHttp);
+
+    await api.list();
+    await api.list({ externalLinkId: 'ext1' });
+
+    expect(mockHttp.request.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      { url: 'paymentLink', method: 'GET' },
+      { url: 'paymentLink?externalLinkId=ext1', method: 'GET' },
+    ]);
+  });
+
+  it('creates, updates and assigns a link', async () => {
+    const mockHttp = createMockHttpClient({});
+    const api = new PaymentLinksApi(mockHttp);
+
+    await api.create({ label: 'Shop' } as never);
+    await api.update({ linkId: '7' }, { label: 'Shop 2' } as never);
+    await api.assign({ linkId: '7' }, { externalId: 'e' } as never);
+
+    expect(mockHttp.request.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      { url: 'paymentLink', method: 'POST', data: { label: 'Shop' } },
+      { url: 'paymentLink?linkId=7', method: 'PUT', data: { label: 'Shop 2' } },
+      { url: 'paymentLink/assign?linkId=7', method: 'PUT', data: { externalId: 'e' } },
+    ]);
+  });
+
+  it('reads the recipient and reads and writes the config', async () => {
+    const mockHttp = createMockHttpClient({});
+    const api = new PaymentLinksApi(mockHttp);
+
+    await api.getRecipient('r1');
+    await api.getConfig();
+    await api.updateConfig({ standards: [] } as never);
+
+    expect(mockHttp.request.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      { url: 'paymentLink/recipient?id=r1', method: 'GET' },
+      { url: 'paymentLink/config', method: 'GET' },
+      { url: 'paymentLink/config', method: 'PUT', data: { standards: [] } },
+    ]);
+  });
+
+  it('creates and cancels a payment', async () => {
+    const mockHttp = createMockHttpClient({});
+    const api = new PaymentLinksApi(mockHttp);
+
+    await api.createPayment({ linkId: '7' }, { amount: 1 } as never);
+    await api.cancelPayment({ linkId: '7' });
+
+    expect(mockHttp.request.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      { url: 'paymentLink/payment?linkId=7', method: 'POST', data: { amount: 1 } },
+      { url: 'paymentLink/payment?linkId=7', method: 'DELETE' },
+    ]);
+  });
+
+  it('loads the stickers as a blob and creates a POS link', async () => {
+    const mockHttp = createMockHttpClient({});
+    const api = new PaymentLinksApi(mockHttp);
+
+    await api.getStickers({ route: 'r1' });
+    await api.createPos({ linkId: '7' });
+
+    expect(mockHttp.request.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      { url: 'paymentLink/stickers?route=r1', method: 'GET', responseType: ResponseType.BLOB },
+      { url: 'paymentLink/pos?linkId=7', method: 'PUT' },
+    ]);
   });
 });
 

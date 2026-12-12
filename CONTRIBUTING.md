@@ -7,9 +7,10 @@ packages to npm:
 - `@dfx.swiss/react`
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
+- `@dfx.swiss/wallet`
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
-`DFXswiss/services`), so breaking changes ripple downstream through those version
+`DFXswiss/app`), so breaking changes ripple downstream through those version
 pins. Keep public APIs stable where possible and flag breaking changes explicitly.
 
 ## Setup
@@ -18,13 +19,14 @@ pins. Keep public APIs stable where possible and flag breaking changes explicitl
 npm install
 ```
 
-Dependencies across the workspace are managed with npm workspaces + Lerna. CI runs on
-Node 16.x (see `.github/workflows/pr.yaml`); `@dfx.swiss/bip322-multisig` additionally
-declares `engines.node >= 18`.
+Dependencies across the workspace are managed with npm workspaces + Lerna. PR CI and
+publishing run on Node 24.x (see `.github/workflows/pr.yaml` and `publish.yaml`); use
+Node 24 locally as well (Lerna 9 requires Node `^20.19 || ^22.12 || >=24`).
+`@dfx.swiss/bip322-multisig` additionally declares `engines.node >= 18`.
 
 ## Build & Test
 
-Commands run across all packages via Lerna (as in CI):
+Commands run across all packages via Lerna (the same tasks CI uses; locally they always cover every package):
 
 ```bash
 npx lerna run lint          # ESLint
@@ -42,12 +44,20 @@ npm run lint           # eslint src
 npm run lint:fix       # eslint src --fix
 npm run format         # prettier --write src
 npm run format:check   # prettier --check src
-npm run test           # jest (core and bip322-multisig only)
+npm run test           # jest; core, react and wallet run jest --coverage (gate below)
 npm run clean          # remove dist/ and build info
 ```
 
-The PR CI (`.github/workflows/pr.yaml`) runs lint, format check, build and test on
-every pull request against `develop` or `main`. Run these locally before pushing.
+The same Lerna tasks used by CI can be run across all packages locally. In CI,
+develop PRs run those tasks only for packages changed since the merge base
+(`--since`). Apply the `ci:full` label to force a full run; adding or removing
+any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
+containing characters outside `A-Za-z0-9._/-`, infrastructure
+(`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
+`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
+and any deleted file
+under `packages/` also trigger a full run.
 
 ## Code style
 
@@ -58,19 +68,315 @@ every pull request against `develop` or `main`. Run these locally before pushing
   ones with `_`). Rules inherited at warn level from the shared configs do not fail
   lint or CI — still, do not introduce new ESLint warnings.
 - Format and lint before committing: `npm run format` and `npm run lint:fix`.
+- `@dfx.swiss/wallet` builds with its own TypeScript 5 from its `devDependencies` (the
+  workspace root has TypeScript 4.9) and may load the Breez and WalletConnect SDKs only
+  through a dynamic `import()` in `src/spark/loader.ts` and `src/walletconnect/loader.ts`
+  (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs can open
+  their own connections and are therefore subject to the wallet client rule below; of the
+  Breez SDK the wallet uses only the local signers, which open none. The hardware wallet SDKs
+  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `bitbox-api`) are optional peer dependencies of the
+  hardware signers (subpath exports `@dfx.swiss/wallet/hardware/*`) and load the same way, each only in
+  its own module of `src/hardware/sdk/`, which only its signer imports, so an app bundles only the SDKs
+  of the signers it imports.
+
+## Wallet client rule
+
+The passkey wallet (`@dfx.swiss/wallet`, and the wallet calls of `@dfx.swiss/core` and
+`@dfx.swiss/react`) talks to wallet-api only, through `WalletApi` (in the app also
+`useWalletApi`) below `<api>/v1/wallet/`. It calls no other service directly: no Esplora,
+no mempool.space, no CoinGecko, no RPC node, no third-party SDK with its own connections,
+no other DFX API client. The rule is binding; see
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding) and the
+architecture rule of DFXswiss/wallet-api. A pull request that adds such a call is
+rejected. `packages/wallet/src/__tests__/wallet-api-only.test.ts` and
+`packages/core/src/__tests__/wallet-api-base-url.test.ts` check it as part of `npm test`.
+Today's violations have one place, `KNOWN_VIOLATIONS` in the first test, each as the exact
+`file:line: finding`. The test compares them as multisets: it passes with exactly these,
+fails on any new one (also a repeat of a listed kind), and fails on a listed one that is
+gone. The list only shrinks; an added entry is rejected. One change of an entry is allowed:
+when an edit moves a listed line, its entry gets the new line number, with the same file
+and the same finding text. A type-only use of a client and a value use have different
+finding texts, so a listed type-only import turned into a value import is a new violation.
+Subpaths of `@dfx.swiss/core` count like the package. `@dfx.swiss/wallet` has no value
+import of `@dfx.swiss/react`, also not `useWalletApi`: the package uses no React, and the
+React hooks reach the DFX API; `useWalletApi` is the route for the app.
+
+What the check reports, besides the imports above (the same list as in the wallet README):
+
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test:
+  the Node.js network modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the
+  HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
+  `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
+  the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below
+  says); another package with its own connections is for the review;
+- `import()`, `require` and `import x = require()` with a computed module name or a URL
+  (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
+  `globalThis.require` and `createRequire` (by name, imported, also under a string name,
+  as a property of the module object, or read from it by destructuring);
+- the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`,
+  `EventSource`, `sendBeacon`, `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`,
+  `Worker`, `SharedWorker`, `importScripts`, `serviceWorker` and `caches`: by name, through a
+  global object (`globalThis`, `window`, `self`, `navigator`, `global`, `top`, `parent`,
+  `frames`, `opener`, a frame such as `window[0]` or `window['0']`, `document.defaultView`, chains of them
+  such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a
+  written-out key (`globalThis['fetch']`), and by destructuring in a declaration, a
+  parameter default, an assignment or a `for … of` over an array of global objects, also
+  nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested arrays
+  (`[[{ fetch }]] = [[globalThis]]`);
+- a computed property of a global object, and copying one with `...rest` or
+  `{ ...globalThis }`;
+- code from a string: `eval` and `Function` in any use, also through a global object
+  (`globalThis.eval`, `window['Function']`, `const { eval: e } = globalThis`), and
+  `setTimeout` or `setInterval` whose first argument is a string, a template (also a
+  tagged one), a `+` of strings or a call.
+
+**Extension for hardware wallets (device transport only).** The one module allowed to load SDKs
+with their own connections besides the listed violations is `src/hardware/` of `@dfx.swiss/wallet`
+(the subpath exports `@dfx.swiss/wallet/hardware/*`, never imported by the passkey wallet): Ledger,
+Trezor (Trezor Connect, which runs in Trezor's own page or Trezor Suite) and BitBox02 SDKs, to read
+an account xpub, show an address and sign a PSBT the package checked. Wallet data still comes only
+from wallet-api, and signed transactions go to wallet-api. The check lists these modules in
+`NETWORK_MODULES` and exempts exactly one import per SDK, each in its own module of `hardware/sdk/`,
+one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
+finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
+[packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
+
+Everything else that reaches the network or runs code the check cannot read is for the
+review to reject. That is, among others: the global object or one of the names above
+passed on under another name (`const g = globalThis; g.fetch()`, `const st = setTimeout`),
+a string passed to a timer through a variable, `Reflect.get` and `Reflect.construct`, the
+constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+`window.open`), DOM elements that load from a URL, and calls through an injected client
+whose type-only import is a listed violation (C2 to C5: the listed entry covers the
+import, not each call).
+
+Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
+API; the DFX login for buy and sell in the app is the only exception and does not cover
+it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+and the device only signs, through wallet-api (switched off by configuration).
+`spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
+the device's local signers; those open no connection, which
+`packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
+LNURL and Lightning-address lookups go through
+wallet-api, which answers from its database; only its sync service contacts the LNURL
+servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+`..` segment is refused, so no call leaves `<api>/v1/wallet/`.
+
+## Password wallets are equal to PRF wallets
+
+**A password wallet is a full passkey wallet.** This is binding, decided by the owner on
+2026-12-11, and every review checks it: "Password-protected wallets must be absolutely equal
+to passkey wallets. With a passkey that has PRF, the PRF module signs (unlocks the key
+material); with a passkey without PRF, the password signs." The same rule is in the
+CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
+
+1. An account of the passkey wallet keeps its seed in one of two ways (wallet-api
+   `seedProtection`): `prf`, derived from the PRF output of the passkey (`WalletApiAuth`), or
+   `password`, a ciphertext opened with the personal password (`PasswordWallet`). The two
+   differ in one thing only: the factor that unlocks the secrets. Everything
+   `@dfx.swiss/wallet` offers a PRF session it offers a password session alike.
+2. Where a function needs a key to encrypt, open or sign (the wallet seed, imported seeds,
+   imported private keys, every later secret), the password key (`PasswordWallet.slotKey()`,
+   kind `passphrase`) takes the role that the PRF slot key (kind `passkey-prf`) has for an
+   account with PRF. `ImportedWallets`, `WalletManagement`, the request builders and every
+   later class or function that takes a `SecretSlotKey` accept both kinds alike. Where a PRF
+   session confirms with its passkey, a password session takes the password. When a password
+   session holds no key (after `unlockOnDevice`), the function fails with an error the app can
+   answer by asking for the password; the feature does not disappear.
+3. A violation is anything that leaves a password session with less than a PRF session: a
+   function or class that refuses a `passphrase` key or checks for `passkey-prf`, PRF output,
+   the login state `unlocked` or `seedProtection === 'prf'` without the same path for a
+   password session; an error that names PRF or the passkey for a feature (such as
+   `import-unavailable-no-prf` or `private-key-needs-passkey`); and a capability of a PRF session (a flow, an export, a
+   restore) that has no counterpart for a password session.
+4. Allowed differences are only those of the factor itself: registering a password account,
+   creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
+   the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
+   difference needs a decision of the owner, written into this section.
+5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
+   a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
+   key and with a `passphrase` key, or with a PRF session and with a password session.
+6. Reviews report every violation as a defect, also one that a change only keeps or copies.
+   The violations known when this rule was written are listed in pull request #324. They are
+   fixed in pull requests of their own; no new one may be added, and a pull request that
+   changes such a place brings it in line.
+
+## Adding or changing an API call
+
+An API call reaches consumers through several files in up to three packages, and they change in
+the same pull request (as in #270, #271, #276 and #287):
+
+- `@dfx.swiss/core`: the route and types in `src/definitions/<area>.ts`, the method of the client in
+  `src/client/<Area>Api.ts`, and every new public name in `src/definitions/index.ts` (or
+  `src/client/index.ts`) and in `src/index.ts`;
+- `@dfx.swiss/react`: the re-export in `src/definitions/<area>.ts`, the hook in
+  `src/hooks/<area>.hook.ts` and every new public name in `src/index.ts`;
+- `@dfx.swiss/wallet`: `src/index.ts` when the wallet offers it.
+
+The tests of a new or changed client method and hook check the route, the method and the payload,
+and must import what they test the way a consumer does, through the package root (`../index`, or
+`@dfx.swiss/core` in react and wallet), so that a missing export fails them. Most existing tests
+import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
+it. A name that only a deep import reaches is not part of the public API.
 
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
-`*.test.ts` (see `packages/core/src/__tests__/`). Only `@dfx.swiss/core` and
-`@dfx.swiss/bip322-multisig` currently define a `test` script; add or extend tests when
-you change or add functionality in those packages.
+`*.test.ts` (see `packages/core/src/__tests__/`). Every package except
+`@dfx.swiss/react-components` defines a `test` script; add or extend tests when you change
+or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
+(`isolatedModules`); its `npm run build` does the type checking.
+
+### React 18 and 19
+
+`@dfx.swiss/react` and `@dfx.swiss/react-components` take `react` (react-components also `react-dom`) as peer
+dependencies accepting 18 and 19, so an app installs a single React. Never list them as normal dependencies again.
+The lock file installs React 18 and its types as dev dependencies, which `npx lerna run build` and
+`npx lerna run test` use. `bash scripts/check-react-19.sh` switches both workspaces to React 19 and its types,
+checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
+resolve the root's React, 17 through Storybook), builds both packages and runs the tests of `@dfx.swiss/react`
+without caches, with exact React 19 versions; at the end it restores the manifests, the lock file and
+`node_modules` and cleans `dist/`. PR CI runs it as its last step
+(`Build and test the React packages on React 19`). Code in these packages compiles with both majors' types:
+import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
+`src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.
+
+### Coverage gate
+
+`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
+branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
+CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
+when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
+and is meant for quick local iteration only.
+
+- **Scope:** every `src/**/*.ts` (and `*.tsx` in react) file counts, including files no test
+  imports. Excluded are tests and modules that only re-export: every package's `src/index.ts`, wallet's
+  `src/hardware/index.ts` (the subpath export `@dfx.swiss/wallet/hardware`),
+  core's `src/client/index.ts` and `src/definitions/index.ts`, and react's `src/definitions/`,
+  `src/utils.ts` and `src/validations.ts` (re-exports of `@dfx.swiss/core`, gated there).
+  The settings live in each package's `jest.config.js`.
+- **New and changed code:** a new file is gated from its first commit. When you touch an
+  exempt file, cover it fully and remove it from the list if you can.
+- **Exemptions:** `coverage-exemptions.js` in each package lists files that predate the gate
+  and have not been shown to reach 100 % yet. They still show in the coverage table but do
+  not count towards the threshold. The list may only shrink: remove a file as soon as its
+  tests cover it fully, and never add one. Both are checked: a coverage run fails while a listed
+  file reaches 100 % on all four metrics (`scripts/coverage-exemptions-processor.js`, the
+  `testResultsProcessor` of each `jest.config.js`), and PR CI fails on an entry that the merge base
+  with the PR base does not list (`scripts/coverage-exemptions-only-shrink.mjs`, step `Check that
+  coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
+  origin/develop`). Each entry must name an existing file with runtime
+  code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
+  coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
+  exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
+  gated as soon as they gain runtime code.
+- **Ignores:** only for branches that cannot be reached, with an `/* istanbul ignore next */`
+  (or `else`/`if`) comment that states why on the same line, e.g.
+  `/* istanbul ignore next -- the reduce seed is always an object */`. Do not use ignores to
+  skip code that is merely hard to test; mock the dependency instead.
+- Prefer a dedicated test file per source file under `src/__tests__/`.
+
+## A38
+
+This repository requires A38 according to the canonical A38 standard in
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md)
+at commit `3528240c62d72e8f50f8ec5ddda0c4d213f0f04a`. Repo job selection:
+`.github/a38.json`. Target-branch applicability and fork workflow approval:
+`.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
+there but no longer filters: after a fresh enforce pass the guard approves
+every initial held fork `pull_request` run. `dfx pr guard` is
+[wired in](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+
+This is a **public** repository. GitHub-hosted runners still execute PR CI
+(check name `Lint, build and test`). A38 does not replace that GitHub check.
+The author report runs the same four Lerna tasks that job runs at full scope,
+on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
+`npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
+`bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
+main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
+package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
+that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
+under "Coverage gate".
+
+### GitHub Actions
+
+All workflows run on GitHub-hosted runners (`ubuntu-latest`), never on self-hosted ones. Every run
+of a pull request, a comment or a push stays under ten minutes. A chain counts as one run: the
+follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
+added. Make a slow step faster instead of raising its `timeout-minutes`:
+
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
+  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
+  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
+  request cancels the older `pr.yaml` run, so it never waits.
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
+  2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
+  minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
+  run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
+  `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
+  and run end within 4 + 4 = 8 minutes.
+- Push to `main`: `publish.yaml` as above, 9 minutes.
+- Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
+  run of the same pull request number: 3 + 3 = 6 minutes.
+- Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
+  approval; it is not part of the chain of the comment or event that led to the approval. From the
+  approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
+  minutes.
+- `main-from-develop.yml`: 5 minutes, no queue.
+- Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
+  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
+  dispatches).
+
+The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
+pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
+of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
+`Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
+minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
+on a pull request event, so it cannot be a required check of `main` while the release pull request
+is opened with `GITHUB_TOKEN`.
+
+Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
+read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
+(below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
+request (npm on a push to `develop` or `main`, Storybook on a push to `develop`, or by
+`workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
+pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
+`issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
+statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
+checks out or runs pull request code; it reads the base manifest and the head workflow files
+through the API as data only. Every action from outside this repository is pinned to a full
+commit SHA.
+
+Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
+external contributors as `action_required`. Ready does not start CI. After a
+fresh A38 enforce pass on the current head, `dfx pr guard` approves those
+waiting initial runs, then sets Ready when the review rule below is met,
+required GitHub jobs are green, and the PR is mergeable.
+A draft that a person sets stays draft until a person marks the pull request
+Ready or a first-run review comment posted after that draft names the current head.
+
+Two reviews are required before Ready. One review is enough only when the
+pull request opener is listed in one_review_authors in the trusted
+.github/pr-guard.json on the default branch. A missing file, a missing key,
+or an empty list keeps two reviews required. An entry that exists only on
+the pull request head does not count.
+
+The newest well-formed second review comment that covers the current head
+returns a Ready pull request to draft when its `blocks_merge` is true and it
+counts at least one defect; a newer well-formed second review with
+`blocks_merge` false clears that. The merger does not click Approve and run
+workflows. Do not ask a maintainer to approve workflow runs. Post the A38
+report on the current head.
 
 ## Git & pull requests
 
 - Branch off **`develop`**; open pull requests against **`develop`**. The `main`
   branch is the released state, updated only through automatic `develop -> main`
   release PRs.
+- CI rejects a pull request into `main` unless its head is this repository's
+  `develop` (check name `Main only from develop`).
 - **Branch names** are prefixed by type, e.g. `feat/…`, `fix/…`, `chore/…`,
   `docs/…` (existing history also uses `feature/…`).
 - **Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)**,
@@ -81,8 +387,9 @@ you change or add functionality in those packages.
 
   This is not just convention: releases are produced with
   `lerna version --conventional-commits`, so the commit type (`feat`, `fix`, `BREAKING
-  CHANGE`, …) directly determines the version bump. Use `feat!:` or a
+CHANGE`, …) directly determines the version bump. Use `feat!:` or a
   `BREAKING CHANGE:` footer for breaking changes.
+
 - Keep PRs small and focused. Describe what changed and why; note any breaking change
   for downstream consumers.
 
@@ -103,3 +410,86 @@ workflow) bumps the affected package versions, updates the per-package `CHANGELO
 and syncs `package-lock.json`, then publishes beta versions to npm. Pushing to `main`
 graduates them to stable. (Reference: PR #181 changed only `src/` files; the following
 `Publish` commit performed all version and changelog updates.)
+
+### When a release does not publish
+
+GitHub skips every push- and pull-request-triggered workflow when the head commit
+message contains `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or
+`[actions skip]` anywhere, body included. The `develop -> main` merge commit lists the
+messages of all commits the release PR brings in, so a single marker in one of them
+skips `Publish packages` on `main`: no stable publish and no sync back to `develop`
+(this happened with #250).
+
+- Do not put a skip marker in a commit message that lands on `develop`.
+- The release sync commit's subject is `chore: sync main into develop after release`.
+  It has no skip marker. It is always created as a merge commit (`--no-ff`), so the
+  subject is set even when `develop` is an ancestor of `main`. `Publish packages` and
+  `Auto Release PR` skip their work when a push's first line is that subject, so the
+  sync itself does not publish or open another release PR. A later release merge that
+  only quotes the subject further down still publishes.
+- Before merging a release PR, check the merge commit message for skip markers and
+  delete those lines.
+- If a release did not publish, run `Publish packages` on `main` via
+  `workflow_dispatch`; `lerna publish from-package` publishes whatever is missing.
+
+### When the workflow cannot run at all
+
+`Publish packages` needs GitHub-hosted runners: npm trusted publishing (OIDC) accepts only
+GitHub-hosted runners, GitLab.com shared runners and CircleCI cloud, not self-hosted runners
+([npm docs](https://docs.npmjs.com/trusted-publishers/)). An npm token that bypasses 2FA cannot
+publish these packages. When GitHub Actions does not run in this repository (no new runs, a
+dispatched run stays `queued` without jobs), an npm owner of the packages releases by hand with the
+same steps as the workflow:
+
+```bash
+# from a clean checkout of develop; OUT defaults to ~/dfx-release-out, must neither lie inside the
+# checkout nor contain it, and is replaced only when it is empty or the output of an earlier build
+bash scripts/release-by-hand.sh build main            # or develop for a beta; publishes nothing
+bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
+```
+
+`build` first copies both scripts to `$OUT/tools`, because `main` does not contain them until the next
+release; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
+`lerna version --conventional-commits` (graduate on `main`, beta prerelease on `develop`) without
+commit, tag or push, the four Lerna tasks of CI, and `npm pack` for every package whose version changed.
+Check the tarballs in `$OUT` before publishing: no prerelease suffix under `latest`, dependent packages
+point to the new `core`. `publish` checks `SHA256SUMS`, publishes only the tarballs listed there and
+refuses a package it does not know, and logs out at the end.
+
+`publish` needs the npm owner at a browser for the whole run. Things to know:
+
+- **A link is valid for about five minutes.** `npm login --auth-type=web` prints a login link and waits;
+  the registry ends the login after about five minutes. Send the link to the owner right away and keep
+  the command running until it is confirmed. If it expires, start again for a fresh link.
+- **`npm publish` waits for the confirmation only in a terminal.** Without one (a script, a CI job, a
+  remote shell) it fails at once with `EOTP`, and the link it prints is masked. `release-publish.mjs`
+  therefore publishes through the registry directly: the first attempt is answered with 401 and a
+  confirmation page (`authUrl`) plus a polling address (`doneUrl`); the script prints the page for the
+  owner, polls `doneUrl` with the login token until it returns a one-time token, and publishes with it.
+  A one-time token covers one publish; npm may remember the confirmation for a few minutes, then the
+  next package needs no further click. No token is printed.
+- **The manifest must be built as `npm publish` builds it.** Sending only the `package.json` from the
+  tarball leaves out `readme`, `homepage`, `bugs`, `gitHead` and, where `package.json` has none, the
+  `description` taken from the README; npmjs.com then shows the version without README (this happened
+  with core 0.10.0, react 1.11.0 and wallet 0.2.0).
+  The script reads the tarball with npm's own `pacote` and full metadata and sets `gitHead` to the
+  source commit.
+- **A new version can take up to six minutes to show on the registry**, even after the publish was
+  accepted. Publish `core` first and wait until `https://registry.npmjs.org/@dfx.swiss%2fcore` lists
+  it; only then publish `react` and `wallet`, which depend on it. Otherwise `react@latest` and
+  `wallet@latest` cannot be installed in between. The script waits for each version before the next.
+
+After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
+`npm i @dfx.swiss/wallet@latest` in an empty directory. Then record the release as the workflow would:
+
+1. A pull request into `develop` with the contents of `$OUT/release.diff` only (versions,
+   `CHANGELOG.md`, `package-lock.json`), as in #272 and #288.
+   `packages/wallet/src/__tests__/workspace-manifests.test.ts` checks it: every dependency on another
+   workspace package names that package's current version (`^x.y.z`, `~x.y.z` or `x.y.z`), a
+   released package does not depend on a prerelease, and `package-lock.json` has the same name,
+   version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
+   package-lock.json and workspace manifests`), after failing when `npm install` changed
+   `package-lock.json`.
+2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
+   compares against older tags and bumps again.
+3. For a stable release, `main` gets the state with the next `develop -> main` release pull request.
