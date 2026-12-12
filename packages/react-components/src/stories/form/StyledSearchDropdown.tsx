@@ -1,10 +1,12 @@
-import { RefObject, useEffect, useRef, useState } from 'react';
+import { FocusEvent, RefObject, useEffect, useRef, useState } from 'react';
 import { Controller } from 'react-hook-form';
 import StyledVerticalStack from '../layout-helpers/StyledVerticalStack';
 import { ControlProps } from './Form';
 import DfxIcon, { IconSize, IconVariant } from '../DfxIcon';
 import { Utils } from '../../utils';
 import DfxAssetIcon, { AssetIconVariant } from '../DfxAssetIcon';
+
+export const DEFAULT_UNMATCHED_MESSAGE = 'Please select an entry from the list';
 
 interface StyledSearchDropdownProps<T> extends ControlProps {
   placeholder?: string;
@@ -22,6 +24,8 @@ interface StyledSearchDropdownProps<T> extends ControlProps {
   forceEnable?: boolean;
   hideBalanceWhenClosed?: boolean;
   autocomplete?: string;
+  /** Shown when the field keeps text that matches no item (only with `matchFunc`). */
+  unmatchedMessage?: string;
 }
 
 function StyledSearchDropdown<T>({
@@ -46,6 +50,7 @@ function StyledSearchDropdown<T>({
   forceEnable,
   hideBalanceWhenClosed,
   autocomplete,
+  unmatchedMessage = DEFAULT_UNMATCHED_MESSAGE,
   ...props
 }: StyledSearchDropdownProps<T>) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -53,13 +58,18 @@ function StyledSearchDropdown<T>({
 
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState<string | undefined>();
+  // text that matched no item when the field was left (or autofilled); the form value is then empty
+  const [unmatched, setUnmatched] = useState(false);
 
   const visibleItems = items.filter((i) => filterFunc(i, search));
 
   const textColor = 'text-dfxBlue-800';
-  const textOrErrorColor = error ? 'text-dfxRed-100' : textColor;
+  const hasError = !!error || unmatched;
+  const textOrErrorColor = hasError ? 'text-dfxRed-100' : textColor;
 
-  let inputClasses = `text-base font-normal pl-4 pr-[2.5rem] py-2 w-full placeholder:text-dfxGray-600 border border-dfxGray-500 outline-2 outline-dfxBlue-400 ${textOrErrorColor}`;
+  let inputClasses = `text-base font-normal pl-4 pr-[2.5rem] py-2 w-full placeholder:text-dfxGray-600 border ${
+    unmatched ? 'border-dfxRed-100' : 'border-dfxGray-500'
+  } outline-2 outline-dfxBlue-400 ${textOrErrorColor}`;
   isOpen && visibleItems.length ? (inputClasses += ' rounded-x rounded-t') : (inputClasses += ' rounded');
 
   const isDisabled = disabled || (items.length <= 1 && !forceEnable);
@@ -67,15 +77,9 @@ function StyledSearchDropdown<T>({
   !isDisabled && (inputClasses += ' cursor-pointer');
 
   useEffect(() => {
-    !isOpen && setSearch(undefined);
-  }, [isOpen]);
-
-  useEffect(() => {
     const element = rootRef?.current ?? document;
-    if (element) {
-      element.addEventListener('mousedown', closeDropdown);
-      return () => element.removeEventListener('mousedown', closeDropdown);
-    }
+    element.addEventListener('mousedown', closeDropdown);
+    return () => element.removeEventListener('mousedown', closeDropdown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootRef, isOpen]);
 
@@ -83,12 +87,47 @@ function StyledSearchDropdown<T>({
     if (
       isOpen &&
       Utils.isNode(e.target) &&
-      dropdownRef.current &&
-      !dropdownRef.current.contains(e.target) &&
-      inputRef.current &&
-      !inputRef.current.contains(e.target)
+      !dropdownRef.current?.contains(e.target) &&
+      !inputRef.current?.contains(e.target)
     ) {
       setIsOpen(false);
+      // an open list without a focused input (opened with the arrow) has no blur to settle the text
+      inputRef.current !== document.activeElement && setSearch(undefined);
+    }
+  }
+
+  function findMatch(text: string): T | undefined {
+    const matches = items.filter((i) => matchFunc?.(i, text));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  // Decides what the typed (or autofilled) text means once the user is no longer typing in the field:
+  // a unique match selects the item, text without a unique match empties the value and stays marked as error.
+  // The empty value is null, not undefined: react-hook-form shows the default value again for undefined.
+  function settle(text: string | undefined, onChange: (value: T | null) => void) {
+    if (text === undefined) return;
+
+    if (!matchFunc) {
+      setSearch(undefined);
+      return;
+    }
+
+    if (!text.trim()) {
+      onChange(null);
+      setUnmatched(false);
+      setSearch(undefined);
+      return;
+    }
+
+    const match = findMatch(text);
+    if (match !== undefined) {
+      onChange(match);
+      setUnmatched(false);
+      setSearch(undefined);
+    } else {
+      onChange(null);
+      setUnmatched(true);
+      setSearch(text);
     }
   }
 
@@ -101,6 +140,8 @@ function StyledSearchDropdown<T>({
 
         const backgroundColor = isDisabled || (isOpen && !isFocused) ? ' bg-dfxGray-400/50' : ' bg-white';
         inputClasses += backgroundColor;
+
+        const shownError = unmatched ? unmatchedMessage : error?.message;
 
         return (
           <div className={`relative ${full ? 'w-full' : ''}`}>
@@ -142,14 +183,28 @@ function StyledSearchDropdown<T>({
                           style={{ backgroundColor: largeInput ? '' : 'transparent' }}
                           type="text"
                           name={autocomplete ?? name}
+                          aria-invalid={hasError}
                           onFocus={() => setIsOpen(true)}
-                          onBlur={onBlur}
-                          onChange={(value) => {
-                            const val = value.target.value;
+                          onBlur={(e: FocusEvent<HTMLInputElement>) => {
+                            onBlur();
+                            if (Utils.isNode(e.relatedTarget) && dropdownRef.current?.contains(e.relatedTarget)) return;
+                            setIsOpen(false);
+                            settle(search, onChange);
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value;
                             setSearch(val);
+                            setUnmatched(false);
 
-                            const matches = items.filter((i) => matchFunc?.(i, val));
-                            if (matches.length === 1) onChange(matches[0]);
+                            if (inputRef.current !== document.activeElement) {
+                              // set without focus, e.g. by the browser's autofill: no blur follows, settle now
+                              settle(val, onChange);
+                              onBlur();
+                              return;
+                            }
+
+                            const match = findMatch(val);
+                            if (match !== undefined) onChange(match);
                           }}
                           placeholder={placeholder}
                           value={search ?? (value ? labelFunc(value) : '')}
@@ -176,6 +231,8 @@ function StyledSearchDropdown<T>({
               <div
                 ref={dropdownRef}
                 className="absolute bg-white rounded-b border-x border-b border-dfxGray-500 w-full z-10 overflow-y-auto max-h-[15rem]"
+                // keep the focus in the input, so choosing an item does not blur it first
+                onMouseDown={(e) => e.preventDefault()}
               >
                 {visibleItems.map((item, index) => (
                   <button
@@ -183,6 +240,8 @@ function StyledSearchDropdown<T>({
                     type="button"
                     onClick={() => {
                       onChange(item);
+                      setUnmatched(false);
+                      setSearch(undefined);
                       setIsOpen(false);
                     }}
                     className="flex flex-col gap-2 justify-between text-left w-full hover:bg-dfxGray-400/50 px-3.5 py-2.5"
@@ -217,7 +276,7 @@ function StyledSearchDropdown<T>({
               </div>
             )}
 
-            {error && <p className="text-start text-sm text-dfxRed-100 pl-3">{error?.message}</p>}
+            {shownError && <p className="text-start text-sm text-dfxRed-100 pl-3">{shownError}</p>}
           </div>
         );
       }}

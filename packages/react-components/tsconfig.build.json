@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.build.json",
   "include": ["./src/**/*.ts", "./src/**/*.tsx"],
-  "exclude": ["./src/stories/**/*.stories.tsx"],
+  "exclude": ["./src/stories/**/*.stories.tsx", "./src/__tests__/**"],
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",

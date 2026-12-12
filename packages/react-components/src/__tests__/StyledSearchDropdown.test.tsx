@@ -1,0 +1,428 @@
+import { createRef, useEffect } from 'react';
+import { createRoot, Root } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+import { FieldError, useForm } from 'react-hook-form';
+import StyledSearchDropdown, { DEFAULT_UNMATCHED_MESSAGE } from '../stories/form/StyledSearchDropdown';
+import { AssetIconVariant } from '../stories/DfxAssetIcon';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+interface Country {
+  symbol: string;
+  name: string;
+  foreignName: string;
+}
+
+const COUNTRIES: Country[] = [
+  { symbol: 'CH', name: 'Switzerland', foreignName: 'Schweiz' },
+  { symbol: 'DE', name: 'Germany', foreignName: 'Deutschland' },
+  { symbol: 'AT', name: 'Austria', foreignName: 'Österreich' },
+];
+
+const names = (c: Country) => [c.name, c.foreignName, c.symbol].map((n) => n.toLowerCase());
+const labelFunc = (c: Country) => c.name;
+const filterFunc = (c: Country, s?: string) => !s || names(c).some((n) => n.includes(s.toLowerCase()));
+const matchFunc = (c: Country, s?: string) => !!s && names(c).includes(s.trim().toLowerCase());
+
+type HarnessProps = Partial<Parameters<typeof StyledSearchDropdown<Country>>[0]> & {
+  onValue?: (value: Country | undefined) => void;
+  defaultValue?: Country;
+  externalError?: FieldError;
+};
+
+function Harness({ onValue, defaultValue, externalError, ...props }: HarnessProps) {
+  const {
+    control,
+    watch,
+    formState: { errors },
+  } = useForm<{ country?: Country }>({ mode: 'onTouched', defaultValues: { country: defaultValue } });
+  const country = watch('country');
+
+  useEffect(() => {
+    onValue?.(country);
+  }, [country, onValue]);
+
+  return (
+    <div>
+      <StyledSearchDropdown<Country>
+        control={control}
+        name="country"
+        label="Country"
+        rules={{ required: { value: true, message: 'Mandatory field' } }}
+        error={externalError ?? (errors.country as FieldError | undefined)}
+        items={COUNTRIES}
+        labelFunc={labelFunc}
+        filterFunc={filterFunc}
+        matchFunc={matchFunc}
+        {...props}
+      />
+      <button type="button" id="outside">
+        outside
+      </button>
+    </div>
+  );
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+function render(props: HarnessProps = {}) {
+  const values: (Country | undefined)[] = [];
+  act(() => root.render(<Harness onValue={(v) => values.push(v)} {...props} />));
+  return { values, last: () => values[values.length - 1] };
+}
+
+const input = () => container.querySelector('input') as HTMLInputElement;
+const errorText = () => container.querySelector('p.text-dfxRed-100')?.textContent;
+const listButtons = () => Array.from(container.querySelectorAll('div.absolute.bg-white button')) as HTMLButtonElement[];
+
+// sets the value the way a browser does (bypassing React's value tracker) and fires the given native event
+function fill(value: string, eventType: 'input' | 'change' = 'input') {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(input(), value);
+    input().dispatchEvent(new Event(eventType, { bubbles: true }));
+  });
+}
+
+function focus() {
+  act(() => input().focus());
+}
+
+function blur() {
+  act(() => input().blur());
+}
+
+async function flush() {
+  // react-hook-form validates asynchronously
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe('StyledSearchDropdown', () => {
+  describe('value set without focus (browser autofill)', () => {
+    it('selects the item of a native change event', async () => {
+      const { last } = render();
+      expect(document.activeElement).not.toBe(input());
+
+      fill('Schweiz', 'change');
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+      expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('selects the item of a native input event, also by its code', async () => {
+      const { last } = render();
+
+      fill(' at ');
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[2]);
+      expect(input().value).toBe('Austria');
+    });
+
+    it('marks text without a match as error and leaves the value empty', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[1] });
+
+      fill('Atlantis', 'change');
+      await flush();
+
+      expect(last()).toBeNull();
+      expect(input().value).toBe('Atlantis');
+      expect(input().getAttribute('aria-invalid')).toBe('true');
+      expect(input().className).toContain('border-dfxRed-100');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('shows the given message for text without a match', async () => {
+      render({ unmatchedMessage: 'Please select a country from the list' });
+
+      fill('Atlantis');
+      await flush();
+
+      expect(errorText()).toBe('Please select a country from the list');
+    });
+
+    it('treats an ambiguous text as no match', async () => {
+      const { last } = render({ matchFunc: () => true });
+
+      fill('anything');
+      await flush();
+
+      expect(last()).toBeNull();
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('clears the value of an emptied field without an error', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[0] });
+
+      fill('  ');
+      await flush();
+
+      expect(last()).toBeNull();
+      expect(input().value).toBe('');
+      // the field is touched now, so the required rule shows its own message
+      expect(errorText()).toBe('Mandatory field');
+    });
+
+    it('drops the text when there is no matchFunc', async () => {
+      const { last } = render({ matchFunc: undefined, defaultValue: COUNTRIES[1] });
+
+      fill('Schweiz');
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+    });
+  });
+
+  describe('typing with focus', () => {
+    it('selects a unique match while typing and shows its label after leaving the field', async () => {
+      const { last } = render();
+      focus();
+      expect(listButtons()).toHaveLength(3);
+
+      fill('deutschland');
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('deutschland');
+
+      blur();
+      await flush();
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Germany');
+      expect(listButtons()).toHaveLength(0);
+    });
+
+    it('marks unmatched text as error after leaving the field, also when an item was selected before', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[0] });
+      focus();
+
+      fill('Schwei');
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(errorText()).toBeUndefined();
+
+      blur();
+      await flush();
+      expect(last()).toBeNull();
+      expect(input().value).toBe('Schwei');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+
+      // typing again removes the mark until the field is left again
+      focus();
+      fill('Schweiz');
+      expect(errorText()).not.toBe(DEFAULT_UNMATCHED_MESSAGE);
+      blur();
+      await flush();
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('keeps the value when the field is left without typing', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[2] });
+      focus();
+      blur();
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[2]);
+      expect(input().value).toBe('Austria');
+    });
+
+    it('drops typed text without matchFunc when the field is left', async () => {
+      const { last } = render({ matchFunc: undefined });
+      focus();
+      fill('Schw');
+      expect(listButtons().map((b) => b.textContent)).toEqual(['Switzerland']);
+
+      blur();
+      await flush();
+      expect(last()).toBeUndefined();
+      expect(input().value).toBe('');
+    });
+
+    it('selects an item of the list without blurring the input first', async () => {
+      const { last } = render();
+      focus();
+      fill('Schw');
+
+      const list = container.querySelector('div.absolute.bg-white') as HTMLDivElement;
+      const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      act(() => {
+        listButtons()[0].dispatchEvent(mouseDown);
+      });
+      expect(mouseDown.defaultPrevented).toBe(true);
+      expect(list.isConnected).toBe(true);
+
+      act(() => listButtons()[0].click());
+      await flush();
+
+      expect(last()).toEqual(COUNTRIES[0]);
+      expect(input().value).toBe('Switzerland');
+      expect(listButtons()).toHaveLength(0);
+    });
+
+    it('does not settle the text while the focus moves into the list', async () => {
+      const { last } = render();
+      focus();
+      fill('Schw');
+
+      act(() => {
+        input().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: listButtons()[0] }));
+      });
+      await flush();
+
+      expect(listButtons()).toHaveLength(1);
+      expect(input().value).toBe('Schw');
+      // the field counts as touched, so only the required rule speaks, not the unmatched text
+      expect(errorText()).toBe('Mandatory field');
+      expect(last()).toBeUndefined();
+    });
+
+    it('closes the list on a click outside and settles the text', async () => {
+      const { last } = render();
+      focus();
+      fill('Atlantis');
+      fill('a');
+      expect(listButtons().length).toBeGreaterThan(0);
+
+      const outside = container.querySelector('#outside') as HTMLButtonElement;
+      act(() => {
+        outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        outside.focus();
+      });
+      await flush();
+
+      expect(listButtons()).toHaveLength(0);
+      expect(last()).toBeNull();
+      expect(input().value).toBe('a');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+  });
+
+  describe('list opened with the arrow', () => {
+    it('toggles the list and closes it on a click outside', async () => {
+      render();
+      const arrow = container.querySelector('div.absolute.right-\\[17px\\]') as HTMLDivElement;
+
+      act(() => arrow.click());
+      expect(listButtons()).toHaveLength(3);
+
+      // a mousedown inside the list or on the input keeps it open
+      act(() => {
+        listButtons()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        input().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      expect(listButtons()).toHaveLength(3);
+
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      expect(listButtons()).toHaveLength(0);
+
+      // a mousedown while closed changes nothing
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      act(() => arrow.click());
+      act(() => arrow.click());
+      expect(listButtons()).toHaveLength(0);
+    });
+
+    it('listens on the given root element', () => {
+      const rootRef = createRef<HTMLElement>();
+      const host = document.createElement('section');
+      document.body.appendChild(host);
+      (rootRef as { current: HTMLElement | null }).current = host;
+      render({ rootRef });
+
+      const arrow = container.querySelector('div.absolute.right-\\[17px\\]') as HTMLDivElement;
+      act(() => arrow.click());
+      act(() => {
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      expect(listButtons()).toHaveLength(3);
+
+      act(() => {
+        host.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      });
+      expect(listButtons()).toHaveLength(0);
+      host.remove();
+    });
+  });
+
+  describe('rendering', () => {
+    it('shows the error of the form', () => {
+      render({ externalError: { type: 'custom', message: 'Server says no' } });
+      expect(errorText()).toBe('Server says no');
+      expect(input().getAttribute('aria-invalid')).toBe('true');
+    });
+
+    it('renders icon, description, price and balance of the selected item and the list', () => {
+      render({
+        defaultValue: COUNTRIES[0],
+        full: true,
+        smallLabel: true,
+        placeholder: 'Choose',
+        autocomplete: 'country-name',
+        descriptionFunc: (c) => `desc ${c.symbol}`,
+        priceFunc: (c) => `price ${c.symbol}`,
+        balanceFunc: (c) => `balance ${c.symbol}`,
+        assetIconFunc: () => AssetIconVariant.BTC,
+      });
+
+      expect(input().name).toBe('country-name');
+      expect(input().placeholder).toBe('Choose');
+      expect(container.textContent).toContain('desc CH');
+      expect(container.textContent).toContain('price CH');
+      expect(container.textContent).toContain('balance CH');
+      expect(container.querySelector('label')?.className).toContain('text-sm');
+
+      // clicking the field focuses the input and opens the list with every item
+      act(() => (input().parentElement?.parentElement?.parentElement?.parentElement as HTMLDivElement).click());
+      expect(document.activeElement).toBe(input());
+      expect(listButtons()).toHaveLength(3);
+      expect(listButtons()[1].textContent).toContain('desc DE');
+      expect(listButtons()[1].textContent).toContain('balance DE');
+    });
+
+    it('hides the balance when closed and pads plain list items', () => {
+      render({ defaultValue: COUNTRIES[0], balanceFunc: (c) => `balance ${c.symbol}`, hideBalanceWhenClosed: true });
+      expect(container.textContent).not.toContain('balance CH');
+
+      focus();
+      expect(listButtons()[0].querySelector('span')?.className).toContain('py-[0.25rem]');
+    });
+
+    it('is disabled with a single item unless forced', () => {
+      render({ items: [COUNTRIES[0]] });
+      expect(input().disabled).toBe(true);
+      expect(container.querySelector('div.absolute.right-\\[17px\\]')).toBeNull();
+
+      act(() => root.render(<Harness items={[COUNTRIES[0]]} forceEnable />));
+      expect(input().disabled).toBe(false);
+
+      act(() => root.render(<Harness disabled />));
+      expect(input().disabled).toBe(true);
+      expect(input().className).toContain('bg-dfxGray-400/50');
+    });
+
+    it('renders without a label', () => {
+      render({ label: undefined });
+      expect(container.querySelector('label')).toBeNull();
+    });
+  });
+});
