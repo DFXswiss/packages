@@ -32,7 +32,13 @@ export { useKyc } from './hooks/kyc.hook';
 export { useSell } from './hooks/sell.hook';
 export { useUser } from './hooks/user.hook';
 export { useSwap } from './hooks/swap.hook';
+export { usePasskey } from './hooks/passkey.hook';
+export type { PasskeyInterface } from './hooks/passkey.hook';
+export { useWalletApi } from './hooks/wallet-api.hook';
+export type { WalletApiInterface } from './hooks/wallet-api.hook';
+export { useChain } from './hooks/chain.hook';
 export { useSupportChat } from './hooks/support.hook';
+export { useAccountAccess } from './hooks/account-access.hook';
 
 // Definitions
 export { CheckStatus, AmlReason } from './definitions/aml';
@@ -52,9 +58,10 @@ export { Asset, AssetType, AssetCategory, AssetUrl } from './definitions/asset';
 export { BankAccount, BankAccountUrl } from './definitions/bank-account';
 export { Bank, BankUrl, ReceiveIbanCheck, ReceiveIbanStatus } from './definitions/bank';
 export { Blockchain } from './definitions/blockchain';
-export { Buy, BuyPaymentInfo, PdfDocument, BuyUrl } from './definitions/buy';
+export { Buy, BuyPaymentInfo, PdfDocument, BuyUrl, SimulateBankPayment } from './definitions/buy';
 /** Personal IBAN provider values accepted by buy payment-info requests. */
 export { PersonalIbanProvider } from './definitions/buy';
+export { VirtualIbanStatus, VirtualIban } from './definitions/buy';
 export { Country, CountryUrl } from './definitions/country';
 export {
   CustodyUrl,
@@ -122,6 +129,9 @@ export {
   PaymentLinkConfig,
   UpdatePaymentLinkConfig,
   PaymentLinkPos,
+  PaymentLinkMerchantAsset,
+  PaymentLinkMerchantTransfer,
+  PaymentLinkMerchantInfo,
   PaymentRoutesUrl,
   PaymentLinksUrl,
 } from './definitions/route';
@@ -203,6 +213,8 @@ export {
   Eip5792Call,
   ConfirmSellData,
   SellUrl,
+  SellAddressCheckResult,
+  SellAddressCheck,
 } from './definitions/sell';
 export { Swap, SwapPaymentInfo, ConfirmSwapData, SwapUrl } from './definitions/swap';
 export { Session } from './definitions/session';
@@ -223,7 +235,160 @@ export {
   UpdateUser,
   ApiKey,
 } from './definitions/user';
-export { SignIn, LnurlAuth, LnurlAuthStatus, AuthUrl, AuthWalletType, SignMessage } from './definitions/auth';
+export { PasskeyUrl, passkeyWalletUrl } from './definitions/passkey';
+export type {
+  PasskeyAddress,
+  PasskeyAddressFamily,
+  PasskeyCredentialStatus,
+  PasskeyDerivationVersion,
+  PasskeyRevocationReason,
+  PasskeyWallet,
+} from './definitions/passkey';
+export {
+  WalletApiUrl,
+  isWalletFeatureDisabled,
+  walletApiRefusal,
+  walletQuery,
+  walletReceiptQuery,
+} from './definitions/wallet-api';
+export type {
+  WalletCoinTrackingQuery,
+  WalletCoinTrackingScope,
+  WalletDfxLink,
+  WalletDfxLinkRequest,
+  WalletDfxLinkState,
+  WalletFiatBalance,
+  WalletFiatBalanceCurrency,
+  WalletFiatBalances,
+  WalletFiatMovement,
+  WalletFiatMovementType,
+  WalletHistoryAssetLeg,
+  WalletHistoryChainTransaction,
+  WalletHistoryChainTxRef,
+  WalletHistoryDirection,
+  WalletHistoryEntry,
+  WalletHistoryEntryDetail,
+  WalletHistoryFee,
+  WalletHistoryFiatLeg,
+  WalletHistoryKind,
+  WalletHistoryPage,
+  WalletHistoryQuery,
+  WalletHistoryRate,
+  WalletHistoryReceiptQuery,
+  WalletHistoryState,
+  WalletUltraAccount,
+  WalletUltraAccountRequest,
+  WalletUltraCombineRequest,
+  WalletUltraCombineResponse,
+  WalletUltraDescriptorRequest,
+  WalletUltraDescriptorResponse,
+  WalletUltraPrepare,
+  WalletUltraPrepareRequest,
+  WalletUltraSubmitRequest,
+  WalletUltraWallet,
+  WalletAddressScriptType,
+  WalletAddressWalletRequest,
+  WalletAssetFamily,
+  WalletAssetRegistry,
+  WalletEncryptedSecret,
+  WalletKind,
+  WalletList,
+  WalletListAddress,
+  WalletListDescriptor,
+  WalletListEntry,
+  WalletListQuery,
+  WalletPassphraseKdf,
+  WalletPassphraseSlotRequest,
+  WalletPortfolio,
+  WalletPortfolioAsset,
+  WalletPortfolioFiatAssetId,
+  WalletPortfolioHistory,
+  WalletPortfolioPoint,
+  WalletPortfolioSource,
+  WalletPortfolioStatus,
+  WalletPrivateKeyWalletRequest,
+  WalletReceiptLanguage,
+  WalletReceiptQuery,
+  WalletRegistryAsset,
+  WalletRegistryNetwork,
+  WalletSecretSlot,
+  WalletSeedPasswordBeginResponse,
+  WalletSeedPasswordRequest,
+  WalletSeedPasswordResponse,
+  WalletSeedProtection,
+  WalletSeedRequest,
+  WalletSeedState,
+  WalletSlotRequest,
+  WalletSyncState,
+  WalletXpubWalletRequest,
+  WalletAddress,
+  WalletApiErrorCode,
+  WalletApiRefusal,
+  WalletApiPrices,
+  WalletBitcoinAccount,
+  WalletBitcoinAccountRequest,
+  WalletBitcoinAccountUtxo,
+  WalletBitcoinAddressSummary,
+  WalletBitcoinBalance,
+  WalletBitcoinBalanceHistory,
+  WalletBitcoinBalanceHistoryPoint,
+  WalletBitcoinBalanceHistoryRequest,
+  WalletBitcoinBlockchain,
+  WalletBitcoinDescriptorRequest,
+  WalletBitcoinDescriptorResponse,
+  WalletBitcoinScriptType,
+  WalletBitcoinWalletSelector,
+  WalletEncryptedPayload,
+  WalletEncryptedSlot,
+  WalletEncryptedSlotKind,
+  WalletEncryptedSlotRequest,
+  WalletImportedSeed,
+  WalletImportedSeedList,
+  WalletImportedSeedRequest,
+  WalletBitcoinDirection,
+  WalletBitcoinFeeRateChoice,
+  WalletBitcoinFeeRateLimits,
+  WalletBitcoinFees,
+  WalletBitcoinHistoryEntry,
+  WalletBitcoinOutgoing,
+  WalletBitcoinOutgoingStatus,
+  WalletBitcoinCancellation,
+  WalletBitcoinCancellationState,
+  WalletBitcoinCancelPrepare,
+  WalletBitcoinPrepare,
+  WalletBitcoinPrepareFiat,
+  WalletBitcoinPrepareFiatValue,
+  WalletBitcoinPrepareInput,
+  WalletBitcoinPrepareOutput,
+  WalletBitcoinPrepareRequest,
+  WalletBitcoinSubmitRequest,
+  WalletBitcoinSubmitResponse,
+  WalletBtcPricePoint,
+  WalletBtcValue,
+  WalletChainId,
+  WalletConfig,
+  WalletCredential,
+  WalletFamilies,
+  WalletFiatCurrency,
+  WalletHistoryPeriod,
+  WalletSessionReloadSecret,
+  WalletUpsertAddressRequest,
+} from './definitions/wallet-api';
+export { ChainUrl } from './definitions/chain';
+export type { ChainCapabilities, ChainFamily, ChainInfo, EvmFeeModel, NativeAssetInfo } from './definitions/chain';
+export {
+  SignIn,
+  LnurlAuth,
+  LnurlAuthStatus,
+  MailLoginCode,
+  AuthUrl,
+  AuthWalletType,
+  SignMessage,
+  AccountMergeStatus,
+  AccountMergeReason,
+  AccountMergePreview,
+  AccountMergeConfirmation,
+} from './definitions/auth';
 export {
   FiatPaymentMethod,
   CryptoPaymentMethod,
@@ -269,6 +434,8 @@ export {
   Department,
   Reaction,
   SupportUrl,
+  SetAccountAccess,
+  AccountAccessInfo,
 } from './definitions/support';
 
 // Utils & Validations

@@ -23,6 +23,21 @@ export interface CallConfig {
   responseType?: ResponseType;
   specialHandling?: SpecialHandling;
   token?: string | false;
+  /** Passkey calls carry their own in-memory token: a 401 must neither clear the session nor retry. */
+  skipAuthHandling?: boolean;
+  /**
+   * Further request headers of this call, for example `Idempotency-Key`. `Authorization` and `Content-Type` stay the
+   * hook's own: a header of that name (in any case) is left out.
+   */
+  headers?: Record<string, string>;
+}
+
+const OWN_HEADERS = ['authorization', 'content-type'];
+
+function extraHeaders(headers: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers ?? {}).filter(([name]) => !OWN_HEADERS.includes(name.toLowerCase())),
+  );
 }
 
 interface SpecialHandling {
@@ -44,7 +59,13 @@ export function useApi(): ApiInterface {
 
       return fetch(
         Utils.joinUrl(baseUrl, config.url),
-        buildInit(config.method, config.token === false ? undefined : config.token, config.data, config.noJson),
+        buildInit(
+          config.method,
+          config.token === false ? undefined : config.token,
+          config.data,
+          config.noJson,
+          config.headers,
+        ),
       )
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
@@ -74,11 +95,18 @@ export function useApi(): ApiInterface {
             .json()
             .catch(() => null)
             .then((body: Partial<ApiError> | null) => {
+              // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment, its user sentence and the
+              // bounds of `FeeRateOutOfRange`.
               throw new ApiException(
                 body?.statusCode ?? response.status,
                 body?.message ?? response.statusText ?? 'Unknown error',
                 body?.code,
                 body?.switchToCode,
+                typeof body?.retryable === 'boolean' ? body.retryable : undefined,
+                typeof body?.prepareId === 'string' ? body.prepareId : undefined,
+                typeof body?.userMessage === 'string' ? body.userMessage : undefined,
+                Number.isSafeInteger(body?.min) ? body?.min : undefined,
+                Number.isSafeInteger(body?.max) ? body?.max : undefined,
               );
             });
         });
@@ -91,14 +119,15 @@ export function useApi(): ApiInterface {
       config.token ??= getAuthToken();
 
       return fetchFrom<T>(config).catch((error: ApiError) => {
-        if (error.statusCode === 401) {
-          if (config.token === getAuthToken()) {
+        if (!config.skipAuthHandling && error.statusCode === 401 && config.token !== false) {
+          const currentToken = getAuthToken();
+          if (config.token === currentToken) {
             setAuthToken(undefined);
-          } else {
+          } else if (currentToken) {
             // Use named function to avoid stale closure
             return callApi<T>({
               ...config,
-              token: getAuthToken(),
+              token: currentToken,
             });
           }
         }
@@ -114,10 +143,12 @@ export function useApi(): ApiInterface {
     accessToken?: string,
     data?: any,
     noJson?: boolean,
+    headers?: Record<string, string>,
   ): RequestInit {
     return {
       method: method,
       headers: {
+        ...extraHeaders(headers),
         ...(noJson ? undefined : { 'Content-Type': 'application/json' }),
         Authorization: accessToken ? `Bearer ${accessToken}` : '',
       },

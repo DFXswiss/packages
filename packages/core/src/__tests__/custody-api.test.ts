@@ -1,15 +1,16 @@
 import { CustodyApi } from '../client/CustodyApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
-import { Blockchain } from '../definitions/blockchain';
 import {
+  Blockchain,
   CustodyAccessLevel,
-  CustodyAccount,
   CustodyAddressType,
   CustodyOrderType,
   CustodyValueCurrency,
+  CustodyUrl,
   LegacyCustodyAccountId,
   toCustodyAccountId,
-} from '../definitions/custody';
+} from '../index';
+import type { CustodyAccount } from '../index';
 
 function createMockHttpClient(response?: any) {
   const requestMock = jest.fn().mockResolvedValue(response);
@@ -244,6 +245,54 @@ describe('CustodyApi', () => {
       await api.revokeAccess(3, 9);
 
       expect(mockHttp.request).toHaveBeenCalledWith({ url: 'custody/account/3/access/9', method: 'DELETE' });
+    });
+
+    it('lists and changes the grants of an account', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+
+      await api.listAccess(3);
+      await api.updateAccess(3, 9, { accessLevel: CustodyAccessLevel.WRITE });
+
+      expect(mockHttp.request.mock.calls.map((c: any[]) => c[0])).toEqual([
+        { url: 'custody/account/3/access', method: 'GET' },
+        { url: 'custody/account/3/access/9', method: 'PUT', data: { accessLevel: CustodyAccessLevel.WRITE } },
+      ]);
+    });
+  });
+
+  describe('account management', () => {
+    it('lists, creates and renames accounts', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+
+      await api.listAccounts();
+      await api.createAccount({ title: 'Safe' });
+      await api.updateAccount(7, { title: 'Safe 2' });
+
+      expect(mockHttp.request.mock.calls.map((c: any[]) => c[0])).toEqual([
+        { url: 'custody/account', method: 'GET' },
+        { url: 'custody/account', method: 'POST', data: { title: 'Safe' } },
+        { url: 'custody/account/7', method: 'PUT', data: { title: 'Safe 2' } },
+      ]);
+    });
+
+    it('reads the orders and the report of a specific account', async () => {
+      const mockHttp = createMockHttpClient({});
+      const api = new CustodyApi(mockHttp);
+
+      await api.getAccountOrders(LegacyCustodyAccountId);
+      await api.getAccountPdf(7, { currency: CustodyValueCurrency.EUR, date: new Date('2026-01-31T00:00:00.000Z') });
+
+      expect(mockHttp.request.mock.calls.map((c: any[]) => c[0])).toEqual([
+        { url: 'custody/account/legacy/order', method: 'GET' },
+        { url: 'custody/account/7/pdf?currency=EUR&date=2026-01-31T00%3A00%3A00.000Z', method: 'GET' },
+      ]);
+    });
+
+    it('builds every account URL from the public URL map', () => {
+      expect(CustodyUrl.accountOrder(7)).toBe('custody/account/7/order');
+      expect(CustodyUrl.accountPdf(LegacyCustodyAccountId)).toBe('custody/account/legacy/pdf');
     });
   });
 });
