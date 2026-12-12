@@ -45,6 +45,7 @@ const user = await client.user.get();
 | `country` | Country data |
 | `fiat` | Fiat currencies |
 | `kyc` | KYC/compliance workflows |
+| `kycClient` | Partner company API (v2): payments of the wallet's customers, company token passed per call |
 | `language` | Language settings |
 | `paymentLinks` | Payment link management |
 | `paymentRoutes` | Payment routing |

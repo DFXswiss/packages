@@ -1,5 +1,5 @@
 // Client
-export { DfxApiClient } from './client';
+export { AuthApi, DfxApiClient, KycClientApi } from './client';
 export type { DfxApiClientConfig } from './client';
 export { DfxHttpClient, ResponseType } from './client';
 export type { DfxHttpClientConfig, RequestConfig, SpecialHandling } from './client';
@@ -80,6 +80,8 @@ export {
   InvestmentDate,
   FundOrigin,
   isStepDone,
+  // KYC client
+  KycClientUrl,
   // Language
   LanguageUrl,
   // Route
@@ -136,6 +138,7 @@ export type {
   CallQueueItem,
   // Auth
   SignMessage,
+  CompanyChallenge,
   SignIn,
   LnurlAuth,
   LnurlAuthStatus,
@@ -201,6 +204,16 @@ export type {
   LimitRequest,
   UserName,
   UserData,
+  // KYC client
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
   // Language
   Language,
   // Price Step

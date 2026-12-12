@@ -18,6 +18,7 @@ export type { Asset } from './asset';
 export { AuthUrl, AuthWalletType, AccountMergeStatus, AccountMergeReason } from './auth';
 export type {
   SignMessage,
+  CompanyChallenge,
   SignIn,
   LnurlAuth,
   LnurlAuthStatus,
@@ -109,6 +110,18 @@ export type {
   UserName,
   UserData,
 } from './kyc';
+export { KycClientUrl } from './kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
+} from './kyc-client';
 export { LanguageUrl } from './language';
 export type { Language } from './language';
 export type { PriceStep } from './price-step';
