@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.15...@dfx.swiss/core@1.0.0-beta.16) (2026-12-12)
+
+### Features
+
+- **core,react:** add the descriptor wallet and xpub candidates calls ([2b185f5](https://github.com/DFXswiss/packages/commit/2b185f581f14f245f4741852a037cea90cdad887))
+
 # [1.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.14...@dfx.swiss/core@1.0.0-beta.15) (2026-12-12)
 
 ### Features
