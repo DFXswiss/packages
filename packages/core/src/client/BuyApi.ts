@@ -1,4 +1,12 @@
-import { Buy, BuyUrl, BuyPaymentInfo, PdfDocument, SimulateBankPayment, VirtualIban } from '../definitions/buy';
+import {
+  Buy,
+  BuyUrl,
+  BuyPaymentInfo,
+  CreateVirtualIban,
+  PdfDocument,
+  SimulateBankPayment,
+  VirtualIban,
+} from '../definitions/buy';
 import { Utils } from '../utils';
 import { DfxHttpClient } from './DfxHttpClient';
 
@@ -15,6 +23,16 @@ export class BuyApi {
 
   async getPersonalIbans(): Promise<VirtualIban[]> {
     return this.http.request<VirtualIban[]>({ url: BuyUrl.personalIban, method: 'GET' });
+  }
+
+  /**
+   * Issues a personal IBAN for the authenticated account.
+   *
+   * Rejections - an insufficient KYC level, an unsupported currency - arrive as an ApiException,
+   * never as a VirtualIban.
+   */
+  async createPersonalIban(data: CreateVirtualIban): Promise<VirtualIban> {
+    return this.http.request<VirtualIban>({ url: BuyUrl.personalIban, method: 'POST', data });
   }
 
   async getInvoice(txId: number, collectionAccount = false): Promise<PdfDocument> {

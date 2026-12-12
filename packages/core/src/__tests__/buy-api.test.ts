@@ -1,7 +1,7 @@
 import { BuyApi } from '../client/BuyApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
 import { Asset } from '../definitions/asset';
-import { Buy, BuyPaymentInfo, PersonalIbanProvider, VirtualIban } from '../definitions/buy';
+import { Buy, BuyPaymentInfo, CreateVirtualIban, PersonalIbanProvider, VirtualIban, VirtualIbanStatus } from '../index';
 import { Fiat } from '../definitions/fiat';
 import { TransactionError } from '../definitions/transaction';
 
@@ -39,6 +39,52 @@ describe('BuyApi', () => {
       expect(mockHttp.request).toHaveBeenCalledTimes(1);
       expect(mockHttp.request).toHaveBeenCalledWith({ url: 'buy/personalIban', method: 'GET' });
       expect(result).toEqual(response);
+    });
+
+    it('does not opt out of the auth token', async () => {
+      const mockHttp = createMockHttpClient([]);
+      const api = new BuyApi(mockHttp);
+
+      await api.getPersonalIbans();
+
+      expect(mockHttp.request.mock.calls[0][0]).not.toHaveProperty('token');
+    });
+  });
+
+  describe('createPersonalIban', () => {
+    const virtualIban: VirtualIban = {
+      id: 1,
+      iban: 'LI0808811000000000001',
+      bban: '000000000001',
+      currency: 'EUR',
+      bank: 'Bank Frick',
+      active: true,
+      acceptsPayments: true,
+      status: VirtualIbanStatus.ACTIVE,
+    };
+
+    it('posts the requested currency to the personal IBAN endpoint', async () => {
+      const mockHttp = createMockHttpClient(virtualIban);
+      const api = new BuyApi(mockHttp);
+      const request: CreateVirtualIban = { currency: 'EUR' };
+
+      const result = await api.createPersonalIban(request);
+
+      expect(result).toEqual(virtualIban);
+      expect(mockHttp.request).toHaveBeenCalledTimes(1);
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'buy/personalIban',
+        method: 'POST',
+        data: { currency: 'EUR' },
+      });
+    });
+
+    it('propagates API rejections instead of resolving', async () => {
+      const mockHttp = createMockHttpClient();
+      (mockHttp.request as jest.Mock).mockRejectedValue(new Error('KYC level 50 or higher required'));
+      const api = new BuyApi(mockHttp);
+
+      await expect(api.createPersonalIban({ currency: 'EUR' })).rejects.toThrow('KYC level 50 or higher required');
     });
   });
 

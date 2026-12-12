@@ -60,7 +60,15 @@ export { Blockchain } from './definitions/blockchain';
 export { Buy, BuyPaymentInfo, PdfDocument, BuyUrl, SimulateBankPayment } from './definitions/buy';
 /** Personal IBAN provider values accepted by buy payment-info requests. */
 export { PersonalIbanProvider } from './definitions/buy';
-export { VirtualIbanStatus, VirtualIban } from './definitions/buy';
+export {
+  CreateVirtualIban,
+  VirtualIban,
+  VirtualIbanStatus,
+  normalizePersonalIban,
+  toPersonalIbanProvider,
+  isUnrecognizedPersonalIbanSelector,
+  toPersonalIbanProviderRequest,
+} from './definitions/buy';
 export { Country, CountryUrl } from './definitions/country';
 export { ApiError, ApiException } from './definitions/error';
 export { Fiat, FiatUrl } from './definitions/fiat';
