@@ -12,7 +12,8 @@ jest.mock('../hooks/api.hook', () => ({
 
 import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
 import { TfaLevel } from '../definitions/kyc';
-import { useAuth } from '../hooks/auth.hook';
+// Through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
+import { useAuth } from '../index';
 import type { SignMessage } from '../index';
 
 describe('useAuth', () => {
