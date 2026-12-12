@@ -376,6 +376,12 @@ number of at least 1 without that cap, so a class above 1000 sat/vB is the bound
 it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
+A custom fee rate (wallet-api feature `customFeeRate`): `fees()` passes wallet-api's `custom: { min, max }` through,
+the bounds of `feeRateSatPerVb`, absent while the feature is off. The bounds are wallet-api's: this package checks
+only 1..1000 itself, and a rate outside the bounds is refused by wallet-api with 422 `FeeRateOutOfRange`, an
+`ApiException` whose refusal (`walletApiRefusal`) carries `userMessage`, `retryable: false`, `min` and `max`. A
+prepare with such a rate carries `feeRateLimits` from wallet-api in `prepare`.
+
 wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
 submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
 next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api

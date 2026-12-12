@@ -24,6 +24,10 @@ export interface ApiError {
   userMessage?: string;
   /** wallet-api `PaymentUnresolved`: the prepared payment that is still being sent. Absent otherwise. */
   prepareId?: string;
+  /** wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (an integer). Absent otherwise. */
+  min?: number;
+  /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (an integer). Absent otherwise. */
+  max?: number;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -35,6 +39,8 @@ export class ApiException extends Error implements ApiError {
     public readonly retryable?: boolean,
     public readonly prepareId?: string,
     public readonly userMessage?: string,
+    public readonly min?: number,
+    public readonly max?: number,
   ) {
     super(message);
     this.name = 'ApiException';
