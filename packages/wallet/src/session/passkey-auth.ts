@@ -1,7 +1,7 @@
 import type { DfxApiClient, PasskeyAddress, PasskeyWallet } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import type { WalletEnv } from '../config/environment';
-import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '../config/environment';
+import { SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '../config/environment';
 import { CredentialCache } from '../passkey/credential-cache';
 import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey } from '../passkey/ceremonies';
 import { base64UrlDecode, base64UrlEncode, equalBytes } from '../util/bytes';
@@ -427,10 +427,10 @@ export class PasskeyAuth {
   }
 
   private checkRpId(rpId: string): void {
-    if (rpId !== RP_IDS[this.deps.env]) {
+    if (rpId !== this.deps.ceremonies.rpId) {
       throw new WalletError(
         'wrong-origin',
-        `The server expects RP ID ${rpId}, this wallet uses ${RP_IDS[this.deps.env]}`,
+        `The server expects RP ID ${rpId}, this wallet uses ${this.deps.ceremonies.rpId}`,
       );
     }
   }
@@ -459,7 +459,7 @@ export class PasskeyAuth {
   private cacheWallet(wallet: PasskeyWallet, keys: KeyRing, credentialId: Uint8Array): void {
     this.deps.cache?.put({
       credentialId: base64UrlEncode(credentialId),
-      rpId: RP_IDS[this.deps.env],
+      rpId: this.deps.ceremonies.rpId,
       state: wallet.status === 'Active' ? 'active' : 'revoked',
       seedCheckAddress: wallet.seedCheckAddress,
       publicData: seedPublicData(keys),

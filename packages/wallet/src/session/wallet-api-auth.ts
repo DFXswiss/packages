@@ -4,21 +4,30 @@ import type {
   WalletChainId,
   WalletCredential,
   WalletFamilies,
+  WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
   WalletUpsertAddressRequest,
+  WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
+import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { RP_IDS } from '../config/environment';
-import { walletApiBitcoinNetwork } from '../config/wallet-api';
+import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
-import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey, SeedAssertion } from '../passkey/ceremonies';
+import type {
+  CreatedPasswordPasskey,
+  CreatedSeedPasskey,
+  PasskeyCeremonies,
+  PendingSeedPasskey,
+  SeedAssertion,
+} from '../passkey/ceremonies';
 import { normalizeWalletName } from '../passkey/wallet-name';
-import { base64UrlDecode, base64UrlEncode, equalBytes } from '../util/bytes';
+import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
+import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
@@ -48,6 +57,25 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
   addresses: WalletAddress[];
   /** Registering this seed's addresses failed; the session is valid, call `syncAddresses` again. */
   addressSyncError?: unknown;
+  /**
+   * The key of this passkey's slots of the imported seeds (M-03 part B), from the second PRF output; absent when the
+   * authenticator gave none (imports are unavailable then). Memory only; `ImportedWallets.wipe()` drops it.
+   */
+  slotKey?: SlotKey;
+}
+
+/** Result of {@link WalletApiAuth.exportRecovery}. */
+export interface RecoveryExport {
+  /** The 12 recovery words in order. */
+  words: string[];
+  /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
+  firstAddress: string;
+  /**
+   * True when this device cached a seed check address for the passkey that was used (it opened a wallet here before)
+   * and that address belongs to this seed. False when the cache holds no seed check address for that passkey; then
+   * nothing was checked and the caller shows `firstAddress` to compare. It says nothing about other passkeys.
+   */
+  seedChecked: boolean;
 }
 
 /**
@@ -88,8 +116,15 @@ export class WalletApiAuth {
    * `params.walletName` names the passkey (`user.name` / `user.displayName`); it is trimmed and validated first,
    * an invalid name throws `InvalidWalletNameError` before wallet-api or the authenticator is called. Without it the
    * passkey is named `DFX Wallet <yyyy-mm-dd hh:mm>`. The user handle stays the one wallet-api chooses.
+   *
+   * With `params.allowPassword` (wallet-api switch `passwordWallet`) a passkey whose authenticator gives no PRF output
+   * registers a password account instead of failing with `prf-unavailable`: the finish carries
+   * `seedProtection: 'password'` and the result is `locked`, without keys and addresses; the caller then sets the
+   * password with `PasswordWallet.create`. Nothing about the password or a seed is sent here. While the switch is off,
+   * wallet-api refuses such a finish with 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands.
+   * A passkey with PRF output registers a `prf` account as without the flag.
    */
-  async register(params?: { walletName?: string }): Promise<WalletApiAuthResult> {
+  async register(params?: { walletName?: string; allowPassword?: boolean }): Promise<WalletApiAuthResult> {
     const walletName = params?.walletName === undefined ? undefined : normalizeWalletName(params.walletName);
     // In parallel: the WebAuthn call must still run inside the user gesture's activation window.
     const [families, options] = await Promise.all([this.families(), this.deps.api.registerBegin()]);
@@ -108,7 +143,7 @@ export class WalletApiAuth {
       authenticatorAttachment: options.authenticatorSelection?.authenticatorAttachment,
       ...(walletName !== undefined ? { userName: walletName } : {}),
     });
-    const created = await this.confirmOrAbort(pending);
+    const created = await this.confirmOrAbort(pending, params?.allowPassword === true);
 
     let session: WalletSessionResponse;
     let recovered = false;
@@ -116,13 +151,24 @@ export class WalletApiAuth {
       session = await this.deps.api.registerFinish({
         challengeId: options.challengeId,
         response: created.attestation,
+        ...(created.prfOutput === undefined ? { seedProtection: 'password' as const } : {}),
       });
     } catch (error) {
-      session = await this.recoverRegistration(error, created, pending);
+      try {
+        session = await this.recoverRegistration(error, created, pending);
+      } catch (refused) {
+        // The registration failed for good: its PRF outputs are of no use any more.
+        wipeBytes(created.prfOutput, created.prfSecond);
+        throw refused;
+      }
       recovered = true;
     }
 
+    // A password account: no seed on this device yet; the caller sets it up with PasswordWallet.create.
+    if (created.prfOutput === undefined) return { ...session, families, state: 'locked', addresses: [] };
+
     const keys = this.keysFromPrf(created.prfOutput);
+    const slotKey = await this.slotKeyOf(created.prfSecond, session.accountId, created.credentialId);
     // A recovered registration may be a session of an existing account: read what it holds first and, as in
     // login(), refuse to register anything when it holds an address of another seed.
     let stored: WalletAddress[] = [];
@@ -134,7 +180,7 @@ export class WalletApiAuth {
     }
     const sync = await this.trySync(session.token, keys, families, stored);
     this.cacheCredential(created.credentialId, keys, families);
-    return { ...session, families, keys, state: 'unlocked', ...sync };
+    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -144,35 +190,76 @@ export class WalletApiAuth {
    * stored Bitcoin address is compared on the network its prefix names, also another network than this wallet's;
    * an unknown prefix or a network that cannot be derived here is a mismatch too. A disabled family is derived
    * only to compare a stored address of it. Missing addresses of enabled families are registered.
+   *
+   * With PRF output the account's seed protection is read first (`GET wallet/seed`): a `password` account stays
+   * `locked` (its seed opens with `PasswordWallet.unlock`), the PRF output is wiped and nothing is derived, registered
+   * or cached. 403 `WalletFeatureDisabled` or 404 from that route means a `prf` account.
    */
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
     const familiesRequest = this.families();
     familiesRequest.catch(() => undefined);
-    const { session, assertion } = await this.authenticate(credentialId, false);
-    const families = await familiesRequest;
-    if (!assertion.prfOutput) return { ...session, families, state: 'locked', addresses: [] };
+    const { session, assertion } = await this.authenticate(credentialId, false, true);
+    let families: WalletFamilies;
+    try {
+      families = await familiesRequest;
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
+    if (!assertion.prfOutput) {
+      wipeBytes(assertion.prfSecond);
+      return { ...session, families, state: 'locked', addresses: [] };
+    }
+    // A passkey may give PRF output in one browser and none in another: a password account stays locked whatever
+    // this assertion gave, so no seed of the PRF output is derived, registered or cached for it.
+    let password: boolean;
+    try {
+      password = await this.passwordAccount(session.token);
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
+    if (password) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      return { ...session, families, state: 'locked', addresses: [] };
+    }
 
     const keys = this.keysFromPrf(assertion.prfOutput);
+    const slotKey = await this.slotKeyOf(assertion.prfSecond, session.accountId, assertion.credentialId);
     const stored = await this.deps.api.addresses(session.token);
     if (this.foreignAddress(stored, keys)) {
       return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
     }
     const sync = await this.trySync(session.token, keys, families, stored);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
-    return { ...session, families, keys, state: 'unlocked', ...sync };
+    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
-  /** Unlocks an authenticated session with a fresh PRF assertion against the cached seed check address. */
-  async unlock(): Promise<{ keys?: KeyRing; state: WalletState }> {
-    const assertion = await this.deps.ceremonies.assert({});
-    if (!assertion.prfOutput) return { state: 'locked' };
+  /**
+   * Unlocks an authenticated session with a fresh PRF assertion against the cached seed check address. With the
+   * session's `walletAccountId` the slot key of the imported seeds comes back as well (when the passkey gives it).
+   */
+  async unlock(walletAccountId?: string): Promise<{ keys?: KeyRing; state: WalletState; slotKey?: SlotKey }> {
+    const assertion = await this.deps.ceremonies.assert(walletAccountId ? { withSlotKey: true } : {});
+    if (!assertion.prfOutput) {
+      wipeBytes(assertion.prfSecond);
+      return { state: 'locked' };
+    }
 
     const id = base64UrlEncode(assertion.credentialId);
     const entry = this.deps.cache?.list().find((candidate) => candidate.credentialId === id);
-    if (!entry || entry.state !== 'active' || !entry.seedCheckAddress) return { state: 'locked' };
+    if (!entry || entry.state !== 'active' || !entry.seedCheckAddress) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      return { state: 'locked' };
+    }
 
     const keys = this.keysFromPrf(assertion.prfOutput);
-    return { keys, state: this.matchesSeedCheck(keys, entry.seedCheckAddress) ? 'unlocked' : 'seed-mismatch' };
+    const state = this.matchesSeedCheck(keys, entry.seedCheckAddress) ? 'unlocked' : 'seed-mismatch';
+    const slotKey =
+      state === 'unlocked' && walletAccountId
+        ? await this.slotKeyOf(assertion.prfSecond, walletAccountId, assertion.credentialId)
+        : (wipeBytes(assertion.prfSecond), undefined);
+    return { keys, state, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -207,15 +294,23 @@ export class WalletApiAuth {
   /**
    * Revokes a passkey of the account by proving it one last time. wallet-api ends every session of the account
    * issued before `revokedAt`. With one active credential the ceremony is pinned to it.
+   *
+   * wallet-api revokes the last active passkey of the account only with `confirmLast: true`; pass it only after the
+   * user saw that nothing opens this wallet afterwards. Without it, revoking the last passkey throws a `WalletError`
+   * with code `last-credential`: the passkey stays active and the challenge is used up, so a new call is needed.
    */
-  async revoke(token: string, credentialId?: Uint8Array): Promise<WalletRevokeFinishResponse> {
-    const options = await this.deps.api.revokeBegin(token);
-    if (options.rpId !== undefined) this.checkRpId(options.rpId);
-    const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
+  async revoke(
+    token: string,
+    credentialId?: Uint8Array,
+    options: { confirmLast?: boolean } = {},
+  ): Promise<WalletRevokeFinishResponse> {
+    const begin = await this.deps.api.revokeBegin(token);
+    if (begin.rpId !== undefined) this.checkRpId(begin.rpId);
+    const allowed = (begin.allowCredentials ?? []).map((credential) => credential.id);
     const pinned = credentialId ?? (allowed.length === 1 ? base64UrlDecode(allowed[0]) : undefined);
 
     const assertion = await this.deps.ceremonies.assert({
-      challenge: base64UrlDecode(options.challenge),
+      challenge: base64UrlDecode(begin.challenge),
       credentialId: pinned,
     });
     const usedId = base64UrlEncode(assertion.credentialId);
@@ -223,12 +318,54 @@ export class WalletApiAuth {
       throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot revoke');
     }
 
-    const result = await this.deps.api.revokeFinish(
-      { challengeId: options.challengeId, response: assertion.assertion },
-      token,
-    );
+    const request: WalletRevokeFinishRequest = { challengeId: begin.challengeId, response: assertion.assertion };
+    if (options.confirmLast === true) request.confirmLast = true;
+    let result: WalletRevokeFinishResponse;
+    try {
+      result = await this.deps.api.revokeFinish(request, token);
+    } catch (error) {
+      if (
+        error instanceof ApiException &&
+        error.statusCode === 409 &&
+        (error.code ?? error.message) === 'LastCredential'
+      ) {
+        throw new WalletError('last-credential', 'This is the last active passkey of the account', { cause: error });
+      }
+      throw error;
+    }
     this.deps.cache?.update(usedId, { state: 'revoked' });
     return result;
+  }
+
+  /**
+   * The step-up of a password change (`PasswordWallet.changePassword`'s `assert`): one passkey assertion on the options
+   * of `POST wallet/seed/password/begin`. It returns the `AuthenticationResponseJSON` without PRF results; any PRF
+   * output the authenticator gives is wiped at once, and nothing about the password, a key or the seed is in it. With
+   * one allowed credential (or `credentialId`) the ceremony is pinned to it; a passkey the options do not allow is a
+   * `credential-mismatch` and nothing is returned.
+   *
+   * It needs no fresh user activation: the change derives Argon2id keys before it asks the passkey, which can outlast
+   * the activation of the user's tap; the browser decides whether its prompt needs one.
+   */
+  async seedPasswordAssertion(
+    options: WalletSeedPasswordBeginResponse,
+    credentialId?: Uint8Array,
+  ): Promise<WalletWebAuthnResponseJSON> {
+    if (options.rpId !== undefined) this.checkRpId(options.rpId);
+    const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
+    const pinned = credentialId ?? (allowed.length === 1 ? base64UrlDecode(allowed[0]) : undefined);
+
+    const assertion = await this.deps.ceremonies.assert({
+      challenge: base64UrlDecode(options.challenge),
+      credentialId: pinned,
+      continueCeremony: true,
+    });
+    wipeBytes(assertion.prfOutput, assertion.prfSecond);
+    const usedId = base64UrlEncode(assertion.credentialId);
+    if ((pinned && !equalBytes(assertion.credentialId, pinned)) || (allowed.length > 0 && !allowed.includes(usedId))) {
+      throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
+    }
+    return assertion.assertion;
   }
 
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */
@@ -238,9 +375,35 @@ export class WalletApiAuth {
       throw new WalletError('credential-ambiguous', 'Pass the passkey to export when several are stored');
     }
     const pinned = credentialId ?? (active.length === 1 ? base64UrlDecode(active[0].credentialId) : undefined);
+    return (await this.exportLocally(pinned)).words;
+  }
+
+  /**
+   * The emergency export of M-03 part A: the 12 words and this seed's first receive address, behind a fresh local
+   * ceremony with a random challenge. Nothing here calls wallet-api, so it works without a wallet session and while
+   * wallet-api is unreachable. Without `credentialId` the authenticator offers every passkey of this RP ID (the
+   * cache may be empty or stale on this device).
+   *
+   * The seed check is the one of {@link exportMnemonic}: only the cache entry of the passkey that was used counts.
+   * When that entry holds a seed check address and it does not belong to the derived seed, the export is a
+   * `seed-mismatch` and no words are returned. Every passkey derives its own seed, so another passkey than the one a
+   * wallet was opened with has no entry of its own: it is not refused (refusing it would lock the user out of the
+   * words of a wallet never opened on this device), `seedChecked` is false and the caller shows `firstAddress`
+   * (Bitcoin receive index 0 on {@link bitcoinNetwork}, `bc1q…` on PRD) so the user can compare it with the wallet's
+   * receive address.
+   */
+  async exportRecovery(credentialId?: Uint8Array): Promise<RecoveryExport> {
+    return this.exportLocally(credentialId);
+  }
+
+  // ----------------------------------------------------------------------------------------------------------
+
+  /** One local export ceremony, optionally pinned to a passkey; the key ring is wiped before it returns. */
+  private async exportLocally(pinned: Uint8Array | undefined): Promise<RecoveryExport> {
     const assertion = await this.deps.ceremonies.assert(pinned ? { credentialId: pinned } : {});
     if (!assertion.prfOutput) throw new WalletError('prf-unavailable', 'The passkey cannot derive the seed');
     if (pinned && !equalBytes(assertion.credentialId, pinned)) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw new WalletError('credential-mismatch', 'The authenticator returned a different passkey');
     }
 
@@ -251,17 +414,35 @@ export class WalletApiAuth {
       if (expected && !this.matchesSeedCheck(keys, expected)) {
         throw new WalletError('seed-mismatch', 'The passkey does not match the stored wallet');
       }
-      return keys.mnemonic().split(' ');
+      return {
+        words: keys.mnemonic().split(' '),
+        firstAddress: keys.bitcoinAddress(0, 0).address,
+        seedChecked: Boolean(expected),
+      };
     } finally {
       keys.wipe();
     }
   }
 
-  // ----------------------------------------------------------------------------------------------------------
+  /**
+   * Whether the session's account keeps its seed under a password (`GET wallet/seed`). While wallet-api has the switch
+   * `passwordWallet` off (403 `WalletFeatureDisabled`) or does not know the route yet (404), no account is a password
+   * account. Every other failure stands.
+   */
+  private async passwordAccount(token: string): Promise<boolean> {
+    try {
+      return (await this.deps.api.walletSeed(token)).seedProtection === 'password';
+    } catch (error) {
+      if (isWalletFeatureDisabled(error) || (error instanceof ApiException && error.statusCode === 404)) return false;
+      throw error;
+    }
+  }
 
+  /** `withSlotKey`: ask for the second PRF output too (a login that opens imported seeds). */
   private async authenticate(
     credentialId: Uint8Array | undefined,
     continueCeremony: boolean,
+    withSlotKey = false,
   ): Promise<{ session: WalletSessionResponse; assertion: SeedAssertion }> {
     const options = await this.deps.api.authenticateBegin(credentialId ? base64UrlEncode(credentialId) : undefined);
     if (options.rpId !== undefined) this.checkRpId(options.rpId);
@@ -269,8 +450,10 @@ export class WalletApiAuth {
       challenge: base64UrlDecode(options.challenge),
       credentialId,
       continueCeremony,
+      ...(withSlotKey ? { withSlotKey } : {}),
     });
     if (credentialId && !equalBytes(assertion.credentialId, credentialId)) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw new WalletError('credential-mismatch', 'The authenticator returned a different passkey');
     }
     try {
@@ -280,6 +463,7 @@ export class WalletApiAuth {
       });
       return { session, assertion };
     } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw this.refusal(error, assertion.credentialId);
     }
   }
@@ -293,7 +477,7 @@ export class WalletApiAuth {
    */
   private async recoverRegistration(
     error: unknown,
-    created: CreatedSeedPasskey,
+    created: CreatedSeedPasskey | CreatedPasswordPasskey,
     pending: PendingSeedPasskey,
   ): Promise<WalletSessionResponse> {
     if (!mayHaveBeenStored(error)) {
@@ -301,7 +485,10 @@ export class WalletApiAuth {
       throw error;
     }
     try {
-      return (await this.authenticate(created.credentialId, true)).session;
+      // The retry only proves the stored credential; the keys come from the registration's own tap.
+      const { session, assertion } = await this.authenticate(created.credentialId, true);
+      wipeBytes(assertion.prfOutput);
+      return session;
     } catch (retryError) {
       const unknown =
         retryError instanceof PasskeyRefusedError && retryError.refusal.code === 'PasskeyCredentialNotFound';
@@ -455,6 +642,28 @@ export class WalletApiAuth {
     return error;
   }
 
+  /**
+   * The slot key of the imported seeds from the second PRF output (wiped by the derivation); none without it. A second
+   * output this device cannot use (not 32 bytes) leaves imports unavailable and never blocks the sign-in itself.
+   */
+  private async slotKeyOf(
+    prfSecond: Uint8Array | undefined,
+    walletAccountId: string,
+    credentialId: Uint8Array,
+  ): Promise<SlotKey | undefined> {
+    if (!prfSecond) return undefined;
+    try {
+      return await deriveSlotKey({
+        prfOutput: prfSecond,
+        walletAccountId,
+        credentialId: base64UrlEncode(credentialId),
+      });
+    } catch {
+      wipeBytes(prfSecond);
+      return undefined;
+    }
+  }
+
   private keysFromPrf(prfOutput: Uint8Array): KeyRing {
     return KeyRing.fromMnemonic(mnemonicFromPrfV1(prfOutput), {
       bitcoinNetwork: this.bitcoinNetwork,
@@ -474,7 +683,7 @@ export class WalletApiAuth {
     const existing = this.deps.cache.list().find((entry) => entry.credentialId === id);
     this.deps.cache.put({
       credentialId: id,
-      rpId: RP_IDS[this.deps.env],
+      rpId: this.deps.ceremonies.rpId,
       state: 'active',
       seedCheckAddress: this.seedCheckAddress(keys, families) ?? existing?.seedCheckAddress,
       backupEligible: backupEligible ?? existing?.backupEligible,
@@ -483,17 +692,20 @@ export class WalletApiAuth {
   }
 
   private checkRpId(rpId: string): void {
-    if (rpId !== RP_IDS[this.deps.env]) {
+    if (rpId !== this.deps.ceremonies.rpId) {
       throw new WalletError(
         'wrong-origin',
-        `The server expects RP ID ${rpId}, this wallet uses ${RP_IDS[this.deps.env]}`,
+        `The server expects RP ID ${rpId}, this wallet uses ${this.deps.ceremonies.rpId}`,
       );
     }
   }
 
-  private async confirmOrAbort(pending: PendingSeedPasskey): Promise<CreatedSeedPasskey> {
+  private async confirmOrAbort(
+    pending: PendingSeedPasskey,
+    allowPassword: boolean,
+  ): Promise<CreatedSeedPasskey | CreatedPasswordPasskey> {
     try {
-      return await pending.confirm();
+      return allowPassword ? await pending.confirm({ allowPassword: true }) : await pending.confirm();
     } catch (error) {
       await pending.abort();
       throw error;
@@ -515,16 +727,6 @@ function mayHaveBeenStored(error: unknown): boolean {
   const status = error.statusCode;
   if (status === 0 || status === 408 || status >= 500) return true;
   return status === 409 && error.code === 'PasskeyCredentialAlreadyRegistered';
-}
-
-/** The network a bech32/bech32m Bitcoin address names by its prefix; undefined for any other prefix. */
-function bitcoinNetworkOf(address: unknown): BitcoinNetwork | undefined {
-  if (typeof address !== 'string') return undefined;
-  const lower = address.toLowerCase();
-  if (lower.startsWith('bcrt1')) return 'regtest';
-  if (lower.startsWith('bc1')) return 'mainnet';
-  if (lower.startsWith('tb1')) return 'testnet4';
-  return undefined;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

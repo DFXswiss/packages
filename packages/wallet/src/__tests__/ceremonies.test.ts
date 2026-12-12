@@ -1,5 +1,6 @@
 import type { WalletEnv } from '../config/environment';
 import { prfInputV1 } from '../derivation/v1';
+import { prfInputEncryptedSecretV1 } from '../encrypted-secret/encrypted-secret';
 import { CeremonyCredentials, CeremonyWindow, PasskeyCeremonies } from '../passkey/ceremonies';
 import {
   CeremonySupersededError,
@@ -71,7 +72,12 @@ function attestationCredential(input: {
   } as unknown as PublicKeyCredential;
 }
 
-function assertionCredential(input: { id?: Uint8Array; prf?: Uint8Array; flags?: number }): PublicKeyCredential {
+function assertionCredential(input: {
+  id?: Uint8Array;
+  prf?: Uint8Array;
+  second?: Uint8Array;
+  flags?: number;
+}): PublicKeyCredential {
   const authenticatorData = new Uint8Array(37);
   authenticatorData[32] = input.flags ?? 0;
   return {
@@ -85,9 +91,53 @@ function assertionCredential(input: { id?: Uint8Array; prf?: Uint8Array; flags?:
       signature: new Uint8Array([3]).buffer,
       userHandle: null,
     },
-    getClientExtensionResults: () => (input.prf ? { prf: { results: { first: input.prf } } } : {}),
+    getClientExtensionResults: () =>
+      input.prf ? { prf: { results: { first: input.prf, ...(input.second ? { second: input.second } : {}) } } } : {},
   } as unknown as PublicKeyCredential;
 }
+
+describe('second PRF output for the imported seeds (M-03 part B)', () => {
+  const SECOND = new Uint8Array(32).fill(0x5e);
+  const evalOf = (options: CredentialRequestOptions) =>
+    (options.publicKey?.extensions as { prf: { eval: { first: Uint8Array; second: Uint8Array } } }).prf.eval;
+
+  it('asks for both PRF inputs in one assertion when asked to, and returns the second output', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A, second: SECOND });
+    const assertion = await ceremonies(credentials).assert({ challenge: new Uint8Array(32), withSlotKey: true });
+    expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1(), second: prfInputEncryptedSecretV1() });
+    expect(assertion.prfSecond).toEqual(SECOND);
+    expect(JSON.stringify(assertion.assertion)).not.toContain('second');
+  });
+
+  it('asks for the wallet PRF input only by default', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    await ceremonies(credentials).assert({ challenge: new Uint8Array(32) });
+    expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1() });
+  });
+
+  it('leaves the second output out when the authenticator gives none', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    const input = { challenge: new Uint8Array(32), withSlotKey: true };
+    expect(await ceremonies(credentials).assert(input)).not.toHaveProperty('prfSecond');
+    credentials.nextGet = assertionCredential({ prf: PRF_A, second: new Uint8Array(0) });
+    expect(await ceremonies(credentials).assert(input)).not.toHaveProperty('prfSecond');
+  });
+
+  it('returns the second output from the confirming tap of a registration', async () => {
+    for (const second of [SECOND, undefined]) {
+      const credentials = new FakeCredentials();
+      credentials.nextCreate = attestationCredential({ prf: PRF_A });
+      const pending = await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32) });
+      credentials.nextGet = assertionCredential({ prf: PRF_A, second });
+      const created = await pending.confirm();
+      expect(evalOf(credentials.got[0])).toEqual({ first: prfInputV1(), second: prfInputEncryptedSecretV1() });
+      expect(created.prfSecond).toEqual(second);
+    }
+  });
+});
 
 function ceremonies(credentials: FakeCredentials, win = fakeWindow(), env: WalletEnv = 'prd'): PasskeyCeremonies {
   return new PasskeyCeremonies(env, credentials, win);
@@ -421,6 +471,23 @@ describe('guards', () => {
     });
   });
 
+  it('runs a STG or DEV ceremony from localhost against the RP ID localhost', async () => {
+    for (const env of ['stg', 'dev'] as const) {
+      const credentials = new FakeCredentials();
+      credentials.nextGet = assertionCredential({ prf: PRF_A });
+      const instance = ceremonies(credentials, fakeWindow({ location: { hostname: 'localhost' } }), env);
+      expect(instance.rpId).toBe('localhost');
+      await instance.assert({});
+      expect(credentials.got.at(-1)?.publicKey?.rpId).toBe('localhost');
+    }
+  });
+
+  it('refuses a PRD ceremony from localhost', async () => {
+    const instance = ceremonies(new FakeCredentials(), fakeWindow({ location: { hostname: 'localhost' } }), 'prd');
+    expect(instance.rpId).toBe('app.dfx.swiss');
+    await expect(instance.assert({})).rejects.toMatchObject({ code: 'wrong-origin' });
+  });
+
   it('refuses the DEV RP ID on the PRD host', async () => {
     await expect(ceremonies(new FakeCredentials(), fakeWindow(), 'dev').assert({})).rejects.toMatchObject({
       code: 'wrong-origin',
@@ -532,6 +599,80 @@ describe('superseding and signals', () => {
   });
 });
 
+describe('authenticator answers of unusual shape', () => {
+  it('signals a credential that a superseded create() still returned', async () => {
+    const credentials = new FakeCredentials();
+    let release!: (value: void) => void;
+    credentials.createHook = () => new Promise<void>((resolve) => (release = resolve));
+    credentials.nextCreate = attestationCredential({ prf: PRF_A });
+    const win = fakeWindow();
+    const instance = ceremonies(credentials, win);
+
+    const pending = instance.createCredential({ challenge: new Uint8Array(32) });
+    instance.cancel();
+    release();
+
+    await expect(pending).rejects.toThrow(CeremonySupersededError);
+    expect(win.signalUnknown).toHaveBeenCalledWith({ credentialId: bytesToBase64Url(CREDENTIAL_ID), rpId: HOSTNAME });
+  });
+
+  it('keeps an unknown attachment as null and no transports when the response cannot list them', async () => {
+    const credentials = new FakeCredentials();
+    const created = attestationCredential({ prf: PRF_A }) as unknown as Record<string, unknown>;
+    const response = { ...(created.response as Record<string, unknown>) };
+    delete response.getTransports;
+    credentials.nextCreate = {
+      ...created,
+      authenticatorAttachment: 'hybrid',
+      response,
+    } as unknown as PublicKeyCredential;
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+
+    const confirmed = await (
+      await ceremonies(credentials).createCredential({ challenge: new Uint8Array(32) })
+    ).confirm();
+
+    expect(confirmed.attachment).toBeNull();
+    expect(confirmed.transports).toEqual([]);
+  });
+
+  it('reads no backup flags from missing or short authenticator data and no id from a missing raw id', async () => {
+    const credentials = new FakeCredentials();
+    const base = assertionCredential({}) as unknown as Record<string, unknown>;
+    const response = base.response as Record<string, unknown>;
+    credentials.nextGet = {
+      ...base,
+      rawId: null,
+      response: { ...response, authenticatorData: undefined },
+    } as unknown as PublicKeyCredential;
+
+    const missing = await ceremonies(credentials).assert({});
+    expect(missing).toMatchObject({ backupEligible: false, backedUp: false });
+    expect(missing.credentialId).toHaveLength(0);
+
+    const short = new Uint8Array(10).fill(0xff);
+    credentials.nextGet = {
+      ...base,
+      response: { ...response, authenticatorData: short.buffer },
+    } as unknown as PublicKeyCredential;
+    await expect(ceremonies(credentials).assert({})).resolves.toMatchObject({
+      backupEligible: false,
+      backedUp: false,
+    });
+  });
+
+  it('treats a window whose top cannot be read as embedded', async () => {
+    const win = fakeWindow();
+    Object.defineProperty(win, 'top', {
+      get() {
+        throw new Error('Blocked a frame from accessing a cross-origin frame');
+      },
+    });
+
+    await expect(ceremonies(new FakeCredentials(), win).assert({})).rejects.toMatchObject({ code: 'embedded-context' });
+  });
+});
+
 describe('default credentials', () => {
   const originalNavigator = globalThis.navigator;
 
@@ -553,6 +694,34 @@ describe('default credentials', () => {
 
     expect(get).toHaveBeenCalled();
     expect(navCreate).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing with the dummy: no-credential', async () => {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+
+    const instance = new PasskeyCeremonies('prd', undefined, fakeWindow());
+    await expect(instance.createCredential({ challenge: new Uint8Array(32) })).rejects.toMatchObject({
+      code: 'no-credential',
+    });
+  });
+
+  it('uses the page itself as the window by default', async () => {
+    const originalLocation = (globalThis as { location?: unknown }).location;
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { hostname: HOSTNAME } });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'TestBrowser/1.0', userActivation: { isActive: true } },
+    });
+    try {
+      const credentials = new FakeCredentials();
+      credentials.nextGet = assertionCredential({});
+      const instance = new PasskeyCeremonies('prd', credentials);
+
+      expect(instance.rpId).toBe(HOSTNAME);
+      await expect(instance.assert({})).resolves.toMatchObject({ backupEligible: false });
+    } finally {
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: originalLocation });
+    }
   });
 
   it('uses the dummy when navigator has create but no credentials', async () => {

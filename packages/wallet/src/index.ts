@@ -6,6 +6,8 @@ export {
   WALLET_ENVS,
   isWalletEnv,
   RP_IDS,
+  LOCAL_DEV_HOST,
+  rpIdFor,
   SIGN_MESSAGE_PREFIX,
   WALLET_NETWORKS,
   BITCOIN_NETWORKS,
@@ -35,15 +37,29 @@ export type {
   KeyRingOptions,
   BitcoinNetworkGate,
   BitcoinAccountInfo,
+  BitcoinAccountKeys,
   BitcoinAddressInfo,
   SparkIdentityInfo,
 } from './derivation/keyring';
+export { BitcoinWatchAccount, WATCH_ACCOUNT_SCRIPT_TYPES } from './derivation/watch-account';
+export type { BitcoinWatchAccountInput, WatchAccountScriptType } from './derivation/watch-account';
 export type { BitcoinChain } from './derivation/bitcoin-keys';
 export { BITCOIN_COIN_TYPE, BITCOIN_HRP } from './derivation/bitcoin-keys';
+export { bitcoinAccountDescriptor, bitcoinSegwitAccountKey, descriptorChecksum } from './derivation/descriptor';
+export type { BitcoinAccountDescriptors, BitcoinAccountSource } from './derivation/descriptor';
 export { seedPublicData } from './derivation/public-data';
 export type { SeedPublicData } from './derivation/public-data';
 export { encodeSparkAddress, decodeSparkAddress } from './derivation/spark-keys';
 export { seedCheck } from './derivation/seed-check';
+export {
+  RECOVERY_CHALLENGE_SIZE,
+  RECOVERY_OPTION_COUNT,
+  checkRecoveryWord,
+  pickRecoveryChallenge,
+  recoveryWordOptions,
+  secureRandomIndex,
+} from './derivation/recovery-challenge';
+export type { RecoveryChallengeRandom } from './derivation/recovery-challenge';
 export type { EvmAddress } from './derivation/evm-keys';
 
 // Signing (§8.5, §9.3, D31)
@@ -59,16 +75,21 @@ export {
   bitcoinOutputScript,
   buildBitcoinSendPsbt,
   describeBitcoinPsbt,
+  describeBitcoinPsbtKeys,
+  finalizeSignedBitcoinPsbt,
   signBitcoinPsbt,
 } from './signing/bitcoin-psbt';
 export type {
   BitcoinSpendableUtxo,
   BitcoinSendRequest,
+  BitcoinPsbtKeys,
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
+export { KeyRingPsbtSigner } from './signing/psbt-signer';
+export type { BitcoinPsbtSigner, BitcoinPsbtSignContext } from './signing/psbt-signer';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -85,6 +106,7 @@ export type {
   CeremonyWindow,
   PendingSeedPasskey,
   CreatedSeedPasskey,
+  CreatedPasswordPasskey,
   SeedAssertion,
 } from './passkey/ceremonies';
 export {
@@ -125,24 +147,125 @@ export type { WalletSnapshot, SnapshotAsset, SnapshotBlocklists } from './provid
 export { PasskeyAuth, PasskeyRefusedError } from './session/passkey-auth';
 export type { WalletState, AuthResult, PasskeyRefusal, RegisterExtras, PasskeyAuthDeps } from './session/passkey-auth';
 export { WalletApiAuth } from './session/wallet-api-auth';
-export type { WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
+export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
   BitcoinSend,
   BitcoinSubmitError,
   estimateBitcoinVsize,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
+  RECEIVE_ADDRESS_COUNT,
+  verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
 export type {
   BitcoinFeeRateBound,
   BitcoinSendOptions,
+  BitcoinSendKeyOptions,
+  BitcoinSendSignerOptions,
   BitcoinSendParams,
   BitcoinSendResult,
   BitcoinPrepareExpectation,
   BitcoinVsizeEstimate,
+  PreparedBitcoinCancel,
   PreparedBitcoinSend,
+  SubmittableBitcoinPayment,
 } from './session/bitcoin-send';
+// Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
+// stores them.
+export {
+  ENCRYPTED_SECRET_FORMAT_VERSION,
+  ENCRYPTED_SECRET_MAX_SLOTS,
+  EncryptedSecretUnreadableError,
+  prfInputEncryptedSecretV1,
+  deriveSlotKey,
+  encryptSecret,
+  decryptSecret,
+  addSlot as addEncryptedSecretSlot,
+  PASSPHRASE_KDF_LIMITS,
+  checkPassphraseKdf,
+  passphraseKdfText,
+  openDataKey,
+  decryptPayload,
+  slotRequest,
+} from './encrypted-secret/encrypted-secret';
+export type {
+  EncryptedPayload,
+  EncryptedSlot,
+  EncryptedSecretContext,
+  EncryptedSecretPurpose,
+  EncryptedSecretUnreadableReason,
+  PassphraseKdf,
+  PassphraseSlotKey,
+  SecretSlotKey,
+  SlotKey,
+} from './encrypted-secret/encrypted-secret';
+// Password wallet (wallet-api `passwordWallet`): the seed of a passkey without PRF, under a personal password.
+export {
+  PASSPHRASE_KDF_DEFAULTS,
+  PASSWORD_MIN_LENGTH,
+  checkNewPassword,
+  derivePassphraseKey,
+  newPassphraseKdf,
+  nobleArgon2id,
+} from './encrypted-secret/passphrase';
+export type { Argon2idFunction } from './encrypted-secret/passphrase';
+export { passwordStrength } from './encrypted-secret/password-strength';
+export type { PasswordStrength } from './encrypted-secret/password-strength';
+export {
+  DEVICE_UNLOCK_MAX_DAYS,
+  DEVICE_UNLOCK_NAMESPACE,
+  DEVICE_UNLOCK_USE_NAMESPACE,
+  PasswordWallet,
+  WALLET_SEED_ENTROPY_BYTES,
+  decodeWalletSeedPlaintext,
+  encodeWalletSeedPlaintext,
+} from './password-wallet/password-wallet';
+export type {
+  PasswordChangeAssertion,
+  PasswordWalletDeps,
+  PasswordWalletSession,
+  WalletSeedPlaintext,
+} from './password-wallet/password-wallet';
+// Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
+export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
+export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
+export {
+  WalletManagement,
+  buildPrivateKeyWalletRequest,
+  decodePrivateKeyPlaintext,
+  decryptPrivateKeyWallet,
+  encodePrivateKeyPlaintext,
+} from './wallet-management/wallet-management';
+export type {
+  ManagedWallet,
+  PrivateKeyPlaintext,
+  WalletManagementDeps,
+  WalletManagementSession,
+} from './wallet-management/wallet-management';
+export {
+  BIP39_LANGUAGES,
+  BIP39_WORD_COUNTS,
+  ImportMnemonicError,
+  importMnemonicWords,
+  isElectrumSeed,
+  normalizeImportMnemonic,
+  normalizeBip39Passphrase,
+  suggestBip39Words,
+} from './imported-seed/bip39';
+export type { Bip39Language, ImportMnemonic, ImportMnemonicErrorCode } from './imported-seed/bip39';
+export { IMPORT_SCRIPT_TYPES, IMPORT_SPENDABLE_TYPES } from './imported-seed/script-types';
+export type { ImportScriptType } from './imported-seed/script-types';
+export { importAccounts, importAddress } from './imported-seed/descriptors';
+export type { ImportAccount } from './imported-seed/descriptors';
+export { IMPORT_NAME_MAX_LENGTH, normalizeImportName } from './imported-seed/payload';
+export { IMPORT_SEND_SCAN, ImportedWallets, MAX_IMPORTED_WALLETS } from './imported-seed/imported-wallets';
+export type {
+  ImportedWalletsDeps,
+  ImportedWalletsSession,
+  ImportedWalletEntry,
+  OpenedImportedWallet,
+} from './imported-seed/imported-wallets';
 export { IdleLock } from './session/idle-lock';
 export type { IdleDelay, IdleLockOptions } from './session/idle-lock';
 export { TabLock } from './session/tab-lock';

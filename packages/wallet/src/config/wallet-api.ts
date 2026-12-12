@@ -9,6 +9,16 @@ export const WALLET_API_BITCOIN_BLOCKCHAINS: Readonly<Record<BitcoinNetwork, Wal
   regtest: 'BitcoinRegtest',
 });
 
+/** The network a bech32/bech32m Bitcoin address names by its prefix; undefined for any other prefix. */
+export function bitcoinNetworkOf(address: unknown): BitcoinNetwork | undefined {
+  if (typeof address !== 'string') return undefined;
+  const lower = address.toLowerCase();
+  if (lower.startsWith('bcrt1')) return 'regtest';
+  if (lower.startsWith('bc1')) return 'mainnet';
+  if (lower.startsWith('tb1')) return 'testnet4';
+  return undefined;
+}
+
 /**
  * Bitcoin network of the wallet-api passkey wallet: mainnet on PRD; regtest (HRP `bcrt`, coin type 1') in every
  * environment {@link isRegtestAllowed} admits (default DEV, STG, LOC); otherwise the environment's network.

@@ -1,24 +1,31 @@
 name: Publish packages
+# Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool for these approvals exists,
+# no production rollout starts by itself: a push to main does not publish. The stable release (npm `latest` and the
+# sync of main back to develop) runs only when a person dispatches this workflow on main. A push to develop publishes
+# beta as before.
 on:
   push:
     branches:
       - develop
-      - main
-  # allow re-triggering a publish manually (e.g. after a transient npm/auth failure) without a new commit
+  # main: the only way to start the stable release. develop: re-publish beta by hand (e.g. after a transient npm/auth
+  # failure) without a new commit.
   workflow_dispatch:
 
 env:
   NODE_VERSION: "24.x"
 
 permissions:
-  contents: write
-  # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
-  id-token: write
+  contents: read
 
 jobs:
+  # GitHub-hosted runners only (npm trusted publishing accepts no self-hosted runner). Gate and publish end within
+  # 1 + 8 = 9 minutes; there is no concurrency group, so a push run never waits for another one. Its pushes use
+  # GITHUB_TOKEN and start no follow-up run, so the chain ends here; develop-head-ci.yml (schedule) gives the
+  # release commit its PR CI run.
   gate:
     name: Skip the release sync commit
     runs-on: ubuntu-latest
+    timeout-minutes: 1
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
@@ -38,21 +45,29 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      # pushes the release commit, the tags and the sync commit
+      contents: write
+      # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
+      id-token: write
     steps:
+      # Keeps the persisted credentials: lerna version pushes the release commit and tags, and the main run pushes
+      # the sync commit to develop.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Use Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install packages
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
 
       - name: Build code
         run: |
@@ -73,8 +88,9 @@ jobs:
           # the registry, even when no tag sits on the checked-out commit (recovers a partially-failed publish)
           npx lerna publish from-package --yes --dist-tag beta
 
+      # only a dispatch by a person on main (see the owner rule at the top)
       - name: "Version and publish (stable)"
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           NPM_CONFIG_PROVENANCE: "false"
         run: |
@@ -86,7 +102,7 @@ jobs:
           npx lerna publish from-package --yes
 
       - name: "Sync main back to develop"
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
           git fetch origin develop:develop
           git checkout develop

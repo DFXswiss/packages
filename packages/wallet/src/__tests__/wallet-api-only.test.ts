@@ -46,7 +46,39 @@ const NETWORK_MODULES: RegExp[] = [
   /^(ethers|viem|web3)(\/|$)/,
   /^@breeztech\//,
   /^@(reown|walletconnect)\//,
+  // Hardware wallet SDKs: device transports, and Trezor Connect also Trezor's own page or Suite.
+  /^@ledgerhq\//,
+  /^ledger-bitcoin(\/|$)/,
+  /^@trezor\//,
+  /^bitbox-api(\/|$)/,
 ];
+
+/**
+ * The one extension of the rule (CONTRIBUTING.md and README, "Wallet client rule" and "Hardware wallets"): the device
+ * transport of the hardware signers. Exactly these findings are not violations: each module of `hardware/sdk/` loads
+ * exactly its one SDK (one module per SDK, so an app bundles only the SDKs of the signers it imports). Every other
+ * finding in `src/hardware/` (a network global, another module, a DFX API client) counts as before, and so does an
+ * import of these modules anywhere else, also in another `hardware/sdk/` module. Wallet data still comes only from
+ * wallet-api. An entry that is not found fails the test, so the list holds only what is used; it lists files of
+ * `src/hardware/` only.
+ */
+export const HARDWARE_TRANSPORT_EXEMPTIONS: ReadonlyArray<readonly [file: string, module: string]> = [
+  ['hardware/sdk/ledger-webhid.ts', '@ledgerhq/hw-transport-webhid'],
+  ['hardware/sdk/ledger-webble.ts', '@ledgerhq/hw-transport-web-ble'],
+  ['hardware/sdk/ledger-app.ts', 'ledger-bitcoin'],
+  ['hardware/sdk/trezor-connect.ts', '@trezor/connect-web'],
+  ['hardware/sdk/bitbox.ts', 'bitbox-api'],
+];
+
+const HARDWARE_TRANSPORT = /^(hardware\/[^:]+):\d+: imports '([^']+)', which opens its own connections$/;
+
+/** Whether a finding is one of {@link HARDWARE_TRANSPORT_EXEMPTIONS}. */
+export function isHardwareTransport(finding: string): boolean {
+  const match = HARDWARE_TRANSPORT.exec(finding);
+  return Boolean(
+    match && HARDWARE_TRANSPORT_EXEMPTIONS.some(([file, module]) => file === match[1] && module === match[2]),
+  );
+}
 
 /**
  * Every client class of @dfx.swiss/core except WalletApi. They address other DFX API routes; `DfxHttpClient` is one of
@@ -586,10 +618,48 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
     );
     expect(
       compareWithKnown(
-        found,
+        found.filter((finding) => !isHardwareTransport(finding)),
         KNOWN_VIOLATIONS.map(([violation]) => violation),
       ),
     ).toEqual({ newViolations: [], fixedButStillListed: [] });
+    // Every exemption is used exactly once: the list holds only the hardware loader's SDK imports.
+    expect(
+      HARDWARE_TRANSPORT_EXEMPTIONS.map(
+        ([file, module]) =>
+          found.filter((finding) => finding.startsWith(`${file}:`) && finding.includes(` imports '${module}',`)).length,
+      ),
+    ).toEqual(HARDWARE_TRANSPORT_EXEMPTIONS.map(() => 1));
+  });
+
+  it('exempts exactly the listed SDK imports of src/hardware/, nothing else', () => {
+    expect(HARDWARE_TRANSPORT_EXEMPTIONS.every(([file]) => file.startsWith('hardware/'))).toBe(true);
+    const clients = otherDfxClients();
+    const loader = [
+      "const a = () => import('@ledgerhq/hw-transport-webhid');",
+      "const b = () => import('@ledgerhq/hw-transport-node-hid');",
+      "const c = () => import('axios');",
+      'const d = () => fetch(url);',
+      "const e = () => import('ledger-bitcoin');",
+    ].join('\n');
+    const found = findViolations('hardware/sdk/ledger-webhid.ts', loader, clients);
+    expect(found.filter((finding) => !isHardwareTransport(finding))).toEqual([
+      "hardware/sdk/ledger-webhid.ts:2: imports '@ledgerhq/hw-transport-node-hid', which opens its own connections",
+      "hardware/sdk/ledger-webhid.ts:3: imports 'axios', which opens its own connections",
+      'hardware/sdk/ledger-webhid.ts:4: uses the network global fetch',
+      // Another SDK in this module: each module loads its own SDK only.
+      "hardware/sdk/ledger-webhid.ts:5: imports 'ledger-bitcoin', which opens its own connections",
+    ]);
+    // The same import in another file, also inside src/hardware/ or outside it, stays a violation.
+    for (const file of ['hardware/ledger.ts', 'hardware/loader.ts', 'hardware/sdk/ledger-webble.ts', 'session/a.ts']) {
+      const other = findViolations(file, "const a = () => import('@ledgerhq/hw-transport-webhid');", clients);
+      expect(other).toHaveLength(1);
+      expect(other.filter((finding) => !isHardwareTransport(finding))).toEqual(other);
+    }
+    for (const module of ['ledger-bitcoin', '@trezor/connect-web', 'bitbox-api', '@trezor/connect']) {
+      expect(findViolations('a.ts', `import x from '${module}';`, clients)).toEqual([
+        `a.ts:1: imports '${module}', which opens its own connections`,
+      ]);
+    }
   });
 
   it('reports a second finding of a listed kind in a listed file as new', () => {

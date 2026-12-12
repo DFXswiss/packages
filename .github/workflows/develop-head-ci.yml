@@ -1,0 +1,44 @@
+# Gives the head of develop its PR CI run when no event started one.
+# The release pull request develop -> main is opened with GITHUB_TOKEN and starts no pull_request run, so its required
+# check `Lint, build and test` comes from the PR CI run on the head of develop. Commits that publish.yaml pushes with
+# GITHUB_TOKEN (the release commit, the sync commit) start no push run. This scheduled workflow dispatches PR CI for
+# such a head; workflow_dispatch is the one event GITHUB_TOKEN may start. It runs on schedule or by hand, never on a
+# pull request or push, so the chain it starts is not one of the ten-minute runs.
+
+name: Develop head CI
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: develop-head-ci
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Run PR CI on the head of develop
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch PR CI when the head has no run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$REPO/branches/develop" --jq .commit.sha)
+          runs=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$head&per_page=1" --jq .total_count)
+          if [ "$runs" -gt 0 ]; then
+            echo "develop $head already has $runs PR CI run(s)."
+            exit 0
+          fi
+          echo "develop $head has no PR CI run: dispatching one."
+          gh workflow run pr.yaml --repo "$REPO" --ref develop

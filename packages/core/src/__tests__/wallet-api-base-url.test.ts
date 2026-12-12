@@ -179,6 +179,7 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
     await expect(api.bitcoinFees(blockchain)).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.bitcoinPrepare(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.bitcoinSubmit(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.bitcoinCancelPrepare('BitcoinRegtest', '..')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.bitcoinBalanceHistory(blockchain, {} as never)).rejects.toThrow('Path segment leaves wallet-api');
     expect(fetchFn).not.toHaveBeenCalled();
   });

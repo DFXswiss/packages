@@ -1,7 +1,7 @@
 {
   "private": false,
   "name": "@dfx.swiss/wallet",
-  "version": "0.2.0",
+  "version": "1.0.0-beta.19",
   "description": "Self-custodial passkey seed wallet core for the DFX.swiss app (Bitcoin, EVM, Spark)",
   "license": "MIT",
   "repository": {
@@ -13,6 +13,58 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./hardware": {
+      "types": "./dist/hardware/index.d.ts",
+      "default": "./dist/hardware/index.js"
+    },
+    "./hardware/ledger": {
+      "types": "./dist/hardware/ledger.d.ts",
+      "default": "./dist/hardware/ledger.js"
+    },
+    "./hardware/ledger-ble": {
+      "types": "./dist/hardware/ledger-ble.d.ts",
+      "default": "./dist/hardware/ledger-ble.js"
+    },
+    "./hardware/trezor": {
+      "types": "./dist/hardware/trezor.d.ts",
+      "default": "./dist/hardware/trezor.js"
+    },
+    "./hardware/bitbox02": {
+      "types": "./dist/hardware/bitbox.d.ts",
+      "default": "./dist/hardware/bitbox.js"
+    },
+    "./dist/*.d.ts": "./dist/*.d.ts",
+    "./dist/*.js": "./dist/*.js",
+    "./dist/*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "hardware": [
+        "dist/hardware/index.d.ts"
+      ],
+      "hardware/ledger": [
+        "dist/hardware/ledger.d.ts"
+      ],
+      "hardware/ledger-ble": [
+        "dist/hardware/ledger-ble.d.ts"
+      ],
+      "hardware/trezor": [
+        "dist/hardware/trezor.d.ts"
+      ],
+      "hardware/bitbox02": [
+        "dist/hardware/bitbox.d.ts"
+      ]
+    }
+  },
   "files": [
     "dist"
   ],
@@ -29,13 +81,37 @@
   },
   "dependencies": {
     "@breeztech/breez-sdk-spark": "0.27.2",
-    "@dfx.swiss/core": "^0.10.0",
+    "@dfx.swiss/core": "^1.0.0-beta.13",
     "@noble/curves": "~1.9.1",
     "@noble/hashes": "~1.8.0",
     "@scure/base": "~1.2.5",
     "@scure/bip32": "1.7.0",
     "@scure/bip39": "1.6.0",
     "@scure/btc-signer": "1.8.1"
+  },
+  "peerDependencies": {
+    "@ledgerhq/hw-transport-web-ble": "^6.29.0",
+    "@ledgerhq/hw-transport-webhid": "^6.30.0",
+    "@trezor/connect-web": "^9.4.0 || ^10.0.0",
+    "bitbox-api": "^0.13.0",
+    "ledger-bitcoin": "^0.2.3 || ^0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@ledgerhq/hw-transport-web-ble": {
+      "optional": true
+    },
+    "@ledgerhq/hw-transport-webhid": {
+      "optional": true
+    },
+    "@trezor/connect-web": {
+      "optional": true
+    },
+    "bitbox-api": {
+      "optional": true
+    },
+    "ledger-bitcoin": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",

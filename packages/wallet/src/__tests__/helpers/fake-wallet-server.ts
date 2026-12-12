@@ -1,0 +1,137 @@
+import { DfxHttpClient, WalletApi } from '@dfx.swiss/core';
+
+/** One request the package sent, as it went out: URL, method, headers and body text. */
+export interface RecordedRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: string | undefined;
+}
+
+type Json = Record<string, unknown>;
+
+/**
+ * An in-memory stand-in of the wallet-api routes of the password wallet, the imported seeds and wallet management,
+ * behind the real `DfxHttpClient` and `WalletApi`: every request the package builds is recorded exactly as it would go
+ * out. It keeps what it is sent and answers the shapes of the contracts; it checks nothing a test does not ask for.
+ */
+export class FakeWalletServer {
+  readonly requests: RecordedRequest[] = [];
+  seedProtection: 'prf' | 'password' = 'password';
+  walletSeed: Json | null = null;
+  importedSeeds: Json[] = [];
+  wallets: Json[] = [];
+  addresses: { chain: string; address: string }[] = [];
+  /** Routes answered with 403 `WalletFeatureDisabled`. */
+  readonly disabled = new Set<string>();
+  /** The last password change wallet-api took. */
+  passwordChange?: Json;
+
+  readonly api: WalletApi;
+
+  constructor() {
+    const http = new DfxHttpClient({
+      apiUrl: 'https://api.example/v1',
+      fetchFn: ((url: string, init: RequestInit) => this.handle(url, init)) as unknown as typeof fetch,
+    });
+    this.api = new WalletApi(http);
+  }
+
+  private answer(status: number, body?: unknown): Response {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: String(status),
+      headers: new Map(),
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    } as unknown as Response;
+  }
+
+  private stored(body: Json): Json {
+    const now = '2026-12-08T00:00:00.000Z';
+    return {
+      id: body.id,
+      createdAt: now,
+      updatedAt: now,
+      payload: body.payload,
+      slots: (body.slots as Json[]).map((slot) => ({
+        ...slot,
+        credentialId: slot.credentialId ?? null,
+        kdf: slot.kdf ?? null,
+        createdAt: now,
+      })),
+    };
+  }
+
+  private async handle(url: string, init: RequestInit): Promise<Response> {
+    const headers = { ...(init.headers as Record<string, string>) };
+    const body = init.body === undefined ? undefined : String(init.body);
+    this.requests.push({ url, method: String(init.method), headers, body });
+    const path = new URL(url).pathname.replace(/^\/v1\/wallet\//, '');
+    const route = `${init.method} ${path}`;
+    if ([...this.disabled].some((prefix) => path.startsWith(prefix))) {
+      return this.answer(403, { statusCode: 403, code: 'WalletFeatureDisabled', message: 'Feature disabled' });
+    }
+    const data = body ? (JSON.parse(body) as Json) : {};
+
+    if (route === 'GET seed')
+      return this.answer(200, { seedProtection: this.seedProtection, walletSeed: this.walletSeed });
+    if (route === 'POST seed') {
+      this.walletSeed = this.stored(data);
+      return this.answer(201, this.walletSeed);
+    }
+    if (route === 'POST seed/password/begin') {
+      return this.answer(200, { challenge: 'Y2hhbGxlbmdl', challengeId: 'challenge-1', userVerification: 'required' });
+    }
+    if (route === 'POST seed/password') {
+      this.passwordChange = data;
+      const replace = (secretId: unknown, slots: Json[]) => {
+        const change = (data.slots as Json[]).find((entry) => entry.secretId === secretId);
+        if (!change) return slots;
+        return [
+          ...slots.filter((slot) => slot.kind !== 'passphrase'),
+          { ...(change.slot as Json), credentialId: null, createdAt: 'now' },
+        ];
+      };
+      if (this.walletSeed) this.walletSeed.slots = replace(this.walletSeed.id, this.walletSeed.slots as Json[]);
+      for (const seed of this.importedSeeds) seed.slots = replace(seed.id, seed.slots as Json[]);
+      for (const wallet of this.wallets) {
+        const secret = wallet.secret as Json | null;
+        if (secret) secret.slots = replace(wallet.id, secret.slots as Json[]);
+      }
+      return this.answer(200, { slots: data.slots });
+    }
+    if (route === 'GET imported-seeds') return this.answer(200, { items: this.importedSeeds });
+    if (route === 'POST imported-seeds') {
+      const seed = this.stored(data);
+      this.importedSeeds.push(seed);
+      return this.answer(201, seed);
+    }
+    if (route === 'GET addresses') return this.answer(200, this.addresses);
+    if (/^POST bitcoin\/[^/]+\/descriptor$/.test(route)) {
+      return this.answer(201, { descriptorId: 'd', descriptor: data.descriptor, scannedAt: null });
+    }
+    if (route === 'GET wallets') return this.answer(200, { items: this.wallets });
+    if (route === 'POST wallets/private-key') {
+      // As wallet-api#93: private keys take passkey slots only.
+      if ((data.slots as Json[]).some((slot) => slot.kind !== 'passkey-prf')) {
+        return this.answer(400, { statusCode: 400, code: 'SlotKindNotSupported', message: 'Slot kind not supported' });
+      }
+      const { payload, slots } = this.stored(data);
+      const wallet = { id: data.id, kind: 'private-key', secret: { payload, slots }, publicKey: data.publicKey };
+      this.wallets.push(wallet);
+      return this.answer(201, wallet);
+    }
+    if (route === 'POST wallets/xpub' || route === 'POST wallets/addresses') {
+      const wallet = {
+        id: `w-${this.wallets.length}`,
+        kind: route.endsWith('xpub') ? 'xpub' : 'address',
+        secret: null,
+      };
+      this.wallets.push(wallet);
+      return this.answer(201, wallet);
+    }
+    return this.answer(404, { statusCode: 404, code: 'NotFound', message: route });
+  }
+}

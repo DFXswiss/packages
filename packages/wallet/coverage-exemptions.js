@@ -17,7 +17,6 @@ module.exports = [
   'src/derivation/evm-keys.ts', // lines 18, 27 (error/fallback branches) uncovered
   'src/derivation/keyring.ts', // line 255 and some branches uncovered
   'src/derivation/v1.ts', // one branch (line 67) uncovered
-  'src/passkey/ceremonies.ts', // line 334 and ~20 % of branches uncovered
   'src/passkey/ceremony-gate.ts', // lines 38-39 and one function uncovered
   'src/passkey/credential-cache.ts', // lines 32, 104-107; about half of the branches uncovered
   'src/passkey/diagnostics.ts', // lines 68-69 uncovered
@@ -29,8 +28,6 @@ module.exports = [
   'src/providers/price.ts', // line 58 (one function) uncovered
   'src/session/idle-lock.ts', // lines 83-84 and some branches uncovered
   'src/session/passkey-auth.ts', // lines 258, 324, 387, 442-443 uncovered
-  'src/session/tab-lock.ts', // lines 35-36, 66-67, 71-72 (lock-contention paths) uncovered
-  'src/session/wallet-api-auth.ts', // fourteen lines and several functions uncovered
   'src/signing/auto-signer.ts', // lines 62, 78 uncovered
   'src/signing/bip322.ts', // lines 142, 159-160 uncovered
   'src/signing/bitcoin-message.ts', // lines 18-21 uncovered
