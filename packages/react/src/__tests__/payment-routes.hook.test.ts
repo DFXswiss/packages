@@ -1,0 +1,141 @@
+const mockCall = jest.fn();
+
+jest.mock('react', () => ({
+  ...jest.requireActual('react'),
+  useCallback: (fn: unknown) => fn,
+  useMemo: (factory: () => unknown) => factory(),
+}));
+
+jest.mock('../hooks/api.hook', () => ({
+  useApi: () => ({ call: mockCall }),
+  ResponseType: { JSON: 'json', TEXT: 'text', BLOB: 'blob' },
+}));
+
+import { PaymentLinkPaymentStatus, PaymentStandardType, usePaymentRoutes } from '../index';
+import type { PaymentLinkHistoryQuery, PaymentLinkPaymentQuery, PaymentRouteType } from '../index';
+
+function lastConfig(): unknown {
+  return mockCall.mock.calls[mockCall.mock.calls.length - 1][0];
+}
+
+describe('usePaymentRoutes', () => {
+  beforeEach(() => {
+    mockCall.mockReset().mockResolvedValue({});
+  });
+
+  describe('pay flow', () => {
+    it('reads the payment standards without a token', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.getPaymentStandards();
+      expect(lastConfig()).toEqual({ url: 'paymentLink/standard', method: 'GET', token: false });
+
+      await hook.getPaymentStandard(PaymentStandardType.PAY_TO_ADDRESS);
+      expect(lastConfig()).toEqual({ url: 'paymentLink/standard/PayToAddress', method: 'GET', token: false });
+    });
+
+    it('waits for and confirms a payment with the link identification as query', async () => {
+      const hook = usePaymentRoutes();
+      const query: PaymentLinkPaymentQuery = { externalLinkId: 'ext 1', key: 'k' };
+
+      await hook.waitForPaymentLinkPayment(query);
+      expect(lastConfig()).toEqual({ url: 'paymentLink/payment/wait?externalLinkId=ext%201&key=k', method: 'GET' });
+
+      await hook.confirmPaymentLinkPayment({ externalPaymentId: 'p1' });
+      expect(lastConfig()).toEqual({ url: 'paymentLink/payment/confirm?externalPaymentId=p1', method: 'PUT' });
+    });
+
+    it('reads the history with statuses as a list and dates in ISO form', async () => {
+      const query: PaymentLinkHistoryQuery = {
+        status: [PaymentLinkPaymentStatus.PENDING, PaymentLinkPaymentStatus.COMPLETED],
+        to: new Date('2026-01-31T00:00:00.000Z'),
+      };
+
+      await usePaymentRoutes().getPaymentLinkHistory(query);
+      expect(lastConfig()).toEqual({
+        url: 'paymentLink/history?status=Pending,Completed&to=2026-01-31T00%3A00%3A00.000Z',
+        method: 'GET',
+      });
+
+      await usePaymentRoutes().getPaymentLinkHistory({});
+      expect(lastConfig()).toEqual({ url: 'paymentLink/history', method: 'GET' });
+    });
+  });
+
+  describe('routes and links', () => {
+    it('reads the routes and lists the links', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.getPaymentRoutes();
+      expect(lastConfig()).toEqual({ url: 'route', method: 'GET' });
+
+      await hook.getPaymentLinks('7', undefined, 'p1');
+      expect(lastConfig()).toEqual({ url: 'paymentLink?linkId=7&externalPaymentId=p1', method: 'GET' });
+    });
+
+    it('creates, updates and assigns a link', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.createPaymentLink({ label: 'Shop' } as never);
+      expect(lastConfig()).toEqual({ url: 'paymentLink', method: 'POST', data: { label: 'Shop' } });
+
+      await hook.updatePaymentLink({ label: 'Shop 2' } as never, '7');
+      expect(lastConfig()).toEqual({ url: 'paymentLink?linkId=7', method: 'PUT', data: { label: 'Shop 2' } });
+
+      await hook.assignPaymentLink({ externalId: 'e' } as never, undefined, 'ext1');
+      expect(lastConfig()).toEqual({
+        url: 'paymentLink/assign?externalLinkId=ext1',
+        method: 'PUT',
+        data: { externalId: 'e' },
+      });
+    });
+
+    it('reads and writes the payment link config', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.getUserPaymentLinksConfig();
+      expect(lastConfig()).toEqual({ url: 'paymentLink/config', method: 'GET' });
+
+      await hook.updateUserPaymentLinksConfig({ standards: [] } as never);
+      expect(lastConfig()).toEqual({ url: 'paymentLink/config', method: 'PUT', data: { standards: [] } });
+    });
+
+    it('creates and cancels a payment', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.createPaymentLinkPayment({ amount: 1 } as never, '7');
+      expect(lastConfig()).toEqual({ url: 'paymentLink/payment?linkId=7', method: 'POST', data: { amount: 1 } });
+
+      await hook.cancelPaymentLinkPayment(undefined, 'ext1');
+      expect(lastConfig()).toEqual({ url: 'paymentLink/payment?externalLinkId=ext1', method: 'DELETE' });
+    });
+
+    it('deactivates a route, reads the recipient and creates a POS link', async () => {
+      const hook = usePaymentRoutes();
+
+      const type: PaymentRouteType = 'sell';
+      await hook.deletePaymentRoute(3, type);
+      expect(lastConfig()).toEqual({ url: 'sell/3', method: 'PUT', data: { active: false } });
+
+      await hook.getPaymentRecipient('r1');
+      expect(lastConfig()).toEqual({ url: 'paymentLink/recipient?id=r1', method: 'GET' });
+
+      await hook.createPosLink('7');
+      expect(lastConfig()).toEqual({ url: 'paymentLink/pos?linkId=7', method: 'PUT' });
+    });
+
+    it('loads the stickers as a blob with only the given options', async () => {
+      const hook = usePaymentRoutes();
+
+      await hook.getPaymentStickers('r1');
+      expect(lastConfig()).toEqual({ url: 'paymentLink/stickers?route=r1', method: 'GET', responseType: 'blob' });
+
+      await hook.getPaymentStickers('r1', 'e1', 'i1', 'T', 'M', 'de');
+      expect(lastConfig()).toEqual({
+        url: 'paymentLink/stickers?route=r1&externalIds=e1&ids=i1&type=T&mode=M&lang=de',
+        method: 'GET',
+        responseType: 'blob',
+      });
+    });
+  });
+});
