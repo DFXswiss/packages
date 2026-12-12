@@ -7,12 +7,51 @@ import { FiatPaymentMethod, TransactionError } from './transaction';
 export const BuyUrl = {
   quote: 'buy/quote',
   receive: 'buy/paymentInfos',
+  personalIban: 'buy/personalIban',
   invoice: (txId: number) => `buy/paymentInfos/${txId}/invoice`,
   confirm: (txId: number) => `buy/paymentInfos/${txId}/confirm`,
+  /** DEV, LOC and STG only. */
+  simulatePayment: (buyRouteId: number) => `buy/${buyRouteId}/simulatePayment`,
 };
+
+/**
+ * Body of `PUT buy/:id/simulatePayment` (backend `SimulateBankPaymentDto`: `amount`, `currency`,
+ * `idempotencyKey`). Simulates an incoming bank payment for a buy route; DEV, LOC and STG only.
+ */
+export interface SimulateBankPayment {
+  /** Fiat amount of the simulated bank payment. */
+  amount: number;
+  /** Fiat currency name, e.g. `EUR` or `CHF`. */
+  currency: string;
+  /** Makes a repeated simulation of the same payment a no-op. */
+  idempotencyKey?: string;
+}
 
 export enum PersonalIbanProvider {
   FRICK = 'Frick',
+  YAPEAL = 'Yapeal',
+}
+
+export enum VirtualIbanStatus {
+  RESERVED = 'Reserved',
+  ACTIVE = 'Active',
+  EXPIRED = 'Expired',
+  DEACTIVATED = 'Deactivated',
+}
+
+export interface VirtualIban {
+  id: number;
+  iban: string;
+  bban?: string;
+  currency: string;
+  /** Name of the issuing bank (e.g. 'Bank Frick', 'Yapeal'). */
+  bank: string;
+  active: boolean;
+  /** Whether the issuing bank still accepts incoming payments for this IBAN. */
+  acceptsPayments: boolean;
+  status?: VirtualIbanStatus;
+  label?: string;
+  activatedAt?: Date;
 }
 
 export interface Buy {
@@ -30,6 +69,8 @@ export interface Buy {
   sepaInstant: boolean;
   /** Bank name (e.g. for personal IBAN); optional for backward compatibility. */
   bank?: string;
+  /** True when deposit details are shown on a provisional approval; the quote itself stays invalid (`isValid: false`). */
+  provisionalApproval?: boolean;
   routeId: number;
   remittanceInfo?: string;
   fees: Fees;
@@ -65,6 +106,8 @@ export interface BuyPaymentInfo {
   /**
    * Explicit personal IBAN provider (e.g. PersonalIbanProvider.FRICK / "Frick").
    * Fail-closed on the API.
+   * `PersonalIbanProvider.YAPEAL` selects the customer's EXISTING legacy Yapeal
+   * personal IBAN and never issues a new one.
    */
   personalIbanProvider?: PersonalIbanProvider;
 }

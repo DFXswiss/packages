@@ -1,0 +1,717 @@
+# @dfx.swiss/wallet
+
+Self-custodial wallet core of the [DFX.swiss](https://dfx.swiss) app: a 12-word seed derived from a passkey (WebAuthn PRF),
+Bitcoin, EVM and Spark accounts on that seed, and the flows that connect the wallet to the DFX API. Keys stay on the
+device; the DFX API never receives them and cannot sign. Imported seeds (section "Imported seeds") leave the device only
+as ciphertext made on the device under a key derived from the passkey's PRF output; wallet-api stores it and cannot
+decrypt it (owner approval of 2026-12-07, measure M-03 part B).
+
+> **Status:** under construction. The public API is not stable yet and changes without notice until `1.0.0`.
+
+## Wallet client rule (binding)
+
+**The passkey wallet talks to wallet-api only.** Every wallet call goes through `WalletApi` of `@dfx.swiss/core` (in
+the app also `useWalletApi` of `@dfx.swiss/react`), which addresses only `<api>/v1/wallet/`. This package has no
+value import of `@dfx.swiss/react`: it uses no React, and the React hooks reach the DFX API. No code of this package
+calls another service directly: no Esplora, no mempool.space, no CoinGecko, no RPC node, no Breez or WalletConnect
+SDK, no other DFX API client (`WalletDataApi`, `ChainApi`, `PasskeyApi`, `DfxApiClient`, ...), and no `fetch`, `WebSocket`, or socket of
+its own. wallet-api answers from its own database, and only its separate sync service talks to providers.
+
+The rule in short (owner decision of 2026-12-01):
+
+1. The passkey wallet (the app and this package) talks to wallet-api only. The client calls no other service
+   directly: no Esplora, no mempool.space, no CoinGecko, no RPC.
+2. Every endpoint of wallet-api reads and writes only the internal database of wallet-api. No endpoint reaches an
+   external service or another program while it answers a request.
+3. Only a separate sync service reaches external providers and other programs, in both directions. What has to go
+   out, for example a signed transaction, the endpoint puts into the database, and the sync service takes it out.
+
+The full rule, with its reasons, is the architecture rule of DFXswiss/wallet-api,
+[docs/architecture-rule.md](https://github.com/DFXswiss/wallet-api/blob/develop/docs/architecture-rule.md) on its
+`develop` branch. It is checked by `src/__tests__/wallet-api-only.test.ts` of this package and by
+`packages/core/src/__tests__/wallet-api-base-url.test.ts`, both part of `npm test`.
+
+Today's violations have one place: the list `KNOWN_VIOLATIONS` in `src/__tests__/wallet-api-only.test.ts`. Each entry
+is the exact `file:line: finding` of the check, with the inventory number of the wallet-api migration plan (C1 to C5,
+removed by migration step 10; C7, `spark/loader.ts`, which loads the Breez SDK module only for the device's signers).
+C7 stays as long as the module is imported: the device signs with the SDK's `defaultExternalSigners`, which compute
+and open no connection (proven by `src/__tests__/spark/spark-real-sdk.test.ts`). The test compares found and listed violations as
+multisets: it fails on any new violation, also a second one of a listed kind or a listed one on another line, and on a
+listed one that is gone, so the list only shrinks. Nothing may be added to it. The one allowed change: when an edit
+moves a listed line, its entry gets the new line number, with the same file and the same finding text. A type-only
+use of a client has its own finding text, so turning a listed type-only import into a value import is a new
+violation.
+
+What the check reports, besides the DFX API clients and `@dfx.swiss/react` (the same list as in CONTRIBUTING.md of
+this repository):
+
+- an import, `import()` or `require` of a module on the list `NETWORK_MODULES` in the test: the Node.js network
+  modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
+  `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
+  `ethers`, `viem`, `web3`, the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below says); another
+  package with its own connections is for the review;
+- `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
+  used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
+  also under a string name, as a property of the module object, or read from it by destructuring);
+- the network globals `fetch`, `WebSocket`, `WebSocketStream`, `XMLHttpRequest`, `EventSource`, `sendBeacon`,
+  `fetchLater`, `WebTransport`, `RTCPeerConnection`, `Image`, `Worker`, `SharedWorker`, `importScripts`,
+  `serviceWorker` and `caches`: by name, through a global object (`globalThis`, `window`, `self`, `navigator`,
+  `global`, `top`, `parent`, `frames`, `opener`, a frame such as `window[0]` or `window['0']`, `document.defaultView`, chains of them
+  such as `window.navigator.sendBeacon`, also inside `(0, …)`), by bracket access with a written-out key
+  (`globalThis['fetch']`), and by destructuring in a declaration, a parameter default, an assignment or a `for … of`
+  over an array of global objects, also nested, with defaults (`{ navigator: { sendBeacon } = {} }`) and in nested
+  arrays (`[[{ fetch }]] = [[globalThis]]`);
+- a computed property of a global object, and copying one with `...rest` or `{ ...globalThis }`;
+- code from a string: `eval` and `Function` in any use, also through a global object (`globalThis.eval`,
+  `window['Function']`, `const { eval: e } = globalThis`), and `setTimeout` or `setInterval` whose first argument is a
+  string, a template (also a tagged one), a `+` of strings or a call.
+
+Everything else that reaches the network or runs code the check cannot read is for the review to reject. That is,
+among others: the global object or one of the names above passed on under another name
+(`const g = globalThis; g.fetch()`, `const st = setTimeout`), a string passed to a timer through a variable,
+`Reflect.get` and `Reflect.construct`, the constructor of a function (`(async () => {}).constructor`), navigation (`location.href`,
+`window.open`), DOM elements that load from a URL, and calls through an injected client whose type-only import is a
+listed violation (C2 to C5: the listed entry covers the import, not each call).
+
+**Extension for hardware wallets (device transport only).** The hardware signers (`src/hardware/`, the subpath
+exports `@dfx.swiss/wallet/hardware/*`) load the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
+Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
+WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Connect 9: iframe and popup of
+`connect.trezor.io`, or a self-hosted `connectSrc`; Connect 10: Suite web popup on `suite.trezor.io`) or Trezor Suite on
+the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
+the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
+history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
+data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
+(`NETWORK_MODULES`) and exempts exactly one import per SDK, each in its own module of `src/hardware/sdk/`, listed
+one by one in `HARDWARE_TRANSPORT_EXEMPTIONS` of `src/__tests__/wallet-api-only.test.ts`; every other finding in
+`src/hardware/` counts, `KNOWN_VIOLATIONS` is unchanged, and the passkey wallet (`@dfx.swiss/wallet`) does not import
+these modules. See
+[Hardware wallets](#hardware-wallets).
+
+The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
+history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
+stay violations. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api, and the
+device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
+imports the SDK module for its local signers (`defaultExternalSigners`), so `spark/loader.ts` stays listed; those
+signers only compute and open no connection, which `src/__tests__/spark/spark-real-sdk.test.ts` proves with the real
+SDK (every network path replaced by a failing spy).
+
+## Installation
+
+```bash
+npm install @dfx.swiss/wallet
+```
+
+The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
+(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use and only behind the Spark switch,
+through the dynamic import in `src/spark/loader.ts`, and uses only its local signers; it does not depend on
+WalletConnect. The package declares `exports`: `@dfx.swiss/wallet`, `@dfx.swiss/wallet/hardware` and one subpath per
+hardware signer (section [Hardware wallets](#hardware-wallets); their device SDKs are optional peer dependencies), and
+the modules below `dist/`. A deep import resolves with or without its extension: `@dfx.swiss/wallet/dist/x` and
+`@dfx.swiss/wallet/dist/x.js` both give `dist/x.js` (types `dist/x.d.ts`), `@dfx.swiss/wallet/dist/x.d.ts` the
+declarations; other files below `dist/` (source maps) are not exported. Deep imports are not part of the public API.
+
+## Spark device signer
+
+The Breez SDK Spark does not run on the device. It runs in the sync service of wallet-api, one instance per wallet,
+with proxy signers (wallet-api `docs/spark-spike.md`). Every signer call of the SDK becomes a sign request in
+wallet-api's database; the device reads it through wallet-api, checks it, signs locally and writes the answer back.
+**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`). It is always on
+mainnet (D28). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
+own database, as it does for Bitcoin. This holds for Spark unchanged; the only seed that leaves the device is an imported
+seed, and only as ciphertext (section "Imported seeds").
+
+- **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
+  `GET /v1/wallet/config`, which is `false` in every environment. While it is off, `SparkDeviceSession.connect` ends
+  at once in state `stopped` with `disabled`, and `SparkDeviceSigner.open` throws `spark-disabled`: the SDK is not
+  loaded, the mnemonic is not read, and no request is sent, neither to wallet-api nor anywhere else
+  (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package exports no function that loads
+  the SDK past the switch.
+- **Signer, no connection:** `SparkDeviceSigner` creates the SDK's local signers with
+  `defaultExternalSigners(keys.mnemonic(), null, 'mainnet', 1)`; the SDK identity must equal `keys.sparkIdentity()`
+  (account 1, `m/8797555'/1'/0'`), otherwise `spark-identity-mismatch`. The signers only compute and open no
+  connection: `src/__tests__/spark/spark-real-sdk.test.ts` runs the real SDK 0.27.2 with `fetch`, `WebSocket`,
+  `XMLHttpRequest`, `EventSource` and `net.Socket.connect` replaced by failing spies and checks the identity and
+  signatures of a known-answer mnemonic. The SDK connect of the former on-device `SparkWallet` (#275) is removed.
+  In the browser, starting the SDK's WebAssembly loads its `.wasm` file from the app's own build (the bundler's asset
+  URL); no other request is made.
+- **Session:** `SparkDeviceSession.connect(keys)` opens the signer, announces the session (`PUT session` with the
+  identity public key), then long-polls `GET sign-requests?waitSeconds=25` (the poll is also the heartbeat), decides
+  each request with `decideSignRequest`, signs or refuses, and answers (`POST sign-requests/:id/answer` or
+  `/refusal`). It pauses while the page is hidden or offline and stops for good when the key ring is wiped (lock,
+  pending requests are refused with `locked`), when wallet-api answers that Spark is off, the identity does not
+  match or the wallet session is invalid; every stop or pause ends the session (`DELETE session`) and frees the
+  signer. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
+  `disconnect()` when the wallet locks; otherwise the session notices the wiped key ring at its next round.
+- **Policy (spike 6.2):** every sign request names the job of the sync service that caused it. The device signs
+  `signAuthenticationChallenge` only for job `session`, `prepareClaim` only for `claim`, `prepareLightningReceive`
+  (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
+  `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
+  `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. It always refuses `signMessage` (no
+  message format is allowed yet, so never a DFX login text), the static-deposit methods (`getStaticDepositPublicKey`,
+  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
+  watchtower recovery and token methods, and every call of the Breez signer (its allow-list of derivation paths is
+  empty and never contains `m`, the identity key). Refusal codes: `policy`, `unknown-method`, `invalid-request`,
+  `locked`. A refusal never signs.
+- **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
+  `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
+- **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
+  waits (up to 60 s) for its payment request. Only receives started this way get their signatures.
+- **Sending (spike 6.1):** `send({ destination, amountSats?, maxTotalSats }, confirm)` reads the destination on the
+  device (`parseSparkDestination`: plain mainnet Spark address or mainnet BOLT11 invoice, the two destinations
+  wallet-api accepts; Lightning addresses, LNURL strings, Bitcoin addresses, Spark invoices and BIP-21 URIs are
+  refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
+  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
+  client
+  (`SPARK_SSP_IDENTITY_PUBLIC_KEY`, from `defaultConfig('mainnet')` of SDK 0.27.2); a BOLT11 amount is read from the
+  invoice on the device (`decodeBolt11`), an amount-less invoice takes the amount the user entered; amount plus fee
+  stay within `maxTotalSats`; the package has not expired. Then `confirm` shows amount and fee, the device signs
+  `package.prepareTransfer` and posts the signature. A mismatch throws `SparkSendMismatchError`; nothing is signed.
+  A prepared send the device does not sign (mismatch, declined, signing failed) is closed at once with
+  `POST send/:id/refusal` (`policy`, `user-declined` or `invalid-request`), so it no longer counts as open.
+  What the device cannot check is the value of each leaf (the package names leaves by id only): a dishonest server
+  could move more value than confirmed, but only to the confirmed receiver or the SSP.
+- **Reports:** a failed SDK load throws `SparkSdkUnavailableError` with only the kind of the cause (`causeKind`), never
+  the original error. Sign request outcomes (`signRequest` event) carry id, job, method and refusal code only.
+
+```typescript
+import { DfxApiClient } from '@dfx.swiss/core';
+import { SparkDeviceSession } from '@dfx.swiss/wallet';
+
+const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
+const { families } = await api.config();
+const spark = new SparkDeviceSession({ enabled: families.spark, api, token });
+await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
+
+const { wallet } = await spark.state(); // balance from wallet-api's database
+const invoice = await spark.receive({ method: 'bolt11', amountSats: 1000 });
+await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepared) =>
+  confirmOnScreen(prepared.amountSat, prepared.feeSat),
+);
+await spark.disconnect();
+```
+
+## Watch-only descriptor
+
+`bitcoinAccountDescriptor(keys)` returns the public output descriptors of the BIP-84 Bitcoin account of a `KeyRing`,
+so another wallet can show the balance without being able to spend: the BIP-389 multipath descriptor
+`wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)#checksum` and the two single-chain descriptors (`…/0/*`, `…/1/*`) for
+wallets that do not read `<0;1>`. Test networks give `tpub` and `84h/1h`. Every descriptor carries its BIP-380 checksum
+(`descriptorChecksum`). `bitcoinSegwitAccountKey(keys)` returns the same account key in its SLIP-132 form (`zpub…`,
+`vpub…` on test networks): Electrum and BlueWallet read a plain `xpub` as a legacy account and would show other
+addresses. Both functions are pure: they read only the public account data and open no connection.
+
+```typescript
+import { bitcoinAccountDescriptor, bitcoinSegwitAccountKey } from '@dfx.swiss/wallet';
+
+const { multipath, receive, change } = bitcoinAccountDescriptor(keys);
+const zpub = bitcoinSegwitAccountKey(keys);
+```
+
+## Environments
+
+The app build selects the environment (`'prd'`, `'dev'`, `'stg'` or `'loc'`). The WebAuthn RP ID, the DFX login message prefix
+and the networks follow from it and are compiled-in constants:
+
+| Environment | RP ID               | Login message prefix | Bitcoin  | EVM chains | Spark   |
+| ----------- | ------------------- | -------------------- | -------- | ---------- | ------- |
+| `prd`       | `app.dfx.swiss`     | none                 | mainnet  | mainnets   | mainnet |
+| `dev`       | `dev-app.dfx.swiss` | `[dev]_`             | testnet4 | testnets   | mainnet |
+| `stg`       | `stg-app.dfx.swiss` | `[stg]_`             | testnet4 | testnets   | mainnet |
+| `loc`       | `localhost`         | `[loc]_`             | testnet4 | testnets   | mainnet |
+
+DEV and STG are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may run a ceremony for any registrable
+parent of its own host, so code served below `app.dfx.swiss` could request the PRF output of a PRD passkey.
+
+The Bitcoin column is the receive and change network. Linking a Bitcoin address, and the Bitcoin login
+address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies only a mainnet address,
+so a testnet receive address cannot be linked.
+
+```typescript
+import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
+
+RP_IDS.prd; // 'app.dfx.swiss'
+SIGN_MESSAGE_PREFIX.dev; // '[dev]_'
+WALLET_NETWORKS.dev.bitcoin; // 'testnet4'
+```
+
+## Bitcoin regtest (test builds only)
+
+A non-production build can use a local Bitcoin regtest chain next to its testnet4 account: HRP `bcrt`, coin type
+`1'`, BIP-84 paths `m/84'/1'/0'/0/i` and `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Test networks
+are allowed on DEV and STG, never in a production build, so regtest is gated per environment: PRD is always
+refused; DEV, STG and LOC are enabled by default, and an app build may narrow that list with `regtestEnvs`.
+
+The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
+through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
+
+```typescript
+import { DfxApiClient } from '@dfx.swiss/core';
+import { EsploraClient, buildBitcoinSendPsbt, signBitcoinMessageBip322, signBitcoinPsbt } from '@dfx.swiss/wallet';
+
+const regtest = keys.forBitcoinNetwork('regtest', { env }); // throws 'network-not-allowed' on PRD
+// Deprecated route. STG: the backend forward walletData/esplora/BitcoinRegtest (deprecated, being removed);
+// DEV/LOC: a configured Esplora endpoint.
+const esplora =
+  env === 'stg'
+    ? new DfxApiClient({ apiUrl }).walletData.bitcoinRegtest
+    : new EsploraClient(configuredRegtestEsploraUrl, { network: 'regtest', env });
+
+const address = regtest.bitcoinAddress(0, 0).address; // bcrt1q…
+const proof = signBitcoinMessageBip322(regtest, address, 'confirmed by the user'); // BIP-322 simple
+// Every UTXO needs its full previous transaction (raw hex, Esplora `GET /tx/:txid/hex`): it goes into the PSBT
+// as nonWitnessUtxo, and signBitcoinPsbt refuses an input whose amount it does not prove.
+const utxos = await Promise.all(
+  (await esplora.utxos(address)).map(async (utxo) => ({
+    ...utxo,
+    address,
+    rawTransaction: await esplora.transactionHex(utxo.txid),
+  })),
+);
+const { psbt } = buildBitcoinSendPsbt(regtest, { to, amount: 10_000, feeRate: 1, utxos, changeIndex: 0 });
+const { hex } = signBitcoinPsbt(regtest, psbt); // after the user confirmed describeBitcoinPsbt(regtest, psbt)
+await esplora.broadcast(hex);
+regtest.wipe();
+```
+
+This applies only to the deprecated `EsploraClient` / `walletData` route: on STG it reads regtest balance and
+history and broadcasts through the backend Esplora forward (`walletData/esplora/BitcoinRegtest`, deprecated), on
+DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
+plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
+prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
+`Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
+
+## Passkey wallet on wallet-api
+
+`WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
+The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
+from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (Bitcoin only
+at launch: no EVM or Spark address or proof is sent). On login, every stored address wallet-api holds is checked
+against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
+nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
+add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
+to the stored addresses, and the seed check stays limited to them. A stored Bitcoin address is compared
+with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, `bcrt1` regtest),
+also when that is not the wallet's own network; an unknown prefix, or a network this environment may not derive
+(regtest on PRD), is a seed mismatch as well. The same rule applies to the cached seed check address of `unlock()`
+and `exportMnemonic()`. When `register()` recovers a finish whose answer was lost (or a 409
+`PasskeyCredentialAlreadyRegistered`) by logging in, it reads the account's stored addresses first and returns
+`seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
+(`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
+
+`revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
+passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
+`last-credential`, the passkey stays active and the credential cache is unchanged. Pass `confirmLast` only after the
+user saw that nothing opens this wallet in the app afterwards and that only the recovery words remain.
+
+`register({ walletName })` names the new passkey (`user.name` and `user.displayName`); without it the name is
+`DFX Wallet <yyyy-mm-dd hh:mm>`. The name is trimmed and must be non-empty and at most 64 UTF-8 bytes (the length
+WebAuthn guarantees for `user.name`, e.g. 16 emoji), without control characters, line/paragraph separators, lone
+surrogates or bidi controls (`normalizeWalletName`); otherwise `register()` throws
+`InvalidWalletNameError` (code `invalid-wallet-name`) before wallet-api or the authenticator is called.
+`PasskeyCeremonies.createCredential` takes the same name as `userName`. The user handle is still the one wallet-api
+chooses.
+
+`exportRecovery(credentialId?)` is the emergency export: the 12 words, the first receive address of the seed
+(`firstAddress`, Bitcoin receive index 0 on the wallet's network) and `seedChecked`. It runs one local ceremony with
+a random challenge and never calls wallet-api, so it needs no wallet session and works while wallet-api is
+unreachable. Unlike `exportMnemonic()` it does not pin the only cached passkey: without `credentialId` the
+authenticator offers every passkey of the RP ID. The seed check is the one of `exportMnemonic()`: only the cache
+entry of the passkey used counts. If that entry holds a seed check address of another seed, the export is
+`seed-mismatch` and returns no words; if it matches, `seedChecked` is true. Every passkey derives its own seed, so a
+passkey that never opened a wallet on this device has no entry: it is not refused (that would lock the user out of
+the words of a wallet opened elsewhere), `seedChecked` is false and the caller shows `firstAddress` so the user can
+compare it with the wallet's receive address.
+
+`BitcoinSend` sends Bitcoin on-chain: `prepare` on the server, verify the PSBT against the request and the reported
+inputs, outputs and fee (`verifyBitcoinPrepare`), show `prepared.summary`, sign input `i` with the key of
+`inputs[i].address` (`signBitcoinPsbt`), then `submit`. The signed txid must equal the prepared txid.
+
+**Signers.** `BitcoinSend` takes either `keys` (a `KeyRing`: the passkey wallet or an opened imported seed, unchanged)
+or a public-only `account` and a `signer` (`BitcoinPsbtSigner`: `signPsbt(psbtBase64, context)` returns the PSBT with
+its signatures). `KeyRingPsbtSigner` is the key ring as such a signer; the hardware wallets of
+`@dfx.swiss/wallet/hardware` are the others (section [Hardware wallets](#hardware-wallets)). `BitcoinWatchAccount`
+is the public-only account: an account xpub (`xpub`, `tpub` on test networks), the master fingerprint and the
+BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
+gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
+BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
+input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
+and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
+change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
+it, and is shown and signed like any other destination. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
+summary, the path and public key of every input and own output) to the signer, takes from the answer only the
+signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
+input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,
+`invalid-signature`), finalizes the checked PSBT itself and requires the prepared txid; the raw transaction goes
+through the same `submit`. A signer therefore cannot change outputs, amounts or the fee. `sign()` stays synchronous
+and works with `keys` only (`async-signer` otherwise).
+
+Input amounts are not taken on wallet-api's word: every PSBT input must carry its previous transaction
+(`nonWitnessUtxo`) next to the `witnessUtxo`. Its hash must be the input's txid and its output `vout` must equal the
+`witnessUtxo` in script and amount; otherwise `describeBitcoinPsbt` and `signBitcoinPsbt` refuse with
+`missing-previous-transaction`, `previous-transaction-mismatch` or `previous-output-mismatch`, and nothing is signed.
+Both checks run on the PSBT as `@scure/btc-signer` decodes it, for every previous transaction. The library refuses
+a `witnessUtxo` that differs from the spent output, and a final previous transaction (every input with a scriptSig
+or witness) of another txid, but only as an undecodable PSBT; the wallet then compares the raw PSBT so that such a
+refusal keeps its own code. Only PSBT version 0 is accepted. `invalid-psbt` means any other PSBT that cannot be
+decoded, a PSBT of version 2, one without inputs or outputs, one with two inputs that spend the same output, one
+with an input that already carries signature data, or one that pays out more than its inputs. The fee checks below
+thus run on proven amounts. (A segwit v0 signature commits only to its own input's amount; without this, two
+prepares of the same transaction that each understate another input would yield signatures that combine into one
+transaction with a far higher real fee.)
+
+The device also bounds the fee: it estimates the vsize from the PSBT (P2WPKH inputs, outputs from their scripts;
+`ceil(weight / 4)` for both the smallest and the largest signature size) and refuses when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` (a dropped change below 294 sat) or is
+below `floor(rate × (vsize − 1)) + changeAddedToFee`. The upper bound uses the largest estimated vsize and the
+reported vsize + 1, the lower bound the smallest estimated vsize − 1 and the reported vsize − 1 (the same 1 vB
+tolerance on both sides of the reported vsize, which itself may differ from the estimate by at most 1 vB), so an
+underpaid fee or a remainder not contained in the fee is refused. `rate` is the reported `feeRate`, a whole number
+of sat/vB of at least 1 (as wallet-api reports rates; a fraction is refused), which must equal `feeRateSatPerVb` or,
+for `fast`/`normal`/`slow` (default `normal`), be at most the `fees()` rate of that choice. Only the explicit
+`feeRateSatPerVb` is limited to 1..1000 (refused before the server is called); a `fees()` class rate is a whole
+number of at least 1 without that cap, so a class above 1000 sat/vB is the bound itself and only a prepare above
+it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
+adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
+
+A custom fee rate (wallet-api feature `customFeeRate`): `fees()` passes wallet-api's `custom: { min, max }` through,
+the bounds of `feeRateSatPerVb`, absent while the feature is off. The bounds are wallet-api's: this package checks
+only 1..1000 itself, and a rate outside the bounds is refused by wallet-api with 422 `FeeRateOutOfRange`, an
+`ApiException` whose refusal (`walletApiRefusal`) carries `userMessage`, `retryable: false`, `min` and `max`. A
+prepare with such a rate carries `feeRateLimits` from wallet-api in `prepare`.
+
+While wallet-api's feature `fiatValues` is on, the prepare answer carries `fiat` (`prepared.prepare.fiat`): the
+values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime`, `stale` and
+`testValue` (a test network valued at the BTC mainnet price). The
+package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
+checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
+
+wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
+submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
+next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
+refuses with 404 `PrepareNotFound` (not this wallet's, or unknown) and 409 `PrepareAlreadySubmitted` (a submitted
+payment is never released); 503 `SpendLockBusy` means try again. `send()` and `prepare()` release by themselves,
+best-effort, every payment they will not submit: the `fees()` rate of the chosen class is missing or cannot be read,
+this device refuses the server's PSBT (`prepare-mismatch`), the user declines or `confirm` throws, or signing fails
+(`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
+
+An unconfirmed payment of the wallet can be cancelled (wallet-api feature `bitcoinCancel`, 403 `WalletFeatureDisabled`
+while it is off): `send.cancelPayment(txid, confirm)`, or `send.prepareCancel(txid)` followed by `sign` and `submit`.
+wallet-api decides whether the payment can be cancelled (the `cancellable` flag of its `outgoing` rows) and builds the
+replacement and its fee (BIP 125 / full RBF: every input of the payment, one output back to an own address of the
+wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-mismatch`): the reported payment, every
+input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
+reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
+over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
+(`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
+status `replaced`.
+
+A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
+same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
+answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
+txid, it throws `BitcoinSubmitError` with code `submit-unknown`, carrying `prepared` and `signed`. Call
+`send.submit(error.prepared, error.signed)` again on the same `BitcoinSend`, or look for `error.signed.txid` on
+chain. For an answer without `retryable` (a wallet-api that does not send it, or a proxy): `submit-refused` (a 4xx,
+nothing broadcast) is only reported while no attempt for that `prepareId` had an unknown outcome; the `BitcoinSend`
+remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `PrepareExpired`) stays
+`submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
+A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
+
+wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
+its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
+and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:
+
+- Every refusal with a code that `account`, `prepare` and `submit` raise themselves (wallet-api's catalog) is an
+  `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
+  route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
+  them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
+prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+  `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
+  wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
+- `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
+  `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
+  `BroadcastFailed` is not retried. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
+  `SpendLockBusy`) is retried. Any other retryable refusal (409 `PaymentUnresolved`) says nothing about an earlier
+  attempt of the same payment: `submit-refused` when no attempt had an unknown outcome, else `submit-unknown`, each
+  with `refusal`.
+- `prepare` (and so `send()`) answers 409 `PaymentUnresolved` while another payment of the wallet is `queued`; that
+  covers the bank sale too. The amount rule is wallet-api's: an amount of 0 is sent and refused there with
+  `AmountInvalid` and its user message; only what is no whole number of sats at all (negative, fractional) is refused
+  on the device.
+- `outcome(prepareId)` reads the stored outcome of a payment by its id alone (after a reload, a new login, or a lost
+  answer); 409 `PaymentNotSubmitted` means wallet-api never received it and nothing was sent, and wallet-api ends the
+  prepared payment with that answer (a later submit of it answers 410), so start a new payment. A payment this device
+  still holds signed is submitted again instead.
+- `receiveAccount()` derives the first `RECEIVE_ADDRESS_COUNT` (50) receive addresses on this device and lets
+  wallet-api run the gap-limit scan: the answer names `receiveIndex`, `receiveAddress`, `receiveAddressReused`,
+  `unresolvedPayment` and `outgoing`. wallet-api watches only the addresses the gap limit needs and never gets a key.
+
+```typescript
+import { DfxApiClient } from '@dfx.swiss/core';
+import { BitcoinSend, BitcoinSubmitError, PasskeyCeremonies, WalletApiAuth } from '@dfx.swiss/wallet';
+
+const api = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1' });
+const auth = new WalletApiAuth({ api: api.wallet, ceremonies: new PasskeyCeremonies('stg'), env: 'stg' });
+const { token, keys, state } = await auth.login(); // or auth.register()
+if (state !== 'unlocked' || !keys) throw new Error(state);
+
+const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtest on STG
+const own = [keys.bitcoinAddress(0, 0).address];
+try {
+  const { txid } = await send.send(
+    {
+      addresses: own,
+      changeAddress: keys.bitcoinAddress(1, 0).address,
+      destination,
+      amount: 10_000,
+      feeRate: 'normal',
+    },
+    (prepared) => confirmOnScreen(prepared.summary), // shows destination, amount and summary.fee
+  );
+} catch (error) {
+  // Signed already: keep error.prepared / error.signed and resubmit later, never call send() again.
+  if (error instanceof BitcoinSubmitError) await send.submit(error.prepared, error.signed);
+  else throw error;
+}
+```
+
+`PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
+being removed; they are deprecated.
+
+## Hardware wallets
+
+Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the private keys never leave the device.
+Each signer is a subpath export of its own, apart from the passkey wallet (`@dfx.swiss/wallet` itself never references
+a device SDK), and needs only the SDKs of its device, which are optional peer dependencies:
+
+| Import                                  | Signer            | Install                                            |
+| --------------------------------------- | ----------------- | -------------------------------------------------- |
+| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
+| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
+| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
+
+Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
+and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
+app bundles, and must install, exactly the SDKs of the subpaths it imports; a subpath whose SDK is missing fails the
+build with "Module not found", the others are unaffected (checked with webpack 5 for every subpath). A missing or
+broken SDK at runtime is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the cause).
+
+Required versions: `ledger-bitcoin` 0.2.3 or 0.3 (same API), the Ledger transports 6.30+ (WebHID) and 6.29+ (Web
+Bluetooth), `@trezor/connect-web` 9.4+ or 10, and `bitbox-api` 0.13: versions before 0.7 have no regtest coin
+`rbtc`, which every non-production build uses, and only 0.13 was checked; an app on `bitbox-api` 0.2.x upgrades to
+0.13. The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
+transport only (section [Wallet client rule](#wallet-client-rule-binding)).
+
+Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
+
+- `connect()`: opens the device, reads the master fingerprint and the account xpub of `m/84'/coin'/account'`
+  (`account`, default 0) and returns the `BitcoinWatchAccount`; an xpub that is not that node on the network is
+  `invalid-xpub` (for example the Ledger app of the other network);
+- `showAddress(chain, index)`: shows the receive (0) or change (1) address on the device and returns it only after it
+  matched the address derived from the xpub (`hardware-address-mismatch`); show the receive address this way before
+  handing it out;
+- `signPsbt(psbt, context)`: signs the PSBT `BitcoinSend` checked, for the connected account only
+  (`hardware-account-mismatch`); the device shows outputs and fee and the user confirms there;
+- `disconnect()`.
+
+A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
+`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: today the
+account's `descriptor()` (`wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`) with
+`bitcoinRegisterDescriptor` (without `importId`). `BitcoinSend` with a signer asks `prepare` for `bip32Derivation: true`
+by itself (wallet-api feature switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is off; 422
+`DerivationUnknown` for addresses of no registered descriptor), so every input and the change carry the BIP-32
+derivation the checks require. The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the
+`extendedKey` of an `xpub` wallet with script type `wpkh`, the registration once wallet-api also takes the derivations
+of `xpub` wallets.
+
+```typescript
+import { BitcoinSend } from '@dfx.swiss/wallet';
+import { LedgerSigner } from '@dfx.swiss/wallet/hardware/ledger';
+
+const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
+const account = await ledger.connect();
+await ledger.showAddress(0, 0); // the user compares the address on the device
+const send = new BitcoinSend({ api: api.wallet, account, signer: ledger, token });
+await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address, destination, amount }, confirm);
+```
+
+What each device does:
+
+| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
+| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+
+Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
+as are multisig and wallet policies that need registration.
+
+### Platform support
+
+`hardwareSupport()` tells the app which devices can sign in the current browser, from the APIs the page has
+(`navigator.hid`, `navigator.usb`, `navigator.bluetooth`, a secure context) and from the user agent only to recognize
+iOS (also an iPad that reports a Mac). It answers `platform`, the `apis` present, per device `supported` and the
+`transports` to offer in that order, and `any`. `hardwareSupport(environment)` takes the inputs explicitly (tests,
+server-side rendering).
+
+| Device   | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android                  | iOS (every browser) | Firefox | Safari (macOS) |
+| -------- | --------------------------------------------------------------- | ---------------------------------- | ------------------- | ------- | -------------- |
+| Ledger   | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
+| Trezor   | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)                   | no                  | no      | no             |
+| BitBox02 | WebHID                                                          | no                                 | no                  | no      | no             |
+
+Finding: hardware signing in the browser works only in Chromium-based browsers. On Android only Ledger (over Bluetooth)
+and Trezor (over USB OTG) are possible, on iOS none at all: every browser there is WebKit, which has neither WebHID,
+WebUSB nor Web Bluetooth, and Apple allows no other engine for them in most regions. Firefox and Safari have none of
+the three APIs either. Outside the page, Trezor Suite (Trezor Bridge) and the BitBoxBridge can reach a device from
+other desktop browsers; `hardwareSupport()` does not offer them, because they need software installed beside the
+browser.
+
+Recommendation: offer hardware wallets where `hardwareSupport().devices[device].supported` is true, always call
+`showAddress` before a receive address of a hardware account is shown, and tell users on iOS, Firefox and Safari to use
+a Chromium browser on a computer. The route for every platform, iOS included, is QR air-gap signing later: the app
+shows the checked PSBT as animated QR codes (BC-UR `crypto-psbt`), a device with a camera (Keystone, Passport,
+Jade, SeedSigner, Coldcard Q) signs it, and the app reads the signed PSBT back with the camera; the same
+`BitcoinPsbtSigner` interface and `finalizeSignedBitcoinPsbt` checks apply, and no device transport is needed.
+
+## Imported seeds
+
+Existing BIP-39 recovery words can be added as further wallets (measure M-03 part B, decisions E-24 to E-33 of
+2026-12-07). `ImportedWallets` does it on this device:
+
+- Words of any of the ten official wordlists, 12 to 24 words with checksum, NFKD (`normalizeImportMnemonic`; Electrum
+  seeds are refused, and valid BIP-39 words that also carry Electrum's seed mark are flagged `electrumLike` so the app
+  can ask), an optional BIP-39 passphrase, and a name are encrypted with AES-256-GCM (WebCrypto) under a
+  random data key; the data key is wrapped once per passkey (`encryptSecret`). The key of a slot is HKDF-SHA-256 over
+  the second PRF output of the passkey (`prfInputEncryptedSecretV1`, its own PRF input; login, the confirming tap of a
+  registration, and `unlock(walletAccountId)` ask for it together with the wallet's PRF input, one tap; every other
+  ceremony does not) with the wallet account and the credential in its info, and is a
+  non-extractable `CryptoKey` in memory only. The associated data binds format version, purpose, account, import id,
+  and slot.
+- wallet-api stores the ciphertext and the wrapped keys (`/v1/wallet/imported-seeds`) and cannot open them. It never
+  receives a word, a passphrase, a name, a PRF output, or a key.
+- Each import registers four public account descriptors (BIP-84, BIP-86, BIP-49, BIP-44, account 0); the sync service
+  of wallet-api watches their addresses, and `account` / `balance-history` answer one import at a time (`importId`).
+- `open()` loads an import into a `KeyRing` of its own (memory only); `BitcoinSend` with that ring, the import's
+  BIP-84 addresses and `scan: IMPORT_SEND_SCAN` (an existing wallet may have used many addresses) sends from it. Coins of the other three types are shown, not sent, in this release
+  (`IMPORT_SPENDABLE_TYPES`): wallet-api prepares and checks P2WPKH inputs only so far.
+- `open()` registers the four descriptors again (wallet-api answers a registered one as before), which repairs an
+  import whose `add()` stopped before its last descriptor. `nextAddress()` throws `import-syncing` while the sync
+  service has not read the import's addresses yet, so an existing wallet's used address is never handed out as new.
+- `remove()` throws `import-payment-pending` while a payment of the import is not final (wallet-api follows it through
+  the import's addresses); the import stays and can be opened again.
+- `wipe()` (lock, sign-out) drops every opened ring and the slot key (the object keeps no other reference to it; the
+  caller drops its own `login.slotKey`). Words and names are JavaScript strings while an import is open; they cannot be
+  overwritten, only dropped.
+- After the loss of every passkey of the account nothing can open the stored imports; the user adds the words again
+  (decision E-33). A passkey without PRF output cannot use imports (`import-unavailable-no-prf`); the passkey wallet
+  is not affected.
+
+```ts
+const wallets = new ImportedWallets(
+  { api: client.wallet, blockchain: 'Bitcoin', bitcoinNetwork: 'mainnet' },
+  { token: login.token, walletAccountId: login.accountId, slotKey: login.slotKey },
+);
+wallets.preview({ mnemonic }); // first bc1q… address, nothing sent
+await wallets.add({ mnemonic, passphrase, name });
+const opened = await wallets.open(id);
+```
+
+A passkey without PRF output can use imports on a password account: pass the password key
+(`PasswordWallet.slotKey()`) as `slotKey`; the import then gets a `passphrase` slot (below).
+
+## Password wallet
+
+A passkey without PRF output cannot derive the seed. Such an account registers with `seedProtection: 'password'`
+(wallet-api switch `passwordWallet`), and `PasswordWallet` keeps its seed under a personal password:
+
+- `WalletApiAuth.register({ walletName, allowPassword: true })` registers it: when the authenticator gives no PRF
+  output on `create()` nor on the confirming tap (`PendingSeedPasskey.confirm({ allowPassword: true })` then returns a
+  `CreatedPasswordPasskey`), the finish carries `seedProtection: 'password'` and the result is `locked`, without keys
+  and addresses. A passkey with PRF output registers a `prf` account as without the flag. While the switch is off,
+  wallet-api answers 403 `WalletFeatureDisabled`; the new passkey is dropped and the error stands. A login of such an
+  account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
+  `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
+  account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
+- `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
+  the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
+  results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
+  since the Argon2id derivations before it can outlast the tap's.
+
+- `create(password)` draws 16 bytes of entropy (12 English words, as derivation v1), encrypts them with the envelope
+  of the imported seeds (purpose `wallet-seed`) and one `passphrase` slot, stores the ciphertext
+  (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least
+  `PASSWORD_MIN_LENGTH` (10) characters.
+- The slot key is Argon2id of the password (Unicode NFKC, UTF-8) with `{ memoryKiB, iterations, parallelism: 1, salt }`
+  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused), imported at once as a
+  non-extractable AES-256-GCM key. The slot's associated data is
+  `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
+  JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
+- `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
+  `keys()` makes a new ring from it without the password; `lock()` (the app's auto-lock, sign-out) drops both. It
+  cannot take back what was handed out: the app wipes its rings and the objects made with `slotKey()`
+  (`ImportedWallets.wipe()`, `WalletManagement.wipe()`) at the same time, as for the passkey's slot key. The password
+  is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
+- `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
+  and of every private-key wallet with a passphrase slot (none can exist while wallet-api refuses them) under the new
+  password, asks the passkey for the step-up assertion (`assert` gets the request options) only after every slot
+  opened, and sends all new slots at once
+  (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
+  again with `slotKey()`. There is no reset of a lost password.
+- Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
+  several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
+  waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own
+  `argon2id` (`Argon2idFunction`) that runs the same computation in a worker of the app.
+- Stay unlocked on this device (opt-in, off unless the app calls it): `rememberOnDevice({ store, days })` keeps the
+  held data key of the wallet seed in a `KeyValueStore` (the app's IndexedDB, namespace `password-device-unlock`,
+  keyed by the wallet account) for 1 to `DEVICE_UNLOCK_MAX_DAYS` (7) days and answers when it ends. The entry holds
+  the non-extractable `CryptoKey` itself, the secret id and its times; no password, password key, seed or key bytes,
+  and nothing is sent. It is allowed only after the password was entered on this instance (`create`, `unlock`,
+  `changePassword`): a wallet opened from the device cannot renew its own entry (`password-required`).
+  `unlockOnDevice(store)` opens the wallet with it, without the password, and is meant to run only after the app's
+  passkey sign-in of the account; it answers `undefined` (and removes the entry) when there is none, it has ended, it
+  spans more than seven days, the device clock reads earlier than the password entry or its last use, or the stored
+  seed is another one. Opened this way, `slotKey()` stays `undefined` until the password is entered. Each use is
+  recorded in a record of its own without the key (namespace `password-device-unlock-use`), so only
+  `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
+  `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
+  end. The expiry follows this device's clock: a clock set back between two uses is not detected.
+- `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
+  (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
+  characters. It is a hint against obvious choices, not an estimate of the time to guess it.
+
+## Wallet management
+
+`WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
+before anything is sent:
+
+- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+  takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
+  type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
+  all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
+  key or a private extended key anywhere in the input (also inside a descriptor or a longer run), 32 bytes of hex, or
+  twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
+  without separators) are refused here
+  (`plaintext-secret-refused`, `extended-private-key`) and never sent.
+- `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
+  envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public
+  key. wallet-api takes no passphrase slot on a private key, so a password key is refused here
+  (`private-key-needs-passkey`). `revealPrivateKey(id)` opens it for the export screen.
+- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
+  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+
+`src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
+for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
+plaintext guards refuse.
+
+## Local storage
+
+Local wallet data (never secrets, except the non-extractable data key of the password wallet's device unlock above,
+for at most seven days) is kept in IndexedDB (`dfx-wallet`) through the `KeyValueStore` interface;
+`MemoryKeyValueStore` serves tests and platforms without IndexedDB.

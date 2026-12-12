@@ -1,0 +1,273 @@
+import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
+import { ApiException } from '../definitions/error';
+
+type FetchMock = jest.Mock<Promise<unknown>, [string, RequestInit]>;
+
+function response(init: Partial<Record<string, unknown>> = {}): unknown {
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    json: async () => ({ result: 1 }),
+    text: async () => 'text',
+    blob: async () => 'blob',
+    headers: new Map([['content-type', 'application/pdf']]),
+    ...init,
+  };
+}
+
+function client(fetchFn: FetchMock, apiUrl = 'https://api.example/v1/'): DfxHttpClient {
+  return new DfxHttpClient({ apiUrl, fetchFn: fetchFn as unknown as typeof fetch });
+}
+
+function lastInit(fetchFn: FetchMock): RequestInit & { headers: Record<string, string> } {
+  return fetchFn.mock.calls[fetchFn.mock.calls.length - 1][1] as RequestInit & { headers: Record<string, string> };
+}
+
+describe('DfxHttpClient', () => {
+  it('falls back to the global fetch', async () => {
+    const original = globalThis.fetch;
+    const fetchFn = jest.fn().mockResolvedValue(response());
+    globalThis.fetch = fetchFn as unknown as typeof fetch;
+    try {
+      const http = new DfxHttpClient({ apiUrl: 'https://api.example' });
+      await expect(http.request({ url: 'x', method: 'GET' })).resolves.toEqual({ result: 1 });
+      expect(fetchFn).toHaveBeenCalledWith('https://api.example/v1/x', expect.anything());
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('derives the base URL and the default version from the API URL', async () => {
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response());
+    const http = client(fetchFn, 'https://api.example/v2/');
+    expect(http.getApiUrl()).toBe('https://api.example/v2');
+    expect(http.getBaseUrl()).toBe('https://api.example');
+
+    await http.request({ url: 'buy', method: 'GET' });
+    expect(fetchFn.mock.calls[0][0]).toBe('https://api.example/v2/buy');
+
+    await http.request({ url: 'buy', method: 'GET', version: 'v3' });
+    expect(fetchFn.mock.calls[1][0]).toBe('https://api.example/v3/buy');
+
+    const plain = client(fetchFn, 'https://api.example');
+    await plain.request({ url: '/sell', method: 'GET' });
+    expect(fetchFn.mock.calls[2][0]).toBe('https://api.example/v1/sell');
+  });
+
+  it('sends the stored token, an explicit token or none', async () => {
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response());
+    const http = client(fetchFn);
+
+    await http.request({ url: 'a', method: 'GET' });
+    expect(lastInit(fetchFn).headers.Authorization).toBeUndefined();
+
+    http.setToken('stored');
+    expect(http.getToken()).toBe('stored');
+    await http.request({ url: 'a', method: 'GET' });
+    expect(lastInit(fetchFn).headers.Authorization).toBe('Bearer stored');
+
+    await http.request({ url: 'a', method: 'GET', token: 'explicit' });
+    expect(lastInit(fetchFn).headers.Authorization).toBe('Bearer explicit');
+
+    await http.request({ url: 'a', method: 'GET', token: false });
+    expect(lastInit(fetchFn).headers.Authorization).toBeUndefined();
+  });
+
+  it('builds JSON, raw and empty bodies with extra headers', async () => {
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response());
+    const http = client(fetchFn);
+
+    await http.request({ url: 'a', method: 'POST', data: { a: 1 }, headers: { 'X-Extra': 'y' } });
+    expect(lastInit(fetchFn)).toEqual({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Extra': 'y' },
+      body: '{"a":1}',
+    });
+
+    const form = 'raw-body';
+    await http.request({ url: 'a', method: 'PUT', data: form, noJson: true });
+    expect(lastInit(fetchFn)).toEqual({ method: 'PUT', headers: {}, body: form });
+
+    await http.request({ url: 'a', method: 'DELETE' });
+    expect(lastInit(fetchFn).body).toBeUndefined();
+  });
+
+  it('requests absolute URLs as given', async () => {
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response());
+    await client(fetchFn).requestAbsolute({ url: 'https://kyc.example/step', method: 'GET' });
+    expect(fetchFn.mock.calls[0][0]).toBe('https://kyc.example/step');
+  });
+
+  it('reads JSON, text and blob responses', async () => {
+    const fetchFn: FetchMock = jest.fn();
+    const http = client(fetchFn);
+
+    fetchFn.mockResolvedValueOnce(response({ json: () => Promise.reject(new Error('empty')) }));
+    await expect(http.request({ url: 'a', method: 'GET', responseType: ResponseType.JSON })).resolves.toBeUndefined();
+
+    fetchFn.mockResolvedValueOnce(response());
+    await expect(http.request({ url: 'a', method: 'GET', responseType: ResponseType.TEXT })).resolves.toBe('text');
+
+    fetchFn.mockResolvedValueOnce(response());
+    await expect(http.request({ url: 'a', method: 'GET', responseType: ResponseType.BLOB })).resolves.toEqual({
+      data: 'blob',
+      headers: { 'content-type': 'application/pdf' },
+    });
+
+    fetchFn.mockResolvedValueOnce(response());
+    const unknownType = 'xml' as unknown as ResponseType;
+    const unknownCall = http.request({ url: 'a', method: 'GET', responseType: unknownType });
+    await expect(unknownCall).rejects.toThrow('Unknown response type');
+  });
+
+  it('runs the special handling only on its status code', async () => {
+    const fetchFn: FetchMock = jest.fn();
+    const http = client(fetchFn);
+    const action = jest.fn();
+
+    fetchFn.mockResolvedValueOnce(response());
+    await http.request({ url: 'a', method: 'GET', specialHandling: { statusCode: 403, action } });
+    expect(action).not.toHaveBeenCalled();
+
+    fetchFn.mockResolvedValueOnce(response({ status: 403 }));
+    await http.request({ url: 'a', method: 'GET', specialHandling: { statusCode: 403, action } });
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns network failures into status 0', async () => {
+    const fetchFn: FetchMock = jest.fn();
+    const http = client(fetchFn);
+
+    fetchFn.mockRejectedValueOnce(new Error('offline'));
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 0,
+      message: 'Network error: offline',
+    });
+
+    fetchFn.mockRejectedValueOnce('aborted');
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 0,
+      message: 'Network error: aborted',
+    });
+  });
+
+  it('turns error responses into ApiException', async () => {
+    const fetchFn: FetchMock = jest.fn();
+    const http = client(fetchFn);
+
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 401,
+        json: async () => ({ statusCode: 401, message: 'merged', code: 'Merged', switchToCode: 'abc' }),
+      }),
+    );
+    const error = await http.request({ url: 'a', method: 'GET' }).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiException);
+    expect(error).toMatchObject({
+      name: 'ApiException',
+      statusCode: 401,
+      message: 'merged',
+      code: 'Merged',
+      switchToCode: 'abc',
+      retryable: undefined,
+      prepareId: undefined,
+      userMessage: undefined,
+    });
+
+    // wallet-api's refusals of the payment routes carry a retry hint, and PaymentUnresolved the payment.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'PaymentUnresolved',
+          userMessage: 'Another payment is being sent.',
+          code: 'PaymentUnresolved',
+          retryable: true,
+          prepareId: 'p-1',
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'PaymentUnresolved',
+      userMessage: 'Another payment is being sent.',
+      code: 'PaymentUnresolved',
+      retryable: true,
+      prepareId: 'p-1',
+    });
+    // Fields of another type are not taken.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'x',
+          code: 'X',
+          retryable: 'true',
+          prepareId: 7,
+          userMessage: 1,
+        }),
+      }),
+    );
+    const odd = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(odd.retryable).toBeUndefined();
+    expect(odd.prepareId).toBeUndefined();
+    expect(odd.userMessage).toBeUndefined();
+
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the integer bounds of a custom fee rate.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          statusCode: 422,
+          message: 'FeeRateOutOfRange',
+          userMessage: 'Not possible.',
+          code: 'FeeRateOutOfRange',
+          retryable: false,
+          min: 1,
+          max: 15,
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      retryable: false,
+      min: 1,
+      max: 15,
+    });
+    // Bounds that are no integer are not taken.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({ statusCode: 422, message: 'x', code: 'X', min: '1', max: 1.5 }),
+      }),
+    );
+    const bounds = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(bounds.min).toBeUndefined();
+    expect(bounds.max).toBeUndefined();
+
+    fetchFn.mockResolvedValueOnce(
+      response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 502,
+      message: 'Bad Gateway',
+      code: undefined,
+    });
+
+    const bare = response({ ok: false, status: 500, statusText: undefined, json: async () => ({}) });
+    fetchFn.mockResolvedValueOnce(bare);
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 500,
+      message: 'Unknown error',
+    });
+  });
+});

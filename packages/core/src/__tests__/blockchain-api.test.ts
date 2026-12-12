@@ -1,6 +1,25 @@
 import { BlockchainApi } from '../client/BlockchainApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
-import { Blockchain } from '../definitions/blockchain';
+import { Blockchain, BlockchainUrl } from '../index';
+import type { BroadcastTransaction, CreateBlockchainTransaction, GetBlockchainBalances } from '../index';
+
+describe('BlockchainUrl', () => {
+  it('names the three helper routes', () => {
+    expect(BlockchainUrl).toEqual({
+      balances: 'blockchain/balances',
+      transaction: 'blockchain/transaction',
+      broadcast: 'blockchain/broadcast',
+    });
+  });
+});
+
+// Type-level check: the request shapes are reachable through the package root.
+const requests: [GetBlockchainBalances, CreateBlockchainTransaction, BroadcastTransaction] = [
+  { address: 'a', blockchain: Blockchain.SOLANA },
+  { blockchain: Blockchain.SOLANA, fromAddress: 'a', toAddress: 'b', amount: 1 },
+  { blockchain: Blockchain.SOLANA, signedTransaction: 's' },
+];
+void requests;
 
 function createMockHttpClient(response?: any) {
   const requestMock = jest.fn().mockResolvedValue(response);

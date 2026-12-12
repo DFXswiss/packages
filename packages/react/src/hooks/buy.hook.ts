@@ -1,13 +1,16 @@
 import { useCallback, useMemo } from 'react';
 import { useFiatContext } from '../contexts/fiat.context';
-import { Buy, BuyUrl, BuyPaymentInfo, PdfDocument } from '../definitions/buy';
+import { Buy, BuyUrl, BuyPaymentInfo, PdfDocument, SimulateBankPayment, VirtualIban } from '../definitions/buy';
 import { Fiat } from '../definitions/fiat';
 import { useApi } from './api.hook';
 
 export interface BuyInterface {
   receiveFor: (info: BuyPaymentInfo) => Promise<Buy>;
-  invoiceFor: (txId: number) => Promise<PdfDocument>;
+  getPersonalIbans: () => Promise<VirtualIban[]>;
+  invoiceFor: (txId: number, collectionAccount?: boolean) => Promise<PdfDocument>;
   confirmFor: (txId: number) => Promise<void>;
+  /** Simulates an incoming bank payment for a buy route (`PUT buy/:id/simulatePayment`; DEV, LOC, STG only). */
+  simulatePaymentFor: (buyRouteId: number, payment: SimulateBankPayment) => Promise<void>;
   currencies?: Fiat[];
 }
 
@@ -22,10 +25,16 @@ export function useBuy(): BuyInterface {
     [call],
   );
 
+  const getPersonalIbans = useCallback(async (): Promise<VirtualIban[]> => {
+    return call<VirtualIban[]>({ url: BuyUrl.personalIban, method: 'GET' });
+  }, [call]);
+
   const invoiceFor = useCallback(
-    async (txId: number): Promise<PdfDocument> => {
-      return call<PdfDocument>({ url: BuyUrl.invoice(txId), method: 'PUT' });
-    },
+    async (txId: number, collectionAccount?: boolean): Promise<PdfDocument> =>
+      call<PdfDocument>({
+        url: collectionAccount ? `${BuyUrl.invoice(txId)}?collectionAccount=true` : BuyUrl.invoice(txId),
+        method: 'PUT',
+      }),
     [call],
   );
 
@@ -36,13 +45,22 @@ export function useBuy(): BuyInterface {
     [call],
   );
 
+  const simulatePaymentFor = useCallback(
+    async (buyRouteId: number, payment: SimulateBankPayment): Promise<void> => {
+      return call<void>({ url: BuyUrl.simulatePayment(buyRouteId), method: 'PUT', data: payment });
+    },
+    [call],
+  );
+
   return useMemo(
     () => ({
       receiveFor,
+      getPersonalIbans,
       invoiceFor,
       confirmFor,
+      simulatePaymentFor,
       currencies: currencies?.filter((c) => c.sellable || c.cardSellable || c.instantSellable),
     }),
-    [receiveFor, invoiceFor, confirmFor, currencies],
+    [receiveFor, getPersonalIbans, invoiceFor, confirmFor, simulatePaymentFor, currencies],
   );
 }
