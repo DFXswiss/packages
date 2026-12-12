@@ -385,6 +385,19 @@ best-effort, every payment they will not submit: the `fees()` rate of the chosen
 this device refuses the server's PSBT (`prepare-mismatch`), the user declines or `confirm` throws, or signing fails
 (`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
 
+An unconfirmed payment of the wallet can be cancelled (wallet-api feature `bitcoinCancel`, 403 `WalletFeatureDisabled`
+while it is off): `send.cancelPayment(txid, confirm)`, or `send.prepareCancel(txid)` followed by `sign` and `submit`.
+wallet-api decides whether the payment can be cancelled (the `cancellable` flag of its `outgoing` rows) and builds the
+replacement and its fee (BIP 125 / full RBF: every input of the payment, one output back to an own address of the
+wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-mismatch`): the reported payment, every
+input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
+reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
+over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
+(`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
+status `replaced`.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
@@ -404,7 +417,7 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
-  prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
   `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
@@ -463,13 +476,13 @@ Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the priva
 Each signer is a subpath export of its own, apart from the passkey wallet (`@dfx.swiss/wallet` itself never references
 a device SDK), and needs only the SDKs of its device, which are optional peer dependencies:
 
-| Import                                 | Signer           | Install                                              |
-| -------------------------------------- | ---------------- | ---------------------------------------------------- |
-| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`     |
-| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`    |
-| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                    |
-| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                   |
-| `@dfx.swiss/wallet/hardware`            | none             | nothing: errors, types, `hardwareSupport()`           |
+| Import                                  | Signer            | Install                                            |
+| --------------------------------------- | ----------------- | -------------------------------------------------- |
+| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
+| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
+| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
 
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
 and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
@@ -518,11 +531,11 @@ await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address
 
 What each device does:
 
-| Device   | SDK (peer dependency)                                                              | Transport                                                               | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                             |
-| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream. |
+| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                       | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                          |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.
@@ -535,11 +548,11 @@ iOS (also an iPad that reports a Mac). It answers `platform`, the `apis` present
 `transports` to offer in that order, and `any`. `hardwareSupport(environment)` takes the inputs explicitly (tests,
 server-side rendering).
 
-| Device                       | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android        | iOS (every browser) | Firefox | Safari (macOS) |
-| ---------------------------- | --------------------------------------------------------------- | ------------------------ | ------------------- | ------- | -------------- |
-| Ledger                       | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
-| Trezor                       | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)         | no                  | no      | no             |
-| BitBox02                     | WebHID                                                          | no                       | no                  | no      | no             |
+| Device   | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android                  | iOS (every browser) | Firefox | Safari (macOS) |
+| -------- | --------------------------------------------------------------- | ---------------------------------- | ------------------- | ------- | -------------- |
+| Ledger   | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
+| Trezor   | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)                   | no                  | no      | no             |
+| BitBox02 | WebHID                                                          | no                                 | no                  | no      | no             |
 
 Finding: hardware signing in the browser works only in Chromium-based browsers. On Android only Ledger (over Bluetooth)
 and Trezor (over USB OTG) are possible, on iOS none at all: every browser there is WebKit, which has neither WebHID,

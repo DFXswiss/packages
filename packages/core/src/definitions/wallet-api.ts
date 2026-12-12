@@ -78,6 +78,9 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  // Cancelling a sent payment with a replacement (`bitcoinCancel`).
+  bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
   bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,
@@ -273,7 +276,16 @@ export type WalletApiErrorCode =
   | 'ScopeInvalid'
   // DFX Ultra.
   | 'PsbtCountInvalid'
-  | 'SignatureRateLimited';
+  | 'SignatureRateLimited'
+  // Cancelling a payment (`bitcoinCancel`).
+  | 'PaymentNotFound'
+  | 'PaymentConfirmed'
+  | 'PaymentNotBroadcast'
+  | 'PaymentNotCancellable'
+  | 'CancelPending'
+  | 'PaymentHasDescendants'
+  | 'CancelNotAffordable'
+  | 'PaymentCancelled';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -732,10 +744,31 @@ export interface WalletBitcoinHistoryEntry {
 /**
  * Status of a submitted payment in wallet-api's outbox: `queued` (wallet-api holds the signed payment, the node has
  * not accepted it yet: the payment is unresolved), `broadcast` (the node took it), `confirmed` (in a block),
- * `rejected` (the node refused it) or `failed` (not accepted within 24 hours). Only the sync service of wallet-api
- * moves it.
+ * `rejected` (the node refused it), `failed` (not accepted within 24 hours) or `replaced` (a cancelling replacement of
+ * it is in a block, so it never will be; feature `bitcoinCancel`). Only the sync service of wallet-api moves it.
  */
-export type WalletBitcoinOutgoingStatus = 'queued' | 'broadcast' | 'rejected' | 'failed' | 'confirmed';
+export type WalletBitcoinOutgoingStatus = 'queued' | 'broadcast' | 'rejected' | 'failed' | 'confirmed' | 'replaced';
+
+/**
+ * The state of the newest cancelling replacement of a payment (feature `bitcoinCancel`): `pending` (being sent or
+ * waiting for a block), `cancelled` (in a block; the refund is back in the wallet), `confirmedFirst` (the payment
+ * reached a block first, so it was not cancelled) or `failed` (the node refused the replacement while the payment is
+ * still unconfirmed; it may be cancelled again).
+ */
+export type WalletBitcoinCancellationState = 'pending' | 'cancelled' | 'confirmedFirst' | 'failed';
+
+/** The newest cancelling replacement of a payment, as wallet-api reports it. */
+export interface WalletBitcoinCancellation {
+  /** Txid of the replacement. */
+  txid: string;
+  state: WalletBitcoinCancellationState;
+  /** Satoshis; the fee of the replacement. */
+  fee: number;
+  /** Satoshis the replacement pays back to the wallet. */
+  refund: number;
+  /** The node's reason, for `failed` only. */
+  reason: string | null;
+}
 
 /** A submitted payment of the account (`outgoing[]` and `unresolvedPayment` of the account answer). */
 export interface WalletBitcoinOutgoing {
@@ -755,6 +788,53 @@ export interface WalletBitcoinOutgoing {
   attempts: number;
   /** The node's reason, for `rejected` and `failed` only. */
   reason: string | null;
+  /**
+   * Set on a cancelling replacement: the txid of the payment it cancels; its `destination` is the wallet's own. Absent
+   * from a wallet-api without the feature `bitcoinCancel`.
+   */
+  replacesTxid?: string | null;
+  /**
+   * `true` when `bitcoinPrepareCancel` would prepare a cancellation of this payment now; wallet-api decides it (always
+   * `false` while its feature `bitcoinCancel` is off). Absent from a wallet-api without the feature.
+   */
+  cancellable?: boolean;
+  /** Its newest cancelling replacement, or null. Absent from a wallet-api without the feature. */
+  cancellation?: WalletBitcoinCancellation | null;
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/outgoing/:txid/cancel` (bearer, feature `bitcoinCancel`): the prepared replacement
+ * that cancels an unconfirmed payment of the account. It spends every input of the payment and pays everything but its
+ * fee to `refundAddress`, an own address of the wallet. Sign `psbt` and submit it with `prepareId` like a payment
+ * (`bitcoinSubmit`); release it with `bitcoinCancelPrepare` when the user declines.
+ */
+export interface WalletBitcoinCancelPrepare {
+  prepareId: string;
+  expiresAt: string;
+  blockchain: WalletBitcoinBlockchain;
+  /** The payment it cancels. */
+  replacesTxid: string;
+  /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`; one output. */
+  psbt: string;
+  /** Submit only accepts a transaction with exactly this txid. */
+  txid: string;
+  refundAddress: string;
+  /** Satoshis back to the wallet. */
+  refund: number;
+  /** Satoshis; the fee of the replacement. */
+  fee: number;
+  /** sat/vB, rounded up. */
+  feeRate: number;
+  /** Upper bound of the virtual size of the signed replacement. */
+  vsize: number;
+  /** Satoshis; the fee of the payment it cancels. */
+  originalFee: number;
+  /** Satoshis; what the payment it cancels pays to its destination. */
+  originalAmount: number;
+  totalInput: number;
+  inputs: WalletBitcoinPrepareInput[];
+  /** The one output, to `refundAddress`. */
+  outputs: WalletBitcoinPrepareOutput[];
 }
 
 export interface WalletBitcoinAccount {
