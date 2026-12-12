@@ -223,10 +223,17 @@ it. A name that only a deep import reaches is not part of the public API.
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
-`*.test.ts` (see `packages/core/src/__tests__/`). Every package except
-`@dfx.swiss/react-components` defines a `test` script; add or extend tests when you change
-or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
+`*.test.ts` (see `packages/core/src/__tests__/`). Every package defines a `test` script; add or
+extend tests when you change or add functionality. `@dfx.swiss/wallet` tests only transpile
 (`isolatedModules`); its `npm run build` does the type checking.
+
+`@dfx.swiss/react-components` runs component tests (`*.test.tsx`) in jsdom with React 18, on the Jest 27 that its
+`react-scripts` dependency installs, with babel-jest instead of ts-jest (a second Jest would add a whole nested Jest
+tree to `package-lock.json`); its `test` script type-checks the tests with `tsc -p tsconfig.test.json` first. The
+workspace root holds React 17 for Storybook, so its `jest.config.js` maps every import of React and React DOM to the
+copy of the package. It has no coverage gate (most of its components have no test); a component a pull request
+changes is covered completely by its test, and the pull request states the numbers
+(`npx jest --coverage --collectCoverageFrom=<file>`).
 
 ### React 18 and 19
 
