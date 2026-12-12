@@ -863,9 +863,9 @@ export interface WalletBitcoinHistoryEntry {
 }
 
 /**
- * wallet-api feature `opaqueHistoryIds`: the opaque id of a chain transaction's entry of the merged history (`h-` and 22
- * base64url characters, random per account; it does not reveal the txid), as `historyEntry` and `historyReceipt` take
- * it. Absent while the feature is off and from an older wallet-api: then the entry has its old id.
+ * wallet-api feature `opaqueHistoryIds`: the opaque id of a chain transaction's entry of the merged history (`h-` and
+ * 22 base64url characters, random per account; it does not reveal the txid), as `historyEntry` and `historyReceipt`
+ * take it. Absent while the feature is off and from an older wallet-api: then the entry has its old id.
  */
 export type WalletHistoryId = string;
 
@@ -1454,8 +1454,8 @@ export interface WalletXpubWalletRequest {
   /** For a key whose origin and version do not name one; default `pkh`. Every given source must agree. */
   scriptType?: WalletBitcoinScriptType;
   /**
-   * {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. An xpub wallet that exists already keeps
-   * its name.
+   * {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. An xpub wallet that exists already
+   * keeps its name.
    */
   name?: string | null;
 }
@@ -1564,8 +1564,8 @@ export interface WalletHistoryEntry {
    * Stable: `d-<DFX uid>`, `c-<network id>-<txid>`, or `f-<hash>` for an entry of the fiat balance (an opaque hash of
    * its order or of its single movement, 43 base64url characters). While the wallet-api feature `opaqueHistoryIds` is
    * on, every entry has an opaque {@link WalletHistoryId} (`h-` and 22 base64url characters) instead, and only that id
-   * names it in `historyEntry` and `historyReceipt`; read it as an opaque string, never parse it. A cursor of a page with
-   * the old ids then answers 400 `HistoryCursorInvalid`: start again from the first page.
+   * names it in `historyEntry` and `historyReceipt`; read it as an opaque string, never parse it. A cursor of a page
+   * with the old ids then answers 400 `HistoryCursorInvalid`: start again from the first page.
    */
   id: string;
   kind: WalletHistoryKind;

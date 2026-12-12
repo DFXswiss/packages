@@ -453,8 +453,8 @@ export class WalletApi {
   }
 
   /**
-   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (switch `walletNames`) and answers the wallet
-   * as the list shows it. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
+   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (switch `walletNames`) and answers the
+   * wallet as the list shows it. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
    */
   async renameWallet(id: string, request: WalletNameRequest, token?: string): Promise<WalletListEntry> {
     return this.sessionCall({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }, token);

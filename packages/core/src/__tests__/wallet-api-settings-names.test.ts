@@ -88,7 +88,12 @@ describe('WalletApi wallet names', () => {
 
     const rename: WalletNameRequest = { name: 'Savings' };
     await expect(api.renameWallet('w-1', rename)).resolves.toBe(wallet);
-    expect(lastCall(mock)).toEqual({ url: 'wallet/wallets/w-1/name', method: 'POST', data: rename, token: 'wallet-token' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/wallets/w-1/name',
+      method: 'POST',
+      data: rename,
+      token: 'wallet-token',
+    });
     await api.renameWallet('w 1', { name: null }, 'other');
     expect(lastCall(mock)).toEqual({
       url: 'wallet/wallets/w%201/name',

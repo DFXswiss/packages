@@ -297,7 +297,11 @@ describe('WalletManagement', () => {
     });
     expect(cold.name).toBe('Cold');
     await management.addExtendedKey(TPUB.publicExtendedKey, undefined, { name: null });
-    expect(lastBody(server)).toEqual({ blockchain: 'BitcoinTestnet4', extendedKey: TPUB.publicExtendedKey, name: null });
+    expect(lastBody(server)).toEqual({
+      blockchain: 'BitcoinTestnet4',
+      extendedKey: TPUB.publicExtendedKey,
+      name: null,
+    });
     await management.addExtendedKey(TPUB.publicExtendedKey, 'wpkh', {});
     expect(lastBody(server)).toEqual({
       blockchain: 'BitcoinTestnet4',
