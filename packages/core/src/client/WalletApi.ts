@@ -8,6 +8,7 @@ import {
   WalletList,
   WalletListEntry,
   WalletListQuery,
+  WalletNameRequest,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -17,6 +18,8 @@ import {
   WalletSeedPasswordResponse,
   WalletSeedRequest,
   WalletSeedState,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   walletReceiptQuery,
@@ -176,7 +179,7 @@ export class WalletApi {
 
   // --- Public data ------------------------------------------------------------------------------------------
 
-  /** The families the app shows; public. */
+  /** The families and feature switches the app shows; public. */
   async config(): Promise<WalletConfig> {
     return this.publicCall({ url: WalletApiUrl.config, method: 'GET' });
   }
@@ -447,6 +450,26 @@ export class WalletApi {
 
   async deleteWallet(id: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
+  }
+
+  /**
+   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (switch `walletNames`) and answers the
+   * wallet as the list shows it. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
+   */
+  async renameWallet(id: string, request: WalletNameRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }, token);
+  }
+
+  // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
+
+  /** The settings of the account, its display currency (`CHF` until it is changed). */
+  async walletSettings(token?: string): Promise<WalletSettings> {
+    return this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token);
+  }
+
+  /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
+  async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
+    return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------

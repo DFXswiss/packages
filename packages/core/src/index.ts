@@ -341,11 +341,19 @@ export { WalletApi } from './client';
 export {
   WalletApiUrl,
   isWalletFeatureDisabled,
+  isWalletFeatureEnabled,
   walletApiRefusal,
   walletQuery,
   walletReceiptQuery,
 } from './definitions';
 export type {
+  WalletDisplayCurrency,
+  WalletFeatureName,
+  WalletFeatures,
+  WalletHistoryId,
+  WalletNameRequest,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,

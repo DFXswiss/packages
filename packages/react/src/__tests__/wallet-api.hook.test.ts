@@ -367,6 +367,34 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/wallets\/k-1\/delete$/, 'POST', 'Bearer wallet-session');
   });
 
+  it('uses the wallet name and settings routes with the wallet session', async () => {
+    const { isWalletFeatureEnabled } = await import('../index');
+    const api = await rootApi('wallet-session');
+    const rename: import('../index').WalletNameRequest = { name: 'Cold storage' };
+    await api.renameWallet('w-1', rename);
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/name$/, 'POST', 'Bearer wallet-session', rename);
+    await api.renameWallet('w-1', { name: null });
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/name$/, 'POST', 'Bearer wallet-session', { name: null });
+    const named = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'], name: 'Cold storage' };
+    await api.createAddressWallet(named);
+    expectCall(/\/v1\/wallet\/wallets\/addresses$/, 'POST', 'Bearer wallet-session', named);
+
+    const settings: import('../index').WalletSettings = { currency: 'EUR' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings });
+    await expect(api.getWalletSettings()).resolves.toEqual(settings);
+    expectCall(/\/v1\/wallet\/settings$/, 'GET', 'Bearer wallet-session');
+    const request: import('../index').WalletSettingsRequest = { currency: 'USD' };
+    await api.saveWalletSettings(request);
+    expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
+
+    const config: import('../index').WalletConfig = {
+      families: { bitcoin: true, spark: false, evm: false },
+      features: { walletSettings: true, walletNames: true, opaqueHistoryIds: false },
+    };
+    expect(isWalletFeatureEnabled(config, 'walletNames')).toBe(true);
+    expect(isWalletFeatureEnabled(config, 'opaqueHistoryIds')).toBe(false);
+  });
+
   it('uses the DFX link and the merged history with the wallet session', async () => {
     const api = await rootApi('wallet-session');
     await api.getDfxLink();

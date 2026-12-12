@@ -128,9 +128,26 @@ export class FakeWalletServer {
         id: `w-${this.wallets.length}`,
         kind: route.endsWith('xpub') ? 'xpub' : 'address',
         secret: null,
+        // As wallet-api#145 with `walletNames` on: the name of the request, trimmed, or null.
+        ...(data.name !== undefined ? { name: typeof data.name === 'string' ? data.name.trim() : null } : {}),
       };
       this.wallets.push(wallet);
       return this.answer(201, wallet);
+    }
+    const rename = /^POST wallets\/([^/]+)\/name$/.exec(route);
+    if (rename) {
+      // As wallet-api#145: a watch-only wallet takes the name, another kind keeps its name in its ciphertext.
+      const wallet = this.wallets.find((entry) => entry.id === decodeURIComponent(rename[1]));
+      const name = data.name === null ? null : String(data.name).trim();
+      if (name !== null && (name.length < 1 || name.length > 64)) {
+        return this.answer(400, { statusCode: 400, code: 'WalletNameInvalid', message: 'Wallet name invalid' });
+      }
+      if (!wallet) return this.answer(404, { statusCode: 404, code: 'WalletNotFound', message: 'Wallet not found' });
+      if (wallet.kind !== 'xpub' && wallet.kind !== 'address') {
+        return this.answer(409, { statusCode: 409, code: 'WalletNameNotSupported', message: 'Name not supported' });
+      }
+      wallet.name = name;
+      return this.answer(200, wallet);
     }
     return this.answer(404, { statusCode: 404, code: 'NotFound', message: route });
   }

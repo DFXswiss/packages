@@ -10,6 +10,7 @@ import {
   WalletList,
   WalletListEntry,
   WalletListQuery,
+  WalletNameRequest,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -19,6 +20,8 @@ import {
   WalletSeedPasswordResponse,
   WalletSeedRequest,
   WalletSeedState,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   walletReceiptQuery,
@@ -70,7 +73,7 @@ import { CallConfig, ResponseType, useApi } from './api.hook';
 
 /** wallet-api (`/v1/wallet/*`) for the passkey wallet screens. */
 export interface WalletApiInterface {
-  /** The families the app shows (`GET wallet/config`, public). */
+  /** The families and feature switches the app shows (`GET wallet/config`, public); see `isWalletFeatureEnabled`. */
   getConfig: () => Promise<WalletConfig>;
   /** Current prices of the configured source (`GET wallet/prices`, public), e.g. `{ bitcoin: { chf, eur, usd } }`. */
   getPrices: () => Promise<WalletApiPrices>;
@@ -169,6 +172,15 @@ export interface WalletApiInterface {
   addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
   deleteWalletSlot: (id: string, slotId: string) => Promise<void>;
   deleteWallet: (id: string) => Promise<void>;
+  /**
+   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (`POST wallet/wallets/:id/name`, switch
+   * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
+   */
+  renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
+  /** The settings of the account, its display currency (`GET wallet/settings`, switch `walletSettings`). */
+  getWalletSettings: () => Promise<WalletSettings>;
+  /** Changes the display currency (`POST wallet/settings`) and answers the settings after the change. */
+  saveWalletSettings: (request: WalletSettingsRequest) => Promise<WalletSettings>;
   /** The link of the DFX account for the merged history (switch `dfxHistory`). */
   getDfxLink: () => Promise<WalletDfxLink>;
   /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
@@ -470,6 +482,23 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const renameWallet = useCallback(
+    (id: string, request: WalletNameRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getWalletSettings = useCallback(
+    () => sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const saveWalletSettings = useCallback(
+    (request: WalletSettingsRequest) =>
+      sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getDfxLink = useCallback(
     () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
     [sessionCall],
@@ -569,6 +598,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   return useMemo(
     () => ({
+      renameWallet,
+      getWalletSettings,
+      saveWalletSettings,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -621,6 +653,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       deleteImportedSeedSlot,
     }),
     [
+      renameWallet,
+      getWalletSettings,
+      saveWalletSettings,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,

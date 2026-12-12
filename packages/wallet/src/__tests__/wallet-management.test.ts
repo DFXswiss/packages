@@ -287,6 +287,59 @@ describe('WalletManagement', () => {
     expect(server.requests).toHaveLength(sent);
   });
 
+  it('names watch-only wallets on wallet-api and lists their names', async () => {
+    const { server, management } = await setup();
+    const cold = await management.addAddresses(['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'], { name: ' Cold ' });
+    expect(lastBody(server)).toEqual({
+      blockchain: 'BitcoinTestnet4',
+      addresses: ['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'],
+      name: ' Cold ',
+    });
+    expect(cold.name).toBe('Cold');
+    await management.addExtendedKey(TPUB.publicExtendedKey, undefined, { name: null });
+    expect(lastBody(server)).toEqual({
+      blockchain: 'BitcoinTestnet4',
+      extendedKey: TPUB.publicExtendedKey,
+      name: null,
+    });
+    await management.addExtendedKey(TPUB.publicExtendedKey, 'wpkh', {});
+    expect(lastBody(server)).toEqual({
+      blockchain: 'BitcoinTestnet4',
+      extendedKey: TPUB.publicExtendedKey,
+      scriptType: 'wpkh',
+    });
+    server.wallets.unshift({ id: 'passkey', kind: 'passkey', secret: null });
+
+    expect((await management.list()).map(({ name }) => name)).toEqual([null, 'Cold', null, null]);
+    const renamed = await management.rename(cold.id, 'Savings');
+    expect(server.requests[server.requests.length - 1]).toMatchObject({
+      url: `https://api.example/v1/wallet/wallets/${cold.id}/name`,
+      method: 'POST',
+      headers: expect.objectContaining({ Authorization: 'Bearer wallet-token' }),
+    });
+    expect(lastBody(server)).toEqual({ name: 'Savings' });
+    expect(renamed.name).toBe('Savings');
+    await management.rename(cold.id, null);
+    expect(lastBody(server)).toEqual({ name: null });
+    expect((await management.list()).map(({ name }) => name)).toEqual([null, null, null, null]);
+  });
+
+  it('tells a refused name and a wallet that keeps its name on the device apart', async () => {
+    const { server, management } = await setup();
+    const cold = await management.addAddresses(['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx']);
+    await expect(management.rename(cold.id, ' ')).rejects.toMatchObject({
+      code: 'invalid-wallet-name',
+      cause: expect.objectContaining({ code: 'WalletNameInvalid' }),
+    });
+    await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
+    const paper = server.wallets[1].id as string;
+    await expect(management.rename(paper, 'Other')).rejects.toMatchObject({
+      code: 'wallet-name-not-supported',
+      cause: expect.objectContaining({ code: 'WalletNameNotSupported' }),
+    });
+    await expect(management.rename('missing', 'Other')).rejects.toMatchObject({ code: 'WalletNotFound' });
+  });
+
   it('needs the key of the session for secrets and drops it on wipe', async () => {
     const { server, management } = await setup();
     await management.addPrivateKey({ wif: WIF, name: 'Paper key' });
