@@ -1,7 +1,7 @@
 import { createRef, useEffect } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import { FieldError, useForm, UseFormReturn } from 'react-hook-form';
+import { FieldError, FormProvider, useForm, UseFormReturn } from 'react-hook-form';
 import StyledSearchDropdown, { DEFAULT_UNMATCHED_MESSAGE } from '../stories/form/StyledSearchDropdown';
 import { AssetIconVariant } from '../stories/DfxAssetIcon';
 
@@ -464,6 +464,112 @@ describe('StyledSearchDropdown', () => {
       expect(last()).toEqual(COUNTRIES[1]);
       expect(input().value).toBe('Germany');
       expect(input().getAttribute('aria-invalid')).toBe('false');
+      expect(errorText()).toBeUndefined();
+    });
+
+    // setValue keeps the errors of the form (the required rule of the empty field); reset and resetField clear them
+    it.each([
+      ['setValue', (form: UseFormReturn<Record<string, unknown>>) => form.setValue('country', null), 'Mandatory field'],
+      ['reset', (form: UseFormReturn<Record<string, unknown>>) => form.reset({ country: null }), undefined],
+      [
+        'resetField',
+        (form: UseFormReturn<Record<string, unknown>>) => form.resetField('country', { defaultValue: null }),
+        undefined,
+      ],
+    ])('clears unmatched text and its mark on %s to null, the value it already has', async (_, set, formError) => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      const { last } = await leaveUnmatched((f) => (form = f));
+      expect(last()).toBeNull();
+
+      await act(async () => {
+        set(form as UseFormReturn<Record<string, unknown>>);
+      });
+
+      expect(last()).toBeNull();
+      expect(input().value).toBe('');
+      expect(input().className).not.toContain('border-dfxRed-100');
+      expect(errorText()).toBe(formError);
+      expect(input().getAttribute('aria-invalid')).toBe(String(!!formError));
+    });
+
+    it('keeps unmatched text and its error when another field is set', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      await leaveUnmatched((f) => (form = f));
+
+      await act(async () => {
+        form?.setValue('other', 'x');
+      });
+
+      expect(input().value).toBe('XYZ');
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+    });
+
+    it('clears unmatched text of a nested field when its parent is set', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      render({ name: 'address.country', onForm: (f) => (form = f) });
+      focus();
+      fill('XYZ');
+      blur();
+      await flush();
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+
+      await act(async () => {
+        form?.setValue('address', { country: null });
+      });
+
+      expect(input().value).toBe('');
+      expect(errorText()).toBeUndefined();
+    });
+
+    it('keeps the typed text while typing: its own changes are no outside set', async () => {
+      const { last } = render({ defaultValue: COUNTRIES[0] });
+      focus();
+
+      fill('Schwei');
+      await flush();
+      expect(last()).toBeNull();
+      expect(input().value).toBe('Schwei');
+
+      fill('Deutschland');
+      await flush();
+      expect(last()).toEqual(COUNTRIES[1]);
+      expect(input().value).toBe('Deutschland');
+
+      fill('Deutschlan');
+      await flush();
+      expect(last()).toBeNull();
+      expect(input().value).toBe('Deutschlan');
+    });
+
+    it('uses the control of a FormProvider when no control is passed', async () => {
+      let form: UseFormReturn<Record<string, unknown>> | undefined;
+      function ProviderHarness() {
+        const methods = useForm<Record<string, unknown>>({ defaultValues: { country: COUNTRIES[0] } });
+        form = methods;
+        return (
+          <FormProvider {...methods}>
+            <StyledSearchDropdown<Country>
+              name="country"
+              items={COUNTRIES}
+              labelFunc={labelFunc}
+              filterFunc={filterFunc}
+              matchFunc={matchFunc}
+            />
+          </FormProvider>
+        );
+      }
+      act(() => root.render(<ProviderHarness />));
+      focus();
+      fill('XYZ');
+      blur();
+      await flush();
+      expect(errorText()).toBe(DEFAULT_UNMATCHED_MESSAGE);
+
+      await act(async () => {
+        form?.setValue('country', null);
+      });
+
+      expect(input().value).toBe('');
       expect(errorText()).toBeUndefined();
     });
 
