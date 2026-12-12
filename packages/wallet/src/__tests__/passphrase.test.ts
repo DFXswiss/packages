@@ -7,9 +7,11 @@ import {
   EncryptedSecretUnreadableError,
   PASSPHRASE_KDF_DEFAULTS,
   PASSPHRASE_KDF_LIMITS,
+  PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB,
   PASSWORD_MIN_LENGTH,
   PassphraseKdf,
   addEncryptedSecretSlot,
+  checkNewPassphraseKdf,
   checkNewPassword,
   checkPassphraseKdf,
   decryptPayload,
@@ -185,6 +187,32 @@ describe('Argon2id of the password wallet', () => {
     });
     expect(() => newPassphraseKdf({ memoryKiB: 1024 })).toThrow(expect.objectContaining({ code: 'kdf-too-weak' }));
   });
+
+  it('makes no new parameters above 256 MiB', () => {
+    expect(PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB).toBe(262144);
+    expect(newPassphraseKdf({ memoryKiB: 262144 })).toMatchObject({ memoryKiB: 262144 });
+    expect(() => newPassphraseKdf({ memoryKiB: 262145 })).toThrow(expect.objectContaining({ code: 'invalid-kdf' }));
+    expect(() => newPassphraseKdf({ memoryKiB: 1048576 })).toThrow(expect.objectContaining({ code: 'invalid-kdf' }));
+  });
+});
+
+describe('Argon2id parameters of a new slot', () => {
+  it('takes up to 256 MiB, while a stored slot may have up to 1 GiB', () => {
+    expect(checkNewPassphraseKdf({ ...KDF, memoryKiB: 262144 })).toEqual({ ...KDF, memoryKiB: 262144 });
+    expect(() => checkNewPassphraseKdf({ ...KDF, memoryKiB: 262145 })).toThrow(
+      expect.objectContaining({ code: 'invalid-kdf' }),
+    );
+    expect(checkPassphraseKdf({ ...KDF, memoryKiB: 1048576 })).toEqual({ ...KDF, memoryKiB: 1048576 });
+  });
+
+  it('checks everything else as for a stored slot', () => {
+    expect(() => checkNewPassphraseKdf({ ...KDF, memoryKiB: 65535 })).toThrow(
+      expect.objectContaining({ code: 'kdf-too-weak' }),
+    );
+    expect(() => checkNewPassphraseKdf({ ...KDF, parallelism: 2 })).toThrow(
+      expect.objectContaining({ code: 'invalid-kdf' }),
+    );
+  });
 });
 
 describe('Argon2id parameters', () => {
@@ -351,6 +379,101 @@ describe('passphrase slots of the encrypted secret format', () => {
     await expect(
       decryptSecret({ context, payload, slots: [second], slotKey: await key('the new password', newKdf) }),
     ).resolves.toEqual(plaintext);
+  });
+
+  it('wraps no new slot with parameters above 256 MiB', async () => {
+    const heavy = { ...KDF, memoryKiB: 524288 };
+    const heavyKey = await key(undefined, heavy);
+    await expect(encryptSecret({ context, plaintext, slotKeys: [heavyKey] })).rejects.toMatchObject({
+      code: 'invalid-kdf',
+    });
+    const passkey = await deriveSlotKey({
+      prfOutput: new Uint8Array(32).fill(3),
+      walletAccountId: ACCOUNT,
+      credentialId: 'Y3JlZA',
+    });
+    const { slots } = await encryptSecret({ context, plaintext, slotKeys: [passkey] });
+    await expect(addEncryptedSecretSlot({ context, slots, slotKey: passkey, newKey: heavyKey })).rejects.toMatchObject({
+      code: 'invalid-kdf',
+    });
+    const ceiling = await key(undefined, { ...KDF, memoryKiB: 262144 });
+    await expect(addEncryptedSecretSlot({ context, slots, slotKey: passkey, newKey: ceiling })).resolves.toMatchObject({
+      kind: 'passphrase',
+      kdf: { memoryKiB: 262144 },
+    });
+  });
+
+  it('still opens a stored slot of up to 1 GiB and moves it to new parameters', async () => {
+    // A slot that wallet-api accepted before the ceiling of new slots fell to 256 MiB, sealed here by hand.
+    const passkey = await deriveSlotKey({
+      prfOutput: new Uint8Array(32).fill(3),
+      walletAccountId: ACCOUNT,
+      credentialId: 'Y3JlZA',
+    });
+    // fixedRandom: the data key is 32 bytes of 1.
+    const { payload } = await encryptSecret({ context, plaintext, slotKeys: [passkey], random: fixedRandom() });
+    const oldKdf = { ...KDF, memoryKiB: 1048576 };
+    const oldKey = await key(undefined, oldKdf);
+    const slotId = '00000000-0000-4000-8000-0000000000d1';
+    const nonce = new Uint8Array(12).fill(7);
+    const aad = [
+      'dfx.swiss/encrypted-secret',
+      'v1',
+      'slot',
+      'wallet-seed',
+      ACCOUNT,
+      SECRET,
+      slotId,
+      'passphrase',
+      passphraseKdfText(oldKdf),
+    ].join('|');
+    const wrapped = await globalThis.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: utf8ToBytes(aad) },
+      oldKey.key,
+      new Uint8Array(32).fill(1),
+    );
+    const stored = {
+      v: 1 as const,
+      id: slotId,
+      kind: 'passphrase' as const,
+      credentialId: null,
+      kdf: oldKdf,
+      nonce: base64UrlEncode(nonce),
+      wrappedKey: base64UrlEncode(new Uint8Array(wrapped)),
+    };
+    await expect(decryptSecret({ context, payload, slots: [stored], slotKey: oldKey })).resolves.toEqual(plaintext);
+    // Until the password changes, no further secret (an import) can be wrapped under the stored parameters.
+    const imported = {
+      ...context,
+      purpose: 'imported-seed' as const,
+      secretId: '00000000-0000-4000-8000-0000000000b2',
+    };
+    await expect(encryptSecret({ context: imported, plaintext, slotKeys: [oldKey] })).rejects.toMatchObject({
+      code: 'invalid-kdf',
+    });
+    // A password change re-wraps the same data key under the parameters of a new slot.
+    const moved = await addEncryptedSecretSlot({
+      context,
+      slots: [stored],
+      slotKey: oldKey,
+      newKey: await key('the new password'),
+    });
+    expect(moved.kdf).toEqual(KDF);
+    await expect(
+      decryptSecret({ context, payload, slots: [moved], slotKey: await key('the new password') }),
+    ).resolves.toEqual(plaintext);
+    // With the new password the import works again.
+    await expect(
+      encryptSecret({ context: imported, plaintext, slotKeys: [await key('the new password')] }),
+    ).resolves.toMatchObject({ slots: [{ kind: 'passphrase', kdf: KDF }] });
+  });
+
+  it('builds no wallet-api request for a slot above 256 MiB', async () => {
+    const { slots } = await encryptSecret({ context, plaintext, slotKeys: [await key()] });
+    expect(slotRequest(slots[0])).toMatchObject({ kind: 'passphrase', kdf: KDF });
+    expect(() => slotRequest({ ...slots[0], kdf: { ...KDF, memoryKiB: 262145 } })).toThrow(
+      expect.objectContaining({ code: 'invalid-kdf' }),
+    );
   });
 
   it('holds the unlocked data key only as a non-extractable key', async () => {

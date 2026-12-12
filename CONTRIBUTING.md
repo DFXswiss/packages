@@ -220,6 +220,88 @@ and must import what they test the way a consumer does, through the package root
 import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
 it. A name that only a deep import reaches is not part of the public API.
 
+## Passkey wallet: permanent RP ID and frozen derivations
+
+**Both rules below are binding, approved by the owner on 2026-12-11, and every review checks them.** The seed of a PRF
+wallet exists nowhere but in the PRF output of its passkey, and that output depends on the RP ID and on every input of
+the derivation. Changing either makes every wallet of an environment unreachable, on every device and in every later
+client (browser extension, Android, iOS, desktop). The same rules are in the CONTRIBUTING.md of DFXswiss/wallet-api and
+DFXswiss/app.
+
+### The WebAuthn RP ID is permanent
+
+1. The RP IDs are `app.dfx.swiss` (PRD), `stg-app.dfx.swiss` (STG) and `dev-app.dfx.swiss` (DEV)
+   (`packages/wallet/src/config/environment.ts:13-27`; wallet-api `src/config/relying-party.ts:8-13` and README.md
+   lines 434-449). They never change. A passkey is bound to its RP ID for good, and the seed of a PRF wallet comes from
+   the PRF output of that passkey (`packages/wallet/src/derivation/v1.ts:12-48`), so a new RP ID would orphan every
+   passkey and every wallet of its environment. `localhost` (LOC, and a DEV or STG build on a developer's machine,
+   `rpIdFor` in `environment.ts:40-43`) is for development and holds no customer wallet.
+2. `dfx.swiss` is never an RP ID, and neither is any other parent of `app.dfx.swiss`: a page may request a ceremony for
+   its own host or any registrable parent of it, so with `dfx.swiss` every subdomain of DFX could request the PRF output
+   and derive the seed.
+3. The domain `app.dfx.swiss` is never given up, let lapse or put to another use. No code of a third party is ever
+   hosted under it, and no other host that serves code lives below it (CONTRIBUTING.md of DFXswiss/app, section
+   "Staging"). Its host must always be able to serve static files under `/.well-known/` with status 200, without a
+   redirect and as `application/json`: later clients prove there that they belong to the RP ID (`assetlinks.json` for
+   Android, `apple-app-site-association` for iOS and macOS, `webauthn` for related origins).
+4. Later clients join through the same RP ID, never through a new one: a browser extension with a host permission for
+   the RP ID's host, an Android app through Digital Asset Links, an iOS or macOS app through Associated Domains, another
+   web origin through Related Origin Requests. Each signs in with the same passkey and derives the same seed. The
+   package takes the RP ID only from `RP_IDS` of the build's environment (`rpIdFor`), never from a server, a URL or user
+   input. A pull request that adds a second RP ID for an existing environment is rejected.
+
+### Frozen derivations and formats
+
+5. Version 1 of the following is frozen. Changing an input, a constant, an order or an encoding changes or breaks every
+   wallet or every stored secret:
+   - Seed derivation v1 (`packages/wallet/src/derivation/v1.ts:12-24`, `:32-48`, `:75-77`): PRF input
+     (`prf.eval.first`, `passkey/ceremonies.ts:94-95`) is SHA-256 of the UTF-8 label `dfx.swiss/passkey-seed/prf/v1`;
+     HKDF-SHA-256 over the 32-byte PRF output with salt `dfx.swiss/passkey-seed/hkdf/v1` and info `bip39-entropy-128`
+     gives 16 bytes of entropy, 12 English BIP-39 words, with the empty BIP-39 passphrase. The known-answer vectors in
+     `packages/wallet/src/__tests__/fixtures/derivation-v1.json` pin it.
+   - The key of a `passkey-prf` slot of an encrypted secret (`encrypted-secret/encrypted-secret.ts:33-36`, `:274-309`):
+     PRF input (`prf.eval.second`) is SHA-256 of `dfx.swiss/encrypted-secret/prf/v1`; HKDF-SHA-256 with salt
+     `dfx.swiss/encrypted-secret/kek/v1` and info `passkey-prf|<wallet account id>|<credential id>` gives an
+     AES-256-GCM key.
+   - Envelope v1 (`encrypted-secret.ts:7-36`, `:162-173`, `:258-272`): a random 256-bit data key, AES-256-GCM with a
+     12-byte nonce and a 128-bit tag, and these associated data (AAD) of the payload and of a slot:
+
+     ```text
+     dfx.swiss/encrypted-secret|v1|payload|<purpose>|<wallet account>|<secret id>
+     dfx.swiss/encrypted-secret|v1|slot|<purpose>|<wallet account>|<secret id>|<slot id>|<kind>|<binding>
+     ```
+
+     The binding is the credential id of a `passkey-prf` slot, or the Argon2id parameters of a `passphrase` slot as
+     JSON without white space, fields in exactly the order `name, version, memoryKiB, iterations, parallelism, salt`
+     (`encrypted-secret.ts:56-64`, `:225`, `:249-251`). The password key is Argon2id version 0x13 with one lane and 32
+     bytes of output, over the password in Unicode NFKC as UTF-8 (`passphrase.ts:26-49`, `:101-106`).
+
+   - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
+     `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4 and regtest)
+     with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
+     (`derivation/spark-keys.ts:10`).
+
+6. Every input of a derivation, a key or an associated data is a constant that is the same on every platform, or an
+   input of the user (the PRF output, the password) or an id wallet-api stores (wallet account, credential, secret and
+   slot ids, the Argon2id parameters). Nothing specific to an origin, a host, a browser, an operating system, a device
+   or an app build enters it: no origin or RP ID text, user agent, client data, authenticator data, credential public
+   key, device id or local setting.
+7. A change comes only as a new version beside the old one: new labels (`.../v2`), a new `v` of the envelope or of the
+   payload, a new path added beside the old ones, each with known-answer vectors of its own. Old versions stay readable
+   forever: no version is removed, the v1 vectors never change, and nothing rewrites a stored secret into a new version
+   without its owner's unlock. A PRF wallet of v1 stays on v1; moving it would need a new seed and a transfer of its
+   coins, which only the owner decides.
+8. A new `passphrase` slot asks for at most 256 MiB of Argon2id memory (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`,
+   `encrypted-secret.ts:228-246`; wallet-api `MAX_KDF_MEMORY_KIB`), because phones and browser extensions run Argon2id
+   in one JavaScript thread and must unlock what a desktop set up; the defaults are 64 MiB and 3 passes
+   (`passphrase.ts:20-21`). A stored slot of up to 1 GiB, the former ceiling, still opens (`PASSPHRASE_KDF_LIMITS`), and
+   a password change moves it to the parameters of a new slot; until then no further secret is wrapped under its key
+   (`invalid-kdf`). Raising the ceiling needs the owner's decision.
+9. A pull request that changes anything listed in 5 to 8 other than by a new version beside it, or that changes a
+   known-answer vector of v1, is rejected; reviews report it as a defect.
+
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match

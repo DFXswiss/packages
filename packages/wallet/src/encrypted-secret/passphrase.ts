@@ -2,7 +2,7 @@ import { argon2idAsync } from '@noble/hashes/argon2';
 import { base64UrlDecode, base64UrlEncode, utf8ToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { randomBytes } from '../util/random';
-import { PassphraseKdf, PassphraseSlotKey, checkPassphraseKdf } from './encrypted-secret';
+import { PassphraseKdf, PassphraseSlotKey, checkNewPassphraseKdf, checkPassphraseKdf } from './encrypted-secret';
 
 /**
  * The key of a `passphrase` slot from the personal password (wallet-api `passwordWallet`, for passkeys without PRF):
@@ -55,12 +55,15 @@ export function checkNewPassword(password: string): void {
   }
 }
 
-/** Parameters for a new slot with a fresh random salt. */
+/**
+ * Parameters for a new slot with a fresh random salt. A memory above `PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB` (256 MiB)
+ * is refused with `invalid-kdf`, as wallet-api refuses such a slot.
+ */
 export function newPassphraseKdf(
   options: { memoryKiB?: number; iterations?: number; random?: (length: number) => Uint8Array } = {},
 ): PassphraseKdf {
   const salt = (options.random ?? randomBytes)(PASSPHRASE_KDF_DEFAULTS.saltBytes);
-  return checkPassphraseKdf({
+  return checkNewPassphraseKdf({
     name: 'argon2id',
     version: 19,
     memoryKiB: options.memoryKiB ?? PASSPHRASE_KDF_DEFAULTS.memoryKiB,

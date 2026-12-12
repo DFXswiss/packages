@@ -649,8 +649,12 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least
   `PASSWORD_MIN_LENGTH` (10) characters.
 - The slot key is Argon2id of the password (Unicode NFKC, UTF-8) with `{ memoryKiB, iterations, parallelism: 1, salt }`
-  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused), imported at once as a
-  non-extractable AES-256-GCM key. The slot's associated data is
+  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused, `kdf-too-weak`), imported at
+  once as a non-extractable AES-256-GCM key. A new slot asks for at most 256 MiB
+  (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`, `checkNewPassphraseKdf`; more is `invalid-kdf`, as wallet-api refuses it),
+  so a phone or a browser extension can unlock it; a stored slot of up to 1 GiB, the former ceiling, still opens, but
+  until the next password change no further secret (an import) can be wrapped under its key (`invalid-kdf`).
+  The slot's associated data is
   `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
   JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
 - `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
