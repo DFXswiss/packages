@@ -163,6 +163,45 @@ wallet-api, which answers from its database; only its sync service contacts the 
 servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
+## Password wallets are equal to PRF wallets
+
+**A password wallet is a full passkey wallet.** This is binding, decided by the owner on
+2026-12-11, and every review checks it: "Password-protected wallets must be absolutely equal
+to passkey wallets. With a passkey that has PRF, the PRF module signs (unlocks the key
+material); with a passkey without PRF, the password signs." The same rule is in the
+CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
+
+1. An account of the passkey wallet keeps its seed in one of two ways (wallet-api
+   `seedProtection`): `prf`, derived from the PRF output of the passkey (`WalletApiAuth`), or
+   `password`, a ciphertext opened with the personal password (`PasswordWallet`). The two
+   differ in one thing only: the factor that unlocks the secrets. Everything
+   `@dfx.swiss/wallet` offers a PRF session it offers a password session alike.
+2. Where a function needs a key to encrypt, open or sign (the wallet seed, imported seeds,
+   imported private keys, every later secret), the password key (`PasswordWallet.slotKey()`,
+   kind `passphrase`) takes the role that the PRF slot key (kind `passkey-prf`) has for an
+   account with PRF. `ImportedWallets`, `WalletManagement`, the request builders and every
+   later class or function that takes a `SecretSlotKey` accept both kinds alike. Where a PRF
+   session confirms with its passkey, a password session takes the password. When a password
+   session holds no key (after `unlockOnDevice`), the function fails with an error the app can
+   answer by asking for the password; the feature does not disappear.
+3. A violation is anything that leaves a password session with less than a PRF session: a
+   function or class that refuses a `passphrase` key or checks for `passkey-prf`, PRF output,
+   the login state `unlocked` or `seedProtection === 'prf'` without the same path for a
+   password session; an error that names PRF or the passkey for a feature (such as
+   `import-unavailable-no-prf` or `private-key-needs-passkey`); and a capability of a PRF session (a flow, an export, a
+   restore) that has no counterpart for a password session.
+4. Allowed differences are only those of the factor itself: registering a password account,
+   creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
+   the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
+   difference needs a decision of the owner, written into this section.
+5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
+   a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
+   key and with a `passphrase` key, or with a PRF session and with a password session.
+6. Reviews report every violation as a defect, also one that a change only keeps or copies.
+   The violations known when this rule was written are listed in pull request #324. They are
+   fixed in pull requests of their own; no new one may be added, and a pull request that
+   changes such a place brings it in line.
+
 ## Adding or changing an API call
 
 An API call reaches consumers through several files in up to three packages, and they change in
@@ -277,7 +316,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
   `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
   and run end within 4 + 4 = 8 minutes.
-- Push to `main`: `publish.yaml` as above, 9 minutes.
+- Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
+  dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
 - Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
   run of the same pull request number: 3 + 3 = 6 minutes.
 - Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
@@ -301,8 +341,8 @@ is opened with `GITHUB_TOKEN`.
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
 (below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
-request (npm on a push to `develop` or `main`, Storybook on a push to `develop`, or by
-`workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
+request (npm beta on a push to `develop`, npm stable only by a `workflow_dispatch` on `main`, Storybook
+on a push to `develop`, or by `workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
 pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
 `issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
 statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
@@ -354,11 +394,23 @@ CHANGE`, …) directly determines the version bump. Use `feat!:` or a
 - Keep PRs small and focused. Describe what changed and why; note any breaking change
   for downstream consumers.
 
+## Internal content belongs in DFXswiss/intern
+
+Rule of the owner, verbatim:
+
+> interne arbeitspläne, und co, das dokumentieren wir alles im intern repo.
+> die anderen 7 repos sollen nur das beinhalten was wirklich in dieses repo gehört und sollen nur die ist situation abbilden. keine historie, keine "geplant" und so
+
+In English: Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern). This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
+
+This section is the single allowed mention of a private repository in this repository.
+
 ## Versioning & releases — do not hand-bump
 
-Versioning and publishing are fully automated by the publish workflow
+Versioning and publishing are done by the publish workflow
 (`.github/workflows/publish.yaml`) using Lerna, and packages are versioned
-independently (`lerna.json`: `"version": "independent"`).
+independently (`lerna.json`: `"version": "independent"`). Beta releases run
+automatically; the stable release is started by a person (below).
 
 **Feature PRs must touch source only.** Do **not** manually edit in a feature PR:
 
@@ -368,29 +420,36 @@ independently (`lerna.json`: `"version": "independent"`).
 
 When changes land on `develop`, a separate `Publish` commit (authored by the release
 workflow) bumps the affected package versions, updates the per-package `CHANGELOG.md`
-and syncs `package-lock.json`, then publishes beta versions to npm. Pushing to `main`
-graduates them to stable. (Reference: PR #181 changed only `src/` files; the following
-`Publish` commit performed all version and changelog updates.)
+and syncs `package-lock.json`, then publishes beta versions to npm. (Reference: PR #181
+changed only `src/` files; the following `Publish` commit performed all version and
+changelog updates.)
+
+### Stable release by hand
+
+Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
+for these approvals exists, no production rollout starts by itself. A push to `main`,
+including the merge of a `develop -> main` release pull request, therefore publishes
+nothing. The stable release (graduate to stable versions, publish them under `latest`, then
+sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+via `workflow_dispatch`, after the release pull request is merged. `lerna publish
+from-package` publishes whatever is missing, so the same dispatch also recovers a stable
+release that failed halfway. A dispatch on `develop` re-publishes beta.
 
 ### When a release does not publish
 
 GitHub skips every push- and pull-request-triggered workflow when the head commit
 message contains `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or
-`[actions skip]` anywhere, body included. The `develop -> main` merge commit lists the
-messages of all commits the release PR brings in, so a single marker in one of them
-skips `Publish packages` on `main`: no stable publish and no sync back to `develop`
-(this happened with #250).
+`[actions skip]` anywhere, body included. A single marker in a commit pushed to `develop`
+skips `Publish packages` there: no beta publish (with #250 a marker in a release merge
+skipped the then automatic stable publish on `main`).
 
 - Do not put a skip marker in a commit message that lands on `develop`.
 - The release sync commit's subject is `chore: sync main into develop after release`.
   It has no skip marker. It is always created as a merge commit (`--no-ff`), so the
   subject is set even when `develop` is an ancestor of `main`. `Publish packages` and
   `Auto Release PR` skip their work when a push's first line is that subject, so the
-  sync itself does not publish or open another release PR. A later release merge that
-  only quotes the subject further down still publishes.
-- Before merging a release PR, check the merge commit message for skip markers and
-  delete those lines.
-- If a release did not publish, run `Publish packages` on `main` via
+  sync itself does not publish or open another release PR.
+- If a beta release did not publish, run `Publish packages` on `develop` via
   `workflow_dispatch`; `lerna publish from-package` publishes whatever is missing.
 
 ### When the workflow cannot run at all

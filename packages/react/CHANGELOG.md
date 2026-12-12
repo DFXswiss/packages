@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.17...@dfx.swiss/react@1.12.0-beta.18) (2026-12-12)
+
+### Features
+
+- **core,react:** add the descriptor wallet and xpub candidates calls ([2b185f5](https://github.com/DFXswiss/packages/commit/2b185f581f14f245f4741852a037cea90cdad887))
+
+# [1.12.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.16...@dfx.swiss/react@1.12.0-beta.17) (2026-12-12)
+
+### Features
+
+- **core,react:** add the unique id to the payment link assignment ([4f3dd85](https://github.com/DFXswiss/packages/commit/4f3dd85d06aff7b1a78e984ac44dcad48b0b1494))
+
+# [1.12.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.15...@dfx.swiss/react@1.12.0-beta.16) (2026-12-12)
+
+### Features
+
+- **core,react:** pass the single-use sign-in challenge (SEC-084) ([3b21ef7](https://github.com/DFXswiss/packages/commit/3b21ef70e64c17f867a87e61e1d8fbf368d5a3e7))
+
 # [1.12.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.14...@dfx.swiss/react@1.12.0-beta.15) (2026-12-12)
 
 ### Features
