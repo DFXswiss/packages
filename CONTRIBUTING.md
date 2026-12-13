@@ -360,7 +360,8 @@ pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_targ
 statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
 checks out or runs pull request code; it reads the base manifest and the head workflow files
 through the API as data only. `release-gate.yml` holds only `statuses: write` besides read scopes: it skips the
-pull request event of every head other than this repository's `develop` (so no fork pull request runs it), and a
+pull request event of every head other than this repository's `develop` (compared without case; `Main only from
+develop` rejects every other head), so no fork pull request runs it, and a
 comment, scheduled or dispatched run uses the gate code of the default branch and reads the pull request through the
 API as data only. Every
 action from outside this repository is pinned to a full
@@ -444,8 +445,12 @@ one line):
   has evaluated yet has no status: the required check stays pending and the merge stays blocked.
 - On the release pull request's own `pull_request` event (`develop` -> `main` from this repository) the job
   `evaluate` fails when the gate does not pass for the head, so the ruleset "Require workflows to pass" carries the
-  verdict. After the records arrive, a person re-runs that failed job (`gh run rerun <run id> --failed`); a record
-  comment alone turns only the status green. Every other trigger only posts the status and ends green.
+  verdict. The release pull request is opened with `GITHUB_TOKEN`, and `publish.yaml` pushes its release commit to
+  `develop` with `GITHUB_TOKEN`, which gives the release pull request a new head; neither starts a `pull_request` run,
+  so there may be no job to re-run. A person therefore first creates an event on the current head (edit the title or
+  the text, or close and reopen the pull request), which starts the run; after the records arrive, the person re-runs
+  that run's failed job (`gh run rerun <run id> --failed`). A record comment alone turns only the status green. Every
+  other trigger only posts the status and ends green.
 - An error of the evaluation posts `error`, and a missing or failed run posts nothing; both block the merge. An
   unchanged result is not posted again. The job runs the gate's tests and its mutation check
   (`.github/release-gate/`) before each evaluation.
