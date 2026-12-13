@@ -459,8 +459,10 @@ one line):
   comment alone turns only the status green. Every other trigger only posts the status and ends green.
 - An error of the evaluation posts `error`, and a missing or failed run posts nothing; both block the merge. Every
   description is built at most 140 characters long, and neither an unchanged result nor an unchanged `error` is posted
-  again, so the sweep does not fill the 1000 statuses GitHub keeps per commit. The job runs the gate's tests and its mutation check
-  (`.github/release-gate/`) before each evaluation.
+  again, so the sweep does not fill the 1000 statuses GitHub keeps per commit. The job runs the gate's plain tests
+  (`.github/release-gate/`, about a second) before each evaluation; the mutation check (about 17 s) runs in `PR CI`
+  (step `Test the release gate`) and in the author report, not before an evaluation, so the gate's verdict never
+  waits for it.
 - The status alone can be forged: any account that can push a branch can add a workflow there that posts
   `Release gate (main)` with the source GitHub Actions. The administrators therefore set, all required: the status
   checks `Release gate (main)` and `Main only from develop` on `main` with the expected source GitHub Actions; the
