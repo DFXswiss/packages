@@ -347,8 +347,8 @@ of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit
 `Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
 minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
 sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
-on a pull request event, so it cannot be a required check of `main` while the release pull request
-is opened with `GITHUB_TOKEN`.
+on a pull request event, so it has no run on a head created with `GITHUB_TOKEN` until a person
+creates an event (see "Release gate (main)").
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
@@ -456,9 +456,10 @@ one line):
   (`.github/release-gate/`) before each evaluation.
 - The status alone can be forged: any account that can push a branch can add a workflow there that posts
   `Release gate (main)` with the source GitHub Actions. The administrators therefore set, all required: the status
-  check `Release gate (main)` on `main` with the expected source GitHub Actions; the ruleset "Require workflows to
-  pass" on `main`, pinned to `.github/workflows/release-gate.yml` on the default branch; and the variable
-  `A38_RELEASE_RECORDERS`. Where that ruleset is unavailable, the gate does not hold against a forged status. The A38
+  checks `Release gate (main)` and `Main only from develop` on `main` with the expected source GitHub Actions; the
+  ruleset "Require workflows to pass" on `main`, pinned to `.github/workflows/release-gate.yml` and
+  `.github/workflows/main-from-develop.yml` on the default branch; and the variable `A38_RELEASE_RECORDERS`. Where
+  that ruleset is unavailable, the gate does not hold against a forged status. The A38
   guard does not judge the gate, and its scope (`.github/pr-guard.json`, `main` excluded) is unchanged.
 
 ## Git & pull requests
