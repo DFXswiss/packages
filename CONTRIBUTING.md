@@ -154,8 +154,8 @@ import, not each call).
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
 it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
-and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in `src/config/environments/<env>.ts`
-of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
+and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
+`src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
@@ -231,8 +231,10 @@ safety rule (decision D28: regtest is never offered in production and is refused
 says; the app may override the list), so it stays outside this rule. The switches the packages follow are
 `walletFamilies` and `walletFeatures` in `src/config/environments/<env>.ts` of DFXswiss/wallet-api. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
-as `enabled` of `SparkDeviceSession`); the endpoint does not list the features, whose routes answer 403
-`WalletFeatureDisabled` while they are off. A switch change there must never need a change here.
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`, but the
+packages do not read them (`WalletConfig` of `@dfx.swiss/core` carries `families` alone): they learn that a
+feature is off from 403 `WalletFeatureDisabled` of its routes. A switch change there must never need a change
+here.
 
 - Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
   switch for that environment in its versioned configuration file (for the switches above, wallet-api's).

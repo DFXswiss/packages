@@ -245,7 +245,8 @@ export type WalletApiErrorCode =
   | 'DescriptorTypeRegistered'
   | 'TooManyDescriptors'
   // A feature that is deployed but switched off in this environment (`walletFeatures` of wallet-api): every route of
-  // the feature answers 403 before any other work. `GET /wallet/config` does not list the features.
+  // the feature answers 403 before any other work. `GET /wallet/config` also answers the feature switches under
+  // `features`, but `WalletConfig` carries `families` alone: the packages learn that a feature is off from this code.
   | 'WalletFeatureDisabled'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
