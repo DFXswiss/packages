@@ -229,12 +229,15 @@ This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
 says; the app may override the list), so it stays outside this rule. The switches the packages follow are
-`walletFamilies` and `walletFeatures` in `src/config/environments/<env>.ts` of DFXswiss/wallet-api. The
+`walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
+DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
 as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`, but the
 packages do not read them (`WalletConfig` of `@dfx.swiss/core` carries `families` alone): they learn that a
-feature is off from 403 `WalletFeatureDisabled` of its routes. A switch change there must never need a change
-here.
+feature is off from 403 `WalletFeatureDisabled` of its routes. The lookup switches (`lnurl`, `ens`) are not
+answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
+403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
+never need a change here.
 
 - Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
   switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
