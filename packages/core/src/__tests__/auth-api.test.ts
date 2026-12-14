@@ -1,9 +1,13 @@
-import { AuthApi } from '../client/AuthApi';
-import { DfxHttpClient } from '../client/DfxHttpClient';
-import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
-import { ApiException } from '../definitions/error';
-import { TfaLevel } from '../definitions/kyc';
-import { DfxApiClient } from '../index';
+import {
+  AccountMergeReason,
+  AccountMergeStatus,
+  ApiException,
+  AuthApi,
+  AuthWalletType,
+  DfxApiClient,
+  DfxHttpClient,
+  TfaLevel,
+} from '../index';
 import type { AuthenticateParams, SignMessage } from '../index';
 
 // A client built through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
