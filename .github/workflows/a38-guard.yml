@@ -58,9 +58,10 @@ jobs:
       # from its own action_path (DFXswiss/agent) and reads the base manifest
       # and head workflow YAML via the GitHub API as data only.
       - name: dfx pr guard
-        uses: DFXswiss/agent/.github/actions/a38-guard@3528240c62d72e8f50f8ec5ddda0c4d213f0f04a
+        uses: DFXswiss/agent/.github/actions/a38-guard@0cfe11589ef4de25efc5acbd70884ab6360f64b1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           pr: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.pr || '' }}
           all_open: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open) }}
+          attribution_patterns: ${{ vars.A38_ATTRIBUTION_PATTERNS }}
