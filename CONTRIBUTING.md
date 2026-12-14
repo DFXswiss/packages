@@ -154,7 +154,7 @@ import, not each call).
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
 it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
-and the device only signs, through wallet-api (switched off by configuration).
+and the device only signs, through wallet-api (switch `families.spark` of wallet-api's configuration).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
@@ -219,6 +219,26 @@ and must import what they test the way a consumer does, through the package root
 `@dfx.swiss/core` in react and wallet), so that a missing export fails them. Most existing tests
 import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
 it. A name that only a deep import reaches is not part of the public API.
+
+## Switching a feature on or off is a one-line change
+
+Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
+
+This repository has no switches of its own per environment. The feature and family switches the packages
+follow (`walletFeatures` and `families` of `GET /v1/wallet/config`, for example `families.spark`) live in
+the versioned configuration of DFXswiss/wallet-api; the packages take them as input (such as `enabled` of
+`SparkDeviceSession`). A switch change there must never need a change here.
+
+- Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
+  switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
+- Nothing else changes with it: no test, fixture, contract, snapshot or document.
+- Switching the same feature in several environments together is one such line per environment and nothing more.
+- Tests check the mechanism of the switches (structure of the file, behaviour with a switch they set themselves),
+  never the shipped value of a real switch.
+- Documents, comments and examples name the switch and point to the configuration file; they do not state which
+  environment has it on or off.
+- A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull
+  request of its own.
 
 ## Tests
 

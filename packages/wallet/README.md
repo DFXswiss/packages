@@ -123,7 +123,7 @@ own database, as it does for Bitcoin. This holds for Spark unchanged; the only s
 seed, and only as ciphertext (section "Imported seeds").
 
 - **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
-  `GET /v1/wallet/config`, which is `false` in every environment. While it is off, `SparkDeviceSession.connect` ends
+  `GET /v1/wallet/config` (set per environment in wallet-api's configuration). While it is off, `SparkDeviceSession.connect` ends
   at once in state `stopped` with `disabled`, and `SparkDeviceSigner.open` throws `spark-disabled`: the SDK is not
   loaded, the mnemonic is not read, and no request is sent, neither to wallet-api nor anywhere else
   (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package exports no function that loads
@@ -288,8 +288,8 @@ prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:block
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
-from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (Bitcoin only
-at launch: no EVM or Spark address or proof is sent). On login, every stored address wallet-api holds is checked
+from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
+proof of a family that is off is sent). On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
