@@ -232,9 +232,10 @@ says; the app may override the list), so it stays outside this rule. The switche
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
-as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`, but the
-packages do not read them (`WalletConfig` of `@dfx.swiss/core` carries `families` alone): they learn that a
-feature is off from 403 `WalletFeatureDisabled` of its routes. The lookup switches (`lnurl`, `ens`) are not
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`;
+`WalletConfig.features` of `@dfx.swiss/core` carries them (optional, absent from an older wallet-api) and
+`isWalletFeatureEnabled` reads them, counting an absent switch as off. A route of a feature that is off still
+answers 403 `WalletFeatureDisabled`. The lookup switches (`lnurl`, `ens`) are not
 answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
 403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
 never need a change here.
