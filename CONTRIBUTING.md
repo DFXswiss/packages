@@ -154,7 +154,8 @@ import, not each call).
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
 it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
-and the device only signs, through wallet-api (switched off by configuration).
+and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
+`src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
@@ -220,13 +221,49 @@ and must import what they test the way a consumer does, through the package root
 import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
 it. A name that only a deep import reaches is not part of the public API.
 
+## Switching a feature on or off is a one-line change
+
+Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
+
+This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
+(`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
+safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
+says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+`walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
+DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
+packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`, but the
+packages do not read them (`WalletConfig` of `@dfx.swiss/core` carries `families` alone): they learn that a
+feature is off from 403 `WalletFeatureDisabled` of its routes. The lookup switches (`lnurl`, `ens`) are not
+answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
+403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
+never need a change here.
+
+- Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
+  switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
+- Nothing else changes with it: no test, fixture, contract, snapshot or document.
+- Switching the same feature in several environments together is one such line per environment and nothing more.
+- Tests check the mechanism of the switches (structure of the file, behaviour with a switch they set themselves),
+  never the shipped value of a real switch.
+- Documents, comments and examples name the switch and point to the configuration file; they do not state which
+  environment has it on or off.
+- A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull
+  request of its own.
+
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
-`*.test.ts` (see `packages/core/src/__tests__/`). Every package except
-`@dfx.swiss/react-components` defines a `test` script; add or extend tests when you change
-or add functionality in those packages. `@dfx.swiss/wallet` tests only transpile
+`*.test.ts` (see `packages/core/src/__tests__/`). Every package defines a `test` script; add or
+extend tests when you change or add functionality. `@dfx.swiss/wallet` tests only transpile
 (`isolatedModules`); its `npm run build` does the type checking.
+
+`@dfx.swiss/react-components` runs component tests (`*.test.tsx`) in jsdom with React 18, on the Jest 27 that its
+`react-scripts` dependency installs, with babel-jest instead of ts-jest (a second Jest would add a whole nested Jest
+tree to `package-lock.json`); its `test` script type-checks the tests with `tsc -p tsconfig.test.json` first. The
+workspace root holds React 17 for Storybook, so its `jest.config.js` maps every import of React and React DOM to the
+copy of the package. It has no coverage gate (most of its components have no test); a component a pull request
+changes is covered completely by its test, and the pull request states the numbers
+(`npx jest --coverage --collectCoverageFrom=<file>`).
 
 ### React 18 and 19
 

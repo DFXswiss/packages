@@ -3,6 +3,55 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.22...@dfx.swiss/react@1.12.0-beta.23) (2026-12-14)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.21...@dfx.swiss/react@1.12.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** describe the unsigned transaction payload accurately ([7a1173c](https://github.com/DFXswiss/packages/commit/7a1173c56209b6fa84844ab65b8c34c0386ffa98))
+
+### Features
+
+- **core,react:** add the blockchain helper client ([d7adaaa](https://github.com/DFXswiss/packages/commit/d7adaaa5d589b657a4dc226cb9e8862b6942e8e5))
+
+# [1.12.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.20...@dfx.swiss/react@1.12.0-beta.21) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** follow the custody invitation flow and add account orders ([340a6f5](https://github.com/DFXswiss/packages/commit/340a6f574c006362b743193b1f0b20b2749e024a))
+- **core,react:** match the custody order contract to what the API serves ([c305121](https://github.com/DFXswiss/packages/commit/c3051210a65b4e1c226c639c6337361a3bc8ed64))
+- **core,react:** tighten the custody contract ([da0ebcd](https://github.com/DFXswiss/packages/commit/da0ebcd9c32d761187f3b6855bbcad4499699896))
+- **react:** never retry a custody order with the session token ([f1b7e22](https://github.com/DFXswiss/packages/commit/f1b7e229b55b22463218f54fa03361f448c3168d))
+
+### Features
+
+- **core,react:** add the custody client ([fcd83e3](https://github.com/DFXswiss/packages/commit/fcd83e3e3b1792d90a07f9bfc4ba892c0ab19e15))
+
+# [1.12.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.19...@dfx.swiss/react@1.12.0-beta.20) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** make the pay request recipient optional and test through the root ([c80b6db](https://github.com/DFXswiss/packages/commit/c80b6db4a5886ea7b3562ec0280e64ee3b7c870a))
+- **core,react:** match the pay request contract and add the pay flow hooks ([30e8468](https://github.com/DFXswiss/packages/commit/30e846865890afcca1ce120f64d88b1228275bd3))
+- **core:** correct the payment link pay flow contract ([06bbcf7](https://github.com/DFXswiss/packages/commit/06bbcf7d7231020e79a8acbe4b600f2bbd626ebc))
+
+### Features
+
+- **core,react:** add the payment link pay flow contract ([f07c6ac](https://github.com/DFXswiss/packages/commit/f07c6ac868a6ffd8e8d81d54e3e4d68323fb5293))
+
+# [1.12.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.18...@dfx.swiss/react@1.12.0-beta.19) (2026-12-12)
+
+### Bug Fixes
+
+- **react:** keep the hook interface out of the package root ([b2d7b33](https://github.com/DFXswiss/packages/commit/b2d7b33ced6678ad086fa7b20a9ce7fd789293b8))
+
+### Features
+
+- **core,react:** add the personal IBAN client contract ([1c2dd09](https://github.com/DFXswiss/packages/commit/1c2dd09439fa0a863607480e4b190933323b1bb1))
+
 # [1.12.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.17...@dfx.swiss/react@1.12.0-beta.18) (2026-12-12)
 
 ### Features
