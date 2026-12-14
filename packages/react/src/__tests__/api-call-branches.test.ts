@@ -188,6 +188,32 @@ describe('useApi responses', () => {
       userMessage: undefined,
     });
 
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) keeps the integer bounds of a custom fee rate.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          statusCode: 422,
+          message: 'FeeRateOutOfRange',
+          code: 'FeeRateOutOfRange',
+          retryable: false,
+          userMessage: 'Not possible.',
+          min: 1,
+          max: 15,
+        }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'FeeRateOutOfRange',
+      min: 1,
+      max: 15,
+    });
+    mockFetch.mockResolvedValueOnce(
+      response({ ok: false, status: 422, json: async () => ({ statusCode: 422, message: 'x', min: 1.5, max: '9' }) }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
+
     mockFetch.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),
     );

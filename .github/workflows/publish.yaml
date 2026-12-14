@@ -1,10 +1,14 @@
 name: Publish packages
+# Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool for these approvals exists,
+# no production rollout starts by itself: a push to main does not publish. The stable release (npm `latest` and the
+# sync of main back to develop) runs only when a person dispatches this workflow on main. A push to develop publishes
+# beta as before.
 on:
   push:
     branches:
       - develop
-      - main
-  # allow re-triggering a publish manually (e.g. after a transient npm/auth failure) without a new commit
+  # main: the only way to start the stable release. develop: re-publish beta by hand (e.g. after a transient npm/auth
+  # failure) without a new commit.
   workflow_dispatch:
 
 env:
@@ -84,8 +88,9 @@ jobs:
           # the registry, even when no tag sits on the checked-out commit (recovers a partially-failed publish)
           npx lerna publish from-package --yes --dist-tag beta
 
+      # only a dispatch by a person on main (see the owner rule at the top)
       - name: "Version and publish (stable)"
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           NPM_CONFIG_PROVENANCE: "false"
         run: |
@@ -97,7 +102,7 @@ jobs:
           npx lerna publish from-package --yes
 
       - name: "Sync main back to develop"
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
           git fetch origin develop:develop
           git checkout develop

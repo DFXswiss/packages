@@ -20,8 +20,10 @@ export { useAsset } from './hooks/asset.hook';
 export { useAuth } from './hooks/auth.hook';
 export { useBankAccount, CreateBankAccount, UpdateBankAccount } from './hooks/bank-account.hook';
 export { useBank } from './hooks/bank.hook';
+export { useBlockchain } from './hooks/blockchain.hook';
 export { useBuy } from './hooks/buy.hook';
 export { useCountry } from './hooks/country.hook';
+export { useCustody } from './hooks/custody.hook';
 export { useFiat } from './hooks/fiat.hook';
 export { usePaymentRoutes } from './hooks/payment-routes.hook';
 export { useSettings } from './hooks/settings.hook';
@@ -56,12 +58,68 @@ export {
 export { Asset, AssetType, AssetCategory, AssetUrl } from './definitions/asset';
 export { BankAccount, BankAccountUrl } from './definitions/bank-account';
 export { Bank, BankUrl, ReceiveIbanCheck, ReceiveIbanStatus } from './definitions/bank';
-export { Blockchain } from './definitions/blockchain';
+export {
+  Blockchain,
+  BlockchainUrl,
+  GetBlockchainBalances,
+  BlockchainBalance,
+  BlockchainBalances,
+  CreateBlockchainTransaction,
+  UnsignedTransaction,
+  BroadcastTransaction,
+  BroadcastResult,
+} from './definitions/blockchain';
 export { Buy, BuyPaymentInfo, PdfDocument, BuyUrl, SimulateBankPayment } from './definitions/buy';
 /** Personal IBAN provider values accepted by buy payment-info requests. */
 export { PersonalIbanProvider } from './definitions/buy';
-export { VirtualIbanStatus, VirtualIban } from './definitions/buy';
+export {
+  CreateVirtualIban,
+  VirtualIban,
+  VirtualIbanStatus,
+  normalizePersonalIban,
+  toPersonalIbanProvider,
+  isUnrecognizedPersonalIbanSelector,
+  toPersonalIbanProviderRequest,
+} from './definitions/buy';
 export { Country, CountryUrl } from './definitions/country';
+export {
+  CustodyUrl,
+  LegacyCustodyAccountId,
+  toCustodyAccountId,
+  CustodyAddressType,
+  CustodyAccessLevel,
+  CustodyOrderType,
+  CustodyOrderStatus,
+  CustodyOrderHistoryStatus,
+  CustodyValueCurrency,
+  CustodyAccountId,
+  PersistedCustodyAccountId,
+  CustodyAuth,
+  CustodySignup,
+  CustodyUser,
+  CustodyAccount,
+  CreateCustodyAccount,
+  UpdateCustodyAccount,
+  CustodyAccountAccess,
+  CreateCustodyAccountAccess,
+  UpdateCustodyAccountAccess,
+  CustodyInvitationAccount,
+  CustodyAccountInvitation,
+  CustodyAccountSentInvitation,
+  CustodyAsset,
+  CustodyFiatValue,
+  CustodyAssetBalance,
+  CustodyBalance,
+  CustodyHistoryEntry,
+  CustodyHistory,
+  CustodyOrderHistory,
+  CustodyOrderBuyInfo,
+  CustodyOrderPaymentInfo,
+  CustodyOrder,
+  CreateCustodyOrder,
+  CreatableCustodyOrderType,
+  CustodyPdfQuery,
+} from './definitions/custody';
 export { ApiError, ApiException } from './definitions/error';
 export { Fiat, FiatUrl } from './definitions/fiat';
 export { CustomFile } from './definitions/file';
@@ -98,6 +156,26 @@ export {
   PaymentLinkMerchantInfo,
   PaymentRoutesUrl,
   PaymentLinksUrl,
+  PaymentStandard,
+  C2BPaymentMethod,
+  ManualPaymentMethod,
+  TransferMethod,
+  TransferAmount,
+  PaymentAmount,
+  PaymentQuote,
+  PayRequestAmount,
+  PayRequestTransferAmount,
+  PayerDataField,
+  PayerDataRecord,
+  PaymentLinkRequestBase,
+  PaymentLinkPayRequest,
+  PaymentLinkPayTerminal,
+  PaymentLinkPayResponse,
+  PaymentLinkHistory,
+  PaymentLinkHistoryPayment,
+  PaymentLinkPaymentQuery,
+  PaymentLinkHistoryQuery,
+  hasPaymentQuote,
 } from './definitions/route';
 export { InfoBanner, SettingsUrl } from './definitions/settings';
 export { PriceStep } from './definitions/price-step';
@@ -285,6 +363,10 @@ export type {
   WalletSlotRequest,
   WalletSyncState,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidate,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,
@@ -311,17 +393,24 @@ export type {
   WalletImportedSeedRequest,
   WalletBitcoinDirection,
   WalletBitcoinFeeRateChoice,
+  WalletBitcoinFeeRateLimits,
   WalletBitcoinFees,
   WalletBitcoinHistoryEntry,
   WalletBitcoinOutgoing,
   WalletBitcoinOutgoingStatus,
+  WalletBitcoinCancellation,
+  WalletBitcoinCancellationState,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinPrepare,
+  WalletBitcoinPrepareFiat,
+  WalletBitcoinPrepareFiatValue,
   WalletBitcoinPrepareInput,
   WalletBitcoinPrepareOutput,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
+  WalletBtcValue,
   WalletChainId,
   WalletConfig,
   WalletCredential,

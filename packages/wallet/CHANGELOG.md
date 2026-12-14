@@ -3,6 +3,79 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.26...@dfx.swiss/wallet@1.0.0-beta.27) (2026-12-14)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.25...@dfx.swiss/wallet@1.0.0-beta.26) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.24...@dfx.swiss/wallet@1.0.0-beta.25) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.23...@dfx.swiss/wallet@1.0.0-beta.24) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.22...@dfx.swiss/wallet@1.0.0-beta.23) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.21...@dfx.swiss/wallet@1.0.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet:** keep BIP-21 queries on their line and wipe the derived seed node ([d54a4c7](https://github.com/DFXswiss/packages/commit/d54a4c70ccfc95f2b05fca47d1d4715eec3c5d1e))
+- **wallet:** read base58 addresses without digits as addresses, not as words ([0f249ae](https://github.com/DFXswiss/packages/commit/0f249aed7043b7c3e96600bbec31acfd8135e30f))
+
+### Features
+
+- **wallet:** derive the password key without opening the wallet seed ([2e183c9](https://github.com/DFXswiss/packages/commit/2e183c942f8497cfcc127b810815bc8f40e3f7a3))
+- **wallet:** give the import preview as data instead of English text ([45fcfb2](https://github.com/DFXswiss/packages/commit/45fcfb2ba4b3ffa420cddeb9c7f74a7595ecc87d))
+- **wallet:** recognise what a user adds as a wallet and add descriptors and seeds ([fe99539](https://github.com/DFXswiss/packages/commit/fe9953920c0b96326fcdf9de40ea407ac5136b00))
+- **wallet:** send SLIP-132 descriptor keys as xpub/tpub and keep descriptors within 300 characters ([8d460f4](https://github.com/DFXswiss/packages/commit/8d460f483d02534e4926630f64874ccf5b65f1b0))
+
+# [1.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.20...@dfx.swiss/wallet@1.0.0-beta.21) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.19...@dfx.swiss/wallet@1.0.0-beta.20) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.18...@dfx.swiss/wallet@1.0.0-beta.19) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
+# [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.17...@dfx.swiss/wallet@1.0.0-beta.18) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+### Features
+
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+# [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.16...@dfx.swiss/wallet@1.0.0-beta.17) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
+# [1.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.15...@dfx.swiss/wallet@1.0.0-beta.16) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.14...@dfx.swiss/wallet@1.0.0-beta.15) (2026-12-11)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

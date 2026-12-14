@@ -16,7 +16,7 @@ jest.mock('../contexts/fiat.context', () => ({ useFiatContext: () => ({ currenci
 import { useBuy } from '../hooks/buy.hook';
 import { useSell } from '../hooks/sell.hook';
 import { useWalletApi } from '../hooks/wallet-api.hook';
-import type { WalletListQuery } from '../index';
+import type { WalletDescriptorWalletRequest, WalletListQuery, WalletXpubCandidatesRequest } from '../index';
 
 const mockFetch = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -107,6 +107,29 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('');
   });
 
+  it('loads the BTC value of sats without any token (through the package root)', async () => {
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    const value: import('../index').WalletBtcValue = {
+      sats: '150000',
+      currency: 'chf',
+      value: '108.77',
+      sourceTime: '2026-12-01T10:00:00.000Z',
+      stale: false,
+      testValue: false,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => value });
+    await expect(rootUseWalletApi('wallet-session').getBtcValue(150_000, 'chf')).resolves.toEqual(value);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=150000&currency=chf$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+
+    await rootUseWalletApi().getBtcValue(10n, 'usd');
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=usd$/);
+    await rootUseWalletApi().getBtcValue(10, 'eur', 'BitcoinRegtest');
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=eur&blockchain=BitcoinRegtest$/);
+  });
+
   it('posts the Bitcoin balance history with the wallet session', async () => {
     const request = { addresses: ['bcrt1q…'], currency: 'eur' as const, period: 'all' as const };
     await useWalletApi('wallet-session').getBitcoinBalanceHistory('BitcoinRegtest', request);
@@ -124,6 +147,20 @@ describe('useWalletApi', () => {
     expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p-1\/cancel$/);
     expect(init.method).toBe('POST');
     expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
+  it('prepares the cancellation of a sent payment with the wallet session (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const prepared: import('../index').WalletBitcoinCancelPrepare | undefined = undefined;
+    expect(prepared).toBeUndefined();
+    await root.useWalletApi('wallet-session').prepareBitcoinCancel('BitcoinRegtest', 'a'.repeat(64));
+    const [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/outgoing/${'a'.repeat(64)}/cancel$`));
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+    const states: import('../index').WalletBitcoinCancellationState[] = ['pending'];
+    const cancellation: import('../index').WalletBitcoinCancellation | null = null;
+    expect([states, cancellation]).toEqual([['pending'], null]);
   });
 
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
@@ -319,6 +356,12 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const xpub = { blockchain: 'Bitcoin' as const, extendedKey: 'zpub' };
     await api.createXpubWallet(xpub);
     expectCall(/\/v1\/wallet\/wallets\/xpub$/, 'POST', 'Bearer wallet-session', xpub);
+    const descriptor: WalletDescriptorWalletRequest = { blockchain: 'Bitcoin', descriptor: 'wpkh(zpub/<0;1>/*)' };
+    await api.createDescriptorWallet(descriptor);
+    expectCall(/\/v1\/wallet\/wallets\/descriptor$/, 'POST', 'Bearer wallet-session', descriptor);
+    const candidates: WalletXpubCandidatesRequest = { blockchain: 'Bitcoin', extendedKey: 'xpub' };
+    await api.xpubCandidates(candidates);
+    expectCall(/\/v1\/wallet\/wallets\/xpub\/candidates$/, 'POST', 'Bearer wallet-session', candidates);
     const privateKey = { id: 'k-1', payload, slots: [passphraseSlot], blockchain: 'Bitcoin' as const, publicKey: '02' };
     await api.createPrivateKeyWallet(privateKey);
     expectCall(/\/v1\/wallet\/wallets\/private-key$/, 'POST', 'Bearer wallet-session', privateKey);

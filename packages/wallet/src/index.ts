@@ -155,6 +155,7 @@ export {
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
+  verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
 export type {
@@ -166,7 +167,9 @@ export type {
   BitcoinSendResult,
   BitcoinPrepareExpectation,
   BitcoinVsizeEstimate,
+  PreparedBitcoinCancel,
   PreparedBitcoinSend,
+  SubmittableBitcoinPayment,
 } from './session/bitcoin-send';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
@@ -229,6 +232,8 @@ export type {
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
+export { importPreview, parseAccountDescriptor, recognizeWalletImport } from './wallet-management/recognize';
+export type { ImportPreview, RecognizedImport, UnsupportedImportReason } from './wallet-management/recognize';
 export {
   WalletManagement,
   buildPrivateKeyWalletRequest,

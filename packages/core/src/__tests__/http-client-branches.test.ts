@@ -219,6 +219,41 @@ describe('DfxHttpClient', () => {
     expect(odd.prepareId).toBeUndefined();
     expect(odd.userMessage).toBeUndefined();
 
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the integer bounds of a custom fee rate.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          statusCode: 422,
+          message: 'FeeRateOutOfRange',
+          userMessage: 'Not possible.',
+          code: 'FeeRateOutOfRange',
+          retryable: false,
+          min: 1,
+          max: 15,
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      retryable: false,
+      min: 1,
+      max: 15,
+    });
+    // Bounds that are no integer are not taken.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 422,
+        json: async () => ({ statusCode: 422, message: 'x', code: 'X', min: '1', max: 1.5 }),
+      }),
+    );
+    const bounds = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(bounds.min).toBeUndefined();
+    expect(bounds.max).toBeUndefined();
+
     fetchFn.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),
     );

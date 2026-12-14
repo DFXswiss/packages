@@ -95,7 +95,8 @@ export function useApi(): ApiInterface {
             .json()
             .catch(() => null)
             .then((body: Partial<ApiError> | null) => {
-              // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment and its user sentence.
+              // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment, its user sentence and the
+              // bounds of `FeeRateOutOfRange`.
               throw new ApiException(
                 body?.statusCode ?? response.status,
                 body?.message ?? response.statusText ?? 'Unknown error',
@@ -104,6 +105,8 @@ export function useApi(): ApiInterface {
                 typeof body?.retryable === 'boolean' ? body.retryable : undefined,
                 typeof body?.prepareId === 'string' ? body.prepareId : undefined,
                 typeof body?.userMessage === 'string' ? body.userMessage : undefined,
+                Number.isSafeInteger(body?.min) ? body?.min : undefined,
+                Number.isSafeInteger(body?.max) ? body?.max : undefined,
               );
             });
         });

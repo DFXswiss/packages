@@ -16,7 +16,10 @@ import { CallConfig, useApi } from './api.hook';
 import { ApiError } from '../definitions/error';
 
 export interface AuthInterface {
+  /** Returns only the static sign message; use `getSignInfo` for the single-use sign-in challenge. */
   getSignMessage: (address: string) => Promise<string>;
+  /** Returns the static sign message and, when the API issues one, the sign-in challenge with its expiry. */
+  getSignInfo: (address: string) => Promise<SignMessage>;
   authenticate: (
     address: string,
     signature: string,
@@ -27,6 +30,7 @@ export interface AuthInterface {
     walletType?: AuthWalletType,
     recommendationCode?: string,
     language?: string,
+    challenge?: string,
   ) => Promise<SignIn>;
   signIn: (
     address: string,
@@ -34,6 +38,7 @@ export interface AuthInterface {
     key?: string,
     specialCode?: string,
     walletType?: AuthWalletType,
+    challenge?: string,
   ) => Promise<SignIn>;
   signUp: (
     address: string,
@@ -45,6 +50,7 @@ export interface AuthInterface {
     walletType?: AuthWalletType,
     recommendationCode?: string,
     language?: string,
+    challenge?: string,
   ) => Promise<SignIn>;
   signInWithMail: (mail: string, redirectUri?: string, recommendationCode?: string, wallet?: string) => Promise<void>;
   requestMailLoginCode: (
@@ -75,6 +81,7 @@ interface SignUpParams {
   walletType?: AuthWalletType;
   recommendationCode?: string;
   language?: string;
+  challenge?: string;
 }
 
 export function useAuth(): AuthInterface {
@@ -91,6 +98,7 @@ export function useAuth(): AuthInterface {
       walletType?: AuthWalletType,
       recommendationCode?: string,
       language?: string,
+      challenge?: string,
     ): SignUpParams => {
       const params: SignUpParams = {
         address,
@@ -112,18 +120,26 @@ export function useAuth(): AuthInterface {
         }
       }
 
+      // the API rejects an empty challenge, so it is sent only when there is one
+      if (challenge) params.challenge = challenge;
+
       return params;
     },
     [],
   );
 
-  const getSignMessage = useCallback(
-    async (address: string): Promise<string> => {
-      return call<SignMessage>({ url: `${AuthUrl.signMessage}?address=${address}`, method: 'GET' }).then(
-        (result) => result.message,
-      );
+  const getSignInfo = useCallback(
+    async (address: string): Promise<SignMessage> => {
+      return call<SignMessage>({ url: `${AuthUrl.signMessage}?address=${address}`, method: 'GET' });
     },
     [call],
+  );
+
+  const getSignMessage = useCallback(
+    async (address: string): Promise<string> => {
+      return getSignInfo(address).then((result) => result.message);
+    },
+    [getSignInfo],
   );
 
   const authenticate = useCallback(
@@ -137,6 +153,7 @@ export function useAuth(): AuthInterface {
       walletType?: AuthWalletType,
       recommendationCode?: string,
       language?: string,
+      challenge?: string,
     ): Promise<SignIn> => {
       const data = getParams(
         address,
@@ -148,6 +165,7 @@ export function useAuth(): AuthInterface {
         walletType,
         recommendationCode,
         language,
+        challenge,
       );
       const config: CallConfig = { url: AuthUrl.auth, method: 'POST', data };
 
@@ -167,8 +185,20 @@ export function useAuth(): AuthInterface {
       key?: string,
       specialCode?: string,
       walletType?: AuthWalletType,
+      challenge?: string,
     ): Promise<SignIn> => {
-      const data = getParams(address, signature, key, specialCode, undefined, undefined, walletType);
+      const data = getParams(
+        address,
+        signature,
+        key,
+        specialCode,
+        undefined,
+        undefined,
+        walletType,
+        undefined,
+        undefined,
+        challenge,
+      );
       return call({ url: AuthUrl.signIn, method: 'POST', data });
     },
     [call, getParams],
@@ -185,6 +215,7 @@ export function useAuth(): AuthInterface {
       walletType?: AuthWalletType,
       recommendationCode?: string,
       language?: string,
+      challenge?: string,
     ): Promise<SignIn> => {
       const data = getParams(
         address,
@@ -196,6 +227,7 @@ export function useAuth(): AuthInterface {
         walletType,
         recommendationCode,
         language,
+        challenge,
       );
       return call({ url: AuthUrl.signUp, method: 'POST', data });
     },
@@ -300,6 +332,7 @@ export function useAuth(): AuthInterface {
   return useMemo(
     () => ({
       getSignMessage,
+      getSignInfo,
       authenticate,
       signIn,
       signUp,
@@ -317,6 +350,7 @@ export function useAuth(): AuthInterface {
     }),
     [
       getSignMessage,
+      getSignInfo,
       authenticate,
       signIn,
       signUp,

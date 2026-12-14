@@ -19,6 +19,9 @@ import {
   WalletSeedState,
   WalletSlotRequest,
   WalletXpubWalletRequest,
+  WalletDescriptorWalletRequest,
+  WalletXpubCandidates,
+  WalletXpubCandidatesRequest,
   walletReceiptQuery,
   walletQuery,
   WalletCoinTrackingQuery,
@@ -48,11 +51,13 @@ import {
   WalletBitcoinDescriptorRequest,
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
+  WalletBtcValue,
   WalletConfig,
   WalletCredential,
   WalletDiagnostic,
@@ -196,6 +201,19 @@ export class WalletApi {
     return this.publicCall({ url: WalletApiUrl.btcPriceHistory(currency, period), method: 'GET' });
   }
 
+  /**
+   * Value of `sats` (an integer, 0 to 21 million BTC) in `currency` at the stored BTC price; public. With the
+   * `blockchain` of the coins, `testValue` marks a test network. wallet-api feature `fiatValues` (403
+   * `WalletFeatureDisabled` while it is off).
+   */
+  async btcValue(
+    sats: number | bigint | string,
+    currency: WalletFiatCurrency,
+    blockchain?: WalletBitcoinBlockchain,
+  ): Promise<WalletBtcValue> {
+    return this.publicCall({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' });
+  }
+
   async ensAddress<T = unknown>(name: string): Promise<T> {
     return this.publicCall({ url: `${WalletApiUrl.ensAddress}${Utils.buildQuery({ name })}`, method: 'GET' });
   }
@@ -275,6 +293,21 @@ export class WalletApi {
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Prepares the replacement that cancels the account's unconfirmed payment `txid` (`POST outgoing/:txid/cancel`, 201,
+   * feature `bitcoinCancel`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with `bitcoinSubmit`;
+   * release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409 `PaymentConfirmed`,
+   * `PaymentNotBroadcast`, `PaymentNotCancellable`, `CancelPending`, `PaymentHasDescendants`, `PaymentUnresolved`; 422
+   * `CancelNotAffordable`.
+   */
+  async bitcoinPrepareCancel(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    token?: string,
+  ): Promise<WalletBitcoinCancelPrepare> {
+    return this.sessionCall({ url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid), method: 'POST' }, token);
   }
 
   /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */
@@ -400,6 +433,16 @@ export class WalletApi {
 
   async createXpubWallet(request: WalletXpubWalletRequest, token?: string): Promise<WalletListEntry> {
     return this.sessionCall({ url: WalletApiUrl.walletsXpub, method: 'POST', data: request }, token);
+  }
+
+  /** A watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`, `pkh`); same answer as the xpub. */
+  async createDescriptorWallet(request: WalletDescriptorWalletRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletsDescriptor, method: 'POST', data: request }, token);
+  }
+
+  /** Which script types of an account key without a fixed type hold coins; stores nothing (poll while `!complete`). */
+  async xpubCandidates(request: WalletXpubCandidatesRequest, token?: string): Promise<WalletXpubCandidates> {
+    return this.sessionCall({ url: WalletApiUrl.walletsXpubCandidates, method: 'POST', data: request }, token);
   }
 
   /** A private-key wallet; the key only ever leaves the device encrypted (`@dfx.swiss/wallet`). */

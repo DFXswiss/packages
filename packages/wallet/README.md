@@ -123,7 +123,7 @@ own database, as it does for Bitcoin. This holds for Spark unchanged; the only s
 seed, and only as ciphertext (section "Imported seeds").
 
 - **Switch (off by default):** Spark runs only with `enabled: true`. Pass `families.spark` of wallet-api's
-  `GET /v1/wallet/config`, which is `false` in every environment. While it is off, `SparkDeviceSession.connect` ends
+  `GET /v1/wallet/config` (set per environment in wallet-api's configuration). While it is off, `SparkDeviceSession.connect` ends
   at once in state `stopped` with `disabled`, and `SparkDeviceSigner.open` throws `spark-disabled`: the SDK is not
   loaded, the mnemonic is not read, and no request is sent, neither to wallet-api nor anywhere else
   (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package exports no function that loads
@@ -288,8 +288,8 @@ prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:block
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
-from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (Bitcoin only
-at launch: no EVM or Spark address or proof is sent). On login, every stored address wallet-api holds is checked
+from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
+proof of a family that is off is sent). On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
@@ -376,6 +376,18 @@ number of at least 1 without that cap, so a class above 1000 sat/vB is the bound
 it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
+A custom fee rate (wallet-api feature `customFeeRate`): `fees()` passes wallet-api's `custom: { min, max }` through,
+the bounds of `feeRateSatPerVb`, absent while the feature is off. The bounds are wallet-api's: this package checks
+only 1..1000 itself, and a rate outside the bounds is refused by wallet-api with 422 `FeeRateOutOfRange`, an
+`ApiException` whose refusal (`walletApiRefusal`) carries `userMessage`, `retryable: false`, `min` and `max`. A
+prepare with such a rate carries `feeRateLimits` from wallet-api in `prepare`.
+
+While wallet-api's feature `fiatValues` is on, the prepare answer carries `fiat` (`prepared.prepare.fiat`): the
+values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, with `sourceTime`, `stale` and
+`testValue` (a test network valued at the BTC mainnet price). The
+package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
+checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
+
 wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
 submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
 next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
@@ -384,6 +396,19 @@ payment is never released); 503 `SpendLockBusy` means try again. `send()` and `p
 best-effort, every payment they will not submit: the `fees()` rate of the chosen class is missing or cannot be read,
 this device refuses the server's PSBT (`prepare-mismatch`), the user declines or `confirm` throws, or signing fails
 (`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
+
+An unconfirmed payment of the wallet can be cancelled (wallet-api feature `bitcoinCancel`, 403 `WalletFeatureDisabled`
+while it is off): `send.cancelPayment(txid, confirm)`, or `send.prepareCancel(txid)` followed by `sign` and `submit`.
+wallet-api decides whether the payment can be cancelled (the `cancellable` flag of its `outgoing` rows) and builds the
+replacement and its fee (BIP 125 / full RBF: every input of the payment, one output back to an own address of the
+wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-mismatch`): the reported payment, every
+input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
+reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
+over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
+(`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
+status `replaced`.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
@@ -404,7 +429,7 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   `ApiException` with `userMessage` and `retryable` (and `prepareId` for 409 `PaymentUnresolved`); codes of every
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
-  prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
+prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
   `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
@@ -463,13 +488,13 @@ Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the priva
 Each signer is a subpath export of its own, apart from the passkey wallet (`@dfx.swiss/wallet` itself never references
 a device SDK), and needs only the SDKs of its device, which are optional peer dependencies:
 
-| Import                                 | Signer           | Install                                              |
-| -------------------------------------- | ---------------- | ---------------------------------------------------- |
-| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`     |
-| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`    |
-| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                    |
-| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                   |
-| `@dfx.swiss/wallet/hardware`            | none             | nothing: errors, types, `hardwareSupport()`           |
+| Import                                  | Signer            | Install                                            |
+| --------------------------------------- | ----------------- | -------------------------------------------------- |
+| `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
+| `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
+| `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
 
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
 and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
@@ -518,11 +543,11 @@ await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address
 
 What each device does:
 
-| Device   | SDK (peer dependency)                                                              | Transport                                                               | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                             |
-| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream. |
+| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                       | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                          |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.
@@ -535,11 +560,11 @@ iOS (also an iPad that reports a Mac). It answers `platform`, the `apis` present
 `transports` to offer in that order, and `any`. `hardwareSupport(environment)` takes the inputs explicitly (tests,
 server-side rendering).
 
-| Device                       | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android        | iOS (every browser) | Firefox | Safari (macOS) |
-| ---------------------------- | --------------------------------------------------------------- | ------------------------ | ------------------- | ------- | -------------- |
-| Ledger                       | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
-| Trezor                       | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)         | no                  | no      | no             |
-| BitBox02                     | WebHID                                                          | no                       | no                  | no      | no             |
+| Device   | Chromium desktop (Chrome, Edge, Brave, Opera)                   | Chrome on Android                  | iOS (every browser) | Firefox | Safari (macOS) |
+| -------- | --------------------------------------------------------------- | ---------------------------------- | ------------------- | ------- | -------------- |
+| Ledger   | WebHID (USB); Web Bluetooth (Nano X, Stax, Flex)                | Web Bluetooth (Nano X, Stax, Flex) | no                  | no      | no             |
+| Trezor   | WebUSB through Trezor Connect (Suite web popup or Trezor Suite) | WebUSB (USB OTG)                   | no                  | no      | no             |
+| BitBox02 | WebHID                                                          | no                                 | no                  | no      | no             |
 
 Finding: hardware signing in the browser works only in Chromium-based browsers. On Android only Ledger (over Bluetooth)
 and Trezor (over USB OTG) are possible, on iOS none at all: every browser there is WebKit, which has neither WebHID,
@@ -638,9 +663,8 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (`ImportedWallets.wipe()`, `WalletManagement.wipe()`) at the same time, as for the passkey's slot key. The password
   is never kept. A wrong password fails with `EncryptedSecretUnreadableError` (`slot-auth-failed`).
 - `changePassword({ currentPassword, newPassword, assert })` re-wraps the data key of the wallet seed, of every import
-  and of every private-key wallet with a passphrase slot (none can exist while wallet-api refuses them) under the new
-  password, asks the passkey for the step-up assertion (`assert` gets the request options) only after every slot
-  opened, and sends all new slots at once
+  and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
+  assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
   again with `slotKey()`. There is no reset of a lost password.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
@@ -661,6 +685,14 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   `rememberOnDevice` ever writes the key and a removed entry is never written back. `lock()` keeps the entry;
   `forgetOnDevice(store)` removes it with its use record (switched off, revoke), `deviceUnlockUntil(store)` reads its
   end. The expiry follows this device's clock: a clock set back between two uses is not detected.
+- `slotKeyFromPassword(password)` gives the password key without opening the wallet seed, e.g. for a wallet opened
+  with `unlockOnDevice`, which holds none: the app asks for the password when the user adds a private key or recovery
+  words and passes the key to `WalletManagement` or `ImportedWallets`, without a lock and a new unlock. It runs
+  Argon2id with the parameters of the stored seed's passphrase slot and checks the key against that slot (its data key
+  opens as a non-extractable `CryptoKey` and is dropped; the seed is not decrypted). A wrong password fails as in
+  `unlock` (`EncryptedSecretUnreadableError`, `slot-auth-failed`); also `wallet-seed-missing`,
+  `seed-protection-mismatch`, `no-slot`, and `wallet-locked` after a lock meanwhile. While the instance holds the same
+  seed, `slotKey()` answers the key afterwards and `rememberOnDevice` may renew the entry.
 - `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.
@@ -678,16 +710,46 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
+- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
+  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
+  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+  sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
+  the checksum of the input is checked as written
+  (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
+  `invalid-descriptor`). `xpubCandidates(extendedKey)` asks wallet-api which script types of a key whose origin and
+  version fix none hold coins (`POST wallet/wallets/xpub/candidates`, stores nothing; ask again while `complete` is
+  false); the chosen candidate's `descriptor` goes to `addDescriptor`.
 - `addPrivateKey({ wif, name })` parses the WIF key of the network (`parseWif`), encrypts key, name and time with the
-  envelope (purpose `private-key`) under the session's passkey slot key and sends only the ciphertext and the public
-  key. wallet-api takes no passphrase slot on a private key, so a password key is refused here
-  (`private-key-needs-passkey`). `revealPrivateKey(id)` opens it for the export screen.
+  envelope (purpose `private-key`) under the session's slot key, a passkey PRF key or a password key alike, and sends
+  only the ciphertext and the public key. wallet-api decides about a password key: it answers 400
+  `SlotKindNotSupported` while its switch `passwordWallet` is off. `revealPrivateKey(id)` opens it for the export
+  screen.
+- `addSeed({ mnemonic, passphrase?, name })` adds BIP-39 recovery words through the flow of `ImportedWallets.add`
+  (encrypted here under the session's PRF or password key, four account descriptors registered). Pass `env` (and
+  `regtestEnvs`) in the deps on regtest, as for `ImportedWallets`.
 - `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
   `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
 plaintext guards refuse.
+
+### Recognising what the user adds
+
+The app's one "Add wallet" field (paste, type or scan) reads its text with `recognizeWalletImport(text, network)`,
+pure and offline. It answers one of: `addresses` (1 to 50 addresses of the network separated by whitespace, `,` or
+`;`, duplicates merged; a BIP-21 `bitcoin:` URI in any case gives its address, its query is ignored), `xpub` (an account
+key with or without origin; `scriptType` only when the origin's purpose or the SLIP-132 version fixes it, otherwise the
+app asks `xpubCandidates`), `descriptor` (as `addDescriptor` takes it), `private-key` (a WIF key of the network), `seed`
+(BIP-39 words with a valid checksum, numbering dropped, also a Standard SeedQR of 48 or 96 digits) or `unsupported`
+with a `reason` (`extended-private-key`, `wrong-network`, `descriptor-checksum`, `descriptor-not-supported`,
+`descriptor-private-key`, `seed-checksum`, `too-many-addresses`, `unknown`). Nothing is logged, and no error carries the
+input. A CompactSeedQR (binary) cannot be read: the app's scanners deliver text only, which does not keep its bytes.
+`importPreview(recognized, network)` gives the confirmation as data, which the app words in its own languages, and
+never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed WIF key), and as they apply
+`wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
+or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
+when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
 
 ## Local storage
 
