@@ -154,7 +154,8 @@ import, not each call).
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
 it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
-and the device only signs, through wallet-api (switch `families.spark` of wallet-api's configuration).
+and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in `src/config/environments/<env>.ts`
+of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
@@ -224,10 +225,14 @@ it. A name that only a deep import reaches is not part of the public API.
 
 Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
 
-This repository has no switches of its own per environment. The feature and family switches the packages
-follow (`walletFeatures` and `families` of `GET /v1/wallet/config`, for example `families.spark`) live in
-the versioned configuration of DFXswiss/wallet-api; the packages take them as input (such as `enabled` of
-`SparkDeviceSession`). A switch change there must never need a change here.
+This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
+(`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
+safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
+says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+`walletFamilies` and `walletFeatures` in `src/config/environments/<env>.ts` of DFXswiss/wallet-api. The
+packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
+as `enabled` of `SparkDeviceSession`); the endpoint does not list the features, whose routes answer 403
+`WalletFeatureDisabled` while they are off. A switch change there must never need a change here.
 
 - Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
   switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
