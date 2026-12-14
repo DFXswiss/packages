@@ -40,7 +40,10 @@ export interface BitcoinSendParams {
    * The fee is bounded on this device by the rate `fees()` reports for the choice.
    */
   feeRate?: WalletBitcoinFeeRateChoice;
-  /** Explicit fee rate, 1..1000 sat/vB; the prepared transaction must use exactly this rate. */
+  /**
+   * Explicit fee rate, 0.1..1000 sat/vB in steps of 0.1 ({@link MIN_FEE_RATE}, {@link FEE_RATE_STEP}); the prepared
+   * transaction must use exactly this rate.
+   */
   feeRateSatPerVb?: number;
   rbf?: boolean;
   includeUnconfirmed?: boolean;
@@ -89,6 +92,30 @@ export const FEE_VSIZE_TOLERANCE = 1;
  * parameter is limited: the `fees()` class rates and a prepared rate derived from them may be higher.
  */
 export const MAX_PREPARE_FEE_RATE = 1000;
+
+/**
+ * Lowest fee rate wallet-api uses and accepts, in sat/vB: the minimum relay fee of Bitcoin Core since 29.1 (100
+ * sat/kvB). Every fee rate of wallet-api is a multiple of {@link FEE_RATE_STEP} from it.
+ */
+export const MIN_FEE_RATE = 0.1;
+
+/** wallet-api's fee rates are multiples of this, in sat/vB (0.1, the step of the relay fees of Bitcoin Core 29.1). */
+export const FEE_RATE_STEP = 0.1;
+
+/** Steps of {@link FEE_RATE_STEP} per sat/vB. */
+const FEE_RATE_STEPS_PER_SAT = 10;
+
+/**
+ * The rate in steps of {@link FEE_RATE_STEP} (0.2 sat/vB is 2) when it is a finite number that is a whole multiple of
+ * the step and at least {@link MIN_FEE_RATE}; undefined otherwise (0, 0.05, 0.15, a string). Fee bounds are computed in
+ * these integer steps, so no floating-point error moves them.
+ */
+export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) return undefined;
+  const steps = Math.round(rate * FEE_RATE_STEPS_PER_SAT);
+  if (Math.abs(rate * FEE_RATE_STEPS_PER_SAT - steps) >= 1e-6 || !Number.isSafeInteger(steps)) return undefined;
+  return steps >= MIN_FEE_RATE * FEE_RATE_STEPS_PER_SAT ? steps : undefined;
+}
 
 /**
  * Submitting failed after the transaction was signed. `prepared` and `signed` are kept so the app can call
@@ -693,17 +720,21 @@ export function verifyBitcoinPrepare(
   if (!bound || !Number.isFinite(bound.satPerVb) || bound.satPerVb <= 0) {
     fail('No fee rate to check the fee against');
   }
-  // wallet-api rates are whole sat/vB: a fraction or a rate below 1 sat/vB is refused, so a low reported rate
-  // cannot shrink the lower fee bound below the claimed remainder. There is no upper cap here: only the request's
-  // `feeRateSatPerVb` is limited to 1..1000, a fees() class rate (and the prepared rate) may be higher and is
-  // bounded by the fees() value below.
+  // wallet-api rates are multiples of 0.1 sat/vB from 0.1 (the relay minimum): anything else is refused, so a low
+  // reported rate cannot shrink the lower fee bound below the claimed remainder. There is no upper cap here: only the
+  // request's `feeRateSatPerVb` is limited to 0.1..1000, a fees() class rate (and the prepared rate) may be higher and
+  // is bounded by the fees() value below. The bounds are computed in integer steps of 0.1 sat/vB.
   const rate = prepare.feeRate;
-  if (typeof rate !== 'number' || !Number.isSafeInteger(rate) || rate < 1) {
+  const steps = bitcoinFeeRateSteps(rate);
+  if (steps === undefined) {
     fail(`Invalid reported fee rate: ${String(rate)}`);
   }
-  if (bound.exact ? rate !== bound.satPerVb : rate > bound.satPerVb) {
+  const boundSteps = bitcoinFeeRateSteps(bound.satPerVb);
+  if (boundSteps === undefined || (bound.exact ? steps !== boundSteps : (steps as number) > boundSteps)) {
     fail(`The fee rate of ${rate} sat/vB is not the requested ${bound.satPerVb} sat/vB`);
   }
+  const feeAtRate = (vbytes: number, round: (value: number) => number): bigint =>
+    BigInt(round(((steps as number) * vbytes) / FEE_RATE_STEPS_PER_SAT));
 
   // Dust remainder: only when the change was dropped, never for max, never 294 sat or more.
   const added = prepare.changeAddedToFee;
@@ -726,24 +757,23 @@ export function verifyBitcoinPrepare(
   // Upper bound: never above the rate for the largest vsize estimated here, and never above the reported rate for
   // the reported vsize plus FEE_VSIZE_TOLERANCE (the same tolerance as the lower bound below, symmetric around the
   // reported vsize). The effective upper vsize is therefore min(reported + tolerance, estimated max).
-  const allowedFee = BigInt(Math.ceil(rate * vsize.max)) + BigInt(added);
+  const allowedFee = feeAtRate(vsize.max, Math.ceil) + BigInt(added);
   if (summary.fee > allowedFee) {
     fail(
       `The fee of ${summary.fee} sat exceeds ${allowedFee} sat (${rate} sat/vB × ${vsize.max} vB + ${added} sat remainder)`,
     );
   }
-  const reportedFee = BigInt(Math.ceil(rate * (prepare.vsize + FEE_VSIZE_TOLERANCE))) + BigInt(added);
+  const reportedFee = feeAtRate(prepare.vsize + FEE_VSIZE_TOLERANCE, Math.ceil) + BigInt(added);
   if (summary.fee > reportedFee) fail('The fee does not fit the reported fee rate and vsize');
   // Lower bound, with a tolerance of FEE_VSIZE_TOLERANCE vB (the same 1 vB the reported vsize may deviate by):
   // the fee must pay the rate for the vsize and must contain the reported dust remainder.
-  const minimumFee = BigInt(Math.floor(rate * Math.max(0, vsize.min - FEE_VSIZE_TOLERANCE))) + BigInt(added);
+  const minimumFee = feeAtRate(Math.max(0, vsize.min - FEE_VSIZE_TOLERANCE), Math.floor) + BigInt(added);
   if (summary.fee < minimumFee) {
     fail(
       `The fee of ${summary.fee} sat is below ${minimumFee} sat (${rate} sat/vB × ${vsize.min - FEE_VSIZE_TOLERANCE} vB + ${added} sat remainder)`,
     );
   }
-  const reportedMinimumFee =
-    BigInt(Math.floor(rate * Math.max(0, prepare.vsize - FEE_VSIZE_TOLERANCE))) + BigInt(added);
+  const reportedMinimumFee = feeAtRate(Math.max(0, prepare.vsize - FEE_VSIZE_TOLERANCE), Math.floor) + BigInt(added);
   if (summary.fee < reportedMinimumFee) fail('The fee does not pay the reported fee rate, vsize and remainder');
 
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {
@@ -810,7 +840,8 @@ export function verifyBitcoinCancelPrepare(
 
   // The reported rate and size must fit what the PSBT is: the fee pays at most the rate for the largest vsize.
   const rate = prepare.feeRate;
-  if (typeof rate !== 'number' || !Number.isSafeInteger(rate) || rate < 1) {
+  const steps = bitcoinFeeRateSteps(rate);
+  if (steps === undefined) {
     fail(`Invalid reported fee rate: ${String(rate)}`);
   }
   const vsize = estimateBitcoinVsize(summary);
@@ -821,11 +852,14 @@ export function verifyBitcoinCancelPrepare(
   ) {
     fail(`The reported vsize of ${String(prepare.vsize)} vB does not fit the PSBT (${vsize.min}..${vsize.max} vB)`);
   }
-  // wallet-api reports the rate rounded up from the fee over the reported vsize: rate - 1 < fee / vsize <= rate.
-  if (summary.fee > BigInt(rate * vsize.max) || summary.fee > BigInt(rate * prepare.vsize)) {
+  // wallet-api reports the rate rounded up to 0.1 sat/vB from the fee over the reported vsize:
+  // rate - 0.1 < fee / vsize <= rate. In integer steps of 0.1 sat/vB: (steps - 1) × vsize < fee × 10 <= steps × vsize.
+  const tenfoldFee = summary.fee * BigInt(FEE_RATE_STEPS_PER_SAT);
+  const stepCount = BigInt(steps as number);
+  if (tenfoldFee > stepCount * BigInt(vsize.max) || tenfoldFee > stepCount * BigInt(prepare.vsize)) {
     fail('The fee does not fit the reported fee rate');
   }
-  if (summary.fee <= BigInt((rate - 1) * prepare.vsize)) fail('The reported fee rate is higher than the fee pays');
+  if (tenfoldFee <= (stepCount - 1n) * BigInt(prepare.vsize)) fail('The reported fee rate is higher than the fee pays');
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {
     fail(`The fee of ${summary.fee} sat exceeds the limit of ${expected.maxFee} sat`);
   }
@@ -874,9 +908,9 @@ function varIntSize(n: number): number {
 
 function feeRateOfChoice(fees: WalletBitcoinFees | undefined, choice: WalletBitcoinFeeRateChoice): number {
   const rate = fees?.rates?.[choice];
-  // A whole sat/vB of at least 1, as wallet-api reports rates; not capped at 1000 (that limit is the request's
-  // `feeRateSatPerVb` only), so a high fees() class is the bound the prepared rate is checked against.
-  if (typeof rate !== 'number' || !Number.isSafeInteger(rate) || rate < 1) {
+  // A multiple of 0.1 sat/vB of at least 0.1, as wallet-api reports rates; not capped at 1000 (that limit is the
+  // request's `feeRateSatPerVb` only), so a high fees() class is the bound the prepared rate is checked against.
+  if (typeof rate !== 'number' || bitcoinFeeRateSteps(rate) === undefined) {
     throw new WalletError('invalid-fee-rate', `wallet-api reported no valid ${choice} fee rate: ${String(rate)}`);
   }
   return rate;
@@ -898,7 +932,7 @@ function prepareRequest(params: BitcoinSendParams, bip32Derivation: boolean): Wa
   };
   if (params.feeRateSatPerVb !== undefined) {
     const rate = params.feeRateSatPerVb;
-    if (!Number.isSafeInteger(rate) || rate < 1 || rate > MAX_PREPARE_FEE_RATE) {
+    if (bitcoinFeeRateSteps(rate) === undefined || rate > MAX_PREPARE_FEE_RATE) {
       throw new WalletError('invalid-fee-rate', `Invalid fee rate: ${String(rate)}`);
     }
     return { ...base, feeRateSatPerVb: rate };
