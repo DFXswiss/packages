@@ -292,6 +292,7 @@ export class BitcoinSend {
         feeRate,
         maxFee: params.maxFee === undefined ? undefined : toSats(params.maxFee, 'maxFee'),
         scan: this.options.scan,
+        includeUnconfirmed: request.includeUnconfirmed === true,
       });
     } catch (error) {
       // No fee bound, or a PSBT this device refuses: it is never signed, so its coins are released on wallet-api.
@@ -575,7 +576,13 @@ export interface BitcoinPrepareExpectation {
   feeRate: BitcoinFeeRateBound;
   maxFee?: bigint;
   scan?: number;
+  /** The request asked for unconfirmed outputs: only then may the fee carry a `packageFee`. */
+  includeUnconfirmed?: boolean;
 }
+
+/** Mempool policy: at most 25 transactions in an ancestor set (24 ancestors) and 101 kvB with them. */
+export const MAX_UNCONFIRMED_ANCESTORS = 24;
+export const MAX_ANCESTOR_VSIZE = 101_000;
 
 /**
  * Checks a wallet-api prepare answer before anything is signed and returns the PSBT summary. Refuses (code
@@ -589,6 +596,10 @@ export interface BitcoinPrepareExpectation {
  * `floor(rate × (vsize − 1)) + changeAddedToFee` with the smallest estimated and with the reported vsize (tolerance
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
  * remainder that is not in the fee is refused.
+ *
+ * A request with `includeUnconfirmed` may get a `packageFee` (child pays for parent): its `fee` is added to every bound
+ * above, and it may be at most `ceil(rate × ancestorVsize)` with at most 24 ancestors and 101,000 vB. A `packageFee`
+ * without `includeUnconfirmed`, or outside these bounds, is refused.
  *
  * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account's
  * change chain must carry a BIP-32 derivation with the account's fingerprint and a path below its account path that
@@ -714,6 +725,31 @@ export function verifyBitcoinPrepare(
     fail('A remainder went into the fee although there is no dropped change');
   }
 
+  // Child pays for parent: only for a request that allowed unconfirmed outputs, and never more than the rate for the
+  // reported vsize of the unconfirmed ancestors, which the mempool policy bounds. It is added to both fee bounds below.
+  const packageFee = prepare.packageFee;
+  let ancestorFee = 0n;
+  if (packageFee !== undefined && packageFee !== null) {
+    if (expected.includeUnconfirmed !== true) fail('A fee for unconfirmed parents without unconfirmed outputs');
+    const { fee, ancestorCount, ancestorVsize } = packageFee;
+    if (
+      !Number.isSafeInteger(fee) ||
+      fee < 0 ||
+      !Number.isSafeInteger(ancestorCount) ||
+      ancestorCount < 1 ||
+      ancestorCount > MAX_UNCONFIRMED_ANCESTORS ||
+      !Number.isSafeInteger(ancestorVsize) ||
+      ancestorVsize < 0 ||
+      ancestorVsize > MAX_ANCESTOR_VSIZE
+    ) {
+      fail(`Invalid packageFee: ${JSON.stringify(packageFee)}`);
+    }
+    if (fee > Math.ceil(rate * ancestorVsize)) {
+      fail(`The fee of ${fee} sat for unconfirmed parents exceeds ${rate} sat/vB × ${ancestorVsize} vB`);
+    }
+    ancestorFee = BigInt(fee);
+  }
+
   // vsize: estimated here from the PSBT; the reported one must fit, and the fee must fit the rate.
   const vsize = estimateBitcoinVsize(summary);
   if (
@@ -726,24 +762,25 @@ export function verifyBitcoinPrepare(
   // Upper bound: never above the rate for the largest vsize estimated here, and never above the reported rate for
   // the reported vsize plus FEE_VSIZE_TOLERANCE (the same tolerance as the lower bound below, symmetric around the
   // reported vsize). The effective upper vsize is therefore min(reported + tolerance, estimated max).
-  const allowedFee = BigInt(Math.ceil(rate * vsize.max)) + BigInt(added);
+  const allowedFee = BigInt(Math.ceil(rate * vsize.max)) + BigInt(added) + ancestorFee;
   if (summary.fee > allowedFee) {
     fail(
-      `The fee of ${summary.fee} sat exceeds ${allowedFee} sat (${rate} sat/vB × ${vsize.max} vB + ${added} sat remainder)`,
+      `The fee of ${summary.fee} sat exceeds ${allowedFee} sat (${rate} sat/vB × ${vsize.max} vB + ${added} sat remainder + ${ancestorFee} sat for unconfirmed parents)`,
     );
   }
-  const reportedFee = BigInt(Math.ceil(rate * (prepare.vsize + FEE_VSIZE_TOLERANCE))) + BigInt(added);
+  const reportedFee = BigInt(Math.ceil(rate * (prepare.vsize + FEE_VSIZE_TOLERANCE))) + BigInt(added) + ancestorFee;
   if (summary.fee > reportedFee) fail('The fee does not fit the reported fee rate and vsize');
   // Lower bound, with a tolerance of FEE_VSIZE_TOLERANCE vB (the same 1 vB the reported vsize may deviate by):
-  // the fee must pay the rate for the vsize and must contain the reported dust remainder.
-  const minimumFee = BigInt(Math.floor(rate * Math.max(0, vsize.min - FEE_VSIZE_TOLERANCE))) + BigInt(added);
+  // the fee must pay the rate for the vsize and must contain the reported dust remainder and parent fee.
+  const minimumFee =
+    BigInt(Math.floor(rate * Math.max(0, vsize.min - FEE_VSIZE_TOLERANCE))) + BigInt(added) + ancestorFee;
   if (summary.fee < minimumFee) {
     fail(
-      `The fee of ${summary.fee} sat is below ${minimumFee} sat (${rate} sat/vB × ${vsize.min - FEE_VSIZE_TOLERANCE} vB + ${added} sat remainder)`,
+      `The fee of ${summary.fee} sat is below ${minimumFee} sat (${rate} sat/vB × ${vsize.min - FEE_VSIZE_TOLERANCE} vB + ${added} sat remainder + ${ancestorFee} sat for unconfirmed parents)`,
     );
   }
   const reportedMinimumFee =
-    BigInt(Math.floor(rate * Math.max(0, prepare.vsize - FEE_VSIZE_TOLERANCE))) + BigInt(added);
+    BigInt(Math.floor(rate * Math.max(0, prepare.vsize - FEE_VSIZE_TOLERANCE))) + BigInt(added) + ancestorFee;
   if (summary.fee < reportedMinimumFee) fail('The fee does not pay the reported fee rate, vsize and remainder');
 
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {

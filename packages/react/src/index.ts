@@ -401,6 +401,7 @@ export type {
   WalletBitcoinCancellation,
   WalletBitcoinCancellationState,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinPackageFee,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareFiat,
   WalletBitcoinPrepareFiatValue,
