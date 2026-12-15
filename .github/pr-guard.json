@@ -18,14 +18,18 @@
     "enabled": true,
     "workflows": [
       ".github/workflows/pr.yaml",
-      ".github/workflows/main-from-develop.yml"
+      ".github/workflows/main-from-develop.yml",
+      ".github/workflows/a38-pr-event.yml"
     ]
   },
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [".github/workflows/pr.yaml"],
-    "ignored_workflows": [".github/workflows/a38-guard.yml"],
+    "ignored_workflows": [
+      ".github/workflows/a38-guard.yml",
+      ".github/workflows/a38-pr-event.yml"
+    ],
     "required_checks": {
       ".github/workflows/pr.yaml": ["Lint, build and test"]
     }

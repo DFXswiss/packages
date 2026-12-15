@@ -1,0 +1,59 @@
+# Pull-request event signal for dfx pr guard, as the pinned guard 4893350b documents it
+# (docs/a38-guard.md, "Installation without pull_request_target"). GitHub restricts
+# pull_request_target on public repositories by default, so the guard no longer uses it: its
+# workflow lists the name "a38 pr event" under workflow_run, and the completion of this workflow
+# starts the guard on the default branch, with its write token. The pinned guard resolves the open
+# pull request of a workflow_run by its head repository, branch and commit through the API.
+# This workflow runs on pull_request with no permissions, checks out nothing and runs no
+# pull-request code.
+#
+# Only for the release pull request, as in the template: the trigger is filtered to the base main
+# and the job runs only for this repository's develop into main; any other pull request into main
+# gets a skipped job (no runner), and a pull request into develop gets no run at all. Ordinary pull
+# requests reach the guard through the completion of PR CI (workflow_run), their A38 comments
+# (issue_comment) and the guard's sweep. A case variant such as `Develop` into main passes the job
+# condition (expressions compare case-insensitively) and fails the job's first step, which compares
+# case-sensitively: seconds of a runner, and the guard takes only a successful run of this workflow.
+# The release pull request opened with GITHUB_TOKEN starts no pull_request run; its later events by a
+# person (edit, Ready, a push to develop) do.
+
+name: a38 pr event
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+# One echo step, no build or test. A newer event of the same pull request cancels the older signal.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  event:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      # GitHub's expressions compare case-insensitively, so a branch `Develop` into main passes the job condition.
+      # This step compares head, base and head repository case-sensitively and fails every other pull request, so its
+      # run ends failure and the guard (which follows only a successful run of this workflow) does not start.
+      - name: Stop unless this is the release pull request
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" = "$REPO" ] && [ "$BASE_REF" = main ] && [ "$HEAD_REF" = develop ]; then
+            exit 0
+          fi
+          echo "::error::Not the release pull request (head ${HEAD_REPO}:${HEAD_REF} into ${BASE_REF}, compared case-sensitively); the A38 guard is not signalled."
+          exit 1
+      - name: Signal the pull request event to the A38 guard
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: echo "pull request ${PR_NUMBER} ${ACTION}"
