@@ -511,9 +511,8 @@ describe('BitcoinSend signs nothing without the gate', () => {
       expect(keyed.send.sign(shifting())).toBe(SIGNED);
       expect(signPsbt.mock.calls[0][1]).toBe(PSBT);
 
-      const describeKeys = jest
-        .spyOn(psbtSigning, 'describeBitcoinPsbtKeys')
-        .mockReturnValue({ summary: {}, keys: [] } as unknown as ReturnType<typeof psbtSigning.describeBitcoinPsbtKeys>);
+      const described = { summary: {}, keys: [] } as unknown as ReturnType<typeof psbtSigning.describeBitcoinPsbtKeys>;
+      const describeKeys = jest.spyOn(psbtSigning, 'describeBitcoinPsbtKeys').mockReturnValue(described);
       const finalize = jest.spyOn(psbtSigning, 'finalizeSignedBitcoinPsbt').mockReturnValue(SIGNED);
       const signer = { signPsbt: jest.fn(async () => 'signed') };
       const hardware = gated(undefined, signer);
