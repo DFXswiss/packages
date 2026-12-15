@@ -8,6 +8,8 @@ import {
   BitcoinSubmitError,
   RECEIVE_ADDRESS_COUNT,
   estimateBitcoinVsize,
+  mnemonicFromPrfV1,
+  PRF_OUTPUT_BYTES,
   verifyBitcoinPrepare,
 } from '../index';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
@@ -40,6 +42,14 @@ const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
 function ring(): KeyRing {
   return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+}
+
+/** A PRF session: the ring derived from the PRF output of its passkey. */
+function prfRing(): KeyRing {
+  return KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7)), {
+    bitcoinNetwork: 'regtest',
+    env: 'stg',
+  });
 }
 
 interface ServerPrepareOptions {
@@ -970,14 +980,23 @@ describe('BitcoinSend', () => {
     expect(refused.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
-  it('names the DFX sale a payment pays in the prepare, and nothing for an ordinary payment', async () => {
+  // CONTRIBUTING "Password wallets are equal to PRF wallets", item 5: the sale needs no key, so a PRF session and a
+  // password session (the ring of the seed its password opens, as `ring()` of these fixtures) name it alike.
+  it.each([
+    ['a PRF session', prfRing],
+    ['a password session', ring],
+  ])('names the DFX sale of a payment in the prepare with %s, and none for an ordinary one', async (_, keys) => {
     const sale = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+    const send = (api: ReturnType<typeof fakeApi>) =>
+      new BitcoinSend({ api: api as unknown as WalletApi, keys: keys(), submitBackoffMs: () => 0, now: NOW });
+    // The fixtures' prepare pays from the password ring's addresses: the PRF ring refuses it after the request was made,
+    // which is all this test reads.
     const api = fakeApi(serverPrepare());
-    await sender(api).prepare({ ...PARAMS, sale });
+    await send(api).prepare({ ...PARAMS, sale }).catch(() => undefined);
     expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale }), undefined);
 
     const ordinary = fakeApi(serverPrepare());
-    await sender(ordinary).prepare(PARAMS);
+    await send(ordinary).prepare(PARAMS).catch(() => undefined);
     expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('sale');
   });
 
