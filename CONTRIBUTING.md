@@ -154,7 +154,8 @@ import, not each call).
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
 it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
-and the device only signs, through wallet-api (switched off by configuration).
+and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
+`src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
@@ -219,6 +220,36 @@ and must import what they test the way a consumer does, through the package root
 `@dfx.swiss/core` in react and wallet), so that a missing export fails them. Most existing tests
 import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
 it. A name that only a deep import reaches is not part of the public API.
+
+## Switching a feature on or off is a one-line change
+
+Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
+
+This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
+(`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
+safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
+says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+`walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
+DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
+packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`
+(`WalletConfig.features` of `@dfx.swiss/core`). The packages learn that a feature is off from 403
+`WalletFeatureDisabled` of its routes; they read `features` only where a request to a switched-off route must not be
+sent at all, today `walletManagement` in `PasswordWallet.changePassword`, and a missing switch counts as on there. The lookup switches (`lnurl`, `ens`) are not
+answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
+403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
+never need a change here.
+
+- Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
+  switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
+- Nothing else changes with it: no test, fixture, contract, snapshot or document.
+- Switching the same feature in several environments together is one such line per environment and nothing more.
+- Tests check the mechanism of the switches (structure of the file, behaviour with a switch they set themselves),
+  never the shipped value of a real switch.
+- Documents, comments and examples name the switch and point to the configuration file; they do not state which
+  environment has it on or off.
+- A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull
+  request of its own.
 
 ## Tests
 
@@ -287,17 +318,23 @@ and is meant for quick local iteration only.
 ## A38
 
 This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md)
-at commit `3528240c62d72e8f50f8ec5ddda0c4d213f0f04a`. Repo job selection:
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The guard takes its AI attribution patterns from the Actions
+variable `A38_ATTRIBUTION_PATTERNS` (input `attribution_patterns`); without it every assessed pull request fails
+([attribution patterns](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#attribution-patterns)). Repo job selection:
 `.github/a38.json`. Target-branch applicability and fork workflow approval:
 `.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
 there but no longer filters: after a fresh enforce pass the guard approves
 every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+[wired in](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
-The author report runs the same four Lerna tasks that job runs at full scope,
+The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
+request needs no author local-CI report: the guard records the reason `public
+repository`, and the required GitHub check of `lifecycle.required_checks` is the
+Ready gate. The reviews, the required check and a pull request without conflict
+stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh` and the tests of the release gate (`node --test
@@ -387,8 +424,9 @@ The newest well-formed second review comment that covers the current head
 returns a Ready pull request to draft when its `blocks_merge` is true and it
 counts at least one defect; a newer well-formed second review with
 `blocks_merge` false clears that. The merger does not click Approve and run
-workflows. Do not ask a maintainer to approve workflow runs. Post the A38
-report on the current head.
+workflows. Do not ask a maintainer to approve workflow runs. Post the review
+comments on the current head instead: with them the review rule is met, and the
+guard approves held fork runs without an author report (see above).
 
 ### Test and review protocol
 

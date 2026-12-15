@@ -120,6 +120,7 @@ export enum KycStepName {
   AUTHORITY = 'Authority',
   BENEFICIAL_OWNER = 'BeneficialOwner',
   OPERATIONAL_ACTIVITY = 'OperationalActivity',
+  TAX_RESIDENCE = 'TaxResidence',
   IDENT = 'Ident',
   FINANCIAL_DATA = 'FinancialData',
   ADDITIONAL_DOCUMENTS = 'AdditionalDocuments',
@@ -137,7 +138,12 @@ export enum KycStepName {
   NAME_CHANGE = 'NameChange',
 }
 
-export const KycStepCancelable = [KycStepName.ADDRESS_CHANGE, KycStepName.PHONE_CHANGE, KycStepName.NAME_CHANGE];
+export const KycStepCancelable = [
+  KycStepName.ADDRESS_CHANGE,
+  KycStepName.PHONE_CHANGE,
+  KycStepName.NAME_CHANGE,
+  KycStepName.TAX_RESIDENCE,
+];
 
 export enum KycStepType {
   // ident
@@ -417,6 +423,117 @@ export interface PaymentData {
 
 export interface RecallData {
   accepted: boolean;
+}
+
+// tax self-certification (crypto AEOI / CARF), session URL `{apiUrl}/data/tax/{stepId}`
+export enum TaxEntityType {
+  ACTIVE_ENTITY = 'ActiveEntity',
+  EXCLUDED_PERSON = 'ExcludedPerson',
+  PASSIVE_ENTITY = 'PassiveEntity',
+}
+
+export enum TaxEntityCriterion {
+  // active entity
+  PASSIVE_INCOME_BELOW_HALF = 'PassiveIncomeBelowHalf',
+  NON_FINANCIAL_GROUP_HOLDING = 'NonFinancialGroupHolding',
+  START_UP = 'StartUp',
+  LIQUIDATION_OR_REORGANIZATION = 'LiquidationOrReorganization',
+  GROUP_FINANCING = 'GroupFinancing',
+  NON_PROFIT = 'NonProfit',
+
+  // excluded person
+  LISTED_ENTITY = 'ListedEntity',
+  LISTED_ENTITY_RELATED = 'ListedEntityRelated',
+  GOVERNMENTAL_ENTITY = 'GovernmentalEntity',
+  INTERNATIONAL_ORGANIZATION = 'InternationalOrganization',
+  CENTRAL_BANK = 'CentralBank',
+  FINANCIAL_INSTITUTION = 'FinancialInstitution',
+}
+
+// the criteria that belong to each entity type; a passive entity names controlling persons instead
+export const TaxEntityCriteria: Record<TaxEntityType, TaxEntityCriterion[]> = {
+  [TaxEntityType.ACTIVE_ENTITY]: [
+    TaxEntityCriterion.PASSIVE_INCOME_BELOW_HALF,
+    TaxEntityCriterion.NON_FINANCIAL_GROUP_HOLDING,
+    TaxEntityCriterion.START_UP,
+    TaxEntityCriterion.LIQUIDATION_OR_REORGANIZATION,
+    TaxEntityCriterion.GROUP_FINANCING,
+    TaxEntityCriterion.NON_PROFIT,
+  ],
+  [TaxEntityType.EXCLUDED_PERSON]: [
+    TaxEntityCriterion.LISTED_ENTITY,
+    TaxEntityCriterion.LISTED_ENTITY_RELATED,
+    TaxEntityCriterion.GOVERNMENTAL_ENTITY,
+    TaxEntityCriterion.INTERNATIONAL_ORGANIZATION,
+    TaxEntityCriterion.CENTRAL_BANK,
+    TaxEntityCriterion.FINANCIAL_INSTITUTION,
+  ],
+  [TaxEntityType.PASSIVE_ENTITY]: [],
+};
+
+export enum ControllingPersonRole {
+  OWNERSHIP = 'Ownership',
+  OTHER_MEANS = 'OtherMeans',
+  SENIOR_MANAGING_OFFICIAL = 'SeniorManagingOfficial',
+  TRUST_SETTLOR = 'TrustSettlor',
+  TRUST_TRUSTEE = 'TrustTrustee',
+  TRUST_PROTECTOR = 'TrustProtector',
+  TRUST_BENEFICIARY = 'TrustBeneficiary',
+  TRUST_OTHER = 'TrustOther',
+  ARRANGEMENT_SETTLOR = 'ArrangementSettlor',
+  ARRANGEMENT_TRUSTEE = 'ArrangementTrustee',
+  ARRANGEMENT_PROTECTOR = 'ArrangementProtector',
+  ARRANGEMENT_BENEFICIARY = 'ArrangementBeneficiary',
+  ARRANGEMENT_OTHER = 'ArrangementOther',
+}
+
+export const MaxTaxResidences = 10;
+export const MaxControllingPersons = 20;
+export const MaxTinLength = 64;
+
+export interface KycTaxResidenceInfo {
+  // Organization: entity form (entityType, entityCriterion, controllingPersons); otherwise the individual form
+  accountType: AccountType;
+  // the date of birth must be sent
+  birthdayRequired: boolean;
+}
+
+export interface KycTaxResidenceEntry {
+  country: { id: number };
+  // given exactly when the country requires one (Country.tinRequired), in its format (Country.tinFormat)
+  tin?: string;
+}
+
+export interface KycTaxAddress {
+  street: string;
+  houseNumber?: string;
+  zip: string;
+  city: string;
+  country: { id: number };
+}
+
+export interface KycTaxControllingPerson {
+  firstName: string;
+  lastName: string;
+  address: KycTaxAddress;
+  // ISO date (YYYY-MM-DD)
+  birthday: string;
+  roles: ControllingPersonRole[];
+  taxResidences: KycTaxResidenceEntry[];
+}
+
+export interface KycTaxResidenceData {
+  // 1 to MaxTaxResidences entries, each country once
+  taxResidences: KycTaxResidenceEntry[];
+  // individuals only, ISO date (YYYY-MM-DD); required while KycTaxResidenceInfo.birthdayRequired
+  birthday?: string;
+  // organizations only, required for them
+  entityType?: TaxEntityType;
+  // required for ActiveEntity and ExcludedPerson, one of TaxEntityCriteria[entityType]
+  entityCriterion?: TaxEntityCriterion;
+  // PassiveEntity only, 1 to MaxControllingPersons entries
+  controllingPersons?: KycTaxControllingPerson[];
+  confirmed: true;
 }
 
 // financial data

@@ -213,6 +213,7 @@ export type WalletApiErrorCode =
   | 'BroadcastFailed'
   | 'SignatureInvalid'
   | 'PsbtTooLarge'
+  | 'TooManyUnconfirmedAncestors'
   | 'AddressNotOwned'
   | 'AccountSyncPending'
   | 'AccountRateLimited'
@@ -245,7 +246,9 @@ export type WalletApiErrorCode =
   | 'DescriptorTypeRegistered'
   | 'TooManyDescriptors'
   // A feature that is deployed but switched off in this environment (`walletFeatures` of wallet-api): every route of
-  // the feature answers 403 before any other work. `GET /wallet/config` does not list the features.
+  // the feature answers 403 before any other work. `GET /wallet/config` also answers the feature switches under
+  // `features`; the packages learn that a feature is off from this code, and read `features` only where a request to
+  // a switched-off route must not be sent at all (`walletManagement` in a password change).
   | 'WalletFeatureDisabled'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
@@ -345,8 +348,9 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     userMessage,
     retryable,
     ...(typeof prepareId === 'string' ? { prepareId } : {}),
-    ...(Number.isSafeInteger(min) ? { min } : {}),
-    ...(Number.isSafeInteger(max) ? { max } : {}),
+    // Fee rate bounds are multiples of 0.1 sat/vB (the lowest is 0.1), not whole numbers.
+    ...(typeof min === 'number' && Number.isFinite(min) ? { min } : {}),
+    ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
   };
 }
 
@@ -529,6 +533,11 @@ export interface WalletFamilies {
 /** `GET /wallet/config` (public). */
 export interface WalletConfig {
   families: WalletFamilies;
+  /**
+   * The feature switches of wallet-api (`walletFeatures`), each true while the feature is offered, for example
+   * `walletManagement`. Absent from an older wallet-api; a feature it does not name is unknown, not off.
+   */
+  features?: Partial<Record<string, boolean>>;
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------
@@ -881,7 +890,7 @@ export interface WalletBitcoinCancelPrepare {
   refund: number;
   /** Satoshis; the fee of the replacement. */
   fee: number;
-  /** sat/vB, rounded up. */
+  /** sat/vB: the fee over `vsize`, rounded up to the next 0.1. */
   feeRate: number;
   /** Upper bound of the virtual size of the signed replacement. */
   vsize: number;
@@ -928,7 +937,7 @@ export interface WalletBitcoinAccount {
   receiveAddressReused?: boolean;
 }
 
-/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
+/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). sat/vB in steps of 0.1 (at least 0.1) for 1, 6 and 144 blocks. */
 export interface WalletBitcoinFees {
   blockchain: WalletBitcoinBlockchain;
   /**
@@ -944,6 +953,7 @@ export interface WalletBitcoinFees {
   syncedAt?: string | null;
   /** True when the estimates are older than 2 minutes. Always sent, optional like `syncedAt`. */
   stale?: boolean;
+  /** sat/vB, multiples of 0.1 of at least 0.1 (the relay minimum of Bitcoin Core since 29.1). */
   rates: { fast: number; normal: number; slow: number };
   /**
    * Feature `customFeeRate` of wallet-api: the bounds of `feeRateSatPerVb` in prepare, from these rates. Absent while
@@ -952,9 +962,9 @@ export interface WalletBitcoinFees {
   custom?: WalletBitcoinFeeRateLimits;
 }
 
-/** The integer bounds of a custom fee rate in sat/vB, both included (feature `customFeeRate` of wallet-api). */
+/** The bounds of a custom fee rate in sat/vB (multiples of 0.1), both included (feature `customFeeRate` of wallet-api). */
 export interface WalletBitcoinFeeRateLimits {
-  /** The relay minimum, 1 sat/vB. */
+  /** The relay minimum, 0.1 sat/vB. */
   min: number;
   /** Five times the `fast` rate, at least 10 and at most 1000 sat/vB. */
   max: number;
@@ -1035,6 +1045,24 @@ export interface WalletBitcoinPrepare {
    * is off or no price is stored. For display only: it is no part of the checks of the PSBT.
    */
   fiat?: WalletBitcoinPrepareFiat;
+  /**
+   * Only when the payment spends an unconfirmed output (`includeUnconfirmed`): the part of `fee` that pays for its
+   * unconfirmed ancestors, so the payment and those ancestors together pay `feeRate` (child pays for parent).
+   */
+  packageFee?: WalletBitcoinPackageFee;
+}
+
+/** `packageFee` of a prepared payment that spends unconfirmed outputs. */
+export interface WalletBitcoinPackageFee {
+  /** Sats in `fee` for the unconfirmed ancestors; 0 when they pay `feeRate` already. At most `feeRate × ancestorVsize`. */
+  fee: number;
+  /**
+   * Unconfirmed transactions the payment depends on, itself not counted (mempool policy: at most 24); 0 (with `fee` and
+   * `ancestorVsize` 0) when none was found after all, for example a parent confirmed meanwhile.
+   */
+  ancestorCount: number;
+  /** vB of the ancestors `fee` pays for; 0 when `fee` is 0. */
+  ancestorVsize: number;
 }
 
 /** The values of a prepared payment in one currency: decimal strings with 2 decimals, rounded half-up. */
@@ -1714,8 +1742,9 @@ export interface WalletUltraAccount {
 
 /**
  * `POST /wallet/ultra/:blockchain/prepare` (bearer): exactly one of `amount` (integer sats as a decimal string) and
- * `sendAll: true`; `feeRate` a choice (default `normal`) or integer sat/vB. 409 `AccountSyncPending` (with `Retry-After`)
- * until the account is scanned and synced; the other answers are those of the Bitcoin `prepare`.
+ * `sendAll: true`; `feeRate` a choice (default `normal`) or sat/vB in steps of 0.1 from 0.1 to 1000. 409
+ * `AccountSyncPending` (with `Retry-After`) until the account is scanned and synced; the other answers are those of the
+ * Bitcoin `prepare`.
  */
 export type WalletUltraPrepareRequest = {
   id: string;
@@ -1738,7 +1767,7 @@ export interface WalletUltraPrepare {
   /** Sats reaching the destination. */
   amount: number;
   fee: number;
-  /** sat/vB. */
+  /** sat/vB in steps of 0.1 (at least 0.1). */
   feeRate: number;
   /** 0 without a change output. */
   change: number;

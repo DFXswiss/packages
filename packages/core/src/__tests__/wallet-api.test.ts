@@ -642,16 +642,33 @@ describe('walletApiRefusal', () => {
     });
   });
 
-  it('reads the integer bounds of FeeRateOutOfRange (feature customFeeRate), and nothing else under their names', () => {
+  it('reads the bounds of FeeRateOutOfRange (feature customFeeRate), 0.1 included, and nothing else under their names', () => {
     const sentence = 'This fee rate is not possible right now. Please enter a fee rate within the limits shown.';
     expect(
       walletApiRefusal(
-        new ApiException(422, 'FeeRateOutOfRange', 'FeeRateOutOfRange', undefined, false, undefined, sentence, 1, 15),
+        new ApiException(
+          422,
+          'FeeRateOutOfRange',
+          'FeeRateOutOfRange',
+          undefined,
+          false,
+          undefined,
+          sentence,
+          0.1,
+          12.5,
+        ),
       ),
-    ).toEqual({ statusCode: 422, code: 'FeeRateOutOfRange', userMessage: sentence, retryable: false, min: 1, max: 15 });
+    ).toEqual({
+      statusCode: 422,
+      code: 'FeeRateOutOfRange',
+      userMessage: sentence,
+      retryable: false,
+      min: 0.1,
+      max: 12.5,
+    });
     for (const [min, max] of [
       ['1', '15'],
-      [1.5, Number.NaN],
+      [Number.POSITIVE_INFINITY, Number.NaN],
       [null, undefined],
     ]) {
       expect(

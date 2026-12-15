@@ -30,6 +30,8 @@ export class FakeWalletServer {
   candidates: Json = { candidates: [], complete: true };
   /** The last password change wallet-api took. */
   passwordChange?: Json;
+  /** `features` of `GET config`; undefined answers the config of an older wallet-api, without `features`. */
+  features?: Record<string, boolean>;
 
   readonly api: WalletApi;
 
@@ -79,6 +81,10 @@ export class FakeWalletServer {
     }
     const data = body ? (JSON.parse(body) as Json) : {};
 
+    if (route === 'GET config') {
+      const families = { bitcoin: true, spark: false, evm: false };
+      return this.answer(200, this.features ? { families, features: this.features } : { families });
+    }
     if (route === 'GET seed')
       return this.answer(200, { seedProtection: this.seedProtection, walletSeed: this.walletSeed });
     if (route === 'POST seed') {

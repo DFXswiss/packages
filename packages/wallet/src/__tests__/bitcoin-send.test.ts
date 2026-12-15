@@ -375,8 +375,41 @@ describe('BitcoinSend', () => {
   it('refuses an invalid explicit fee rate before calling the server', async () => {
     const api = fakeApi(serverPrepare());
     const send = sender(api);
-    await expect(send.prepare({ ...PARAMS, feeRateSatPerVb: 0.5 })).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    for (const feeRateSatPerVb of [0, 0.05, 0.15, 1000.1, Number.NaN]) {
+      await expect(send.prepare({ ...PARAMS, feeRateSatPerVb })).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    }
     expect(api.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  it('prepares with an explicit fee rate below 1 sat/vB and checks the fee in 0.1 sat/vB steps', async () => {
+    // One input, one output: 110 vB. 0.1 sat/vB pays ceil(11) = 11 sat, 0.2 pays 22, 0.3 pays 33.
+    for (const [rate, fee] of [
+      [0.1, 11],
+      [0.2, 22],
+      [0.3, 33],
+    ]) {
+      const api = fakeApi(singlePrepare({ fee, feeRate: rate }));
+      const prepared = await sender(api).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: rate });
+      expect(api.bitcoinPrepare).toHaveBeenCalledWith(
+        'BitcoinRegtest',
+        expect.objectContaining({ feeRateSatPerVb: rate }),
+        undefined,
+      );
+      expect(prepared.feeRate).toEqual({ satPerVb: rate, exact: true });
+      expect(prepared.summary.fee).toBe(BigInt(fee));
+    }
+    // A fee below the rate for the vsize, or above it, is still refused.
+    for (const fee of [9, 13]) {
+      const api = fakeApi(singlePrepare({ fee, feeRate: 0.1 }));
+      await expect(sender(api).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 0.1 })).rejects.toMatchObject({
+        code: 'prepare-mismatch',
+      });
+    }
+    // Another rate than the requested one is refused as well.
+    const other = fakeApi(singlePrepare({ fee: 22, feeRate: 0.2 }));
+    await expect(sender(other).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 0.1 })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
   });
 
   it('requires a confirm callback', async () => {
@@ -552,7 +585,7 @@ describe('BitcoinSend', () => {
   });
 
   it('accepts a fees() class rate above 1000 sat/vB and bounds the fee by it, not by 1000', async () => {
-    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 1..1000.
+    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 0.1..1000.
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
@@ -574,22 +607,45 @@ describe('BitcoinSend', () => {
       code: 'prepare-mismatch',
     });
 
-    // The explicit request rate stays limited to 1..1000, before the server is called.
+    // The explicit request rate stays limited to 0.1..1000, before the server is called.
     const explicit = fakeApi(singlePrepare({ fee: 132_000, feeRate: 1200, input: 1_000_000 }));
     const tooHigh = sender(explicit).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 1001 });
     await expect(tooHigh).rejects.toMatchObject({ code: 'invalid-fee-rate' });
     expect(explicit.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
-  it('refuses a fractional fees() class rate', async () => {
-    const api = fakeApi(serverPrepare());
-    api.bitcoinFees.mockResolvedValueOnce({
-      blockchain: 'BitcoinRegtest',
-      source: 'sync',
-      unit: 'sat/vB',
-      rates: { fast: 5, normal: 2.5, slow: 1 },
+  it('refuses a fees() class rate that is no multiple of 0.1 sat/vB', async () => {
+    for (const normal of [2.55, 0.05, 0]) {
+      const api = fakeApi(serverPrepare());
+      api.bitcoinFees.mockResolvedValueOnce({
+        blockchain: 'BitcoinRegtest',
+        source: 'sync',
+        unit: 'sat/vB',
+        rates: { fast: 5, normal, slow: 0.1 },
+      });
+      await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    }
+  });
+
+  it('bounds the fee by a fees() class rate below 1 sat/vB', async () => {
+    const quiet = (api: ReturnType<typeof fakeApi>) =>
+      api.bitcoinFees.mockResolvedValue({
+        blockchain: 'BitcoinRegtest',
+        source: 'sync',
+        unit: 'sat/vB',
+        rates: { fast: 2.5, normal: 0.7, slow: 0.2 },
+      });
+    const honest = fakeApi(singlePrepare({ fee: 22, feeRate: 0.2 }));
+    quiet(honest);
+    const prepared = await sender(honest).prepare({ ...SINGLE_PARAMS, feeRate: 'slow' });
+    expect(prepared.feeRate).toEqual({ satPerVb: 0.2, exact: false });
+    expect(prepared.summary.fee).toBe(22n);
+    // 0.3 sat/vB is above the slow class of 0.2.
+    const above = fakeApi(singlePrepare({ fee: 33, feeRate: 0.3 }));
+    quiet(above);
+    await expect(sender(above).prepare({ ...SINGLE_PARAMS, feeRate: 'slow' })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
     });
-    await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
   });
 
   it('retries a lost submit answer with the same prepareId and never prepares again', async () => {
@@ -1313,6 +1369,96 @@ describe('verifyBitcoinPrepare', () => {
         'invalid-amount',
       );
     }
+  });
+});
+
+describe('verifyBitcoinPrepare with unconfirmed parents (child pays for parent)', () => {
+  // A parent of 150 vB that pays 0 sat/vB: at 2 sat/vB the payment adds 300 sat for it (442 + 300 = 742 sat).
+  const PACKAGE = { fee: 300, ancestorCount: 1, ancestorVsize: 150 };
+  const withParent = (fee = 742, packageFee: unknown = PACKAGE) =>
+    ({ ...serverPrepare({ fee }), packageFee }) as WalletBitcoinPrepare;
+
+  it('accepts the fee for unconfirmed parents of a request that allowed unconfirmed outputs', () => {
+    expect(verifyBitcoinPrepare(ring(), withParent(), expected({ includeUnconfirmed: true })).fee).toBe(742n);
+    // A parent that pays the rate itself: nothing added.
+    const none = { fee: 0, ancestorCount: 1, ancestorVsize: 0 };
+    expect(verifyBitcoinPrepare(ring(), withParent(442, none), expected({ includeUnconfirmed: true })).fee).toBe(442n);
+    // No unconfirmed ancestor found at all (its parent confirmed meanwhile): nothing added, and accepted.
+    const noAncestor = { fee: 0, ancestorCount: 0, ancestorVsize: 0 };
+    expect(verifyBitcoinPrepare(ring(), withParent(442, noAncestor), expected({ includeUnconfirmed: true })).fee).toBe(
+      442n,
+    );
+  });
+
+  it('refuses the same fee without the fee for parents, or for a request without unconfirmed outputs', () => {
+    expectCode(() => verifyBitcoinPrepare(ring(), serverPrepare({ fee: 742 }), expected()), 'prepare-mismatch');
+    expectCode(
+      () => verifyBitcoinPrepare(ring(), serverPrepare({ fee: 742 }), expected({ includeUnconfirmed: true })),
+      'prepare-mismatch',
+    );
+    expectCode(() => verifyBitcoinPrepare(ring(), withParent(), expected()), 'prepare-mismatch');
+  });
+
+  it('refuses a fee for parents above the rate times their vsize, or one the PSBT does not pay', () => {
+    const allowed = expected({ includeUnconfirmed: true });
+    // 2 sat/vB × 100 vB = 200 < 300.
+    expectCode(
+      () => verifyBitcoinPrepare(ring(), withParent(742, { ...PACKAGE, ancestorVsize: 100 }), allowed),
+      'prepare-mismatch',
+    );
+    // Reported, but not in the PSBT's fee.
+    expectCode(() => verifyBitcoinPrepare(ring(), withParent(442), allowed), 'prepare-mismatch');
+    // More in the PSBT's fee than reported.
+    expectCode(() => verifyBitcoinPrepare(ring(), withParent(1_042), allowed), 'prepare-mismatch');
+  });
+
+  it('refuses a fee for parents beyond the mempool limits or of another shape', () => {
+    const allowed = expected({ includeUnconfirmed: true });
+    for (const packageFee of [
+      { ...PACKAGE, ancestorCount: 25 },
+      // No ancestor, but a fee or a vsize for one.
+      { fee: 300, ancestorCount: 0, ancestorVsize: 150 },
+      { fee: 0, ancestorCount: 0, ancestorVsize: 150 },
+      { ...PACKAGE, ancestorVsize: 101_001 },
+      { ...PACKAGE, fee: -1 },
+      { ...PACKAGE, fee: 300.5 },
+      { ...PACKAGE, fee: '300' },
+    ]) {
+      expectCode(() => verifyBitcoinPrepare(ring(), withParent(742, packageFee), allowed), 'prepare-mismatch');
+    }
+  });
+
+  it('bounds the fee for parents at a fractional rate in whole 0.1 sat/vB steps, as wallet-api computes it', () => {
+    // The payment: 221 vB (220 with 71-byte signatures). At 0.5 sat/vB its own fee lies in floor(0.5 × 220) = 110 ..
+    // ceil(0.5 × 221) = 111. A 141 vB parent paying nothing lacks ceil(0.5 × 141) = ceil(70.5) = 71 sat.
+    const half = expected({ feeRate: { satPerVb: 0.5, exact: true }, includeUnconfirmed: true });
+    const at = (rate: number, fee: number, packageFee: unknown) =>
+      ({ ...serverPrepare({ fee, feeRate: rate }), packageFee }) as WalletBitcoinPrepare;
+    const parent = (fee: number, ancestorVsize: number) => ({ fee, ancestorCount: 1, ancestorVsize });
+    expect(verifyBitcoinPrepare(ring(), at(0.5, 111 + 71, parent(71, 141)), half).fee).toBe(182n);
+    expect(verifyBitcoinPrepare(ring(), at(0.5, 110 + 71, parent(71, 141)), half).fee).toBe(181n);
+    expectCode(() => verifyBitcoinPrepare(ring(), at(0.5, 112 + 72, parent(72, 141)), half), 'prepare-mismatch');
+    // 2.3 sat/vB: own fee floor(2.3 × 220) = 506 .. ceil(2.3 × 221) = ceil(508.3) = 509; a 100 vB parent paying 100 sat
+    // lacks 230 − 100 = 130 sat (2.3 × 100 is 229.99999999999997 in floating point; the steps give exactly 230).
+    const rate23 = expected({ feeRate: { satPerVb: 2.3, exact: true }, includeUnconfirmed: true });
+    expect(verifyBitcoinPrepare(ring(), at(2.3, 509 + 130, parent(130, 100)), rate23).fee).toBe(639n);
+    // The device allows up to ceil(2.3 × 100) = 230 for 100 vB of parents, never 231.
+    expect(verifyBitcoinPrepare(ring(), at(2.3, 509 + 230, parent(230, 100)), rate23).fee).toBe(739n);
+    expectCode(() => verifyBitcoinPrepare(ring(), at(2.3, 509 + 231, parent(231, 100)), rate23), 'prepare-mismatch');
+    // 1.1 × 100 is 110.00000000000001 in floating point: the bound for 100 vB of parents is 110 sat, not 111. Own fee
+    // at 1.1 sat/vB: floor(1.1 × 220) = 242 .. ceil(1.1 × 221) = ceil(243.1) = 244.
+    expect(1.1 * 100).toBeGreaterThan(110);
+    const rate11 = expected({ feeRate: { satPerVb: 1.1, exact: true }, includeUnconfirmed: true });
+    expect(verifyBitcoinPrepare(ring(), at(1.1, 244 + 110, parent(110, 100)), rate11).fee).toBe(354n);
+    expectCode(() => verifyBitcoinPrepare(ring(), at(1.1, 244 + 111, parent(111, 100)), rate11), 'prepare-mismatch');
+  });
+
+  it('passes includeUnconfirmed to the check of a send', async () => {
+    const api = fakeApi(withParent());
+    const prepared = await sender(api).prepare({ ...PARAMS, includeUnconfirmed: true });
+    expect(prepared.summary.fee).toBe(742n);
+    expect(prepared.prepare.packageFee).toEqual(PACKAGE);
+    await expect(sender(fakeApi(withParent())).prepare(PARAMS)).rejects.toMatchObject({ code: 'prepare-mismatch' });
   });
 });
 
