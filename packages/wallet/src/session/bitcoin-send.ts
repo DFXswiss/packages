@@ -503,6 +503,28 @@ export class BitcoinSend {
       throw new WalletError('confirm-required', 'send() needs a confirm callback that shows the payment');
     }
     const prepared = await this.prepare(params);
+    return this.confirmSignSubmit(
+      prepared,
+      confirm,
+      () => (this.options.keys ? this.sign(prepared) : this.signAsync(prepared)),
+      'The payment was not confirmed',
+    );
+  }
+
+  /**
+   * The one confirmation point of every transaction this class signs (`send`, `cancelPayment`, `speedUp`): `confirm`
+   * with the verified `prepared` (the app shows it; `true` signs, anything else declines) → `sign` → `submit`. A
+   * decline throws `WalletError('send-cancelled', declined)`; a decline, a throwing `confirm` and a failed signature
+   * release the prepare on wallet-api first, so its coins are free at once and nothing can be submitted. Once signed, a
+   * failure of the submit is a {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with
+   * `submit()`. A check that must hold for every signature of this wallet belongs here, so each of them gets it.
+   */
+  private async confirmSignSubmit<P extends SubmittableBitcoinPayment>(
+    prepared: P,
+    confirm: (prepared: P) => boolean | Promise<boolean>,
+    sign: () => SignedBitcoinTransaction | Promise<SignedBitcoinTransaction>,
+    declined: string,
+  ): Promise<WalletBitcoinSubmitResponse & { prepared: P; signed: SignedBitcoinTransaction }> {
     let confirmed: boolean;
     try {
       confirmed = (await confirm(prepared)) === true;
@@ -513,11 +535,11 @@ export class BitcoinSend {
     if (!confirmed) {
       // Declined: nothing is signed, and its coins are free again at once.
       await this.release(prepared.prepare.prepareId);
-      throw new WalletError('send-cancelled', 'The payment was not confirmed');
+      throw new WalletError('send-cancelled', declined);
     }
     let signed: SignedBitcoinTransaction;
     try {
-      signed = this.options.keys ? this.sign(prepared) : await this.signAsync(prepared);
+      signed = await sign();
     } catch (error) {
       // Not signed (for example `txid-mismatch`): nothing can be submitted, so its coins are released as well.
       await this.release(prepared.prepare.prepareId);
@@ -570,26 +592,7 @@ export class BitcoinSend {
       throw new WalletError('confirm-required', 'cancelPayment() needs a confirm callback that shows the fee');
     }
     const prepared = await this.prepareCancel(txid, options);
-    let confirmed: boolean;
-    try {
-      confirmed = (await confirm(prepared)) === true;
-    } catch (error) {
-      await this.release(prepared.prepare.prepareId);
-      throw error;
-    }
-    if (!confirmed) {
-      await this.release(prepared.prepare.prepareId);
-      throw new WalletError('send-cancelled', 'The cancellation was not confirmed');
-    }
-    let signed: SignedBitcoinTransaction;
-    try {
-      signed = this.sign(prepared);
-    } catch (error) {
-      await this.release(prepared.prepare.prepareId);
-      throw error;
-    }
-    const result = await this.submit(prepared, signed);
-    return { ...result, prepared, signed };
+    return this.confirmSignSubmit(prepared, confirm, () => this.sign(prepared), 'The cancellation was not confirmed');
   }
 }
 
