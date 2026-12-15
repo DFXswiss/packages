@@ -130,7 +130,15 @@ jobs:
               // the workspace packages only (glob: * stops at /, so packages/wallet/scripts/kat is left out)
               const files = git("ls-files", ":(glob)packages/*/package.json").split("\n").filter(Boolean);
               const merged = Object.fromEntries(files.map((f) => [f, JSON.parse(fs.readFileSync(f, "utf8"))]));
-              const develop = Object.fromEntries(files.map((f) => [f, JSON.parse(git("show", `origin/develop:${f}`))]));
+              // a manifest that origin/develop lacks counts as having no version there
+              const atDevelop = (f) => {
+                try {
+                  return JSON.parse(execFileSync("git", ["show", `origin/develop:${f}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+                } catch {
+                  return {};
+                }
+              };
+              const develop = Object.fromEntries(files.map((f) => [f, atDevelop(f)]));
               const kept = {};
               for (const f of files) {
                 const [ahead, own] = [develop[f].version, merged[f].version];
