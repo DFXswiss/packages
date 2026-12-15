@@ -29,6 +29,7 @@ import {
   describeBitcoinPsbt,
   signBitcoinPsbt,
 } from '../signing/bitcoin-psbt';
+import * as psbtSigning from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction, type FundingTransaction } from './bitcoin-funding';
 
@@ -1877,6 +1878,39 @@ describe.each([
     ).rejects.toBe(cancelled);
     expect(rejected.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', rejected.out.prepareId, 'session');
     expect(rejected.bitcoinSubmit).not.toHaveBeenCalled();
+    // The PSBT changed from inside the gate, after the device computed the txid it confirms: the signature goes only
+    // through sign() and takeConfirmation, so no key signs, the speed-up is released and nothing is submitted (the
+    // replacement of an outgoing payment and the child that pays for a parent).
+    for (const direction of ['outgoing', 'incoming'] as const) {
+      const swapped = fakeApi(ring);
+      const target = direction === 'outgoing' ? out : { direction, txid: parentTxid() };
+      const options =
+        direction === 'outgoing' ? { feeRateSatPerVb: 10 } : { feeRateSatPerVb: 5, addresses: [receive(ring, 1)] };
+      const own = direction === 'outgoing' ? swapped.out : swapped.child;
+      const other = direction === 'outgoing' ? swapped.child.psbt : swapped.out.psbt;
+      let shown: PreparedBitcoinSpeedUp | undefined;
+      const review = (prepared: PreparedBitcoinSpeedUp) => {
+        shown = prepared;
+        return true;
+      };
+      const swap = jest.fn(async () => {
+        const held = shown as unknown as { prepare: { psbt: string } };
+        held.prepare = { ...held.prepare, psbt: other };
+        return confirmation;
+      });
+      const signPsbt = jest.spyOn(psbtSigning, 'signBitcoinPsbt');
+      try {
+        await expect(gated(swapped, swap).speedUp(target, review, options)).rejects.toMatchObject({
+          code: 'confirmation-required',
+        });
+        expect(swap).toHaveBeenCalledTimes(1);
+        expect(signPsbt).not.toHaveBeenCalled();
+        expect(swapped.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', own.prepareId, 'session');
+        expect(swapped.bitcoinSubmit).not.toHaveBeenCalled();
+      } finally {
+        signPsbt.mockRestore();
+      }
+    }
   });
 
   it('speeds up a payment that was sped up before, through its proven chain of versions', async () => {

@@ -16,7 +16,7 @@ import {
   type TransactionConfirmer,
 } from '../index';
 import type { PasskeyCeremonies } from '../passkey/ceremonies';
-import type { PreparedBitcoinCancel, PreparedBitcoinSend } from '../session/bitcoin-send';
+import type { PreparedBitcoinCancel, PreparedBitcoinSend, PreparedBitcoinSpeedUp } from '../session/bitcoin-send';
 import * as psbtSigning from '../signing/bitcoin-psbt';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import { base64UrlEncode } from '../util/bytes';
@@ -63,7 +63,10 @@ function fakeApi() {
   };
 }
 
-/** A BitcoinSend whose prepare, prepareCancel and sign are stand-ins, so only the order of the flow is under test. */
+/**
+ * A BitcoinSend whose prepare, prepareCancel, prepareSpeedUp and sign are stand-ins, so only the order of the flow is
+ * under test.
+ */
 function setup(gate?: TransactionConfirmer) {
   const api = fakeApi();
   const order: string[] = [];
@@ -84,6 +87,11 @@ function setup(gate?: TransactionConfirmer) {
   });
   jest.spyOn(send, 'prepare').mockImplementation(async () => prepared());
   jest.spyOn(send, 'prepareCancel').mockImplementation(async () => prepared() as unknown as PreparedBitcoinCancel);
+  jest
+    .spyOn(send, 'prepareSpeedUp')
+    .mockImplementation(
+      async (target) => ({ ...prepared(), direction: target.direction }) as unknown as PreparedBitcoinSpeedUp,
+    );
   const sign = jest.spyOn(send, 'sign').mockImplementation(() => {
     order.push('sign');
     return SIGNED;
@@ -98,13 +106,17 @@ function setup(gate?: TransactionConfirmer) {
 const PARAMS = { addresses: ['a'], changeAddress: 'c', destination: 'd', amount: 1000 };
 
 describe('BitcoinSend with a passkey gate', () => {
-  it('runs the gate after the review and before the signature, and sends its confirmation (payment and cancellation)', async () => {
-    for (const flow of ['send', 'cancel'] as const) {
+  it('runs the gate after the review and before the signature, and sends its confirmation (every flow that signs)', async () => {
+    // The speed-up in both directions: the replacement of an outgoing payment and the child that pays for a parent.
+    for (const flow of ['send', 'cancel', 'outgoing', 'incoming'] as const) {
       const gate = jest.fn(async () => CONFIRMATION);
-      const { api, send, confirm, order } = setup(gate);
+      const { api, send, sign, confirm, order } = setup(gate);
       if (flow === 'send') await send.send(PARAMS, confirm);
-      else await send.cancelPayment('f'.repeat(64), confirm);
+      else if (flow === 'cancel') await send.cancelPayment('f'.repeat(64), confirm);
+      else await send.speedUp({ direction: flow, txid: 'f'.repeat(64) }, confirm, { feeRateSatPerVb: 10 });
+      // Signed through sign() (and with it takeConfirmation), never past it.
       expect(order).toEqual(['review', 'gate', 'sign']);
+      expect(sign).toHaveBeenCalledTimes(1);
       // The gate gets the txid this device computed from the PSBT it checked.
       expect(gate).toHaveBeenCalledWith(PAYMENT);
       expect(api.bitcoinSubmit).toHaveBeenCalledWith(
