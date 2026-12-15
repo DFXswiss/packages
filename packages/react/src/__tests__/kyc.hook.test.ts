@@ -18,6 +18,7 @@ import {
   KycStepType,
   TaxEntityCriterion,
   TaxEntityType,
+  TaxTinRequirement,
   TfaLevel,
   useKyc,
 } from '../index';
@@ -54,7 +55,11 @@ afterAll(() => {
 });
 
 const individual: KycTaxResidenceData = {
-  taxResidences: [{ country: { id: 41 } }, { country: { id: 276 }, tin: '12345678901' }],
+  taxResidences: [
+    { country: { id: 41 } },
+    { country: { id: 276 }, tin: '12345678901' },
+    { country: { id: 40 }, noTin: true },
+  ],
   birthday: '1990-04-01',
   confirmed: true,
 };
@@ -265,5 +270,9 @@ describe('useKyc', () => {
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.reject(new Error('empty')) });
 
     await expect(useKyc().cancelStep(CODE, TAX_URL)).resolves.toBeUndefined();
+  });
+
+  it('exports the TIN rule of a country with the values of the API', () => {
+    expect(Object.values(TaxTinRequirement)).toEqual(['Required', 'Optional', 'NotIssued']);
   });
 });

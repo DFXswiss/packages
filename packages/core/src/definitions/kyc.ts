@@ -500,9 +500,12 @@ export interface KycTaxResidenceInfo {
 
 export interface KycTaxResidenceEntry {
   country: { id: number };
-  // required when the country requires one (Country.tinRequired), optional when it only accepts one
-  // (Country.tinAccepted), never given otherwise; a given TIN matches the country's format (Country.tinFormat)
+  // the TIN rule of the country is Country.tinIndividual for individuals and controlling persons, Country.tinEntity
+  // for entities. Required: tin is given. Optional: exactly one of tin and noTin is given. NotIssued: neither is given.
+  // A given TIN matches the country's format (Country.tinFormat).
   tin?: string;
+  // "no TIN received": only where the rule is Optional and no tin is given
+  noTin?: true;
 }
 
 export interface KycTaxAddress {

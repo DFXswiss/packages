@@ -1,5 +1,15 @@
 export const CountryUrl = { get: 'country' };
 
+// whether a TIN is asked for a tax residence in a country
+export enum TaxTinRequirement {
+  // a TIN must be given
+  REQUIRED = 'Required',
+  // either a TIN or "no TIN received" (KycTaxResidenceEntry.noTin) is given
+  OPTIONAL = 'Optional',
+  // the country issues no TIN: none is asked or sent
+  NOT_ISSUED = 'NotIssued',
+}
+
 export interface Country {
   id: number;
   symbol: string;
@@ -11,11 +21,10 @@ export interface Country {
   cardAllowed: boolean;
   cryptoAllowed: boolean;
   kycOrganizationAllowed: boolean;
-  // a tax residence in this country must be declared with a TIN; implies tinAccepted
-  tinRequired: boolean;
-  // a TIN may be given for a tax residence in this country: required (tinRequired), voluntary (not tinRequired, may
-  // stay empty) or, when false, not asked (no TIN is sent)
-  tinAccepted: boolean;
+  // TIN rule for a tax residence of an individual in this country; controlling persons follow it as well
+  tinIndividual: TaxTinRequirement;
+  // TIN rule for a tax residence of an entity in this country
+  tinEntity: TaxTinRequirement;
   // regular expression a TIN of this country must match as a whole, ignoring whitespace and case; null: no format check
   tinFormat: string | null;
   // description of the expected TIN format

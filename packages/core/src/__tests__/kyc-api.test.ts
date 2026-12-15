@@ -12,6 +12,7 @@ import {
   TaxEntityCriteria,
   TaxEntityCriterion,
   TaxEntityType,
+  TaxTinRequirement,
   TfaLevel,
   TransactionError,
   buildKycUrl,
@@ -340,23 +341,20 @@ describe('client.kyc through the package root', () => {
       cardAllowed: true,
       cryptoAllowed: true,
       kycOrganizationAllowed: true,
-      tinRequired: false,
-      tinAccepted: false,
+      tinIndividual: TaxTinRequirement.NOT_ISSUED,
+      tinEntity: TaxTinRequirement.NOT_ISSUED,
       tinFormat: null,
       tinFormatDescription: null,
       ...tin,
     });
     const countries: Country[] = [
-      // required: TIN field shown and filled
       country(276, 'DE', {
-        tinRequired: true,
-        tinAccepted: true,
+        tinIndividual: TaxTinRequirement.REQUIRED,
+        tinEntity: TaxTinRequirement.OPTIONAL,
         tinFormat: '^\\d{11}$',
         tinFormatDescription: '11 digits',
       }),
-      // voluntary: TIN field shown, may stay empty, a given TIN is checked against tinFormat
-      country(40, 'AT', { tinAccepted: true, tinFormat: '^\\d{9}$', tinFormatDescription: '9 digits' }),
-      // not asked: no TIN field, none sent
+      country(40, 'AT', { tinIndividual: TaxTinRequirement.OPTIONAL, tinEntity: TaxTinRequirement.REQUIRED }),
       country(41, 'CH', {}),
     ];
     const { client, fetchFn } = createClient(countries);
@@ -364,10 +362,31 @@ describe('client.kyc through the package root', () => {
     const result = await client.country.list();
 
     expect(fetchFn.mock.calls[0][0]).toBe(`${API}/country`);
-    expect(result.map(({ symbol, tinRequired, tinAccepted }) => [symbol, tinRequired, tinAccepted])).toEqual([
-      ['DE', true, true],
-      ['AT', false, true],
-      ['CH', false, false],
+    expect(result.map(({ symbol, tinIndividual, tinEntity }) => [symbol, tinIndividual, tinEntity])).toEqual([
+      ['DE', 'Required', 'Optional'],
+      ['AT', 'Optional', 'Required'],
+      ['CH', 'NotIssued', 'NotIssued'],
+    ]);
+  });
+
+  it('sends a TIN, "no TIN received" or neither per tax residence', async () => {
+    const data: KycTaxResidenceData = {
+      taxResidences: [
+        { country: { id: 276 }, tin: '12345678901' },
+        { country: { id: 40 }, noTin: true },
+        { country: { id: 41 } },
+      ],
+      birthday: '1990-04-01',
+      confirmed: true,
+    };
+    const { client, fetchFn } = createClient({});
+
+    await client.kyc.setTaxResidenceData(CODE, TAX_URL, data);
+
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body).taxResidences).toEqual([
+      { country: { id: 276 }, tin: '12345678901' },
+      { country: { id: 40 }, noTin: true },
+      { country: { id: 41 } },
     ]);
   });
 
@@ -453,6 +472,7 @@ describe('KYC definitions', () => {
       'ArrangementOther',
     ]);
     expect([MaxTaxResidences, MaxControllingPersons, MaxTinLength]).toEqual([10, 20, 64]);
+    expect(Object.values(TaxTinRequirement)).toEqual(['Required', 'Optional', 'NotIssued']);
   });
 
   it('mirrors the quote error of a missing tax self-certification', () => {
