@@ -1584,7 +1584,11 @@ describe.each([
     const gate = jest.fn(async () => confirmation);
     const out = { direction: 'outgoing' as const, txid: paymentTxid() };
     const result = await gated(api, gate).speedUp(out, () => true, { feeRateSatPerVb: 10 });
-    expect(gate).toHaveBeenCalledWith({ blockchain: 'BitcoinRegtest', prepareId: api.out.prepareId, txid: api.out.txid });
+    expect(gate).toHaveBeenCalledWith({
+      blockchain: 'BitcoinRegtest',
+      prepareId: api.out.prepareId,
+      txid: api.out.txid,
+    });
     expect(api.bitcoinSubmit).toHaveBeenCalledWith(
       'BitcoinRegtest',
       { prepareId: api.out.prepareId, transactionHex: result.signed.hex, confirmation },
