@@ -21,7 +21,6 @@ module.exports = [
   'src/hooks/asset.hook.ts',
   'src/hooks/bank-account.hook.ts',
   'src/hooks/fiat.hook.ts',
-  'src/hooks/kyc.hook.ts',
   'src/hooks/sell.hook.ts',
   'src/hooks/support.hook.ts',
   'src/hooks/swap.hook.ts',

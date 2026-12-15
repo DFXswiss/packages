@@ -7,12 +7,10 @@
  * cover it fully, and never add a file to it. New files are gated from their first commit.
  */
 module.exports = [
-  'src/client/KycApi.ts',
   'src/client/SupportApi.ts',
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
   'src/definitions/compliance.ts',
-  'src/definitions/kyc.ts',
   'src/definitions/support.ts',
   'src/definitions/transaction.ts',
   'src/utils.ts',
