@@ -698,6 +698,51 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.
 
+## E-mail and password login
+
+A wallet account may sign in with an e-mail address and a password instead of a passkey (wallet-api switch
+`emailPasswordLogin` in `src/config/environments/<env>.ts` of wallet-api, together with `passwordWallet`; while either
+is off its routes answer 403 `WalletFeatureDisabled`). It is a `password` account without a passkey: its seed is the
+password wallet's seed in exactly the same envelope, and only the sign-in is new. This package has no switch of its own;
+the app decides whether it offers the login.
+
+- The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
+  "dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+  wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
+  salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
+  them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
+  independent of the passphrase slot key and cannot open the seed. The Argon2id output and the HKDF output are wiped
+  once the proof is made.
+- `normalizeEmail(email)` keys the address as wallet-api does (Unicode NFC, trimmed, lower case) and refuses one that is
+  not `local@domain.tld`, holds white space or a control character, or is longer than `EMAIL_MAX_LENGTH` (254)
+  (`invalid-email`).
+- `new EmailPasswordWallet(deps)` takes the `PasswordWalletDeps` (`api`, `bitcoinNetwork`, `env`, `regtestEnvs`,
+  `argon2id`, `kdf`).
+  - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
+    an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
+    loginProof, walletName? }` and sets up the seed with `PasswordWallet.create(password)` (`POST /v1/wallet/seed`).
+    409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
+    signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
+  - `login({ email, password })` sends `POST /v1/wallet/email/prelogin` `{ email }` (the parameters; fake ones for an
+    unknown address), then `POST /v1/wallet/email/login` `{ email, loginProof }`, and opens the seed with
+    `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an unknown
+    address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure after the
+    sign-in signs the session out.
+  - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
+    and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,
+    `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
+  - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
+    `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
+    `slot-auth-failed` before anything is sent), then sends the current login proof as the step-up, a new proof under
+    fresh parameters and the new slots at once (`POST /v1/wallet/email/password` `{ loginProof, kdf, newLoginProof,
+    slots }`). 401 `EmailLoginFailed` and 409 `PassphraseSlotsMismatch` stand; a lock meanwhile ends it with
+    `wallet-locked`.
+- Nothing of the password, the Argon2id output or a key leaves the device or is logged: the requests carry the
+  normalised address, the Argon2id parameters, the proofs and the ciphertexts (`secret-boundary.test.ts`). The public
+  routes (prelogin, register, login) carry no token. There is no reset of a lost password: the recovery words restore
+  the wallet.
+
 ## Wallet management
 
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device

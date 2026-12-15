@@ -226,10 +226,20 @@ export {
 } from './password-wallet/password-wallet';
 export type {
   PasswordChangeAssertion,
+  PasswordChangeCommit,
   PasswordWalletDeps,
   PasswordWalletSession,
   WalletSeedPlaintext,
 } from './password-wallet/password-wallet';
+// E-mail and password accounts (wallet-api `emailPasswordLogin`): a password wallet that signs in without a passkey.
+export {
+  EMAIL_LOGIN_PROOF_INFO,
+  EMAIL_MAX_LENGTH,
+  EmailPasswordWallet,
+  deriveEmailLoginProof,
+  normalizeEmail,
+} from './email-wallet/email-password-wallet';
+export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';

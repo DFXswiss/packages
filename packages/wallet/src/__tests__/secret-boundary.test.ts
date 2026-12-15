@@ -1,13 +1,20 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { HDKey } from '@scure/bip32';
 import { createBase58check } from '@scure/base';
-import { Argon2idFunction, ImportedWallets, PasswordWallet, WalletManagement, deriveSlotKey } from '../index';
+import {
+  Argon2idFunction,
+  EmailPasswordWallet,
+  ImportedWallets,
+  PasswordWallet,
+  WalletManagement,
+  deriveSlotKey,
+} from '../index';
 import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
 import { base64UrlEncode, bytesToHex, concatBytes } from '../util/bytes';
 import { FakeWalletServer, RecordedRequest } from './helpers/fake-wallet-server';
 
-// The security boundary of the new device flows (password wallet, imported seeds under a password, private keys,
-// watch-only keys): no request the package builds carries a password, a key derived from it, the words of a seed, a
+// The security boundary of the new device flows (password wallet, e-mail and password accounts, imported seeds under a
+// password, private keys, watch-only keys): no request the package builds carries a password, a key derived from it, the words of a seed, a
 // private key in any spelling, or a private extended key. Every request goes through the real DfxHttpClient and
 // WalletApi and is checked as it would go out: URL, headers and body. The body is also checked for the field names
 // wallet-api's plaintext guards refuse and for secret-shaped texts.
@@ -228,6 +235,71 @@ describe('secret boundary of the device flows', () => {
       const headers = path === '/v1/wallet/config' ? ['Content-Type'] : ['Authorization', 'Content-Type'];
       expect(Object.keys(request.headers).sort()).toEqual(headers);
       expect(guardFindings(request.body ? JSON.parse(request.body) : undefined)).toEqual([]);
+    }
+  });
+
+  it('sends no password, Argon2id output, key or seed word in the e-mail flows; the public ones carry no token', async () => {
+    const server = new FakeWalletServer();
+    const argon = recordingArgon();
+    const email = new EmailPasswordWallet({ api: server.api, bitcoinNetwork: 'testnet4', argon2id: argon });
+
+    // Register, sign out of memory, sign in again, use the password key, change the password, sign in with the new one.
+    const registered = await email.register({ email: 'User@Example.com', password: PASSWORD, walletName: 'Mine' });
+    const walletWords = registered.keys.mnemonic();
+    registered.wallet.lock();
+    const signedIn = await email.login({ email: 'user@example.com', password: PASSWORD });
+    const imports = new ImportedWallets(
+      { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+      { token: signedIn.token, walletAccountId: signedIn.accountId, slotKey: signedIn.wallet.slotKey() },
+    );
+    await imports.add({ mnemonic: IMPORT_WORDS, passphrase: IMPORT_PASSPHRASE, name: 'Old wallet' });
+    await email.changePassword({
+      wallet: signedIn.wallet,
+      email: 'user@example.com',
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    await expect(email.login({ email: 'user@example.com', password: PASSWORD })).rejects.toMatchObject({
+      code: 'EmailLoginFailed',
+    });
+    const again = await email.login({ email: 'user@example.com', password: NEW_PASSWORD });
+    expect(again.keys.mnemonic()).toBe(walletWords);
+
+    const secrets: (string | Uint8Array)[] = [
+      PASSWORD,
+      NEW_PASSWORD,
+      walletWords,
+      IMPORT_WORDS,
+      IMPORT_PASSPHRASE,
+      ...argon.keys,
+    ];
+    // Proofs (register, login, change: current and new) and slot keys (seed, unlock, re-wrap) all ran Argon2id.
+    expect(argon.keys.length).toBeGreaterThanOrEqual(10);
+    expect(leaks(server.requests, secrets)).toEqual([]);
+    const publicRoutes = new Set([
+      '/v1/wallet/config',
+      '/v1/wallet/email/prelogin',
+      '/v1/wallet/email/register',
+      '/v1/wallet/email/login',
+    ]);
+    const paths = server.requests.map((request) => new URL(request.url).pathname);
+    expect(paths).toEqual(expect.arrayContaining([...publicRoutes, '/v1/wallet/email/password']));
+    for (const request of server.requests) {
+      const path = new URL(request.url).pathname;
+      expect(path.startsWith('/v1/wallet/')).toBe(true);
+      const headers = publicRoutes.has(path) ? ['Content-Type'] : ['Authorization', 'Content-Type'];
+      expect(Object.keys(request.headers).sort()).toEqual(headers);
+      expect(guardFindings(request.body ? JSON.parse(request.body) : undefined)).toEqual([]);
+    }
+    // What the e-mail routes carry: the address, the public parameters, the proofs and the re-wrapped slots.
+    for (const request of server.requests.filter((entry) => entry.url.includes('/v1/wallet/email/'))) {
+      const keys = Object.keys(JSON.parse(request.body as string)).sort();
+      expect([
+        ['email'],
+        ['email', 'kdf', 'loginProof', 'walletName'],
+        ['email', 'loginProof'],
+        ['kdf', 'loginProof', 'newLoginProof', 'slots'],
+      ]).toContainEqual(keys);
     }
   });
 
