@@ -149,6 +149,24 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 
+  it('begins the passkey confirmation of a prepared payment with the wallet session (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const begin: import('../index').WalletTransactionConfirmationBeginResponse = {
+      challenge: 'c',
+      challengeId: 'challenge-id',
+      prepareId: 'p-1',
+      txid: 'ab'.repeat(32),
+    } as import('../index').WalletTransactionConfirmationBeginResponse;
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => begin });
+    await expect(
+      root.useWalletApi('wallet-session').beginBitcoinConfirmation('BitcoinRegtest', 'p-1'),
+    ).resolves.toEqual(begin);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p-1\/confirm\/begin$/);
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
   it('prepares the cancellation of a sent payment with the wallet session (through the package root)', async () => {
     const root = jest.requireActual<typeof import('../index')>('../index');
     const prepared: import('../index').WalletBitcoinCancelPrepare | undefined = undefined;

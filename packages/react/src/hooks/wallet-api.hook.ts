@@ -67,6 +67,7 @@ import {
   WalletImportedSeedList,
   WalletImportedSeedRequest,
   WalletSessionReloadSecret,
+  WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -124,6 +125,16 @@ export interface WalletApiInterface {
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
+   * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
+   * ceremony with `@dfx.swiss/wallet` (`WalletApiAuth.transactionConfirmation` does both); its answer goes to the submit
+   * as `confirmation`.
+   */
+  beginBitcoinConfirmation: (
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+  ) => Promise<WalletTransactionConfirmationBeginResponse>;
   /**
    * Prepares the replacement that cancels an unconfirmed payment of the account (`POST outgoing/:txid/cancel`, feature
    * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
@@ -328,6 +339,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const beginBitcoinConfirmation = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<WalletTransactionConfirmationBeginResponse>({
+        url: WalletApiUrl.bitcoinConfirmBegin(blockchain, prepareId),
+        method: 'POST',
+      }),
     [sessionCall],
   );
 
@@ -633,6 +653,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      beginBitcoinConfirmation,
       prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
@@ -687,6 +708,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      beginBitcoinConfirmation,
       prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
