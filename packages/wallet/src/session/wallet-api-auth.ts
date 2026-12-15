@@ -837,7 +837,7 @@ function checkConfirmationChallenge(
     throw mismatch('The confirmation challenge cannot be read');
   }
   if (challenge.length !== 64) throw mismatch('The confirmation challenge has not 64 bytes');
-  if (!equalBytes(challenge.subarray(32), transactionConfirmationDigest(payment))) {
+  if (!equalBytes(challenge.subarray(-32), transactionConfirmationDigest(payment))) {
     throw mismatch('The confirmation challenge is not bound to this payment');
   }
 }

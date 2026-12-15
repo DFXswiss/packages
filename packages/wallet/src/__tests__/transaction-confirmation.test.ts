@@ -411,10 +411,19 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       { challenge: challengeOf({ ...PAYMENT, txid: 'cd'.repeat(32) }) },
       { challenge: challengeOf({ ...PAYMENT, blockchain: 'Bitcoin' }) },
       { challenge: challengeOf({ ...PAYMENT, prepareId: '88888888-8888-4888-8888-888888888888' }) },
-      // 32 random bytes and any other digest, the digest alone, or a longer challenge.
+      // 32 random bytes and any other digest; the right digest alone, or after 33 or 31 random bytes.
       { challenge: base64UrlEncode(new Uint8Array(Buffer.concat([randomBytes(32), digest]))) },
-      { challenge: base64UrlEncode(new Uint8Array(randomBytes(32))) },
-      { challenge: base64UrlEncode(new Uint8Array(Buffer.concat([randomBytes(33), digest]))) },
+      { challenge: base64UrlEncode(transactionConfirmationDigest(PAYMENT)) },
+      {
+        challenge: base64UrlEncode(
+          new Uint8Array(Buffer.concat([randomBytes(33), transactionConfirmationDigest(PAYMENT)])),
+        ),
+      },
+      {
+        challenge: base64UrlEncode(
+          new Uint8Array(Buffer.concat([randomBytes(31), transactionConfirmationDigest(PAYMENT)])),
+        ),
+      },
       // No challenge that can be read.
       { challenge: '***' },
       { challenge: 42 },
