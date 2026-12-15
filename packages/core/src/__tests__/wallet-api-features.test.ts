@@ -242,12 +242,13 @@ describe('WalletApi password wallet', () => {
       'RegistrationRateLimited',
       'EmailLoginNotConfigured',
       'LoginProofInvalid',
+      'ConfirmPublicKeyInvalid',
       'EmailAccountRequired',
       'WalletNameInvalid',
       'WalletFeatureDisabled',
       'PassphraseSlotsMismatch',
     ];
-    expect(codes).toHaveLength(11);
+    expect(codes).toHaveLength(12);
     // 409 of confirm/begin for an e-mail account without a confirmation key.
     const missingKey: WalletApiErrorCode = 'ConfirmationKeyMissing';
     expect(missingKey).toBe('ConfirmationKeyMissing');

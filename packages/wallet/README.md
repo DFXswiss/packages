@@ -784,10 +784,13 @@ the app decides whether it offers the login.
     the address rule of `normalizeEmail` as well (400 `EmailInvalid`), so a valid address on the device is valid there.
     Further refusals of the e-mail routes: 503 `EmailLoginNotConfigured` while wallet-api's e-mail login secrets are not
     set (the app treats it like the switch off), 400 `LoginProofInvalid` for a proof that is not 32 bytes of canonical
-    base64url (the device always sends one), 409 `EmailAccountRequired` from the password change of an account without
-    e-mail login (a passkey account), and 400 `WalletNameInvalid` from the registration. `register` refuses such a wallet
-    name before any request: besides `normalizeWalletName`, no character of Unicode category C (also no zero-width
-    joiner or soft hyphen), the rule of wallet-api. A password change ends every other session of the account.
+    base64url (the device always sends one), 400 `ConfirmPublicKeyInvalid` for a confirmation public key
+    (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) that is not 32 bytes of
+    canonical base64url (the device always sends one), 409 `EmailAccountRequired` from the password change of an
+    account without e-mail login (a passkey account), and 400 `WalletNameInvalid` from the registration. `register`
+    refuses such a wallet name before any request: besides `normalizeWalletName`, no character of Unicode category C
+    (also no zero-width joiner or soft hyphen), the rule of wallet-api. A password change ends every other session of
+    the account.
   - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
     and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
     registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,

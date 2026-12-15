@@ -299,6 +299,9 @@ export type WalletApiErrorCode =
   | 'EmailLoginNotConfigured'
   // 400: a login proof that is not 32 bytes in canonical base64url.
   | 'LoginProofInvalid'
+  // 400: a confirmation public key (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password
+  // change) that is not 32 bytes in canonical base64url.
+  | 'ConfirmPublicKeyInvalid'
   // 409: the e-mail password change for an account that has no e-mail login (a passkey account).
   | 'EmailAccountRequired'
   // 400: a wallet name of the registration that is empty, longer than 64 characters or holds a control or format
@@ -1552,7 +1555,8 @@ export interface WalletEmailRegisterRequest {
   /**
    * The Ed25519 public key of the account's confirmation key, 32 bytes, base64url: the key that signs a transaction
    * confirmation ({@link WalletEmailTransactionConfirmation}). Its 32-byte private key is derived on the device from the
-   * same Argon2id output as `loginProof` (HKDF-SHA-256, salt empty, info `dfx-wallet-email-confirm-v1`).
+   * same Argon2id output as `loginProof` (HKDF-SHA-256, salt empty, info `dfx-wallet-email-confirm-v1`). 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
    */
   confirmPublicKey: string;
   walletName?: string;
@@ -1569,7 +1573,8 @@ export interface WalletEmailLoginRequest {
   /**
    * The Ed25519 public key of the confirmation key of this password (as at register). wallet-api stores it only after
    * the proof verified and only for an account that has none yet (one created before the key); this device sends it at
-   * every login, so such an account gets its key at its next login.
+   * every login, so such an account gets its key at its next login. 400 `ConfirmPublicKeyInvalid` when it is not 32
+   * bytes in canonical base64url.
    */
   confirmPublicKey?: string;
 }
@@ -1587,7 +1592,10 @@ export interface WalletEmailPasswordRequest {
   kdf: WalletPassphraseKdf;
   /** The new login proof, 32 bytes, base64url. */
   newLoginProof: string;
-  /** The Ed25519 public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. */
+  /**
+   * The Ed25519 public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
+   */
   newConfirmPublicKey: string;
   /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
