@@ -1202,10 +1202,10 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
   /** The txid of the prepared payment the challenge is bound to. */
   txid: string;
   /**
-   * How the payment is confirmed: `passkey`, a WebAuthn assertion of a passkey of the account for `challenge`;
-   * `password`, a confirmation with the wallet password. Sent by wallet-api since DFXswiss/wallet-api#176; absent from
-   * an older wallet-api, which means `passkey`. `@dfx.swiss/wallet` confirms with the passkey only and refuses
-   * `password` (`confirmation-mismatch`).
+   * How the payment is to be confirmed: `passkey`, a WebAuthn assertion of a passkey of the account for `challenge`;
+   * `password`, the confirmation for an e-mail account without a passkey. A wallet-api that does not send it (none
+   * does before DFXswiss/wallet-api#176, which adds it) means `passkey`. `@dfx.swiss/wallet` confirms with the passkey
+   * only and refuses `password` (`confirmation-mismatch`).
    */
   kind?: 'passkey' | 'password';
 }

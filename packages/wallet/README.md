@@ -437,8 +437,9 @@ the PRF extension: the authenticator evaluates no PRF, so a passkey without PRF 
 no PRF output exists to read, keep or send. Before the ceremony it checks that the begin names this `prepareId` and this `txid` and
 that the challenge is 64 bytes whose last 32 bytes are `transactionConfirmationDigest(payment)`: SHA-256 of the UTF-8
 text `dfx-wallet-transaction-confirmation:v1`, blockchain, lower-case `prepareId` and lower-case txid, joined by `\n`
-(as wallet-api builds it). Otherwise it is `confirmation-mismatch`, no ceremony runs, and `BitcoinSend` releases the
-payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
+(as wallet-api builds it). It also checks the `kind` of the answer: only `passkey`, or no `kind` (a wallet-api that
+does not send it), is confirmed; `password` or any other kind is refused. Otherwise it is `confirmation-mismatch`, no
+ceremony runs, and `BitcoinSend` releases the payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
 without it `transactionConfirmation` is `credential-required` before anything is sent. Its answer goes with every
 attempt of `submit` as `confirmation`. A gate answers `undefined` when wallet-api has the feature off (the gate reads
 `features` of the config; one that cannot read it rejects): the payment is then signed and submitted as without a
