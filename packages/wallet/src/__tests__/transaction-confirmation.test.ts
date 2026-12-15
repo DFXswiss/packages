@@ -242,19 +242,30 @@ describe('BitcoinSend with a passkey gate', () => {
   });
 
   it('keeps the outcome unknown when a retry after a lost answer finds the confirmation refused', async () => {
+    // wallet-api's catalogue texts of the two refusals: both say that nothing was sent, which is not known here.
+    const TEXTS: Record<string, string> = {
+      TransactionConfirmationRequired: 'Please confirm this payment. Nothing was sent.',
+      TransactionConfirmationInvalid: 'The confirmation of this payment is not valid. Nothing was sent.',
+    };
     const refusal = (code: string) =>
-      new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, 'No.');
+      new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, TEXTS[code]);
     for (const code of ['TransactionConfirmationRequired', 'TransactionConfirmationInvalid']) {
       // Within one submit: the first attempt's answer is lost, the retry finds the confirmation used.
       const gate = jest.fn(async () => CONFIRMATION);
       const { api, send } = setup(gate);
       api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(0, 'network', 'network'));
       api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
-      await expect(send.submit(prepared(), SIGNED, { confirmation: CONFIRMATION })).rejects.toMatchObject({
+      const error = (await send
+        .submit(prepared(), SIGNED, { confirmation: CONFIRMATION })
+        .catch((caught: unknown) => caught)) as BitcoinSubmitError;
+      expect(error).toMatchObject({
         code: 'submit-unknown',
-        refusal: { code },
+        refusal: { code, userMessage: TEXTS[code] },
         confirmation: CONFIRMATION,
       });
+      // The message is the package's unknown-outcome message, never wallet-api's "Nothing was sent".
+      expect(error.message).toMatch(/may have been broadcast/);
+      expect(error.message).not.toMatch(/nothing was sent/i);
       expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
       // The unknown outcome is still remembered: the same refusal on the next submit stays unknown as well.
       api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
@@ -267,9 +278,21 @@ describe('BitcoinSend with a passkey gate', () => {
       resumed.api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
       await expect(
         resumed.send.submit(prepared(), SIGNED, { outcomeUnknown: true, confirmation: CONFIRMATION }),
-      ).rejects.toMatchObject({ code: 'submit-unknown', refusal: { code } });
+      ).rejects.toMatchObject({
+        code: 'submit-unknown',
+        refusal: { code },
+        message: expect.not.stringMatching(/nothing/i),
+      });
       expect(resumed.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
       expect(gate).not.toHaveBeenCalled();
+
+      // Without a lost answer wallet-api's sentence holds: nothing was queued, the refusal is final.
+      const plain = setup(gate);
+      plain.api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
+      await expect(plain.send.submit(prepared(), SIGNED, { confirmation: CONFIRMATION })).rejects.toMatchObject({
+        code: 'submit-refused',
+        message: TEXTS[code],
+      });
     }
   });
 
@@ -672,6 +695,25 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
       challengeId: 'challenge-id',
     });
+  });
+
+  it('confirms only a begin of kind passkey (or none, an older wallet-api) and refuses a password one', async () => {
+    for (const kind of ['password', 'other', null]) {
+      const { api, ceremonies, flow } = auth();
+      api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ kind }));
+      await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
+        code: 'confirmation-mismatch',
+      });
+      expect(ceremonies.assert).not.toHaveBeenCalled();
+    }
+    for (const change of [{ kind: 'passkey' }, {}]) {
+      const { api, ceremonies, flow } = auth();
+      api.bitcoinConfirmBegin.mockResolvedValueOnce(begin(change));
+      await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
+        challengeId: 'challenge-id',
+      });
+      expect(ceremonies.assert).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('states the digest exactly as wallet-api builds it', () => {

@@ -403,7 +403,8 @@ export class WalletApiAuth {
    *
    * `payment.txid` is the txid of the transaction this device signs, computed by the device from the PSBT it checked
    * (`bitcoinPsbtTxid`; `BitcoinSend.transactionConfirmation` passes it). Before the ceremony the begin's answer must
-   * name this `prepareId` and this txid, and its challenge must be 64 bytes whose last 32 bytes are
+   * be of `kind` `passkey` (or name none, an older wallet-api), name this `prepareId` and this txid, and its challenge
+   * must be 64 bytes whose last 32 bytes are
    * {@link transactionConfirmationDigest} of the payment; otherwise `confirmation-mismatch` and no ceremony. Without a
    * `credentialId` it is `credential-required` before anything is sent. wallet-api's switch
    * `transactionPasskeyConfirmation` is the only switch of this confirmation: while it is off the begin answers 403
@@ -826,14 +827,20 @@ function requireCredential(credentialId: Uint8Array | undefined): asserts creden
 }
 
 /**
- * Refuses a begin answer that does not bind its challenge to exactly `payment`: the answer must name the same
+ * Refuses a begin answer of another `kind` than `passkey` (absent counts as `passkey`), and one that does not bind its
+ * challenge to exactly `payment`: the answer must name the same
  * `prepareId` and txid, and the challenge must be 32 random bytes followed by {@link transactionConfirmationDigest}.
  */
 function checkConfirmationChallenge(
-  options: { challenge: string; prepareId?: unknown; txid?: unknown },
+  options: { challenge: string; prepareId?: unknown; txid?: unknown; kind?: unknown },
   payment: { blockchain: string; prepareId: string; txid: string },
 ): void {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
+  // This device confirms with the passkey only (owner decision of 2026-12-15); an answer without `kind` is an older
+  // wallet-api, whose confirmation is a passkey one. Any other kind is refused before a ceremony.
+  if (options.kind !== undefined && options.kind !== 'passkey') {
+    throw mismatch('The confirmation was begun for another kind than the passkey');
+  }
   if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
     throw mismatch('The confirmation was begun for another prepared payment');
   }
