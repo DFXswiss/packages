@@ -271,6 +271,8 @@ interface PaymentInput {
   /** Use the uncompressed public key, in the witness and in the digest's script code. */
   uncompressed?: boolean;
   scriptSig?: Uint8Array;
+  /** A third witness item after the signature and the key. */
+  extraWitnessItem?: Uint8Array;
 }
 
 /**
@@ -294,7 +296,8 @@ function signedRaw(
     let signature = secp256k1.sign(digest, key, { lowS: true });
     if (input.highS) signature = new secp256k1.Signature(signature.r, secp256k1.CURVE.n - signature.s);
     const der = Uint8Array.of(...signature.toDERRawBytes(), input.sighashByte ?? SigHash.ALL);
-    return [der, secp256k1.getPublicKey(key, compressed)];
+    const witness = [der, secp256k1.getPublicKey(key, compressed)];
+    return input.extraWitnessItem ? [...witness, input.extraWitnessItem] : witness;
   });
   const fields = {
     version: 2,
@@ -494,6 +497,11 @@ describe('the payment a cancellation replaces', () => {
     ],
     ['signed with a high S', { ...FUND_INPUT, highS: true }, 'signature of input 0 of the payment is not valid'],
     ['spent with a scriptSig', { ...FUND_INPUT, scriptSig: Uint8Array.of(0x51) }, 'Input 0 of the payment carries a'],
+    [
+      'with a third witness item',
+      { ...FUND_INPUT, extraWitnessItem: Uint8Array.of(0x01) },
+      'Input 0 of the payment is not signed with a P2WPKH witness',
+    ],
   ])('refuses a payment %s', (_case, input, message) => {
     const payment = signedRaw([input], [40_000n, 59_718n]);
     expect(() => verifyBitcoinCancelPrepare(ring(), cancelOf(payment), { ...EXPECTED, txid: payment.txid })).toThrow(
@@ -523,6 +531,67 @@ describe('the payment a cancellation replaces', () => {
     expect(
       proveReplacedBitcoinPayment(honest.hex, honest.txid, spentBy(Uint8Array.of(0x00, 0x14, ...ownHash))).fee,
     ).toBe(1_000n);
+  });
+
+  it('proves a payment of several inputs, each signature with its own input and amount', () => {
+    // FUND:1 (100,000 sat on receive 0) and FUND2:0 (5,000 sat on receive 1) to one 100,000 sat output.
+    const fund2 = { txid: FUND2.txid, index: 0, amount: 5_000n, owner: 1 };
+    const payment = signedRaw([FUND_INPUT, fund2], [100_000n]);
+    const receive1 = Buffer.from(bitcoinOutputScript(RECEIVE1, 'regtest')).toString('hex');
+    const spent = [
+      { txid: FUND.txid, vout: 1, amount: 100_000n, script: RECEIVE0_SCRIPT },
+      { txid: FUND2.txid, vout: 0, amount: 5_000n, script: receive1 },
+    ];
+    expect(proveReplacedBitcoinPayment(payment.hex, payment.txid, spent)).toEqual(
+      expect.objectContaining({ fee: 5_000n }),
+    );
+    // The second input signed for the first one's amount is refused: each signature commits to its own amount.
+    const swapped = signedRaw([FUND_INPUT, { ...fund2, signedAmount: 100_000n }], [100_000n]);
+    expect(() => proveReplacedBitcoinPayment(swapped.hex, swapped.txid, spent)).toThrow(
+      'The signature of input 1 of the payment is not valid',
+    );
+
+    // Through a cancellation of both inputs back to change 0.
+    const network = btcSignerNetwork('regtest');
+    const fee = 5_100;
+    const tx = new Transaction();
+    tx.addInput({
+      txid: FUND.txid,
+      index: 1,
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: bitcoinOutputScript(RECEIVE0, 'regtest'), amount: 100_000n },
+      nonWitnessUtxo: FUND.raw,
+    });
+    tx.addInput({
+      txid: FUND2.txid,
+      index: 0,
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: bitcoinOutputScript(RECEIVE1, 'regtest'), amount: 5_000n },
+      nonWitnessUtxo: FUND2.raw,
+    });
+    tx.addOutputAddress(CHANGE0, BigInt(105_000 - fee), network);
+    const psbt = base64.encode(tx.toPSBT(0));
+    const cancel: WalletBitcoinCancelPrepare = {
+      ...serverCancel(),
+      replacesTxid: payment.txid,
+      originalTransaction: payment.hex,
+      originalFee: 5_000,
+      psbt,
+      txid: signBitcoinPsbt(ring(), psbt).txid,
+      refund: 105_000 - fee,
+      fee,
+      feeRate: 28.7,
+      vsize: 178,
+      totalInput: 105_000,
+      inputs: [
+        { txid: FUND.txid, vout: 1, value: 100_000, address: RECEIVE0 },
+        { txid: FUND2.txid, vout: 0, value: 5_000, address: RECEIVE1 },
+      ],
+      outputs: [{ address: CHANGE0, value: 105_000 - fee, kind: 'destination' }],
+    };
+    const summary = verifyBitcoinCancelPrepare(ring(), cancel, { ...EXPECTED, txid: payment.txid });
+    expect(summary.fee).toBe(5_100n);
+    expect(replacedBitcoinPayment(cancel, summary)).toEqual(expect.objectContaining({ fee: 5_000n }));
   });
 
   it('refuses a payment of a transaction version the signature check cannot read', () => {
