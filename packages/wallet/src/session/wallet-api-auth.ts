@@ -363,6 +363,18 @@ export class WalletApiAuth {
     options: WalletSeedPasswordBeginResponse,
     credentialId?: Uint8Array,
   ): Promise<WalletWebAuthnResponseJSON> {
+    return this.stepUpAssertion(options, credentialId, false);
+  }
+
+  /**
+   * The assertion of {@link seedPasswordAssertion}; `withoutPrf` (the passkey confirmation of a payment) sends no PRF
+   * extension at all, so the authenticator evaluates nothing ({@link PasskeyCeremonies.assert}).
+   */
+  private async stepUpAssertion(
+    options: WalletSeedPasswordBeginResponse,
+    credentialId: Uint8Array | undefined,
+    withoutPrf: boolean,
+  ): Promise<WalletWebAuthnResponseJSON> {
     if (options.rpId !== undefined) this.checkRpId(options.rpId);
     const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
     const pinned = credentialId ?? (allowed.length === 1 ? base64UrlDecode(allowed[0]) : undefined);
@@ -371,6 +383,7 @@ export class WalletApiAuth {
       challenge: base64UrlDecode(options.challenge),
       credentialId: pinned,
       continueCeremony: true,
+      ...(withoutPrf ? { withoutPrf: true } : {}),
     });
     wipeBytes(assertion.prfOutput, assertion.prfSecond);
     const usedId = base64UrlEncode(assertion.credentialId);
@@ -383,9 +396,10 @@ export class WalletApiAuth {
   /**
    * The passkey confirmation of one prepared payment (wallet-api feature `transactionPasskeyConfirmation`), for
    * `BitcoinSend`'s `confirmTransaction`: `POST prepare/:prepareId/confirm/begin` of the session, then one assertion of
-   * the session's passkey as {@link seedPasswordAssertion} makes it: user verification, pinned to `credentialId`, any PRF
-   * output wiped at once and no PRF results in the answer. The same ceremony for a PRF account and a password account:
-   * it asks no password and opens no secret.
+   * the session's passkey as {@link seedPasswordAssertion} makes it (user verification, pinned to `credentialId`, no PRF
+   * results in the answer), but without the PRF extension: the authenticator evaluates no PRF, so no seed output exists,
+   * and a passkey without PRF confirms exactly like one with it. The same ceremony for a PRF account and a password
+   * account: it asks no password and opens no secret.
    *
    * `payment.txid` is the txid of the transaction this device signs, computed by the device from the PSBT it checked
    * (`bitcoinPsbtTxid`; `BitcoinSend.transactionConfirmation` passes it). Before the ceremony the begin's answer must
@@ -402,14 +416,14 @@ export class WalletApiAuth {
     requireCredential(credentialId);
     const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
     checkConfirmationChallenge(options, payment);
-    const response = await this.seedPasswordAssertion(options, credentialId);
+    const response = await this.stepUpAssertion(options, credentialId, true);
     return { challengeId: options.challengeId, response };
   }
 
   /**
    * A passkey confirmation of this device alone: one assertion with user verification on a random challenge, pinned to
    * `credentialId` (another passkey is a `credential-mismatch`; without one it is `credential-required` and no
-   * ceremony), any PRF output wiped. For an app that confirms every payment while wallet-api's
+   * ceremony), without the PRF extension, so no PRF is evaluated (a passkey without PRF confirms the same). For an app that confirms every payment while wallet-api's
    * `transactionPasskeyConfirmation` is off: the user confirms with the passkey, and wallet-api does not check it.
    */
   async deviceConfirmation(credentialId: Uint8Array): Promise<void> {
@@ -418,6 +432,7 @@ export class WalletApiAuth {
       challenge: randomBytes(32),
       credentialId,
       continueCeremony: true,
+      withoutPrf: true,
     });
     wipeBytes(assertion.prfOutput, assertion.prfSecond);
     if (!equalBytes(assertion.credentialId, credentialId)) {
