@@ -198,6 +198,8 @@ export class SparkDeviceSession {
   private readonly receives = new Map<string, StartedReceive>();
   private readonly sends = new Map<string, true>();
   private address?: SparkLightningAddressState;
+  /** Counts the calls of `lightningAddress()`, so only the newest one stores its answer. */
+  private addressRead = 0;
 
   constructor(private readonly options: SparkDeviceSessionOptions) {
     this.environment = options.environment ?? browserEnvironment();
@@ -269,6 +271,7 @@ export class SparkDeviceSession {
     const keys = this.keys;
     const notRunning = () => new WalletError('spark-session-not-running', 'The Spark session is not running');
     if (!keys) throw notRunning();
+    const read = ++this.addressRead;
     const domain = this.lightningAddressDomain();
     if (!domain) return this.setAddress({ status: 'off' });
     const generation = this.generation;
@@ -282,17 +285,19 @@ export class SparkDeviceSession {
     }
     // The same for an answer: it belongs to the keys of before, never kept.
     if (generation !== this.generation) throw notRunning();
-    if (!row) return this.setAddress({ status: 'off' });
+    // Only the newest read keeps its answer: an older one that arrives later is answered but never stored.
+    const keep = (next: SparkLightningAddressState) => (read === this.addressRead ? this.setAddress(next) : next);
+    if (!row) return keep({ status: 'off' });
     if (row.status === 'registered') {
       const own = lightningAddressOf(domain, bytesToHex(keys.sparkIdentity().publicKey));
-      return this.setAddress(
+      return keep(
         row.address === own
           ? { status: 'registered', address: own }
           : { status: 'failed', errorCode: LIGHTNING_ADDRESS_MISMATCH },
       );
     }
-    if (row.status === 'failed') return this.setAddress({ status: 'failed', errorCode: row.errorCode });
-    return this.setAddress({ status: 'pending' });
+    if (row.status === 'failed') return keep({ status: 'failed', errorCode: row.errorCode });
+    return keep({ status: 'pending' });
   }
 
   private lightningAddressDomain(): string | null {

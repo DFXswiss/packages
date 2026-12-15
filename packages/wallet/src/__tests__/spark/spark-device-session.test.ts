@@ -1009,6 +1009,22 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(session.lightningAddressState).toBeUndefined();
   });
 
+  it('keeps only the answer of the newest read when two reads overlap', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    const older = deferred<unknown>();
+    const registered = { status: 'registered', address: `${OWN.name}@dfx.swiss` };
+    api.sparkLightningAddress.mockReturnValueOnce(older.promise).mockResolvedValueOnce(registered);
+    const first = session.lightningAddress();
+    await expect(session.lightningAddress()).resolves.toEqual(registered);
+    older.resolve({ status: 'pending', id: ROW });
+    await expect(first).resolves.toEqual({ status: 'pending' });
+    expect(session.lightningAddressState).toEqual(registered);
+    expect(seen).toEqual([registered]);
+    await session.disconnect();
+  });
+
   it('keeps no answer that arrives after disconnect', async () => {
     const { api, session } = await start({ env: 'prd' });
     const seen: unknown[] = [];
