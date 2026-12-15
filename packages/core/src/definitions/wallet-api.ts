@@ -213,6 +213,7 @@ export type WalletApiErrorCode =
   | 'BroadcastFailed'
   | 'SignatureInvalid'
   | 'PsbtTooLarge'
+  | 'TooManyUnconfirmedAncestors'
   | 'AddressNotOwned'
   | 'AccountSyncPending'
   | 'AccountRateLimited'
@@ -1038,6 +1039,24 @@ export interface WalletBitcoinPrepare {
    * is off or no price is stored. For display only: it is no part of the checks of the PSBT.
    */
   fiat?: WalletBitcoinPrepareFiat;
+  /**
+   * Only when the payment spends an unconfirmed output (`includeUnconfirmed`): the part of `fee` that pays for its
+   * unconfirmed ancestors, so the payment and those ancestors together pay `feeRate` (child pays for parent).
+   */
+  packageFee?: WalletBitcoinPackageFee;
+}
+
+/** `packageFee` of a prepared payment that spends unconfirmed outputs. */
+export interface WalletBitcoinPackageFee {
+  /** Sats in `fee` for the unconfirmed ancestors; 0 when they pay `feeRate` already. At most `feeRate × ancestorVsize`. */
+  fee: number;
+  /**
+   * Unconfirmed transactions the payment depends on, itself not counted (mempool policy: at most 24); 0 (with `fee` and
+   * `ancestorVsize` 0) when none was found after all, for example a parent confirmed meanwhile.
+   */
+  ancestorCount: number;
+  /** vB of the ancestors `fee` pays for; 0 when `fee` is 0. */
+  ancestorVsize: number;
 }
 
 /** The values of a prepared payment in one currency: decimal strings with 2 decimals, rounded half-up. */
