@@ -130,11 +130,9 @@ export interface WalletApiInterface {
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /**
    * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
-   * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). The raw begin only: whoever calls
-   * it checks that the challenge is bound to the payment it signs (`transactionConfirmationDigest` of
-   * `@dfx.swiss/wallet`) before any ceremony. A passkey wallet does not call it: `WalletApiAuth.transactionConfirmation`
-   * of `@dfx.swiss/wallet` sends its own begin, checks the answer and runs the ceremony; its answer goes to the submit as
-   * `confirmation`.
+   * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
+   * ceremony with `@dfx.swiss/wallet` (`WalletApiAuth.transactionConfirmation` does both); its answer goes to the submit
+   * as `confirmation`.
    */
   beginBitcoinConfirmation: (
     blockchain: WalletBitcoinBlockchain,
