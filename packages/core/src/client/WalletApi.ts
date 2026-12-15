@@ -349,11 +349,13 @@ export class WalletApi {
    * `InsufficientFunds`; and the answers common to both speed-up routes: 400 `BadRequest`, `FeeRateChoiceInvalid`,
    * `AddressInvalid`, `AddressesOfSeveralWallets`; 403 `WalletFeatureDisabled` (also `bip32Derivation` while
    * `hardwareWallets` is off); 409 `AccountSyncPending`, `TooManyAddresses`, `PaymentUnresolved`; 422
-   * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`; 429 `PrepareRateLimited`; 503
-   * `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`. `PaymentSpentOnward` also while
-   * a payment of the account that is prepared and not submitted yet spends an output of any version of the payment
-   * (its change): submit or release that payment first. The submit of the speed-up checks it again (410
-   * `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out of date).
+   * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`, `PsbtTooLarge` (outgoing: the previous
+   * transaction of a coin does not fit the size budget of the PSBT; incoming: not even one copy of the parent fits);
+   * 429 `PrepareRateLimited`; 503 `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`.
+   * `PaymentSpentOnward` also while a payment of the account that is prepared and not submitted yet spends an output
+   * of any version of the payment (its change): submit or release that payment first. The submit of the speed-up
+   * checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out
+   * of date).
    */
   async bitcoinPrepareSpeedUp(
     blockchain: WalletBitcoinBlockchain,
