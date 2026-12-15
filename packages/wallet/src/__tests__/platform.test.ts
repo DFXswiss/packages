@@ -87,6 +87,12 @@ describe('checkPasskeyPlatform', () => {
     expect(await checkPasskeyPlatform('dev', host({ location: { hostname: 'dev-app.dfx.swiss' } }))).toMatchObject({
       available: true,
     });
+    expect(await checkPasskeyPlatform('stg', host({ location: { hostname: 'localhost' } }))).toMatchObject({
+      available: true,
+    });
+    expect(await checkPasskeyPlatform('prd', host({ location: { hostname: 'localhost' } }))).toMatchObject({
+      reason: 'wrong-origin',
+    });
     expect(await checkPasskeyPlatform('prd', host({ top: {}, self: {} }))).toMatchObject({ reason: 'embedded' });
   });
 

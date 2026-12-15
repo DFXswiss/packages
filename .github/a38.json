@@ -28,7 +28,8 @@
             ["npx", "lerna", "run", "lint"],
             ["npx", "lerna", "run", "format:check"],
             ["npx", "lerna", "run", "build"],
-            ["npx", "lerna", "run", "test"]
+            ["npx", "lerna", "run", "test"],
+            ["bash", "scripts/check-react-19.sh"]
           ]
         }
       }
@@ -64,6 +65,11 @@
       "workflow": ".github/workflows/main-from-develop.yml",
       "job": "only-develop",
       "reason": "Main-branch ancestry policy (head must be this repo's develop). External policy gate, not a code or test suite."
+    },
+    {
+      "workflow": ".github/workflows/develop-head-ci.yml",
+      "job": "dispatch",
+      "reason": "Scheduled housekeeping that dispatches PR CI for a head of develop without a run. Runs no code of the repository and no test."
     },
     {
       "workflow": ".github/workflows/a38-guard.yml",

@@ -9,6 +9,9 @@ export type SparkSdkImport = () => Promise<unknown>;
  * (enforced by `no-static-sdk-import.test.ts` and `.eslintrc.json`).
  */
 export const importBreezSdk: SparkSdkImport = () => import('@breeztech/breez-sdk-spark/web');
+// The device uses only the SDK's local signers (`defaultExternalSigners`), which compute and open no connection
+// (`spark-real-sdk.test.ts`); the SDK itself runs in the sync service of wallet-api. Loading happens only behind the
+// Spark switch (`SparkDeviceSigner.open`).
 
 const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
@@ -51,7 +54,7 @@ export class SparkSdkLoader {
   private async start(): Promise<BreezSdkModule> {
     try {
       const module = (await this.importSdk()) as BreezSdkModule;
-      if (!module || typeof module.connect !== 'function' || typeof module.defaultConfig !== 'function') {
+      if (!module || typeof module.defaultExternalSigners !== 'function') {
         throw new Error('Unexpected Breez SDK module shape');
       }
       if (typeof module.default === 'function') await module.default();

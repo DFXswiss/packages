@@ -112,6 +112,12 @@ export class DfxHttpClient {
       body?.message ?? response.statusText ?? 'Unknown error',
       body?.code,
       body?.switchToCode,
+      typeof body?.retryable === 'boolean' ? body.retryable : undefined,
+      typeof body?.prepareId === 'string' ? body.prepareId : undefined,
+      typeof body?.userMessage === 'string' ? body.userMessage : undefined,
+      // The bounds of `FeeRateOutOfRange`: sat/vB in steps of 0.1, so 0.1 is a bound too.
+      typeof body?.min === 'number' && Number.isFinite(body.min) ? body.min : undefined,
+      typeof body?.max === 'number' && Number.isFinite(body.max) ? body.max : undefined,
     );
   }
 

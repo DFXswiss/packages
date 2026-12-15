@@ -4,9 +4,18 @@ import * as ts from 'typescript';
 
 // The Breez and WalletConnect SDKs are large (WASM, relay client) and must stay out of the eager bundle: no file
 // may import them at runtime except through a dynamic import() in its loader module. Type-only imports are free.
+// The hardware wallet SDKs (Ledger, Trezor, BitBox02) are optional peer dependencies of the hardware signers and load
+// the same way, each only in its own module of `hardware/sdk/`, so a bundler sees only the SDKs of the signers an app
+// imports. Every other module of these packages has no loader (the first matching entry decides).
 const LAZY_SDKS: { pattern: RegExp; loader: string }[] = [
   { pattern: /^@breeztech\//, loader: 'spark/loader.ts' },
   { pattern: /^@(reown|walletconnect)\//, loader: 'walletconnect/loader.ts' },
+  { pattern: /^@ledgerhq\/hw-transport-webhid$/, loader: 'hardware/sdk/ledger-webhid.ts' },
+  { pattern: /^@ledgerhq\/hw-transport-web-ble$/, loader: 'hardware/sdk/ledger-webble.ts' },
+  { pattern: /^ledger-bitcoin$/, loader: 'hardware/sdk/ledger-app.ts' },
+  { pattern: /^@trezor\/connect-web$/, loader: 'hardware/sdk/trezor-connect.ts' },
+  { pattern: /^bitbox-api$/, loader: 'hardware/sdk/bitbox.ts' },
+  { pattern: /^(@ledgerhq\/|@trezor\/|ledger-bitcoin\/|bitbox-api\/)/, loader: '' },
 ];
 
 const SRC = join(__dirname, '..');
@@ -88,6 +97,34 @@ describe('lazy SDK imports', () => {
     expect(findViolations('walletconnect/loader.ts', `export const load = () => import('@reown/walletkit');`)).toEqual(
       [],
     );
+  });
+
+  it('allows each hardware wallet SDK only as a dynamic import in its own module of hardware/sdk/', () => {
+    const sdks: [string, string][] = [
+      ['@ledgerhq/hw-transport-webhid', 'hardware/sdk/ledger-webhid.ts'],
+      ['@ledgerhq/hw-transport-web-ble', 'hardware/sdk/ledger-webble.ts'],
+      ['ledger-bitcoin', 'hardware/sdk/ledger-app.ts'],
+      ['@trezor/connect-web', 'hardware/sdk/trezor-connect.ts'],
+      ['bitbox-api', 'hardware/sdk/bitbox.ts'],
+    ];
+    for (const [sdk, loader] of sdks) {
+      const load = `export const load = () => import('${sdk}');`;
+      expect(findViolations(loader, load)).toEqual([]);
+      for (const other of ['hardware/loader.ts', 'hardware/ledger.ts', 'hardware/sdk/other.ts']) {
+        expect(findViolations(other, load)).toHaveLength(1);
+      }
+      expect(findViolations(loader, `import x from '${sdk}';`)).toHaveLength(1);
+      expect(findViolations('hardware/ledger.ts', `import type { X } from '${sdk}';`)).toEqual([]);
+    }
+    // Another SDK in an SDK module, and other modules of these packages, have no loader.
+    expect(findViolations('hardware/sdk/ledger-webhid.ts', `const l = () => import('ledger-bitcoin');`)).toHaveLength(
+      1,
+    );
+    expect(findViolations('hardware/sdk/trezor-connect.ts', `const l = () => import('@trezor/connect');`)).toHaveLength(
+      1,
+    );
+    expect(findViolations('hardware/sdk/bitbox.ts', `const l = () => import('bitbox-api/webhid');`)).toHaveLength(1);
+    expect(findViolations('session/wallet.ts', `import { x } from 'ledger-bitcoin-other';`)).toEqual([]);
   });
 
   it('finds no runtime import of a lazy SDK in the package source', () => {

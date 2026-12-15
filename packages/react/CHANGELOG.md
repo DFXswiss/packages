@@ -3,24 +3,206 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-# [1.11.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.10.1-beta.0...@dfx.swiss/react@1.11.0-beta.0) (2026-11-28)
-
+# [1.12.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.25...@dfx.swiss/react@1.12.0-beta.26) (2026-12-15)
 
 ### Features
 
-* **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,react:** add the KYC step TaxResidence ([fcfe145](https://github.com/DFXswiss/packages/commit/fcfe1456d96bb536261b57257142a22e181473c4))
 
+# [1.12.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.24...@dfx.swiss/react@1.12.0-beta.25) (2026-12-15)
 
+### Bug Fixes
 
+- **wallet:** accept the fee wallet-api adds for unconfirmed parents ([#346](https://github.com/DFXswiss/packages/issues/346)) ([846b046](https://github.com/DFXswiss/packages/commit/846b0465a775ac2b9715ccde4f74f0386614696d))
 
+# [1.12.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.23...@dfx.swiss/react@1.12.0-beta.24) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept fractional fee rates below 1 sat/vB ([#345](https://github.com/DFXswiss/packages/issues/345)) ([251e477](https://github.com/DFXswiss/packages/commit/251e477af7bbab7bcb62cf2b8862a053bd025984))
+
+# [1.12.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.22...@dfx.swiss/react@1.12.0-beta.23) (2026-12-14)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.21...@dfx.swiss/react@1.12.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** describe the unsigned transaction payload accurately ([7a1173c](https://github.com/DFXswiss/packages/commit/7a1173c56209b6fa84844ab65b8c34c0386ffa98))
+
+### Features
+
+- **core,react:** add the blockchain helper client ([d7adaaa](https://github.com/DFXswiss/packages/commit/d7adaaa5d589b657a4dc226cb9e8862b6942e8e5))
+
+# [1.12.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.20...@dfx.swiss/react@1.12.0-beta.21) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** follow the custody invitation flow and add account orders ([340a6f5](https://github.com/DFXswiss/packages/commit/340a6f574c006362b743193b1f0b20b2749e024a))
+- **core,react:** match the custody order contract to what the API serves ([c305121](https://github.com/DFXswiss/packages/commit/c3051210a65b4e1c226c639c6337361a3bc8ed64))
+- **core,react:** tighten the custody contract ([da0ebcd](https://github.com/DFXswiss/packages/commit/da0ebcd9c32d761187f3b6855bbcad4499699896))
+- **react:** never retry a custody order with the session token ([f1b7e22](https://github.com/DFXswiss/packages/commit/f1b7e229b55b22463218f54fa03361f448c3168d))
+
+### Features
+
+- **core,react:** add the custody client ([fcd83e3](https://github.com/DFXswiss/packages/commit/fcd83e3e3b1792d90a07f9bfc4ba892c0ab19e15))
+
+# [1.12.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.19...@dfx.swiss/react@1.12.0-beta.20) (2026-12-12)
+
+### Bug Fixes
+
+- **core,react:** make the pay request recipient optional and test through the root ([c80b6db](https://github.com/DFXswiss/packages/commit/c80b6db4a5886ea7b3562ec0280e64ee3b7c870a))
+- **core,react:** match the pay request contract and add the pay flow hooks ([30e8468](https://github.com/DFXswiss/packages/commit/30e846865890afcca1ce120f64d88b1228275bd3))
+- **core:** correct the payment link pay flow contract ([06bbcf7](https://github.com/DFXswiss/packages/commit/06bbcf7d7231020e79a8acbe4b600f2bbd626ebc))
+
+### Features
+
+- **core,react:** add the payment link pay flow contract ([f07c6ac](https://github.com/DFXswiss/packages/commit/f07c6ac868a6ffd8e8d81d54e3e4d68323fb5293))
+
+# [1.12.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.18...@dfx.swiss/react@1.12.0-beta.19) (2026-12-12)
+
+### Bug Fixes
+
+- **react:** keep the hook interface out of the package root ([b2d7b33](https://github.com/DFXswiss/packages/commit/b2d7b33ced6678ad086fa7b20a9ce7fd789293b8))
+
+### Features
+
+- **core,react:** add the personal IBAN client contract ([1c2dd09](https://github.com/DFXswiss/packages/commit/1c2dd09439fa0a863607480e4b190933323b1bb1))
+
+# [1.12.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.17...@dfx.swiss/react@1.12.0-beta.18) (2026-12-12)
+
+### Features
+
+- **core,react:** add the descriptor wallet and xpub candidates calls ([2b185f5](https://github.com/DFXswiss/packages/commit/2b185f581f14f245f4741852a037cea90cdad887))
+
+# [1.12.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.16...@dfx.swiss/react@1.12.0-beta.17) (2026-12-12)
+
+### Features
+
+- **core,react:** add the unique id to the payment link assignment ([4f3dd85](https://github.com/DFXswiss/packages/commit/4f3dd85d06aff7b1a78e984ac44dcad48b0b1494))
+
+# [1.12.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.15...@dfx.swiss/react@1.12.0-beta.16) (2026-12-12)
+
+### Features
+
+- **core,react:** pass the single-use sign-in challenge (SEC-084) ([3b21ef7](https://github.com/DFXswiss/packages/commit/3b21ef70e64c17f867a87e61e1d8fbf368d5a3e7))
+
+# [1.12.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.14...@dfx.swiss/react@1.12.0-beta.15) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
+# [1.12.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.13...@dfx.swiss/react@1.12.0-beta.14) (2026-12-12)
+
+### Features
+
+- **core,react:** export WalletBitcoinFeeRateLimits from the package roots ([8625b24](https://github.com/DFXswiss/packages/commit/8625b240306833115c482fcd3e640aa702a7060a))
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+# [1.12.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.12...@dfx.swiss/react@1.12.0-beta.13) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
+# [1.12.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.11...@dfx.swiss/react@1.12.0-beta.12) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.10...@dfx.swiss/react@1.12.0-beta.11) (2026-12-11)
+
+### Features
+
+- **core:** add the wallet session reload secret ([5852322](https://github.com/DFXswiss/packages/commit/58523224f16bf7250b5ef19c97d6d4bc87024b69))
+
+# [1.12.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.9...@dfx.swiss/react@1.12.0-beta.10) (2026-12-10)
+
+### Bug Fixes
+
+- **core:** name the wallet list filter refusal WalletFilterInvalid ([59b24ad](https://github.com/DFXswiss/packages/commit/59b24add4d5edc19674cc591f713c54012e0ad3d))
+
+### Features
+
+- **core,react:** filter the wallet list by kind and blockchain ([13817e2](https://github.com/DFXswiss/packages/commit/13817e2fd9b99d3d1dcbc3a117793f0a4c11d363))
+
+# [1.12.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.8...@dfx.swiss/react@1.12.0-beta.9) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.7...@dfx.swiss/react@1.12.0-beta.8) (2026-12-10)
+
+### Features
+
+- **react:** let a useApi call send request headers of its own ([5f151df](https://github.com/DFXswiss/packages/commit/5f151df111cbdf3d2a0ae98689baf92029743e25))
+
+# [1.12.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.6...@dfx.swiss/react@1.12.0-beta.7) (2026-12-10)
+
+### Bug Fixes
+
+- **core,react:** format the fiat type tests and state when dfxReference is null ([55cc825](https://github.com/DFXswiss/packages/commit/55cc825e084398b7a5d78242914fb94ca22f3751))
+
+### Features
+
+- **core,react:** type the fiat entries of the wallet history and the fiat assets of the portfolio ([6264f96](https://github.com/DFXswiss/packages/commit/6264f96b334152d8dee9bc056691a29df3e3dfe1))
+
+# [1.12.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.5...@dfx.swiss/react@1.12.0-beta.6) (2026-12-09)
+
+### Bug Fixes
+
+- **react:** show a route list the API leaves out as no routes ([4b721f0](https://github.com/DFXswiss/packages/commit/4b721f0ec9a3775fa94a976b5c03a9ec840af604)), closes [#316](https://github.com/DFXswiss/packages/issues/316)
+
+# [1.12.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.4...@dfx.swiss/react@1.12.0-beta.5) (2026-12-08)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.3...@dfx.swiss/react@1.12.0-beta.4) (2026-12-08)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.2...@dfx.swiss/react@1.12.0-beta.3) (2026-12-08)
+
+### Features
+
+- **core,react,wallet:** release a prepared Bitcoin payment that will not be submitted ([25cdbc1](https://github.com/DFXswiss/packages/commit/25cdbc133ee9299ffddbb359e6f906ce0e3c4b55)), closes [DFXswiss/wallet-api#94](https://github.com/DFXswiss/wallet-api/issues/94)
+
+# [1.12.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.1...@dfx.swiss/react@1.12.0-beta.2) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet,core,react:** review 1 findings of the seed import ([c7c7095](https://github.com/DFXswiss/packages/commit/c7c7095f8932aedcf71cdde5852290a8542a21f0))
+
+### Features
+
+- **core,react,wallet:** encrypted seed import for the passkey wallet (M-03 part B) ([98f4459](https://github.com/DFXswiss/packages/commit/98f44593f5e17d6245886ebde362011beb72a7ab))
+
+# [1.12.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.0...@dfx.swiss/react@1.12.0-beta.1) (2026-12-07)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.11.0...@dfx.swiss/react@1.12.0-beta.0) (2026-12-07)
+
+### Features
+
+- **core,react,wallet:** add the wallet-api sign-out call (M-07) ([e92b730](https://github.com/DFXswiss/packages/commit/e92b730547a27f656849fe90f952c6662a3ce53c))
+
+# [1.11.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.10.1-beta.0...@dfx.swiss/react@1.11.0) (2026-12-01)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+
+# [1.11.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.10.1-beta.0...@dfx.swiss/react@1.11.0-beta.0) (2026-11-28)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
 
 ## [1.10.1-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.10.1-beta.0...@dfx.swiss/react@1.10.1-beta.1) (2026-11-23)
 
 **Note:** Version bump only for package @dfx.swiss/react
-
-
-
-
 
 ## [1.10.1-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.10.0...@dfx.swiss/react@1.10.1-beta.0) (2026-11-17)
 

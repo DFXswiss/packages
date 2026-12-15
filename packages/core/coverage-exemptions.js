@@ -7,23 +7,11 @@
  * cover it fully, and never add a file to it. New files are gated from their first commit.
  */
 module.exports = [
-  'src/client/DfxApiClient.ts',
-  'src/client/KycApi.ts',
-  'src/client/PasskeyApi.ts',
-  'src/client/PaymentLinksApi.ts',
   'src/client/SupportApi.ts',
-  'src/client/TransactionApi.ts',
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
-  'src/definitions/aml.ts',
   'src/definitions/compliance.ts',
-  'src/definitions/kyc.ts',
-  'src/definitions/passkey.ts',
-  'src/definitions/route.ts',
   'src/definitions/support.ts',
-  'src/definitions/transaction.ts',
-  'src/definitions/user.ts',
-  'src/definitions/wallet-data.ts',
   'src/utils.ts',
   'src/validations.ts',
 ];

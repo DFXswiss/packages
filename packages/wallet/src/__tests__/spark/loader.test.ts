@@ -13,14 +13,13 @@ jest.mock(
   () => ({
     __esModule: true,
     default: jest.fn(async () => undefined),
-    connect: jest.fn(),
-    defaultConfig: jest.fn(),
+    defaultExternalSigners: jest.fn(),
   }),
   { virtual: true },
 );
 
 function sdkModule() {
-  return { default: jest.fn(async () => undefined), connect: jest.fn(), defaultConfig: jest.fn() };
+  return { default: jest.fn(async () => undefined), defaultExternalSigners: jest.fn() };
 }
 
 async function expectUnavailable(promise: Promise<unknown>): Promise<WalletError> {
@@ -37,9 +36,8 @@ async function expectUnavailable(promise: Promise<unknown>): Promise<WalletError
 
 describe('SparkSdkLoader', () => {
   it('imports the web entry of the Breez SDK dynamically', async () => {
-    const module = (await importBreezSdk()) as { connect: unknown; defaultConfig: unknown };
-    expect(typeof module.connect).toBe('function');
-    expect(typeof module.defaultConfig).toBe('function');
+    const module = (await importBreezSdk()) as { defaultExternalSigners: unknown };
+    expect(typeof module.defaultExternalSigners).toBe('function');
   });
 
   it('shares one loader of the real SDK and starts the module once', async () => {
@@ -99,15 +97,15 @@ describe('SparkSdkLoader', () => {
   });
 
   it('accepts a module without an init function', async () => {
-    const module = { connect: jest.fn(), defaultConfig: jest.fn() };
+    const module = { defaultExternalSigners: jest.fn() };
     await expect(new SparkSdkLoader(async () => module).load()).resolves.toBe(module);
   });
 
   it.each([
     ['nothing', undefined],
     ['null', null],
-    ['no connect', { defaultConfig: jest.fn() }],
-    ['no defaultConfig', { connect: jest.fn() }],
+    ['no defaultExternalSigners', { connect: jest.fn(), defaultConfig: jest.fn() }],
+    ['defaultExternalSigners that is no function', { defaultExternalSigners: {} }],
   ])('refuses a module with an unexpected shape (%s)', async (_label, module) => {
     await expectUnavailable(new SparkSdkLoader(async () => module).load());
   });

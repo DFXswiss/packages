@@ -16,6 +16,8 @@ import {
 } from './bitcoin-keys';
 import { EvmAddress, evmAddressFromPublicKey, evmAddressPath } from './evm-keys';
 import { encodeSparkAddress, SPARK_IDENTITY_PATH } from './spark-keys';
+import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-seed/bip39';
+import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
 
 export interface KeyRingOptions {
@@ -40,6 +42,17 @@ export interface BitcoinAddressInfo {
   path: string;
   address: string;
   publicKey: Uint8Array;
+}
+
+/**
+ * The public side of a BIP-84 Bitcoin account: what describing and checking a PSBT needs, never a private key. A
+ * `KeyRing` is one; `BitcoinWatchAccount` (an account xpub with its key origin, e.g. of a hardware wallet) is the
+ * other. `bitcoinAddress(chain, index).path` is `bitcoinAccount().path` followed by `/chain/index`.
+ */
+export interface BitcoinAccountKeys {
+  readonly bitcoinNetwork: BitcoinNetwork;
+  bitcoinAccount(): BitcoinAccountInfo;
+  bitcoinAddress(chain: BitcoinChain, index: number): BitcoinAddressInfo;
 }
 
 export interface SparkIdentityInfo {
@@ -75,7 +88,7 @@ const secrets = new WeakMap<KeyRing, Secrets>();
  * The unlocked keys of one wallet. Every path is derived from the master node (BIP-84 Bitcoin account 0,
  * MetaMask EVM accounts, Spark identity of account 1); address derivation uses public account nodes only.
  */
-export class KeyRing {
+export class KeyRing implements BitcoinAccountKeys {
   readonly bitcoinNetwork: BitcoinNetwork;
   private nodes?: PublicNodes;
 
@@ -98,6 +111,19 @@ export class KeyRing {
     const seed = seedFromMnemonic(normalized);
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
     return new KeyRing({ mnemonic: normalized, seed, master }, network);
+  }
+
+  /**
+   * The ring of an imported seed (M-03 part B): BIP-39 words of any official list and length with an optional
+   * passphrase (checked by `normalizeImportMnemonic`). Derivation v1 of the passkey wallet is not involved; the ring's
+   * Bitcoin account is BIP-84 account 0 as in every ring, and `importAccounts` (`imported-seed/descriptors.ts`) gives the other types.
+   */
+  static fromImportedSeed(input: { mnemonic: string; passphrase?: string }, options: KeyRingOptions): KeyRing {
+    const network = checkNetwork(options?.bitcoinNetwork, options);
+    const { mnemonic } = normalizeImportMnemonic(input?.mnemonic);
+    const seed = seedFromMnemonic(mnemonic, normalizeBip39Passphrase(input.passphrase));
+    const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
+    return new KeyRing({ mnemonic, seed, master }, network);
   }
 
   /**
@@ -223,6 +249,23 @@ function keyPathString(network: BitcoinNetwork, path: KeyPath): string {
   }
 }
 
+/**
+ * The account nodes of the script types an imported seed registers (account 0 each): BIP-84, BIP-86, BIP-49, BIP-44.
+ * Package-internal: the extended public keys only, derived from the ring's master node, which stays inside.
+ */
+export function importAccountNodes(keys: KeyRing): Record<ImportScriptType, BitcoinAccountInfo> {
+  const secret = secrets.get(keys);
+  if (!secret) throw wipedError();
+  const coin = bitcoinAccountPath(keys.bitcoinNetwork).split('/')[2];
+  const fingerprint = secret.master.fingerprint.toString(16).padStart(8, '0');
+  const result = {} as Record<ImportScriptType, BitcoinAccountInfo>;
+  for (const type of IMPORT_SCRIPT_TYPES) {
+    const path = `m/${IMPORT_PURPOSE[type]}'/${coin}/0'`;
+    result[type] = { path, xpub: neutered(secret.master.derive(path)).publicExtendedKey, fingerprint };
+  }
+  return result;
+}
+
 /** Default number of receive and change indexes searched for an own Bitcoin address. */
 export const BITCOIN_ADDRESS_SCAN = 100;
 
@@ -231,7 +274,7 @@ export const BITCOIN_ADDRESS_SCAN = 100;
  * searched, receive first. `undefined` when the address is not the ring's (another network included).
  */
 export function findBitcoinKey(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   address: string,
   scan: number = BITCOIN_ADDRESS_SCAN,
 ): OwnBitcoinKey | undefined {
@@ -247,7 +290,7 @@ export interface OwnBitcoinKey {
 
 /** Same as {@link findBitcoinKey} for the 20-byte key hash of a P2WPKH script. */
 export function findBitcoinKeyByHash(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   keyHash: Uint8Array,
   scan: number = BITCOIN_ADDRESS_SCAN,
 ): OwnBitcoinKey | undefined {
@@ -264,7 +307,8 @@ export function findBitcoinKeyByHash(
   return undefined;
 }
 
-function checkNetwork(network: unknown, gate?: BitcoinNetworkGate): BitcoinNetwork {
+/** Package-internal: a known Bitcoin network that the gate allows (regtest only in an enabled non-PRD environment). */
+export function checkNetwork(network: unknown, gate?: BitcoinNetworkGate): BitcoinNetwork {
   if (!isBitcoinNetwork(network)) throw new WalletError('invalid-network', `Unknown Bitcoin network: ${network}`);
   if (network === 'regtest' && !isRegtestAllowed(gate?.env, gate?.regtestEnvs)) {
     throw new WalletError('network-not-allowed', `Bitcoin regtest is not enabled in environment ${String(gate?.env)}`);

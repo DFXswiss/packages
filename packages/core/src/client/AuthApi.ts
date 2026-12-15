@@ -23,6 +23,8 @@ export interface AuthenticateParams {
   usedRef?: string;
   walletType?: AuthWalletType;
   recommendationCode?: string;
+  /** The signed sign-in challenge from `getSignInfo`, unchanged; sent only when given. */
+  challenge?: string;
 }
 
 interface SignUpRequest {
@@ -35,19 +37,29 @@ interface SignUpRequest {
   recommendationCode?: string;
   walletId?: number;
   wallet?: string;
+  challenge?: string;
 }
 
 export class AuthApi {
   constructor(private readonly http: DfxHttpClient) {}
 
+  /** Returns only the static sign message; use `getSignInfo` for the single-use sign-in challenge. */
   async getSignMessage(address: string): Promise<string> {
+    const result = await this.getSignInfo(address);
+    return result.message;
+  }
+
+  /**
+   * Returns the static sign message and, when the API issues one, the single-use sign-in challenge with its expiry.
+   * Sign `challenge` verbatim and pass it unchanged as `challenge` to `authenticate`, `signIn` or `signUp`.
+   */
+  async getSignInfo(address: string): Promise<SignMessage> {
     const query = Utils.buildQuery({ address });
-    const result = await this.http.request<SignMessage>({
+    return this.http.request<SignMessage>({
       url: `${AuthUrl.signMessage}${query}`,
       method: 'GET',
       token: false,
     });
-    return result.message;
   }
 
   /**
@@ -179,6 +191,9 @@ export class AuthApi {
         data.wallet = params.wallet;
       }
     }
+
+    // the API rejects an empty challenge, so it is sent only when there is one
+    if (params.challenge) data.challenge = params.challenge;
 
     return data;
   }

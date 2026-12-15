@@ -5,6 +5,15 @@ on:
     branches: [develop]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Newest push wins: a newer run cancels an older one instead of queueing behind it, so no run waits. Every run uploads
+# the whole storybook, so a cancelled upload is replaced by the newer one.
+concurrency:
+  group: storybook-deploy-dev
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: "24.x"
   AZURE_ACCOUNT_NAME: "stdfxstbdev"
@@ -16,39 +25,45 @@ jobs:
   build:
     name: Build and deploy to Storybook
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Login
-        uses: azure/login@v2
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           creds: ${{ secrets.DEV_CREDENTIALS }}
 
       - name: Use Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install packages
         run: |
-          cd packages/react-components && npm ci
+          cd packages/react-components && npm ci --no-audit --no-fund
 
       - name: Build code
         run: |
           cd packages/react-components && npm run build-storybook
 
       - name: Deploy to Azure Storage (DEV)
-        uses: azure/CLI@v2
+        uses: azure/CLI@9eb25b8360668fb0ecbafa808d40e2197b2f5f52 # v3.0.0
         with:
           inlineScript: |
             az storage blob upload-batch --account-name ${{ env.AZURE_ACCOUNT_NAME }} -d '$web' -s ./packages/react-components/storybook-static --overwrite
 
+      # --no-wait: Azure finishes the purge on its own; waiting for it can take minutes and would push the run past
+      # its time limit.
       - name: Purge CDN endpoint (DEV)
-        uses: azure/CLI@v2
+        uses: azure/CLI@9eb25b8360668fb0ecbafa808d40e2197b2f5f52 # v3.0.0
         with:
           inlineScript: |
-            az cdn endpoint purge --content-paths  "/*" --profile-name ${{ env.AZURE_CDN_PROFILE }} --name ${{ env.AZURE_CDN_ENDPOINT }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }}
+            az cdn endpoint purge --no-wait --content-paths  "/*" --profile-name ${{ env.AZURE_CDN_PROFILE }} --name ${{ env.AZURE_CDN_ENDPOINT }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }}
 
       - name: Logout
         run: |

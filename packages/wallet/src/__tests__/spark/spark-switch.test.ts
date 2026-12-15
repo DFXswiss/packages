@@ -1,9 +1,11 @@
 /**
- * The Spark switch: while Spark is off (the default), nothing of the Breez SDK is loaded and no connection is opened.
+ * The Spark switch: while Spark is off (the default), nothing of the Breez SDK is loaded, the mnemonic is not read and
+ * no request is sent, neither to wallet-api nor anywhere else.
  *
  * The SDK module below is a virtual mock whose factory counts how often it is evaluated. Jest evaluates a module
  * factory only when the module is imported, so a count of zero proves that the SDK was never loaded. Every way out
- * of the process (fetch, WebSocket, XMLHttpRequest, EventSource and sockets, which TLS and HTTPS use too) is replaced by a spy that fails.
+ * of the process (fetch, WebSocket, XMLHttpRequest, EventSource and sockets, which TLS and HTTPS use too) is replaced
+ * by a spy that fails.
  */
 import * as net from 'net';
 
@@ -13,25 +15,18 @@ jest.mock(
   '@breeztech/breez-sdk-spark/web',
   () => {
     mockSdkLoads.count++;
-    return {
-      __esModule: true,
-      default: async () => undefined,
-      defaultConfig: (network: string) => ({ network }),
-      connect: async () => {
-        throw new Error('the switch test never connects');
-      },
-    };
+    const { fakeSigners } = jest.requireActual('./fake-signers');
+    return { __esModule: true, default: async () => undefined, defaultExternalSigners: () => fakeSigners() };
   },
   { virtual: true },
 );
 
 // Imported after the mock so that the package entry is evaluated with it in place.
 import * as wallet from '../../index';
-import { KeyRing } from '../../derivation/keyring';
-import { SparkSdk } from '../../spark/spark-sdk';
-import { SparkReport, SparkWallet, SparkWalletState } from '../../spark/spark-wallet';
+import { SparkDeviceSession, SparkDeviceState } from '../../spark/device/spark-device-session';
+import { SparkDeviceSigner } from '../../spark/device/spark-device-signer';
 import { WalletError } from '../../util/errors';
-import { KAT_MNEMONIC } from './fake-breez';
+import { fakeWalletApi, katKeys } from './fake-signers';
 
 type Spy = jest.Mock<never, unknown[]>;
 
@@ -46,10 +41,7 @@ function failing(name: string): Spy {
   });
 }
 
-function keys(): { ring: KeyRing; mnemonic: jest.SpyInstance } {
-  const ring = KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' });
-  return { ring, mnemonic: jest.spyOn(ring, 'mnemonic') };
-}
+const visible = { visible: () => true, online: () => true, subscribe: () => () => undefined };
 
 /**
  * Whether `value` offers a `load()` method: on itself or its prototype chain (objects, instances, static methods,
@@ -84,18 +76,24 @@ afterEach(() => {
 
 describe('Spark switch, off', () => {
   it('loads nothing of the SDK when the package is imported', () => {
-    expect(typeof wallet.SparkWallet).toBe('function');
+    expect(typeof wallet.SparkDeviceSession).toBe('function');
     expect(mockSdkLoads.count).toBe(0);
   });
 
   it('exports no way to load the SDK past the switch', () => {
-    // Only SparkWallet and SparkSdk.connect reach the SDK, and both check the switch first.
+    // Only SparkDeviceSession.connect and SparkDeviceSigner.open reach the SDK, and both check the switch first.
     for (const name of ['SparkSdkLoader', 'sharedSparkSdkLoader', 'importBreezSdk']) {
       expect(wallet).not.toHaveProperty(name);
     }
     const loaders = Object.entries(wallet).filter(([, value]) => hasLoad(value));
     expect(loaders.map(([name]) => name)).toEqual([]);
     expect(mockSdkLoads.count).toBe(0);
+  });
+
+  it('no longer exports the on-device Spark wallet (the SDK runs in the sync service)', () => {
+    for (const name of ['SparkWallet', 'SparkSdk', 'classifySparkError', 'toWalletPayment']) {
+      expect(wallet).not.toHaveProperty(name);
+    }
   });
 
   it.each([
@@ -143,48 +141,50 @@ describe('Spark switch, off', () => {
     ['off by default', {}],
     ['switched off', { enabled: false }],
     ['anything but true', { enabled: 'true' as unknown as boolean }],
-  ])('SparkWallet.connect (%s) loads nothing, reads no mnemonic and opens no connection', async (_label, switches) => {
-    const { ring, mnemonic } = keys();
-    const reports: SparkReport[] = [];
-    // Default loader and default connect: the real paths to the SDK.
-    const spark = new SparkWallet({ apiKey: 'breez-key', report: (report) => reports.push(report), ...switches });
-    const states: SparkWalletState[] = [];
-    spark.on('state', (state) => states.push(state));
+  ])(
+    'SparkDeviceSession.connect (%s) loads nothing, reads no mnemonic and sends no request',
+    async (_label, switches) => {
+      const keys = katKeys();
+      const mnemonic = jest.spyOn(keys, 'mnemonic');
+      const api = fakeWalletApi();
+      // Default loader: the real path to the SDK.
+      const session = new SparkDeviceSession({ api, environment: visible, ...switches });
+      const states: SparkDeviceState[] = [];
+      session.on('state', (state) => states.push(state));
 
-    await spark.connect(ring);
+      await session.connect(keys);
 
-    expect(spark.state).toEqual({ status: 'failed', attempt: 0, error: 'disabled' });
-    expect(states).toEqual([{ status: 'failed', attempt: 0, error: 'disabled' }]);
-    expect(() => spark.client()).toThrow(WalletError);
-    expect(reports).toEqual([]);
-    expect(mnemonic).not.toHaveBeenCalled();
-    expect(mockSdkLoads.count).toBe(0);
-    expectNoTraffic();
-  });
+      expect(session.sessionState).toEqual({ status: 'stopped', attempt: 0, error: 'disabled' });
+      expect(states).toEqual([{ status: 'stopped', attempt: 0, error: 'disabled' }]);
+      expect(mnemonic).not.toHaveBeenCalled();
+      expect(mockSdkLoads.count).toBe(0);
+      for (const route of Object.values(api)) expect(route).not.toHaveBeenCalled();
+      await expect(session.receive({ method: 'bolt11', amountSats: 1 })).rejects.toThrow(WalletError);
+      await expect(session.send({ destination: 'x', maxTotalSats: 1 }, () => true)).rejects.toThrow(WalletError);
+      expectNoTraffic();
+    },
+  );
 
-  it('SparkSdk.connect refuses before the API key, the loader or the mnemonic is touched', async () => {
-    const { ring, mnemonic } = keys();
-    const loader = { load: jest.fn() };
-    const error = await SparkSdk.connect({ loader, apiKey: '', keys: ring }).catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(WalletError);
+  it('SparkDeviceSigner.open refuses before the loader or the mnemonic is touched', async () => {
+    const keys = katKeys();
+    const mnemonic = jest.spyOn(keys, 'mnemonic');
+    const error = await SparkDeviceSigner.open({ keys }).catch((caught: unknown) => caught);
     expect((error as WalletError).code).toBe('spark-disabled');
-    expect(wallet.classifySparkError(error)).toEqual({ kind: 'disabled' });
-    expect(loader.load).not.toHaveBeenCalled();
     expect(mnemonic).not.toHaveBeenCalled();
     expect(mockSdkLoads.count).toBe(0);
     expectNoTraffic();
   });
 
-  it('a disabled wallet stays off after disconnect and a second connect', async () => {
-    const { ring } = keys();
-    const spark = new SparkWallet({ apiKey: 'breez-key' });
-    await spark.connect(ring);
-    await spark.disconnect();
-    expect(spark.state).toEqual({ status: 'idle', attempt: 0 });
-    await spark.connect(ring);
-    expect(spark.state.error).toBe('disabled');
+  it('a disabled session stays off after disconnect and a second connect', async () => {
+    const api = fakeWalletApi();
+    const session = new SparkDeviceSession({ api, environment: visible });
+    await session.connect(katKeys());
+    await session.disconnect();
+    expect(session.sessionState).toEqual({ status: 'idle', attempt: 0 });
+    await session.connect(katKeys());
+    expect(session.sessionState.error).toBe('disabled');
     expect(mockSdkLoads.count).toBe(0);
+    for (const route of Object.values(api)) expect(route).not.toHaveBeenCalled();
     expectNoTraffic();
   });
 });
@@ -192,14 +192,16 @@ describe('Spark switch, off', () => {
 describe('Spark switch, control', () => {
   // Runs last: it loads the mocked SDK through the shared loader, which keeps it for the rest of the process.
   it('loads the SDK once Spark is switched on, so the checks above would see a load', async () => {
-    const { ring } = keys();
-    const spark = new SparkWallet({ enabled: true, apiKey: 'breez-key', random: () => 0.5 });
-    const connecting = spark.connect(ring);
-    for (let tick = 0; tick < 100 && mockSdkLoads.count === 0; tick++) {
+    const api = fakeWalletApi();
+    api.sparkSignRequests.mockReturnValue(new Promise(() => undefined));
+    const session = new SparkDeviceSession({ enabled: true, api, environment: visible });
+    await session.connect(katKeys());
+    for (let tick = 0; tick < 100 && api.sparkSignRequests.mock.calls.length === 0; tick++) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    await spark.disconnect();
-    await connecting;
     expect(mockSdkLoads.count).toBe(1);
+    expect(api.sparkStartSession).toHaveBeenCalled();
+    await session.disconnect();
+    expect(api.sparkEndSession).toHaveBeenCalled();
   });
 });
