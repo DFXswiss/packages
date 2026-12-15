@@ -353,9 +353,10 @@ follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurre
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
 - Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s; with the
-  parallel mutation check 165-268 s, the release gate step 29-45 s of it), then `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
-  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
-  request cancels the older `pr.yaml` run, so it never waits.
+  parallel mutation check 165-268 s, the release gate step 29-45 s of it), then `a38-guard.yml`
+  via `workflow_run` (2 minutes), which may wait behind the `pull_request_target` guard run of
+  the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull request cancels
+  the older `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
   2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
