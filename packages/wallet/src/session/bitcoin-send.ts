@@ -288,6 +288,11 @@ export class BitcoinSend {
    * `prepareId` → `txid`. `sign` and `signAsync` sign only such a payment, once.
    */
   private readonly confirmedPayments = new Map<string, string>();
+  /**
+   * The runs of the passkey gate that have not resolved yet, `prepareId` → the run's mark. {@link cancel} removes the
+   * mark, and a later run replaces it, so the success of a run whose payment was released meanwhile is never recorded.
+   */
+  private readonly pendingGates = new Map<string, object>();
   private readonly accountKeys: BitcoinAccountKeys;
 
   constructor(private readonly options: BitcoinSendOptions) {
@@ -393,8 +398,10 @@ export class BitcoinSend {
    * signing fails. 503 `SpendLockBusy` (try again) is passed on like any refusal.
    */
   cancel(prepareId: string): Promise<void> {
-    // A released payment is never signed: an unused success of its passkey gate goes with it.
+    // A released payment is never signed: an unused success of its passkey gate goes with it, and a gate still running
+    // for it loses its mark, so its success is never recorded.
     this.confirmedPayments.delete(prepareId);
+    this.pendingGates.delete(prepareId);
     return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);
   }
 
@@ -417,7 +424,9 @@ export class BitcoinSend {
    * the gate runs. When the gate rejects, the prepared payment is released on wallet-api and the rejection is thrown:
    * nothing may be signed then. With a gate, {@link sign} and {@link signAsync} sign only a payment whose gate
    * succeeded on this instance (same `prepareId` and `txid`), once: every other signature is `confirmation-required`.
-   * Releasing the payment ({@link cancel}) drops an unused success.
+   * Releasing the payment ({@link cancel}) drops an unused success. A gate that is still running when its payment is
+   * released (the app cancels while the passkey dialog is open), or when a later call for the same `prepareId` starts,
+   * records nothing when it resolves: it throws `send-cancelled` and nothing may be signed.
    */
   async transactionConfirmation(
     prepared: SubmittableBitcoinPayment,
@@ -425,6 +434,8 @@ export class BitcoinSend {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
     const { prepareId } = prepared.prepare;
+    // The mark of this run of the gate: only the run that still holds it when the gate resolves records its success.
+    const mark = {};
     let txid: string;
     let confirmation: WalletTransactionConfirmation | undefined;
     try {
@@ -432,11 +443,19 @@ export class BitcoinSend {
       if (txid !== prepared.prepare.txid.toLowerCase()) {
         throw new WalletError('txid-mismatch', 'The prepared PSBT is not the transaction wallet-api reported');
       }
+      // A new run voids an earlier success of the same payment: only a success of this run may be signed.
+      this.confirmedPayments.delete(prepareId);
+      this.pendingGates.set(prepareId, mark);
       confirmation = await gate({ blockchain: prepared.blockchain, prepareId, txid });
     } catch (error) {
       await this.release(prepareId);
       throw error;
     }
+    if (this.pendingGates.get(prepareId) !== mark) {
+      // Released (or taken over by a later run) while the gate ran: wallet-api may have freed its coins already.
+      throw new WalletError('send-cancelled', 'The payment was released while its passkey confirmation ran');
+    }
+    this.pendingGates.delete(prepareId);
     this.confirmedPayments.set(prepareId, txid);
     return confirmation;
   }
