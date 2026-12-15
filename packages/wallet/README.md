@@ -662,7 +662,10 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
   assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
-  again with `slotKey()`. There is no reset of a lost password.
+  again with `slotKey()`. There is no reset of a lost password. It reads the imported seeds always and the wallet list
+  (`GET /v1/wallet/wallets`) only while `features.walletManagement` of `GET /v1/wallet/config` is not `false`: an
+  older wallet-api without `features`, a list without the switch or a config that cannot be read count as on (a 403
+  `WalletFeatureDisabled` of the list is still skipped), so no private key wallet-api holds is left out.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
   several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
   waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own

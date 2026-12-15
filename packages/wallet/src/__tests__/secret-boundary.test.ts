@@ -222,8 +222,11 @@ describe('secret boundary of the device flows', () => {
     expect(server.requests.length).toBeGreaterThanOrEqual(15);
     expect(leaks(server.requests, secrets)).toEqual([]);
     for (const request of server.requests) {
-      expect(new URL(request.url).pathname.startsWith('/v1/wallet/')).toBe(true);
-      expect(Object.keys(request.headers).sort()).toEqual(['Authorization', 'Content-Type']);
+      const path = new URL(request.url).pathname;
+      expect(path.startsWith('/v1/wallet/')).toBe(true);
+      // The public `GET config` of the password change (wallet-api's features) carries no token; every other call does.
+      const headers = path === '/v1/wallet/config' ? ['Content-Type'] : ['Authorization', 'Content-Type'];
+      expect(Object.keys(request.headers).sort()).toEqual(headers);
       expect(guardFindings(request.body ? JSON.parse(request.body) : undefined)).toEqual([]);
     }
   });

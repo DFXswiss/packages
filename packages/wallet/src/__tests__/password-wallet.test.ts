@@ -320,6 +320,84 @@ describe('PasswordWallet', () => {
     }
   });
 
+  describe('the private keys, by the feature list of GET wallet/config', () => {
+    const walletListRequests = (server: FakeWalletServer) =>
+      server.requests.filter((request) => request.method === 'GET' && request.url.endsWith('/v1/wallet/wallets'));
+
+    /** A password account with its seed, one imported seed and one private key, all under the password. */
+    async function withPrivateKey(features?: Record<string, boolean>) {
+      const setUp = setup();
+      await setUp.wallet.create(PASSWORD);
+      const keys = { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: setUp.wallet.slotKey() };
+      const imports = new ImportedWallets(
+        { api: setUp.server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+        keys,
+      );
+      await imports.add({
+        mnemonic: 'legal winner thank year wave sausage worth useful legal winner thank yellow',
+        name: 'Old wallet',
+      });
+      const management = new WalletManagement(
+        { api: setUp.server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+        keys,
+      );
+      await management.addPrivateKey({ wif: testnetWif(), name: 'Paper key' });
+      setUp.server.features = features;
+      setUp.server.requests.length = 0;
+      return setUp;
+    }
+
+    const changedIds = (server: FakeWalletServer) =>
+      (server.passwordChange as { slots: { secretId: string }[] }).slots.map((entry) => entry.secretId).sort();
+
+    it('never asks for the wallet list while wallet-api switches wallet management off', async () => {
+      const { server, wallet } = await withPrivateKey({ walletManagement: false, passwordWallet: true });
+      // wallet-api answers the list with 403 while the switch is off; the change must not even ask.
+      server.disabled.add('wallets');
+      await wallet.changePassword({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, assert });
+      expect(walletListRequests(server)).toHaveLength(0);
+      expect(server.requests.some((request) => request.url.endsWith('/v1/wallet/config'))).toBe(true);
+      // The imported seeds are read whatever the switch: wallet-api needs each slot of them.
+      expect(server.requests.some((request) => request.url.endsWith('/v1/wallet/imported-seeds'))).toBe(true);
+      expect(changedIds(server)).toEqual([server.walletSeed?.id, server.importedSeeds[0].id].sort());
+    });
+
+    it('collects the private keys while wallet-api offers wallet management', async () => {
+      const { server, wallet } = await withPrivateKey({ walletManagement: true, passwordWallet: true });
+      await wallet.changePassword({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, assert });
+      expect(walletListRequests(server)).toHaveLength(1);
+      expect(changedIds(server)).toEqual(
+        [server.walletSeed?.id, server.importedSeeds[0].id, server.wallets[0].id].sort(),
+      );
+    });
+
+    it.each([
+      ['an older wallet-api without features', undefined],
+      ['a feature list without the switch', { passwordWallet: true }],
+    ])('asks for the wallet list with %s and collects the private keys', async (_name, features) => {
+      const { server, wallet } = await withPrivateKey(features);
+      await wallet.changePassword({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, assert });
+      expect(walletListRequests(server)).toHaveLength(1);
+      expect(changedIds(server)).toContain(server.wallets[0].id);
+    });
+
+    it('asks for the wallet list when the config cannot be read, so no private key is left out', async () => {
+      const { server, wallet } = await withPrivateKey({ walletManagement: false });
+      jest.spyOn(server.api, 'config').mockRejectedValueOnce(Object.assign(new Error('down'), { statusCode: 503 }));
+      await wallet.changePassword({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, assert });
+      expect(walletListRequests(server)).toHaveLength(1);
+      expect(changedIds(server)).toContain(server.wallets[0].id);
+    });
+
+    it('skips the private keys on 403 when the switch went off after the config said on', async () => {
+      const { server, wallet } = await withPrivateKey({ walletManagement: true });
+      server.disabled.add('wallets');
+      await wallet.changePassword({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, assert });
+      expect(walletListRequests(server)).toHaveLength(1);
+      expect(changedIds(server)).toEqual([server.walletSeed?.id, server.importedSeeds[0].id].sort());
+    });
+  });
+
   it('skips the private keys while wallet management is switched off, and passes on other failures', async () => {
     const { server, wallet } = setup();
     await wallet.create(PASSWORD);
