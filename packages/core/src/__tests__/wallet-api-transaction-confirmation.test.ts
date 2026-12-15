@@ -5,6 +5,8 @@ import {
   WalletApiUrl,
   walletApiRefusal,
   type WalletApiErrorCode,
+  type WalletEmailTransactionConfirmation,
+  type WalletPasskeyTransactionConfirmation,
   type WalletTransactionConfirmation,
   type WalletTransactionConfirmationBeginResponse,
 } from '../index';
@@ -22,8 +24,10 @@ const confirmation: WalletTransactionConfirmation = {
     type: 'public-key',
     response: { clientDataJSON: 'c', authenticatorData: 'a', signature: 's' },
     clientExtensionResults: {},
-  } as WalletTransactionConfirmation['response'],
+  } as WalletPasskeyTransactionConfirmation['response'],
 };
+// The confirmation of an e-mail account: a BIP340 signature instead of an assertion, on the same submit field.
+const emailConfirmation: WalletEmailTransactionConfirmation = { challengeId: 'challenge-id', signature: 'c2ln' };
 
 // The passkey confirmation of a payment (wallet-api feature transactionPasskeyConfirmation), through the package root
 // as a consumer imports it (CONTRIBUTING, "Adding or changing an API call").
@@ -71,6 +75,15 @@ describe('WalletApi transaction confirmation', () => {
     expect(http.request.mock.calls[1][0]).toMatchObject({
       url: 'wallet/ultra/BitcoinRegtest/submit',
       data: { preparedId: 'p', psbt: 'cHNidA==', confirmation },
+    });
+    const both: WalletTransactionConfirmation[] = [confirmation, emailConfirmation];
+    await api.bitcoinSubmit(
+      'BitcoinRegtest',
+      { prepareId: 'p', transactionHex: '00', confirmation: both[1] },
+      'session',
+    );
+    expect(http.request.mock.calls[2][0]).toMatchObject({
+      data: { prepareId: 'p', transactionHex: '00', confirmation: { challengeId: 'challenge-id', signature: 'c2ln' } },
     });
   });
 

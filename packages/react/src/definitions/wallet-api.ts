@@ -132,6 +132,8 @@ export type {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
+  WalletPasskeyTransactionConfirmation,
+  WalletEmailTransactionConfirmation,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

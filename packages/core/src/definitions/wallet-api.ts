@@ -1229,11 +1229,27 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
  * `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); a repeat of a payment it queued already and
  * a submit without a signed transaction need none. While it is off, wallet-api ignores it.
  */
-export interface WalletTransactionConfirmation {
+export interface WalletPasskeyTransactionConfirmation {
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
 }
+
+/**
+ * The confirmation of an e-mail account, which has no passkey (feature `emailPasswordLogin`): the `challengeId` of the
+ * same `confirm/begin` and a BIP340 Schnorr signature with the account's confirmation key (the `confirmKey` of
+ * register and password change) over SHA-256 of the UTF-8 domain `dfx-wallet-email-confirm-v1`, the 64 challenge
+ * bytes and the 32-byte digest of the prepared payment, concatenated. wallet-api decides the kind of the account from
+ * its database.
+ */
+export interface WalletEmailTransactionConfirmation {
+  challengeId: string;
+  /** 64 bytes, base64url. */
+  signature: string;
+}
+
+/** `confirmation` of a signed submit: a passkey assertion, or the signature of an e-mail account. */
+export type WalletTransactionConfirmation = WalletPasskeyTransactionConfirmation | WalletEmailTransactionConfirmation;
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -1495,6 +1511,12 @@ export interface WalletEmailRegisterRequest {
   kdf: WalletPassphraseKdf;
   /** 32 bytes, base64url. */
   loginProof: string;
+  /**
+   * The BIP340 x-only public key of the account's confirmation key, 32 bytes, base64url: the key that signs a
+   * transaction confirmation ({@link WalletEmailTransactionConfirmation}). Derived on the device from the same Argon2id
+   * output as `loginProof` (HKDF-SHA-256, info `dfx-wallet-email-confirm-v1`).
+   */
+  confirmKey: string;
   walletName?: string;
 }
 
@@ -1521,6 +1543,8 @@ export interface WalletEmailPasswordRequest {
   kdf: WalletPassphraseKdf;
   /** The new login proof, 32 bytes, base64url. */
   newLoginProof: string;
+  /** The x-only public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. */
+  confirmKey: string;
   /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
 }

@@ -194,6 +194,7 @@ describe('WalletApi password wallet', () => {
       email: 'user@example.com',
       kdf,
       loginProof: 'cHJvb2Y',
+      confirmKey: 'a2V5',
       walletName: 'Mine',
     };
     await expect(api.emailRegister(register)).resolves.toEqual({ token: 't', accountId: 'a' });
@@ -207,6 +208,7 @@ describe('WalletApi password wallet', () => {
       loginProof: 'cHJvb2Y',
       kdf,
       newLoginProof: 'bmV3',
+      confirmKey: 'a2V5',
       slots: [{ secretId: 's', slot: PASSPHRASE_SLOT }],
     };
     // The answer of wallet-api#183: each new slot as stored.
