@@ -807,10 +807,18 @@ the app decides whether it offers the login.
   (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
   device with `PasswordWallet.slotKeyFromPassword`: the owner decision of 2026-12-15 in CONTRIBUTING.md, "Password
   wallets are equal to PRF wallets", item 4.
-  - The confirmation key: register and a password change send, next to the login proof, `confirmKey`, the BIP340
-    x-only public key (32 bytes, base64url) of a secp256k1 key the device derives from the same Argon2id output:
-    `confirmSeed = HKDF-SHA-256(loginKey, salt = empty, info = "dfx-wallet-email-confirm-v1")`, read big-endian modulo
-    n (0 is refused, `invalid-confirm-key`) as the private key (`deriveEmailCredentials`).
+  - The confirmation key: register, every login and a password change send, next to the login proof, `confirmKey`,
+    the BIP340 x-only public key (32 bytes, base64url) of a secp256k1 key the device derives from the same Argon2id
+    output: `confirmSeed = HKDF-SHA-256(loginKey, salt = empty, info = "dfx-wallet-email-confirm-v1")`, read big-endian
+    modulo n (0 is refused, `invalid-confirm-key`) as the private key (`deriveEmailCredentials`). At a login wallet-api
+    stores it only when the account has none yet (an account registered before the key). The signatures use
+    `@noble/curves` (secp256k1, BIP340), the library of the package's Bitcoin keys; there is no other crypto
+    dependency.
+  - An account without a confirmation key: wallet-api refuses its confirmation with 403 `ConfirmKeyMissing` (in the
+    family of `TransactionConfirmationRequired`). `BitcoinSend` treats it as a refused confirmation: nothing was queued,
+    the prepared payment is released and the submit fails with `BitcoinSubmitError` (`submit-refused`).
+    `isConfirmKeyMissing(error)` of `@dfx.swiss/core` (on that error, on the `ApiException` of `confirm/begin`, or on
+    the rejection of the gate) tells the app to ask the user to sign in again, which sends the key.
   - `EmailPasswordWallet.transactionConfirmer({ wallet, token, email, askPassword })` (or `emailPasswordConfirmer` with
     `api` and `argon2id` of its own) is the `confirmTransaction` gate of `BitcoinSend` for an e-mail session, for a
     payment and a cancellation. It calls the app's `askPassword(payment)` and checks the answer on the device; a wrong

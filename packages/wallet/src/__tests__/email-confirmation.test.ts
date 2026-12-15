@@ -1,4 +1,5 @@
 import type { WalletApi, WalletEmailTransactionConfirmation } from '@dfx.swiss/core';
+import { ApiException, isConfirmKeyMissing } from '@dfx.swiss/core';
 import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
@@ -6,6 +7,7 @@ import { Transaction } from '@scure/btc-signer';
 import {
   Argon2idFunction,
   BitcoinSend,
+  BitcoinSubmitError,
   EmailPasswordWallet,
   KeyRing,
   bitcoinPsbtTxid,
@@ -251,6 +253,80 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
       email: EMAIL,
     });
     expect(base64UrlEncode(base64UrlDecode(one.signature))).toBe(one.signature);
+  });
+});
+
+describe('an e-mail account without a confirmation key (403 ConfirmKeyMissing)', () => {
+  const missing = [
+    ['without the catalog fields', new ApiException(403, 'ConfirmKeyMissing', 'ConfirmKeyMissing')],
+    [
+      'with the catalog fields',
+      new ApiException(403, 'ConfirmKeyMissing', 'ConfirmKeyMissing', undefined, false, undefined, 'Sign in again.'),
+    ],
+  ] as const;
+
+  it.each(missing)(
+    'refuses the submit, releases the payment and tells the app to sign in again (%s)',
+    async (_name, refusal) => {
+      const { email, signIn } = await emailSession();
+      const gate = email.transactionConfirmer({
+        wallet: signIn.wallet,
+        token: signIn.token,
+        email: EMAIL,
+        askPassword: async () => PASSWORD,
+      });
+      const { api, send, review } = setup(gate);
+      api.bitcoinSubmit.mockRejectedValueOnce(refusal);
+      const error = await send.send(PARAMS, review).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(BitcoinSubmitError);
+      expect(error).toMatchObject({ code: 'submit-refused' });
+      expect(isConfirmKeyMissing(error)).toBe(true);
+      // Nothing was queued: the prepared payment is released at once.
+      expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'email-token');
+      expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps the prepared payment of a submit without a gate or confirmation, as every other final refusal', async () => {
+    const api = {
+      bitcoinSubmit: jest.fn(async () =>
+        Promise.reject(new ApiException(403, 'ConfirmKeyMissing', 'ConfirmKeyMissing')),
+      ),
+      bitcoinCancelPrepare: jest.fn(async (): Promise<void> => undefined),
+    };
+    const send = new BitcoinSend({
+      api: api as unknown as WalletApi,
+      keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' }),
+      token: 'email-token',
+      now: () => Date.parse('2026-11-28T00:00:00.000Z'),
+      submitBackoffMs: () => 0,
+    });
+    const prepared = {
+      blockchain: 'BitcoinRegtest',
+      prepare: { prepareId: PREPARE_ID, expiresAt: '2026-11-28T00:10:00.000Z', psbt: PSBT, txid: TXID },
+    } as unknown as PreparedBitcoinSend;
+    const error = await send
+      .submit(prepared, { hex: '00', txid: TXID } as SignedBitcoinTransaction)
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'submit-refused' });
+    expect(isConfirmKeyMissing(error)).toBe(true);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('is repaired by a new login, which sends the key; the next confirmation verifies', async () => {
+    const { server, email } = await emailSession();
+    const account = server.emailAccounts.get(EMAIL) as { confirmKey?: string };
+    const registeredKey = account.confirmKey;
+    delete account.confirmKey;
+    const again = await email.login({ email: EMAIL, password: PASSWORD });
+    expect(account.confirmKey).toBe(registeredKey);
+    const gate = email.transactionConfirmer({
+      wallet: again.wallet,
+      token: again.token,
+      email: EMAIL,
+      askPassword: async () => PASSWORD,
+    });
+    expect(verifies(server, (await gate(PAYMENT)) as WalletEmailTransactionConfirmation)).toBe(true);
   });
 });
 

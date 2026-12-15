@@ -118,7 +118,8 @@ export class EmailPasswordWallet {
   }
 
   /**
-   * Signs in (`POST wallet/email/prelogin`, then `POST wallet/email/login`) and opens the wallet seed with
+   * Signs in (`POST wallet/email/prelogin`, then `POST wallet/email/login` with the login proof and the confirmation
+   * public key `confirmKey`, which wallet-api stores only for an account without one) and opens the wallet seed with
    * `PasswordWallet.unlock(password)` (`GET wallet/seed`). An account whose registration ended before its seed was
    * stored gets it now (`PasswordWallet.create`). A wrong password and an unknown address both fail with wallet-api's
    * 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` and 403 `WalletFeatureDisabled` stand as they come
@@ -131,8 +132,10 @@ export class EmailPasswordWallet {
       throw new WalletError('invalid-password', 'A password is required');
     }
     const { kdf } = await this.deps.api.emailPrelogin({ email });
-    const loginProof = await this.proof(input.password, kdf);
-    const session = await this.deps.api.emailLogin({ email, loginProof });
+    // The confirmation key comes from the same Argon2id run as the proof; wallet-api stores it only for an account that
+    // has none yet (one registered before the key), so a login repairs such an account (`ConfirmKeyMissing`).
+    const { loginProof, confirmKey } = await this.credentials(input.password, kdf);
+    const session = await this.deps.api.emailLogin({ email, loginProof, confirmKey });
     const wallet = this.wallet(session);
     try {
       let keys: KeyRing;

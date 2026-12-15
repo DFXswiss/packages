@@ -356,10 +356,26 @@ describe('EmailPasswordWallet.login', () => {
     expect(paths()).toEqual(['POST /v1/wallet/email/prelogin', 'POST /v1/wallet/email/login', 'GET /v1/wallet/seed']);
     expect(JSON.parse(server.requests[0].body as string)).toEqual({ email: EMAIL });
     const login = JSON.parse(server.requests[1].body as string);
-    expect(Object.keys(login).sort()).toEqual(['email', 'loginProof']);
+    expect(Object.keys(login).sort()).toEqual(['confirmKey', 'email', 'loginProof']);
+    // The key of this password: the one register sent.
+    expect(login.confirmKey).toBe(server.emailAccounts.get(EMAIL)?.confirmKey);
     expect(login.loginProof).toBe(server.emailAccounts.get(EMAIL)?.proof);
     expect(server.requests[0].headers.Authorization).toBeUndefined();
     expect(server.requests[1].headers.Authorization).toBeUndefined();
+  });
+
+  it('gives an account without a confirmation key its key at the login, and never replaces one', async () => {
+    const { server, email } = await registered();
+    const account = server.emailAccounts.get(EMAIL) as { confirmKey?: string };
+    const registeredKey = account.confirmKey;
+    // An account registered before the confirmation key: the login sends the key of this password.
+    delete account.confirmKey;
+    await email.login({ email: EMAIL, password: PASSWORD });
+    expect(account.confirmKey).toBe(registeredKey);
+    // An account that has a key keeps it, whatever a login sends.
+    account.confirmKey = 'kept';
+    await email.login({ email: EMAIL, password: PASSWORD });
+    expect(account.confirmKey).toBe('kept');
   });
 
   it('fails a wrong password and an unknown address alike with EmailLoginFailed', async () => {

@@ -38,7 +38,7 @@ export class FakeWalletServer {
    * E-mail accounts by normalised address: the parameters, the login proof (the real service keeps an HMAC) and the
    * public confirmation key.
    */
-  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmKey: string }>();
+  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmKey?: string }>();
   /** The txid `confirm/begin` binds its challenge to (the prepared payment's, as wallet-api knows it). */
   confirmTxid = '';
   /** The challenges `confirm/begin` handed out, by `challengeId`. */
@@ -151,6 +151,8 @@ export class FakeWalletServer {
       case 'login':
         if (this.emailRateLimited) return this.refusal(429, 'EmailLoginRateLimited', { retryAfter: 30 });
         if (!account || account.proof !== data.loginProof) return this.refusal(401, 'EmailLoginFailed');
+        // As wallet-api: `confirmKey` is stored only when the account has none yet.
+        if (!account.confirmKey && typeof data.confirmKey === 'string') account.confirmKey = data.confirmKey;
         return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'password': {
         this.emailPasswordChange = data;

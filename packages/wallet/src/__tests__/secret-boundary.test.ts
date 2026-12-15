@@ -329,7 +329,7 @@ describe('secret boundary of the device flows', () => {
       expect([
         ['email'],
         ['confirmKey', 'email', 'kdf', 'loginProof', 'walletName'],
-        ['email', 'loginProof'],
+        ['confirmKey', 'email', 'loginProof'],
         ['confirmKey', 'kdf', 'loginProof', 'newLoginProof', 'slots'],
       ]).toContainEqual(keys);
     }
