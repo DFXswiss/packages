@@ -500,7 +500,8 @@ export interface KycTaxResidenceInfo {
 
 export interface KycTaxResidenceEntry {
   country: { id: number };
-  // given exactly when the country requires one (Country.tinRequired), in its format (Country.tinFormat)
+  // required when the country requires one (Country.tinRequired), optional when it only accepts one
+  // (Country.tinAccepted), never given otherwise; a given TIN matches the country's format (Country.tinFormat)
   tin?: string;
 }
 

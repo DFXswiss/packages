@@ -328,6 +328,49 @@ describe('client.kyc through the package root', () => {
     });
   });
 
+  it('returns the TIN rule of each country for the tax residences', async () => {
+    const country = (id: number, symbol: string, tin: Partial<Country>): Country => ({
+      id,
+      symbol,
+      name: symbol,
+      locationAllowed: true,
+      kycAllowed: true,
+      nationalityAllowed: true,
+      bankAllowed: true,
+      cardAllowed: true,
+      cryptoAllowed: true,
+      kycOrganizationAllowed: true,
+      tinRequired: false,
+      tinAccepted: false,
+      tinFormat: null,
+      tinFormatDescription: null,
+      ...tin,
+    });
+    const countries: Country[] = [
+      // required: TIN field shown and filled
+      country(276, 'DE', {
+        tinRequired: true,
+        tinAccepted: true,
+        tinFormat: '^\\d{11}$',
+        tinFormatDescription: '11 digits',
+      }),
+      // voluntary: TIN field shown, may stay empty, a given TIN is checked against tinFormat
+      country(40, 'AT', { tinAccepted: true, tinFormat: '^\\d{9}$', tinFormatDescription: '9 digits' }),
+      // not asked: no TIN field, none sent
+      country(41, 'CH', {}),
+    ];
+    const { client, fetchFn } = createClient(countries);
+
+    const result = await client.country.list();
+
+    expect(fetchFn.mock.calls[0][0]).toBe(`${API}/country`);
+    expect(result.map(({ symbol, tinRequired, tinAccepted }) => [symbol, tinRequired, tinAccepted])).toEqual([
+      ['DE', true, true],
+      ['AT', false, true],
+      ['CH', false, false],
+    ]);
+  });
+
   it('builds the KYC URLs from the API URL of the client', () => {
     const { client } = createClient();
 
