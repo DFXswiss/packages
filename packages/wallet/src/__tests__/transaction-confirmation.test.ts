@@ -460,7 +460,7 @@ describe('BitcoinSend signs nothing without the gate', () => {
     const OTHER_PSBT = psbtOf(4);
     const OTHER_TXID = bitcoinPsbtTxid(OTHER_PSBT);
     const swaps: [string, Partial<PreparedBitcoinSend['prepare']>][] = [
-      ['another PSBT under the confirmed txid', { psbt: OTHER_PSBT }],
+      ['another PSBT while prepare.txid still names the confirmed txid', { psbt: OTHER_PSBT }],
       ['another PSBT with its own txid', { psbt: OTHER_PSBT, txid: OTHER_TXID }],
       ['a PSBT that cannot be read', { psbt: 'not a psbt' }],
     ];

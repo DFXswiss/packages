@@ -445,7 +445,12 @@ attempt of `submit` as `confirmation`. A gate answers `undefined` when wallet-ap
 gate, with no confirmation. There is no confirmation of the device alone. When wallet-api's feature is switched off
 after the gate read it as on, the begin answers 403 `WalletFeatureDisabled`: `transactionConfirmation` fails closed
 with `confirmation-unavailable` (the refusal as `cause`), no ceremony runs, the payment is released and nothing is
-signed; the app shows the error and reads the config again for the next payment. A rejected gate releases the
+signed; the app shows the error and reads the config again for the next payment. The opposite case is not caught on
+this device: when the gate reads the feature as off (a stale, forged or faulty config; an absent switch counts as off)
+while wallet-api has it on, `BitcoinSend` signs without a ceremony and submits, and only wallet-api's submit check
+stops the payment (403 `TransactionConfirmationRequired`, `submit-refused`, the payment is released, nothing is
+queued). The app's reading of the config decides whether a ceremony is asked; wallet-api's check at submit is the only
+enforcement. A rejected gate releases the
 prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a
 payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
 txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
@@ -480,9 +485,13 @@ publishes nothing, and the prepared send expires at wallet-api. Nothing signed l
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
 `src/spark/device/spark-sign-policy.ts`): the session's authentication challenge, the leaf swap with the pinned SSP
 (`prepareTransfer` only to that provider), claims of incoming transfers (`prepareClaim`) and receives the user started
-on this device (`prepareLightningReceive`, `signSparkInvoice`). None of them is a transaction of the user that pays anyone else, so it runs no gate, and
-wallet-api's `transactionPasskeyConfirmation` does not refuse it. `LoginAutoSigner` signs the DFX login text only and
-moves no value.
+on this device (`prepareLightningReceive`, `signSparkInvoice`), and the requests of job `send` (`signFrost`,
+`signLeafRefundSpend` and the other methods the policy allows inside a bound job) for a send in its `sends`, that is a
+send the user started with `send()` on this device. The first four pay no one but the wallet itself or the pinned SSP
+of a leaf swap: they run no gate, and wallet-api's `transactionPasskeyConfirmation` does not refuse them. The `send`
+job is part of a user transaction that pays someone else: it runs no gate either, and it is covered by that send's
+refusal while wallet-api's switch is on (above: wallet-api refuses the send and stores nothing), not by being exempt.
+`LoginAutoSigner` signs the DFX login text only and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user

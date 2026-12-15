@@ -189,7 +189,11 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
  * of the device alone. A rejection stops the payment: nothing is signed and the prepared payment is released; a gate
  * that cannot tell the feature's state (the config cannot be read) rejects. When wallet-api switched the feature off
  * after the gate read it as on, its begin answers 403 and `WalletApiAuth.transactionConfirmation` fails closed with
- * `confirmation-unavailable`.
+ * `confirmation-unavailable`. The opposite case is not caught here: when the gate reads the feature as off (a stale,
+ * forged or faulty config; an absent switch counts as off) while wallet-api has it on, this device signs without a
+ * ceremony and submits, and only wallet-api's submit check stops it (403 `TransactionConfirmationRequired`,
+ * `submit-refused`, the payment is released). The caller's reading of the config decides whether a ceremony is asked;
+ * wallet-api's check at submit is the only enforcement.
  *
  * `payment.txid` is the id of the transaction this device is about to sign, computed on this device from the PSBT it
  * checked ({@link bitcoinPsbtTxid}), never taken from wallet-api's word; the gate passes it on to
