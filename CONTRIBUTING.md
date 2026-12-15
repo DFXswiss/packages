@@ -232,10 +232,12 @@ says; the app may override the list), so it stays outside this rule. The switche
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
-as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`;
-`WalletConfig.features` of `@dfx.swiss/core` carries them (optional, absent from an older wallet-api) and
-`isWalletFeatureEnabled` reads them, counting an absent switch as off. A route of a feature that is off still
-answers 403 `WalletFeatureDisabled`. The lookup switches (`lnurl`, `ens`) are not
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`
+(`WalletConfig.features` of `@dfx.swiss/core`, optional, absent from an older wallet-api). The packages learn that a
+feature is off from 403 `WalletFeatureDisabled` of its routes; they read `features` only where a request to a
+switched-off route must not be sent at all, today `walletManagement` in `PasswordWallet.changePassword`, and a missing
+switch counts as on there. For the app, `isWalletFeatureEnabled` reads them and counts an absent switch as off, so a
+feature is shown only while its switch is `true`. The lookup switches (`lnurl`, `ens`) are not
 answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
 403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
 never need a change here.
@@ -318,17 +320,23 @@ and is meant for quick local iteration only.
 ## A38
 
 This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md)
-at commit `3528240c62d72e8f50f8ec5ddda0c4d213f0f04a`. Repo job selection:
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The guard takes its AI attribution patterns from the Actions
+variable `A38_ATTRIBUTION_PATTERNS` (input `attribution_patterns`); without it every assessed pull request fails
+([attribution patterns](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#attribution-patterns)). Repo job selection:
 `.github/a38.json`. Target-branch applicability and fork workflow approval:
 `.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
 there but no longer filters: after a fresh enforce pass the guard approves
 every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+[wired in](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
-The author report runs the same four Lerna tasks that job runs at full scope,
+The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
+request needs no author local-CI report: the guard records the reason `public
+repository`, and the required GitHub check of `lifecycle.required_checks` is the
+Ready gate. The reviews, the required check and a pull request without conflict
+stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the

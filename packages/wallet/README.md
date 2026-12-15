@@ -368,17 +368,19 @@ The device also bounds the fee: it estimates the vsize from the PSBT (P2WPKH inp
 below `floor(rate × (vsize − 1)) + changeAddedToFee`. The upper bound uses the largest estimated vsize and the
 reported vsize + 1, the lower bound the smallest estimated vsize − 1 and the reported vsize − 1 (the same 1 vB
 tolerance on both sides of the reported vsize, which itself may differ from the estimate by at most 1 vB), so an
-underpaid fee or a remainder not contained in the fee is refused. `rate` is the reported `feeRate`, a whole number
-of sat/vB of at least 1 (as wallet-api reports rates; a fraction is refused), which must equal `feeRateSatPerVb` or,
-for `fast`/`normal`/`slow` (default `normal`), be at most the `fees()` rate of that choice. Only the explicit
-`feeRateSatPerVb` is limited to 1..1000 (refused before the server is called); a `fees()` class rate is a whole
-number of at least 1 without that cap, so a class above 1000 sat/vB is the bound itself and only a prepare above
-it is refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
+underpaid fee or a remainder not contained in the fee is refused. `rate` is the reported `feeRate`, a multiple of
+0.1 sat/vB of at least 0.1 (`FEE_RATE_STEP`, `MIN_FEE_RATE`: the relay fees of Bitcoin Core since 29.1, as wallet-api
+reports rates; anything else such as 0.05 or 0.15 is refused, `bitcoinFeeRateSteps` tells), which must equal
+`feeRateSatPerVb` or, for `fast`/`normal`/`slow` (default `normal`), be at most the `fees()` rate of that choice. The
+bounds are computed in integer steps of 0.1 sat/vB, so no floating-point error moves them. Only the explicit
+`feeRateSatPerVb` is limited to 0.1..1000 in steps of 0.1 (refused before the server is called); a `fees()` class rate
+is such a multiple without that cap, so a class above 1000 sat/vB is the bound itself and only a prepare above it is
+refused. The reported `feeRate`, `vsize` and `changeAddedToFee` must fit the PSBT. `maxFee`
 adds an absolute cap. `send()` requires a `confirm` callback; show the fee there.
 
 A custom fee rate (wallet-api feature `customFeeRate`): `fees()` passes wallet-api's `custom: { min, max }` through,
 the bounds of `feeRateSatPerVb`, absent while the feature is off. The bounds are wallet-api's: this package checks
-only 1..1000 itself, and a rate outside the bounds is refused by wallet-api with 422 `FeeRateOutOfRange`, an
+only 0.1..1000 in steps of 0.1 itself, and a rate outside the bounds is refused by wallet-api with 422 `FeeRateOutOfRange`, an
 `ApiException` whose refusal (`walletApiRefusal`) carries `userMessage`, `retryable: false`, `min` and `max`. A
 prepare with such a rate carries `feeRateLimits` from wallet-api in `prepare`.
 
@@ -662,7 +664,10 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
   assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
-  again with `slotKey()`. There is no reset of a lost password.
+  again with `slotKey()`. There is no reset of a lost password. It reads the imported seeds always and the wallet list
+  (`GET /v1/wallet/wallets`) only while `features.walletManagement` of `GET /v1/wallet/config` is not `false`: an
+  older wallet-api without `features`, a list without the switch or a config that cannot be read count as on (a 403
+  `WalletFeatureDisabled` of the list is still skipped), so no private key wallet-api holds is left out.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
   several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
   waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own
