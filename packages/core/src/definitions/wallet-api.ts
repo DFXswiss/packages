@@ -196,7 +196,15 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
+  // 410 on every submit (a payment, a cancellation, a speed-up) also when an input is an unconfirmed output of a
+  // version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+  // block, or it was replaced): nothing was sent, start a new payment.
   | 'PrepareExpired'
+  // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
+  | 'PrepareAlreadySubmitted'
+  | 'SubmitRateLimited'
+  // `addresses` of a prepare (also of a speed-up) that belong to more than one wallet of the account.
+  | 'AddressesOfSeveralWallets'
   | 'TransactionMismatch'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
@@ -836,7 +844,9 @@ export interface WalletBitcoinHistoryEntry {
   /**
    * Feature `bitcoinSpeedUp` (only while it is on): whether this unconfirmed transaction can be sped up now, a payment
    * of the account by `bitcoinPrepareSpeedUp`, another one by `bitcoinPrepareChildPaysForParent`; else the code the
-   * route answers. Absent from a wallet-api without the feature or while it is off.
+   * route answers. It reads what the route reads: an incoming row whose unconfirmed outputs of this wallet are all
+   * spent, or reserved by a live prepared payment of the account, says `OutputAlreadySpent`. Absent from a wallet-api
+   * without the feature or while it is off.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: what a replacement the account sent does to its payment; null for any other. */
@@ -917,7 +927,8 @@ export interface WalletBitcoinOutgoing {
   cancellation?: WalletBitcoinCancellation | null;
   /**
    * Feature `bitcoinSpeedUp` (only while it is on): whether `bitcoinPrepareSpeedUp` would prepare a speed-up of this
-   * row now, else the code it answers; always not possible on a replacement.
+   * row now, else the code it answers; always not possible on a replacement. `PaymentSpentOnward` also while a
+   * payment of the account that is prepared and not submitted yet spends an output of any version of this payment.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: with `replacesTxid`, whether this row cancels its payment or speeds it up; null else. */

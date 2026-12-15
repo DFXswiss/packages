@@ -394,6 +394,11 @@ export class BitcoinSend {
    * `submit-unknown` also when the outcome stays unknown or the server answers with another txid. Never call `send()` again for the same payment; submit
    * the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
    *
+   * Every kind of submit (a payment, a cancellation, a speed-up) can be refused with 410 `PrepareExpired` (final:
+   * `submit-refused`) also when one of its inputs is an unconfirmed output of a version of a payment that is out of
+   * date, because a newer speed-up or cancellation of that payment is queued, broadcast or in a block: nothing was
+   * sent, so the app starts a new payment (or speed-up) from a fresh account answer.
+   *
    * Unknown outcomes are remembered per `prepareId` in this instance. When resuming with a new instance (e.g.
    * after a reload), pass `{ outcomeUnknown: true }` if an earlier attempt ended in `submit-unknown`.
    */

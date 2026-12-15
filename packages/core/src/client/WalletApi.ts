@@ -282,6 +282,13 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepare(blockchain), method: 'POST', data: request }, token);
   }
 
+  /**
+   * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
+   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
+   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
+   * speed-up is in a block instead.
+   */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
@@ -319,8 +326,15 @@ export class WalletApi {
    * 201, feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with
    * `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409
    * `SpeedUpNotPossible`, `PaymentNotBroadcast`, `PaymentAlreadyConfirmed`, `PaymentCancelled`, `CancelPending`,
-   * `PaymentSpentOnward`, `PaymentNotReplaceable`, `PaymentUnresolved`; 422 `FeeRateOutOfRange`, `FeeRateTooLow`,
-   * `SpeedUpSendsEverything`, `InsufficientFunds`, `TooManyUnconfirmedAncestors`; and the answers of prepare.
+   * `PaymentSpentOnward`, `PaymentNotReplaceable`; 422 `FeeRateTooLow` (with `min`), `SpeedUpSendsEverything`,
+   * `InsufficientFunds`; and the answers common to both speed-up routes: 400 `BadRequest`, `FeeRateChoiceInvalid`,
+   * `AddressInvalid`, `AddressesOfSeveralWallets`; 403 `WalletFeatureDisabled` (also `bip32Derivation` while
+   * `hardwareWallets` is off); 409 `AccountSyncPending`, `TooManyAddresses`, `PaymentUnresolved`; 422
+   * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`; 429 `PrepareRateLimited`; 503
+   * `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`. `PaymentSpentOnward` also while
+   * a payment of the account that is prepared and not submitted yet spends an output of any version of the payment
+   * (its change): submit or release that payment first. The submit of the speed-up checks it again (410
+   * `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out of date).
    */
   async bitcoinPrepareSpeedUp(
     blockchain: WalletBitcoinBlockchain,
@@ -338,8 +352,9 @@ export class WalletApi {
    * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
    * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
    * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
-   * `OutputNotSpendable`, `OutputAlreadySpent`, `PaymentUnresolved`; 422 `FeeRateOutOfRange`, `OutputBelowCost`,
-   * `AncestryUnknown`, `ParentFeeSufficient`, `TooManyUnconfirmedAncestors`; and the answers of prepare.
+   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent, or reserved by
+   * a live prepared payment of the account); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
+   * `ParentFeeSufficient`; and the answers common to both speed-up routes (see {@link bitcoinPrepareSpeedUp}).
    */
   async bitcoinPrepareChildPaysForParent(
     blockchain: WalletBitcoinBlockchain,

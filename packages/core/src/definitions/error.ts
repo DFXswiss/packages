@@ -24,7 +24,10 @@ export interface ApiError {
   userMessage?: string;
   /** wallet-api `PaymentUnresolved`: the prepared payment that is still being sent. Absent otherwise. */
   prepareId?: string;
-  /** wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
+  /**
+   * wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (a multiple of 0.1); `FeeRateTooLow` of a
+   * speed-up: the lowest rate it takes. Absent otherwise.
+   */
   min?: number;
   /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
   max?: number;

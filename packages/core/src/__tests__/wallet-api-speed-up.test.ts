@@ -162,13 +162,18 @@ describe('WalletApi speed-up of an unconfirmed Bitcoin transaction (feature bitc
       'AncestryUnknown',
       'ParentFeeSufficient',
       'PaymentSpedUp',
+      // The common answers of both speed-up routes, of the release of a prepare and of submit.
+      'AddressesOfSeveralWallets',
+      'PrepareAlreadySubmitted',
+      'SubmitRateLimited',
+      'PrepareExpired',
     ];
     expect([history.speedUp?.possible, row.speedUp?.reason, kinds]).toEqual([
       true,
       'PaymentAlreadyConfirmed',
       ['cancel', 'speedUp'],
     ]);
-    expect(codes).toHaveLength(16);
+    expect(codes).toHaveLength(20);
   });
 
   it('reads `replacedBy` of PaymentSpedUp and `min` of FeeRateTooLow from a refusal', () => {

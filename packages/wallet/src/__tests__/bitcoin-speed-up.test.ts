@@ -320,6 +320,23 @@ function serverChild(ring: KeyRing, options: ChildOptions = {}): WalletBitcoinCh
   } as WalletBitcoinChildPaysForParentPrepare;
 }
 
+/**
+ * `psbt` with one more input: FUND:0, an output of someone else (its witness UTXO and previous transaction are real,
+ * so only its owner makes it foreign).
+ */
+function withForeignInput(psbt: string): string {
+  const coins = fund(R);
+  const tx = Transaction.fromPSBT(base64.decode(psbt));
+  tx.addInput({
+    txid: coins.txid,
+    index: 0,
+    sequence: 0xfffffffd,
+    witnessUtxo: { script: FOREIGN_SCRIPT, amount: 1_000n },
+    nonWitnessUtxo: coins.raw,
+  });
+  return base64.encode(tx.toPSBT(0));
+}
+
 function expectRefusal(run: () => unknown, message: string | RegExp): void {
   let error: unknown;
   try {
@@ -425,6 +442,29 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     ['a rate the fee does not pay', (p) => ({ ...p, feeRate: 10.1 }), 'does not fit the fee and the vsize'],
   ])('refuses %s', (_case, change, message) => {
     expectRefusal(outgoing(change), message);
+  });
+
+  it('accepts a speed-up of a payment that was sped up before: it replaces the live version wallet-api names', () => {
+    // The payment the account sent first; PAYMENT is its live speed-up, which the new replacement replaces. That the
+    // live version belongs to this payment is wallet-api's word: the device proves only the live version itself.
+    const first = 'f'.repeat(64);
+    const prepare = { ...serverSpeedUp(R), replacesTxid: first };
+    const checked = verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: first });
+    expect(checked.originalFee).toBe(282n);
+    expect(prepare.currentTxid).toBe(PAYMENT.txid);
+    // Asked for the live version instead of the payment: refused, the speed-up names the payment.
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare, OUT), 'replaces another payment');
+  });
+
+  it('refuses an input this wallet does not own, before any other input check', () => {
+    const prepare = serverSpeedUp(R);
+    let error: unknown;
+    try {
+      verifyBitcoinSpeedUpPrepare(R, { ...prepare, psbt: withForeignInput(prepare.psbt) }, OUT);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: 'foreign-input' });
   });
 
   it('refuses a requested rate wallet-api never takes, before anything else', () => {
@@ -635,6 +675,17 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
     );
   });
 
+  it('refuses an input this wallet does not own', () => {
+    const prepare = serverChild(R);
+    let error: unknown;
+    try {
+      verifyBitcoinChildPaysForParentPrepare(R, { ...prepare, psbt: withForeignInput(prepare.psbt) }, IN);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: 'foreign-input' });
+  });
+
   it('refuses outputs to anyone but one own address', () => {
     expectRefusal(
       () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { payTo: OTHER }), IN),
@@ -806,7 +857,48 @@ describe.each([
     ).rejects.toMatchObject({ code: 'speed-up-mismatch' });
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(4);
     expect(api.bitcoinCancelPrepare).toHaveBeenLastCalledWith('BitcoinRegtest', api.child.prepareId, 'session');
+    // An input of someone else, in either direction: released, never shown, nothing signed.
+    const confirm = jest.fn(() => true);
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce({ ...api.out, psbt: withForeignInput(api.out.psbt) });
+    await expect(sender(api, ring).speedUp(target, confirm, { feeRateSatPerVb: 10 })).rejects.toMatchObject({
+      code: 'foreign-input',
+    });
+    api.bitcoinPrepareChildPaysForParent.mockResolvedValueOnce({
+      ...api.child,
+      psbt: withForeignInput(api.child.psbt),
+    });
+    await expect(
+      sender(api, ring).speedUp({ direction: 'incoming', txid: parentTxid() }, confirm, {
+        feeRateSatPerVb: 5,
+        addresses: [receive(ring, 1)],
+      }),
+    ).rejects.toMatchObject({ code: 'foreign-input' });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(6);
+    expect(confirm).not.toHaveBeenCalled();
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('reports 410 PrepareExpired of the submit as final: nothing was sent, start a new speed-up', async () => {
+    const api = fakeApi(ring);
+    const expired = new ApiException(
+      410,
+      'PrepareExpired',
+      'PrepareExpired',
+      undefined,
+      false,
+      undefined,
+      'This payment expired before it was sent. Nothing left your wallet. Please start a new payment.',
+    );
+    api.bitcoinSubmit.mockRejectedValueOnce(expired);
+    const error = await sender(api, ring)
+      .speedUp({ direction: 'outgoing', txid: paymentTxid() }, () => true, { feeRateSatPerVb: 10 })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BitcoinSubmitError);
+    expect(error).toMatchObject({
+      code: 'submit-refused',
+      refusal: { statusCode: 410, code: 'PrepareExpired', retryable: false },
+    });
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('releases a speed-up it cannot sign, and keeps a signed one for a second submit', async () => {
