@@ -15,6 +15,8 @@ import {
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
   WalletReceiptQuery,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
   WalletSeedPasswordBeginResponse,
   WalletSeedPasswordRequest,
   WalletSeedPasswordResponse,
@@ -174,6 +176,13 @@ export interface WalletApiInterface {
   storeWalletSeed: (request: WalletSeedRequest) => Promise<WalletEncryptedSecret>;
   beginSeedPasswordChange: () => Promise<WalletSeedPasswordBeginResponse>;
   changeSeedPassword: (request: WalletSeedPasswordRequest) => Promise<WalletSeedPasswordResponse>;
+  /**
+   * The password change of an e-mail account (switch `emailPasswordLogin`), with the wallet session: the current login
+   * proof as step-up, the new proof and confirmation public key, and every passphrase slot re-wrapped on the device
+   * (`EmailPasswordWallet.changePassword` of `@dfx.swiss/wallet` builds it). The public sign-in calls (prelogin,
+   * register, login) are not in this hook, like the passkey sign-in: use `WalletApi` or `@dfx.swiss/wallet`.
+   */
+  emailChangePassword: (request: WalletEmailPasswordRequest) => Promise<WalletEmailPasswordResponse>;
   /**
    * The wallets of the account (switch `walletManagement`): without a query every wallet; with `kind` or `blockchain`
    * only those (wallet-api filters).
@@ -465,6 +474,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const emailChangePassword = useCallback(
+    (request: WalletEmailPasswordRequest) =>
+      sessionCall<WalletEmailPasswordResponse>({ url: WalletApiUrl.emailPassword, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getWallets = useCallback(
     (query: WalletListQuery = {}) =>
       sessionCall<WalletList>({
@@ -661,6 +676,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       storeWalletSeed,
       beginSeedPasswordChange,
       changeSeedPassword,
+      emailChangePassword,
       getWallets,
       createAddressWallet,
       createXpubWallet,
@@ -719,6 +735,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       storeWalletSeed,
       beginSeedPasswordChange,
       changeSeedPassword,
+      emailChangePassword,
       getWallets,
       createAddressWallet,
       createXpubWallet,
