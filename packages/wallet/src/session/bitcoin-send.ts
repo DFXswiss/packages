@@ -127,7 +127,8 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  * For an answer without `retryable` (a code outside wallet-api's catalog such as 401 `SessionInvalid`, a wallet-api
  * that does not send it, or a proxy):
  * - `submit-unknown`: the outcome is unknown (network error, 5xx, or the server answered with another txid);
- *   the transaction may have been broadcast. Resubmit, or look for `signed.txid` on chain.
+ *   the transaction may have been broadcast. Resubmit, or look for `signed.txid` on chain. When its `refusal` is a
+ *   refusal of the passkey confirmation (below), do not resubmit: ask `outcome(prepareId)` first.
  * - `submit-refused`: wallet-api refused with a 4xx, and no earlier attempt for this `prepareId` (in this
  *   `BitcoinSend`, or marked with `{ outcomeUnknown: true }`) had an unknown outcome; nothing was broadcast.
  *   After any lost answer for the same `prepareId`, such a 4xx (e.g. 410 `PrepareExpired`, 404 `PrepareNotFound`)
@@ -139,7 +140,9 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  *   answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. The one exception is the
  *   refusal of the passkey confirmation (`TransactionConfirmationRequired`, `TransactionConfirmationInvalid`) after a
  *   lost answer: the earlier attempt may have been queued, so it stays `submit-unknown` (with `refusal`, whose
- *   `userMessage` says that nothing was sent and is not shown; the error's message is the package's own).
+ *   `userMessage` says that nothing was sent and is not shown; the error's message is the package's own). Ask
+ *   `outcome(prepareId)` then instead of submitting again: it answers the queued payment, or 409 `PaymentNotSubmitted`
+ *   when nothing was sent.
  * - A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503 `SpendLockBusy`) is retried; one
  *   that outlasts the attempts stays `submit-unknown`.
  * - Any other retryable refusal (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
@@ -148,7 +151,7 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  *
  * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one,
  * except for a refusal of the passkey confirmation on `submit-unknown` (above); offer to submit again only on
- * `submit-unknown` or when `refusal.retryable` is true.
+ * `submit-unknown` without such a refusal, or when `refusal.retryable` is true.
  */
 export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBitcoinSend> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
@@ -479,13 +482,16 @@ export class BitcoinSend {
    * Reads the PSBT to sign once and, with a passkey gate, takes the gate's success for exactly this prepared payment
    * (one signature per success): the recorded txid must be the prepared `txid` and the txid of these PSBT bytes, so a
    * `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key or signer sees it.
-   * Without a gate nothing is checked. The caller signs exactly the returned bytes.
+   * A PSBT that is no string (bytes a caller could still change) is `confirmation-required` as well. Without a gate
+   * nothing is checked. The caller signs exactly the returned bytes.
    */
   private takeConfirmation(prepared: SubmittableBitcoinPayment): string {
     const { prepareId, txid, psbt } = prepared.prepare;
     if (!this.options.confirmTransaction) return psbt;
     const recorded = this.confirmedPayments.get(prepareId);
-    if (recorded !== txid.toLowerCase() || recorded !== psbtTxidOrUndefined(psbt)) {
+    // Only an immutable string: bytes (which the PSBT helpers also take) could be changed by a caller while a hardware
+    // signer waits, after this check.
+    if (typeof psbt !== 'string' || recorded !== txid.toLowerCase() || recorded !== psbtTxidOrUndefined(psbt)) {
       throw new WalletError(
         'confirmation-required',
         'This payment was not confirmed with the passkey: run transactionConfirmation() first',

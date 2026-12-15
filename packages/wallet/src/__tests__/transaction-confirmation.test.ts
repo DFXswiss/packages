@@ -486,6 +486,8 @@ describe('BitcoinSend signs nothing without the gate', () => {
       ['another PSBT while prepare.txid still names the confirmed txid', { psbt: OTHER_PSBT }],
       ['another PSBT with its own txid', { psbt: OTHER_PSBT, txid: OTHER_TXID }],
       ['a PSBT that cannot be read', { psbt: 'not a psbt' }],
+      // The confirmed transaction itself, but as bytes a caller could change while a hardware signer waits.
+      ['the confirmed PSBT as bytes', { psbt: base64.decode(PSBT) as unknown as string }],
     ];
     const changed = (swap: Partial<PreparedBitcoinSend['prepare']>) => {
       const payment = prepared();
