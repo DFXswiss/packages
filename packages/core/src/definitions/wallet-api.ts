@@ -566,7 +566,8 @@ export type WalletFeatureName =
 
 /**
  * `features` of `GET /wallet/config`: every switch of this wallet-api with its state. A switch an older wallet-api does
- * not know is absent; treat it as off.
+ * not know is absent: `isWalletFeatureEnabled` (for the app) counts it as off; the packages themselves read only
+ * `walletManagement` in `PasswordWallet.changePassword`, where a missing switch counts as on.
  */
 export type WalletFeatures = Partial<Record<WalletFeatureName, boolean>>;
 
