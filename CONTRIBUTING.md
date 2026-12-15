@@ -412,8 +412,9 @@ The newest well-formed second review comment that covers the current head
 returns a Ready pull request to draft when its `blocks_merge` is true and it
 counts at least one defect; a newer well-formed second review with
 `blocks_merge` false clears that. The merger does not click Approve and run
-workflows. Do not ask a maintainer to approve workflow runs. Post the A38
-report on the current head.
+workflows. Do not ask a maintainer to approve workflow runs. Post the review
+comments on the current head instead: with them the review rule is met, and the
+guard approves held fork runs without an author report (see above).
 
 ## Git & pull requests
 
