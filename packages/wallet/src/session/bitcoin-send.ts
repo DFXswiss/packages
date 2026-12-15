@@ -138,15 +138,17 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  * - A final refusal (`retryable` false) is the stored outcome of this `prepareId`: `submit-refused`, also after a lost
  *   answer, and also for a final 5xx such as 502 `BroadcastFailed`, which is not retried. The one exception is the
  *   refusal of the passkey confirmation (`TransactionConfirmationRequired`, `TransactionConfirmationInvalid`) after a
- *   lost answer: the earlier attempt may have been queued, so it stays `submit-unknown` (with `refusal`).
+ *   lost answer: the earlier attempt may have been queued, so it stays `submit-unknown` (with `refusal`, whose
+ *   `userMessage` says that nothing was sent and is not shown; the error's message is the package's own).
  * - A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503 `SpendLockBusy`) is retried; one
  *   that outlasts the attempts stays `submit-unknown`.
  * - Any other retryable refusal (for example 409 `PaymentUnresolved`: another payment of the wallet is still being
  *   sent) says nothing about an earlier attempt of this `prepareId`: `submit-refused` when no attempt had an unknown
  *   outcome, else `submit-unknown`, each with `refusal`.
  *
- * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one;
- * offer to submit again only on `submit-unknown` or when `refusal.retryable` is true.
+ * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one,
+ * except for a refusal of the passkey confirmation on `submit-unknown` (above); offer to submit again only on
+ * `submit-unknown` or when `refusal.retryable` is true.
  */
 export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBitcoinSend> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
@@ -545,7 +547,9 @@ export class BitcoinSend {
    * the confirmation (`TransactionConfirmationRequired`, `TransactionConfirmationInvalid`) is `submit-refused` and
    * releases the payment only while no attempt for this `prepareId` had an unknown outcome; after one it is
    * `submit-unknown` with `refusal` and releases nothing, because the earlier attempt may have been queued: ask
-   * {@link outcome} (409 `PaymentNotSubmitted`: nothing was sent) instead of submitting the same payment again.
+   * {@link outcome} (409 `PaymentNotSubmitted`: nothing was sent) instead of submitting the same payment again. Its
+   * message is the package's unknown-outcome message, and the `userMessage` of its `refusal` (which says that nothing
+   * was sent) must not be shown.
    */
   async submit<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>(
     prepared: P,
@@ -579,13 +583,16 @@ export class BitcoinSend {
           const confirmationRefused = CONFIRMATION_REFUSALS.has(refusal.code);
           // After a lost answer for this prepareId, a refused confirmation proves nothing: the earlier attempt may still
           // be on its way to wallet-api's queue (it used the confirmation up, so this attempt finds it used). The
-          // outcome stays unknown and nothing is released; `outcome(prepareId)` tells what wallet-api holds.
+          // outcome stays unknown and nothing is released; `outcome(prepareId)` tells what wallet-api holds. wallet-api's
+          // sentence ("… Nothing was sent.") does not hold then, so the message is the package's own.
           if (confirmationRefused && outcomeUnknown) {
-            throw new BitcoinSubmitError('submit-unknown', refusal.userMessage, prepared, signed, {
-              cause: error,
-              refusal,
-              ...kept,
-            });
+            throw new BitcoinSubmitError(
+              'submit-unknown',
+              'The transaction may have been broadcast; ask for its outcome, do not prepare a new one',
+              prepared,
+              signed,
+              { cause: error, refusal, ...kept },
+            );
           }
           this.unknownOutcomes.delete(prepareId);
           // wallet-api refused the passkey confirmation (feature `transactionPasskeyConfirmation`) of a payment with no

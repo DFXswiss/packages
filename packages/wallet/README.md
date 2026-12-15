@@ -483,14 +483,16 @@ refusal (wallet-api README, "Transaction confirmation"). When the feature is swi
 only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
 publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
-`src/spark/device/spark-sign-policy.ts`): the session's authentication challenge, the leaf swap with the pinned SSP
-(`prepareTransfer` only to that provider), claims of incoming transfers (`prepareClaim`) and receives the user started
-on this device (`prepareLightningReceive`, `signSparkInvoice`), and the requests of job `send` (`signFrost`,
-`signLeafRefundSpend` and the other methods the policy allows inside a bound job) for a send in its `sends`, that is a
-send the user started with `send()` on this device. The first four pay no one but the wallet itself or the pinned SSP
-of a leaf swap: they run no gate, and wallet-api's `transactionPasskeyConfirmation` does not refuse them. The `send`
-job is part of a user transaction that pays someone else: it runs no gate either, and it is covered by that send's
-refusal while wallet-api's switch is on (above: wallet-api refuses the send and stores nothing), not by being exempt.
+`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`), and
+runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
+`prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
+started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
+`receive` or `send` job only when it names a receive or send of this device. Within any bound job, also `session` and
+`claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
+for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
+jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
+that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
+the send and stores nothing), not by being exempt.
 `LoginAutoSigner` signs the DFX login text only and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
@@ -502,11 +504,15 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
 prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
-  `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
+  `retryable` is true. The one exception: a `BitcoinSubmitError` `submit-unknown` whose `refusal` is
+  `TransactionConfirmationRequired` or `TransactionConfirmationInvalid` (below): its `userMessage` says that nothing
+  was sent, which is not known then, so it is not shown; the error's own message says the outcome is unknown. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
   `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
-  `BroadcastFailed` is not retried. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
+  `BroadcastFailed` is not retried. Exception: `TransactionConfirmationRequired` and `TransactionConfirmationInvalid`
+  after a lost answer for the same `prepareId` are `submit-unknown` with `refusal` (the earlier attempt may have been
+  queued and used the confirmation up), and nothing is released; ask `outcome(prepareId)`. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
   `SpendLockBusy`) is retried. Any other retryable refusal (409 `PaymentUnresolved`) says nothing about an earlier
   attempt of the same payment: `submit-refused` when no attempt had an unknown outcome, else `submit-unknown`, each
   with `refusal`.
