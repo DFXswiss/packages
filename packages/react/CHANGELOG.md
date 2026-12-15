@@ -3,6 +3,30 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.32](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.31...@dfx.swiss/react@1.12.0-beta.32) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.30...@dfx.swiss/react@1.12.0-beta.31) (2026-12-15)
+
+### Features
+
+- **core,react:** the speed-up routes of wallet-api (bitcoinSpeedUp) ([09a51a9](https://github.com/DFXswiss/packages/commit/09a51a92dfdee3c3fbcea0ea5efb0f1dfe2a5082))
+
+# [1.12.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.29...@dfx.swiss/react@1.12.0-beta.30) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.28...@dfx.swiss/react@1.12.0-beta.29) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
+# [1.12.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.27...@dfx.swiss/react@1.12.0-beta.28) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
 # [1.12.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.26...@dfx.swiss/react@1.12.0-beta.27) (2026-12-15)
 
 **Note:** Version bump only for package @dfx.swiss/react

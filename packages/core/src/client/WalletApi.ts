@@ -8,6 +8,7 @@ import {
   WalletList,
   WalletListEntry,
   WalletListQuery,
+  WalletNameRequest,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -17,6 +18,8 @@ import {
   WalletSeedPasswordResponse,
   WalletSeedRequest,
   WalletSeedState,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -52,10 +55,15 @@ import {
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinChildPaysForParentRequest,
+  WalletBitcoinSpeedUpPrepare,
+  WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletConfig,
@@ -179,7 +187,7 @@ export class WalletApi {
 
   // --- Public data ------------------------------------------------------------------------------------------
 
-  /** The families the app shows; public. */
+  /** The families and feature switches the app shows; public. */
   async config(): Promise<WalletConfig> {
     return this.publicCall({ url: WalletApiUrl.config, method: 'GET' });
   }
@@ -278,6 +286,13 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepare(blockchain), method: 'POST', data: request }, token);
   }
 
+  /**
+   * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
+   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
+   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
+   * speed-up is in a block instead.
+   */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
@@ -296,6 +311,21 @@ export class WalletApi {
   }
 
   /**
+   * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, 200, feature
+   * `transactionPasskeyConfirmation`, 403 `WalletFeatureDisabled` while it is off): WebAuthn request options whose
+   * challenge is bound to this payment, account and session (its format: the type of the answer). A client checks the
+   * challenge against the payment it signs before the ceremony (`WalletApiAuth.transactionConfirmation` of
+   * `@dfx.swiss/wallet` does). The assertion goes to `bitcoinSubmit` (or `ultraSubmit`) as `confirmation`.
+   */
+  async bitcoinConfirmBegin(
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+    token?: string,
+  ): Promise<WalletTransactionConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.bitcoinConfirmBegin(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
    * Prepares the replacement that cancels the account's unconfirmed payment `txid` (`POST outgoing/:txid/cancel`, 201,
    * feature `bitcoinCancel`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with `bitcoinSubmit`;
    * release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409 `PaymentConfirmed`,
@@ -308,6 +338,55 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletBitcoinCancelPrepare> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid), method: 'POST' }, token);
+  }
+
+  /**
+   * Prepares the speed-up of the account's unconfirmed payment `txid` by replace-by-fee (`POST outgoing/:txid/speed-up`,
+   * 201, feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with
+   * `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409
+   * `SpeedUpNotPossible`, `PaymentNotBroadcast`, `PaymentAlreadyConfirmed`, `PaymentCancelled`, `CancelPending`,
+   * `PaymentSpentOnward`, `PaymentNotReplaceable`; 422 `FeeRateTooLow` (with `min`), `SpeedUpSendsEverything`,
+   * `InsufficientFunds`; and the answers common to both speed-up routes: 400 `BadRequest`, `FeeRateChoiceInvalid`,
+   * `AddressInvalid`, `AddressesOfSeveralWallets`; 403 `WalletFeatureDisabled` (also `bip32Derivation` while
+   * `hardwareWallets` is off); 409 `AccountSyncPending`, `TooManyAddresses`, `PaymentUnresolved`; 422
+   * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`, `PsbtTooLarge` (outgoing: the previous
+   * transaction of a coin does not fit the size budget of the PSBT; incoming: not even one copy of the parent fits);
+   * 429 `PrepareRateLimited`; 503 `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`.
+   * `PaymentSpentOnward` also while a payment of the account that is prepared and not submitted yet spends an output
+   * of any version of the payment (its change): submit or release that payment first. The submit of the speed-up
+   * checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out
+   * of date).
+   */
+  async bitcoinPrepareSpeedUp(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinSpeedUpRequest,
+    token?: string,
+  ): Promise<WalletBitcoinSpeedUpPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareSpeedUp(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /**
+   * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
+   * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
+   * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
+   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent, or reserved by
+   * a live prepared payment of the account); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
+   * `ParentFeeSufficient`; and the answers common to both speed-up routes (see {@link bitcoinPrepareSpeedUp}).
+   */
+  async bitcoinPrepareChildPaysForParent(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinChildPaysForParentRequest,
+    token?: string,
+  ): Promise<WalletBitcoinChildPaysForParentPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareChildPaysForParent(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
   }
 
   /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */
@@ -460,6 +539,26 @@ export class WalletApi {
 
   async deleteWallet(id: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
+  }
+
+  /**
+   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (switch `walletNames`) and answers the
+   * wallet as the list shows it. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
+   */
+  async renameWallet(id: string, request: WalletNameRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }, token);
+  }
+
+  // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
+
+  /** The settings of the account, its display currency (`CHF` until it is changed). */
+  async walletSettings(token?: string): Promise<WalletSettings> {
+    return this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token);
+  }
+
+  /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
+  async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
+    return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------

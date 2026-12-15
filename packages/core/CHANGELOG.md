@@ -3,6 +3,77 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.29...@dfx.swiss/core@1.0.0-beta.30) (2026-12-15)
+
+- fix(core,wallet)!: bind the transaction confirmation to the signed PSBT and follow wallet-api's switch alone (#358) ([cd2a462](https://github.com/DFXswiss/packages/commit/cd2a462655b0e91d3ef67b936f9691825d03bd77)), closes [#358](https://github.com/DFXswiss/packages/issues/358) [wallet-api#176](https://github.com/wallet-api/issues/176)
+
+### BREAKING CHANGES
+
+- WalletApiAuth.deviceConfirmation is removed. A 403 WalletFeatureDisabled answer to
+  the begin of WalletApiAuth.transactionConfirmation is now a WalletError with code
+  confirmation-unavailable (the ApiException as its cause) instead of the ApiException itself.
+
+- test(wallet): keep the PSBT binding test within the print width
+
+- fix(wallet): never say that nothing was sent when the outcome is unknown
+
+A refused confirmation after a lost answer is submit-unknown with the package's unknown-outcome
+message; the refusal stays attached, and its userMessage is documented as not to be shown. The
+README names the exception to 'a final refusal is submit-refused also after a lost answer' and
+states exactly what the Spark sign policy checks.
+
+- feat(core,wallet): name the kind of a transaction confirmation and refuse a password one
+
+WalletTransactionConfirmationBeginResponse carries wallet-api's optional kind ('passkey' |
+'password'). WalletApiAuth.transactionConfirmation confirms only kind passkey, or an answer without
+kind from an older wallet-api, and refuses any other kind with confirmation-mismatch before a
+ceremony. Tests cover the kinds and the unknown outcome with wallet-api's real refusal texts.
+
+- chore(react): leave the beginBitcoinConfirmation JSDoc as on develop
+
+The rewording goes into a docs(react) change of its own, so this pull request does not version
+@dfx.swiss/react.
+
+- fix(wallet): sign only a PSBT string after the passkey gate
+
+takeConfirmation refuses a PSBT that is no string (bytes a caller could change while a hardware
+signer waits) with confirmation-required. The BitcoinSubmitError JSDoc asks for outcome(prepareId)
+instead of a resubmit when a refused confirmation follows a lost answer, as submit does.
+
+- docs(core,wallet): describe the kind of a transaction confirmation exactly
+
+The kind JSDoc names password as the confirmation of an e-mail account without a passkey and no
+
+# [1.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.28...@dfx.swiss/core@1.0.0-beta.29) (2026-12-15)
+
+### Bug Fixes
+
+- **core,wallet:** align the speed-up client with the wallet-api contract ([6c6b6d9](https://github.com/DFXswiss/packages/commit/6c6b6d9c9827e2a95c3fc9971aa0751a7eefb1eb))
+
+### Features
+
+- **core,react:** the speed-up routes of wallet-api (bitcoinSpeedUp) ([09a51a9](https://github.com/DFXswiss/packages/commit/09a51a92dfdee3c3fbcea0ea5efb0f1dfe2a5082))
+- **core:** add bitcoinSpeedUp to WalletFeatureName ([34461e2](https://github.com/DFXswiss/packages/commit/34461e2fe59ec83c4e14fe47f7cc2d85d5037707))
+- **wallet:** prove the chain of versions from the named payment to the version a speed-up replaces ([9b82440](https://github.com/DFXswiss/packages/commit/9b824400e0b9b322929b036da58b721365a85fdd))
+
+# [1.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.27...@dfx.swiss/core@1.0.0-beta.28) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** prove the fee of the payment a cancellation replaces (SEC-276) ([#348](https://github.com/DFXswiss/packages/issues/348)) ([7e07fe7](https://github.com/DFXswiss/packages/commit/7e07fe700817faff75a02b0a1709d7dd7e27332e))
+
+# [1.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.26...@dfx.swiss/core@1.0.0-beta.27) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
+# [1.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.25...@dfx.swiss/core@1.0.0-beta.26) (2026-12-15)
+
+### Features
+
+- **wallet:** 256 MiB Argon2id ceiling for new password slots; docs: permanent RP ID and frozen derivations ([#326](https://github.com/DFXswiss/packages/issues/326)) ([20a0d6f](https://github.com/DFXswiss/packages/commit/20a0d6f9676d662b37251b99735afd692259aa3b))
+
 # [1.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.24...@dfx.swiss/core@1.0.0-beta.25) (2026-12-15)
 
 ### Bug Fixes

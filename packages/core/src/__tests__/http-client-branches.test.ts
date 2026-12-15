@@ -254,6 +254,25 @@ describe('DfxHttpClient', () => {
     const bounds = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
     expect(bounds.min).toBeUndefined();
     expect(bounds.max).toBeUndefined();
+    expect(bounds.replacedBy).toBeUndefined();
+
+    // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) names the speed-up that is in a block instead; only text.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'PaymentSpedUp', code: 'PaymentSpedUp', replacedBy: 'ab12' }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'PaymentSpedUp',
+      replacedBy: 'ab12',
+    });
+    fetchFn.mockResolvedValueOnce(
+      response({ ok: false, status: 409, json: async () => ({ statusCode: 409, message: 'x', replacedBy: 7 }) }),
+    );
+    const notText = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(notText.replacedBy).toBeUndefined();
 
     fetchFn.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),

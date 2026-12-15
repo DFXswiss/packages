@@ -407,10 +407,82 @@ wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-
 input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
 reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
 over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
-`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device.
+When wallet-api sends the signed payment with the cancellation (`originalTransaction`), the device proves that payment
+instead of taking `originalFee` on wallet-api's word: the transaction must hash (without witnesses) to the payment's
+txid and spend exactly the inputs of the replacement, whose amounts the PSBT proves; its fee is those amounts minus its
+outputs and must be the reported `originalFee`. The wallet must have signed it: every input needs an empty scriptSig and
+a P2WPKH witness of the key of the output it spends, with a low-S SIGHASH_ALL signature over its BIP-143 digest with the
+proven amount, so wallet-api cannot name a transaction it made up with another fee. Its size is bounded from its witness-free bytes and one P2WPKH witness
+per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from the witnesses it carries. The
+cancellation must then keep the replacement rules against it: at least the payment's fee plus
+`INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
+receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
+
+An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
+is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
+followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
+destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it,
+and only coins of these addresses are accepted: without `addresses` the replacement must spend exactly the inputs of
+the version it replaces); `incoming` spends the wallet's outputs of a transaction that pays it to one own address with a
+fee that lets child and parent together pay the rate (child pays for parent; `addresses`, required, names those
+outputs' own addresses, and the child may spend only outputs of the transaction at these addresses). wallet-api tells
+which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
+anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
+and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
+its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; the replacement must spend each of
+its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee; every
+further input must be held by an address of `addresses` ("Input i spends an address that was not offered"), as
+wallet-api adds coins only from there. The
+replaced version must carry this wallet's own signature on every input, as the package signs: an empty scriptSig and
+the witness `[signature, public key]` with the key of the own P2WPKH output it spends, the signature a low-S DER
+signature with SIGHASH_ALL that is valid for its BIP-143 digest with the proven amount (`bitcoinSignatureFault`);
+anything else (no witness, another key, another sighash, an input of another script type) is refused. Such a signature
+commits to every output, so destination and amount are read from a transaction this wallet signed: every other output
+of it must be the wallet's own, and the replacement must pay the destination exactly that amount once, with at most one
+other output, the change, to an own address the replaced version already uses: one of its own outputs, or the address
+of its first input (where wallet-api sends the change of a version without change). A payment to itself is the one
+exception: when the destination is an own address and is also where the change may go (the address of the replaced
+version's first input, or the replaced version already paid it twice), the honest replacement pays that address twice,
+and exactly two outputs to it and no other are accepted, one with exactly the amount and one the reported change (a
+signed version may likewise pay an own destination twice, one of them with the amount). Both stay in the wallet at an
+address the replaced version already uses, and the fee bounds and `maxFee` are unchanged, so a hostile wallet-api gains
+nothing from it; a foreign destination paid twice, a third output or another own address stay refused. The fee must be
+above the replaced fee and at most
+`max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
+replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
+(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. wallet-api also
+sends the chain of versions of the payment (`versionTransactionsHex`): the signed transactions from the payment the
+caller named (txid `replacesTxid`) to the replaced version (txid `currentTxid`), both inclusive, one element for a first
+speed-up. The device requires 1 to 25 (`MAX_SPEED_UP_VERSIONS`) elements, the txid of the first to be the named one,
+the last to be `originalTransactionHex` byte for byte, no version twice, and of every version: it spends every input of
+the version before and only inputs of the replaced version (whose amounts and keys the PSBT proves), it carries this
+wallet's own signature as above, and it pays the destination exactly once with the same amount (an own destination
+also twice, one of them with that amount) and nothing else but own addresses. So the replaced version is the end of a chain of transactions this wallet signed that starts at the
+payment the customer named and never changed recipient or amount. What stays wallet-api's word: that the last element
+is the version currently live in the network (a stale but genuine version changes neither recipient nor amount, and the
+fee stays within the bounds above and `maxFee`); that a coin it adds from `addresses` is confirmed and unspent (the
+device sees no confirmations; a replacement with an unconfirmed new input is refused by the network, BIP 125 rule 2);
+which of the offered coins it adds, within the fee bounds; and the unconfirmed ancestors `packageFee` reports, whose fee
+the replacement may carry on that claim alone (at most `ceil(rate × ancestorVsize)`, 24 ancestors and 101,000 vB at
+most, capped by `maxFee`). Incoming: the parent comes as its transaction and must
+be the one named; `addresses` must name at least one address; the child spends at least one input, and every input is
+an output of the parent at an address of `addresses` ("Input i spends no output of the parent", "Input i spends an
+address that was not offered"), so its amount is proven by the parent; it has exactly one output, to the address of its
+first input (where wallet-api pays a child, so an offered own address); `packageFee` must be there and pay something for
+the parent, within the bounds of a payment that spends unconfirmed outputs; the fee is at most
+`ceil(rate × vsize) + packageFee.fee`. What stays wallet-api's word there: that the parent is unconfirmed, the ancestors
+`packageFee` reports (within those bounds), and which of the parent's outputs at `addresses` the child spends. Both
+take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a failed signature, and are signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
+(`async-signer` otherwise), a PRF session and a password session alike.
+
+`send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
@@ -423,6 +495,80 @@ remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `Pre
 `submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
 A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
 
+**Passkey confirmation of a transaction** (wallet-api feature `transactionPasskeyConfirmation`, in
+`src/config/environments/<env>.ts` of wallet-api; it is the only switch of this confirmation, and an app has no switch
+of its own for it: it reads the feature from `features` of `GET /v1/wallet/config` (`isWalletFeatureEnabled`, an
+absent switch counts as off); with the feature off nothing changes and no confirmation request is sent). With the option
+`confirmTransaction` (a `TransactionConfirmer`), `send()`, `cancelPayment()` and `speedUp()` run that gate after
+`confirm` said yes and before they sign (in `confirmSignSubmit`, their one confirmation point). Before it runs the gate,
+`BitcoinSend` computes the txid of the checked PSBT on this device
+(`bitcoinPsbtTxid`; another txid than the prepared one is `txid-mismatch`, released, nothing signed) and hands the gate
+`{ blockchain, prepareId, txid }`. The gate is usually
+`WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId, txid }, credentialId)`:
+`POST prepare/:prepareId/confirm/begin`, then one assertion of the session's passkey with user verification and without
+the PRF extension: the authenticator evaluates no PRF, so a passkey without PRF confirms exactly like one with it, and
+no PRF output exists to read, keep or send. Before the ceremony it checks that the begin names this `prepareId` and this `txid` and
+that the challenge is 64 bytes whose last 32 bytes are `transactionConfirmationDigest(payment)`: SHA-256 of the UTF-8
+text `dfx-wallet-transaction-confirmation:v1`, blockchain, lower-case `prepareId` and lower-case txid, joined by `\n`
+(as wallet-api builds it). It also checks the `kind` of the answer: only `passkey`, or no `kind` (a wallet-api that
+does not send it), is confirmed; `password` or any other kind is refused. Otherwise it is `confirmation-mismatch`, no
+ceremony runs, and `BitcoinSend` releases the payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
+without it `transactionConfirmation` is `credential-required` before anything is sent. Its answer goes with every
+attempt of `submit` as `confirmation`. A gate answers `undefined` when wallet-api has the feature off (the gate reads
+`features` of the config; one that cannot read it rejects): the payment is then signed and submitted as without a
+gate, with no confirmation. There is no confirmation of the device alone. When wallet-api's feature is switched off
+after the gate read it as on, the begin answers 403 `WalletFeatureDisabled`: `transactionConfirmation` fails closed
+with `confirmation-unavailable` (the refusal as `cause`), no ceremony runs, the payment is released and nothing is
+signed; the app shows the error and reads the config again for the next payment. The opposite case is not caught on
+this device: when the gate reads the feature as off (a stale, forged or faulty config; an absent switch counts as off)
+while wallet-api has it on, `BitcoinSend` signs without a ceremony and submits, and only wallet-api's submit check
+stops the payment (403 `TransactionConfirmationRequired`, `submit-refused`, the payment is released, nothing is
+queued). The app's reading of the config decides whether a ceremony is asked; wallet-api's check at submit is the only
+enforcement. A rejected gate releases the
+prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a
+payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
+txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
+exactly those bytes, so a `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key
+or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
+payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
+that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
+its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
+success of the same payment. Another flow that signs a prepared payment (for example a speed-up) calls the gate with one line,
+`const confirmation = await send.transactionConfirmation(prepared)`, then `send.sign(prepared)` and
+`send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`. `BitcoinSubmitError.confirmation` keeps the
+confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
+payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
+`TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
+submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal. After an
+attempt with an unknown outcome for the same `prepareId` (a lost answer, or `{ outcomeUnknown: true }`), these two
+refusals prove nothing: the earlier attempt may still reach wallet-api's queue and has used the confirmation up. Then
+`submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
+`PaymentNotSubmitted`: nothing was sent) instead of telling the customer that nothing was sent.
+The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
+`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
+own here: its client confirms after the review with
+`WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
+where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
+checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirmation: while wallet-api's
+`transactionPasskeyConfirmation` is on, wallet-api refuses every Spark send, `POST spark/send` and
+`POST spark/send/:id/signature` answer 403 `TransactionConfirmationRequired` and store nothing, so `send()` throws that
+refusal (wallet-api README, "Transaction confirmation"). When the feature is switched on after the send was prepared,
+`send()` has already signed the transfer on this device when the signature route answers 403: the signed transfer is
+only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
+publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
+`SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
+`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`), and
+runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
+`prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
+started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
+`receive` or `send` job only when it names a receive or send of this device. Within any bound job, also `session` and
+`claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
+for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
+jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
+that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
+the send and stores nothing), not by being exempt.
+`LoginAutoSigner` signs the DFX login text only and moves no value.
+
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
 and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:
@@ -432,11 +578,15 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
 prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
-  `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
+  `retryable` is true. The one exception: a `BitcoinSubmitError` `submit-unknown` whose `refusal` is
+  `TransactionConfirmationRequired` or `TransactionConfirmationInvalid` (below): its `userMessage` says that nothing
+  was sent, which is not known then, so it is not shown; the error's own message says the outcome is unknown. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
   `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
-  `BroadcastFailed` is not retried. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
+  `BroadcastFailed` is not retried. Exception: `TransactionConfirmationRequired` and `TransactionConfirmationInvalid`
+  after a lost answer for the same `prepareId` are `submit-unknown` with `refusal` (the earlier attempt may have been
+  queued and used the confirmation up), and nothing is released; ask `outcome(prepareId)`. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
   `SpendLockBusy`) is retried. Any other retryable refusal (409 `PaymentUnresolved`) says nothing about an earlier
   attempt of the same payment: `submit-refused` when no attempt had an unknown outcome, else `submit-unknown`, each
   with `refusal`.
@@ -651,8 +801,12 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least
   `PASSWORD_MIN_LENGTH` (10) characters.
 - The slot key is Argon2id of the password (Unicode NFKC, UTF-8) with `{ memoryKiB, iterations, parallelism: 1, salt }`
-  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused), imported at once as a
-  non-extractable AES-256-GCM key. The slot's associated data is
+  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused, `kdf-too-weak`), imported at
+  once as a non-extractable AES-256-GCM key. A new slot asks for at most 256 MiB
+  (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`, `checkNewPassphraseKdf`; more is `invalid-kdf`, as wallet-api refuses it),
+  so a phone or a browser extension can unlock it; a stored slot of up to 1 GiB, the former ceiling, still opens, but
+  until the next password change no further secret (an import or a private-key wallet) can be wrapped under its key
+  (`invalid-kdf`). The slot's associated data is
   `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
   JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
 - `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
@@ -703,7 +857,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
 before anything is sent:
 
-- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+- `addAddresses(addresses, { name? })` and `addExtendedKey(key, scriptType?, { name? })` add watch-only wallets; with
+  wallet-api's switch `walletNames` the name is stored there with the wallet (it is ignored while the switch is off).
+  `parseExtendedPublicKey`
   takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
   type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
   all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
@@ -711,9 +867,10 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
-- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
-  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
-  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+- `addDescriptor(descriptor, { name? })` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`,
+  `sh(wpkh)`, `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api
+  takes them), checked first by `parseAccountDescriptor`; `name` as for `addExtendedKey` (sent only when given, an xpub
+  wallet that exists already keeps its name). A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
   sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
   the checksum of the input is checked as written
   (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
@@ -728,8 +885,12 @@ before anything is sent:
 - `addSeed({ mnemonic, passphrase?, name })` adds BIP-39 recovery words through the flow of `ImportedWallets.add`
   (encrypted here under the session's PRF or password key, four account descriptors registered). Pass `env` (and
   `regtestEnvs`) in the deps on regtest, as for `ImportedWallets`.
-- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
-  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+- `list()` answers every wallet with its name: a seed or private-key wallet's from its ciphertext when this session can
+  decrypt it, an `address` or `xpub` wallet's as wallet-api stores it (switch `walletNames`; null without one and
+  while the switch is off). `rename(id, name)` sets or clears (null) the name of an `address` or `xpub` wallet on
+  wallet-api; a refused name throws `invalid-wallet-name`, a seed or private-key wallet `wallet-name-not-supported`
+  (its name stays inside its ciphertext). `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is
+  not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
@@ -751,6 +912,15 @@ never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed 
 `wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
 or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
 when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
+
+### Opaque history ids
+
+With wallet-api's switch `opaqueHistoryIds` every entry of the merged history has an opaque id (`h-` and 22 base64url
+characters) that does not reveal the txid, and every row of the Bitcoin and Ultra account answers (`history`,
+`outgoing`, `unresolvedPayment`) and both submit answers carry it as `historyId`. `BitcoinSend` hands these answers to
+the app unchanged (`account`, `receiveAccount`, `outcome`, `submit`, `send`, `cancelPayment`), so the app opens the
+entry of a payment with `WalletApi.historyEntry(historyId)`. Read `historyId` as optional: it is absent while the
+switch is off and from an older wallet-api; then the entry has its old id.
 
 ## Local storage
 

@@ -10,6 +10,7 @@ jest.mock('@scure/btc-signer', () => {
 import { KeyRing } from '../derivation/keyring';
 import {
   bitcoinOutputScript,
+  bitcoinPsbtTxid,
   btcSignerNetwork,
   buildBitcoinSendPsbt,
   describeBitcoinPsbt,
@@ -159,6 +160,15 @@ function singleInputPsbt(previous: { txid: string; raw: Uint8Array }, witnessAmo
   return tx.toPSBT(0);
 }
 
+describe('bitcoinPsbtTxid', () => {
+  it('computes the txid of the signed transaction from the unsigned PSBT (independent signer as known answer)', () => {
+    expect(bitcoinPsbtTxid(ownPsbt())).toBe(OWN_PSBT_TXID);
+    expect(bitcoinPsbtTxid(base64.encode(ownPsbt()))).toBe(OWN_PSBT_TXID);
+    expect(bitcoinPsbtTxid(ownPsbt())).toBe(signBitcoinPsbt(regtestRing(), ownPsbt()).txid);
+    expectWalletError(() => bitcoinPsbtTxid('not base64!'), 'invalid-psbt');
+  });
+});
+
 describe('signBitcoinPsbt', () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -169,8 +179,20 @@ describe('signBitcoinPsbt', () => {
     expect(signed.txid).toBe(OWN_PSBT_TXID);
     expect(signed.fee).toBe(1000n);
     expect(signed.inputs).toEqual([
-      { txid: FUND_A.txid, vout: 1, amount: 50_000n, path: "m/84'/1'/0'/0/0" },
-      { txid: FUND_B.txid, vout: 0, amount: 30_000n, path: "m/84'/1'/0'/0/1" },
+      {
+        txid: FUND_A.txid,
+        vout: 1,
+        amount: 50_000n,
+        path: "m/84'/1'/0'/0/0",
+        script: '0014d0c4a3ef09e997b6e99e397e518fe3e41a118ca1',
+      },
+      {
+        txid: FUND_B.txid,
+        vout: 0,
+        amount: 30_000n,
+        path: "m/84'/1'/0'/0/1",
+        script: '00146fa016500a3c6a737ebb260e2ddca78ba9234558',
+      },
     ]);
     expect(signed.outputs).toEqual([
       expect.objectContaining({ address: DESTINATION, amount: 60_000n, change: false }),
