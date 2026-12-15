@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.23...@dfx.swiss/core@1.0.0-beta.24) (2026-12-15)
+
+### Features
+
+- **core,react:** add the KYC step TaxResidence ([fcfe145](https://github.com/DFXswiss/packages/commit/fcfe1456d96bb536261b57257142a22e181473c4))
+
 # [1.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.22...@dfx.swiss/core@1.0.0-beta.23) (2026-12-15)
 
 ### Bug Fixes
