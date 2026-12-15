@@ -233,10 +233,14 @@ describe('WalletApi password wallet', () => {
       'EmailLoginFailed',
       'EmailLoginRateLimited',
       'RegistrationRateLimited',
+      'EmailLoginNotConfigured',
+      'LoginProofInvalid',
+      'EmailAccountRequired',
+      'WalletNameInvalid',
       'WalletFeatureDisabled',
       'PassphraseSlotsMismatch',
     ];
-    expect(codes).toHaveLength(7);
+    expect(codes).toHaveLength(11);
     expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
     expect(isWalletFeatureDisabled(new ApiException(401, 'Login failed', 'EmailLoginFailed'))).toBe(false);
   });

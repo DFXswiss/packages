@@ -279,6 +279,15 @@ export type WalletApiErrorCode =
   | 'EmailTaken'
   | 'EmailLoginFailed'
   | 'EmailLoginRateLimited'
+  // 503: wallet-api's e-mail login secrets are not set; the app treats it like the feature switched off.
+  | 'EmailLoginNotConfigured'
+  // 400: a login proof that is not 32 bytes in canonical base64url.
+  | 'LoginProofInvalid'
+  // 409: the e-mail password change for an account that has no e-mail login (a passkey account).
+  | 'EmailAccountRequired'
+  // 400: a wallet name of the registration that is empty, longer than 64 characters or holds a control or format
+  // character.
+  | 'WalletNameInvalid'
   // Wallet management.
   | 'ExtendedKeyInvalid'
   | 'PublicKeyInvalid'
@@ -1320,7 +1329,7 @@ export interface WalletSecretSlot<S> {
  * other (409 `PassphraseSlotsMismatch`), with a fresh passkey assertion on the challenge of `password/begin`.
  */
 export interface WalletSeedPasswordRequest {
-  /** 1..21 entries, distinct secret and slot ids. */
+  /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
@@ -1336,7 +1345,9 @@ export interface WalletSeedPasswordResponse {
 // password wallet's seed (`GET`/`POST /wallet/seed`). The login proof is HKDF-SHA-256 of an Argon2id key of the
 // password, made on the device; it cannot open the seed. The password and every key stay on the device. While either
 // switch is off every route answers 403 `WalletFeatureDisabled` before any other work. Every route answers 200; an
-// address wallet-api does not accept is 400 `EmailInvalid`. A refusal to wait (429 `EmailLoginRateLimited`,
+// address wallet-api does not accept is 400 `EmailInvalid`, a malformed proof 400 `LoginProofInvalid`. While wallet-api's
+// e-mail login secrets are not set, every route answers 503 `EmailLoginNotConfigured` (treat it like the switch off).
+// A refusal to wait (429 `EmailLoginRateLimited`,
 // `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`; 503 `ChallengeLockBusy`) carries
 // `retryAfter`, whole seconds, in its body: `ApiException.retryAfter`.
 
@@ -1355,7 +1366,8 @@ export interface WalletEmailPreloginResponse {
 
 /**
  * `POST /wallet/email/register` (public): creates a `password` account; the answer is the session of
- * `register/finish`. The device then stores its seed with `POST /wallet/seed`. 409 `EmailTaken`.
+ * `register/finish`. The device then stores its seed with `POST /wallet/seed`. 409 `EmailTaken`; 400
+ * `WalletNameInvalid` for a wallet name that is empty, longer than 64 characters or holds a control or format character.
  */
 export interface WalletEmailRegisterRequest {
   email: string;
@@ -1379,7 +1391,8 @@ export interface WalletEmailLoginRequest {
 /**
  * `POST /wallet/email/password` (bearer): the password change of an e-mail account. The step-up is the current login
  * proof (401 `EmailLoginFailed` when it is wrong); it replaces the login proof, its parameters and every passphrase
- * slot of the account at once, with the rules of `POST /wallet/seed/password` (409 `PassphraseSlotsMismatch`).
+ * slot of the account at once, with the rules of `POST /wallet/seed/password` (409 `PassphraseSlotsMismatch`), and ends
+ * every other session of the account. 409 `EmailAccountRequired` for an account without e-mail login.
  */
 export interface WalletEmailPasswordRequest {
   /** The current login proof, 32 bytes, base64url. */
@@ -1388,7 +1401,7 @@ export interface WalletEmailPasswordRequest {
   kdf: WalletPassphraseKdf;
   /** The new login proof, 32 bytes, base64url. */
   newLoginProof: string;
-  /** 1..21 entries, distinct secret and slot ids. */
+  /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
 }
 
