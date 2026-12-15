@@ -728,6 +728,10 @@ the app decides whether it offers the login.
     `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an unknown
     address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure after the
     sign-in signs the session out.
+  - Every e-mail route answers 200. Refusals come as `ApiException` with `code`; a refusal to wait (429
+    `EmailLoginRateLimited`, `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`, 503
+    `ChallengeLockBusy`) also carries `retryAfter`, whole seconds until the request may be sent again. wallet-api applies
+    the address rule of `normalizeEmail` as well (400 `EmailInvalid`), so a valid address on the device is valid there.
   - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
     and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
     registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,

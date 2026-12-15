@@ -250,8 +250,15 @@ describe('EmailPasswordWallet.register', () => {
     expect(argon.outputs).toHaveLength(0);
   });
 
-  it('lets EmailTaken and WalletFeatureDisabled stand and creates no seed', async () => {
+  it('lets EmailTaken, the rate limit and WalletFeatureDisabled stand and creates no seed', async () => {
     const { server, email } = setup();
+    server.registrationRateLimited = true;
+    await expect(email.register({ email: EMAIL, password: PASSWORD })).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'RegistrationRateLimited',
+      retryAfter: 60,
+    });
+    server.registrationRateLimited = false;
     await email.register({ email: EMAIL, password: PASSWORD });
     server.walletSeed = null;
     const taken = email.register({ email: EMAIL, password: NEW_PASSWORD });
@@ -339,6 +346,8 @@ describe('EmailPasswordWallet.login', () => {
     await expect(email.login({ email: EMAIL, password: PASSWORD })).rejects.toMatchObject({
       statusCode: 429,
       code: 'EmailLoginRateLimited',
+      // The seconds to wait reach the app on the thrown error.
+      retryAfter: 30,
     });
     server.emailRateLimited = false;
     server.disabled.add('email/');

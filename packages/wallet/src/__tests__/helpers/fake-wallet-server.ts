@@ -45,8 +45,10 @@ export class FakeWalletServer {
     parallelism: 1,
     salt: 'ZmFrZS1zYWx0LWZha2Utcw',
   };
-  /** Answers every e-mail login with 429 `EmailLoginRateLimited`. */
+  /** Answers every e-mail login with 429 `EmailLoginRateLimited` and `retryAfter: 30`. */
   emailRateLimited = false;
+  /** Answers every e-mail registration with 429 `RegistrationRateLimited` and `retryAfter: 60`. */
+  registrationRateLimited = false;
   /** The last request of `POST email/password`. */
   emailPasswordChange?: Json;
 
@@ -117,25 +119,26 @@ export class FakeWalletServer {
     ].sort();
   }
 
-  private refusal(status: number, code: string): Response {
-    return this.answer(status, { statusCode: status, code, message: code });
+  private refusal(status: number, code: string, extra: Json = {}): Response {
+    return this.answer(status, { statusCode: status, code, message: code, ...extra });
   }
 
-  /** The e-mail routes, as the contract of wallet-api describes them. */
+  /** The e-mail routes of wallet-api#183: every success is 200, a refusal to wait carries `retryAfter` in seconds. */
   private email(route: string, data: Json): Response {
     const account = this.emailAccounts.get(data.email as string);
     switch (route) {
       case 'prelogin':
         return this.answer(200, { kdf: account?.kdf ?? this.unknownEmailKdf });
       case 'register':
+        if (this.registrationRateLimited) return this.refusal(429, 'RegistrationRateLimited', { retryAfter: 60 });
         if (account) return this.refusal(409, 'EmailTaken');
         this.emailAccounts.set(data.email as string, { kdf: data.kdf as Json, proof: data.loginProof as string });
         this.seedProtection = 'password';
-        return this.answer(201, { token: 'email-token', accountId: this.emailAccountId });
+        return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'login':
-        if (this.emailRateLimited) return this.refusal(429, 'EmailLoginRateLimited');
+        if (this.emailRateLimited) return this.refusal(429, 'EmailLoginRateLimited', { retryAfter: 30 });
         if (!account || account.proof !== data.loginProof) return this.refusal(401, 'EmailLoginFailed');
-        return this.answer(201, { token: 'email-token', accountId: this.emailAccountId });
+        return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'password': {
         this.emailPasswordChange = data;
         const current = [...this.emailAccounts.values()].find((entry) => entry.proof === data.loginProof);
@@ -145,7 +148,11 @@ export class FakeWalletServer {
         current.kdf = data.kdf as Json;
         current.proof = data.newLoginProof as string;
         this.replaceSlots(data.slots as Json[]);
-        return this.answer(200, { slots: data.slots });
+        const slots = (data.slots as Json[]).map((entry) => ({
+          secretId: entry.secretId,
+          slot: { ...(entry.slot as Json), credentialId: null, createdAt: '2026-12-15T00:00:00.000Z' },
+        }));
+        return this.answer(200, { slots });
       }
       default:
         return this.refusal(404, 'NotFound');
