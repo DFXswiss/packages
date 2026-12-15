@@ -1,5 +1,6 @@
 export {
   WalletApiUrl,
+  isConfirmKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,

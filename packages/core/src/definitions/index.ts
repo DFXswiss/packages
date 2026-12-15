@@ -365,6 +365,7 @@ export type {
 } from './wallet-data';
 export {
   WalletApiUrl,
+  isConfirmKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,

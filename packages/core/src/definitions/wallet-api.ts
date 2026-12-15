@@ -211,6 +211,9 @@ export type WalletApiErrorCode =
   // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
+  // 403 of a confirmation of an e-mail account that has no confirmation key yet (registered before it): nothing was
+  // queued; a new e-mail login sends the key (`isConfirmKeyMissing`).
+  | 'ConfirmKeyMissing'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
@@ -346,6 +349,20 @@ export type WalletApiErrorCode =
  */
 export function isWalletFeatureDisabled(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'WalletFeatureDisabled';
+}
+
+/**
+ * Whether `error` says that the e-mail account has no confirmation key yet (403 `ConfirmKeyMissing`, in the family of
+ * `TransactionConfirmationRequired`): nothing was queued, and the app asks the user to sign in again, which sends the
+ * key (`POST email/login` with `confirmKey`). Reads the `code` of the error itself, of a refusal it carries
+ * (`refusal.code`, as on `BitcoinSubmitError`) and of its `cause`, never the message.
+ */
+export function isConfirmKeyMissing(error: unknown): boolean {
+  const codeOf = (value: unknown): unknown =>
+    typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined;
+  if (typeof error !== 'object' || error === null) return false;
+  const { refusal, cause } = error as { refusal?: unknown; cause?: unknown };
+  return [error, refusal, cause].some((value) => codeOf(value) === 'ConfirmKeyMissing');
 }
 
 /**
@@ -1528,6 +1545,11 @@ export interface WalletEmailLoginRequest {
   email: string;
   /** 32 bytes, base64url. */
   loginProof: string;
+  /**
+   * The x-only public key of the confirmation key of this password (as at register). The device sends it at every
+   * login; wallet-api stores it only for an account that has none yet (one registered before the confirmation key).
+   */
+  confirmKey?: string;
 }
 
 /**

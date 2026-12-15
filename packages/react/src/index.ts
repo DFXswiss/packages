@@ -300,6 +300,7 @@ export type {
 } from './definitions/passkey';
 export {
   WalletApiUrl,
+  isConfirmKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,

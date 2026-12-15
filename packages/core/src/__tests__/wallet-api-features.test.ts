@@ -5,6 +5,7 @@ import {
   DfxHttpClient,
   WalletApi,
   WalletApiUrl,
+  isConfirmKeyMissing,
   isWalletFeatureDisabled,
   walletReceiptQuery,
   type WalletApiErrorCode,
@@ -203,6 +204,10 @@ describe('WalletApi password wallet', () => {
     const login: WalletEmailLoginRequest = { email: 'user@example.com', loginProof: 'cHJvb2Y' };
     await api.emailLogin(login);
     expect(lastCall(mock)).toEqual({ url: 'wallet/email/login', method: 'POST', data: login, token: false });
+    // The optional confirmation key of the login.
+    const withKey: WalletEmailLoginRequest = { ...login, confirmKey: 'a2V5' };
+    await api.emailLogin(withKey);
+    expect(lastCall(mock).data).toEqual(withKey);
 
     const change: WalletEmailPasswordRequest = {
       loginProof: 'cHJvb2Y',
@@ -243,6 +248,28 @@ describe('WalletApi password wallet', () => {
       'PassphraseSlotsMismatch',
     ];
     expect(codes).toHaveLength(11);
+    const missingKey: WalletApiErrorCode = 'ConfirmKeyMissing';
+    expect(missingKey).toBe('ConfirmKeyMissing');
+  });
+
+  it('recognises ConfirmKeyMissing on the error, on a refusal it carries and on its cause', () => {
+    const missing = new ApiException(403, 'ConfirmKeyMissing', 'ConfirmKeyMissing');
+    expect(isConfirmKeyMissing(missing)).toBe(true);
+    // As on BitcoinSubmitError of @dfx.swiss/wallet: its own code is `submit-refused`.
+    expect(isConfirmKeyMissing({ code: 'submit-refused', refusal: { code: 'ConfirmKeyMissing' } })).toBe(true);
+    expect(isConfirmKeyMissing(Object.assign(new Error('refused'), { code: 'submit-refused', cause: missing }))).toBe(
+      true,
+    );
+    for (const other of [
+      new ApiException(403, 'TransactionConfirmationRequired', 'TransactionConfirmationRequired'),
+      new ApiException(403, 'ConfirmKeyMissing'),
+      { refusal: null, cause: 'ConfirmKeyMissing' },
+      'ConfirmKeyMissing',
+      null,
+      undefined,
+    ]) {
+      expect(isConfirmKeyMissing(other)).toBe(false);
+    }
     expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
     expect(isWalletFeatureDisabled(new ApiException(401, 'Login failed', 'EmailLoginFailed'))).toBe(false);
   });
