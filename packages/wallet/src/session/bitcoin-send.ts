@@ -4,7 +4,9 @@ import type {
   WalletBitcoinAccount,
   WalletBitcoinBlockchain,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinFeeRateChoice,
+  WalletBitcoinSpeedUpPrepare,
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
@@ -25,6 +27,7 @@ import {
 import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { verifyBitcoinChildPaysForParentPrepare, verifyBitcoinSpeedUpPrepare } from './bitcoin-speed-up';
 
 /** A payment the user asked for; amounts in integer satoshis. */
 export interface BitcoinSendParams {
@@ -594,7 +597,129 @@ export class BitcoinSend {
     const prepared = await this.prepareCancel(txid, options);
     return this.confirmSignSubmit(prepared, confirm, () => this.sign(prepared), 'The cancellation was not confirmed');
   }
+
+  /**
+   * Prepares the speed-up of an unconfirmed transaction on wallet-api (feature `bitcoinSpeedUp`) and verifies it on this
+   * device: an outgoing payment of the account by replace-by-fee ({@link verifyBitcoinSpeedUpPrepare}), an incoming
+   * transaction by a child that pays for it ({@link verifyBitcoinChildPaysForParentPrepare}). Every fee bound uses the
+   * requested `feeRateSatPerVb`; `maxFee` (the fee the app shows) caps it. When the device refuses the answer, it is
+   * released on wallet-api before the error is thrown. Only with `keys` (a PRF or a password session alike, both hold
+   * the ring): a public-only account throws `async-signer`. A refusal of wallet-api is its `ApiException` (read it with
+   * `walletApiRefusal`).
+   */
+  async prepareSpeedUp(target: BitcoinSpeedUpTarget, options: BitcoinSpeedUpOptions): Promise<PreparedBitcoinSpeedUp> {
+    const keys = this.options.keys;
+    if (!keys) throw new WalletError('async-signer', 'A speed-up is signed with the keys of this device');
+    const rate = options?.feeRateSatPerVb;
+    if (bitcoinFeeRateSteps(rate) === undefined || rate > MAX_PREPARE_FEE_RATE) {
+      throw new WalletError('invalid-fee-rate', `Invalid fee rate: ${String(rate)}`);
+    }
+    const maxFee = options.maxFee === undefined ? undefined : toSats(options.maxFee, 'maxFee');
+    const addresses = options.addresses;
+    // The rate is checked above, so `options` is there.
+    if (addresses !== undefined && (!Array.isArray(addresses) || addresses.length === 0)) {
+      throw new WalletError('invalid-addresses', 'The addresses of a speed-up must be a list of own addresses');
+    }
+    const expected = { blockchain: this.blockchain, txid: target.txid, feeRate: rate, maxFee, scan: this.options.scan };
+    if (target.direction === 'outgoing') {
+      const prepare = await this.options.api.bitcoinPrepareSpeedUp(
+        this.blockchain,
+        target.txid,
+        { feeRateSatPerVb: rate, ...(addresses ? { addresses } : {}) },
+        this.options.token,
+      );
+      try {
+        const checked = verifyBitcoinSpeedUpPrepare(keys, prepare, expected);
+        return { direction: 'outgoing', blockchain: this.blockchain, prepare, feeRate: rate, ...checked };
+      } catch (error) {
+        await this.release(prepare.prepareId);
+        throw error;
+      }
+    }
+    if (target.direction !== 'incoming') {
+      throw new WalletError('invalid-options', `Unknown direction of a speed-up: ${String(target.direction)}`);
+    }
+    if (!addresses) {
+      throw new WalletError('invalid-addresses', 'A child needs the own addresses the incoming transaction pays');
+    }
+    const prepare = await this.options.api.bitcoinPrepareChildPaysForParent(
+      this.blockchain,
+      target.txid,
+      { addresses, feeRateSatPerVb: rate },
+      this.options.token,
+    );
+    try {
+      const summary = verifyBitcoinChildPaysForParentPrepare(keys, prepare, expected);
+      return { direction: 'incoming', blockchain: this.blockchain, prepare, feeRate: rate, summary };
+    } catch (error) {
+      await this.release(prepare.prepareId);
+      throw error;
+    }
+  }
+
+  /**
+   * prepareSpeedUp → `confirm` (the app shows the new fee, what it adds and what stays; `false` declines) → sign →
+   * submit, like {@link cancelPayment}, through the same confirmation point: declined (`send-cancelled`), a throwing
+   * `confirm` and a failed signature release the prepared speed-up; once signed, a failure is a
+   * {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with `submit()`, never a new speed-up.
+   * wallet-api then follows it in the account answer (`speedUp`, `replacementKind`, `currentTxid`, `parentTxid`).
+   */
+  async speedUp(
+    target: BitcoinSpeedUpTarget,
+    confirm: (prepared: PreparedBitcoinSpeedUp) => boolean | Promise<boolean>,
+    options: BitcoinSpeedUpOptions,
+  ): Promise<WalletBitcoinSubmitResponse & { prepared: PreparedBitcoinSpeedUp; signed: SignedBitcoinTransaction }> {
+    if (typeof confirm !== 'function') {
+      throw new WalletError('confirm-required', 'speedUp() needs a confirm callback that shows the fee');
+    }
+    const prepared = await this.prepareSpeedUp(target, options);
+    return this.confirmSignSubmit(prepared, confirm, () => this.sign(prepared), 'The speed-up was not confirmed');
+  }
 }
+
+/** The transaction to speed up: a payment of the account (`outgoing`) or a transaction that pays it (`incoming`). */
+export interface BitcoinSpeedUpTarget {
+  direction: 'outgoing' | 'incoming';
+  txid: string;
+}
+
+export interface BitcoinSpeedUpOptions {
+  /** The new rate, 0.1..1000 sat/vB in steps of 0.1; for a child the rate of child and parent together. */
+  feeRateSatPerVb: number;
+  /**
+   * Own P2WPKH addresses. Outgoing (optional): those whose confirmed coins may be added when the change does not cover
+   * the higher fee. Incoming (required): those whose outputs of the transaction the child spends.
+   */
+  addresses?: string[];
+  /** Refuses a prepared speed-up whose fee is higher, in satoshis: the fee the app shows. */
+  maxFee?: number | bigint;
+}
+
+/** A replace-by-fee speed-up of a payment, checked on this device: what the review shows and what is signed. */
+export interface PreparedBitcoinReplaceByFee {
+  direction: 'outgoing';
+  blockchain: WalletBitcoinBlockchain;
+  prepare: WalletBitcoinSpeedUpPrepare;
+  /** Decoded from the PSBT on this device. */
+  summary: BitcoinPsbtSummary;
+  /** The requested rate in sat/vB, which bounded the fee. */
+  feeRate: number;
+  /** The fee of the version it replaces, proven on this device. */
+  originalFee: bigint;
+  /** The vsize of the version it replaces. */
+  originalVsize: number;
+}
+
+/** A child that pays for an incoming transaction, checked on this device. */
+export interface PreparedBitcoinChildPaysForParent {
+  direction: 'incoming';
+  blockchain: WalletBitcoinBlockchain;
+  prepare: WalletBitcoinChildPaysForParentPrepare;
+  summary: BitcoinPsbtSummary;
+  feeRate: number;
+}
+
+export type PreparedBitcoinSpeedUp = PreparedBitcoinReplaceByFee | PreparedBitcoinChildPaysForParent;
 
 export interface BitcoinPrepareExpectation {
   blockchain: WalletBitcoinBlockchain;
@@ -989,7 +1114,8 @@ function prepareRequest(params: BitcoinSendParams, bip32Derivation: boolean): Wa
   return { ...base, feeRate: choice };
 }
 
-function toSats(value: unknown, label: string, allowZero = false): bigint {
+/** Whole satoshis from a number, bigint or decimal string, at most 21 million BTC; `invalid-amount` otherwise. */
+export function toSats(value: unknown, label: string, allowZero = false): bigint {
   let amount: bigint | undefined;
   if (typeof value === 'bigint') amount = value;
   else if (typeof value === 'number' && Number.isSafeInteger(value)) amount = BigInt(value);

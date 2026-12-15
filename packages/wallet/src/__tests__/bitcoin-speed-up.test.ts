@@ -1,0 +1,892 @@
+import type {
+  WalletApi,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinPackageFee,
+  WalletBitcoinSpeedUpPrepare,
+} from '@dfx.swiss/core';
+import { ApiException } from '@dfx.swiss/core';
+import { sha256 } from '@noble/hashes/sha2';
+import { RawTx, Transaction } from '@scure/btc-signer';
+import { base64 } from '@scure/base';
+import { KeyRing } from '../derivation/keyring';
+import {
+  BitcoinSend,
+  BitcoinSubmitError,
+  estimateBitcoinVsize,
+  mnemonicFromPrfV1,
+  P2WPKH_OUTPUT_VBYTES,
+  PRF_OUTPUT_BYTES,
+  verifyBitcoinChildPaysForParentPrepare,
+  verifyBitcoinSpeedUpPrepare,
+  type PreparedBitcoinSpeedUp,
+} from '../index';
+import { bitcoinOutputScript, btcSignerNetwork, describeBitcoinPsbt, signBitcoinPsbt } from '../signing/bitcoin-psbt';
+import { WalletError } from '../util/errors';
+import { FOREIGN_SCRIPT, fundingTransaction, type FundingTransaction } from './bitcoin-funding';
+
+const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const DEST = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
+const NETWORK = btcSignerNetwork('regtest');
+
+/** A password session: the ring of the seed its password opens. */
+function passwordRing(): KeyRing {
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+}
+
+/** A PRF session: the ring derived from the PRF output of its passkey. */
+function prfRing(): KeyRing {
+  return KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7)), {
+    bitcoinNetwork: 'regtest',
+    env: 'stg',
+  });
+}
+
+/** A P2WPKH address of someone else: the first receive address of another wallet. */
+const OTHER = KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(9)), {
+  bitcoinNetwork: 'regtest',
+  env: 'stg',
+}).bitcoinAddress(0, 0).address;
+
+const receive = (ring: KeyRing, index: number) => ring.bitcoinAddress(0, index).address;
+const change = (ring: KeyRing, index: number) => ring.bitcoinAddress(1, index).address;
+const script = (address: string) => bitcoinOutputScript(address, 'regtest');
+const feeAt = (steps: number, vbytes: number) => Math.ceil((steps * vbytes) / 10);
+
+/** Coins of the ring: FUND:1 100,000 sat on receive 0, FUND:2 50,000 sat on receive 1 (FUND:0 is someone else's). */
+function fund(ring: KeyRing): FundingTransaction {
+  return fundingTransaction(
+    [
+      { script: FOREIGN_SCRIPT, amount: 1_000n },
+      { script: script(receive(ring, 0)), amount: 100_000n },
+      { script: script(receive(ring, 1)), amount: 50_000n },
+    ],
+    { seed: 0x33 },
+  );
+}
+
+/** The payment as it was signed: FUND:1 to `amount` for DEST and the rest minus `fee` to change 0 (and `extra`). */
+function payment(
+  ring: KeyRing,
+  options: { amount?: number; fee?: number; extra?: { address: string; amount: number } } = {},
+): { txid: string; hex: string } {
+  const coins = fund(ring);
+  const amount = options.amount ?? 40_000;
+  const tx = new Transaction();
+  tx.addInput({
+    txid: coins.txid,
+    index: 1,
+    sequence: 0xfffffffd,
+    witnessUtxo: { script: script(receive(ring, 0)), amount: 100_000n },
+    nonWitnessUtxo: coins.raw,
+  });
+  tx.addOutputAddress(DEST, BigInt(amount), NETWORK);
+  const extra = options.extra?.amount ?? 0;
+  tx.addOutputAddress(change(ring, 0), BigInt(100_000 - amount - (options.fee ?? 282) - extra), NETWORK);
+  if (options.extra) tx.addOutputAddress(options.extra.address, BigInt(extra), NETWORK);
+  return signBitcoinPsbt(ring, base64.encode(tx.toPSBT(0)));
+}
+
+/** A raw transaction without witnesses, with its txid: enough for inputs the ring did not sign. */
+function rawTransaction(
+  inputs: { txid: string; index: number }[],
+  outputs: { address: string; amount: bigint }[],
+): { txid: string; hex: string } {
+  const raw = RawTx.encode({
+    version: 2,
+    segwitFlag: false,
+    inputs: inputs.map(({ txid, index }) => ({
+      txid: Uint8Array.from(Buffer.from(txid, 'hex')),
+      index,
+      finalScriptSig: new Uint8Array(),
+      sequence: 0xfffffffd,
+    })),
+    outputs: outputs.map(({ address, amount }) => ({ amount, script: script(address) })),
+    witnesses: [],
+    lockTime: 0,
+  });
+  return {
+    txid: Buffer.from(sha256(sha256(raw)))
+      .reverse()
+      .toString('hex'),
+    hex: Buffer.from(raw).toString('hex'),
+  };
+}
+
+interface Built {
+  psbt: string;
+  inputs: { txid: string; vout: number; value: number; address: string }[];
+}
+
+function buildPsbt(
+  ring: KeyRing,
+  coins: FundingTransaction,
+  inputs: { vout: number; value: number; address: string }[],
+  outputs: { address: string; amount: number }[],
+): Built {
+  const tx = new Transaction();
+  for (const input of inputs) {
+    tx.addInput({
+      txid: coins.txid,
+      index: input.vout,
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: script(input.address), amount: BigInt(input.value) },
+      nonWitnessUtxo: coins.raw,
+    });
+  }
+  for (const output of outputs) tx.addOutputAddress(output.address, BigInt(output.amount), NETWORK);
+  return {
+    psbt: base64.encode(tx.toPSBT(0)),
+    inputs: inputs.map((input) => ({ txid: coins.txid, ...input })),
+  };
+}
+
+interface SpeedUpOptions {
+  /** Pay the destination this amount instead of the payment's. */
+  pay?: number;
+  /** The payment's amount (default 40,000). */
+  amount?: number;
+  /** Also spend FUND:2. */
+  addInput?: boolean;
+  /** Leave the remainder below 294 sat to the fee (the payment's amount is chosen so). */
+  noChange?: boolean;
+  /** The fee instead of the planned one. */
+  fee?: number;
+  changeTo?: string;
+  extra?: { address: string; amount: number };
+  /** Outputs exactly these, instead of destination and change. */
+  outputs?: { address: string; amount: number }[];
+  packageFee?: WalletBitcoinPackageFee;
+  original?: { txid: string; hex: string };
+}
+
+/**
+ * A speed-up the way wallet-api builds it at 10 sat/vB: the payment's input (and FUND:2 with `addInput`), the
+ * destination and the change, the fee `max(ceil(10 × vsize), 282 + ceil(0.1 × vsize))` plus `packageFee`, priced with a
+ * change output; a remainder below 294 sat goes to the fee.
+ */
+function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitcoinSpeedUpPrepare {
+  const coins = fund(ring);
+  const inputs = [{ vout: 1, value: 100_000, address: receive(ring, 0) }];
+  if (options.addInput) inputs.push({ vout: 2, value: 50_000, address: receive(ring, 1) });
+  const total = inputs.reduce((sum, input) => sum + input.value, 0);
+  // The vsize depends on the inputs and the output scripts only: price it with a change output.
+  const sized = buildPsbt(ring, coins, inputs, [
+    { address: DEST, amount: 1 },
+    { address: change(ring, 0), amount: 1 },
+  ]);
+  const priced = estimateBitcoinVsize(describeBitcoinPsbt(ring, sized.psbt)).max;
+  // A packageFee that is no whole positive number adds nothing here: the device refuses it anyway.
+  const parentFee = options.packageFee?.fee;
+  const forParents = Number.isSafeInteger(parentFee) && (parentFee as number) > 0 ? (parentFee as number) : 0;
+  const planned = Math.max(feeAt(100, priced), 282 + feeAt(1, priced)) + forParents;
+  const amount = options.amount ?? (options.noChange ? total - planned - 200 : 40_000);
+  const original = options.original ?? payment(ring, { amount });
+  let fee = options.fee ?? planned;
+  let rest = total - amount - fee;
+  let added = 0;
+  if (options.fee === undefined && rest < 294) {
+    added = rest;
+    fee += rest;
+    rest = 0;
+  }
+  const outputs = options.outputs ?? [
+    { address: DEST, amount: options.pay ?? amount },
+    ...(rest > 0 ? [{ address: options.changeTo ?? change(ring, 0), amount: rest }] : []),
+    ...(options.extra ? [options.extra] : []),
+  ];
+  const built = buildPsbt(ring, coins, inputs, outputs);
+  const ownChange = rest > 0 ? (options.changeTo ?? change(ring, 0)) : null;
+  return {
+    prepareId: '77777777-7777-4777-8777-777777777777',
+    expiresAt: '2026-12-15T00:10:00.000Z',
+    blockchain: 'BitcoinRegtest',
+    kind: 'speedUp',
+    psbt: built.psbt,
+    txid: signBitcoinPsbt(ring, built.psbt).txid,
+    replacesTxid: original.txid,
+    currentTxid: original.txid,
+    destination: DEST,
+    amount,
+    change: rest,
+    changeAddress: ownChange,
+    changeAddedToFee: added,
+    currentFee: 282,
+    currentFeeRate: 2,
+    fee,
+    feeRate: Math.ceil((fee * 10) / priced) / 10,
+    additionalFee: fee - 282,
+    remaining: rest,
+    vsize: priced,
+    totalInput: total,
+    addedInputs: options.addInput ? 1 : 0,
+    inputs: built.inputs,
+    outputs: outputs.map((output) => ({
+      address: output.address,
+      value: output.amount,
+      kind: output.address === DEST ? ('destination' as const) : ('change' as const),
+    })),
+    feeRateLimits: { min: 1, max: 100 },
+    originalTransactionHex: original.hex,
+    ...(options.packageFee ? { packageFee: options.packageFee } : {}),
+  };
+}
+
+/** The incoming parent: 60,000 sat to receive 1 (vout 0) and 10,000 sat to someone else (vout 1). */
+function parent(ring: KeyRing): FundingTransaction {
+  return fundingTransaction(
+    [
+      { script: script(receive(ring, 1)), amount: 60_000n },
+      { script: FOREIGN_SCRIPT, amount: 10_000n },
+    ],
+    { seed: 0x44 },
+  );
+}
+
+interface ChildOptions {
+  fee?: number;
+  packageFee?: WalletBitcoinPackageFee | null;
+  payTo?: string;
+  extraOutput?: boolean;
+  /** Spend this outpoint of FUND as well (or instead, with `onlyOther`). */
+  other?: boolean;
+  onlyOther?: boolean;
+}
+
+/**
+ * A child the way wallet-api builds it at 5 sat/vB: PARENT:0 to receive 0, the fee `ceil(5 × vsize)` plus 564 sat for
+ * the parent (141 vB that paid 141 sat).
+ */
+function serverChild(ring: KeyRing, options: ChildOptions = {}): WalletBitcoinChildPaysForParentPrepare {
+  const tx = parent(ring);
+  const coins = fund(ring);
+  const packageFee =
+    options.packageFee === undefined ? { fee: 564, ancestorCount: 1, ancestorVsize: 141 } : options.packageFee;
+  const psbt = new Transaction();
+  const inputs: { txid: string; vout: number; value: number; address: string }[] = [];
+  if (!options.onlyOther) {
+    psbt.addInput({
+      txid: tx.txid,
+      index: 0,
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: script(receive(ring, 1)), amount: 60_000n },
+      nonWitnessUtxo: tx.raw,
+    });
+    inputs.push({ txid: tx.txid, vout: 0, value: 60_000, address: receive(ring, 1) });
+  }
+  if (options.other || options.onlyOther) {
+    psbt.addInput({
+      txid: coins.txid,
+      index: 2,
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: script(receive(ring, 1)), amount: 50_000n },
+      nonWitnessUtxo: coins.raw,
+    });
+    inputs.push({ txid: coins.txid, vout: 2, value: 50_000, address: receive(ring, 1) });
+  }
+  const total = inputs.reduce((sum, input) => sum + input.value, 0);
+  const payTo = options.payTo ?? receive(ring, 0);
+  // The vsize depends on the inputs and the output scripts only.
+  const sized = psbt.clone();
+  sized.addOutputAddress(payTo, 1n, NETWORK);
+  const vsize = estimateBitcoinVsize(describeBitcoinPsbt(ring, base64.encode(sized.toPSBT(0)))).max;
+  const fee = options.fee ?? feeAt(50, vsize) + (packageFee?.fee ?? 0);
+  const value = total - fee - (options.extraOutput ? 1_000 : 0);
+  psbt.addOutputAddress(payTo, BigInt(value), NETWORK);
+  if (options.extraOutput) psbt.addOutputAddress(DEST, 1_000n, NETWORK);
+  const encoded = base64.encode(psbt.toPSBT(0));
+  return {
+    prepareId: '88888888-8888-4888-8888-888888888888',
+    expiresAt: '2026-12-15T00:10:00.000Z',
+    blockchain: 'BitcoinRegtest',
+    kind: 'childPaysForParent',
+    psbt: encoded,
+    txid: signBitcoinPsbt(ring, encoded).txid,
+    parentTxid: tx.txid,
+    destination: payTo,
+    amount: value,
+    currentFee: 141,
+    currentFeeRate: 1,
+    fee,
+    feeRate: 5,
+    additionalFee: fee,
+    remaining: value,
+    vsize,
+    totalInput: total,
+    inputs,
+    outputs: [{ address: payTo, value, kind: 'destination' }],
+    feeRateLimits: { min: 1, max: 100 },
+    originalTransactionHex: tx.hex,
+    ...(packageFee === null ? {} : { packageFee }),
+  } as WalletBitcoinChildPaysForParentPrepare;
+}
+
+function expectRefusal(run: () => unknown, message: string | RegExp): void {
+  let error: unknown;
+  try {
+    run();
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error).toBeInstanceOf(WalletError);
+  expect((error as WalletError).code).toBe('speed-up-mismatch');
+  expect((error as Error).message).toMatch(message);
+}
+
+const R = passwordRing();
+const PAYMENT = payment(R);
+const OUT = { blockchain: 'BitcoinRegtest' as const, txid: PAYMENT.txid, feeRate: 10 };
+
+function outgoing(change: (p: WalletBitcoinSpeedUpPrepare) => WalletBitcoinSpeedUpPrepare, expected = OUT) {
+  return () => verifyBitcoinSpeedUpPrepare(R, change(serverSpeedUp(R)), expected);
+}
+
+describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
+  it('accepts an honest speed-up: the payment again with a higher fee, its fee proven from the payment', () => {
+    const prepare = serverSpeedUp(R);
+    const checked = verifyBitcoinSpeedUpPrepare(R, prepare, OUT);
+    expect(checked.originalFee).toBe(282n);
+    expect(checked.originalVsize).toBeGreaterThan(100);
+    expect(checked.summary.fee).toBe(BigInt(prepare.fee));
+    // The txid is compared without letter case.
+    expect(verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: PAYMENT.txid.toUpperCase() }).originalFee).toBe(
+      282n,
+    );
+  });
+
+  it('accepts further inputs, a remainder that went to the fee, and a fee for unconfirmed parents', () => {
+    expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { addInput: true }), OUT).summary.inputs).toHaveLength(2);
+    const noChange = serverSpeedUp(R, { noChange: true });
+    expect(noChange.changeAddedToFee).toBe(200);
+    expect(noChange.changeAddress).toBeNull();
+    // Priced like wallet-api with a change output the transaction does not have.
+    const smaller = estimateBitcoinVsize(describeBitcoinPsbt(R, noChange.psbt)).max;
+    expect(noChange.vsize).toBe(smaller + P2WPKH_OUTPUT_VBYTES);
+    expect(verifyBitcoinSpeedUpPrepare(R, noChange, { ...OUT, txid: noChange.replacesTxid }).summary.fee).toBe(
+      BigInt(noChange.fee),
+    );
+    const parents = serverSpeedUp(R, { packageFee: { fee: 300, ancestorCount: 1, ancestorVsize: 150 } });
+    expect(verifyBitcoinSpeedUpPrepare(R, parents, OUT).summary.fee).toBe(BigInt(parents.fee));
+    // A replacement of 0.1 sat/vB more than a cheap payment pays the payment's fee plus 0.1 sat/vB for its own size.
+    const incremental = 282 + Math.ceil(serverSpeedUp(R).vsize / 10);
+    const cheap = serverSpeedUp(R, { fee: incremental });
+    expect(verifyBitcoinSpeedUpPrepare(R, cheap, { ...OUT, feeRate: 0.1 }).summary.fee).toBe(BigInt(incremental));
+    // One sat more than that, at 0.1 sat/vB, is above both bounds.
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { fee: incremental + 1 }), { ...OUT, feeRate: 0.1 }),
+      /exceeds/,
+    );
+  });
+
+  it.each<[string, (p: WalletBitcoinSpeedUpPrepare) => WalletBitcoinSpeedUpPrepare, string | RegExp]>([
+    ['another blockchain', (p) => ({ ...p, blockchain: 'Bitcoin' }), 'Prepared for Bitcoin'],
+    ['another kind', (p) => ({ ...p, kind: 'cancel' as 'speedUp' }), 'no speed-up of a payment'],
+    ['another payment', (p) => ({ ...p, replacesTxid: 'e'.repeat(64) }), 'replaces another payment'],
+    ['no payment', (p) => ({ ...p, replacesTxid: undefined as unknown as string }), 'replaces another payment'],
+    ['a transaction that does not decode', (p) => ({ ...p, originalTransactionHex: 'zz' }), 'is no transaction'],
+    ['no transaction', (p) => ({ ...p, originalTransactionHex: 42 as unknown as string }), 'is no transaction'],
+    ['another version', (p) => ({ ...p, currentTxid: 'e'.repeat(64) }), 'not the version wallet-api names'],
+    ['no version', (p) => ({ ...p, currentTxid: undefined as unknown as string }), 'not the version'],
+    ['another destination', (p) => ({ ...p, destination: OTHER }), 'does not pay the destination exactly once'],
+    ['another amount', (p) => ({ ...p, amount: 39_999 }), 'amount differs from what the payment pays'],
+    ['another input count', (p) => ({ ...p, inputs: [...p.inputs, p.inputs[0]] }), 'inputs differ'],
+    ['no input list', (p) => ({ ...p, inputs: undefined as unknown as typeof p.inputs }), 'inputs differ'],
+    ['another outpoint', (p) => ({ ...p, inputs: [{ ...p.inputs[0], vout: 2 }] }), 'not the reported outpoint'],
+    ['another value', (p) => ({ ...p, inputs: [{ ...p.inputs[0], value: 99_999 }] }), 'has another value'],
+    ['another key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: receive(R, 1) }] }), 'not held by the key'],
+    ['a foreign key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: OTHER }] }), 'not held by the key'],
+    ['another total', (p) => ({ ...p, totalInput: 100_001 }), 'input total differs'],
+    ['another output count', (p) => ({ ...p, outputs: [p.outputs[0]] }), 'outputs differ'],
+    [
+      'another reported output address',
+      (p) => ({ ...p, outputs: [p.outputs[0], { ...p.outputs[1], address: change(R, 1) }] }),
+      'Output 1 pays another address',
+    ],
+    [
+      'another reported output value',
+      (p) => ({ ...p, outputs: [p.outputs[0], { ...p.outputs[1], value: 1 }] }),
+      'Output 1 has another value',
+    ],
+    ['another change', (p) => ({ ...p, change: p.change + 1 }), 'change differs from the reported change'],
+    ['another change address', (p) => ({ ...p, changeAddress: change(R, 1) }), 'change address differs'],
+    ['no change address', (p) => ({ ...p, changeAddress: null }), 'change address differs'],
+    ['another remaining', (p) => ({ ...p, remaining: p.remaining - 1 }), 'What stays differs'],
+    ['a remainder beside change', (p) => ({ ...p, changeAddedToFee: 1 }), 'Invalid changeAddedToFee'],
+    ['a negative remainder', (p) => ({ ...p, changeAddedToFee: -1 }), 'Invalid changeAddedToFee'],
+    ['a remainder of 294 sat', (p) => ({ ...p, changeAddedToFee: 294 }), 'Invalid changeAddedToFee'],
+    ['a fractional remainder', (p) => ({ ...p, changeAddedToFee: 0.5 }), 'Invalid changeAddedToFee'],
+    ['another fee', (p) => ({ ...p, fee: p.fee - 1 }), 'fee differs from the reported fee'],
+    ['another current fee', (p) => ({ ...p, currentFee: 2_820 }), 'proven fee of 282 sat'],
+    ['another additional fee', (p) => ({ ...p, additionalFee: p.additionalFee + 1 }), 'additional fee differs'],
+    ['a small vsize', (p) => ({ ...p, vsize: 100 }), 'does not fit the PSBT'],
+    ['a large vsize', (p) => ({ ...p, vsize: 200 }), 'does not fit the PSBT'],
+    ['no vsize', (p) => ({ ...p, vsize: 1.5 }), 'does not fit the PSBT'],
+    ['a rate off the steps', (p) => ({ ...p, feeRate: 10.05 }), 'Invalid reported fee rate'],
+    ['a rate below the requested', (p) => ({ ...p, feeRate: 9.9 }), 'below the requested rate'],
+    ['a rate the fee does not pay', (p) => ({ ...p, feeRate: 10.1 }), 'does not fit the fee and the vsize'],
+  ])('refuses %s', (_case, change, message) => {
+    expectRefusal(outgoing(change), message);
+  });
+
+  it('refuses a requested rate wallet-api never takes, before anything else', () => {
+    for (const feeRate of [0, 0.05, 1000.1, Number.NaN]) {
+      expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R), { ...OUT, feeRate }), 'Invalid requested');
+    }
+  });
+
+  it('reads recipient and amount from the payment itself', () => {
+    // The payment paid someone else as well: no speed-up may keep that output either.
+    const extra = payment(R, { extra: { address: OTHER, amount: 1_000 } });
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: extra }), { ...OUT, txid: extra.txid }),
+      'pays someone else besides its destination',
+    );
+    // A payment that pays the destination twice names no single amount.
+    const twice = rawTransaction(
+      [{ txid: fund(R).txid, index: 1 }],
+      [
+        { address: DEST, amount: 40_000n },
+        { address: DEST, amount: 40_000n },
+      ],
+    );
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: twice }), { ...OUT, txid: twice.txid }),
+      'does not pay the destination exactly once',
+    );
+  });
+
+  it('refuses a speed-up that does not spend every input of the payment, or a payment that cannot be proven', () => {
+    const coins = fund(R);
+    const two = rawTransaction(
+      [
+        { txid: coins.txid, index: 1 },
+        { txid: coins.txid, index: 2 },
+      ],
+      [{ address: DEST, amount: 40_000n }],
+    );
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: two }), { ...OUT, txid: two.txid }),
+      'does not spend every input of the payment',
+    );
+    const repeated = rawTransaction(
+      [
+        { txid: coins.txid, index: 1 },
+        { txid: coins.txid, index: 1 },
+      ],
+      [{ address: DEST, amount: 40_000n }],
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: repeated, addInput: true }), {
+          ...OUT,
+          txid: repeated.txid,
+        }),
+      'does not spend every input of the payment',
+    );
+    const overpaid = rawTransaction([{ txid: coins.txid, index: 1 }], [{ address: DEST, amount: 100_001n }]);
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(
+          R,
+          serverSpeedUp(R, { original: overpaid, amount: 100_001, fee: 300, addInput: true }),
+          { ...OUT, txid: overpaid.txid },
+        ),
+      'pays out more than its inputs',
+    );
+  });
+
+  it('refuses outputs that are not the payment again', () => {
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { pay: 39_000 }), OUT),
+      'pays the destination another amount',
+    );
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { changeTo: OTHER }), OUT),
+      'neither the destination nor one change address',
+    );
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { extra: { address: change(R, 1), amount: 1_000 } }), OUT),
+      'neither the destination nor one change address',
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(
+          R,
+          serverSpeedUp(R, {
+            addInput: true,
+            outputs: [
+              { address: DEST, amount: 40_000 },
+              { address: DEST, amount: 40_000 },
+              { address: change(R, 0), amount: 60_000 },
+            ],
+          }),
+          OUT,
+        ),
+      'must pay the destination exactly once',
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { outputs: [{ address: change(R, 0), amount: 98_000 }] }), OUT),
+      'must pay the destination exactly once',
+    );
+  });
+
+  it('bounds the fee by the requested rate, by the payment’s fee and by the limit of this device', () => {
+    const prepare = serverSpeedUp(R);
+    // One sat above the rate for the vsize: refused, whatever wallet-api reports as its rate.
+    const dear = serverSpeedUp(R, { fee: prepare.fee + 1 });
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, dear, OUT), /exceeds .* at 10 sat\/vB/);
+    // Not more than the payment pays: no speed-up.
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, { ...serverSpeedUp(R, { fee: 282 }), currentFee: 282 }, OUT),
+      'does not pay more than the payment',
+    );
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, maxFee: BigInt(prepare.fee - 1) }),
+      `exceeds the limit of ${prepare.fee - 1} sat`,
+    );
+    expect(verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, maxFee: BigInt(prepare.fee) }).summary.fee).toBe(
+      BigInt(prepare.fee),
+    );
+  });
+
+  it.each<[string, WalletBitcoinPackageFee, string]>([
+    ['a fractional fee', { fee: 0.5, ancestorCount: 1, ancestorVsize: 141 }, 'Invalid packageFee'],
+    ['a negative fee', { fee: -1, ancestorCount: 1, ancestorVsize: 141 }, 'Invalid packageFee'],
+    ['a fractional count', { fee: 1, ancestorCount: 1.5, ancestorVsize: 141 }, 'Invalid packageFee'],
+    ['a negative count', { fee: 1, ancestorCount: -1, ancestorVsize: 141 }, 'Invalid packageFee'],
+    ['25 ancestors', { fee: 1, ancestorCount: 25, ancestorVsize: 141 }, 'Invalid packageFee'],
+    ['a fractional vsize', { fee: 1, ancestorCount: 1, ancestorVsize: 1.5 }, 'Invalid packageFee'],
+    ['a negative vsize', { fee: 1, ancestorCount: 1, ancestorVsize: -1 }, 'Invalid packageFee'],
+    ['101,001 vB', { fee: 1, ancestorCount: 1, ancestorVsize: 101_001 }, 'Invalid packageFee'],
+    ['a fee without ancestor', { fee: 1, ancestorCount: 0, ancestorVsize: 0 }, 'Invalid packageFee'],
+    ['a vsize without ancestor', { fee: 0, ancestorCount: 0, ancestorVsize: 1 }, 'Invalid packageFee'],
+    ['more than the rate', { fee: 1_411, ancestorCount: 1, ancestorVsize: 141 }, 'exceeds the requested rate'],
+  ])('refuses a packageFee with %s', (_case, packageFee, message) => {
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { packageFee }), OUT), message);
+  });
+
+  it('accepts a packageFee at the rate exactly, and one that found no ancestor', () => {
+    const exact = { fee: 1_410, ancestorCount: 1, ancestorVsize: 141 };
+    expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { packageFee: exact }), OUT).summary.fee).toBeGreaterThan(
+      1_410n,
+    );
+    const none = { fee: 0, ancestorCount: 0, ancestorVsize: 0 };
+    expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { packageFee: none }), OUT).originalFee).toBe(282n);
+  });
+});
+
+const PARENT = parent(R);
+const IN = { blockchain: 'BitcoinRegtest' as const, txid: PARENT.txid, feeRate: 5 };
+
+function incoming(change: (p: WalletBitcoinChildPaysForParentPrepare) => WalletBitcoinChildPaysForParentPrepare) {
+  return () => verifyBitcoinChildPaysForParentPrepare(R, change(serverChild(R)), IN);
+}
+
+describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () => {
+  it('accepts an honest child: the parent’s output to an own address, with the fee the parent lacks', () => {
+    const prepare = serverChild(R);
+    const summary = verifyBitcoinChildPaysForParentPrepare(R, prepare, IN);
+    expect(summary.fee).toBe(BigInt(prepare.fee));
+    expect(prepare.fee).toBe(550 + 564);
+    expect(verifyBitcoinChildPaysForParentPrepare(R, prepare, { ...IN, txid: PARENT.txid.toUpperCase() }).fee).toBe(
+      BigInt(prepare.fee),
+    );
+    // Further own coins next to the parent's output are allowed, and a higher package rate is shown as it is.
+    expect(verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { other: true }), IN).inputs).toHaveLength(2);
+    expect(verifyBitcoinChildPaysForParentPrepare(R, { ...prepare, feeRate: 5.4 }, IN).fee).toBe(BigInt(prepare.fee));
+  });
+
+  it.each<
+    [string, (p: WalletBitcoinChildPaysForParentPrepare) => WalletBitcoinChildPaysForParentPrepare, string | RegExp]
+  >([
+    ['another blockchain', (p) => ({ ...p, blockchain: 'Bitcoin' }), 'Prepared for Bitcoin'],
+    ['another kind', (p) => ({ ...p, kind: 'speedUp' as 'childPaysForParent' }), 'no child of an incoming'],
+    ['another parent', (p) => ({ ...p, parentTxid: 'e'.repeat(64) }), 'pays for another transaction'],
+    ['no parent', (p) => ({ ...p, parentTxid: undefined as unknown as string }), 'pays for another transaction'],
+    ['a parent that does not decode', (p) => ({ ...p, originalTransactionHex: '00' }), /no transaction|not the/],
+    ['another parent transaction', (p) => ({ ...p, originalTransactionHex: fund(R).hex }), 'not the transaction'],
+    ['another input count', (p) => ({ ...p, inputs: [...p.inputs, p.inputs[0]] }), 'inputs differ'],
+    ['another value', (p) => ({ ...p, inputs: [{ ...p.inputs[0], value: 1 }] }), 'has another value'],
+    ['a foreign key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: OTHER }] }), 'not held by the key'],
+    ['another total', (p) => ({ ...p, totalInput: 1 }), 'input total differs'],
+    ['two reported outputs', (p) => ({ ...p, outputs: [...p.outputs, p.outputs[0]] }), 'exactly one output'],
+    ['another destination', (p) => ({ ...p, destination: receive(R, 2) }), 'does not pay an own address'],
+    [
+      'another reported output',
+      (p) => ({ ...p, outputs: [{ ...p.outputs[0], address: receive(R, 2) }] }),
+      'does not pay an own address',
+    ],
+    ['another output value', (p) => ({ ...p, outputs: [{ ...p.outputs[0], value: 1 }] }), 'differs from the reported'],
+    ['another amount', (p) => ({ ...p, amount: 1 }), 'differs from the reported amount'],
+    ['another remaining', (p) => ({ ...p, remaining: 1 }), 'differs from the reported amount'],
+    ['another fee', (p) => ({ ...p, fee: p.fee + 1 }), 'fee differs from the reported fee'],
+    ['another additional fee', (p) => ({ ...p, additionalFee: 1 }), 'additional fee differs'],
+    ['a small vsize', (p) => ({ ...p, vsize: 50 }), 'does not fit the PSBT'],
+    ['a rate off the steps', (p) => ({ ...p, feeRate: 5.05 }), 'is not the requested'],
+    ['a rate below the requested', (p) => ({ ...p, feeRate: 4.9 }), 'is not the requested'],
+  ])('refuses %s', (_case, change, message) => {
+    expectRefusal(incoming(change), message);
+  });
+
+  it('refuses a child that spends no output of the parent, or another amount of it', () => {
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { onlyOther: true }), IN),
+      'spends no output of the parent',
+    );
+  });
+
+  it('refuses outputs to anyone but one own address', () => {
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { payTo: OTHER }), IN),
+      'does not pay an own address',
+    );
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { extraOutput: true }), IN),
+      'exactly one output',
+    );
+  });
+
+  it('requires a fee for the parent within the bounds, and bounds the fee by the requested rate and the limit', () => {
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { packageFee: null }), IN),
+      'carries no fee for its parent',
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinChildPaysForParentPrepare(
+          R,
+          serverChild(R, { packageFee: { fee: 0, ancestorCount: 1, ancestorVsize: 0 } }),
+          IN,
+        ),
+      'pays nothing for its parent',
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinChildPaysForParentPrepare(
+          R,
+          serverChild(R, { packageFee: { fee: 706, ancestorCount: 1, ancestorVsize: 141 } }),
+          IN,
+        ),
+      'exceeds the requested rate',
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinChildPaysForParentPrepare(
+          R,
+          serverChild(R, { packageFee: { fee: 1, ancestorCount: 25, ancestorVsize: 141 } }),
+          IN,
+        ),
+      'Invalid packageFee',
+    );
+    const prepare = serverChild(R);
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { fee: prepare.fee + 1 }), IN),
+      /exceeds .* at 5 sat\/vB/,
+    );
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, prepare, { ...IN, maxFee: BigInt(prepare.fee - 1) }),
+      `exceeds the limit of ${prepare.fee - 1} sat`,
+    );
+    expect(verifyBitcoinChildPaysForParentPrepare(R, prepare, { ...IN, maxFee: BigInt(prepare.fee) }).fee).toBe(
+      BigInt(prepare.fee),
+    );
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(R, prepare, { ...IN, feeRate: 0.05 }),
+      'Invalid requested',
+    );
+  });
+});
+
+function fakeApi(ring: KeyRing) {
+  const out = serverSpeedUp(ring);
+  const child = serverChild(ring);
+  return {
+    out,
+    child,
+    bitcoinPrepareSpeedUp: jest.fn(async () => out),
+    bitcoinPrepareChildPaysForParent: jest.fn(async () => child),
+    bitcoinSubmit: jest.fn(async (_b: string, request: { prepareId: string }) => ({
+      txid: request.prepareId === out.prepareId ? out.txid : child.txid,
+      prepareId: request.prepareId,
+      alreadySubmitted: false,
+    })),
+    bitcoinCancelPrepare: jest.fn(async (): Promise<void> => undefined),
+  };
+}
+
+function sender(api: ReturnType<typeof fakeApi>, ring: KeyRing) {
+  return new BitcoinSend({
+    api: api as unknown as WalletApi,
+    keys: ring,
+    token: 'session',
+    now: () => Date.parse('2026-12-15T00:00:00.000Z'),
+    submitBackoffMs: () => 0,
+  });
+}
+
+describe.each([
+  ['a PRF session', prfRing],
+  ['a password session', passwordRing],
+])('BitcoinSend speed-up with %s', (_session, makeRing) => {
+  const ring = makeRing();
+  const paymentTxid = () => payment(ring).txid;
+  const parentTxid = () => parent(ring).txid;
+
+  it('prepares, shows, signs and submits a replace-by-fee speed-up under its prepareId', async () => {
+    const api = fakeApi(ring);
+    const confirm = jest.fn(async (prepared: PreparedBitcoinSpeedUp) => {
+      expect(prepared).toMatchObject({ direction: 'outgoing', feeRate: 10, originalFee: 282n });
+      return true;
+    });
+    const result = await sender(api, ring).speedUp({ direction: 'outgoing', txid: paymentTxid() }, confirm, {
+      feeRateSatPerVb: 10,
+      addresses: [receive(ring, 1)],
+      maxFee: api.out.fee,
+    });
+    expect(api.bitcoinPrepareSpeedUp).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      paymentTxid(),
+      { feeRateSatPerVb: 10, addresses: [receive(ring, 1)] },
+      'session',
+    );
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(result.signed.txid).toBe(api.out.txid);
+    expect(api.bitcoinSubmit).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      { prepareId: api.out.prepareId, transactionHex: result.signed.hex },
+      'session',
+    );
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('prepares, shows, signs and submits a child that pays for an incoming transaction', async () => {
+    const api = fakeApi(ring);
+    const result = await sender(api, ring).speedUp(
+      { direction: 'incoming', txid: parentTxid() },
+      (prepared) => prepared.direction === 'incoming' && prepared.summary.outputs.length === 1,
+      { feeRateSatPerVb: 5, addresses: [receive(ring, 1)] },
+    );
+    expect(api.bitcoinPrepareChildPaysForParent).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      parentTxid(),
+      { addresses: [receive(ring, 1)], feeRateSatPerVb: 5 },
+      'session',
+    );
+    expect(result.signed.txid).toBe(api.child.txid);
+    expect(result.prepared).toMatchObject({ direction: 'incoming', feeRate: 5 });
+  });
+
+  it('releases a speed-up the user declines, whose confirmation throws, or that this device refuses', async () => {
+    const api = fakeApi(ring);
+    const target = { direction: 'outgoing' as const, txid: paymentTxid() };
+    await expect(sender(api, ring).speedUp(target, () => false, { feeRateSatPerVb: 10 })).rejects.toMatchObject({
+      code: 'send-cancelled',
+      message: 'The speed-up was not confirmed',
+    });
+    const boom = new Error('closed');
+    await expect(
+      sender(api, ring).speedUp(
+        target,
+        () => {
+          throw boom;
+        },
+        { feeRateSatPerVb: 10 },
+      ),
+    ).rejects.toBe(boom);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(2);
+    // Refused on the device: a fee above the limit the app passes, a child above it; released, nothing signed.
+    await expect(
+      sender(api, ring).prepareSpeedUp(target, { feeRateSatPerVb: 10, maxFee: api.out.fee - 1 }),
+    ).rejects.toMatchObject({ code: 'speed-up-mismatch' });
+    await expect(
+      sender(api, ring).prepareSpeedUp(
+        { direction: 'incoming', txid: parentTxid() },
+        { feeRateSatPerVb: 5, addresses: [receive(ring, 1)], maxFee: 1 },
+      ),
+    ).rejects.toMatchObject({ code: 'speed-up-mismatch' });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(4);
+    expect(api.bitcoinCancelPrepare).toHaveBeenLastCalledWith('BitcoinRegtest', api.child.prepareId, 'session');
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('releases a speed-up it cannot sign, and keeps a signed one for a second submit', async () => {
+    const api = fakeApi(ring);
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce({ ...api.out, txid: 'cd'.repeat(32) });
+    const target = { direction: 'outgoing' as const, txid: paymentTxid() };
+    await expect(sender(api, ring).speedUp(target, () => true, { feeRateSatPerVb: 10 })).rejects.toMatchObject({
+      code: 'txid-mismatch',
+    });
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+
+    api.bitcoinSubmit.mockRejectedValue(new ApiException(0, 'network', 'network'));
+    const error = await sender(api, ring)
+      .speedUp(target, () => true, { feeRateSatPerVb: 10 })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BitcoinSubmitError);
+    expect(error).toMatchObject({ code: 'submit-unknown', prepared: { direction: 'outgoing', prepare: api.out } });
+  });
+
+  it('passes wallet-api’s refusal on', async () => {
+    const api = fakeApi(ring);
+    const refusal = new ApiException(
+      422,
+      'FeeRateTooLow',
+      'FeeRateTooLow',
+      undefined,
+      false,
+      undefined,
+      'Higher.',
+      2.1,
+    );
+    api.bitcoinPrepareSpeedUp.mockRejectedValueOnce(refusal);
+    await expect(
+      sender(api, ring).speedUp({ direction: 'outgoing', txid: paymentTxid() }, () => true, { feeRateSatPerVb: 2 }),
+    ).rejects.toBe(refusal);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('checks the request before wallet-api is asked', async () => {
+    const api = fakeApi(ring);
+    const send = sender(api, ring);
+    const out = { direction: 'outgoing' as const, txid: paymentTxid() };
+    await expect(send.speedUp(out, undefined as never, { feeRateSatPerVb: 10 })).rejects.toMatchObject({
+      code: 'confirm-required',
+    });
+    for (const feeRateSatPerVb of [0, 0.05, 1000.1]) {
+      await expect(send.prepareSpeedUp(out, { feeRateSatPerVb })).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    }
+    await expect(send.prepareSpeedUp(out, undefined as never)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    await expect(send.prepareSpeedUp(out, { feeRateSatPerVb: 10, maxFee: -1 })).rejects.toMatchObject({
+      code: 'invalid-amount',
+    });
+    await expect(send.prepareSpeedUp(out, { feeRateSatPerVb: 10, addresses: [] })).rejects.toMatchObject({
+      code: 'invalid-addresses',
+    });
+    await expect(
+      send.prepareSpeedUp(out, { feeRateSatPerVb: 10, addresses: 'bcrt1q' as unknown as string[] }),
+    ).rejects.toMatchObject({ code: 'invalid-addresses' });
+    await expect(
+      send.prepareSpeedUp({ direction: 'incoming', txid: parentTxid() }, { feeRateSatPerVb: 5 }),
+    ).rejects.toMatchObject({ code: 'invalid-addresses' });
+    await expect(
+      send.prepareSpeedUp({ direction: 'sideways' as 'incoming', txid: parentTxid() }, { feeRateSatPerVb: 5 }),
+    ).rejects.toMatchObject({ code: 'invalid-options' });
+    expect(api.bitcoinPrepareSpeedUp).not.toHaveBeenCalled();
+    expect(api.bitcoinPrepareChildPaysForParent).not.toHaveBeenCalled();
+  });
+});
+
+describe('BitcoinSend speed-up of a public-only account', () => {
+  it('needs the keys of this device', async () => {
+    const api = fakeApi(R);
+    const signerSend = new BitcoinSend({
+      api: api as unknown as WalletApi,
+      account: R,
+      signer: { signPsbt: jest.fn() },
+    });
+    await expect(
+      signerSend.prepareSpeedUp({ direction: 'outgoing', txid: PAYMENT.txid }, { feeRateSatPerVb: 10 }),
+    ).rejects.toMatchObject({ code: 'async-signer' });
+    expect(api.bitcoinPrepareSpeedUp).not.toHaveBeenCalled();
+  });
+});

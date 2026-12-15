@@ -1,0 +1,404 @@
+import type {
+  WalletBitcoinBlockchain,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinPackageFee,
+  WalletBitcoinPrepareInput,
+  WalletBitcoinSpeedUpPrepare,
+} from '@dfx.swiss/core';
+import { sha256 } from '@noble/hashes/sha2';
+import { RawTx } from '@scure/btc-signer';
+import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, findBitcoinKeyByHash, KeyRing } from '../derivation/keyring';
+import type { BitcoinPsbtSummary } from '../signing/bitcoin-psbt';
+import { bitcoinOutputScript, describeBitcoinPsbt } from '../signing/bitcoin-psbt';
+import { bytesToHex, hexToBytes } from '../util/bytes';
+import { WalletError } from '../util/errors';
+import {
+  bitcoinFeeRateSteps,
+  estimateBitcoinVsize,
+  FEE_VSIZE_TOLERANCE,
+  MAX_ANCESTOR_VSIZE,
+  MAX_CHANGE_ADDED_TO_FEE,
+  MAX_PREPARE_FEE_RATE,
+  MAX_UNCONFIRMED_ANCESTORS,
+  toSats,
+} from './bitcoin-send';
+
+/**
+ * Bytes of a P2WPKH output (8 amount, 1 length, 22 script): wallet-api prices a replacement with a change output also
+ * when the remainder below 294 sat went into the fee instead, so its vsize counts one.
+ */
+export const P2WPKH_OUTPUT_VBYTES = 31;
+
+/** Steps of 0.1 sat/vB per sat/vB, as in `bitcoinFeeRateSteps`. */
+const STEPS_PER_SAT = 10;
+
+/** What the device asks of a prepared speed-up; the fee rate is the one the caller requested. */
+export interface BitcoinSpeedUpExpectation {
+  blockchain: WalletBitcoinBlockchain;
+  /** The transaction to speed up: the payment (outgoing) or the incoming parent. */
+  txid: string;
+  /** The requested `feeRateSatPerVb`; every fee bound is computed from it, never from a rate wallet-api reports. */
+  feeRate: number;
+  /** An absolute cap of this device on the fee, in satoshis (the fee the app showed). */
+  maxFee?: bigint;
+  scan?: number;
+}
+
+/** A replace-by-fee speed-up checked on this device. */
+export interface BitcoinSpeedUpCheck {
+  summary: BitcoinPsbtSummary;
+  /** The fee of the version it replaces, proven from that transaction and the input amounts the PSBT proves. */
+  originalFee: bigint;
+  /** The vsize of the version it replaces, from its signed transaction. */
+  originalVsize: number;
+}
+
+/** A transaction wallet-api sent as hex, decoded on this device. */
+interface DecodedTransaction {
+  txid: string;
+  vsize: number;
+  inputs: { txid: string; vout: number }[];
+  outputs: { script: string; amount: bigint }[];
+}
+
+/**
+ * Checks wallet-api's prepared speed-up of the payment `expected.txid` by replace-by-fee (feature `bitcoinSpeedUp`)
+ * before anything is signed, and refuses with code `speed-up-mismatch` (or the PSBT codes of `describeBitcoinPsbt`, for
+ * example `foreign-input`, or `previous-output-mismatch` for an input amount its outpoint does not prove) unless:
+ * - it is a speed-up (`kind`) of exactly that payment (`replacesTxid`) on this blockchain;
+ * - `originalTransactionHex` decodes and hashes to `currentTxid`, the version it replaces; recipient, amount and fee
+ *   are read from that transaction, never from wallet-api's figures: exactly one of its outputs pays `destination`,
+ *   that one pays `amount`, every other one pays this wallet;
+ * - the replacement spends every input of that version (so the input amounts and the fee of the version are proven by
+ *   the PSBT) and only outpoints wallet-api reported, each with the key of its reported own address;
+ * - it pays the destination exactly once and exactly that amount, and at most one other output, to an own address
+ *   with the reported change; a remainder below 294 sat only goes to the fee when there is no change output;
+ * - its fee is above the fee of the version it replaces and at most
+ *   `max(ceil(rate × vsize), originalFee + ceil(0.1 × vsize)) + changeAddedToFee + packageFee.fee` with the requested
+ *   rate and the largest vsize estimated here (with a change output, as wallet-api prices it), `packageFee` within the
+ *   bounds of a payment that spends unconfirmed outputs, and at most `maxFee`;
+ * - the reported figures the app shows (fee, rate, current fee, additional fee, what stays, vsize) are what the PSBT
+ *   and the replaced version prove.
+ */
+export function verifyBitcoinSpeedUpPrepare(
+  keys: KeyRing,
+  prepare: WalletBitcoinSpeedUpPrepare,
+  expected: BitcoinSpeedUpExpectation,
+): BitcoinSpeedUpCheck {
+  const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
+  const network = keys.bitcoinNetwork;
+  const fail = failWith();
+  const steps = requestedSteps(expected.feeRate, fail);
+  if (prepare.blockchain !== expected.blockchain)
+    fail(`Prepared for ${prepare.blockchain}, not ${expected.blockchain}`);
+  if (prepare.kind !== 'speedUp') fail('The prepared transaction is no speed-up of a payment');
+  if (typeof prepare.replacesTxid !== 'string' || prepare.replacesTxid.toLowerCase() !== expected.txid.toLowerCase()) {
+    fail('The prepared speed-up replaces another payment');
+  }
+
+  // The version it replaces, from its own bytes: what it pays to whom, and what it spends.
+  const original = decodeTransaction(prepare.originalTransactionHex, fail);
+  if (typeof prepare.currentTxid !== 'string' || original.txid !== prepare.currentTxid.toLowerCase()) {
+    fail('The replaced transaction is not the version wallet-api names');
+  }
+  const destinationScript = bytesToHex(bitcoinOutputScript(prepare.destination, network));
+  const paid = original.outputs.filter((output) => output.script === destinationScript);
+  if (paid.length !== 1) fail('The replaced transaction does not pay the destination exactly once');
+  const amount = paid[0].amount;
+  if (amount !== toSats(prepare.amount, 'amount')) fail('The amount differs from what the payment pays');
+  for (const output of original.outputs) {
+    if (output.script !== destinationScript && !ownScript(keys, output.script, scan)) {
+      fail('The replaced transaction pays someone else besides its destination');
+    }
+  }
+
+  const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
+  const totalInput = checkInputs(keys, summary, prepare.inputs, scan, fail);
+  if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
+
+  // Every input of the replaced version is spent again, each once: so their amounts are proven, and so is its fee.
+  const spent = new Map(summary.inputs.map((input) => [`${input.txid}:${input.vout}`, input.amount]));
+  const seen = new Set<string>();
+  let originalInput = 0n;
+  for (const input of original.inputs) {
+    const key = `${input.txid}:${input.vout}`;
+    const value = spent.get(key);
+    if (value === undefined || seen.has(key)) fail('The speed-up does not spend every input of the payment');
+    seen.add(key);
+    originalInput += value as bigint;
+  }
+  const originalOutput = original.outputs.reduce((sum, output) => sum + output.amount, 0n);
+  if (originalOutput > originalInput) fail('The replaced transaction pays out more than its inputs');
+  const originalFee = originalInput - originalOutput;
+
+  // Outputs: exactly the reported ones; the destination once with the payment's amount, at most one own change.
+  if (summary.outputs.length !== prepare.outputs.length) fail('The PSBT outputs differ from the reported outputs');
+  let destinationCount = 0;
+  let change: { amount: bigint; address: string } | undefined;
+  summary.outputs.forEach((output, i) => {
+    const reported = prepare.outputs[i];
+    if (output.script !== bytesToHex(bitcoinOutputScript(reported.address, network))) {
+      fail(`Output ${i} pays another address than reported`);
+    }
+    if (output.amount !== toSats(reported.value, `output ${i} value`)) fail(`Output ${i} has another value`);
+    if (output.script === destinationScript) {
+      destinationCount++;
+      if (output.amount !== amount) fail('The speed-up pays the destination another amount than the payment');
+    } else if (change === undefined && findBitcoinKey(keys, reported.address, scan)) {
+      change = { amount: output.amount, address: reported.address };
+    } else {
+      fail(`Output ${i} is neither the destination nor one change address of this wallet`);
+    }
+  });
+  if (destinationCount !== 1) fail('The speed-up must pay the destination exactly once');
+  const changeAmount = change?.amount ?? 0n;
+  if (changeAmount !== toSats(prepare.change, 'change', true)) fail('The change differs from the reported change');
+  if ((change?.address ?? null) !== prepare.changeAddress) fail('The change address differs from the reported one');
+  if (toSats(prepare.remaining, 'remaining', true) !== changeAmount) fail('What stays differs from the change');
+  const added = prepare.changeAddedToFee;
+  if (!Number.isSafeInteger(added) || added < 0 || added > MAX_CHANGE_ADDED_TO_FEE || (added > 0 && change)) {
+    fail(`Invalid changeAddedToFee: ${String(added)}`);
+  }
+
+  const fee = summary.fee;
+  if (fee !== toSats(prepare.fee, 'fee')) fail('The fee differs from the reported fee');
+  if (fee <= originalFee) fail('The speed-up does not pay more than the payment');
+  if (toSats(prepare.currentFee, 'currentFee', true) !== originalFee) {
+    fail(`The reported current fee differs from the proven fee of ${originalFee} sat`);
+  }
+  if (toSats(prepare.additionalFee, 'additionalFee') !== fee - originalFee) {
+    fail('The additional fee differs from what the speed-up adds');
+  }
+  const ancestorFee = packageFeeOf(prepare.packageFee, steps, false, fail);
+
+  // wallet-api prices the replacement with a change output; without one the transaction is smaller by its bytes.
+  const vsize = estimateBitcoinVsize(summary);
+  const priced = vsize.max + (change ? 0 : P2WPKH_OUTPUT_VBYTES);
+  checkReportedVsize(prepare.vsize, vsize.min, priced, fail);
+  const allowed =
+    maxBigInt(feeAt(steps, priced), originalFee + feeAt(1, priced)) + BigInt(added as number) + ancestorFee;
+  if (fee > allowed) {
+    fail(`The fee of ${fee} sat exceeds ${allowed} sat at ${expected.feeRate} sat/vB for ${priced} vB`);
+  }
+  checkReportedRate(prepare.feeRate, fee, prepare.vsize, steps, fail);
+  if (expected.maxFee !== undefined && fee > expected.maxFee) {
+    fail(`The fee of ${fee} sat exceeds the limit of ${expected.maxFee} sat`);
+  }
+  return { summary, originalFee, originalVsize: original.vsize };
+}
+
+/**
+ * Checks wallet-api's prepared child of the unconfirmed incoming transaction `expected.txid` (child pays for parent,
+ * feature `bitcoinSpeedUp`) before anything is signed, and refuses with code `speed-up-mismatch` (or the PSBT codes of
+ * `describeBitcoinPsbt`) unless:
+ * - it is a child (`kind`) of exactly that parent on this blockchain, and `originalTransactionHex` is that parent;
+ * - at least one input spends an output of the parent, every input is an outpoint wallet-api reported with the
+ *   amount the parent (or the input's own previous transaction) proves, each with the key of its reported own address;
+ * - it has exactly one output, to an own address, which is the reported destination, amount and what stays;
+ * - `packageFee` is there, pays something for the parent and keeps the bounds of a payment that spends unconfirmed
+ *   outputs at the requested rate (at most `ceil(rate × ancestorVsize)`, 24 ancestors, 101,000 vB);
+ * - its fee is at most `ceil(rate × vsize) + packageFee.fee` with the requested rate and the largest vsize estimated
+ *   here, and at most `maxFee`; the reported rate (of child and ancestors together) is not below the requested one.
+ */
+export function verifyBitcoinChildPaysForParentPrepare(
+  keys: KeyRing,
+  prepare: WalletBitcoinChildPaysForParentPrepare,
+  expected: BitcoinSpeedUpExpectation,
+): BitcoinPsbtSummary {
+  const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
+  const network = keys.bitcoinNetwork;
+  const fail = failWith();
+  const steps = requestedSteps(expected.feeRate, fail);
+  if (prepare.blockchain !== expected.blockchain)
+    fail(`Prepared for ${prepare.blockchain}, not ${expected.blockchain}`);
+  if (prepare.kind !== 'childPaysForParent') fail('The prepared transaction is no child of an incoming transaction');
+  const parentTxid = expected.txid.toLowerCase();
+  if (typeof prepare.parentTxid !== 'string' || prepare.parentTxid.toLowerCase() !== parentTxid) {
+    fail('The prepared child pays for another transaction');
+  }
+  const parent = decodeTransaction(prepare.originalTransactionHex, fail);
+  if (parent.txid !== parentTxid) fail('The parent transaction is not the transaction to speed up');
+
+  const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
+  const totalInput = checkInputs(keys, summary, prepare.inputs, scan, fail);
+  if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
+  // The amount of an input that spends the parent is proven by the PSBT: its previous transaction hashes to the
+  // parent's txid, as `originalTransactionHex` does.
+  if (!summary.inputs.some((input) => input.txid === parentTxid)) fail('The child spends no output of the parent');
+
+  if (summary.outputs.length !== 1 || prepare.outputs.length !== 1) fail('A child has exactly one output');
+  const [output] = summary.outputs;
+  const [reported] = prepare.outputs;
+  if (
+    output.script !== bytesToHex(bitcoinOutputScript(prepare.destination, network)) ||
+    reported.address !== prepare.destination ||
+    !findBitcoinKey(keys, prepare.destination, scan)
+  ) {
+    fail('The child does not pay an own address of this wallet');
+  }
+  if (
+    output.amount !== toSats(reported.value, 'output value') ||
+    output.amount !== toSats(prepare.amount, 'amount') ||
+    output.amount !== toSats(prepare.remaining, 'remaining')
+  ) {
+    fail('The output differs from the reported amount');
+  }
+
+  const fee = summary.fee;
+  if (fee !== toSats(prepare.fee, 'fee')) fail('The fee differs from the reported fee');
+  if (toSats(prepare.additionalFee, 'additionalFee') !== fee) fail('The additional fee differs from the fee');
+  const ancestorFee = packageFeeOf(prepare.packageFee, steps, true, fail);
+  const vsize = estimateBitcoinVsize(summary);
+  checkReportedVsize(prepare.vsize, vsize.min, vsize.max, fail);
+  const allowed = feeAt(steps, vsize.max) + ancestorFee;
+  if (fee > allowed) fail(`The fee of ${fee} sat exceeds ${allowed} sat at ${expected.feeRate} sat/vB`);
+  const rate = bitcoinFeeRateSteps(prepare.feeRate);
+  if (rate === undefined || rate < steps)
+    fail(`The fee rate of ${String(prepare.feeRate)} sat/vB is not the requested`);
+  if (expected.maxFee !== undefined && fee > expected.maxFee) {
+    fail(`The fee of ${fee} sat exceeds the limit of ${expected.maxFee} sat`);
+  }
+  return summary;
+}
+
+function failWith(): (message: string) => never {
+  return (message: string): never => {
+    throw new WalletError('speed-up-mismatch', message);
+  };
+}
+
+/** The requested rate in steps of 0.1 sat/vB: 0.1..1000 sat/vB, as wallet-api takes `feeRateSatPerVb`. */
+function requestedSteps(rate: number, fail: (message: string) => never): number {
+  const steps = bitcoinFeeRateSteps(rate);
+  if (steps === undefined || rate > MAX_PREPARE_FEE_RATE) fail(`Invalid requested fee rate: ${String(rate)}`);
+  return steps as number;
+}
+
+/** `ceil(steps × vbytes / 10)`: the fee for `vbytes` at `steps` of 0.1 sat/vB, in integers. */
+function feeAt(steps: number, vbytes: number): bigint {
+  return (BigInt(steps) * BigInt(vbytes) + BigInt(STEPS_PER_SAT - 1)) / BigInt(STEPS_PER_SAT);
+}
+
+function maxBigInt(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
+
+/** Whether `script` (hex) is a P2WPKH output of an own address. */
+function ownScript(keys: KeyRing, script: string, scan: number): boolean {
+  return (
+    script.length === 44 && script.startsWith('0014') && !!findBitcoinKeyByHash(keys, hexToBytes(script.slice(4)), scan)
+  );
+}
+
+/** The PSBT inputs are the reported ones, each with the key of its reported own address; returns their total. */
+function checkInputs(
+  keys: KeyRing,
+  summary: BitcoinPsbtSummary,
+  inputs: WalletBitcoinPrepareInput[],
+  scan: number,
+  fail: (message: string) => never,
+): bigint {
+  if (!Array.isArray(inputs) || summary.inputs.length !== inputs.length) {
+    fail('The PSBT inputs differ from the reported inputs');
+  }
+  let total = 0n;
+  summary.inputs.forEach((input, i) => {
+    const reported = inputs[i];
+    if (input.txid !== reported.txid.toLowerCase() || input.vout !== reported.vout) {
+      fail(`Input ${i} is not the reported outpoint`);
+    }
+    if (input.amount !== toSats(reported.value, `input ${i} value`)) fail(`Input ${i} has another value`);
+    const key = findBitcoinKey(keys, reported.address, scan);
+    if (!key || keys.bitcoinAddress(key.chain, key.index).path !== input.path) {
+      fail(`Input ${i} is not held by the key of ${reported.address}`);
+    }
+    total += input.amount;
+  });
+  return total;
+}
+
+/**
+ * The part of the fee for unconfirmed ancestors, within the bounds of a payment that spends unconfirmed outputs: whole
+ * sats, at most 24 ancestors and 101,000 vB, nothing without an ancestor, and at most `ceil(rate × ancestorVsize)` at
+ * the requested rate. `required`: a child must carry one, and it must pay something for its parent.
+ */
+function packageFeeOf(
+  packageFee: WalletBitcoinPackageFee | undefined | null,
+  steps: number,
+  required: boolean,
+  fail: (message: string) => never,
+): bigint {
+  if (packageFee === undefined || packageFee === null) {
+    if (required) fail('The child carries no fee for its parent');
+    return 0n;
+  }
+  const { fee, ancestorCount, ancestorVsize } = packageFee;
+  if (
+    !Number.isSafeInteger(fee) ||
+    fee < 0 ||
+    !Number.isSafeInteger(ancestorCount) ||
+    ancestorCount < 0 ||
+    ancestorCount > MAX_UNCONFIRMED_ANCESTORS ||
+    !Number.isSafeInteger(ancestorVsize) ||
+    ancestorVsize < 0 ||
+    ancestorVsize > MAX_ANCESTOR_VSIZE ||
+    (ancestorCount === 0 && (fee !== 0 || ancestorVsize !== 0))
+  ) {
+    fail(`Invalid packageFee: ${JSON.stringify(packageFee)}`);
+  }
+  if (required && fee === 0) fail('The child pays nothing for its parent');
+  if (BigInt(fee) > feeAt(steps, ancestorVsize)) {
+    fail(`The fee of ${fee} sat for unconfirmed parents exceeds the requested rate for ${ancestorVsize} vB`);
+  }
+  return BigInt(fee);
+}
+
+/** The reported vsize lies within the estimate of this device, with the tolerance of a payment. */
+function checkReportedVsize(reported: number, min: number, max: number, fail: (message: string) => never): void {
+  if (!Number.isSafeInteger(reported) || reported < min - FEE_VSIZE_TOLERANCE || reported > max + FEE_VSIZE_TOLERANCE) {
+    fail(`The reported vsize of ${String(reported)} vB does not fit the PSBT (${min}..${max} vB)`);
+  }
+}
+
+/**
+ * The reported rate is the fee over the reported vsize rounded up to 0.1 sat/vB, and not below the requested rate:
+ * `(rate − 0.1) × vsize < fee ≤ rate × vsize`, in integer steps.
+ */
+function checkReportedRate(
+  rate: number,
+  fee: bigint,
+  vsize: number,
+  requested: number,
+  fail: (message: string) => never,
+): void {
+  const steps = bitcoinFeeRateSteps(rate);
+  if (steps === undefined) fail(`Invalid reported fee rate: ${String(rate)}`);
+  if ((steps as number) < requested) fail(`The fee rate of ${rate} sat/vB is below the requested rate`);
+  const tenfold = fee * BigInt(STEPS_PER_SAT);
+  if (tenfold > BigInt(steps as number) * BigInt(vsize) || tenfold <= BigInt((steps as number) - 1) * BigInt(vsize)) {
+    fail('The reported fee rate does not fit the fee and the vsize');
+  }
+}
+
+/**
+ * Decodes a transaction wallet-api sent as hex: its txid (double SHA-256 of the serialization without witnesses, in
+ * display order), its vsize, the outpoints it spends and its outputs. Anything that does not decode is refused.
+ */
+function decodeTransaction(hex: unknown, fail: (message: string) => never): DecodedTransaction {
+  let bytes: Uint8Array | undefined;
+  let tx: ReturnType<typeof RawTx.decode> | undefined;
+  try {
+    bytes = hexToBytes(hex as string);
+    tx = RawTx.decode(bytes);
+  } catch {
+    fail('The replaced transaction is no transaction');
+  }
+  const decoded = tx as ReturnType<typeof RawTx.decode>;
+  const stripped = RawTx.encode({ ...decoded, segwitFlag: false, witnesses: undefined });
+  return {
+    txid: bytesToHex(sha256(sha256(stripped)).reverse()),
+    vsize: Math.ceil((stripped.length * 3 + (bytes as Uint8Array).length) / 4),
+    inputs: decoded.inputs.map((input) => ({ txid: bytesToHex(input.txid), vout: input.index })),
+    outputs: decoded.outputs.map((output) => ({ script: bytesToHex(output.script), amount: output.amount })),
+  };
+}

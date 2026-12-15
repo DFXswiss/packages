@@ -412,6 +412,30 @@ submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
 
+An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
+is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
+followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
+destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it);
+`incoming` spends the wallet's outputs of a transaction that pays it to one own address with a fee that lets child and
+parent together pay the rate (child pays for parent; `addresses` names those outputs' own addresses). wallet-api tells
+which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
+anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
+and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
+its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; destination and amount are read
+from it, every other output of it must be the wallet's own, the replacement must spend each of its inputs (so its fee
+is proven) and pay the destination exactly that amount once, with at most one other output, to an own address; the fee
+must be above the replaced fee and at most `max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust
+remainder and `packageFee`, with the vsize of a replacement with change, as wallet-api prices it. Incoming: the parent
+comes as its transaction and must be the one named; the child spends at least one of its outputs, only own coins, and
+has exactly one output, to an own address; `packageFee` must be there and pay something for the parent, within the
+bounds of a payment that spends unconfirmed outputs; the fee is at most `ceil(rate × vsize) + packageFee.fee`. Both
+take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a failed signature, and are signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
+(`async-signer` otherwise), a PRF session and a password session alike.
+
+`send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
