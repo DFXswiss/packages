@@ -998,6 +998,24 @@ describe('verifyBitcoinSpeedUpPrepare: the chain of versions from the named paym
     );
   });
 
+  it('compares each version with the one right before it, not only with the first', () => {
+    // FIRST (FUND:1), a version with FUND:1 and FUND:2, then PAYMENT (FUND:1 only: it does not replace the one before),
+    // then TWO_KEYS (both).
+    const both = signedTransaction(
+      R,
+      [FUND_1, FUND_2],
+      [
+        { address: DEST, amount: 40_000n },
+        { address: change(R, 0), amount: 109_800n },
+      ],
+    );
+    const prepare = serverSpeedUp(R, { original: TWO_KEYS, earlier: [FIRST, both, PAYMENT], addInput: true });
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: FIRST.txid }),
+      'Version 3 of the payment does not spend every input of the version before',
+    );
+  });
+
   it('refuses a version with an input that the replaced version does not spend', () => {
     // TWO_KEYS spends FUND:1 and FUND:2; the replaced PAYMENT only FUND:1.
     const prepare = serverSpeedUp(R, { earlier: [TWO_KEYS] });
