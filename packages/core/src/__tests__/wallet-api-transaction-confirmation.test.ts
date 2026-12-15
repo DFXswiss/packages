@@ -1,7 +1,9 @@
 import { DfxHttpClient } from '../client/DfxHttpClient';
 import {
+  ApiException,
   WalletApi,
   WalletApiUrl,
+  walletApiRefusal,
   type WalletApiErrorCode,
   type WalletTransactionConfirmation,
   type WalletTransactionConfirmationBeginResponse,
@@ -72,8 +74,14 @@ describe('WalletApi transaction confirmation', () => {
     });
   });
 
-  it('names the refusals of a submit without a valid confirmation', () => {
-    const codes: WalletApiErrorCode[] = ['TransactionConfirmationRequired', 'TransactionConfirmationInvalid'];
-    expect(codes).toHaveLength(2);
+  it('reads the refusals of a submit without a valid confirmation as final refusals with their sentence', () => {
+    const codes: [number, WalletApiErrorCode][] = [
+      [403, 'TransactionConfirmationRequired'],
+      [400, 'TransactionConfirmationInvalid'],
+    ];
+    for (const [status, code] of codes) {
+      const error = new ApiException(status, code, code, undefined, false, undefined, 'Nothing was sent.');
+      expect(walletApiRefusal(error)).toMatchObject({ code, retryable: false, userMessage: 'Nothing was sent.' });
+    }
   });
 });
