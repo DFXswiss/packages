@@ -509,7 +509,10 @@ export class SparkDeviceSession {
       await this.answer(request, { refuse: 'invalid-request' });
       return false;
     }
+    const generation = this.generation;
     const lightningAddress = request.job === 'address' ? await this.addressBinding(signer) : undefined;
+    // `disconnect` or a new `connect` while the row was read: nothing is answered after it, as in the loop.
+    if (generation !== this.generation) return false;
     const decision = decideSignRequest(
       { job: request.job, jobRef: request.jobRef, signer: request.signer, method: request.method, args },
       { receives: this.receives, sends: this.sends, lightningAddress, now: this.now() },

@@ -140,6 +140,10 @@ describe('Lightning address: the register message (section 4)', () => {
     expect(check(text)).toBe(reason);
   });
 
+  it('refuses every timestamp against a clock that is no finite number', () => {
+    for (const nowMs of [NaN, Infinity, -Infinity]) expect(check(REGISTER, nowMs)).toBe('message-timestamp');
+  });
+
   it('refuses bytes that are no valid UTF-8', () => {
     const broken = new Uint8Array([...bytes(REGISTER), 0xff]);
     expect(check(broken)).toBe('message-format');

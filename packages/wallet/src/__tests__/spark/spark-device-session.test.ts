@@ -906,6 +906,24 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(signingCalls(signers)).toEqual([]);
   });
 
+  it.each([
+    ['disconnect', (session: SparkDeviceSession) => session.disconnect()],
+    ['a new connect', (session: SparkDeviceSession) => session.connect(katKeys())],
+  ])('answers nothing for a request of the job address whose row read outlasts %s', async (_label, change) => {
+    const { api, signers, poll, session } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    const request = addressRequest();
+    await poll.respond([request]);
+    await change(session);
+    row.resolve({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    await flush();
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(signingCalls(signers)).toEqual([]);
+    await session.disconnect();
+  });
+
   it('reads the row only for the job address', async () => {
     const { api, poll } = await start({ env: 'prd' });
     await poll.respond([signRequest()]);

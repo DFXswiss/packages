@@ -140,6 +140,8 @@ export function checkLightningAddressRegister(
   if (descriptionHash !== expectedHash) return 'message-description';
   // Digits only, no sign and no leading zero, as the SDK writes it; at most 12 digits keeps it an exact number.
   if (!/^(0|[1-9][0-9]{0,11})$/.test(timestamp)) return 'message-timestamp';
+  // A clock that is no number cannot show the timestamp is fresh: refused, never passed.
+  if (!Number.isFinite(nowMs)) return 'message-timestamp';
   if (Math.abs(Number(timestamp) - nowMs / 1000) > LNURL_MESSAGE_VALIDITY_SECONDS) return 'message-timestamp';
   return undefined;
 }
