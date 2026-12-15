@@ -477,9 +477,11 @@ pull request run: its check `Lint, build and test` is the result of the `pr.yaml
 of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
 `Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
 minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
-on a pull request event, so it cannot be a required check of `main` while the release pull request
-is opened with `GITHUB_TOKEN`.
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` stays a required check
+of `main` (status check and the ruleset "Require workflows to pass", pinned to
+`.github/workflows/main-from-develop.yml` on the default branch). It runs only on a pull request
+event, without a job condition, so it has no run on a head created with `GITHUB_TOKEN` until a
+person closes and reopens the release pull request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
@@ -526,8 +528,8 @@ applies on top of every rule above; it replaces and weakens none. This repositor
   infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
   has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
 - Heavy suites: none.
-- Release pull request `develop` -> `main`: its whole `PR CI` run. It needs no release review and no Cloudflare
-  security review.
+- Release pull request `develop` -> `main`: its whole `PR CI` run and `Main only from develop`. It needs no release
+  review, no Cloudflare security review and no release gate.
 
 ## Git & pull requests
 
