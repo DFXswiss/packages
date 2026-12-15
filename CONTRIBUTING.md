@@ -477,11 +477,11 @@ pull request run: its check `Lint, build and test` is the result of the `pr.yaml
 of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
 `Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
 minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` stays a required check
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` is a required check
 of `main` (status check and the ruleset "Require workflows to pass", pinned to
 `.github/workflows/main-from-develop.yml` on the default branch). It runs only on a pull request
-event, without a job condition, so it has no run on a head created with `GITHUB_TOKEN` until a
-person closes and reopens the release pull request.
+event, without a job condition, so a head created with `GITHUB_TOKEN` gets no run of it until a
+person or an App pushes to `develop` or a person closes and reopens the release pull request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
