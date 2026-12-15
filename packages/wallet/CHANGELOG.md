@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.34](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.33...@dfx.swiss/wallet@1.0.0-beta.34) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** prove the fee of the payment a cancellation replaces (SEC-276) ([#348](https://github.com/DFXswiss/packages/issues/348)) ([7e07fe7](https://github.com/DFXswiss/packages/commit/7e07fe700817faff75a02b0a1709d7dd7e27332e))
+
 # [1.0.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.32...@dfx.swiss/wallet@1.0.0-beta.33) (2026-12-15)
 
 ### Features
