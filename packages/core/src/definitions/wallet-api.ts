@@ -253,7 +253,8 @@ export type WalletApiErrorCode =
   | 'TooManyDescriptors'
   // A feature that is deployed but switched off in this environment (`walletFeatures` of wallet-api): every route of
   // the feature answers 403 before any other work. `GET /wallet/config` also answers the feature switches under
-  // `features`, but `WalletConfig` carries `families` alone: the packages learn that a feature is off from this code.
+  // `features`; the packages learn that a feature is off from this code, and read `features` only where a request to
+  // a switched-off route must not be sent at all (`walletManagement` in a password change).
   | 'WalletFeatureDisabled'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
@@ -559,6 +560,11 @@ export interface WalletFamilies {
 /** `GET /wallet/config` (public). */
 export interface WalletConfig {
   families: WalletFamilies;
+  /**
+   * The feature switches of wallet-api (`walletFeatures`), each true while the feature is offered, for example
+   * `walletManagement`. Absent from an older wallet-api; a feature it does not name is unknown, not off.
+   */
+  features?: Partial<Record<string, boolean>>;
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------
