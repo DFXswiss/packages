@@ -6,9 +6,9 @@ import type {
 } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
-import { RawTx, Transaction } from '@scure/btc-signer';
+import { RawTx, SigHash, Transaction } from '@scure/btc-signer';
 import { base64 } from '@scure/base';
-import { KeyRing } from '../derivation/keyring';
+import { findBitcoinKey, KeyRing, withPrivateKey, type OwnBitcoinKey } from '../derivation/keyring';
 import {
   BitcoinSend,
   BitcoinSubmitError,
@@ -20,7 +20,13 @@ import {
   verifyBitcoinSpeedUpPrepare,
   type PreparedBitcoinSpeedUp,
 } from '../index';
-import { bitcoinOutputScript, btcSignerNetwork, describeBitcoinPsbt, signBitcoinPsbt } from '../signing/bitcoin-psbt';
+import {
+  bitcoinOutputScript,
+  bitcoinSignatureFault,
+  btcSignerNetwork,
+  describeBitcoinPsbt,
+  signBitcoinPsbt,
+} from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction, type FundingTransaction } from './bitcoin-funding';
 
@@ -86,7 +92,73 @@ function payment(
   return signBitcoinPsbt(ring, base64.encode(tx.toPSBT(0)));
 }
 
-/** A raw transaction without witnesses, with its txid: enough for inputs the ring did not sign. */
+/**
+ * A transaction that spends `inputs` of FUND (outputs of `ring`) and pays `outputs`, signed by `ring` as a wallet signs
+ * (`sighash`, default ALL); `signedAmount` puts another amount of the first input into its signature.
+ */
+function signedTransaction(
+  ring: KeyRing,
+  inputs: { vout: number; value: number; address: string }[],
+  outputs: { address: string; amount: bigint }[],
+  options: { sighash?: number; signedAmount?: bigint } = {},
+): { txid: string; hex: string } {
+  const coins = fund(ring);
+  const sighash = options.sighash ?? SigHash.ALL;
+  const tx = new Transaction({ allowUnknownOutputs: true });
+  inputs.forEach((input, i) => {
+    tx.addInput({
+      txid: coins.txid,
+      index: input.vout,
+      sequence: 0xfffffffd,
+      witnessUtxo: {
+        script: script(input.address),
+        amount: i === 0 && options.signedAmount !== undefined ? options.signedAmount : BigInt(input.value),
+      },
+      ...(sighash !== SigHash.ALL ? { sighashType: sighash } : {}),
+    });
+  });
+  for (const output of outputs) tx.addOutputAddress(output.address, output.amount, NETWORK);
+  inputs.forEach((input, i) => {
+    const key = findBitcoinKey(ring, input.address) as OwnBitcoinKey;
+    withPrivateKey(ring, { family: 'bitcoin', chain: key.chain, index: key.index }, (privateKey) =>
+      tx.signIdx(privateKey, i, [sighash]),
+    );
+  });
+  // The witness [signature, public key] of each input, written without `finalize`, which refuses a transaction that
+  // pays out more than it spends.
+  const unsigned = RawTx.decode(tx.unsignedTx);
+  return withTxid(
+    RawTx.encode({
+      ...unsigned,
+      segwitFlag: true,
+      witnesses: inputs.map((_, i) => {
+        const [[publicKey, signature]] = tx.getInput(i).partialSig as [Uint8Array, Uint8Array][];
+        return [signature, publicKey];
+      }),
+    }),
+  );
+}
+
+/** The hex of a raw transaction and its txid, hashed from its serialization without witnesses. */
+function withTxid(raw: Uint8Array): { txid: string; hex: string } {
+  const stripped = RawTx.encode({ ...RawTx.decode(raw), segwitFlag: false, witnesses: undefined });
+  return {
+    txid: Buffer.from(sha256(sha256(stripped)))
+      .reverse()
+      .toString('hex'),
+    hex: Buffer.from(raw).toString('hex'),
+  };
+}
+
+/** `original` with its decoded raw transaction changed by `edit`, and its txid hashed again. */
+function editTransaction(
+  original: { hex: string },
+  edit: (raw: ReturnType<typeof RawTx.decode>) => ReturnType<typeof RawTx.decode>,
+): { txid: string; hex: string } {
+  return withTxid(RawTx.encode(edit(RawTx.decode(Uint8Array.from(Buffer.from(original.hex, 'hex'))))));
+}
+
+/** A raw transaction without witnesses, with its txid: a transaction nobody signed. */
 function rawTransaction(
   inputs: { txid: string; index: number }[],
   outputs: { address: string; amount: bigint }[],
@@ -364,6 +436,8 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     expect(checked.originalFee).toBe(282n);
     expect(checked.originalVsize).toBeGreaterThan(100);
     expect(checked.summary.fee).toBe(BigInt(prepare.fee));
+    // What the review shows: recipient and amount of the payment this wallet signed, and that payment's txid.
+    expect(checked).toMatchObject({ originalTxid: PAYMENT.txid, destination: DEST, amount: 40_000n });
     // The txid is compared without letter case.
     expect(verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: PAYMENT.txid.toUpperCase() }).originalFee).toBe(
       282n,
@@ -445,12 +519,14 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
   });
 
   it('accepts a speed-up of a payment that was sped up before: it replaces the live version wallet-api names', () => {
-    // The payment the account sent first; PAYMENT is its live speed-up, which the new replacement replaces. That the
-    // live version belongs to this payment is wallet-api's word: the device proves only the live version itself.
+    // The payment the account sent first; PAYMENT is its live speed-up, which the new replacement replaces. The device
+    // proves that the live version is signed by this wallet and shows its recipient and amount; that it is a version
+    // of the payment `first` is wallet-api's word (no transaction of the contract links the two).
     const first = 'f'.repeat(64);
     const prepare = { ...serverSpeedUp(R), replacesTxid: first };
     const checked = verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: first });
     expect(checked.originalFee).toBe(282n);
+    expect(checked).toMatchObject({ originalTxid: PAYMENT.txid, destination: DEST, amount: 40_000n });
     expect(prepare.currentTxid).toBe(PAYMENT.txid);
     // Asked for the live version instead of the payment: refused, the speed-up names the payment.
     expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare, OUT), 'replaces another payment');
@@ -480,9 +556,10 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
       () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: extra }), { ...OUT, txid: extra.txid }),
       'pays someone else besides its destination',
     );
-    // A payment that pays the destination twice names no single amount.
-    const twice = rawTransaction(
-      [{ txid: fund(R).txid, index: 1 }],
+    // A payment that pays the destination twice names no single amount, also when this wallet signed it.
+    const twice = signedTransaction(
+      R,
+      [{ vout: 1, value: 100_000, address: receive(R, 0) }],
       [
         { address: DEST, amount: 40_000n },
         { address: DEST, amount: 40_000n },
@@ -496,10 +573,11 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
 
   it('refuses a speed-up that does not spend every input of the payment, or a payment that cannot be proven', () => {
     const coins = fund(R);
-    const two = rawTransaction(
+    const two = signedTransaction(
+      R,
       [
-        { txid: coins.txid, index: 1 },
-        { txid: coins.txid, index: 2 },
+        { vout: 1, value: 100_000, address: receive(R, 0) },
+        { vout: 2, value: 50_000, address: receive(R, 1) },
       ],
       [{ address: DEST, amount: 40_000n }],
     );
@@ -522,7 +600,12 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
         }),
       'does not spend every input of the payment',
     );
-    const overpaid = rawTransaction([{ txid: coins.txid, index: 1 }], [{ address: DEST, amount: 100_001n }]);
+    // Signed by this wallet over the proven amount, and still paying out more than it spends: never valid on chain.
+    const overpaid = signedTransaction(
+      R,
+      [{ vout: 1, value: 100_000, address: receive(R, 0) }],
+      [{ address: DEST, amount: 100_001n }],
+    );
     expectRefusal(
       () =>
         verifyBitcoinSpeedUpPrepare(
@@ -612,6 +695,157 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     );
     const none = { fee: 0, ancestorCount: 0, ancestorVsize: 0 };
     expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { packageFee: none }), OUT).originalFee).toBe(282n);
+  });
+});
+
+/**
+ * The attack of a hostile wallet-api after a first speed-up: the payment PAYMENT (40,000 sat to DEST) is named, and the
+ * "live version" it replaces is a transaction wallet-api made up, spending the payment's coin and paying DEST 99,718 sat.
+ */
+const FORGED_AMOUNT = 99_718;
+
+function forgedOriginal(ring: KeyRing): { txid: string; hex: string } {
+  return rawTransaction(
+    [{ txid: fund(ring).txid, index: 1 }],
+    [{ address: DEST, amount: BigInt(FORGED_AMOUNT) }],
+  );
+}
+
+/** The same transaction, signed by `ring` (a payment the wallet really signed, with `options`). */
+function signedForged(ring: KeyRing, options: { sighash?: number; signedAmount?: bigint } = {}) {
+  return signedTransaction(
+    ring,
+    [{ vout: 1, value: 100_000, address: receive(ring, 0) }],
+    [{ address: DEST, amount: BigInt(FORGED_AMOUNT) }],
+    options,
+  );
+}
+
+/** A later speed-up of `ring`'s payment that names `original` as its live version (`currentTxid` is not `replacesTxid`). */
+function laterSpeedUp(ring: KeyRing, original: { txid: string; hex: string }): WalletBitcoinSpeedUpPrepare {
+  return {
+    ...serverSpeedUp(ring, { original, amount: FORGED_AMOUNT, addInput: true }),
+    replacesTxid: payment(ring).txid,
+  };
+}
+
+/** `original` with the witness of input 0 changed by `edit`. */
+function withWitness(original: { hex: string }, edit: (witness: Uint8Array[]) => Uint8Array[]) {
+  return editTransaction(original, (raw) => ({
+    ...raw,
+    witnesses: (raw.witnesses as Uint8Array[][]).map((witness, i) => (i === 0 ? edit(witness) : witness)),
+  }));
+}
+
+describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by this wallet', () => {
+  it('refuses a replaced version nobody signed: the forged live version of a payment', () => {
+    const forged = forgedOriginal(R);
+    const prepare = laterSpeedUp(R, forged);
+    expect(prepare.currentTxid).not.toBe(prepare.replacesTxid);
+    expect(prepare.replacesTxid).toBe(PAYMENT.txid);
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, prepare, OUT),
+      'The replaced transaction is not signed by this wallet: input 0 has no witness [signature, public key]',
+    );
+    // Also as a first speed-up: the payment itself must carry the wallet's signature.
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: forged, amount: FORGED_AMOUNT, addInput: true }), {
+          ...OUT,
+          txid: forged.txid,
+        }),
+      'not signed by this wallet',
+    );
+  });
+
+  it.each<[string, () => { txid: string; hex: string }, string]>([
+    [
+      'the public key of someone else',
+      () =>
+        withWitness(signedForged(R), ([signature]) => [
+          signature,
+          KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(9)), {
+            bitcoinNetwork: 'regtest',
+            env: 'stg',
+          }).bitcoinAddress(0, 0).publicKey,
+        ]),
+      'input 0 is not signed with the key of the output it spends',
+    ],
+    [
+      'another own key than the one of the output it spends',
+      () => withWitness(signedForged(R), ([signature]) => [signature, R.bitcoinAddress(0, 1).publicKey]),
+      'input 0 is not signed with the key of the output it spends',
+    ],
+    [
+      'an invalid signature',
+      () =>
+        withWitness(signedForged(R), ([signature, publicKey]) => {
+          const broken = Uint8Array.from(signature);
+          broken[10] ^= 0x01;
+          return [broken, publicKey];
+        }),
+      'the signature of input 0 is no valid SIGHASH_ALL signature of its key',
+    ],
+    [
+      'a signature over another amount than the proven one',
+      () => signedForged(R, { signedAmount: 100_001n }),
+      'the signature of input 0 is no valid SIGHASH_ALL signature of its key',
+    ],
+    [
+      'a valid signature with SIGHASH_NONE',
+      () => signedForged(R, { sighash: SigHash.NONE }),
+      'the signature of input 0 is no valid SIGHASH_ALL signature of its key',
+    ],
+    [
+      'a valid signature with SIGHASH_ALL|ANYONECANPAY',
+      () => signedForged(R, { sighash: SigHash.ALL_ANYONECANPAY }),
+      'the signature of input 0 is no valid SIGHASH_ALL signature of its key',
+    ],
+    [
+      'a witness with a third item',
+      () => withWitness(signedForged(R), (witness) => [...witness, new Uint8Array([1])]),
+      'input 0 has no witness [signature, public key]',
+    ],
+    [
+      'a scriptSig besides the witness',
+      () =>
+        editTransaction(signedForged(R), (raw) => ({
+          ...raw,
+          inputs: raw.inputs.map((input) => ({ ...input, finalScriptSig: Uint8Array.of(0x51) })),
+        })),
+      'input 0 has a scriptSig',
+    ],
+  ])('refuses a replaced version with %s', (_case, original, message) => {
+    const prepare = laterSpeedUp(R, original());
+    expect(prepare.currentTxid).not.toBe(prepare.replacesTxid);
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare, OUT), `not signed by this wallet: ${message}`);
+  });
+
+  it('accepts a later version this wallet signed, and shows its recipient and amount, not the named payment’s', () => {
+    // What stays wallet-api's word after a first speed-up: that a version this wallet signed belongs to the named
+    // payment. The check result names what is really signed, so the review shows it.
+    const signed = signedForged(R);
+    const checked = verifyBitcoinSpeedUpPrepare(R, laterSpeedUp(R, signed), OUT);
+    expect(checked).toMatchObject({ originalTxid: signed.txid, destination: DEST, amount: BigInt(FORGED_AMOUNT) });
+    expect(checked.originalTxid).not.toBe(PAYMENT.txid);
+    // As a first speed-up, the replaced version must be the named payment itself.
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(
+          R,
+          { ...laterSpeedUp(R, signed), replacesTxid: signed.txid },
+          OUT,
+        ),
+      'replaces another payment',
+    );
+  });
+
+  it('bitcoinSignatureFault refuses bytes that are no transaction, and prevouts that are not one per input', () => {
+    const signed = Uint8Array.from(Buffer.from(PAYMENT.hex, 'hex'));
+    const prevout = { publicKey: R.bitcoinAddress(0, 0).publicKey, amount: 100_000n };
+    expect(bitcoinSignatureFault(signed, [prevout])).toBeUndefined();
+    expect(bitcoinSignatureFault(Uint8Array.of(1, 2, 3), [prevout])).toBe('it does not decode as a signed transaction');
+    expect(bitcoinSignatureFault(signed, [prevout, prevout])).toBe('its inputs are not the proven ones');
   });
 });
 
@@ -786,7 +1020,14 @@ describe.each([
   it('prepares, shows, signs and submits a replace-by-fee speed-up under its prepareId', async () => {
     const api = fakeApi(ring);
     const confirm = jest.fn(async (prepared: PreparedBitcoinSpeedUp) => {
-      expect(prepared).toMatchObject({ direction: 'outgoing', feeRate: 10, originalFee: 282n });
+      expect(prepared).toMatchObject({
+        direction: 'outgoing',
+        feeRate: 10,
+        originalFee: 282n,
+        originalTxid: paymentTxid(),
+        destination: DEST,
+        amount: 40_000n,
+      });
       return true;
     });
     const result = await sender(api, ring).speedUp({ direction: 'outgoing', txid: paymentTxid() }, confirm, {
@@ -875,6 +1116,24 @@ describe.each([
     ).rejects.toMatchObject({ code: 'foreign-input' });
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(6);
     expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('never shows or signs a speed-up whose replaced version this wallet did not sign, and releases it', async () => {
+    const api = fakeApi(ring);
+    const forged = laterSpeedUp(ring, forgedOriginal(ring));
+    expect(forged.currentTxid).not.toBe(forged.replacesTxid);
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(forged);
+    const confirm = jest.fn(() => true);
+    await expect(
+      sender(api, ring).speedUp({ direction: 'outgoing', txid: paymentTxid() }, confirm, {
+        feeRateSatPerVb: 10,
+        addresses: [receive(ring, 1)],
+      }),
+    ).rejects.toMatchObject({ code: 'speed-up-mismatch', message: /not signed by this wallet/ });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', forged.prepareId, 'session');
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 

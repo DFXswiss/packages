@@ -421,11 +421,23 @@ parent together pay the rate (child pays for parent; `addresses` names those out
 which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
 anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
 and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
-its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; destination and amount are read
-from it, every other output of it must be the wallet's own, the replacement must spend each of its inputs (so its fee
-is proven) and pay the destination exactly that amount once, with at most one other output, to an own address; the fee
-must be above the replaced fee and at most `max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust
-remainder and `packageFee`, with the vsize of a replacement with change, as wallet-api prices it. Incoming: the parent
+its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; the replacement must spend each of
+its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee. The
+replaced version must carry this wallet's own signature on every input, as the package signs: an empty scriptSig and
+the witness `[signature, public key]` with the key of the own P2WPKH output it spends, the signature a low-S DER
+signature with SIGHASH_ALL that is valid for its BIP-143 digest with the proven amount (`bitcoinSignatureFault`);
+anything else (no witness, another key, another sighash, an input of another script type) is refused. Such a signature
+commits to every output, so destination and amount are read from a transaction this wallet signed: every other output
+of it must be the wallet's own, and the replacement must pay the destination exactly that amount once, with at most one
+other output, to an own address; the fee must be above the replaced fee and at most
+`max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
+replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
+(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. For a first
+speed-up the replaced version is the payment the caller named (`currentTxid` is `replacesTxid`). After an earlier
+speed-up the caller does not know the txid of the live version, and wallet-api sends no transaction that links it to
+the named payment: that the replaced version belongs to that payment is wallet-api's word. A hostile wallet-api can
+then only offer another transaction this wallet once signed, so the speed-up pays a recipient and an amount the wallet
+signed before (shown in the review), and nothing but the fee, at most `maxFee`, leaves the wallet otherwise. Incoming: the parent
 comes as its transaction and must be the one named; the child spends at least one of its outputs, only own coins, and
 has exactly one output, to an own address; `packageFee` must be there and pay something for the parent, within the
 bounds of a payment that spends unconfirmed outputs; the fee is at most `ceil(rate × vsize) + packageFee.fee`. Both

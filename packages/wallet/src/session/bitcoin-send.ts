@@ -156,7 +156,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
   constructor(
     code: 'submit-unknown' | 'submit-refused',
     message: string,
-    /** A payment (`PreparedBitcoinSend`) or a cancellation (`PreparedBitcoinCancel`). */
+    /** A payment (`PreparedBitcoinSend`), a cancellation (`PreparedBitcoinCancel`) or a speed-up (`PreparedBitcoinSpeedUp`). */
     readonly prepared: P,
     readonly signed: SignedBitcoinTransaction,
     options?: { cause?: unknown; response?: WalletBitcoinSubmitResponse; refusal?: WalletApiRefusal },
@@ -167,7 +167,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
   }
 }
 
-/** What `sign` and `submit` need of a prepared payment or cancellation. */
+/** What `sign` and `submit` need of a prepared payment, cancellation or speed-up. */
 export interface SubmittableBitcoinPayment {
   blockchain: WalletBitcoinBlockchain;
   prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'expiresAt' | 'psbt' | 'txid'>;
@@ -663,7 +663,8 @@ export class BitcoinSend {
   }
 
   /**
-   * prepareSpeedUp → `confirm` (the app shows the new fee, what it adds and what stays; `false` declines) → sign →
+   * prepareSpeedUp → `confirm` (the app shows the new fee, what it adds and what stays, and for `outgoing` the recipient
+   * and amount the replaced version signed by this wallet pays, `destination` and `amount`; `false` declines) → sign →
    * submit, like {@link cancelPayment}, through the same confirmation point: declined (`send-cancelled`), a throwing
    * `confirm` and a failed signature release the prepared speed-up; once signed, a failure is a
    * {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with `submit()`, never a new speed-up.
@@ -713,6 +714,12 @@ export interface PreparedBitcoinReplaceByFee {
   originalFee: bigint;
   /** The vsize of the version it replaces. */
   originalVsize: number;
+  /** The txid of the version it replaces, signed by this wallet (see `BitcoinSpeedUpCheck.originalTxid`). */
+  originalTxid: string;
+  /** The recipient, as the replaced version this wallet signed pays it: what the review shows. */
+  destination: string;
+  /** The amount for `destination` in satoshis, as the replaced version this wallet signed pays it. */
+  amount: bigint;
 }
 
 /** A child that pays for an incoming transaction, checked on this device. */

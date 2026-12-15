@@ -7,9 +7,10 @@ import type {
 } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import { RawTx } from '@scure/btc-signer';
+import type { OwnBitcoinKey } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, findBitcoinKeyByHash, KeyRing } from '../derivation/keyring';
-import type { BitcoinPsbtSummary } from '../signing/bitcoin-psbt';
-import { bitcoinOutputScript, describeBitcoinPsbt } from '../signing/bitcoin-psbt';
+import type { BitcoinPsbtSummary, ProvenBitcoinPrevout } from '../signing/bitcoin-psbt';
+import { bitcoinOutputScript, bitcoinSignatureFault, describeBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import {
@@ -51,10 +52,22 @@ export interface BitcoinSpeedUpCheck {
   originalFee: bigint;
   /** The vsize of the version it replaces, from its signed transaction. */
   originalVsize: number;
+  /**
+   * The txid of the version it replaces, which carries this wallet's own signature. It is the payment the caller named
+   * for a first speed-up; after an earlier speed-up it is a later version, whose link to that payment is wallet-api's
+   * word (see {@link verifyBitcoinSpeedUpPrepare}).
+   */
+  originalTxid: string;
+  /** The recipient: the one output of the replaced version, signed by this wallet, that is not its own. Show it. */
+  destination: string;
+  /** What the replaced version, signed by this wallet, pays `destination`, in satoshis; the speed-up pays the same. */
+  amount: bigint;
 }
 
 /** A transaction wallet-api sent as hex, decoded on this device. */
 interface DecodedTransaction {
+  /** The bytes as sent, with witnesses. */
+  bytes: Uint8Array;
   txid: string;
   vsize: number;
   inputs: { txid: string; vout: number }[];
@@ -66,11 +79,15 @@ interface DecodedTransaction {
  * before anything is signed, and refuses with code `speed-up-mismatch` (or the PSBT codes of `describeBitcoinPsbt`, for
  * example `foreign-input`, or `previous-output-mismatch` for an input amount its outpoint does not prove) unless:
  * - it is a speed-up (`kind`) of exactly that payment (`replacesTxid`) on this blockchain;
- * - `originalTransactionHex` decodes and hashes to `currentTxid`, the version it replaces; recipient, amount and fee
- *   are read from that transaction, never from wallet-api's figures: exactly one of its outputs pays `destination`,
- *   that one pays `amount`, every other one pays this wallet;
- * - the replacement spends every input of that version (so the input amounts and the fee of the version are proven by
- *   the PSBT) and only outpoints wallet-api reported, each with the key of its reported own address;
+ * - `originalTransactionHex` decodes and hashes to `currentTxid`, the version it replaces;
+ * - the replacement spends every input of that version (so the input amounts, the own keys and the fee of the version
+ *   are proven by the previous transactions of the PSBT) and only outpoints wallet-api reported, each with the key of
+ *   its reported own address;
+ * - that version is signed by this wallet: every input has an empty scriptSig and the witness `[signature, public
+ *   key]` with the key of the own P2WPKH output it spends, the signature a low-S DER SIGHASH_ALL signature valid for
+ *   its BIP-143 digest with the proven amount (`bitcoinSignatureFault`). So this wallet once signed exactly its outputs;
+ * - recipient, amount and fee are read from that signed transaction, never from wallet-api's figures: exactly one of
+ *   its outputs pays `destination`, that one pays `amount`, every other one pays this wallet;
  * - it pays the destination exactly once and exactly that amount, and at most one other output, to an own address
  *   with the reported change; a remainder below 294 sat only goes to the fee when there is no change output;
  * - its fee is above the fee of the version it replaces and at most
@@ -79,6 +96,13 @@ interface DecodedTransaction {
  *   bounds of a payment that spends unconfirmed outputs, and at most `maxFee`;
  * - the reported figures the app shows (fee, rate, current fee, additional fee, what stays, vsize) are what the PSBT
  *   and the replaced version prove.
+ *
+ * For a first speed-up (`currentTxid` is `replacesTxid`) the replaced version is the payment the caller named. After an
+ * earlier speed-up the caller cannot know the txid of the live version, and wallet-api sends no transaction that links
+ * it to the named payment: that the replaced version (`originalTxid` of the result) is a version of that payment is
+ * wallet-api's word. What stays proven: it is a transaction this wallet signed, so the speed-up pays a recipient and
+ * an amount this wallet once signed, and nothing else leaves the wallet but the fee. The result names that recipient
+ * and amount (`destination`, `amount`) so the app shows what is really signed.
  */
 export function verifyBitcoinSpeedUpPrepare(
   keys: KeyRing,
@@ -96,11 +120,40 @@ export function verifyBitcoinSpeedUpPrepare(
     fail('The prepared speed-up replaces another payment');
   }
 
-  // The version it replaces, from its own bytes: what it pays to whom, and what it spends.
+  // The version it replaces, from its own bytes: what it spends, and (once its signatures are proven) what it pays.
   const original = decodeTransaction(prepare.originalTransactionHex, fail);
   if (typeof prepare.currentTxid !== 'string' || original.txid !== prepare.currentTxid.toLowerCase()) {
     fail('The replaced transaction is not the version wallet-api names');
   }
+  const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
+  const totalInput = checkInputs(keys, summary, prepare.inputs, scan, fail);
+  if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
+
+  // Every input of the replaced version is spent again, each once: so their amounts and own keys are proven by the
+  // previous transactions of the PSBT, and so is its fee.
+  const spent = new Map(
+    summary.inputs.map((input, i) => [
+      `${input.txid}:${input.vout}`,
+      // checkInputs proved that the reported address has the key of the proven own P2WPKH output.
+      { amount: input.amount, publicKey: (findBitcoinKey(keys, prepare.inputs[i].address, scan) as OwnBitcoinKey).publicKey },
+    ]),
+  );
+  const seen = new Set<string>();
+  const prevouts: ProvenBitcoinPrevout[] = [];
+  for (const input of original.inputs) {
+    const key = `${input.txid}:${input.vout}`;
+    const prevout = spent.get(key);
+    if (prevout === undefined || seen.has(key)) fail('The speed-up does not spend every input of the payment');
+    seen.add(key);
+    prevouts.push(prevout as ProvenBitcoinPrevout);
+  }
+  const originalInput = prevouts.reduce((sum, prevout) => sum + prevout.amount, 0n);
+
+  // The replaced version must carry this wallet's own SIGHASH_ALL signature on every input: then this wallet once
+  // signed exactly its outputs, and recipient and amount below are read from a transaction it signed, never from a
+  // transaction wallet-api made up.
+  const fault = bitcoinSignatureFault(original.bytes, prevouts);
+  if (fault !== undefined) fail(`The replaced transaction is not signed by this wallet: ${fault}`);
   const destinationScript = bytesToHex(bitcoinOutputScript(prepare.destination, network));
   const paid = original.outputs.filter((output) => output.script === destinationScript);
   if (paid.length !== 1) fail('The replaced transaction does not pay the destination exactly once');
@@ -110,22 +163,6 @@ export function verifyBitcoinSpeedUpPrepare(
     if (output.script !== destinationScript && !ownScript(keys, output.script, scan)) {
       fail('The replaced transaction pays someone else besides its destination');
     }
-  }
-
-  const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
-  const totalInput = checkInputs(keys, summary, prepare.inputs, scan, fail);
-  if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
-
-  // Every input of the replaced version is spent again, each once: so their amounts are proven, and so is its fee.
-  const spent = new Map(summary.inputs.map((input) => [`${input.txid}:${input.vout}`, input.amount]));
-  const seen = new Set<string>();
-  let originalInput = 0n;
-  for (const input of original.inputs) {
-    const key = `${input.txid}:${input.vout}`;
-    const value = spent.get(key);
-    if (value === undefined || seen.has(key)) fail('The speed-up does not spend every input of the payment');
-    seen.add(key);
-    originalInput += value as bigint;
   }
   const originalOutput = original.outputs.reduce((sum, output) => sum + output.amount, 0n);
   if (originalOutput > originalInput) fail('The replaced transaction pays out more than its inputs');
@@ -184,7 +221,14 @@ export function verifyBitcoinSpeedUpPrepare(
   if (expected.maxFee !== undefined && fee > expected.maxFee) {
     fail(`The fee of ${fee} sat exceeds the limit of ${expected.maxFee} sat`);
   }
-  return { summary, originalFee, originalVsize: original.vsize };
+  return {
+    summary,
+    originalFee,
+    originalVsize: original.vsize,
+    originalTxid: original.txid,
+    destination: prepare.destination,
+    amount,
+  };
 }
 
 /**
@@ -396,6 +440,7 @@ function decodeTransaction(hex: unknown, fail: (message: string) => never): Deco
   const decoded = tx as ReturnType<typeof RawTx.decode>;
   const stripped = RawTx.encode({ ...decoded, segwitFlag: false, witnesses: undefined });
   return {
+    bytes: bytes as Uint8Array,
     txid: bytesToHex(sha256(sha256(stripped)).reverse()),
     vsize: Math.ceil((stripped.length * 3 + (bytes as Uint8Array).length) / 4),
     inputs: decoded.inputs.map((input) => ({ txid: bytesToHex(input.txid), vout: input.index })),
