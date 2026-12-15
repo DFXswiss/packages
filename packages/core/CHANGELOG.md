@@ -3,6 +3,47 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.29...@dfx.swiss/core@1.0.0-beta.30) (2026-12-15)
+
+- fix(core,wallet)!: bind the transaction confirmation to the signed PSBT and follow wallet-api's switch alone (#358) ([cd2a462](https://github.com/DFXswiss/packages/commit/cd2a462655b0e91d3ef67b936f9691825d03bd77)), closes [#358](https://github.com/DFXswiss/packages/issues/358) [wallet-api#176](https://github.com/wallet-api/issues/176)
+
+### BREAKING CHANGES
+
+- WalletApiAuth.deviceConfirmation is removed. A 403 WalletFeatureDisabled answer to
+  the begin of WalletApiAuth.transactionConfirmation is now a WalletError with code
+  confirmation-unavailable (the ApiException as its cause) instead of the ApiException itself.
+
+- test(wallet): keep the PSBT binding test within the print width
+
+- fix(wallet): never say that nothing was sent when the outcome is unknown
+
+A refused confirmation after a lost answer is submit-unknown with the package's unknown-outcome
+message; the refusal stays attached, and its userMessage is documented as not to be shown. The
+README names the exception to 'a final refusal is submit-refused also after a lost answer' and
+states exactly what the Spark sign policy checks.
+
+- feat(core,wallet): name the kind of a transaction confirmation and refuse a password one
+
+WalletTransactionConfirmationBeginResponse carries wallet-api's optional kind ('passkey' |
+'password'). WalletApiAuth.transactionConfirmation confirms only kind passkey, or an answer without
+kind from an older wallet-api, and refuses any other kind with confirmation-mismatch before a
+ceremony. Tests cover the kinds and the unknown outcome with wallet-api's real refusal texts.
+
+- chore(react): leave the beginBitcoinConfirmation JSDoc as on develop
+
+The rewording goes into a docs(react) change of its own, so this pull request does not version
+@dfx.swiss/react.
+
+- fix(wallet): sign only a PSBT string after the passkey gate
+
+takeConfirmation refuses a PSBT that is no string (bytes a caller could change while a hardware
+signer waits) with confirmation-required. The BitcoinSubmitError JSDoc asks for outcome(prepareId)
+instead of a resubmit when a refused confirmation follows a lost answer, as submit does.
+
+- docs(core,wallet): describe the kind of a transaction confirmation exactly
+
+The kind JSDoc names password as the confirmation of an e-mail account without a passkey and no
+
 # [1.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.28...@dfx.swiss/core@1.0.0-beta.29) (2026-12-15)
 
 ### Bug Fixes
