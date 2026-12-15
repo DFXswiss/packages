@@ -209,6 +209,17 @@ CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no su
    request carries no PRF extension (`PasskeyCeremonies.assert` with `withoutPrf`), so a passkey without
    PRF confirms exactly like one with it, and no PRF output is read, kept or sent.
 
+   Decision of the owner of 2026-12-15 on e-mail accounts (an account that signs in with an e-mail
+   address and a password and has no passkey, `EmailPasswordWallet`), in his words: "Wherever the
+   wallet asks for a passkey to confirm (payment, sell, cancellation, signing, opening), an e-mail
+   account confirms with its wallet password, checked on the device
+   (PasswordWallet.slotKeyFromPassword); a wrong password signs nothing." So for an e-mail session the
+   passkey confirmation (`WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, which answer
+   `credential-required` without a passkey) is replaced by the wallet password: `emailPasswordConfirmer`
+   is the `confirmTransaction` gate of `BitcoinSend`, and `confirmWithPassword` every other
+   confirmation. wallet-api accepts this for e-mail accounts: DFXswiss/wallet-api#183 builds the
+   server side of the confirmation (DFXswiss/wallet-api#176) for them.
+
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.
