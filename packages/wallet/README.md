@@ -432,12 +432,17 @@ of it must be the wallet's own, and the replacement must pay the destination exa
 other output, to an own address; the fee must be above the replaced fee and at most
 `max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
 replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
-(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. For a first
-speed-up the replaced version is the payment the caller named (`currentTxid` is `replacesTxid`). After an earlier
-speed-up the caller does not know the txid of the live version, and wallet-api sends no transaction that links it to
-the named payment: that the replaced version belongs to that payment is wallet-api's word. A hostile wallet-api can
-then only offer another transaction this wallet once signed, so the speed-up pays a recipient and an amount the wallet
-signed before (shown in the review), and nothing but the fee, at most `maxFee`, leaves the wallet otherwise. Incoming: the parent
+(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. wallet-api also
+sends the chain of versions of the payment (`versionTransactionsHex`): the signed transactions from the payment the
+caller named (txid `replacesTxid`) to the replaced version (txid `currentTxid`), both inclusive, one element for a first
+speed-up. The device requires 1 to 25 (`MAX_SPEED_UP_VERSIONS`) elements, the txid of the first to be the named one,
+the last to be `originalTransactionHex` byte for byte, no version twice, and of every version: it spends every input of
+the version before and only inputs of the replaced version (whose amounts and keys the PSBT proves), it carries this
+wallet's own signature as above, and it pays the destination exactly once with the same amount and nothing else but
+own addresses. So the replaced version is the end of a chain of transactions this wallet signed that starts at the
+payment the customer named and never changed recipient or amount. What stays wallet-api's word is only that the last
+element is the version currently live in the network: a stale but genuine version changes neither recipient nor amount,
+and the fee stays within the bounds above and `maxFee`. Incoming: the parent
 comes as its transaction and must be the one named; the child spends at least one of its outputs, only own coins, and
 has exactly one output, to an own address; `packageFee` must be there and pay something for the parent, within the
 bounds of a payment that spends unconfirmed outputs; the fee is at most `ceil(rate × vsize) + packageFee.fee`. Both

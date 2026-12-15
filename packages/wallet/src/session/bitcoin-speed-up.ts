@@ -11,7 +11,7 @@ import type { OwnBitcoinKey } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, findBitcoinKeyByHash, KeyRing } from '../derivation/keyring';
 import type { BitcoinPsbtSummary, ProvenBitcoinPrevout } from '../signing/bitcoin-psbt';
 import { bitcoinOutputScript, bitcoinSignatureFault, describeBitcoinPsbt } from '../signing/bitcoin-psbt';
-import { bytesToHex, hexToBytes } from '../util/bytes';
+import { bytesToHex, equalBytes, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import {
   bitcoinFeeRateSteps,
@@ -29,6 +29,13 @@ import {
  * when the remainder below 294 sat went into the fee instead, so its vsize counts one.
  */
 export const P2WPKH_OUTPUT_VBYTES = 31;
+
+/**
+ * At most this many versions of a payment in `versionTransactionsHex`: the payment and 24 speed-ups. Every version is
+ * decoded and its signatures are verified on this device, so the list is bounded; a payment sped up more often than
+ * that cannot be sped up again from this device.
+ */
+export const MAX_SPEED_UP_VERSIONS = 25;
 
 /** Steps of 0.1 sat/vB per sat/vB, as in `bitcoinFeeRateSteps`. */
 const STEPS_PER_SAT = 10;
@@ -53,9 +60,8 @@ export interface BitcoinSpeedUpCheck {
   /** The vsize of the version it replaces, from its signed transaction. */
   originalVsize: number;
   /**
-   * The txid of the version it replaces, which carries this wallet's own signature. It is the payment the caller named
-   * for a first speed-up; after an earlier speed-up it is a later version, whose link to that payment is wallet-api's
-   * word (see {@link verifyBitcoinSpeedUpPrepare}).
+   * The txid of the version it replaces, which carries this wallet's own signature: the payment the caller named for a
+   * first speed-up, else the last of the proven chain of its versions (see {@link verifyBitcoinSpeedUpPrepare}).
    */
   originalTxid: string;
   /** The recipient: the one output of the replaced version, signed by this wallet, that is not its own. Show it. */
@@ -97,12 +103,17 @@ interface DecodedTransaction {
  * - the reported figures the app shows (fee, rate, current fee, additional fee, what stays, vsize) are what the PSBT
  *   and the replaced version prove.
  *
- * For a first speed-up (`currentTxid` is `replacesTxid`) the replaced version is the payment the caller named. After an
- * earlier speed-up the caller cannot know the txid of the live version, and wallet-api sends no transaction that links
- * it to the named payment: that the replaced version (`originalTxid` of the result) is a version of that payment is
- * wallet-api's word. What stays proven: it is a transaction this wallet signed, so the speed-up pays a recipient and
- * an amount this wallet once signed, and nothing else leaves the wallet but the fee. The result names that recipient
- * and amount (`destination`, `amount`) so the app shows what is really signed.
+ * - `versionTransactionsHex` is the chain of versions of the payment: 1 to {@link MAX_SPEED_UP_VERSIONS} transactions,
+ *   the first with the txid the caller named, the last byte for byte `originalTransactionHex`, each another
+ *   transaction; each spends every input of the one before and only inputs of the replaced version (whose amounts and
+ *   keys the PSBT proves), is signed by this wallet as above, and pays the destination exactly once with the same
+ *   amount and nothing else but own addresses.
+ *
+ * So the replaced version is the end of a chain of transactions this wallet signed that starts at the payment the
+ * caller named and never changed recipient or amount (for a first speed-up the chain is that payment alone). What
+ * stays wallet-api's word is only that the last version is the one live in the network: a stale but genuine version
+ * changes neither recipient nor amount, and the fee stays within the bounds above and `maxFee`. The result names
+ * recipient and amount (`destination`, `amount`) for the review.
  */
 export function verifyBitcoinSpeedUpPrepare(
   keys: KeyRing,
@@ -170,6 +181,18 @@ export function verifyBitcoinSpeedUpPrepare(
   const originalOutput = original.outputs.reduce((sum, output) => sum + output.amount, 0n);
   if (originalOutput > originalInput) fail('The replaced transaction pays out more than its inputs');
   const originalFee = originalInput - originalOutput;
+
+  // The chain of versions from the named payment to the replaced one, so the replaced version is proven to be a version
+  // of the payment the caller named, with its recipient and amount.
+  checkVersionChain(keys, prepare.versionTransactionsHex, {
+    named: expected.txid.toLowerCase(),
+    original,
+    spent,
+    destinationScript,
+    amount,
+    scan,
+    fail,
+  });
 
   // Outputs: exactly the reported ones; the destination once with the payment's amount, at most one own change.
   if (summary.outputs.length !== prepare.outputs.length) fail('The PSBT outputs differ from the reported outputs');
@@ -308,6 +331,73 @@ export function verifyBitcoinChildPaysForParentPrepare(
   return summary;
 }
 
+/** The key of an outpoint in the maps of this module. */
+function outpoint(input: { txid: string; vout: number }): string {
+  return `${input.txid}:${input.vout}`;
+}
+
+/**
+ * Checks `versionTransactionsHex`: 1..{@link MAX_SPEED_UP_VERSIONS} signed transactions, in order, from the payment the
+ * caller named (`named`) to the replaced version (`original`, byte for byte), each another transaction. Each version
+ * spends every input of the one before (so it replaced it) and only inputs of the replaced version, whose amounts and
+ * own keys the replacement PSBT proves (`spent`); each is signed by this wallet (`bitcoinSignatureFault`), pays the
+ * destination exactly once with `amount` and nothing else but own addresses. The replaced version itself is checked by
+ * the caller.
+ */
+function checkVersionChain(
+  keys: KeyRing,
+  versions: unknown,
+  context: {
+    named: string;
+    original: DecodedTransaction;
+    spent: Map<string, ProvenBitcoinPrevout>;
+    destinationScript: string;
+    amount: bigint;
+    scan: number;
+    fail: (message: string) => never;
+  },
+): void {
+  const { named, original, spent, destinationScript, amount, scan, fail } = context;
+  if (!Array.isArray(versions) || versions.length === 0 || versions.length > MAX_SPEED_UP_VERSIONS) {
+    fail(`The versions of the payment are no list of 1 to ${MAX_SPEED_UP_VERSIONS} transactions`);
+  }
+  const chain = (versions as unknown[]).map((hex, k) => decodeTransaction(hex, fail, `Version ${k + 1}`));
+  if (chain[0].txid !== named) fail('The first version is not the payment named');
+  const last = chain[chain.length - 1];
+  if (last.txid !== original.txid) fail('The last version is not the replaced version');
+  if (!equalBytes(last.bytes, original.bytes)) fail('The last version differs from the replaced transaction');
+
+  const replacedInputs = new Set(original.inputs.map(outpoint));
+  const txids = new Set<string>();
+  chain.forEach((version, k) => {
+    const label = `Version ${k + 1} of the payment`;
+    if (txids.has(version.txid)) fail(`${label} repeats an earlier version`);
+    txids.add(version.txid);
+    if (k > 0) {
+      const inputs = new Set(version.inputs.map(outpoint));
+      if (!chain[k - 1].inputs.every((input) => inputs.has(outpoint(input)))) {
+        fail(`${label} does not spend every input of the version before`);
+      }
+    }
+    // The replaced version (the last) is checked by the caller.
+    if (k === chain.length - 1) return;
+    const prevouts = version.inputs.map((input) => {
+      if (!replacedInputs.has(outpoint(input))) fail(`${label} spends an input the replaced version does not spend`);
+      return spent.get(outpoint(input)) as ProvenBitcoinPrevout;
+    });
+    const fault = bitcoinSignatureFault(version.bytes, prevouts);
+    if (fault !== undefined) fail(`${label} is not signed by this wallet: ${fault}`);
+    const paid = version.outputs.filter((output) => output.script === destinationScript);
+    if (paid.length !== 1) fail(`${label} does not pay the destination exactly once`);
+    if (paid[0].amount !== amount) fail(`${label} pays the destination another amount`);
+    for (const output of version.outputs) {
+      if (output.script !== destinationScript && !ownScript(keys, output.script, scan)) {
+        fail(`${label} pays someone else besides the destination`);
+      }
+    }
+  });
+}
+
 function failWith(): (message: string) => never {
   return (message: string): never => {
     throw new WalletError('speed-up-mismatch', message);
@@ -431,14 +521,18 @@ function checkReportedRate(
  * Decodes a transaction wallet-api sent as hex: its txid (double SHA-256 of the serialization without witnesses, in
  * display order), its vsize, the outpoints it spends and its outputs. Anything that does not decode is refused.
  */
-function decodeTransaction(hex: unknown, fail: (message: string) => never): DecodedTransaction {
+function decodeTransaction(
+  hex: unknown,
+  fail: (message: string) => never,
+  label = 'The replaced transaction',
+): DecodedTransaction {
   let bytes: Uint8Array | undefined;
   let tx: ReturnType<typeof RawTx.decode> | undefined;
   try {
     bytes = hexToBytes(hex as string);
     tx = RawTx.decode(bytes);
   } catch {
-    fail('The replaced transaction is no transaction');
+    fail(`${label} is no transaction`);
   }
   const decoded = tx as ReturnType<typeof RawTx.decode>;
   const stripped = RawTx.encode({ ...decoded, segwitFlag: false, witnesses: undefined });

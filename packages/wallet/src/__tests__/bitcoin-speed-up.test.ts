@@ -13,6 +13,7 @@ import {
   BitcoinSend,
   BitcoinSubmitError,
   estimateBitcoinVsize,
+  MAX_SPEED_UP_VERSIONS,
   mnemonicFromPrfV1,
   P2WPKH_OUTPUT_VBYTES,
   PRF_OUTPUT_BYTES,
@@ -229,6 +230,11 @@ interface SpeedUpOptions {
   outputs?: { address: string; amount: number }[];
   packageFee?: WalletBitcoinPackageFee;
   original?: { txid: string; hex: string };
+  /**
+   * The versions of the payment before `original` (oldest first); `replacesTxid` is the first one's txid. Default: none,
+   * a first speed-up of `original`.
+   */
+  earlier?: { txid: string; hex: string }[];
 }
 
 /**
@@ -268,6 +274,7 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
   ];
   const built = buildPsbt(ring, coins, inputs, outputs);
   const ownChange = rest > 0 ? (options.changeTo ?? change(ring, 0)) : null;
+  const versions = [...(options.earlier ?? []), original];
   return {
     prepareId: '77777777-7777-4777-8777-777777777777',
     expiresAt: '2026-12-15T00:10:00.000Z',
@@ -275,7 +282,7 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
     kind: 'speedUp',
     psbt: built.psbt,
     txid: signBitcoinPsbt(ring, built.psbt).txid,
-    replacesTxid: original.txid,
+    replacesTxid: versions[0].txid,
     currentTxid: original.txid,
     destination: DEST,
     amount,
@@ -299,6 +306,7 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
     })),
     feeRateLimits: { min: 1, max: 100 },
     originalTransactionHex: original.hex,
+    versionTransactionsHex: versions.map((version) => version.hex),
     ...(options.packageFee ? { packageFee: options.packageFee } : {}),
   };
 }
@@ -424,6 +432,23 @@ function expectRefusal(run: () => unknown, message: string | RegExp): void {
 const R = passwordRing();
 const PAYMENT = payment(R);
 const OUT = { blockchain: 'BitcoinRegtest' as const, txid: PAYMENT.txid, feeRate: 10 };
+/** Earlier versions of PAYMENT: the same payment with a fee of 100 and of 200 sat (PAYMENT pays 282). */
+const FIRST = payment(R, { fee: 100 });
+const SECOND = payment(R, { fee: 200 });
+
+/** Inputs of FUND by name: FUND:1 (100,000 sat on receive 0) and FUND:2 (50,000 sat on receive 1). */
+const FUND_1 = { vout: 1, value: 100_000, address: receive(R, 0) };
+const FUND_2 = { vout: 2, value: 50_000, address: receive(R, 1) };
+
+/** A version of the payment that spends FUND:1 and FUND:2 (two own keys) and pays DEST 40,000 sat, with a fee of 282. */
+const TWO_KEYS = signedTransaction(
+  R,
+  [FUND_1, FUND_2],
+  [
+    { address: DEST, amount: 40_000n },
+    { address: change(R, 0), amount: 109_718n },
+  ],
+);
 
 function outgoing(change: (p: WalletBitcoinSpeedUpPrepare) => WalletBitcoinSpeedUpPrepare, expected = OUT) {
   return () => verifyBitcoinSpeedUpPrepare(R, change(serverSpeedUp(R)), expected);
@@ -447,21 +472,10 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
   it('accepts further inputs, a remainder that went to the fee, and a fee for unconfirmed parents', () => {
     expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { addInput: true }), OUT).summary.inputs).toHaveLength(2);
     // A payment with two inputs of two own keys: each signature is checked with the key of its own input.
-    const twoKeys = signedTransaction(
-      R,
-      [
-        { vout: 1, value: 100_000, address: receive(R, 0) },
-        { vout: 2, value: 50_000, address: receive(R, 1) },
-      ],
-      [
-        { address: DEST, amount: 40_000n },
-        { address: change(R, 0), amount: 109_718n },
-      ],
-    );
     expect(
-      verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: twoKeys, addInput: true }), {
+      verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: TWO_KEYS, addInput: true }), {
         ...OUT,
-        txid: twoKeys.txid,
+        txid: TWO_KEYS.txid,
       }).originalFee,
     ).toBe(282n);
     const noChange = serverSpeedUp(R, { noChange: true });
@@ -536,18 +550,30 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     expectRefusal(outgoing(change), message);
   });
 
-  it('accepts a speed-up of a payment that was sped up before: it replaces the live version wallet-api names', () => {
-    // The payment the account sent first; PAYMENT is its live speed-up, which the new replacement replaces. The device
-    // proves that the live version is signed by this wallet and shows its recipient and amount; that it is a version
-    // of the payment `first` is wallet-api's word (no transaction of the contract links the two).
-    const first = 'f'.repeat(64);
-    const prepare = { ...serverSpeedUp(R), replacesTxid: first };
-    const checked = verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: first });
-    expect(checked.originalFee).toBe(282n);
-    expect(checked).toMatchObject({ originalTxid: PAYMENT.txid, destination: DEST, amount: 40_000n });
-    expect(prepare.currentTxid).toBe(PAYMENT.txid);
+  it('accepts a chain of one, two and three versions from the named payment to the replaced one', () => {
+    // One version: a first speed-up, the chain is the payment alone.
+    const one = serverSpeedUp(R);
+    expect(one.versionTransactionsHex).toEqual([PAYMENT.hex]);
+    expect(verifyBitcoinSpeedUpPrepare(R, one, OUT).originalTxid).toBe(PAYMENT.txid);
+    // Two: FIRST was sped up to PAYMENT, which the new replacement replaces.
+    const two = serverSpeedUp(R, { earlier: [FIRST] });
+    expect(two).toMatchObject({ replacesTxid: FIRST.txid, currentTxid: PAYMENT.txid });
+    const checked = verifyBitcoinSpeedUpPrepare(R, two, { ...OUT, txid: FIRST.txid });
+    expect(checked).toMatchObject({
+      originalTxid: PAYMENT.txid,
+      destination: DEST,
+      amount: 40_000n,
+      originalFee: 282n,
+    });
     // Asked for the live version instead of the payment: refused, the speed-up names the payment.
-    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare, OUT), 'replaces another payment');
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, two, OUT), 'replaces another payment');
+    // Three: FIRST, SECOND, PAYMENT; and a later version that added a confirmed coin of a second own key.
+    const three = serverSpeedUp(R, { earlier: [FIRST, SECOND] });
+    expect(verifyBitcoinSpeedUpPrepare(R, three, { ...OUT, txid: FIRST.txid }).originalTxid).toBe(PAYMENT.txid);
+    const grown = serverSpeedUp(R, { original: TWO_KEYS, earlier: [PAYMENT], addInput: true });
+    expect(verifyBitcoinSpeedUpPrepare(R, grown, OUT).originalTxid).toBe(TWO_KEYS.txid);
+    // At most MAX_SPEED_UP_VERSIONS versions: 25.
+    expect(MAX_SPEED_UP_VERSIONS).toBe(25);
   });
 
   it('refuses an input this wallet does not own, before any other input check', () => {
@@ -738,10 +764,7 @@ function signedForged(ring: KeyRing, options: { sighash?: number; signedAmount?:
 
 /** A later speed-up of `ring`'s payment that names `original` as its live version (`currentTxid` is not `replacesTxid`). */
 function laterSpeedUp(ring: KeyRing, original: { txid: string; hex: string }): WalletBitcoinSpeedUpPrepare {
-  return {
-    ...serverSpeedUp(ring, { original, amount: FORGED_AMOUNT, addInput: true }),
-    replacesTxid: payment(ring).txid,
-  };
+  return serverSpeedUp(ring, { original, earlier: [payment(ring)], amount: FORGED_AMOUNT, addInput: true });
 }
 
 /** `original` with the witness of input 0 changed by `edit`. */
@@ -836,13 +859,19 @@ describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by th
     expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare, OUT), `not signed by this wallet: ${message}`);
   });
 
-  it('accepts a later version this wallet signed, and shows its recipient and amount, not the named payment’s', () => {
-    // What stays wallet-api's word after a first speed-up: that a version this wallet signed belongs to the named
-    // payment. The check result names what is really signed, so the review shows it.
+  it('refuses another transaction this wallet really signed, offered as the live version of the named payment', () => {
+    // The signed transaction pays DEST 99,718 sat; the named payment PAYMENT pays 40,000 sat. Its chain from PAYMENT
+    // changes the amount, so it is no version of PAYMENT.
     const signed = signedForged(R);
-    const checked = verifyBitcoinSpeedUpPrepare(R, laterSpeedUp(R, signed), OUT);
-    expect(checked).toMatchObject({ originalTxid: signed.txid, destination: DEST, amount: BigInt(FORGED_AMOUNT) });
-    expect(checked.originalTxid).not.toBe(PAYMENT.txid);
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, laterSpeedUp(R, signed), OUT),
+      'Version 1 of the payment pays the destination another amount',
+    );
+    // Without the named payment at its start: refused as well.
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, { ...laterSpeedUp(R, signed), versionTransactionsHex: [signed.hex] }, OUT),
+      'The first version is not the payment named',
+    );
     // As a first speed-up, the replaced version must be the named payment itself.
     expectRefusal(
       () => verifyBitcoinSpeedUpPrepare(R, { ...laterSpeedUp(R, signed), replacesTxid: signed.txid }, OUT),
@@ -856,6 +885,126 @@ describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by th
     expect(bitcoinSignatureFault(signed, [prevout])).toBeUndefined();
     expect(bitcoinSignatureFault(Uint8Array.of(1, 2, 3), [prevout])).toBe('it does not decode as a signed transaction');
     expect(bitcoinSignatureFault(signed, [prevout, prevout])).toBe('its inputs are not the proven ones');
+  });
+});
+
+/** A version of the payment that spends FUND:1 and pays `outputs` and the rest but 200 sat to change 0, signed by R. */
+function middle(outputs: { address: string; amount: bigint }[]): { txid: string; hex: string } {
+  const paid = outputs.reduce((sum, output) => sum + output.amount, 0n);
+  return signedTransaction(R, [FUND_1], [...outputs, { address: change(R, 0), amount: 100_000n - paid - 200n }]);
+}
+
+describe('verifyBitcoinSpeedUpPrepare: the chain of versions from the named payment (versionTransactionsHex)', () => {
+  const chained = (versions: { hex: string }[] | unknown) => ({
+    ...serverSpeedUp(R, { earlier: [FIRST] }),
+    versionTransactionsHex: Array.isArray(versions) ? versions.map((version) => version.hex) : versions,
+  });
+  const AS_NAMED = { ...OUT, txid: FIRST.txid };
+
+  it.each<[string, () => WalletBitcoinSpeedUpPrepare, string]>([
+    ['no list', () => chained(undefined) as WalletBitcoinSpeedUpPrepare, 'no list of 1 to 25 transactions'],
+    ['a string instead of a list', () => chained(PAYMENT.hex) as WalletBitcoinSpeedUpPrepare, 'no list of 1 to 25'],
+    ['an empty list', () => chained([]), 'no list of 1 to 25 transactions'],
+    ['26 versions', () => chained(Array.from({ length: 26 }, () => PAYMENT)), 'no list of 1 to 25 transactions'],
+    // 25 versions pass the length check and are refused for what they are.
+    [
+      '25 versions with repeats',
+      () => chained([...Array.from({ length: 24 }, () => FIRST), PAYMENT]),
+      'Version 2 of the payment repeats',
+    ],
+    [
+      'a version that is no transaction',
+      () => ({ ...chained([FIRST, PAYMENT]), versionTransactionsHex: [FIRST.hex, 42 as unknown as string] }),
+      'Version 2 is no transaction',
+    ],
+    ['a first version that is not the named payment', () => chained([SECOND, PAYMENT]), 'first version is not the'],
+    ['a last version that is not currentTxid', () => chained([FIRST, SECOND]), 'last version is not the replaced'],
+    [
+      'a last version that differs from originalTransactionHex',
+      () => chained([FIRST, withWitness(PAYMENT, (witness) => [...witness, new Uint8Array([1])])]),
+      'The last version differs from the replaced transaction',
+    ],
+    ['a version twice', () => chained([FIRST, FIRST, PAYMENT]), 'Version 2 of the payment repeats an earlier version'],
+    [
+      'an unsigned middle version',
+      () =>
+        chained([
+          FIRST,
+          rawTransaction(
+            [{ txid: fund(R).txid, index: 1 }],
+            [
+              { address: DEST, amount: 40_000n },
+              { address: change(R, 0), amount: 59_800n },
+            ],
+          ),
+          PAYMENT,
+        ]),
+      'Version 2 of the payment is not signed by this wallet: input 0 has no witness',
+    ],
+    [
+      'a middle version paying another recipient',
+      () => chained([FIRST, middle([{ address: OTHER, amount: 40_000n }]), PAYMENT]),
+      'Version 2 of the payment does not pay the destination exactly once',
+    ],
+    [
+      'a middle version paying the destination twice',
+      () =>
+        chained([
+          FIRST,
+          middle([
+            { address: DEST, amount: 20_000n },
+            { address: DEST, amount: 20_000n },
+          ]),
+          PAYMENT,
+        ]),
+      'Version 2 of the payment does not pay the destination exactly once',
+    ],
+    [
+      'a middle version paying another amount',
+      () => chained([FIRST, middle([{ address: DEST, amount: 39_000n }]), PAYMENT]),
+      'Version 2 of the payment pays the destination another amount',
+    ],
+    [
+      'a middle version paying someone else besides',
+      () =>
+        chained([
+          FIRST,
+          middle([
+            { address: DEST, amount: 40_000n },
+            { address: OTHER, amount: 1_000n },
+          ]),
+          PAYMENT,
+        ]),
+      'Version 2 of the payment pays someone else besides the destination',
+    ],
+  ])('refuses %s', (_case, prepare, message) => {
+    expectRefusal(() => verifyBitcoinSpeedUpPrepare(R, prepare(), AS_NAMED), message);
+  });
+
+  it('refuses a middle version that does not spend every input of the version before', () => {
+    // FUND:2 alone does not conflict with PAYMENT (FUND:1), although TWO_KEYS spends both.
+    const apart = signedTransaction(
+      R,
+      [FUND_2],
+      [
+        { address: DEST, amount: 40_000n },
+        { address: change(R, 0), amount: 9_800n },
+      ],
+    );
+    const prepare = serverSpeedUp(R, { original: TWO_KEYS, earlier: [PAYMENT, apart], addInput: true });
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, prepare, OUT),
+      'Version 2 of the payment does not spend every input of the version before',
+    );
+  });
+
+  it('refuses a version with an input that the replaced version does not spend', () => {
+    // TWO_KEYS spends FUND:1 and FUND:2; the replaced PAYMENT only FUND:1.
+    const prepare = serverSpeedUp(R, { earlier: [TWO_KEYS] });
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(R, prepare, { ...OUT, txid: TWO_KEYS.txid }),
+      'Version 1 of the payment spends an input the replaced version does not spend',
+    );
   });
 });
 
@@ -1144,6 +1293,39 @@ describe.each([
     expect(confirm).not.toHaveBeenCalled();
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', forged.prepareId, 'session');
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('speeds up a payment that was sped up before, through its proven chain of versions', async () => {
+    const api = fakeApi(ring);
+    const first = payment(ring, { fee: 100 });
+    const later = serverSpeedUp(ring, { earlier: [first, payment(ring, { fee: 200 })] });
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(later);
+    const confirm = jest.fn(() => true);
+    const result = await sender(api, ring).speedUp({ direction: 'outgoing', txid: first.txid }, confirm, {
+      feeRateSatPerVb: 10,
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(result.prepared).toMatchObject({ originalTxid: paymentTxid(), destination: DEST, amount: 40_000n });
+    expect(result.signed.txid).toBe(later.txid);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('never shows or signs a speed-up whose chain of versions changes the amount, and releases it', async () => {
+    const api = fakeApi(ring);
+    const first = payment(ring, { fee: 100 });
+    const changed = payment(ring, { amount: 39_000, fee: 200 });
+    const broken = serverSpeedUp(ring, { earlier: [first, changed] });
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(broken);
+    const confirm = jest.fn(() => true);
+    await expect(
+      sender(api, ring).speedUp({ direction: 'outgoing', txid: first.txid }, confirm, { feeRateSatPerVb: 10 }),
+    ).rejects.toMatchObject({
+      code: 'speed-up-mismatch',
+      message: 'Version 2 of the payment pays the destination another amount',
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', broken.prepareId, 'session');
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 

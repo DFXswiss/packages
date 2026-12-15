@@ -60,6 +60,7 @@ describe('WalletApi speed-up of an unconfirmed Bitcoin transaction (feature bitc
       changeAddress: 'bcrt1qown',
       changeAddedToFee: 0,
       addedInputs: 0,
+      versionTransactionsHex: ['02000000'],
     };
     const mock = createMockHttpClient(prepare);
     const api = new WalletApi(mock);

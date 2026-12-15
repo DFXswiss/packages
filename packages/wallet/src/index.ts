@@ -181,6 +181,7 @@ export type {
 } from './session/bitcoin-send';
 // Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
 export {
+  MAX_SPEED_UP_VERSIONS,
   P2WPKH_OUTPUT_VBYTES,
   verifyBitcoinChildPaysForParentPrepare,
   verifyBitcoinSpeedUpPrepare,

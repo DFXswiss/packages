@@ -1029,6 +1029,13 @@ export interface WalletBitcoinSpeedUpPrepare extends WalletBitcoinSpeedUpPrepare
   changeAddedToFee: number;
   /** Confirmed coins of `addresses` added to the inputs. */
   addedInputs: number;
+  /**
+   * Hex: the signed transactions of every version of the payment, in order, from the first one (txid `replacesTxid`)
+   * to the one this speed-up replaces (txid `currentTxid`), both inclusive. Each version spends every input of the one
+   * before and pays the same destination the same amount. A first speed-up has one element, equal to
+   * `originalTransactionHex`, which always equals the last element. The device checks the whole chain.
+   */
+  versionTransactionsHex: string[];
 }
 
 /**
