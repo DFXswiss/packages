@@ -179,6 +179,8 @@ describe('Lightning address: every LNURL server message form', () => {
     ['a recover or metadata read from before v2', `${IDENTITY}-${NOW_S}`],
     ['a transfer from before v2', `transfer:${NAME}-${OTHER_IDENTITY}`],
     ['an old form with an e-mail style name', `alice.o'neil+tips-${NOW_S}`],
+    ['a register from before v2 after a BOM', `${BOM}${NAME}-${NOW_S}`],
+    ['a transfer from before v2 after a BOM', `${BOM}transfer:${NAME}-${OTHER_IDENTITY}`],
   ];
 
   it.each(forms)('recognizes %s', (_label, text) => {

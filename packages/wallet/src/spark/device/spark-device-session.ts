@@ -267,16 +267,20 @@ export class SparkDeviceSession {
    */
   async lightningAddress(): Promise<SparkLightningAddressState> {
     const keys = this.keys;
-    if (!keys) throw new WalletError('spark-session-not-running', 'The Spark session is not running');
+    const notRunning = () => new WalletError('spark-session-not-running', 'The Spark session is not running');
+    if (!keys) throw notRunning();
     const domain = this.lightningAddressDomain();
     if (!domain) return this.setAddress({ status: 'off' });
-    let row: WalletSparkLightningAddress;
+    const generation = this.generation;
+    let row: WalletSparkLightningAddress | undefined;
     try {
       row = await this.options.api.sparkLightningAddress(this.options.token);
     } catch (error) {
-      if (OFF_CODES.includes(codeOf(error) as string)) return this.setAddress({ status: 'off' });
-      throw error;
+      if (!OFF_CODES.includes(codeOf(error) as string)) throw error;
     }
+    // A `disconnect` or `connect` while the answer was on its way: it belongs to the keys of before, never kept.
+    if (generation !== this.generation) throw notRunning();
+    if (!row) return this.setAddress({ status: 'off' });
     if (row.status === 'registered') {
       const own = lightningAddressOf(domain, bytesToHex(keys.sparkIdentity().publicKey));
       return this.setAddress(

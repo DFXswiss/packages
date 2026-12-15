@@ -263,6 +263,8 @@ const IDENTITY = OWN.identityPublicKey;
 const PEER = vectors.vectors[1];
 const OTHER_DOMAIN = vectors.vectors[4];
 const text = (...fields: string[]) => fields.join('\n');
+/** The byte order mark U+FEFF (EF BB BF in UTF-8). */
+const BOM = String.fromCharCode(0xfeff);
 /** The register message of the device's own name, domain and description with a fresh timestamp. */
 const REGISTER = text('breez-lnurl:v2', 'register', OWN.domain, OWN.name, OWN.descriptionHash, String(NOW_S));
 /** A register that is right in itself for another domain: its name and description belong to that domain. */
@@ -305,6 +307,10 @@ const OTHER_LNURL_MESSAGES: [string, string][] = [
   ['an unregister from before v2', `unregister:${OWN.name}-${NOW_S}`],
   ['a recover or metadata read from before v2', `${IDENTITY}-${NOW_S}`],
   ['a transfer from before v2', `transfer:${OWN.name}-${PEER.identityPublicKey}`],
+  ['a register from before v2 after a BOM', `${BOM}${OWN.name}-${NOW_S}`],
+  ['an unregister from before v2 after a BOM', `${BOM}unregister:${OWN.name}-${NOW_S}`],
+  ['a recover or metadata read from before v2 after a BOM', `${BOM}${IDENTITY}-${NOW_S}`],
+  ['a transfer from before v2 after a BOM', `${BOM}transfer:${OWN.name}-${PEER.identityPublicKey}`],
 ];
 
 /** Every LNURL message form, the register included. */

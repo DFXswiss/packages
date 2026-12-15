@@ -12,7 +12,10 @@ import {
   SparkDeviceState,
   SparkSignOutcome,
 } from '../../spark/device/spark-device-session';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
 import { SparkSendMismatchError } from '../../spark/device/spark-send-check';
+import { lightningAddressOf } from '../../spark/lightning-address';
 import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
 import { SparkSdkUnavailableError } from '../../spark/loader';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '../../util/bytes';
@@ -25,6 +28,7 @@ import {
   fakeSigners,
   fakeWalletApi,
   KAT_IDENTITY,
+  KAT_MNEMONIC,
   katKeys,
   OTHER_IDENTITY,
 } from './fake-signers';
@@ -987,13 +991,40 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(session.lightningAddressState).toBeUndefined();
   });
 
-  it('works alike for a password session: no key beyond the key ring is needed', async () => {
-    // A password session and a PRF session both hand `connect` the key ring of the same seed (CONTRIBUTING.md,
-    // "Password wallets are equal to PRF wallets"); the address depends only on its Spark identity.
-    const { api, session } = await start({ env: 'prd' }, false);
-    await session.connect(katKeys());
-    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
-    await expect(session.lightningAddress()).resolves.toMatchObject({ status: 'registered' });
+  it('keeps no answer that arrives after disconnect', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    const answer = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(answer.promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
     await session.disconnect();
+    answer.resolve({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    expect(((await reading) as WalletError).code).toBe('spark-session-not-running');
+    expect(session.lightningAddressState).toBeUndefined();
+    expect(seen).toEqual([]);
+  });
+
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+  describe.each([
+    ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+    ['a password session', () => KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+  ])('with %s', (_session, ring) => {
+    it('shows the address of its own identity and no other', async () => {
+      const keys = ring();
+      const identity = bytesToHex(keys.sparkIdentity().publicKey);
+      const own = lightningAddressOf('dfx.swiss', identity);
+      const signers = fakeSigners(identity);
+      const { api, session } = await start({ env: 'prd', loader: fakeLoader(fakeModule(signers)) }, false);
+      await session.connect(keys);
+      api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: own });
+      await expect(session.lightningAddress()).resolves.toEqual({ status: 'registered', address: own });
+      // The generator point: an identity no wallet of these tests has.
+      const other = lightningAddressOf('dfx.swiss', addressVectors.vectors[3].identityPublicKey);
+      api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: other });
+      await expect(session.lightningAddress()).resolves.toEqual({ status: 'failed', errorCode: 'address-mismatch' });
+      await session.disconnect();
+    });
   });
 });

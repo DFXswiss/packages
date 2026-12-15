@@ -156,7 +156,7 @@ const LNURL_LEGACY_FORM = /^[^\s\p{Cc}]*-[^\s\p{Cc}]*$/u;
 
 /**
  * True when `bytes` are a message of the LNURL server in any form, the register included: bytes that start with
- * `breez-lnurl:` (also after a BOM), or valid UTF-8 in one of the forms from before version 2. The device refuses such
+ * `breez-lnurl:`, or valid UTF-8 in one of the forms from before version 2, each also after one leading BOM. The device refuses such
  * bytes on every call that signs caller-chosen bytes with the identity key, except the one register message of the job
  * `address`. Operator challenges and deposit or exit statements are binary protocol data with control bytes, never
  * such a text.
@@ -164,7 +164,8 @@ const LNURL_LEGACY_FORM = /^[^\s\p{Cc}]*-[^\s\p{Cc}]*$/u;
 export function isLnurlServerMessage(bytes: Uint8Array): boolean {
   const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   if (LNURL_PREFIX_BYTES.every((byte, index) => bytes[start + index] === byte)) return true;
-  const text = utf8Text(bytes);
+  // Without the leading BOM, as for the prefix: U+FEFF counts as white space and would hide an old form.
+  const text = utf8Text(bytes.subarray(start));
   return text !== undefined && LNURL_LEGACY_FORM.test(text);
 }
 
