@@ -30,6 +30,8 @@ interface CancelOptions {
   /** Where the PSBT really pays the refund. */
   payTo?: string;
   fee?: number;
+  /** The reported fee rate (default 3.6 sat/vB, the fee over 110 vB rounded up to 0.1). */
+  feeRate?: number;
   /** A second output to someone else. */
   extraOutput?: boolean;
   /** The witness UTXO understates the input by this many sats (the previous transaction stays the real one). */
@@ -38,7 +40,7 @@ interface CancelOptions {
 
 /**
  * A cancellation the way wallet-api builds it: the one input of the payment (100,000 sat on receive 0), one P2WPKH
- * output back to change 0, 392 sat fee (4 sat/vB for at most 110 vB).
+ * output back to change 0, 392 sat fee (3.6 sat/vB for at most 110 vB, rounded up to 0.1 sat/vB).
  */
 function serverCancel(options: CancelOptions = {}): WalletBitcoinCancelPrepare {
   const network = btcSignerNetwork('regtest');
@@ -66,7 +68,7 @@ function serverCancel(options: CancelOptions = {}): WalletBitcoinCancelPrepare {
     refundAddress: CHANGE0,
     refund,
     fee,
-    feeRate: 4,
+    feeRate: options.feeRate ?? 3.6,
     vsize: 110,
     originalFee: 282,
     originalAmount: 40_000,
@@ -117,10 +119,13 @@ describe('verifyBitcoinCancelPrepare', () => {
     ['another refund', (p) => ({ ...p, refund: 99_000 }), 'refund differs'],
     ['another output value', (p) => ({ ...p, outputs: [{ ...p.outputs[0], value: 1 }] }), 'refund differs'],
     ['another fee', (p) => ({ ...p, fee: 391 }), 'fee differs'],
-    ['a fractional rate', (p) => ({ ...p, feeRate: 3.5 }), 'Invalid reported fee rate'],
+    ['a rate off the 0.1 sat/vB steps', (p) => ({ ...p, feeRate: 3.55 }), 'Invalid reported fee rate'],
+    ['a rate below the relay minimum', (p) => ({ ...p, feeRate: 0.05 }), 'Invalid reported fee rate'],
     ['no rate', (p) => ({ ...p, feeRate: 0 }), 'Invalid reported fee rate'],
-    ['a rate as text', (p) => ({ ...p, feeRate: '4' as unknown as number }), 'Invalid reported fee rate'],
+    ['a rate as text', (p) => ({ ...p, feeRate: '3.6' as unknown as number }), 'Invalid reported fee rate'],
     ['a rate the fee exceeds', (p) => ({ ...p, feeRate: 3 }), 'does not fit the reported fee rate'],
+    ['a rate 0.1 below the fee', (p) => ({ ...p, feeRate: 3.5 }), 'does not fit the reported fee rate'],
+    ['a rate 0.1 above the rounded one', (p) => ({ ...p, feeRate: 3.7 }), 'higher than the fee pays'],
     ['a small vsize', (p) => ({ ...p, vsize: 100 }), 'does not fit the PSBT'],
     ['a large vsize', (p) => ({ ...p, vsize: 120 }), 'does not fit the PSBT'],
     ['no vsize', (p) => ({ ...p, vsize: 1.5 }), 'does not fit the PSBT'],
@@ -138,13 +143,27 @@ describe('verifyBitcoinCancelPrepare', () => {
   });
 
   it('refuses a reported fee rate the fee does not pay, and a fee above the rate for the reported vsize', () => {
-    // 392 sat for 110 vB is 3.6 sat/vB: reported as 4; 5 is more than the fee pays.
+    // 392 sat for 110 vB is 3.56 sat/vB: reported as 3.6; 5 (or the old whole 4) is more than the fee pays.
     expect(cancelMessage((p) => ({ ...p, feeRate: 5 }))).toContain('higher than the fee pays');
+    expect(cancelMessage((p) => ({ ...p, feeRate: 4 }))).toContain('higher than the fee pays');
     // 438 sat fits 4 sat/vB for the estimated 110 vB, but not for the reported 109 vB.
-    expect(() => verifyBitcoinCancelPrepare(ring(), { ...serverCancel({ fee: 438 }), vsize: 109 }, EXPECTED)).toThrow(
+    expect(() =>
+      verifyBitcoinCancelPrepare(ring(), { ...serverCancel({ fee: 438, feeRate: 4 }), vsize: 109 }, EXPECTED),
+    ).toThrow('does not fit the reported fee rate');
+    expect(verifyBitcoinCancelPrepare(ring(), serverCancel({ fee: 438, feeRate: 4 }), EXPECTED).fee).toBe(438n);
+  });
+
+  it('accepts the cancellation of a payment of 0.1 sat/vB at its fee plus 0.1 sat/vB for its own size', () => {
+    // wallet-api: a payment of 141 vB paid 15 sat; the replacement pays 15 + ceil(0.1 × 110) = 26 sat for at most
+    // 110 vB, 0.236 sat/vB, reported as 0.3.
+    const cancel = { ...serverCancel({ fee: 26, feeRate: 0.3 }), originalFee: 15 };
+    expect(verifyBitcoinCancelPrepare(ring(), cancel, EXPECTED).fee).toBe(26n);
+    expect(() => verifyBitcoinCancelPrepare(ring(), { ...cancel, feeRate: 0.2 }, EXPECTED)).toThrow(
       'does not fit the reported fee rate',
     );
-    expect(verifyBitcoinCancelPrepare(ring(), serverCancel({ fee: 438 }), EXPECTED).fee).toBe(438n);
+    expect(() => verifyBitcoinCancelPrepare(ring(), { ...cancel, feeRate: 0.4 }, EXPECTED)).toThrow(
+      'higher than the fee pays',
+    );
   });
 
   it('refuses a fee above the limit this device sets', () => {

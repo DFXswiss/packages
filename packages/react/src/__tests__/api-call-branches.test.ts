@@ -188,7 +188,7 @@ describe('useApi responses', () => {
       userMessage: undefined,
     });
 
-    // FeeRateOutOfRange (feature customFeeRate of wallet-api) keeps the integer bounds of a custom fee rate.
+    // FeeRateOutOfRange (feature customFeeRate of wallet-api) keeps the bounds of a custom fee rate, 0.1 sat/vB steps.
     mockFetch.mockResolvedValueOnce(
       response({
         ok: false,
@@ -199,18 +199,18 @@ describe('useApi responses', () => {
           code: 'FeeRateOutOfRange',
           retryable: false,
           userMessage: 'Not possible.',
-          min: 1,
-          max: 15,
+          min: 0.1,
+          max: 12.5,
         }),
       }),
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
       code: 'FeeRateOutOfRange',
-      min: 1,
-      max: 15,
+      min: 0.1,
+      max: 12.5,
     });
     mockFetch.mockResolvedValueOnce(
-      response({ ok: false, status: 422, json: async () => ({ statusCode: 422, message: 'x', min: 1.5, max: '9' }) }),
+      response({ ok: false, status: 422, json: async () => ({ statusCode: 422, message: 'x', min: '1', max: '9' }) }),
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 

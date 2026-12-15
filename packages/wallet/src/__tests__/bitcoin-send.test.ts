@@ -375,8 +375,41 @@ describe('BitcoinSend', () => {
   it('refuses an invalid explicit fee rate before calling the server', async () => {
     const api = fakeApi(serverPrepare());
     const send = sender(api);
-    await expect(send.prepare({ ...PARAMS, feeRateSatPerVb: 0.5 })).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    for (const feeRateSatPerVb of [0, 0.05, 0.15, 1000.1, Number.NaN]) {
+      await expect(send.prepare({ ...PARAMS, feeRateSatPerVb })).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    }
     expect(api.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  it('prepares with an explicit fee rate below 1 sat/vB and checks the fee in 0.1 sat/vB steps', async () => {
+    // One input, one output: 110 vB. 0.1 sat/vB pays ceil(11) = 11 sat, 0.2 pays 22, 0.3 pays 33.
+    for (const [rate, fee] of [
+      [0.1, 11],
+      [0.2, 22],
+      [0.3, 33],
+    ]) {
+      const api = fakeApi(singlePrepare({ fee, feeRate: rate }));
+      const prepared = await sender(api).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: rate });
+      expect(api.bitcoinPrepare).toHaveBeenCalledWith(
+        'BitcoinRegtest',
+        expect.objectContaining({ feeRateSatPerVb: rate }),
+        undefined,
+      );
+      expect(prepared.feeRate).toEqual({ satPerVb: rate, exact: true });
+      expect(prepared.summary.fee).toBe(BigInt(fee));
+    }
+    // A fee below the rate for the vsize, or above it, is still refused.
+    for (const fee of [9, 13]) {
+      const api = fakeApi(singlePrepare({ fee, feeRate: 0.1 }));
+      await expect(sender(api).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 0.1 })).rejects.toMatchObject({
+        code: 'prepare-mismatch',
+      });
+    }
+    // Another rate than the requested one is refused as well.
+    const other = fakeApi(singlePrepare({ fee: 22, feeRate: 0.2 }));
+    await expect(sender(other).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 0.1 })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
   });
 
   it('requires a confirm callback', async () => {
@@ -552,7 +585,7 @@ describe('BitcoinSend', () => {
   });
 
   it('accepts a fees() class rate above 1000 sat/vB and bounds the fee by it, not by 1000', async () => {
-    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 1..1000.
+    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 0.1..1000.
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
@@ -574,22 +607,45 @@ describe('BitcoinSend', () => {
       code: 'prepare-mismatch',
     });
 
-    // The explicit request rate stays limited to 1..1000, before the server is called.
+    // The explicit request rate stays limited to 0.1..1000, before the server is called.
     const explicit = fakeApi(singlePrepare({ fee: 132_000, feeRate: 1200, input: 1_000_000 }));
     const tooHigh = sender(explicit).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 1001 });
     await expect(tooHigh).rejects.toMatchObject({ code: 'invalid-fee-rate' });
     expect(explicit.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
-  it('refuses a fractional fees() class rate', async () => {
-    const api = fakeApi(serverPrepare());
-    api.bitcoinFees.mockResolvedValueOnce({
-      blockchain: 'BitcoinRegtest',
-      source: 'sync',
-      unit: 'sat/vB',
-      rates: { fast: 5, normal: 2.5, slow: 1 },
+  it('refuses a fees() class rate that is no multiple of 0.1 sat/vB', async () => {
+    for (const normal of [2.55, 0.05, 0]) {
+      const api = fakeApi(serverPrepare());
+      api.bitcoinFees.mockResolvedValueOnce({
+        blockchain: 'BitcoinRegtest',
+        source: 'sync',
+        unit: 'sat/vB',
+        rates: { fast: 5, normal, slow: 0.1 },
+      });
+      await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
+    }
+  });
+
+  it('bounds the fee by a fees() class rate below 1 sat/vB', async () => {
+    const quiet = (api: ReturnType<typeof fakeApi>) =>
+      api.bitcoinFees.mockResolvedValue({
+        blockchain: 'BitcoinRegtest',
+        source: 'sync',
+        unit: 'sat/vB',
+        rates: { fast: 2.5, normal: 0.7, slow: 0.2 },
+      });
+    const honest = fakeApi(singlePrepare({ fee: 22, feeRate: 0.2 }));
+    quiet(honest);
+    const prepared = await sender(honest).prepare({ ...SINGLE_PARAMS, feeRate: 'slow' });
+    expect(prepared.feeRate).toEqual({ satPerVb: 0.2, exact: false });
+    expect(prepared.summary.fee).toBe(22n);
+    // 0.3 sat/vB is above the slow class of 0.2.
+    const above = fakeApi(singlePrepare({ fee: 33, feeRate: 0.3 }));
+    quiet(above);
+    await expect(sender(above).prepare({ ...SINGLE_PARAMS, feeRate: 'slow' })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
     });
-    await expect(sender(api).prepare(PARAMS)).rejects.toMatchObject({ code: 'invalid-fee-rate' });
   });
 
   it('retries a lost submit answer with the same prepareId and never prepares again', async () => {
