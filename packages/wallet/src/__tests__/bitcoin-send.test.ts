@@ -982,22 +982,32 @@ describe('BitcoinSend', () => {
 
   // CONTRIBUTING "Password wallets are equal to PRF wallets", item 5: the sale needs no key, so a PRF session and a
   // password session (the ring of the seed its password opens, as `ring()` of these fixtures) name it alike.
-  it.each([
-    ['a PRF session', prfRing],
-    ['a password session', ring],
-  ])('names the DFX sale of a payment in the prepare with %s, and none for an ordinary one', async (_, keys) => {
-    const sale = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
-    const send = (api: ReturnType<typeof fakeApi>) =>
-      new BitcoinSend({ api: api as unknown as WalletApi, keys: keys(), submitBackoffMs: () => 0, now: NOW });
-    // The fixtures' prepare pays from the password ring's addresses: the PRF ring refuses it after the request was made,
-    // which is all this test reads.
+  const SALE = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+  const sendWith = (api: ReturnType<typeof fakeApi>, keys: KeyRing) =>
+    new BitcoinSend({ api: api as unknown as WalletApi, keys, submitBackoffMs: () => 0, now: NOW });
+
+  it('prepares a payment of a sale with a password session, and names the sale only then', async () => {
     const api = fakeApi(serverPrepare());
-    await send(api).prepare({ ...PARAMS, sale }).catch(() => undefined);
-    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale }), undefined);
+    const prepared = await sendWith(api, ring()).prepare({ ...PARAMS, sale: SALE });
+    expect(prepared.request).toMatchObject({ sale: SALE });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale: SALE }), undefined);
 
     const ordinary = fakeApi(serverPrepare());
-    await send(ordinary).prepare(PARAMS).catch(() => undefined);
+    await sendWith(ordinary, ring()).prepare(PARAMS);
     expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('sale');
+  });
+
+  it('names the sale with a PRF session alike, and checks the answer against that ring as for any payment', async () => {
+    // The fixtures' server prepare spends the password ring's coins, so the PRF ring refuses that answer with the same
+    // check as every payment (prepare-mismatch); the request it sent named the sale exactly as the password session's.
+    const api = fakeApi(serverPrepare());
+    await expect(sendWith(api, prfRing()).prepare({ ...PARAMS, sale: SALE })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale: SALE }), undefined);
+    const passwordRequest = fakeApi(serverPrepare());
+    await sendWith(passwordRequest, ring()).prepare({ ...PARAMS, sale: SALE });
+    expect(api.bitcoinPrepare.mock.calls[0][1]).toEqual(passwordRequest.bitcoinPrepare.mock.calls[0][1]);
   });
 
   it('refuses a prepared fee above maxFee', async () => {
