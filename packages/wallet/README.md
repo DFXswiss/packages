@@ -703,7 +703,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
 before anything is sent:
 
-- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+- `addAddresses(addresses, { name? })` and `addExtendedKey(key, scriptType?, { name? })` add watch-only wallets; with
+  wallet-api's switch `walletNames` the name is stored there with the wallet (it is ignored while the switch is off).
+  `parseExtendedPublicKey`
   takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
   type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
   all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
@@ -711,9 +713,10 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
-- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
-  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
-  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+- `addDescriptor(descriptor, { name? })` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`,
+  `sh(wpkh)`, `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api
+  takes them), checked first by `parseAccountDescriptor`; `name` as for `addExtendedKey` (sent only when given, an xpub
+  wallet that exists already keeps its name). A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
   sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
   the checksum of the input is checked as written
   (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
@@ -728,8 +731,12 @@ before anything is sent:
 - `addSeed({ mnemonic, passphrase?, name })` adds BIP-39 recovery words through the flow of `ImportedWallets.add`
   (encrypted here under the session's PRF or password key, four account descriptors registered). Pass `env` (and
   `regtestEnvs`) in the deps on regtest, as for `ImportedWallets`.
-- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
-  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+- `list()` answers every wallet with its name: a seed or private-key wallet's from its ciphertext when this session can
+  decrypt it, an `address` or `xpub` wallet's as wallet-api stores it (switch `walletNames`; null without one and
+  while the switch is off). `rename(id, name)` sets or clears (null) the name of an `address` or `xpub` wallet on
+  wallet-api; a refused name throws `invalid-wallet-name`, a seed or private-key wallet `wallet-name-not-supported`
+  (its name stays inside its ciphertext). `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is
+  not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
@@ -751,6 +758,15 @@ never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed 
 `wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
 or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
 when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
+
+### Opaque history ids
+
+With wallet-api's switch `opaqueHistoryIds` every entry of the merged history has an opaque id (`h-` and 22 base64url
+characters) that does not reveal the txid, and every row of the Bitcoin and Ultra account answers (`history`,
+`outgoing`, `unresolvedPayment`) and both submit answers carry it as `historyId`. `BitcoinSend` hands these answers to
+the app unchanged (`account`, `receiveAccount`, `outcome`, `submit`, `send`, `cancelPayment`), so the app opens the
+entry of a payment with `WalletApi.historyEntry(historyId)`. Read `historyId` as optional: it is absent while the
+switch is off and from an older wallet-api; then the entry has its old id.
 
 ## Local storage
 
