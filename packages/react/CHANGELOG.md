@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.23...@dfx.swiss/react@1.12.0-beta.24) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept fractional fee rates below 1 sat/vB ([#345](https://github.com/DFXswiss/packages/issues/345)) ([251e477](https://github.com/DFXswiss/packages/commit/251e477af7bbab7bcb62cf2b8862a053bd025984))
+
 # [1.12.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.22...@dfx.swiss/react@1.12.0-beta.23) (2026-12-14)
 
 **Note:** Version bump only for package @dfx.swiss/react

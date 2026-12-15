@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.27...@dfx.swiss/wallet@1.0.0-beta.28) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept fractional fee rates below 1 sat/vB ([#345](https://github.com/DFXswiss/packages/issues/345)) ([251e477](https://github.com/DFXswiss/packages/commit/251e477af7bbab7bcb62cf2b8862a053bd025984))
+
 # [1.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.26...@dfx.swiss/wallet@1.0.0-beta.27) (2026-12-14)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
