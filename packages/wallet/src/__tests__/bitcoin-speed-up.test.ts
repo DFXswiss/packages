@@ -516,6 +516,11 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     ['another input count', (p) => ({ ...p, inputs: [...p.inputs, p.inputs[0]] }), 'inputs differ'],
     ['no input list', (p) => ({ ...p, inputs: undefined as unknown as typeof p.inputs }), 'inputs differ'],
     ['another outpoint', (p) => ({ ...p, inputs: [{ ...p.inputs[0], vout: 2 }] }), 'not the reported outpoint'],
+    [
+      'another txid of an outpoint',
+      (p) => ({ ...p, inputs: [{ ...p.inputs[0], txid: 'e'.repeat(64) }] }),
+      'not the reported outpoint',
+    ],
     ['another value', (p) => ({ ...p, inputs: [{ ...p.inputs[0], value: 99_999 }] }), 'has another value'],
     ['another key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: receive(R, 1) }] }), 'not held by the key'],
     ['a foreign key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: OTHER }] }), 'not held by the key'],
@@ -545,11 +550,28 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
     ['a small vsize', (p) => ({ ...p, vsize: 100 }), 'does not fit the PSBT'],
     ['a large vsize', (p) => ({ ...p, vsize: 200 }), 'does not fit the PSBT'],
     ['no vsize', (p) => ({ ...p, vsize: 1.5 }), 'does not fit the PSBT'],
+    ['a fractional vsize within the estimate', (p) => ({ ...p, vsize: p.vsize - 0.5 }), 'does not fit the PSBT'],
+    [
+      'a rate below what the fee pays for the reported vsize',
+      (p) => ({ ...p, vsize: estimateBitcoinVsize(describeBitcoinPsbt(R, p.psbt)).min - 1 }),
+      'does not fit the fee and the vsize',
+    ],
     ['a rate off the steps', (p) => ({ ...p, feeRate: 10.05 }), 'Invalid reported fee rate'],
     ['a rate below the requested', (p) => ({ ...p, feeRate: 9.9 }), 'below the requested rate'],
     ['a rate the fee does not pay', (p) => ({ ...p, feeRate: 10.1 }), 'does not fit the fee and the vsize'],
   ])('refuses %s', (_case, change, message) => {
     expectRefusal(outgoing(change), message);
+  });
+
+  it('refuses a remainder in the fee that is no whole sat count or not below 294 sat, also without change', () => {
+    const noChange = serverSpeedUp(R, { noChange: true });
+    const expected = { ...OUT, txid: noChange.replacesTxid };
+    for (const changeAddedToFee of [0.5, 294, Number.NaN]) {
+      expectRefusal(
+        () => verifyBitcoinSpeedUpPrepare(R, { ...noChange, changeAddedToFee }, expected),
+        `Invalid changeAddedToFee: ${changeAddedToFee}`,
+      );
+    }
   });
 
   it('accepts a chain of one, two and three versions from the named payment to the replaced one', () => {
@@ -1187,6 +1209,11 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
     [
       'another reported output',
       (p) => ({ ...p, outputs: [{ ...p.outputs[0], address: receive(R, 2) }] }),
+      'does not pay the offered address',
+    ],
+    [
+      'another destination reported for the output',
+      (p) => ({ ...p, destination: receive(R, 2), outputs: [{ ...p.outputs[0], address: receive(R, 2) }] }),
       'does not pay the offered address',
     ],
     ['another output value', (p) => ({ ...p, outputs: [{ ...p.outputs[0], value: 1 }] }), 'differs from the reported'],
