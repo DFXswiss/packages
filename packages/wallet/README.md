@@ -770,14 +770,15 @@ the app decides whether it offers the login.
   an unknown address, and any other stored value would tell that an account exists.
   - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
     an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
-    loginProof, walletName? }` and sets up the seed with `PasswordWallet.create(password)` (`POST /v1/wallet/seed`).
+    loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+    (`POST /v1/wallet/seed`).
     409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
     signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
   - `login({ email, password })` sends `POST /v1/wallet/email/prelogin` `{ email }` (the parameters; fake ones for an
-    unknown address), then `POST /v1/wallet/email/login` `{ email, loginProof }`, and opens the seed with
-    `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an unknown
-    address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure after the
-    sign-in signs the session out.
+    unknown address), then `POST /v1/wallet/email/login` `{ email, loginProof, confirmPublicKey }`, and opens the
+    seed with `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an
+    unknown address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure
+    after the sign-in signs the session out.
   - Every e-mail route answers 200. Refusals come as `ApiException` with `code`; a refusal to wait (429
     `EmailLoginRateLimited`, `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`, 503
     `ChallengeLockBusy`) also carries `retryAfter`, whole seconds until the request may be sent again. wallet-api applies
@@ -798,13 +799,14 @@ the app decides whether it offers the login.
   - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
     `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
     `slot-auth-failed` before anything is sent), then sends the current login proof as the step-up, a new proof under
-    fresh parameters and the new slots at once (`POST /v1/wallet/email/password` `{ loginProof, kdf, newLoginProof,
-    slots }`). 401 `EmailLoginFailed` and 409 `PassphraseSlotsMismatch` stand; a lock meanwhile ends it with
-    `wallet-locked`.
-- Nothing of the password, the Argon2id output or a key leaves the device or is logged: the requests carry the
-  normalised address, the Argon2id parameters, the proofs and the ciphertexts (`secret-boundary.test.ts`). The public
-  routes (prelogin, register, login) carry no token. There is no reset of a lost password: the recovery words restore
-  the wallet.
+    fresh parameters, the public key of the new confirmation key and the new slots at once
+    (`POST /v1/wallet/email/password` `{ loginProof, kdf, newLoginProof, newConfirmPublicKey, slots }`). 401
+    `EmailLoginFailed` and 409 `PassphraseSlotsMismatch` stand; a lock meanwhile ends it with `wallet-locked`.
+- Nothing of the password, the Argon2id output or a private key leaves the device or is logged: the requests carry the
+  normalised address, the Argon2id parameters, the proofs, the confirmation public key (`confirmPublicKey`,
+  `newConfirmPublicKey`), the confirmation signature (`confirmation.signature`) and the ciphertexts
+  (`secret-boundary.test.ts`). The public routes (prelogin, register, login) carry no token. There is no reset of a
+  lost password: the recovery words restore the wallet.
 - Confirming: an e-mail session has no passkey, so the passkey confirmation (`WalletApiAuth.transactionConfirmation`,
   `deviceConfirmation`) answers `credential-required` for it. Wherever the wallet asks for a passkey to confirm
   (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
