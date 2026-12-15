@@ -9,7 +9,7 @@ import type {
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitResponse,
-  WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
 } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
@@ -156,7 +156,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
    * had one: `submit(error.prepared, error.signed, { confirmation: error.confirmation })` sends it again, so the same
    * signed payment needs no second ceremony.
    */
-  readonly confirmation?: WalletTransactionConfirmation;
+  readonly confirmation?: WalletSubmitConfirmation;
 
   constructor(
     code: 'submit-unknown' | 'submit-refused',
@@ -168,7 +168,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
       cause?: unknown;
       response?: WalletBitcoinSubmitResponse;
       refusal?: WalletApiRefusal;
-      confirmation?: WalletTransactionConfirmation;
+      confirmation?: WalletSubmitConfirmation;
     },
   ) {
     super(code, message, options?.cause !== undefined ? { cause: options.cause } : undefined);
@@ -191,7 +191,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
  */
 export type TransactionConfirmer = (
   payment: ConfirmableBitcoinPayment,
-) => Promise<WalletTransactionConfirmation | undefined>;
+) => Promise<WalletSubmitConfirmation | undefined>;
 
 /** The prepared payment a passkey confirmation is bound to: its blockchain, `prepareId` and the txid of what is signed. */
 export interface ConfirmableBitcoinPayment {
@@ -428,16 +428,14 @@ export class BitcoinSend {
    * released (the app cancels while the passkey dialog is open), or when a later call for the same `prepareId` starts,
    * records nothing when it resolves: it throws `send-cancelled` and nothing may be signed.
    */
-  async transactionConfirmation(
-    prepared: SubmittableBitcoinPayment,
-  ): Promise<WalletTransactionConfirmation | undefined> {
+  async transactionConfirmation(prepared: SubmittableBitcoinPayment): Promise<WalletSubmitConfirmation | undefined> {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
     const { prepareId } = prepared.prepare;
     // The mark of this run of the gate: only the run that still holds it when the gate resolves records its success.
     const mark = {};
     let txid: string;
-    let confirmation: WalletTransactionConfirmation | undefined;
+    let confirmation: WalletSubmitConfirmation | undefined;
     try {
       txid = bitcoinPsbtTxid(prepared.prepare.psbt);
       if (txid !== prepared.prepare.txid.toLowerCase()) {
@@ -529,7 +527,7 @@ export class BitcoinSend {
   async submit<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>(
     prepared: P,
     signed: SignedBitcoinTransaction,
-    submitOptions?: { outcomeUnknown?: boolean; confirmation?: WalletTransactionConfirmation },
+    submitOptions?: { outcomeUnknown?: boolean; confirmation?: WalletSubmitConfirmation },
   ): Promise<WalletBitcoinSubmitResponse> {
     const attempts = Math.max(1, Math.floor(this.options.submitAttempts ?? 6));
     const backoff = this.options.submitBackoffMs ?? ((attempt: number) => Math.min(500 * 2 ** attempt, 8000));
