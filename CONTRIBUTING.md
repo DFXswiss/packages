@@ -330,7 +330,11 @@ every initial held fork `pull_request` run. `dfx pr guard` is
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
-The author report runs the same four Lerna tasks that job runs at full scope,
+The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
+request needs no author local-CI report: the guard records the reason `public
+repository`, and the required GitHub check of `lifecycle.required_checks` is the
+Ready gate. The reviews, the required check and a pull request without conflict
+stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
