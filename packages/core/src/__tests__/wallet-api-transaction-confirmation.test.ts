@@ -7,7 +7,7 @@ import {
   type WalletApiErrorCode,
   type WalletEmailConfirmationKeyParameters,
   type WalletEmailTransactionConfirmation,
-  type WalletPasskeyTransactionConfirmation,
+  type WalletSubmitConfirmation,
   type WalletTransactionConfirmation,
   type WalletTransactionConfirmationBeginResponse,
 } from '../index';
@@ -25,7 +25,7 @@ const confirmation: WalletTransactionConfirmation = {
     type: 'public-key',
     response: { clientDataJSON: 'c', authenticatorData: 'a', signature: 's' },
     clientExtensionResults: {},
-  } as WalletPasskeyTransactionConfirmation['response'],
+  } as WalletTransactionConfirmation['response'],
 };
 // The confirmation of an e-mail account: an Ed25519 signature instead of an assertion, on the same submit field.
 const emailConfirmation: WalletEmailTransactionConfirmation = { challengeId: 'challenge-id', signature: 'c2ln' };
@@ -101,7 +101,10 @@ describe('WalletApi transaction confirmation', () => {
       url: 'wallet/ultra/BitcoinRegtest/submit',
       data: { preparedId: 'p', psbt: 'cHNidA==', confirmation },
     });
-    const both: WalletTransactionConfirmation[] = [confirmation, emailConfirmation];
+    // WalletTransactionConfirmation stays the passkey shape: its `response` is read without narrowing.
+    expect(confirmation.response.id).toBe('credential');
+    // Both shapes go in the same submit field (WalletSubmitConfirmation).
+    const both: WalletSubmitConfirmation[] = [confirmation, emailConfirmation];
     await api.bitcoinSubmit(
       'BitcoinRegtest',
       { prepareId: 'p', transactionHex: '00', confirmation: both[1] },

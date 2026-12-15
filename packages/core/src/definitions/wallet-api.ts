@@ -1216,7 +1216,7 @@ export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, Wallet
  * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
  * answers 410).
  */
-export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletTransactionConfirmation } & (
+export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletSubmitConfirmation } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
   | { transactionHex?: never; psbt?: never }
@@ -1262,7 +1262,7 @@ export interface WalletEmailConfirmationKeyParameters {
  * `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); a repeat of a payment it queued already and
  * a submit without a signed transaction need none. While it is off, wallet-api ignores it.
  */
-export interface WalletPasskeyTransactionConfirmation {
+export interface WalletTransactionConfirmation {
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
@@ -1281,8 +1281,13 @@ export interface WalletEmailTransactionConfirmation {
   signature: string;
 }
 
-/** `confirmation` of a signed submit: a passkey assertion, or the signature of an e-mail account. */
-export type WalletTransactionConfirmation = WalletPasskeyTransactionConfirmation | WalletEmailTransactionConfirmation;
+/**
+ * `confirmation` of a signed submit (Bitcoin and DFX Ultra): the passkey assertion ({@link WalletTransactionConfirmation},
+ * what `WalletApiAuth.transactionConfirmation` answers) or the signature of an e-mail account
+ * ({@link WalletEmailTransactionConfirmation}). A name of its own, so `WalletTransactionConfirmation` stays the passkey
+ * shape.
+ */
+export type WalletSubmitConfirmation = WalletTransactionConfirmation | WalletEmailTransactionConfirmation;
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -2125,8 +2130,11 @@ export interface WalletUltraCombineResponse {
 export interface WalletUltraSubmitRequest {
   preparedId: string;
   psbt: string;
-  /** The passkey confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`). */
-  confirmation?: WalletTransactionConfirmation;
+  /**
+   * The confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`): a passkey
+   * assertion, or the signature of an e-mail account.
+   */
+  confirmation?: WalletSubmitConfirmation;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------
