@@ -195,6 +195,16 @@ CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
    creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
    the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
    difference needs a decision of the owner, written into this section.
+
+   Decision of the owner of 2026-12-15, in his words: "wenn ich eine transaktion mache, will ich
+   immer mit passkey bestätigen müssen, bei passkey ohne PRF soll Passkey alleine reichen" (every
+   transaction is confirmed with the passkey; for a passkey without PRF the passkey alone is
+   enough). So the passkey confirmation of a transaction (`BitcoinSend`'s `confirmTransaction`,
+   `WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, wallet-api feature
+   `transactionPasskeyConfirmation`) is the same passkey ceremony for a PRF session and a password
+   session: a password session does not take its password for it while the wallet is open. This
+   differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
+   the password") for this confirmation only; the ceremony opens no secret and asks no PRF output.
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.

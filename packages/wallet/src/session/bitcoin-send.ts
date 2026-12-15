@@ -9,6 +9,7 @@ import type {
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
@@ -149,6 +150,12 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
   readonly response?: WalletBitcoinSubmitResponse;
   /** wallet-api's refusal with its user message and retry hint, when wallet-api sent one. */
   readonly refusal?: WalletApiRefusal;
+  /**
+   * The passkey confirmation the payment was signed after ({@link BitcoinSendCommonOptions.confirmTransaction}), when it
+   * had one: `submit(error.prepared, error.signed, { confirmation: error.confirmation })` sends it again, so the same
+   * signed payment needs no second ceremony.
+   */
+  readonly confirmation?: WalletTransactionConfirmation;
 
   constructor(
     code: 'submit-unknown' | 'submit-refused',
@@ -156,13 +163,30 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
     /** A payment (`PreparedBitcoinSend`) or a cancellation (`PreparedBitcoinCancel`). */
     readonly prepared: P,
     readonly signed: SignedBitcoinTransaction,
-    options?: { cause?: unknown; response?: WalletBitcoinSubmitResponse; refusal?: WalletApiRefusal },
+    options?: {
+      cause?: unknown;
+      response?: WalletBitcoinSubmitResponse;
+      refusal?: WalletApiRefusal;
+      confirmation?: WalletTransactionConfirmation;
+    },
   ) {
     super(code, message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.response = options?.response;
     this.refusal = options?.refusal;
+    this.confirmation = options?.confirmation;
   }
 }
+
+/**
+ * The passkey confirmation of one prepared payment (wallet-api feature `transactionPasskeyConfirmation`): runs after the
+ * user confirmed the final review and before anything is signed, and answers the `confirmation` wallet-api checks at
+ * submit (`WalletApiAuth.transactionConfirmation`), or `undefined` when there is none to send (a confirmation of this
+ * device alone while wallet-api's feature is off). A rejection stops the payment: nothing is signed and the prepared
+ * payment is released.
+ */
+export type TransactionConfirmer = (
+  payment: SubmittableBitcoinPayment,
+) => Promise<WalletTransactionConfirmation | undefined>;
 
 /** What `sign` and `submit` need of a prepared payment or cancellation. */
 export interface SubmittableBitcoinPayment {
@@ -191,6 +215,12 @@ interface BitcoinSendCommonOptions {
   submitBackoffMs?: (attempt: number) => number;
   /** Clock for the prepare expiry (default `Date.now`). */
   now?: () => number;
+  /**
+   * The gate of every payment this instance signs ({@link TransactionConfirmer}): `send()` and `cancelPayment()` run it
+   * after `confirm` said yes and before they sign; a rejection releases the prepared payment and signs nothing, and its
+   * answer goes to wallet-api with the signed payment. Without it, nothing changes.
+   */
+  confirmTransaction?: TransactionConfirmer;
 }
 
 /** The passkey wallet (and an opened imported seed): the key ring of this device signs. */
@@ -352,6 +382,27 @@ export class BitcoinSend {
   }
 
   /**
+   * The passkey gate of one prepared payment ({@link BitcoinSendCommonOptions.confirmTransaction}), as `send()` and
+   * `cancelPayment()` run it after the review and before they sign; another flow that signs a prepared payment of
+   * wallet-api (for example a speed-up) calls it the same way:
+   * `const confirmation = await send.transactionConfirmation(prepared)`, then signs and passes
+   * `{ confirmation }` to {@link submit}. `undefined` without a gate. When the gate rejects, the prepared payment is
+   * released on wallet-api and the rejection is thrown: nothing may be signed then.
+   */
+  async transactionConfirmation(
+    prepared: SubmittableBitcoinPayment,
+  ): Promise<WalletTransactionConfirmation | undefined> {
+    const gate = this.options.confirmTransaction;
+    if (!gate) return undefined;
+    try {
+      return await gate(prepared);
+    } catch (error) {
+      await this.release(prepared.prepare.prepareId);
+      throw error;
+    }
+  }
+
+  /**
    * Signs the verified PSBT locally with `keys`; the signed transaction must have the prepared txid. With a `signer`
    * it throws `async-signer`: use {@link signAsync}.
    */
@@ -393,26 +444,32 @@ export class BitcoinSend {
    *
    * Unknown outcomes are remembered per `prepareId` in this instance. When resuming with a new instance (e.g.
    * after a reload), pass `{ outcomeUnknown: true }` if an earlier attempt ended in `submit-unknown`.
+   *
+   * `confirmation`: the passkey confirmation the payment was signed after ({@link transactionConfirmation}); every
+   * attempt sends the same one, and a {@link BitcoinSubmitError} keeps it for the next `submit()` of the same payment,
+   * which needs no second ceremony (wallet-api answers a payment it queued already without one).
    */
   async submit<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>(
     prepared: P,
     signed: SignedBitcoinTransaction,
-    submitOptions?: { outcomeUnknown?: boolean },
+    submitOptions?: { outcomeUnknown?: boolean; confirmation?: WalletTransactionConfirmation },
   ): Promise<WalletBitcoinSubmitResponse> {
     const attempts = Math.max(1, Math.floor(this.options.submitAttempts ?? 6));
     const backoff = this.options.submitBackoffMs ?? ((attempt: number) => Math.min(500 * 2 ** attempt, 8000));
     const now = this.options.now ?? Date.now;
     const expiresAt = Date.parse(prepared.prepare.expiresAt);
     const prepareId = prepared.prepare.prepareId;
+    const confirmation = submitOptions?.confirmation;
     if (submitOptions?.outcomeUnknown === true) this.unknownOutcomes.add(prepareId);
     let outcomeUnknown = this.unknownOutcomes.has(prepareId);
+    const kept = confirmation ? { confirmation } : {};
 
     for (let attempt = 0; ; attempt++) {
       let result: WalletBitcoinSubmitResponse;
       try {
         result = await this.options.api.bitcoinSubmit(
           prepared.blockchain,
-          { prepareId, transactionHex: signed.hex },
+          { prepareId, transactionHex: signed.hex, ...kept },
           this.options.token,
         );
       } catch (error) {
@@ -425,6 +482,7 @@ export class BitcoinSend {
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
             cause: error,
             refusal,
+            ...kept,
           });
         }
         // A retryable refusal on a status this loop does not retry (409 `PaymentUnresolved`) says nothing about an
@@ -435,7 +493,7 @@ export class BitcoinSend {
             refusal.userMessage,
             prepared,
             signed,
-            { cause: error, refusal },
+            { cause: error, refusal, ...kept },
           );
         }
         if (status !== undefined && !retryable) {
@@ -444,6 +502,7 @@ export class BitcoinSend {
           if (!outcomeUnknown) {
             throw new BitcoinSubmitError('submit-refused', 'wallet-api refused the transaction', prepared, signed, {
               cause: error,
+              ...kept,
             });
           }
           throw new BitcoinSubmitError(
@@ -451,7 +510,7 @@ export class BitcoinSend {
             'The transaction may have been broadcast; submit it again, do not prepare a new one',
             prepared,
             signed,
-            { cause: error },
+            { cause: error, ...kept },
           );
         }
         // Network error, 5xx or anything that is not an API answer: the server may have broadcast it.
@@ -465,7 +524,7 @@ export class BitcoinSend {
             'The transaction may have been broadcast; submit it again, do not prepare a new one',
             prepared,
             signed,
-            { cause: error },
+            { cause: error, ...kept },
           );
         }
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -478,7 +537,7 @@ export class BitcoinSend {
           `wallet-api accepted the submit but reported another transaction id; look for ${signed.txid} on chain`,
           prepared,
           signed,
-          { response: result },
+          { response: result, ...kept },
         );
       }
       this.unknownOutcomes.delete(prepareId);
@@ -515,6 +574,8 @@ export class BitcoinSend {
       await this.release(prepared.prepare.prepareId);
       throw new WalletError('send-cancelled', 'The payment was not confirmed');
     }
+    // The passkey gate, after the review and before the signature: a rejection released the payment, nothing is signed.
+    const confirmation = await this.transactionConfirmation(prepared);
     let signed: SignedBitcoinTransaction;
     try {
       signed = this.options.keys ? this.sign(prepared) : await this.signAsync(prepared);
@@ -523,7 +584,9 @@ export class BitcoinSend {
       await this.release(prepared.prepare.prepareId);
       throw error;
     }
-    const result = await this.submit(prepared, signed);
+    const result = confirmation
+      ? await this.submit(prepared, signed, { confirmation })
+      : await this.submit(prepared, signed);
     return { ...result, prepared, signed };
   }
 
@@ -581,6 +644,8 @@ export class BitcoinSend {
       await this.release(prepared.prepare.prepareId);
       throw new WalletError('send-cancelled', 'The cancellation was not confirmed');
     }
+    // The passkey gate, as for a payment: the replacement is a transaction of its own and needs its own confirmation.
+    const confirmation = await this.transactionConfirmation(prepared);
     let signed: SignedBitcoinTransaction;
     try {
       signed = this.sign(prepared);
@@ -588,7 +653,9 @@ export class BitcoinSend {
       await this.release(prepared.prepare.prepareId);
       throw error;
     }
-    const result = await this.submit(prepared, signed);
+    const result = confirmation
+      ? await this.submit(prepared, signed, { confirmation })
+      : await this.submit(prepared, signed);
     return { ...result, prepared, signed };
   }
 }

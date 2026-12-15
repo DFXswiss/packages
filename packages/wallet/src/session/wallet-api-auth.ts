@@ -6,8 +6,10 @@ import type {
   WalletFamilies,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
+  WalletBitcoinBlockchain,
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
+  WalletTransactionConfirmation,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
@@ -29,6 +31,7 @@ import { normalizeWalletName } from '../passkey/wallet-name';
 import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
 import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { randomBytes } from '../util/random';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
 
@@ -366,6 +369,43 @@ export class WalletApiAuth {
       throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
     }
     return assertion.assertion;
+  }
+
+  /**
+   * The passkey confirmation of one prepared payment (wallet-api feature `transactionPasskeyConfirmation`), for
+   * `BitcoinSend`'s `confirmTransaction`: `POST prepare/:prepareId/confirm/begin` of the session (a challenge bound to
+   * this payment, account and session), then one assertion of the session's passkey as {@link seedPasswordAssertion}
+   * makes it: user verification, pinned to `credentialId` (or the one allowed passkey), any PRF output wiped at once and
+   * no PRF results in the answer. The same ceremony for a PRF account and a password account: it asks no password and
+   * opens no secret. A refusal of the begin is wallet-api's `ApiException` (403 `WalletFeatureDisabled` while the
+   * feature is off); a cancelled ceremony is the ceremony's error.
+   */
+  async transactionConfirmation(
+    token: string,
+    payment: { blockchain: WalletBitcoinBlockchain; prepareId: string },
+    credentialId?: Uint8Array,
+  ): Promise<WalletTransactionConfirmation> {
+    const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+    const response = await this.seedPasswordAssertion(options, credentialId);
+    return { challengeId: options.challengeId, response };
+  }
+
+  /**
+   * A passkey confirmation of this device alone: one assertion with user verification on a random challenge, pinned to
+   * `credentialId` when given (another passkey is a `credential-mismatch`), any PRF output wiped. For an app that
+   * confirms every payment while wallet-api's `transactionPasskeyConfirmation` is off: the user confirms with the
+   * passkey, and wallet-api does not check it.
+   */
+  async deviceConfirmation(credentialId?: Uint8Array): Promise<void> {
+    const assertion = await this.deps.ceremonies.assert({
+      challenge: randomBytes(32),
+      credentialId,
+      continueCeremony: true,
+    });
+    wipeBytes(assertion.prfOutput, assertion.prfSecond);
+    if (credentialId && !equalBytes(assertion.credentialId, credentialId)) {
+      throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
+    }
   }
 
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */

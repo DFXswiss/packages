@@ -173,6 +173,7 @@ export type {
   PreparedBitcoinCancel,
   PreparedBitcoinSend,
   SubmittableBitcoinPayment,
+  TransactionConfirmer,
 } from './session/bitcoin-send';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
