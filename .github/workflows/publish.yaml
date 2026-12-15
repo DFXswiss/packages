@@ -118,6 +118,47 @@ jobs:
             # otherwise start at the newest prerelease tag and miss the features and breaking changes before it. The
             # tags are dropped in this checkout only.
             if ! git diff --quiet main develop; then
+              # A package whose version on develop is above its new stable version (betas of a bigger bump after the
+              # release merge) keeps develop's version, so the recount goes on from its newest beta and never meets a
+              # tag or an npm version that already exists. Ranges on it and package-lock.json follow.
+              node -e '
+              const fs = require("fs");
+              const semver = require("semver");
+              const { execFileSync } = require("child_process");
+              const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
+              const fields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+              const files = git("ls-files", "packages/*/package.json").split("\n").filter(Boolean);
+              const merged = Object.fromEntries(files.map((f) => [f, JSON.parse(fs.readFileSync(f, "utf8"))]));
+              const develop = Object.fromEntries(files.map((f) => [f, JSON.parse(git("show", `origin/develop:${f}`))]));
+              const kept = {};
+              for (const f of files) {
+                if (semver.gt(develop[f].version, merged[f].version)) kept[merged[f].name] = develop[f].version;
+              }
+              if (Object.keys(kept).length === 0) process.exit(0);
+              const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+              for (const f of files) {
+                const pkg = merged[f];
+                const entry = lock.packages[f.slice(0, -"/package.json".length)] || {};
+                let changed = false;
+                if (pkg.name in kept) {
+                  pkg.version = entry.version = kept[pkg.name];
+                  changed = true;
+                }
+                for (const field of fields) {
+                  for (const name of Object.keys(pkg[field] || {})) {
+                    if (!(name in kept)) continue;
+                    const ownRange = (develop[f][field] || {})[name];
+                    const range = ownRange && semver.satisfies(kept[name], ownRange, { includePrerelease: true }) ? ownRange : `^${kept[name]}`;
+                    pkg[field][name] = range;
+                    if (entry[field]) entry[field][name] = range;
+                    changed = true;
+                  }
+                }
+                if (changed) fs.writeFileSync(f, JSON.stringify(pkg, null, 2) + "\n");
+              }
+              fs.writeFileSync("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
+              '
+              git diff --quiet || git commit -q --amend --no-edit -a
               git tag --no-merged main | xargs -r git tag -d
               npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes --no-push
             fi

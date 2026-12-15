@@ -693,8 +693,8 @@ changelog updates.)
 Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
 for these approvals exists, no production rollout starts by itself. A push to `main`,
 including the merge of a `develop -> main` release pull request, therefore publishes
-nothing. The stable release (graduate to stable versions, publish them under `latest`, then
-sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+nothing. The stable release (graduate to stable versions, sync `main` back to `develop`, then
+publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
 release that failed halfway. A dispatch on `develop` re-publishes beta.
@@ -705,7 +705,9 @@ branches or none:
 
 - The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
 - When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
-  the new stable versions. They reach npm with the next push to `develop` or a dispatch there.
+  the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
+  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
+  push to `develop` or a dispatch there.
 - The beta run stops when `main` has a commit, other than a merge commit, that `develop` lacks. Merge `main` into
   `develop` through a pull request first.
 
