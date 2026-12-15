@@ -617,8 +617,8 @@ export const MAX_ANCESTOR_VSIZE = 101_000;
  * `previous-transaction-mismatch` or `previous-output-mismatch` for an input amount its outpoint does not prove)
  * when the PSBT spends anything but the listed own outputs, pays anything but the destination and the own change
  * address, when its amounts or fee differ from the reported ones or from the request, when the reported `feeRate`,
- * `vsize` or `changeAddedToFee` do not fit the PSBT and the request (the reported rate must be a whole number of
- * sat/vB, at least 1), when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated
+ * `vsize` or `changeAddedToFee` do not fit the PSBT and the request (the reported rate must be a multiple of 0.1
+ * sat/vB, at least 0.1), when the fee exceeds `ceil(rate × vsize) + changeAddedToFee` with the largest vsize estimated
  * on this device or `ceil(rate × (reported vsize + 1)) + changeAddedToFee`, or when it is below
  * `floor(rate × (vsize − 1)) + changeAddedToFee` with the smallest estimated and with the reported vsize (tolerance
  * `FEE_VSIZE_TOLERANCE` = 1 vB, the same on both sides of the reported vsize), so that an underpaid fee or a
