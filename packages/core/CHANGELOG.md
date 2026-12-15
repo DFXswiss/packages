@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.1.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.31...@dfx.swiss/core@1.1.0-beta.1) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
 # 1.1.0-beta.0 (2026-12-15)
 
 **Note:** Version bump only for package @dfx.swiss/core: the prereleases 1.0.0-beta.25 to 1.0.0-beta.31 below were published after 1.0.0 and continue as 1.1.0-beta.0

@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.13.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.33...@dfx.swiss/react@1.13.0-beta.1) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
 # 1.13.0-beta.0 (2026-12-15)
 
 **Note:** Version bump only for package @dfx.swiss/react: the prereleases 1.12.0-beta.27 to 1.12.0-beta.33 below were published after 1.12.0 and continue as 1.13.0-beta.0
