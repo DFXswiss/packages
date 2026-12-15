@@ -36,9 +36,9 @@ export class FakeWalletServer {
   features?: Record<string, boolean>;
   /**
    * E-mail accounts by normalised address: the parameters, the login proof (the real service keeps an HMAC) and the
-   * public confirmation key.
+   * Ed25519 public key of the confirmation key (absent for an account created before the key).
    */
-  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmKey?: string }>();
+  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmPublicKey?: string }>();
   /** The txid `confirm/begin` binds its challenge to (the prepared payment's, as wallet-api knows it). */
   confirmTxid = '';
   /** The challenges `confirm/begin` handed out, by `challengeId`. */
@@ -144,15 +144,17 @@ export class FakeWalletServer {
         this.emailAccounts.set(data.email as string, {
           kdf: data.kdf as Json,
           proof: data.loginProof as string,
-          confirmKey: data.confirmKey as string,
+          confirmPublicKey: data.confirmPublicKey as string,
         });
         this.seedProtection = 'password';
         return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'login':
         if (this.emailRateLimited) return this.refusal(429, 'EmailLoginRateLimited', { retryAfter: 30 });
         if (!account || account.proof !== data.loginProof) return this.refusal(401, 'EmailLoginFailed');
-        // As wallet-api: `confirmKey` is stored only when the account has none yet.
-        if (!account.confirmKey && typeof data.confirmKey === 'string') account.confirmKey = data.confirmKey;
+        // As wallet-api: `confirmPublicKey` is stored only after the proof verified and only while the account has none.
+        if (!account.confirmPublicKey && typeof data.confirmPublicKey === 'string') {
+          account.confirmPublicKey = data.confirmPublicKey;
+        }
         return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'password': {
         this.emailPasswordChange = data;
@@ -162,7 +164,7 @@ export class FakeWalletServer {
         if (named.join(',') !== this.passphraseSecrets().join(',')) return this.refusal(409, 'PassphraseSlotsMismatch');
         current.kdf = data.kdf as Json;
         current.proof = data.newLoginProof as string;
-        current.confirmKey = data.confirmKey as string;
+        current.confirmPublicKey = data.newConfirmPublicKey as string;
         this.replaceSlots(data.slots as Json[]);
         const slots = (data.slots as Json[]).map((entry) => ({
           secretId: entry.secretId,
@@ -208,8 +210,11 @@ export class FakeWalletServer {
     if (route.startsWith('POST email/')) return this.email(path.slice('email/'.length), data);
     const begin = /^POST bitcoin\/([^/]+)\/prepare\/([^/]+)\/confirm\/begin$/.exec(route);
     if (begin) {
-      // As wallet-api: 32 random bytes (fixed here), then the digest of the prepared payment; no passkey to allow.
+      // As wallet-api#176: 32 random bytes (fixed here), then the digest of the prepared payment. For the e-mail account
+      // the parameters of its key instead of WebAuthn options, 409 ConfirmationKeyMissing while it has no key.
       const [blockchain, prepareId] = [decodeURIComponent(begin[1]), decodeURIComponent(begin[2])];
+      const [account] = [...this.emailAccounts.values()];
+      if (account && !account.confirmPublicKey) return this.refusal(409, 'ConfirmationKeyMissing');
       const digest = transactionConfirmationDigest({ blockchain, prepareId, txid: this.confirmTxid });
       const challenge = base64UrlEncode(concatBytes(new Uint8Array(32).fill(5), digest));
       const challengeId = `challenge-${this.confirmChallenges.size + 1}`;
@@ -219,8 +224,9 @@ export class FakeWalletServer {
         challengeId,
         prepareId,
         txid: this.confirmTxid,
-        allowCredentials: [],
-        userVerification: 'required',
+        ...(account
+          ? { keyParameters: { kdf: account.kdf, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' } }
+          : { allowCredentials: [], userVerification: 'required' }),
       });
     }
     if (route === 'GET imported-seeds') return this.answer(200, { items: this.importedSeeds });

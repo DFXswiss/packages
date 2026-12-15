@@ -18,7 +18,7 @@ import { deriveEmailCredentials, deriveEmailLoginProof } from './email-keys';
  * the seed: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
  * "dfx-wallet-email-login-v1")`, 32 bytes, base64url. `authKdf` has its own random salt, apart from the salt of the
  * passphrase slot, and the floor of the password wallet. The same Argon2id output gives the confirmation key, whose
- * public key (`confirmKey`) register and a password change send and which signs a transaction confirmation
+ * Ed25519 public key (`confirmPublicKey`, `newConfirmPublicKey`) register, a login and a password change send and which signs a transaction confirmation
  * (`email-keys.ts`). The password, the Argon2id output and every private key stay on the device: requests carry only
  * the normalised e-mail address, the Argon2id parameters, the proof, the public key, signatures and the ciphertexts.
  */
@@ -69,7 +69,7 @@ export class EmailPasswordWallet {
   }
 
   /** The login proof and the confirmation public key of a new password, from one Argon2id run. */
-  private credentials(password: string, kdf: PassphraseKdf): Promise<{ loginProof: string; confirmKey: string }> {
+  private credentials(password: string, kdf: PassphraseKdf): Promise<{ loginProof: string; confirmPublicKey: string }> {
     return deriveEmailCredentials({ password, kdf, argon2id: this.deps.argon2id });
   }
 
@@ -100,12 +100,12 @@ export class EmailPasswordWallet {
     const email = normalizeEmail(input.email);
     const walletName = input.walletName === undefined ? undefined : emailWalletName(input.walletName);
     const kdf = this.loginKdf();
-    const { loginProof, confirmKey } = await this.credentials(input.password, kdf);
+    const { loginProof, confirmPublicKey } = await this.credentials(input.password, kdf);
     const session = await this.deps.api.emailRegister({
       email,
       kdf,
       loginProof,
-      confirmKey,
+      confirmPublicKey,
       ...(walletName === undefined ? {} : { walletName }),
     });
     const wallet = this.wallet(session);
@@ -119,7 +119,7 @@ export class EmailPasswordWallet {
 
   /**
    * Signs in (`POST wallet/email/prelogin`, then `POST wallet/email/login` with the login proof and the confirmation
-   * public key `confirmKey`, which wallet-api stores only for an account without one) and opens the wallet seed with
+   * public key `confirmPublicKey`, which wallet-api stores only for an account without one) and opens the wallet seed with
    * `PasswordWallet.unlock(password)` (`GET wallet/seed`). An account whose registration ended before its seed was
    * stored gets it now (`PasswordWallet.create`). A wrong password and an unknown address both fail with wallet-api's
    * 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` and 403 `WalletFeatureDisabled` stand as they come
@@ -133,9 +133,10 @@ export class EmailPasswordWallet {
     }
     const { kdf } = await this.deps.api.emailPrelogin({ email });
     // The confirmation key comes from the same Argon2id run as the proof; wallet-api stores it only for an account that
-    // has none yet (one registered before the key), so a login repairs such an account (`ConfirmKeyMissing`).
-    const { loginProof, confirmKey } = await this.credentials(input.password, kdf);
-    const session = await this.deps.api.emailLogin({ email, loginProof, confirmKey });
+    // has none yet (one registered before the key), so a login repairs such an account (409 `ConfirmationKeyMissing`
+    // at `confirm/begin`).
+    const { loginProof, confirmPublicKey } = await this.credentials(input.password, kdf);
+    const session = await this.deps.api.emailLogin({ email, loginProof, confirmPublicKey });
     const wallet = this.wallet(session);
     try {
       let keys: KeyRing;
@@ -175,9 +176,15 @@ export class EmailPasswordWallet {
         const { kdf: currentKdf } = await this.deps.api.emailPrelogin({ email });
         const loginProof = await this.proof(input.currentPassword, currentKdf);
         const kdf = this.loginKdf();
-        const { loginProof: newLoginProof, confirmKey } = await this.credentials(input.newPassword, kdf);
+        const { loginProof: newLoginProof, confirmPublicKey: newConfirmPublicKey } = await this.credentials(
+          input.newPassword,
+          kdf,
+        );
         checkUnlocked();
-        await this.deps.api.emailChangePassword({ loginProof, kdf, newLoginProof, confirmKey, slots }, session.token);
+        await this.deps.api.emailChangePassword(
+          { loginProof, kdf, newLoginProof, newConfirmPublicKey, slots },
+          session.token,
+        );
       },
     });
   }
@@ -190,7 +197,6 @@ export class EmailPasswordWallet {
   transactionConfirmer(input: {
     wallet: PasswordWallet;
     token: string;
-    email: string;
     askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
   }): TransactionConfirmer {
     return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });

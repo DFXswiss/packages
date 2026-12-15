@@ -207,15 +207,10 @@ export interface SubmittableBitcoinPayment {
   prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'expiresAt' | 'psbt' | 'txid'>;
 }
 
-/**
- * wallet-api's refusals of a submit for its transaction confirmation; it answers them only for a payment it did not
- * queue. `ConfirmKeyMissing` (403): an e-mail account without a confirmation key yet (`isConfirmKeyMissing` of
- * `@dfx.swiss/core`; a new e-mail login sends the key).
- */
+/** wallet-api's refusals of a submit for its passkey confirmation; it answers them only for a payment it did not queue. */
 const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
   'TransactionConfirmationRequired',
   'TransactionConfirmationInvalid',
-  'ConfirmKeyMissing',
 ]);
 
 /** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
@@ -558,23 +553,6 @@ export class BitcoinSend {
         const status = error instanceof ApiException ? error.statusCode : undefined;
         const retryable = status !== undefined && (status === 0 || status === 408 || status === 429 || status >= 500);
         const refusal = walletApiRefusal(error);
-        // A confirmation refusal that came without wallet-api's catalog fields (`retryable`, `userMessage`): it is as
-        // final as one with them, nothing was queued, and the prepared payment is released as below.
-        const gated = Boolean(this.options.confirmTransaction || confirmation);
-        if (!refusal && error instanceof ApiException && CONFIRMATION_REFUSALS.has(error.code ?? '') && gated) {
-          this.unknownOutcomes.delete(prepareId);
-          await this.release(prepareId);
-          throw new BitcoinSubmitError(
-            'submit-refused',
-            'wallet-api refused the confirmation of the payment',
-            prepared,
-            signed,
-            {
-              cause: error,
-              ...kept,
-            },
-          );
-        }
         // A final refusal is wallet-api's stored outcome of this prepareId, also after a lost answer.
         if (refusal && !refusal.retryable) {
           this.unknownOutcomes.delete(prepareId);
@@ -582,7 +560,7 @@ export class BitcoinSend {
           // for a payment it has not queued, so nothing was sent, and the prepared payment is released at once. Only an
           // instance with a gate, or a submit that carried a confirmation, does so: without either, a refused submit
           // keeps the prepared payment as every other final refusal does.
-          if (CONFIRMATION_REFUSALS.has(refusal.code) && gated) {
+          if (CONFIRMATION_REFUSALS.has(refusal.code) && (this.options.confirmTransaction || confirmation)) {
             await this.release(prepareId);
           }
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {

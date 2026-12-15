@@ -9,7 +9,7 @@ import type {
   WalletBitcoinBlockchain,
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
-  WalletPasskeyTransactionConfirmation,
+  WalletTransactionConfirmation,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
@@ -412,7 +412,7 @@ export class WalletApiAuth {
     token: string,
     payment: { blockchain: WalletBitcoinBlockchain; prepareId: string; txid: string },
     credentialId: Uint8Array,
-  ): Promise<WalletPasskeyTransactionConfirmation> {
+  ): Promise<WalletTransactionConfirmation> {
     requireCredential(credentialId);
     const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
     checkConfirmationChallenge(options, payment);

@@ -11,7 +11,6 @@ import {
   deriveSlotKey,
 } from '../index';
 import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
-import { confirmPrivateKey } from '../email-wallet/email-keys';
 import { base64UrlEncode, bytesToHex, concatBytes, utf8ToBytes } from '../util/bytes';
 import { FakeWalletServer, RecordedRequest } from './helpers/fake-wallet-server';
 
@@ -274,7 +273,6 @@ describe('secret boundary of the device flows', () => {
     const gate = email.transactionConfirmer({
       wallet: again.wallet,
       token: again.token,
-      email: 'user@example.com',
       askPassword: async () => NEW_PASSWORD,
     });
     const confirmation = await gate(payment);
@@ -285,11 +283,10 @@ describe('secret boundary of the device flows', () => {
       body: JSON.stringify({ prepareId: 'p-1', transactionHex: '00', confirmation }),
     });
 
-    // Every Argon2id output also gives a confirmation seed and private key: none of them may go out either.
-    const confirmSecrets = argon.keys.flatMap((key) => {
-      const seed = hkdf(sha256, key, new Uint8Array(0), utf8ToBytes('dfx-wallet-email-confirm-v1'), 32);
-      return [seed, confirmPrivateKey(seed)];
-    });
+    // Every Argon2id output also gives an Ed25519 confirmation private key (the HKDF output itself): none may go out.
+    const confirmSecrets = argon.keys.map((key) =>
+      hkdf(sha256, key, new Uint8Array(0), utf8ToBytes('dfx-wallet-email-confirm-v1'), 32),
+    );
     const secrets: (string | Uint8Array)[] = [
       PASSWORD,
       NEW_PASSWORD,
@@ -328,9 +325,9 @@ describe('secret boundary of the device flows', () => {
       const keys = Object.keys(JSON.parse(request.body as string)).sort();
       expect([
         ['email'],
-        ['confirmKey', 'email', 'kdf', 'loginProof', 'walletName'],
-        ['confirmKey', 'email', 'loginProof'],
-        ['confirmKey', 'kdf', 'loginProof', 'newLoginProof', 'slots'],
+        ['confirmPublicKey', 'email', 'kdf', 'loginProof', 'walletName'],
+        ['confirmPublicKey', 'email', 'loginProof'],
+        ['kdf', 'loginProof', 'newConfirmPublicKey', 'newLoginProof', 'slots'],
       ]).toContainEqual(keys);
     }
   });

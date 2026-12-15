@@ -243,6 +243,7 @@ export type {
 // E-mail and password accounts (wallet-api `emailPasswordLogin`): a password wallet that signs in without a passkey.
 export { EMAIL_MAX_LENGTH, normalizeEmail } from './email-wallet/email-address';
 export {
+  EMAIL_CONFIRMATION_SIGNATURE_DOMAIN,
   EMAIL_CONFIRM_INFO,
   EMAIL_LOGIN_PROOF_INFO,
   deriveEmailCredentials,

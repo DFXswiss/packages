@@ -200,9 +200,9 @@ describe('EmailPasswordWallet.register', () => {
     expect(paths()).toEqual(['POST /v1/wallet/email/register', 'GET /v1/wallet/seed', 'POST /v1/wallet/seed']);
 
     const register = JSON.parse(server.requests[0].body as string);
-    expect(Object.keys(register).sort()).toEqual(['confirmKey', 'email', 'kdf', 'loginProof', 'walletName']);
-    // The confirmation public key (BIP340 x-only) of the same Argon2id output as the proof.
-    expect(base64UrlDecode(register.confirmKey)).toHaveLength(32);
+    expect(Object.keys(register).sort()).toEqual(['confirmPublicKey', 'email', 'kdf', 'loginProof', 'walletName']);
+    // The Ed25519 public key of the confirmation key, from the same Argon2id output as the proof.
+    expect(base64UrlDecode(register.confirmPublicKey)).toHaveLength(32);
     expect(register.email).toBe(EMAIL);
     expect(register.walletName).toBe('Mine');
     expect(register.kdf).toEqual({ ...FLOOR_KDF, salt: expect.any(String) });
@@ -237,7 +237,7 @@ describe('EmailPasswordWallet.register', () => {
     const { server, email } = setup({ random });
     await email.register({ email: EMAIL, password: PASSWORD });
     const register = JSON.parse(server.requests[0].body as string);
-    expect(Object.keys(register).sort()).toEqual(['confirmKey', 'email', 'kdf', 'loginProof']);
+    expect(Object.keys(register).sort()).toEqual(['confirmPublicKey', 'email', 'kdf', 'loginProof']);
     expect(register.kdf).toEqual({ ...FLOOR_KDF, salt: 'AQEBAQEBAQEBAQEBAQEBAQ' });
   });
 
@@ -356,9 +356,9 @@ describe('EmailPasswordWallet.login', () => {
     expect(paths()).toEqual(['POST /v1/wallet/email/prelogin', 'POST /v1/wallet/email/login', 'GET /v1/wallet/seed']);
     expect(JSON.parse(server.requests[0].body as string)).toEqual({ email: EMAIL });
     const login = JSON.parse(server.requests[1].body as string);
-    expect(Object.keys(login).sort()).toEqual(['confirmKey', 'email', 'loginProof']);
+    expect(Object.keys(login).sort()).toEqual(['confirmPublicKey', 'email', 'loginProof']);
     // The key of this password: the one register sent.
-    expect(login.confirmKey).toBe(server.emailAccounts.get(EMAIL)?.confirmKey);
+    expect(login.confirmPublicKey).toBe(server.emailAccounts.get(EMAIL)?.confirmPublicKey);
     expect(login.loginProof).toBe(server.emailAccounts.get(EMAIL)?.proof);
     expect(server.requests[0].headers.Authorization).toBeUndefined();
     expect(server.requests[1].headers.Authorization).toBeUndefined();
@@ -366,16 +366,16 @@ describe('EmailPasswordWallet.login', () => {
 
   it('gives an account without a confirmation key its key at the login, and never replaces one', async () => {
     const { server, email } = await registered();
-    const account = server.emailAccounts.get(EMAIL) as { confirmKey?: string };
-    const registeredKey = account.confirmKey;
+    const account = server.emailAccounts.get(EMAIL) as { confirmPublicKey?: string };
+    const registeredKey = account.confirmPublicKey;
     // An account registered before the confirmation key: the login sends the key of this password.
-    delete account.confirmKey;
+    delete account.confirmPublicKey;
     await email.login({ email: EMAIL, password: PASSWORD });
-    expect(account.confirmKey).toBe(registeredKey);
+    expect(account.confirmPublicKey).toBe(registeredKey);
     // An account that has a key keeps it, whatever a login sends.
-    account.confirmKey = 'kept';
+    account.confirmPublicKey = 'kept';
     await email.login({ email: EMAIL, password: PASSWORD });
-    expect(account.confirmKey).toBe('kept');
+    expect(account.confirmPublicKey).toBe('kept');
   });
 
   it('fails a wrong password and an unknown address alike with EmailLoginFailed', async () => {
@@ -477,7 +477,7 @@ describe('EmailPasswordWallet.changePassword', () => {
       'POST /v1/wallet/email/password',
     ]);
     const change = server.emailPasswordChange as Record<string, unknown>;
-    expect(Object.keys(change).sort()).toEqual(['confirmKey', 'kdf', 'loginProof', 'newLoginProof', 'slots']);
+    expect(Object.keys(change).sort()).toEqual(['kdf', 'loginProof', 'newConfirmPublicKey', 'newLoginProof', 'slots']);
     expect(change.loginProof).toBe(oldProof);
     expect(change.newLoginProof).not.toBe(oldProof);
     expect(change.slots).toHaveLength(3);
