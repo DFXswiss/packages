@@ -172,7 +172,10 @@ function payloadAad(context: EncryptedSecretContext): Uint8Array {
   );
 }
 
-/** Floors and ceilings of the Argon2id parameters, as wallet-api checks them. */
+/**
+ * Floors and ceilings of the Argon2id parameters a stored slot may have, so a device opens every slot wallet-api has
+ * ever accepted. A new slot has the lower memory ceiling {@link PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB}.
+ */
 export const PASSPHRASE_KDF_LIMITS = Object.freeze({
   minMemoryKiB: 65536,
   maxMemoryKiB: 1048576,
@@ -220,6 +223,26 @@ export function checkPassphraseKdf(value: unknown): PassphraseKdf {
     throw new WalletError('kdf-too-weak', 'The key derivation parameters are below the floor');
   }
   return { name: 'argon2id', version: 19, memoryKiB, iterations, parallelism: 1, salt: kdf.salt as string };
+}
+
+/**
+ * Memory ceiling of the Argon2id parameters of a new `passphrase` slot: 256 MiB, as wallet-api checks every slot it is
+ * sent (README.md of wallet-api, "Password wallet"). Argon2id runs single-threaded in JavaScript on the device; a
+ * phone or a browser extension must still unlock with the parameters a desktop chose, so no new slot asks for more.
+ * A stored slot with more memory (up to {@link PASSPHRASE_KDF_LIMITS}) still opens.
+ */
+export const PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB = 262144;
+
+/**
+ * {@link checkPassphraseKdf} for the parameters of a new slot: also `invalid-kdf` when the memory is above
+ * {@link PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB}, which wallet-api would refuse.
+ */
+export function checkNewPassphraseKdf(value: unknown): PassphraseKdf {
+  const kdf = checkPassphraseKdf(value);
+  if (kdf.memoryKiB > PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB) {
+    throw new WalletError('invalid-kdf', 'The key derivation parameters are above the ceiling of a new slot');
+  }
+  return kdf;
 }
 
 /** The JSON text of Argon2id parameters without white space, fields in wallet-api's order (associated data). */
@@ -335,6 +358,8 @@ async function wrapSlot(
   if (slotKey.walletAccountId !== context.walletAccountId) {
     throw new WalletError('invalid-encrypted-secret', 'The slot key belongs to another wallet account');
   }
+  // Every slot this wraps is a new slot for wallet-api, so it takes the ceiling of a new slot before it is sealed.
+  const kdf = slotKey.kind === 'passphrase' ? checkNewPassphraseKdf(slotKey.kdf) : null;
   const binding = slotBinding(slotKey);
   const id = random.uuid();
   const nonce = random.bytes(ENCRYPTED_SECRET_NONCE_BYTES);
@@ -342,7 +367,7 @@ async function wrapSlot(
   const sealed = { nonce: base64UrlEncode(nonce), wrappedKey: base64UrlEncode(wrapped) };
   return slotKey.kind === 'passkey-prf'
     ? { v: 1, id, kind: 'passkey-prf', credentialId: slotKey.credentialId, ...sealed }
-    : { v: 1, id, kind: 'passphrase', credentialId: null, kdf: checkPassphraseKdf(slotKey.kdf), ...sealed };
+    : { v: 1, id, kind: 'passphrase', credentialId: null, kdf: kdf as PassphraseKdf, ...sealed };
 }
 
 /**
@@ -383,12 +408,13 @@ export async function encryptSecret(input: {
 
 /**
  * A slot as wallet-api takes it: a `passkey-prf` slot with its passkey, a `passphrase` slot with its parameters and
- * without `credentialId`.
+ * without `credentialId`. wallet-api checks every slot it is sent as a new slot, so the parameters take the ceiling of
+ * a new slot ({@link checkNewPassphraseKdf}).
  */
 export function slotRequest(slot: EncryptedSlot): WalletSlotRequest {
   const { id, nonce, wrappedKey } = slot;
   return slot.kind === 'passphrase'
-    ? { v: 1, id, kind: 'passphrase', kdf: checkPassphraseKdf(slot.kdf), nonce, wrappedKey }
+    ? { v: 1, id, kind: 'passphrase', kdf: checkNewPassphraseKdf(slot.kdf), nonce, wrappedKey }
     : { v: 1, id, kind: 'passkey-prf', credentialId: slot.credentialId as string, nonce, wrappedKey };
 }
 

@@ -199,7 +199,9 @@ export {
   decryptSecret,
   addSlot as addEncryptedSecretSlot,
   PASSPHRASE_KDF_LIMITS,
+  PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB,
   checkPassphraseKdf,
+  checkNewPassphraseKdf,
   passphraseKdfText,
   openDataKey,
   decryptPayload,
@@ -260,6 +262,7 @@ export type {
   PrivateKeyPlaintext,
   WalletManagementDeps,
   WalletManagementSession,
+  WatchOnlyWalletOptions,
 } from './wallet-management/wallet-management';
 export {
   BIP39_LANGUAGES,

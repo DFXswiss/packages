@@ -301,11 +301,19 @@ export type {
 export {
   WalletApiUrl,
   isWalletFeatureDisabled,
+  isWalletFeatureEnabled,
   walletApiRefusal,
   walletQuery,
   walletReceiptQuery,
 } from './definitions/wallet-api';
 export type {
+  WalletDisplayCurrency,
+  WalletFeatureName,
+  WalletFeatures,
+  WalletHistoryId,
+  WalletNameRequest,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,

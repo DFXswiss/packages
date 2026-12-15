@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.25...@dfx.swiss/core@1.0.0-beta.26) (2026-12-15)
+
+### Features
+
+- **wallet:** 256 MiB Argon2id ceiling for new password slots; docs: permanent RP ID and frozen derivations ([#326](https://github.com/DFXswiss/packages/issues/326)) ([20a0d6f](https://github.com/DFXswiss/packages/commit/20a0d6f9676d662b37251b99735afd692259aa3b))
+
 # [1.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.24...@dfx.swiss/core@1.0.0-beta.25) (2026-12-15)
 
 ### Bug Fixes
