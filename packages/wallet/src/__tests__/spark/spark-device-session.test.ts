@@ -924,6 +924,20 @@ describe('SparkDeviceSession: Lightning address', () => {
     await session.disconnect();
   });
 
+  it('refuses with locked and signs nothing when the wallet locks while the row is read', async () => {
+    const { api, signers, poll, keys } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    const request = addressRequest();
+    await poll.respond([request]);
+    keys.wipe();
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'locked' }, 'tok');
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(signingCalls(signers)).toEqual([]);
+  });
+
   it('reads the row only for the job address', async () => {
     const { api, poll } = await start({ env: 'prd' });
     await poll.respond([signRequest()]);

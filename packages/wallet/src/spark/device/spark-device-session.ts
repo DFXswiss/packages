@@ -518,6 +518,11 @@ export class SparkDeviceSession {
     const lightningAddress = request.job === 'address' ? await this.addressBinding(signer) : undefined;
     // `disconnect` or a new `connect` while the row was read: nothing is answered after it, as in the loop.
     if (generation !== this.generation) return false;
+    // A lock while the row was read wipes the key ring, not the signer: refused as in the loop, nothing signed.
+    if ((this.keys as KeyRing).wiped) {
+      await this.answer(request, { refuse: 'locked' });
+      return false;
+    }
     const decision = decideSignRequest(
       { job: request.job, jobRef: request.jobRef, signer: request.signer, method: request.method, args },
       { receives: this.receives, sends: this.sends, lightningAddress, now: this.now() },
