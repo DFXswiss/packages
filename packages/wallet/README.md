@@ -802,13 +802,19 @@ the app decides whether it offers the login.
   normalised address, the Argon2id parameters, the proofs and the ciphertexts (`secret-boundary.test.ts`). The public
   routes (prelogin, register, login) carry no token. There is no reset of a lost password: the recovery words restore
   the wallet.
-- Confirming a payment: an e-mail session has no passkey, so the passkey confirmation of a transaction
-  (`transactionConfirmation`, `deviceConfirmation`) answers `credential-required` for it. The app confirms a payment of
-  an e-mail session by asking for the password and checking it on the device with `PasswordWallet.slotKeyFromPassword`
-  (a wrong password fails with `slot-auth-failed`). This is the further allowed difference of the e-mail factor (next
-  to its registration and the step-up of its password change): the password takes the role of the passkey
-  confirmation. wallet-api has no server-side confirmation for an account without a passkey yet (wallet-api#176 is
-  open); until then the check is the device's own.
+- Confirming: an e-mail session has no passkey, so the passkey confirmation (`WalletApiAuth.transactionConfirmation`,
+  `deviceConfirmation`) answers `credential-required` for it. Wherever the wallet asks for a passkey to confirm
+  (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
+  device with `PasswordWallet.slotKeyFromPassword`: the owner decision of 2026-12-15 in CONTRIBUTING.md, "Password
+  wallets are equal to PRF wallets", item 4.
+  - `emailPasswordConfirmer({ wallet, askPassword, serverConfirmation? })` is the `confirmTransaction` gate of
+    `BitcoinSend` for an e-mail session: it calls the app's `askPassword(payment)` and checks the answer. A wrong
+    password (`slot-auth-failed`) or none (`confirmation-cancelled`) rejects, so nothing is signed and the prepared
+    payment is released.
+  - `confirmWithPassword({ wallet, askPassword, subject })` is the same check for every other confirmation.
+  - `serverConfirmation` takes the server-side part of the confirmation, what wallet-api checks at submit for an
+    account without a passkey (wallet-api#176, built for e-mail accounts by wallet-api#183). Its contract is not
+    published yet; without it the gate sends no confirmation.
 
 ## Wallet management
 

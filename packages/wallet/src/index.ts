@@ -249,6 +249,8 @@ export {
   normalizeEmail,
 } from './email-wallet/email-password-wallet';
 export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
+export { confirmWithPassword, emailPasswordConfirmer } from './email-wallet/email-confirmation';
+export type { EmailPasswordPrompt, EmailServerConfirmation } from './email-wallet/email-confirmation';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
