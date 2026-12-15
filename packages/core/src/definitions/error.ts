@@ -33,6 +33,17 @@ export interface ApiError {
   max?: number;
   /** wallet-api `PaymentSpedUp`: the txid of the speed-up that is in a block instead. Absent otherwise. */
   replacedBy?: string;
+  /**
+   * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
+   * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
+   * otherwise.
+   */
+  retryAfter?: number;
+}
+
+/** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */
+export function retryAfterSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -47,6 +58,7 @@ export class ApiException extends Error implements ApiError {
     public readonly min?: number,
     public readonly max?: number,
     public readonly replacedBy?: string,
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'ApiException';

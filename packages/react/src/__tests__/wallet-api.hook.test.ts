@@ -16,7 +16,18 @@ jest.mock('../contexts/fiat.context', () => ({ useFiatContext: () => ({ currenci
 import { useBuy } from '../hooks/buy.hook';
 import { useSell } from '../hooks/sell.hook';
 import { useWalletApi } from '../hooks/wallet-api.hook';
-import type { WalletDescriptorWalletRequest, WalletListQuery, WalletXpubCandidatesRequest } from '../index';
+import type {
+  WalletDescriptorWalletRequest,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
+  WalletListQuery,
+  WalletStoredPassphraseSlot,
+  WalletXpubCandidatesRequest,
+} from '../index';
 
 const mockFetch = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -388,6 +399,47 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/seed\/password$/, 'POST', 'Bearer wallet-session', change);
     await api.addImportedSeedSlot('i-1', passphraseSlot);
     expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots$/, 'POST', 'Bearer wallet-session', passphraseSlot);
+  });
+
+  it('changes the password of an e-mail account with the wallet session (through the package root)', async () => {
+    const stored: WalletStoredPassphraseSlot = { ...passphraseSlot, credentialId: null, createdAt: 'now' };
+    const answer: WalletEmailPasswordResponse = { slots: [{ secretId: 'w-1', slot: stored }] };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const api = await rootApi('wallet-session');
+    const change: WalletEmailPasswordRequest = {
+      loginProof: 'cHJvb2Y',
+      kdf: passphraseSlot.kdf,
+      newLoginProof: 'bmV3',
+      newConfirmPublicKey: 'a2V5',
+      slots: [{ secretId: 'w-1', slot: passphraseSlot }],
+    };
+    await expect(api.emailChangePassword(change)).resolves.toEqual(answer);
+    expectCall(/\/v1\/wallet\/email\/password$/, 'POST', 'Bearer wallet-session', change);
+    // The public sign-in calls stay out of the hook, like the passkey sign-in.
+    expect(api).not.toHaveProperty('emailLogin');
+    expect(api).not.toHaveProperty('emailRegister');
+    expect(api).not.toHaveProperty('emailPrelogin');
+  });
+
+  it('re-exports the e-mail types and retryAfterSeconds through the package root', async () => {
+    const root = await import('../index');
+    expect(root.retryAfterSeconds(30)).toBe(30);
+    expect(root.retryAfterSeconds('30')).toBeUndefined();
+    // Type-only names: a missing re-export fails the type check of this file.
+    const prelogin: WalletEmailPreloginRequest = { email: 'user@example.com' };
+    const preloginAnswer: WalletEmailPreloginResponse = { kdf: passphraseSlot.kdf };
+    const register: WalletEmailRegisterRequest = {
+      email: 'user@example.com',
+      kdf: passphraseSlot.kdf,
+      loginProof: 'cHJvb2Y',
+      confirmPublicKey: 'a2V5',
+    };
+    const login: WalletEmailLoginRequest = {
+      email: 'user@example.com',
+      loginProof: 'cHJvb2Y',
+      confirmPublicKey: 'a2V5',
+    };
+    expect([prelogin, preloginAnswer, register, login]).toHaveLength(4);
   });
 
   it('uses the wallet routes with the wallet session', async () => {

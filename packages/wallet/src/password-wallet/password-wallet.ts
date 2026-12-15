@@ -2,6 +2,7 @@ import type {
   WalletApi,
   WalletEncryptedSecret,
   WalletPassphraseSlotRequest,
+  WalletSecretSlot,
   WalletSeedPasswordBeginResponse,
   WalletSeedState,
   WalletWebAuthnResponseJSON,
@@ -153,6 +154,16 @@ export interface PasswordWalletSession {
 
 /** Signs the step-up of a password change: a passkey assertion on these options, PRF results stripped. */
 export type PasswordChangeAssertion = (options: WalletSeedPasswordBeginResponse) => Promise<WalletWebAuthnResponseJSON>;
+
+/**
+ * Sends the re-wrapped passphrase slots of a password change ({@link PasswordWallet.changePasswordWith}) with a step-up
+ * of its own. It gets the session of the wallet and `checkUnlocked`, which throws `wallet-locked` when the wallet was
+ * locked since the change began; it calls it right before it sends.
+ */
+export type PasswordChangeCommit = (
+  slots: WalletSecretSlot<WalletPassphraseSlotRequest>[],
+  context: { session: PasswordWalletSession; checkUnlocked: () => void },
+) => Promise<void>;
 
 /**
  * The assertion without `clientExtensionResults.prf`: one the app serialised itself may still carry the PRF output, which
@@ -449,6 +460,31 @@ export class PasswordWallet {
     newPassword: string;
     assert: PasswordChangeAssertion;
   }): Promise<void> {
+    await this.changePasswordWith({
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+      commit: async (slots, { session, checkUnlocked }) => {
+        const options = await this.deps.api.seedPasswordBegin(session.token);
+        const response = withoutPrfResults(await input.assert(options));
+        checkUnlocked();
+        await this.deps.api.changeSeedPassword({ slots, challengeId: options.challengeId, response }, session.token);
+      },
+    });
+  }
+
+  /**
+   * The password change with a step-up of the caller's own: every passphrase slot of the account is re-wrapped as in
+   * {@link changePassword} (a wrong `currentPassword` fails with `slot-auth-failed` before `commit` runs and changes
+   * nothing), then `commit` sends the new slots with its step-up; it calls `checkUnlocked` right before it sends, so a
+   * lock meanwhile ends it with `wallet-locked`. `EmailPasswordWallet.changePassword` uses it with the login proof of an
+   * e-mail account; a passkey account uses {@link changePassword}. While unlocked, {@link slotKey} is the new password
+   * key afterwards.
+   */
+  async changePasswordWith(input: {
+    currentPassword: string;
+    newPassword: string;
+    commit: PasswordChangeCommit;
+  }): Promise<void> {
     checkNewPassword(input.newPassword);
     const generation = this.generation;
     const secrets = await this.protectedSecrets();
@@ -456,7 +492,7 @@ export class PasswordWallet {
     const newKey = await this.derive(input.newPassword, this.newKdf());
     // One derivation per set of parameters: the slots of this device share them, each other set costs one more.
     const currentKeys = new Map<string, PassphraseSlotKey>();
-    const slots: { secretId: string; slot: WalletPassphraseSlotRequest }[] = [];
+    const slots: WalletSecretSlot<WalletPassphraseSlotRequest>[] = [];
     for (const secret of secrets) {
       const kdf = (passphraseSlot(secret.slots) as EncryptedSlot).kdf;
       const text = passphraseKdfText(kdf as PassphraseSlotKey['kdf']);
@@ -475,10 +511,10 @@ export class PasswordWallet {
       slots.push({ secretId: secret.id, slot: slotRequest(slot) as WalletPassphraseSlotRequest });
     }
     this.stillUnlocked(generation);
-    const options = await this.deps.api.seedPasswordBegin(this.session.token);
-    const response = withoutPrfResults(await input.assert(options));
-    this.stillUnlocked(generation);
-    await this.deps.api.changeSeedPassword({ slots, challengeId: options.challengeId, response }, this.session.token);
+    await input.commit(slots, {
+      session: this.session,
+      checkUnlocked: () => this.stillUnlocked(generation),
+    });
     if (this.dataKey) this.passphraseKey = newKey;
   }
 

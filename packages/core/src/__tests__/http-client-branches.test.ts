@@ -255,6 +255,7 @@ describe('DfxHttpClient', () => {
     expect(bounds.min).toBeUndefined();
     expect(bounds.max).toBeUndefined();
     expect(bounds.replacedBy).toBeUndefined();
+    expect(bounds.retryAfter).toBeUndefined();
 
     // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) names the speed-up that is in a block instead; only text.
     fetchFn.mockResolvedValueOnce(
@@ -273,6 +274,26 @@ describe('DfxHttpClient', () => {
     );
     const notText = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
     expect(notText.replacedBy).toBeUndefined();
+
+    // A refusal to wait of wallet-api carries whole seconds: 429 rate limits and 503 ChallengeLockBusy.
+    for (const [status, code, retryAfter] of [
+      [429, 'EmailLoginRateLimited', 30],
+      [503, 'ChallengeLockBusy', 2],
+    ] as const) {
+      fetchFn.mockResolvedValueOnce(
+        response({ ok: false, status, json: async () => ({ statusCode: status, message: code, code, retryAfter }) }),
+      );
+      await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+        statusCode: status,
+        code,
+        retryAfter,
+      });
+    }
+    fetchFn.mockResolvedValueOnce(
+      response({ ok: false, status: 429, json: async () => ({ statusCode: 429, message: 'x', retryAfter: '30' }) }),
+    );
+    const text = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(text.retryAfter).toBeUndefined();
 
     fetchFn.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),

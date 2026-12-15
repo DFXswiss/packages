@@ -120,7 +120,7 @@ export {
   CreatableCustodyOrderType,
   CustodyPdfQuery,
 } from './definitions/custody';
-export { ApiError, ApiException } from './definitions/error';
+export { ApiError, ApiException, retryAfterSeconds } from './definitions/error';
 export { Fiat, FiatUrl } from './definitions/fiat';
 export { CustomFile } from './definitions/file';
 export {
@@ -300,6 +300,7 @@ export type {
 } from './definitions/passkey';
 export {
   WalletApiUrl,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -377,6 +378,13 @@ export type {
   WalletSeedPasswordBeginResponse,
   WalletSeedPasswordRequest,
   WalletSeedPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletStoredPassphraseSlot,
   WalletSeedProtection,
   WalletSeedRequest,
   WalletSeedState,
@@ -439,6 +447,9 @@ export type {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
+  WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

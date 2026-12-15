@@ -1,4 +1,4 @@
-import { Utils } from '@dfx.swiss/core';
+import { Utils, retryAfterSeconds } from '@dfx.swiss/core';
 import { useCallback, useMemo } from 'react';
 import { useAuthContext } from '../contexts/auth.context';
 import { ApiError, ApiException } from '../definitions/error';
@@ -96,7 +96,7 @@ export function useApi(): ApiInterface {
             .catch(() => null)
             .then((body: Partial<ApiError> | null) => {
               // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment, its user sentence, the
-              // bounds of `FeeRateOutOfRange` and the speed-up of `PaymentSpedUp`.
+              // bounds of `FeeRateOutOfRange`, the speed-up of `PaymentSpedUp` and the seconds to wait (`retryAfter`).
               throw new ApiException(
                 body?.statusCode ?? response.status,
                 body?.message ?? response.statusText ?? 'Unknown error',
@@ -109,6 +109,8 @@ export function useApi(): ApiInterface {
                 typeof body?.min === 'number' && Number.isFinite(body.min) ? body.min : undefined,
                 typeof body?.max === 'number' && Number.isFinite(body.max) ? body.max : undefined,
                 typeof body?.replacedBy === 'string' ? body.replacedBy : undefined,
+                // wallet-api's refusals to wait: whole seconds until the request may be sent again.
+                retryAfterSeconds(body?.retryAfter),
               );
             });
         });
