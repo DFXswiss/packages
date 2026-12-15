@@ -75,11 +75,6 @@
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
       "reason": "The dfx pr guard itself (trusted base audit of reviews and required checks). Not part of the measured local suite."
-    },
-    {
-      "workflow": ".github/workflows/a38-pr-event.yml",
-      "job": "event",
-      "reason": "Only names a release pull request event so that the dfx pr guard runs through workflow_run. It is not an author test."
     }
   ]
 }

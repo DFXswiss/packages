@@ -353,9 +353,7 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
   `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind another guard run of the
   same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull request cancels the
-  older `pr.yaml` run, so it never waits. The release pull request `develop -> main` also starts
-  `a38-pr-event.yml` (1 minute, one echo step, no permissions), whose completion starts its guard
-  run.
+  older `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
   2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
@@ -393,20 +391,19 @@ pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `workflow_run`, `i
 its schedule and `workflow_dispatch`, always from the default branch, with the write scopes its
 guide requires (contents, issues, pull requests, statuses, actions), from the reviewed commit of
 DFXswiss/agent it is pinned to, and it never checks out or runs pull request code; it reads the
-base manifest and the head workflow files through the API as data only. It does not use
-`pull_request_target`: GitHub restricts that trigger on public repositories by default (its runs
-ended in `startup_failure`). Pull request events reach the guard through the completion of
-`pr.yaml` (`PR CI`, every pull request) and of `a38-pr-event.yml` (`a38 pr event`, only the release
-pull request `develop -> main`; it runs on `pull_request` with no permissions and checks out
-nothing), as the pinned guard's guide describes ("Installation without pull_request_target"). The
-guard resolves the open pull request of such a run by its head repository, branch and commit
-through the API. Every action from outside this repository is pinned to a full commit SHA.
+base manifest and the head workflow files through the API as data only. GitHub restricts
+`pull_request_target` on public repositories, so the guard does not use it: it gets pull request
+events through the completion of `pr.yaml` (`PR CI`, via `workflow_run`), comments, the sweep at
+minutes 17 and 47 of every hour and manual dispatch, as the pinned guard's guide describes
+("Installation without pull_request_target"). It resolves the open pull request of a `PR CI` run
+by its head repository, branch and commit through the API. Every action from outside this
+repository is pinned to a full commit SHA.
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
 external contributors as `action_required`. Ready does not start CI. After a
 fresh A38 enforce pass on the current head, `dfx pr guard` approves those
-waiting initial runs (a held run starts no `workflow_run`, so the guard does it
-on its next run: an A38 comment, its schedule or a dispatch), then sets Ready when the review rule below is met,
+waiting initial runs on its next run (an A38 comment, the sweep or a
+dispatch), then sets Ready when the review rule below is met,
 required GitHub jobs are green, and the PR is mergeable.
 A draft that a person sets stays draft until a person marks the pull request
 Ready or a first-run review comment posted after that draft names the current head.

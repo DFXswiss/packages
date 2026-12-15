@@ -5,11 +5,11 @@
 # change.
 # This is a public repository and the trusted .github/pr-guard.json sets public_ci_on_github: a pull request needs
 # no author local-CI report; the required GitHub check of PR CI is the Ready gate (CONTRIBUTING.md).
-# No pull_request_target: GitHub restricts it on public repositories by default, and its runs ended in
-# startup_failure. Pull request events reach the guard through workflow_run: the completion of PR CI (pr.yaml,
-# every pull request) and of "a38 pr event" (a38-pr-event.yml, the release pull request develop -> main), as the
-# pinned guard documents it (docs/a38-guard.md, "Installation without pull_request_target"). The pinned guard
-# resolves the open pull request of a workflow_run by its head repository, branch and commit through the API.
+# GitHub restricts pull_request_target on public repositories, so this workflow does not use it. The guard gets
+# pull request events through the completion of PR CI (pr.yaml, workflow_run), comments (issue_comment), the
+# sweep (schedule) and manual dispatch. The pinned guard resolves the open pull request of a workflow_run by its
+# head repository, branch and commit through the API (docs/a38-guard.md, "Installation without
+# pull_request_target").
 # GitHub runs issue_comment, schedule and workflow_run only from the default branch: a change here takes effect
 # once it is on the default branch.
 # The pinned guard takes its AI attribution patterns from the Actions variable
@@ -36,9 +36,9 @@ on:
         type: boolean
         default: false
   workflow_run:
-    # Completion of these workflows can change readiness: PR CI (pr.yaml) and the event signal of the release
-    # pull request (a38-pr-event.yml). Never include this guard workflow.
-    workflows: ['PR CI', 'a38 pr event']
+    # Completion of this CI workflow can change readiness.
+    # Never include this guard workflow.
+    workflows: ['PR CI']
     types: [completed]
 
 concurrency:
@@ -56,14 +56,10 @@ permissions:
 jobs:
   guard:
     name: dfx pr guard
-    # An "a38 pr event" run that did not succeed (a skipped job of another pull request into main, or a case variant
-    # of develop that its first step failed) has nothing to do: skipped job, no runner.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.name != 'a38 pr event' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     # A chain counts as one run and stays under ten minutes, waiting included:
     # - workflow_run runs share the group of the head SHA: 2 minutes each. The longest chain is
-    #   PR CI (5) -> this run after PR CI (2) waiting behind the guard run of the same head after
-    #   "a38 pr event" (2) = 9.
+    #   PR CI (5) -> this run after PR CI (2) waiting behind another guard run of the same head (2) = 9.
     # - issue_comment and the dispatch for one pull request share the group of the pull request number: 3 minutes
     #   each (longest comment run so far 117 s), so a comment run waiting behind another ends within 6 minutes.
     # - The scheduled or dispatched sweep of all open pull requests keeps 45 minutes; it is no pull request or push
