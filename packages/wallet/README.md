@@ -439,6 +439,12 @@ then `send.sign(prepared)` and `send.submit(prepared, signed, confirmation ? { c
 error.confirmation })` resubmits the same signed payment without a second ceremony. wallet-api's refusals
 `TransactionConfirmationRequired` and `TransactionConfirmationInvalid` (nothing queued) release the prepared payment.
 The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
+`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
+own here: its client confirms with `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId },
+credentialId)` after the review and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
+checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirmation, and wallet-api's Spark send
+route checks none (wallet-api README, "Transaction confirmation"). `LoginAutoSigner` signs the DFX login text only
+and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
