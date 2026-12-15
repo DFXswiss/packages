@@ -11,7 +11,12 @@ import {
   replacedBitcoinPayment,
   verifyBitcoinCancelPrepare,
 } from '../index';
-import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
+import {
+  bitcoinOutputScript,
+  btcSignerNetwork,
+  proveReplacedBitcoinPayment,
+  signBitcoinPsbt,
+} from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
 
@@ -351,6 +356,24 @@ describe('the payment a cancellation replaces', () => {
     const another = unsignedPayment([{ txid: FUND.txid, index: 0 }], [500n]);
     expect(() => verifyBitcoinCancelPrepare(ring(), cancelOf(another), { ...EXPECTED, txid: another.txid })).toThrow(
       'Input 0 of the payment is not an input of the cancellation',
+    );
+  });
+
+  it('refuses a payment that spends one input twice, though as many inputs as the cancellation', () => {
+    // Two inputs on each side, the outpoints compared without letter case: FUND:1 counted twice would prove 200,000 sat.
+    const twice = unsignedPayment(
+      [
+        { txid: FUND.txid, index: 1 },
+        { txid: FUND.txid, index: 1 },
+      ],
+      [150_000n],
+    );
+    const spent = [
+      { txid: FUND.txid, vout: 1, amount: 100_000n },
+      { txid: FUND.txid.toUpperCase(), vout: 0, amount: 1_000n },
+    ];
+    expect(() => proveReplacedBitcoinPayment(twice.hex, twice.txid, spent)).toThrow(
+      'Input 1 of the payment is not an input of the cancellation',
     );
   });
 
