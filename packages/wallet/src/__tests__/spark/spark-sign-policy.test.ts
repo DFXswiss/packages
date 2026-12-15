@@ -7,12 +7,20 @@ import {
   SPARK_SIGN_JOBS,
 } from '../../spark/device/spark-sign-policy';
 import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
-import { hexToBytes } from '../../util/bytes';
+import { SPARK_IDENTITY_PROOF_TITLE } from '../../spark/lightning-address';
+import { LOGIN_TEMPLATES } from '../../signing/login-messages';
+import { hexToBytes, utf8ToBytes } from '../../util/bytes';
+import vectors from '../fixtures/lightning-address-v1.json';
 import { OTHER_IDENTITY } from './fake-signers';
 
 const SSP = Array.from(hexToBytes(SPARK_SSP_IDENTITY_PUBLIC_KEY));
 const OTHER = Array.from(hexToBytes(OTHER_IDENTITY));
 const BYTES = new Uint8Array([1, 2, 3]);
+
+/** 2026-12-01T12:00:00Z. */
+const NOW_S = 1796126400;
+const OWN = vectors.vectors[0];
+const ROW = '0193002d-0000-7000-8000-0000000000a1';
 
 const context: SparkSignContext = {
   receives: new Map([
@@ -20,18 +28,23 @@ const context: SparkSignContext = {
     ['r-spark', { method: 'sparkAddress' }],
   ]),
   sends: new Set(['s-1']),
+  lightningAddress: { id: ROW, domain: OWN.domain, name: OWN.name },
+  now: NOW_S * 1000,
 };
 
-/** The jobs as the sync service names them, each bound to a request of this device where it needs one. */
+/** The jobs as the sync service names them, each bound to a request or row of this device where it needs one. */
 const JOBS = {
   session: { job: 'session', jobRef: null },
   claim: { job: 'claim', jobRef: null },
   'receive bolt11': { job: 'receive', jobRef: 'r-bolt11' },
   'receive sparkAddress': { job: 'receive', jobRef: 'r-spark' },
   send: { job: 'send', jobRef: 's-1' },
+  address: { job: 'address', jobRef: ROW },
 } as const;
 type JobName = keyof typeof JOBS;
 const ALL_JOBS = Object.keys(JOBS) as JobName[];
+/** The jobs that sign within their bound work; the job `address` signs nothing but its register message. */
+const SIGNING_JOBS = ALL_JOBS.filter((job) => job !== 'address');
 
 /** Well-formed arguments of every Spark signer method. */
 const ARGS: Record<string, unknown[]> = {
@@ -62,9 +75,9 @@ const ALLOWED_IN: Record<string, JobName[]> = {
   getStaticDepositPublicKey: [],
   signAuthenticationChallenge: ['session'],
   signMessage: [],
-  signLeafRefundSpend: ALL_JOBS,
-  signFrost: ALL_JOBS,
-  prepareTransfer: ALL_JOBS, // receiver = pinned SSP (leaf swap)
+  signLeafRefundSpend: SIGNING_JOBS,
+  signFrost: SIGNING_JOBS,
+  prepareTransfer: SIGNING_JOBS, // receiver = pinned SSP (leaf swap)
   prepareClaim: ['claim'],
   prepareLightningReceive: ['receive bolt11'],
   prepareStaticDeposit: [],
@@ -85,7 +98,7 @@ describe('Spark sign policy: every Spark signer method in every job', () => {
   it('has a rule and arguments for every method of the SDK signer', () => {
     expect(Object.keys(ALLOWED_IN).sort()).toEqual([...SPARK_SIGNER_METHODS].sort());
     expect(Object.keys(ARGS).sort()).toEqual([...SPARK_SIGNER_METHODS].sort());
-    expect([...SPARK_SIGN_JOBS]).toEqual(['session', 'claim', 'receive', 'send']);
+    expect([...SPARK_SIGN_JOBS]).toEqual(['session', 'claim', 'receive', 'send', 'address']);
   });
 
   const table = SPARK_SIGNER_METHODS.flatMap((method) =>
@@ -100,7 +113,7 @@ describe('Spark sign policy: every Spark signer method in every job', () => {
 });
 
 describe('Spark sign policy: details', () => {
-  it.each(ALL_JOBS)('refuses a transfer to anyone but the pinned SSP in job %s', (job) => {
+  it.each(SIGNING_JOBS)('refuses a transfer to anyone but the pinned SSP in job %s', (job) => {
     const args = [{ ...(ARGS.prepareTransfer[0] as object), receiverPublicKey: OTHER }];
     expect(decideSignRequest(request(job, 'prepareTransfer', args), context)).toEqual({
       allow: false,
@@ -239,6 +252,227 @@ describe('Spark sign policy: Breez signer', () => {
       });
     } finally {
       list.length = 0;
+    }
+  });
+});
+
+// --- Lightning address (wallet-api docs/lightning-address.md, section 4) ------------------------------------------
+
+const IDENTITY = OWN.identityPublicKey;
+const OTHER = vectors.vectors[1];
+const OTHER_DOMAIN = vectors.vectors[4];
+const text = (...fields: string[]) => fields.join('\n');
+/** The register message of the device's own name, domain and description with a fresh timestamp. */
+const REGISTER = text('breez-lnurl:v2', 'register', OWN.domain, OWN.name, OWN.descriptionHash, String(NOW_S));
+/** A register that is right in itself for another domain: its name and description belong to that domain. */
+const OTHER_DOMAIN_REGISTER = text(
+  'breez-lnurl:v2',
+  'register',
+  OTHER_DOMAIN.domain,
+  OTHER_DOMAIN.name,
+  OTHER_DOMAIN.descriptionHash,
+  String(NOW_S),
+);
+const LOGIN_TEXT = `${LOGIN_TEMPLATES.general}bc1qexample`;
+const PROOF_TEXT = text(SPARK_IDENTITY_PROOF_TITLE, 'purpose: session', 'account: a', `identity: ${IDENTITY}`, 'x');
+
+/** Every message form of the LNURL server's signed API other than the register, and the forms from before `v2`. */
+const OTHER_LNURL_MESSAGES: [string, string][] = [
+  ['unregister', text('breez-lnurl:v2', 'unregister', OWN.domain, OWN.name, String(NOW_S))],
+  ['recover', text('breez-lnurl:v2', 'recover', OWN.domain, IDENTITY, String(NOW_S))],
+  ['available', text('breez-lnurl:v2', 'available', OWN.domain, IDENTITY, OWN.name, String(NOW_S))],
+  ['metadata', text('breez-lnurl:v2', 'metadata', OWN.domain, IDENTITY, String(NOW_S))],
+  [
+    'transfer-from',
+    text('breez-lnurl:v2', 'transfer-from', OWN.domain, OWN.name, IDENTITY, OTHER.identityPublicKey, String(NOW_S)),
+  ],
+  [
+    'transfer-to',
+    text(
+      'breez-lnurl:v2',
+      'transfer-to',
+      OWN.domain,
+      OWN.name,
+      OTHER.identityPublicKey,
+      IDENTITY,
+      OWN.descriptionHash,
+      String(NOW_S),
+    ),
+  ],
+  ['another breez-lnurl text', text('breez-lnurl:v3', 'register', OWN.domain, OWN.name, String(NOW_S))],
+  ['a register from before v2', `${OWN.name}-${NOW_S}`],
+  ['an unregister from before v2', `unregister:${OWN.name}-${NOW_S}`],
+  ['a recover or metadata read from before v2', `${IDENTITY}-${NOW_S}`],
+  ['a transfer from before v2', `transfer:${OWN.name}-${OTHER.identityPublicKey}`],
+];
+
+/** Every LNURL message form, the register included. */
+const ALL_LNURL_MESSAGES: [string, string][] = [['register', REGISTER], ...OTHER_LNURL_MESSAGES];
+
+function message(job: JobName, value: string | Uint8Array | number[], ctx: SparkSignContext = context) {
+  const bytes = typeof value === 'string' ? utf8ToBytes(value) : value;
+  return decideSignRequest(request(job, 'signMessage', [bytes]), ctx);
+}
+
+describe('Spark sign policy: the register message of the job address', () => {
+  it('signs the register message of its own name, domain and description with a fresh timestamp', () => {
+    expect(message('address', REGISTER)).toEqual({ allow: true });
+    expect(message('address', Array.from(utf8ToBytes(REGISTER)))).toEqual({ allow: true });
+    const at = (seconds: number) => REGISTER.replace(String(NOW_S), String(seconds));
+    expect(message('address', at(NOW_S - 600))).toEqual({ allow: true });
+    expect(message('address', at(NOW_S + 600))).toEqual({ allow: true });
+  });
+
+  it('reads the device clock when the context names none', () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(NOW_S * 1000);
+    try {
+      expect(message('address', REGISTER, { ...context, now: undefined })).toEqual({ allow: true });
+      now.mockReturnValue((NOW_S + 601) * 1000);
+      expect(message('address', REGISTER, { ...context, now: undefined })).toMatchObject({
+        reason: 'message-timestamp',
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it.each([
+    ['another domain', REGISTER.replace(`\n${OWN.domain}\n`, `\n${OTHER_DOMAIN.domain}\n`), 'message-domain'],
+    ['another domain with the name and description of that domain', OTHER_DOMAIN_REGISTER, 'message-domain'],
+    [
+      'the name of another identity',
+      text('breez-lnurl:v2', 'register', OWN.domain, OTHER.name, OTHER.descriptionHash, String(NOW_S)),
+      'message-name',
+    ],
+    ['another description', REGISTER.replace(OWN.descriptionHash, OTHER.descriptionHash), 'message-description'],
+    ['a stale timestamp', REGISTER.replace(String(NOW_S), String(NOW_S - 601)), 'message-timestamp'],
+    ['a future timestamp', REGISTER.replace(String(NOW_S), String(NOW_S + 601)), 'message-timestamp'],
+    ['a final line end', `${REGISTER}\n`, 'message-format'],
+    ['a further field', `${REGISTER}\nextra`, 'message-format'],
+    ['a BOM', `${String.fromCharCode(0xfeff)}${REGISTER}`, 'message-format'],
+    ['free text', 'hello', 'message-format'],
+  ])('refuses a register with %s', (_label, value, reason) => {
+    expect(message('address', value)).toEqual({ allow: false, code: 'policy', reason });
+  });
+
+  it.each(OTHER_LNURL_MESSAGES)('refuses %s in the job address', (_label, value) => {
+    expect(message('address', value)).toEqual({ allow: false, code: 'policy', reason: 'message-format' });
+  });
+
+  it('refuses a DFX login text and the proof title in every job, the job address included', () => {
+    for (const job of ALL_JOBS) {
+      expect(message(job, LOGIN_TEXT)).toEqual({ allow: false, code: 'policy', reason: 'login-text' });
+      expect(message(job, PROOF_TEXT)).toEqual({ allow: false, code: 'policy', reason: 'identity-proof' });
+      expect(message(job, `${REGISTER}\n${SPARK_IDENTITY_PROOF_TITLE}`)).toMatchObject({ reason: 'identity-proof' });
+    }
+  });
+
+  it.each(SIGNING_JOBS)('refuses even the own register message in job %s', (job) => {
+    expect(message(job, REGISTER)).toEqual({ allow: false, code: 'policy', reason: 'method-not-allowed' });
+  });
+
+  it('refuses the job address without its row, for another row, or without a reference', () => {
+    const unbound = { allow: false, code: 'policy', reason: 'unbound-address' };
+    expect(message('address', REGISTER, { ...context, lightningAddress: undefined })).toEqual(unbound);
+    const otherRow = { job: 'address', jobRef: 'row-other', signer: 'spark', method: 'signMessage' };
+    expect(decideSignRequest({ ...otherRow, args: [utf8ToBytes(REGISTER)] }, context)).toEqual(unbound);
+    expect(decideSignRequest({ ...otherRow, jobRef: null, args: [utf8ToBytes(REGISTER)] }, context)).toEqual({
+      allow: false,
+      code: 'invalid-request',
+      reason: 'invalid-job-ref',
+    });
+    for (const method of ['getIdentityPublicKey', 'signFrost']) {
+      expect(decideSignRequest({ ...otherRow, method, args: ARGS[method] }, context)).toEqual(unbound);
+    }
+  });
+
+  it('refuses a message that is not exactly one byte string as invalid-request', () => {
+    for (const args of [[], [utf8ToBytes(REGISTER), true], [REGISTER], [[256]], [{ bytes: [1] }]]) {
+      expect(decideSignRequest(request('address', 'signMessage', args), context)).toEqual({
+        allow: false,
+        code: 'invalid-request',
+        reason: 'invalid-args',
+      });
+    }
+  });
+
+  it('signs nothing else in the job address: public data only', () => {
+    for (const method of ['signLeafRefundSpend', 'signFrost', 'prepareTransfer', 'signAuthenticationChallenge']) {
+      expect(decideSignRequest(request('address', method), context)).toEqual({
+        allow: false,
+        code: 'policy',
+        reason: 'wrong-job',
+      });
+    }
+    expect(decideSignRequest(request('address', 'getIdentityPublicKey'), context)).toEqual({ allow: true });
+  });
+});
+
+/** The calls that sign caller-chosen bytes with the identity key besides `signMessage`, with the bytes placed. */
+const BYPASS_CALLS: [string, (bytes: Uint8Array) => unknown[]][] = [
+  ['signAuthenticationChallenge', (bytes) => [bytes]],
+  ['prepareStaticDepositClaim', (bytes) => [{ index: 0, userStatement: Array.from(bytes) }]],
+  ['startStaticDepositRefund', (bytes) => [{ index: 0, userStatement: Array.from(bytes) }]],
+  ['startWatchtowerExitRecovery', (bytes) => [{ leafId: { id: 'leaf' }, userStatement: Array.from(bytes) }]],
+];
+
+describe('Spark sign policy: no LNURL message through another call (bypass)', () => {
+  const jobs = [...ALL_JOBS.map((job) => JOBS[job]), { job: 'deposit', jobRef: null }];
+  const cases = BYPASS_CALLS.flatMap(([method, place]) =>
+    ALL_LNURL_MESSAGES.map(([label, value]) => [method, label, place(utf8ToBytes(value))] as const),
+  );
+
+  it.each(cases)('%s refuses %s under every job', (method, _label, args) => {
+    for (const job of jobs) {
+      expect(decideSignRequest({ ...job, signer: 'spark', method, args }, context)).toEqual({
+        allow: false,
+        code: 'policy',
+        reason: 'lnurl-message',
+      });
+    }
+  });
+
+  it('meets the method rule when a statement call carries no request object', () => {
+    for (const [method] of BYPASS_CALLS.slice(1)) {
+      expect(decideSignRequest(request('session', method, [utf8ToBytes(REGISTER)]), context)).toEqual({
+        allow: false,
+        code: 'policy',
+        reason: 'method-not-allowed',
+      });
+    }
+  });
+
+  it('refuses an LNURL message given as a list of byte values to signAuthenticationChallenge', () => {
+    const args = [Array.from(utf8ToBytes(REGISTER))];
+    expect(decideSignRequest(request('session', 'signAuthenticationChallenge', args), context)).toEqual({
+      allow: false,
+      code: 'policy',
+      reason: 'lnurl-message',
+    });
+  });
+
+  it.each(BYPASS_CALLS)('%s refuses the proof title and a DFX login text under every job', (method, place) => {
+    for (const job of jobs) {
+      const proof = { ...job, signer: 'spark', method, args: place(utf8ToBytes(PROOF_TEXT)) };
+      expect(decideSignRequest(proof, context)).toMatchObject({ allow: false, reason: 'identity-proof' });
+      const login = { ...job, signer: 'spark', method, args: place(utf8ToBytes(LOGIN_TEXT)) };
+      expect(decideSignRequest(login, context)).toMatchObject({ allow: false, reason: 'login-text' });
+    }
+  });
+
+  it('still signs an operator challenge and lets a deposit statement reach the method rule', () => {
+    // A challenge is protocol data (tags and a random nonce), never one of the texts above.
+    const challenge = new Uint8Array([0x08, 0x01, 0x12, 0x20, ...Array.from({ length: 32 }, (_, i) => (i * 37) % 256)]);
+    expect(decideSignRequest(request('session', 'signAuthenticationChallenge', [challenge]), context)).toEqual({
+      allow: true,
+    });
+    for (const [method, place] of BYPASS_CALLS.slice(1)) {
+      // The device never signs these methods (spike 6.2); the statement passes the LNURL check and meets that rule.
+      expect(decideSignRequest(request('send', method, place(challenge)), context)).toEqual({
+        allow: false,
+        code: 'policy',
+        reason: 'method-not-allowed',
+      });
     }
   });
 });

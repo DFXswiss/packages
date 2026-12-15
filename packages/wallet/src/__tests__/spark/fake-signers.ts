@@ -62,6 +62,7 @@ export function fakeWalletApi(): FakeWalletApi & WalletApi {
     sparkSend: jest.fn(),
     sparkSignSend: jest.fn(),
     sparkRefuseSend: jest.fn(async () => ({ status: 'refused' })),
+    sparkLightningAddress: jest.fn(async () => ({ status: 'pending' })),
   };
   return api as unknown as FakeWalletApi & WalletApi;
 }
