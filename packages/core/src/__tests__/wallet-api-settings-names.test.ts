@@ -179,6 +179,7 @@ describe('isWalletFeatureEnabled', () => {
     const all: Record<WalletFeatureName, true> = {
       assetList: true,
       bitcoinCancel: true,
+      bitcoinSpeedUp: true,
       businessReceipts: true,
       chainReceipts: true,
       customFeeRate: true,
@@ -198,7 +199,7 @@ describe('isWalletFeatureEnabled', () => {
       walletNames: true,
       walletSettings: true,
     };
-    expect(Object.keys(all)).toHaveLength(20);
+    expect(Object.keys(all)).toHaveLength(21);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },

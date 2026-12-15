@@ -591,6 +591,7 @@ export interface WalletFamilies {
 export type WalletFeatureName =
   | 'assetList'
   | 'bitcoinCancel'
+  | 'bitcoinSpeedUp'
   | 'businessReceipts'
   | 'chainReceipts'
   | 'customFeeRate'
