@@ -430,6 +430,8 @@ export type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmation,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletChainId,

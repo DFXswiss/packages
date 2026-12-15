@@ -59,6 +59,7 @@ import {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletConfig,
@@ -296,6 +297,21 @@ export class WalletApi {
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, 200, feature
+   * `transactionPasskeyConfirmation`, 403 `WalletFeatureDisabled` while it is off): WebAuthn request options whose
+   * challenge is bound to this payment, account and session (its format: the type of the answer). A client checks the
+   * challenge against the payment it signs before the ceremony (`WalletApiAuth.transactionConfirmation` of
+   * `@dfx.swiss/wallet` does). The assertion goes to `bitcoinSubmit` (or `ultraSubmit`) as `confirmation`.
+   */
+  async bitcoinConfirmBegin(
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+    token?: string,
+  ): Promise<WalletTransactionConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.bitcoinConfirmBegin(blockchain, prepareId), method: 'POST' }, token);
   }
 
   /**

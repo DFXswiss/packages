@@ -82,6 +82,9 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  // The passkey confirmation of one prepared payment (`transactionPasskeyConfirmation`).
+  bitcoinConfirmBegin: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/confirm/begin`,
   // Cancelling a sent payment with a replacement (`bitcoinCancel`).
   bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
@@ -196,6 +199,12 @@ export type WalletApiErrorCode =
   | 'PrepareNotFound'
   | 'PrepareExpired'
   | 'TransactionMismatch'
+  // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
+  // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
+  // Nothing was queued. While the feature is on, the Spark send (`POST spark/send` and `send/:id/signature`) answers
+  // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
+  | 'TransactionConfirmationRequired'
+  | 'TransactionConfirmationInvalid'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
@@ -1169,11 +1178,41 @@ export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, Wallet
  * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
  * answers 410).
  */
-export type WalletBitcoinSubmitRequest = { prepareId: string } & (
+export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletTransactionConfirmation } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
   | { transactionHex?: never; psbt?: never }
 );
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`;
+ * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account, for
+ * one prepared payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in
+ * this session. The `challenge` (base64url) is 64 bytes: 32 random bytes, then SHA-256 of the UTF-8 text
+ * `dfx-wallet-transaction-confirmation:v1` + `\n` + blockchain + `\n` + lower-case `prepareId` + `\n` + lower-case
+ * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
+ * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
+ * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ */
+export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
+  prepareId: string;
+  /** The txid of the prepared payment the challenge is bound to. */
+  txid: string;
+}
+
+/**
+ * `confirmation` of a signed submit (feature `transactionPasskeyConfirmation`): the `challengeId` of
+ * {@link WalletTransactionConfirmationBeginResponse} and the WebAuthn assertion of a passkey of the account for its
+ * challenge, without PRF results. While the feature is on, wallet-api queues a signed payment only with it (403
+ * `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); a repeat of a payment it queued already and
+ * a submit without a signed transaction need none. While it is off, wallet-api ignores it.
+ */
+export interface WalletTransactionConfirmation {
+  challengeId: string;
+  /** `AuthenticationResponseJSON`, PRF results stripped. */
+  response: WalletWebAuthnResponseJSON;
+}
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -1925,6 +1964,8 @@ export interface WalletUltraCombineResponse {
 export interface WalletUltraSubmitRequest {
   preparedId: string;
   psbt: string;
+  /** The passkey confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`). */
+  confirmation?: WalletTransactionConfirmation;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------

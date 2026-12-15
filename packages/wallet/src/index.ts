@@ -78,6 +78,7 @@ export {
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
   signBitcoinPsbt,
+  bitcoinPsbtTxid,
 } from './signing/bitcoin-psbt';
 export type {
   BitcoinSpendableUtxo,
@@ -146,7 +147,11 @@ export type { WalletSnapshot, SnapshotAsset, SnapshotBlocklists } from './provid
 // Session and flows (§8, D5, X24)
 export { PasskeyAuth, PasskeyRefusedError } from './session/passkey-auth';
 export type { WalletState, AuthResult, PasskeyRefusal, RegisterExtras, PasskeyAuthDeps } from './session/passkey-auth';
-export { WalletApiAuth } from './session/wallet-api-auth';
+export {
+  TRANSACTION_CONFIRMATION_DOMAIN,
+  WalletApiAuth,
+  transactionConfirmationDigest,
+} from './session/wallet-api-auth';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
   BitcoinSend,
@@ -172,7 +177,9 @@ export type {
   BitcoinVsizeEstimate,
   PreparedBitcoinCancel,
   PreparedBitcoinSend,
+  ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
+  TransactionConfirmer,
 } from './session/bitcoin-send';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
