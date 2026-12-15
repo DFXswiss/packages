@@ -585,7 +585,7 @@ describe('BitcoinSend', () => {
   });
 
   it('accepts a fees() class rate above 1000 sat/vB and bounds the fee by it, not by 1000', async () => {
-    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 1..1000.
+    // fast = 1200 sat/vB: 1200 × 110 vB = 132000 sat. Only the explicit feeRateSatPerVb is limited to 0.1..1000.
     const highFees = (api: ReturnType<typeof fakeApi>) =>
       api.bitcoinFees.mockResolvedValue({
         blockchain: 'BitcoinRegtest',
@@ -607,7 +607,7 @@ describe('BitcoinSend', () => {
       code: 'prepare-mismatch',
     });
 
-    // The explicit request rate stays limited to 1..1000, before the server is called.
+    // The explicit request rate stays limited to 0.1..1000, before the server is called.
     const explicit = fakeApi(singlePrepare({ fee: 132_000, feeRate: 1200, input: 1_000_000 }));
     const tooHigh = sender(explicit).prepare({ ...SINGLE_PARAMS, feeRateSatPerVb: 1001 });
     await expect(tooHigh).rejects.toMatchObject({ code: 'invalid-fee-rate' });

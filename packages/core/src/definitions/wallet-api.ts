@@ -883,7 +883,7 @@ export interface WalletBitcoinCancelPrepare {
   refund: number;
   /** Satoshis; the fee of the replacement. */
   fee: number;
-  /** sat/vB, rounded up. */
+  /** sat/vB: the fee over `vsize`, rounded up to the next 0.1. */
   feeRate: number;
   /** Upper bound of the virtual size of the signed replacement. */
   vsize: number;
@@ -930,7 +930,7 @@ export interface WalletBitcoinAccount {
   receiveAddressReused?: boolean;
 }
 
-/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
+/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). sat/vB in steps of 0.1 (at least 0.1) for 1, 6 and 144 blocks. */
 export interface WalletBitcoinFees {
   blockchain: WalletBitcoinBlockchain;
   /**
@@ -1717,8 +1717,9 @@ export interface WalletUltraAccount {
 
 /**
  * `POST /wallet/ultra/:blockchain/prepare` (bearer): exactly one of `amount` (integer sats as a decimal string) and
- * `sendAll: true`; `feeRate` a choice (default `normal`) or integer sat/vB. 409 `AccountSyncPending` (with `Retry-After`)
- * until the account is scanned and synced; the other answers are those of the Bitcoin `prepare`.
+ * `sendAll: true`; `feeRate` a choice (default `normal`) or sat/vB in steps of 0.1 from 0.1 to 1000. 409
+ * `AccountSyncPending` (with `Retry-After`) until the account is scanned and synced; the other answers are those of the
+ * Bitcoin `prepare`.
  */
 export type WalletUltraPrepareRequest = {
   id: string;
@@ -1741,7 +1742,7 @@ export interface WalletUltraPrepare {
   /** Sats reaching the destination. */
   amount: number;
   fee: number;
-  /** sat/vB. */
+  /** sat/vB in steps of 0.1 (at least 0.1). */
   feeRate: number;
   /** 0 without a change output. */
   change: number;
