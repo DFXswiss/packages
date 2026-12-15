@@ -333,7 +333,7 @@ interface ChildOptions {
 }
 
 /**
- * A child the way wallet-api builds it at 5 sat/vB: PARENT:0 to receive 0, the fee `ceil(5 × vsize)` plus 564 sat for
+ * A child the way wallet-api builds it at 5 sat/vB: PARENT:0 to receive 1, the fee `ceil(5 × vsize)` plus 564 sat for
  * the parent (141 vB that paid 141 sat).
  */
 function serverChild(ring: KeyRing, options: ChildOptions = {}): WalletBitcoinChildPaysForParentPrepare {
@@ -364,7 +364,8 @@ function serverChild(ring: KeyRing, options: ChildOptions = {}): WalletBitcoinCh
     inputs.push({ txid: coins.txid, vout: 2, value: 50_000, address: receive(ring, 1) });
   }
   const total = inputs.reduce((sum, input) => sum + input.value, 0);
-  const payTo = options.payTo ?? receive(ring, 0);
+  // wallet-api pays a child to the address of its first input.
+  const payTo = options.payTo ?? receive(ring, 1);
   // The vsize depends on the inputs and the output scripts only.
   const sized = psbt.clone();
   sized.addOutputAddress(payTo, 1n, NETWORK);
@@ -431,7 +432,8 @@ function expectRefusal(run: () => unknown, message: string | RegExp): void {
 
 const R = passwordRing();
 const PAYMENT = payment(R);
-const OUT = { blockchain: 'BitcoinRegtest' as const, txid: PAYMENT.txid, feeRate: 10 };
+/** The app offers receive 1 (FUND:2) for further coins, as wallet-api adds coins only from offered addresses. */
+const OUT = { blockchain: 'BitcoinRegtest' as const, txid: PAYMENT.txid, feeRate: 10, addresses: [receive(R, 1)] };
 /** Earlier versions of PAYMENT: the same payment with a fee of 100 and of 200 sat (PAYMENT pays 282). */
 const FIRST = payment(R, { fee: 100 });
 const SECOND = payment(R, { fee: 200 });
@@ -742,6 +744,98 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
   });
 });
 
+describe.each([
+  ['a PRF ring', prfRing],
+  ['a password ring', passwordRing],
+])(
+  'verifyBitcoinSpeedUpPrepare with %s: only offered coins, and the change where the replaced version has it',
+  (_ring, makeRing) => {
+    const ring = makeRing();
+    const named = { blockchain: 'BitcoinRegtest' as const, txid: payment(ring).txid, feeRate: 10 };
+    const added = serverSpeedUp(ring, { addInput: true });
+
+    it('accepts a coin of an offered address, and a replacement of exactly the replaced inputs without any offer', () => {
+      const checked = verifyBitcoinSpeedUpPrepare(ring, added, { ...named, addresses: [receive(ring, 1)] });
+      expect(checked.summary.inputs).toHaveLength(2);
+      // Offered among others, and written in capitals: the scripts are compared.
+      expect(
+        verifyBitcoinSpeedUpPrepare(ring, added, {
+          ...named,
+          addresses: [receive(ring, 5), receive(ring, 1).toUpperCase()],
+        }).summary.inputs,
+      ).toHaveLength(2);
+      expect(verifyBitcoinSpeedUpPrepare(ring, serverSpeedUp(ring), named).summary.inputs).toHaveLength(1);
+      expect(verifyBitcoinSpeedUpPrepare(ring, serverSpeedUp(ring), { ...named, addresses: [] }).originalFee).toBe(
+        282n,
+      );
+    });
+
+    it.each<[string, string[] | undefined]>([
+      ['no addresses were offered', undefined],
+      ['an empty list was offered', []],
+      ['only the address of the replaced input was offered', [receive(makeRing(), 0)]],
+      ['other own addresses were offered', [receive(makeRing(), 2), change(makeRing(), 0)]],
+    ])('refuses a coin wallet-api added when %s', (_case, addresses) => {
+      expectRefusal(
+        () => verifyBitcoinSpeedUpPrepare(ring, added, { ...named, addresses }),
+        'Input 1 spends an address that was not offered',
+      );
+    });
+
+    it('needs no offer for a coin the replaced version already spends', () => {
+      // The replaced version already spends FUND:2 (a coin an earlier speed-up added): no offer is needed for it.
+      const two = serverSpeedUp(ring, {
+        original: signedTransaction(
+          ring,
+          [
+            { vout: 1, value: 100_000, address: receive(ring, 0) },
+            { vout: 2, value: 50_000, address: receive(ring, 1) },
+          ],
+          [
+            { address: DEST, amount: 40_000n },
+            { address: change(ring, 0), amount: 109_718n },
+          ],
+        ),
+        addInput: true,
+      });
+      expect(verifyBitcoinSpeedUpPrepare(ring, two, { ...named, txid: two.replacesTxid }).summary.inputs).toHaveLength(
+        2,
+      );
+    });
+
+    it('accepts the change at the address of the replaced version’s first input, and refuses any other own address', () => {
+      const toInput = serverSpeedUp(ring, { changeTo: receive(ring, 0) });
+      expect(verifyBitcoinSpeedUpPrepare(ring, toInput, named).summary.outputs).toHaveLength(2);
+      for (const address of [change(ring, 1), receive(ring, 1), receive(ring, 2)]) {
+        expectRefusal(
+          () =>
+            verifyBitcoinSpeedUpPrepare(ring, serverSpeedUp(ring, { changeTo: address, addInput: true }), {
+              ...named,
+              addresses: [receive(ring, 1)],
+            }),
+          'The change goes to an address the replaced version does not use',
+        );
+      }
+      // A payment that sent everything has no change: the change of its speed-up goes to the address of its first input.
+      const all = signedTransaction(
+        ring,
+        [{ vout: 1, value: 100_000, address: receive(ring, 0) }],
+        [{ address: DEST, amount: 99_718n }],
+      );
+      const options = { original: all, amount: 99_718, addInput: true };
+      const expected = { ...named, txid: all.txid, addresses: [receive(ring, 1)] };
+      expect(
+        verifyBitcoinSpeedUpPrepare(ring, serverSpeedUp(ring, { ...options, changeTo: receive(ring, 0) }), expected)
+          .originalFee,
+      ).toBe(282n);
+      expectRefusal(
+        () => verifyBitcoinSpeedUpPrepare(ring, serverSpeedUp(ring, options), expected),
+        'The change goes to an address the replaced version does not use',
+      );
+    });
+  },
+);
+
 /**
  * The attack of a hostile wallet-api after a first speed-up: the payment PAYMENT (40,000 sat to DEST) is named, and the
  * "live version" it replaces is a transaction wallet-api made up, spending the payment's coin and paying DEST 99,718 sat.
@@ -886,6 +980,34 @@ describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by th
     expect(bitcoinSignatureFault(Uint8Array.of(1, 2, 3), [prevout])).toBe('it does not decode as a signed transaction');
     expect(bitcoinSignatureFault(signed, [prevout, prevout])).toBe('its inputs are not the proven ones');
   });
+
+  it('bitcoinSignatureFault refuses a transaction without inputs', () => {
+    // Raw bytes without inputs, with and without the segwit marker, paying DEST 40,000 sat: they do not decode.
+    // The output: amount (8 bytes, little endian), script length 34, the P2TR script of DEST.
+    const output = `409c00000000000022${Buffer.from(script(DEST)).toString('hex')}`;
+    // Version 2, [marker 00, flag 01,] no input, one output, lock time 0.
+    for (const hex of [`0200000000010001${output}00000000`, `020000000001${output}00000000`]) {
+      expect(bitcoinSignatureFault(Uint8Array.from(Buffer.from(hex, 'hex')), [])).toBe(
+        'it does not decode as a signed transaction',
+      );
+      // Neither as a version of a payment nor as the replaced version.
+      const empty = { txid: 'ab'.repeat(32), hex };
+      expectRefusal(
+        () => verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { earlier: [empty] }), { ...OUT, txid: empty.txid }),
+        'Version 1 is no transaction',
+      );
+      expectRefusal(
+        () => verifyBitcoinSpeedUpPrepare(R, { ...serverSpeedUp(R), originalTransactionHex: hex }, OUT),
+        'The replaced transaction is no transaction',
+      );
+    }
+    // Should a decoder ever read one, no signature is never "signed".
+    const decode = jest
+      .spyOn(Transaction, 'fromRaw')
+      .mockReturnValueOnce({ inputsLength: 0 } as unknown as Transaction);
+    expect(bitcoinSignatureFault(Uint8Array.from(Buffer.from(PAYMENT.hex, 'hex')), [])).toBe('it spends nothing');
+    decode.mockRestore();
+  });
 });
 
 /** A version of the payment that spends FUND:1 and pays `outputs` and the rest but 200 sat to change 0, signed by R. */
@@ -1027,7 +1149,8 @@ describe('verifyBitcoinSpeedUpPrepare: the chain of versions from the named paym
 });
 
 const PARENT = parent(R);
-const IN = { blockchain: 'BitcoinRegtest' as const, txid: PARENT.txid, feeRate: 5 };
+/** The app offers receive 1, the address of the parent's output to the wallet, as wallet-api requires. */
+const IN = { blockchain: 'BitcoinRegtest' as const, txid: PARENT.txid, feeRate: 5, addresses: [receive(R, 1)] };
 
 function incoming(change: (p: WalletBitcoinChildPaysForParentPrepare) => WalletBitcoinChildPaysForParentPrepare) {
   return () => verifyBitcoinChildPaysForParentPrepare(R, change(serverChild(R)), IN);
@@ -1042,8 +1165,7 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
     expect(verifyBitcoinChildPaysForParentPrepare(R, prepare, { ...IN, txid: PARENT.txid.toUpperCase() }).fee).toBe(
       BigInt(prepare.fee),
     );
-    // Further own coins next to the parent's output are allowed, and a higher package rate is shown as it is.
-    expect(verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { other: true }), IN).inputs).toHaveLength(2);
+    // A higher package rate is shown as it is.
     expect(verifyBitcoinChildPaysForParentPrepare(R, { ...prepare, feeRate: 5.4 }, IN).fee).toBe(BigInt(prepare.fee));
   });
 
@@ -1061,11 +1183,11 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
     ['a foreign key', (p) => ({ ...p, inputs: [{ ...p.inputs[0], address: OTHER }] }), 'not held by the key'],
     ['another total', (p) => ({ ...p, totalInput: 1 }), 'input total differs'],
     ['two reported outputs', (p) => ({ ...p, outputs: [...p.outputs, p.outputs[0]] }), 'exactly one output'],
-    ['another destination', (p) => ({ ...p, destination: receive(R, 2) }), 'does not pay an own address'],
+    ['another destination', (p) => ({ ...p, destination: receive(R, 2) }), 'does not pay the offered address'],
     [
       'another reported output',
       (p) => ({ ...p, outputs: [{ ...p.outputs[0], address: receive(R, 2) }] }),
-      'does not pay an own address',
+      'does not pay the offered address',
     ],
     ['another output value', (p) => ({ ...p, outputs: [{ ...p.outputs[0], value: 1 }] }), 'differs from the reported'],
     ['another amount', (p) => ({ ...p, amount: 1 }), 'differs from the reported amount'],
@@ -1082,7 +1204,72 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
   it('refuses a child that spends no output of the parent, or another amount of it', () => {
     expectRefusal(
       () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { onlyOther: true }), IN),
-      'spends no output of the parent',
+      'Input 0 spends no output of the parent',
+    );
+    // No input at all: a PSBT with the child's output only.
+    const empty = new Transaction();
+    empty.addOutputAddress(receive(R, 1), 1_000n, NETWORK);
+    let error: unknown;
+    try {
+      verifyBitcoinChildPaysForParentPrepare(
+        R,
+        { ...serverChild(R), psbt: base64.encode(empty.toPSBT(0)), inputs: [], totalInput: 0 },
+        IN,
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: 'invalid-psbt', message: 'The PSBT has no inputs' });
+  });
+
+  it.each([
+    ['a PRF ring', prfRing],
+    ['a password ring', passwordRing],
+  ])('with %s: spends only outputs of the parent at offered addresses, to the first one of them', (_ring, makeRing) => {
+    const ring = makeRing();
+    const expected = { ...IN, txid: parent(ring).txid, addresses: [receive(ring, 1)] };
+    expect(verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring), expected).inputs).toHaveLength(1);
+    // Offered among others, and written in capitals: the scripts are compared.
+    expect(
+      verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring), {
+        ...expected,
+        addresses: [receive(ring, 3), receive(ring, 1).toUpperCase()],
+      }).outputs,
+    ).toHaveLength(1);
+    // An own coin that is no output of the parent, also at an offered address.
+    expectRefusal(
+      () => verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring, { other: true }), expected),
+      'Input 1 spends no output of the parent',
+    );
+    // The parent's output at an address that was not offered.
+    for (const addresses of [[receive(ring, 0)], [change(ring, 1), receive(ring, 2)]]) {
+      expectRefusal(
+        () => verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring), { ...expected, addresses }),
+        'Input 0 spends an address that was not offered',
+      );
+    }
+    // Without offered addresses nothing is accepted.
+    for (const addresses of [undefined, []]) {
+      expectRefusal(
+        () => verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring), { ...expected, addresses }),
+        'A child needs the offered addresses of the outputs it spends',
+      );
+    }
+    // A destination that was not offered, or another own address than the one of its first input.
+    for (const payTo of [receive(ring, 0), change(ring, 0), OTHER]) {
+      expectRefusal(
+        () => verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring, { payTo }), expected),
+        'The child does not pay the offered address of its first input',
+      );
+    }
+    // Offered, but not the address of its first input.
+    expectRefusal(
+      () =>
+        verifyBitcoinChildPaysForParentPrepare(ring, serverChild(ring, { payTo: receive(ring, 0) }), {
+          ...expected,
+          addresses: [receive(ring, 1), receive(ring, 0)],
+        }),
+      'The child does not pay the offered address of its first input',
     );
   });
 
@@ -1100,7 +1287,7 @@ describe('verifyBitcoinChildPaysForParentPrepare (child pays for parent)', () =>
   it('refuses outputs to anyone but one own address', () => {
     expectRefusal(
       () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { payTo: OTHER }), IN),
-      'does not pay an own address',
+      'does not pay the offered address of its first input',
     );
     expectRefusal(
       () => verifyBitcoinChildPaysForParentPrepare(R, serverChild(R, { extraOutput: true }), IN),
@@ -1312,6 +1499,43 @@ describe.each([
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', forged.prepareId, 'session');
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('binds the answer to the addresses the app offered: never shows or signs another coin, and releases it', async () => {
+    const api = fakeApi(ring);
+    const out = { direction: 'outgoing' as const, txid: paymentTxid() };
+    const added = serverSpeedUp(ring, { addInput: true });
+    const confirm = jest.fn(() => true);
+    // The app offered nothing, or another address: wallet-api added FUND:2 of receive 1 anyway.
+    for (const addresses of [undefined, [receive(ring, 2)]]) {
+      api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(added);
+      await expect(
+        sender(api, ring).speedUp(out, confirm, { feeRateSatPerVb: 10, ...(addresses ? { addresses } : {}) }),
+      ).rejects.toMatchObject({ code: 'speed-up-mismatch', message: 'Input 1 spends an address that was not offered' });
+    }
+    // The child spends an own coin that is no output of the parent, or the parent's output at another address.
+    const inc = { direction: 'incoming' as const, txid: parentTxid() };
+    api.bitcoinPrepareChildPaysForParent.mockResolvedValueOnce(serverChild(ring, { other: true }));
+    await expect(
+      sender(api, ring).speedUp(inc, confirm, { feeRateSatPerVb: 5, addresses: [receive(ring, 1)] }),
+    ).rejects.toMatchObject({ code: 'speed-up-mismatch', message: 'Input 1 spends no output of the parent' });
+    await expect(
+      sender(api, ring).speedUp(inc, confirm, { feeRateSatPerVb: 5, addresses: [receive(ring, 0)] }),
+    ).rejects.toMatchObject({ code: 'speed-up-mismatch', message: 'Input 0 spends an address that was not offered' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(4);
+    expect(api.bitcoinCancelPrepare).toHaveBeenNthCalledWith(1, 'BitcoinRegtest', added.prepareId, 'session');
+    expect(api.bitcoinCancelPrepare).toHaveBeenLastCalledWith('BitcoinRegtest', api.child.prepareId, 'session');
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+    // Offered: shown, signed and submitted.
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(added);
+    api.bitcoinSubmit.mockResolvedValueOnce({ txid: added.txid, prepareId: added.prepareId, alreadySubmitted: false });
+    const result = await sender(api, ring).speedUp(out, confirm, {
+      feeRateSatPerVb: 10,
+      addresses: [receive(ring, 1)],
+    });
+    expect(result.signed.txid).toBe(added.txid);
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
   it('speeds up a payment that was sped up before, through its proven chain of versions', async () => {

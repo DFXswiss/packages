@@ -49,6 +49,12 @@ export interface BitcoinSpeedUpExpectation {
   feeRate: number;
   /** An absolute cap of this device on the fee, in satoshis (the fee the app showed). */
   maxFee?: bigint;
+  /**
+   * The own addresses the caller offered wallet-api (`addresses` of the request). Outgoing: the only addresses whose
+   * coins the replacement may spend besides the inputs of the version it replaces; without them it spends exactly those
+   * inputs. Incoming (required): the only addresses whose outputs of the parent the child may spend.
+   */
+  addresses?: string[];
   scan?: number;
 }
 
@@ -89,13 +95,17 @@ interface DecodedTransaction {
  * - the replacement spends every input of that version (so the input amounts, the own keys and the fee of the version
  *   are proven by the previous transactions of the PSBT) and only outpoints wallet-api reported, each with the key of
  *   its reported own address;
+ * - every other input it spends is held by an address the caller offered (`expected.addresses`); without offered
+ *   addresses it spends exactly the inputs of that version (wallet-api adds coins only from `addresses`);
  * - that version is signed by this wallet: every input has an empty scriptSig and the witness `[signature, public
  *   key]` with the key of the own P2WPKH output it spends, the signature a low-S DER SIGHASH_ALL signature valid for
  *   its BIP-143 digest with the proven amount (`bitcoinSignatureFault`). So this wallet once signed exactly its outputs;
  * - recipient, amount and fee are read from that signed transaction, never from wallet-api's figures: exactly one of
  *   its outputs pays `destination`, that one pays `amount`, every other one pays this wallet;
- * - it pays the destination exactly once and exactly that amount, and at most one other output, to an own address
- *   with the reported change; a remainder below 294 sat only goes to the fee when there is no change output;
+ * - it pays the destination exactly once and exactly that amount, and at most one other output, with the reported
+ *   change, to an own address that the replaced version already uses: one of its own outputs (its change) or the
+ *   address of its first input, where wallet-api sends the change of a version without change; a remainder below 294
+ *   sat only goes to the fee when there is no change output;
  * - its fee is above the fee of the version it replaces and at most
  *   `max(ceil(rate × vsize), originalFee + ceil(0.1 × vsize)) + changeAddedToFee + packageFee.fee` with the requested
  *   rate and the largest vsize estimated here (with a change output, as wallet-api prices it), `packageFee` within the
@@ -111,8 +121,10 @@ interface DecodedTransaction {
  *
  * So the replaced version is the end of a chain of transactions this wallet signed that starts at the payment the
  * caller named and never changed recipient or amount (for a first speed-up the chain is that payment alone). What
- * stays wallet-api's word is only that the last version is the one live in the network: a stale but genuine version
- * changes neither recipient nor amount, and the fee stays within the bounds above and `maxFee`. The result names
+ * stays wallet-api's word: that the last version is the one live in the network (a stale but genuine version changes
+ * neither recipient nor amount, and the fee stays within the bounds above and `maxFee`); that a coin it adds from the
+ * offered addresses is confirmed and unspent (this device sees no confirmations; an unconfirmed one makes the node
+ * refuse the replacement); and which of the offered coins it adds, within the fee bounds above. The result names
  * recipient and amount (`destination`, `amount`) for the review.
  */
 export function verifyBitcoinSpeedUpPrepare(
@@ -161,6 +173,14 @@ export function verifyBitcoinSpeedUpPrepare(
     seen.add(key);
     prevouts.push(prevout as ProvenBitcoinPrevout);
   }
+  // Every further input is a coin of an address the caller offered: wallet-api adds coins only from `addresses`, and
+  // none without them.
+  const offered = offeredScripts(expected.addresses, network);
+  summary.inputs.forEach((input, i) => {
+    if (!seen.has(outpoint(input)) && !offered.has(addressScript(prepare.inputs[i].address, network))) {
+      fail(`Input ${i} spends an address that was not offered`);
+    }
+  });
   const originalInput = prevouts.reduce((sum, prevout) => sum + prevout.amount, 0n);
 
   // The replaced version must carry this wallet's own SIGHASH_ALL signature on every input: then this wallet once
@@ -197,7 +217,7 @@ export function verifyBitcoinSpeedUpPrepare(
   // Outputs: exactly the reported ones; the destination once with the payment's amount, at most one own change.
   if (summary.outputs.length !== prepare.outputs.length) fail('The PSBT outputs differ from the reported outputs');
   let destinationCount = 0;
-  let change: { amount: bigint; address: string } | undefined;
+  let change: { amount: bigint; address: string; script: string } | undefined;
   summary.outputs.forEach((output, i) => {
     const reported = prepare.outputs[i];
     if (output.script !== bytesToHex(bitcoinOutputScript(reported.address, network))) {
@@ -208,12 +228,22 @@ export function verifyBitcoinSpeedUpPrepare(
       destinationCount++;
       if (output.amount !== amount) fail('The speed-up pays the destination another amount than the payment');
     } else if (change === undefined && findBitcoinKey(keys, reported.address, scan)) {
-      change = { amount: output.amount, address: reported.address };
+      change = { amount: output.amount, address: reported.address, script: output.script };
     } else {
       fail(`Output ${i} is neither the destination nor one change address of this wallet`);
     }
   });
   if (destinationCount !== 1) fail('The speed-up must pay the destination exactly once');
+  // The change goes where wallet-api sends it: the change address of the replaced version, or the address of its first
+  // input when it has none. Both are addresses the replaced version uses, so the change links no further address.
+  const changeScripts = new Set(
+    original.outputs.filter((output) => output.script !== destinationScript).map((output) => output.script),
+  );
+  const first = summary.inputs.findIndex((input) => outpoint(input) === outpoint(original.inputs[0]));
+  changeScripts.add(addressScript(prepare.inputs[first].address, network));
+  if (change !== undefined && !changeScripts.has(change.script)) {
+    fail('The change goes to an address the replaced version does not use');
+  }
   const changeAmount = change?.amount ?? 0n;
   if (changeAmount !== toSats(prepare.change, 'change', true)) fail('The change differs from the reported change');
   if ((change?.address ?? null) !== prepare.changeAddress) fail('The change address differs from the reported one');
@@ -262,13 +292,19 @@ export function verifyBitcoinSpeedUpPrepare(
  * feature `bitcoinSpeedUp`) before anything is signed, and refuses with code `speed-up-mismatch` (or the PSBT codes of
  * `describeBitcoinPsbt`) unless:
  * - it is a child (`kind`) of exactly that parent on this blockchain, and `originalTransactionHex` is that parent;
- * - at least one input spends an output of the parent, every input is an outpoint wallet-api reported with the
- *   amount the parent (or the input's own previous transaction) proves, each with the key of its reported own address;
- * - it has exactly one output, to an own address, which is the reported destination, amount and what stays;
+ * - `expected.addresses` names at least one offered address;
+ * - it spends at least one input (`invalid-psbt` otherwise), and every input is an output of the parent at an offered address, an outpoint
+ *   wallet-api reported with the amount the parent proves, each with the key of its reported own address;
+ * - it has exactly one output, to the address of its first input (an offered own address, where wallet-api pays a
+ *   child), which is the reported destination, amount and what stays;
  * - `packageFee` is there, pays something for the parent and keeps the bounds of a payment that spends unconfirmed
  *   outputs at the requested rate (at most `ceil(rate × ancestorVsize)`, 24 ancestors, 101,000 vB);
  * - its fee is at most `ceil(rate × vsize) + packageFee.fee` with the requested rate and the largest vsize estimated
  *   here, and at most `maxFee`; the reported rate (of child and ancestors together) is not below the requested one.
+ *
+ * What stays wallet-api's word: that the parent is unconfirmed and its ancestors are what `packageFee` says (within the
+ * bounds above), and which of the parent's outputs at the offered addresses the child spends (wallet-api spends all
+ * that are free).
  */
 export function verifyBitcoinChildPaysForParentPrepare(
   keys: KeyRing,
@@ -289,22 +325,32 @@ export function verifyBitcoinChildPaysForParentPrepare(
   const parent = decodeTransaction(prepare.originalTransactionHex, fail);
   if (parent.txid !== parentTxid) fail('The parent transaction is not the transaction to speed up');
 
+  const offered = offeredScripts(expected.addresses, network);
+  if (offered.size === 0) fail('A child needs the offered addresses of the outputs it spends');
+
   const summary = describeBitcoinPsbt(keys, prepare.psbt, scan);
   const totalInput = checkInputs(keys, summary, prepare.inputs, scan, fail);
   if (totalInput !== toSats(prepare.totalInput, 'totalInput')) fail('The input total differs from the reported one');
-  // The amount of an input that spends the parent is proven by the PSBT: its previous transaction hashes to the
-  // parent's txid, as `originalTransactionHex` does.
-  if (!summary.inputs.some((input) => input.txid === parentTxid)) fail('The child spends no output of the parent');
+  // Every input is an output of the parent at an offered address, as wallet-api builds a child: so the amount of each
+  // is proven by the PSBT (its previous transaction hashes to the parent's txid, as `originalTransactionHex` does). A
+  // PSBT without inputs is `invalid-psbt` of `describeBitcoinPsbt`.
+  summary.inputs.forEach((input, i) => {
+    if (input.txid !== parentTxid) fail(`Input ${i} spends no output of the parent`);
+    if (!offered.has(addressScript(prepare.inputs[i].address, network))) {
+      fail(`Input ${i} spends an address that was not offered`);
+    }
+  });
 
+  // One output, to the address of the first input (an offered own address), as wallet-api pays a child.
   if (summary.outputs.length !== 1 || prepare.outputs.length !== 1) fail('A child has exactly one output');
   const [output] = summary.outputs;
   const [reported] = prepare.outputs;
   if (
-    output.script !== bytesToHex(bitcoinOutputScript(prepare.destination, network)) ||
+    output.script !== addressScript(prepare.destination, network) ||
     reported.address !== prepare.destination ||
-    !findBitcoinKey(keys, prepare.destination, scan)
+    output.script !== addressScript(prepare.inputs[0].address, network)
   ) {
-    fail('The child does not pay an own address of this wallet');
+    fail('The child does not pay the offered address of its first input');
   }
   if (
     output.amount !== toSats(reported.value, 'output value') ||
@@ -418,6 +464,16 @@ function feeAt(steps: number, vbytes: number): bigint {
 
 function maxBigInt(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
+}
+
+/** The output script of `address` (hex). */
+function addressScript(address: string, network: KeyRing['bitcoinNetwork']): string {
+  return bytesToHex(bitcoinOutputScript(address, network));
+}
+
+/** The output scripts (hex) of the addresses the caller offered; none when it offered none. */
+function offeredScripts(addresses: string[] | undefined, network: KeyRing['bitcoinNetwork']): Set<string> {
+  return new Set((addresses ?? []).map((address) => addressScript(address, network)));
 }
 
 /** Whether `script` (hex) is a P2WPKH output of an own address. */

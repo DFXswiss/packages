@@ -415,21 +415,27 @@ status `replaced`.
 An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
 is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
 followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
-destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it);
-`incoming` spends the wallet's outputs of a transaction that pays it to one own address with a fee that lets child and
-parent together pay the rate (child pays for parent; `addresses` names those outputs' own addresses). wallet-api tells
+destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it,
+and only coins of these addresses are accepted: without `addresses` the replacement must spend exactly the inputs of
+the version it replaces); `incoming` spends the wallet's outputs of a transaction that pays it to one own address with a
+fee that lets child and parent together pay the rate (child pays for parent; `addresses`, required, names those
+outputs' own addresses, and the child may spend only outputs of the transaction at these addresses). wallet-api tells
 which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
 anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
 and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
 its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; the replacement must spend each of
-its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee. The
+its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee; every
+further input must be held by an address of `addresses` ("Input i spends an address that was not offered"), as
+wallet-api adds coins only from there. The
 replaced version must carry this wallet's own signature on every input, as the package signs: an empty scriptSig and
 the witness `[signature, public key]` with the key of the own P2WPKH output it spends, the signature a low-S DER
 signature with SIGHASH_ALL that is valid for its BIP-143 digest with the proven amount (`bitcoinSignatureFault`);
 anything else (no witness, another key, another sighash, an input of another script type) is refused. Such a signature
 commits to every output, so destination and amount are read from a transaction this wallet signed: every other output
 of it must be the wallet's own, and the replacement must pay the destination exactly that amount once, with at most one
-other output, to an own address; the fee must be above the replaced fee and at most
+other output, the change, to an own address the replaced version already uses: one of its own outputs, or the address
+of its first input (where wallet-api sends the change of a version without change); the fee must be above the replaced
+fee and at most
 `max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
 replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
 (`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. wallet-api also
@@ -440,12 +446,18 @@ the last to be `originalTransactionHex` byte for byte, no version twice, and of 
 the version before and only inputs of the replaced version (whose amounts and keys the PSBT proves), it carries this
 wallet's own signature as above, and it pays the destination exactly once with the same amount and nothing else but
 own addresses. So the replaced version is the end of a chain of transactions this wallet signed that starts at the
-payment the customer named and never changed recipient or amount. What stays wallet-api's word is only that the last
-element is the version currently live in the network: a stale but genuine version changes neither recipient nor amount,
-and the fee stays within the bounds above and `maxFee`. Incoming: the parent
-comes as its transaction and must be the one named; the child spends at least one of its outputs, only own coins, and
-has exactly one output, to an own address; `packageFee` must be there and pay something for the parent, within the
-bounds of a payment that spends unconfirmed outputs; the fee is at most `ceil(rate × vsize) + packageFee.fee`. Both
+payment the customer named and never changed recipient or amount. What stays wallet-api's word: that the last element
+is the version currently live in the network (a stale but genuine version changes neither recipient nor amount, and the
+fee stays within the bounds above and `maxFee`); that a coin it adds from `addresses` is confirmed and unspent (the
+device sees no confirmations; a replacement with an unconfirmed new input is refused by the network, BIP 125 rule 2);
+and which of the offered coins it adds, within the fee bounds. Incoming: the parent comes as its transaction and must
+be the one named; `addresses` must name at least one address; the child spends at least one input, and every input is
+an output of the parent at an address of `addresses` ("Input i spends no output of the parent", "Input i spends an
+address that was not offered"), so its amount is proven by the parent; it has exactly one output, to the address of its
+first input (where wallet-api pays a child, so an offered own address); `packageFee` must be there and pay something for
+the parent, within the bounds of a payment that spends unconfirmed outputs; the fee is at most
+`ceil(rate × vsize) + packageFee.fee`. What stays wallet-api's word there: that the parent is unconfirmed, the ancestors
+`packageFee` reports (within those bounds), and which of the parent's outputs at `addresses` the child spends. Both
 take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a failed signature, and are signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
 (`async-signer` otherwise), a PRF session and a password session alike.
