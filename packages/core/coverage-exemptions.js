@@ -12,7 +12,6 @@ module.exports = [
   'src/client/WalletDataApi.ts',
   'src/definitions/compliance.ts',
   'src/definitions/support.ts',
-  'src/definitions/transaction.ts',
   'src/utils.ts',
   'src/validations.ts',
 ];
