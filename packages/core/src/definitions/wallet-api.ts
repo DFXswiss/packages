@@ -570,6 +570,8 @@ export type WalletFeatureName =
   | 'passwordWallet'
   | 'portfolioHistory'
   | 'sessionReloadSecret'
+  // The passkey confirmation of every signed payment; the only switch of it (the app has none of its own).
+  | 'transactionPasskeyConfirmation'
   | 'ultra'
   | 'walletManagement'
   | 'walletNames'
