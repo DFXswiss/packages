@@ -87,6 +87,7 @@ export type {
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
+  ReplacedBitcoinPayment,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
@@ -159,10 +160,12 @@ export {
   bitcoinFeeRateSteps,
   estimateBitcoinVsize,
   FEE_RATE_STEP,
+  INCREMENTAL_RELAY_FEE_RATE,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
   MIN_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
+  replacedBitcoinPayment,
   verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
@@ -176,11 +179,24 @@ export type {
   BitcoinPrepareExpectation,
   BitcoinVsizeEstimate,
   PreparedBitcoinCancel,
+  PreparedBitcoinChildPaysForParent,
+  PreparedBitcoinReplaceByFee,
   PreparedBitcoinSend,
+  PreparedBitcoinSpeedUp,
+  BitcoinSpeedUpOptions,
+  BitcoinSpeedUpTarget,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+// Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
+export {
+  MAX_SPEED_UP_VERSIONS,
+  P2WPKH_OUTPUT_VBYTES,
+  verifyBitcoinChildPaysForParentPrepare,
+  verifyBitcoinSpeedUpPrepare,
+} from './session/bitcoin-speed-up';
+export type { BitcoinSpeedUpCheck, BitcoinSpeedUpExpectation } from './session/bitcoin-speed-up';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
 export {

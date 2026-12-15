@@ -214,6 +214,20 @@ describe('useApi responses', () => {
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 
+    // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) keeps the speed-up that is in a block instead; only text.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'PaymentSpedUp', code: 'PaymentSpedUp', replacedBy: 'ab12' }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ replacedBy: 'ab12' });
+    mockFetch.mockResolvedValueOnce(
+      response({ ok: false, status: 409, json: async () => ({ statusCode: 409, message: 'x', replacedBy: 7 }) }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ replacedBy: undefined });
+
     // A refusal to wait of wallet-api keeps its whole seconds; anything else under the name is not taken.
     mockFetch.mockResolvedValueOnce(
       response({

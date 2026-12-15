@@ -53,9 +53,12 @@ describe('ApiException', () => {
       undefined,
       undefined,
       undefined,
+      // `replacedBy` (develop's tenth argument), then `retryAfter`.
+      undefined,
       30,
     );
     expect(error.retryAfter).toBe(30);
+    expect(error.replacedBy).toBeUndefined();
     expect(new ApiException(400, 'Bad').retryAfter).toBeUndefined();
   });
 

@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.35](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.34...@dfx.swiss/wallet@1.0.0-beta.35) (2026-12-15)
+
+### Bug Fixes
+
+- **core,wallet:** align the speed-up client with the wallet-api contract ([6c6b6d9](https://github.com/DFXswiss/packages/commit/6c6b6d9c9827e2a95c3fc9971aa0751a7eefb1eb))
+- **wallet:** accept the honest speed-up of a payment to an own address ([daffb69](https://github.com/DFXswiss/packages/commit/daffb6974e12e55a8bef52748ea3cbe672927d28))
+- **wallet:** bind a speed-up to the offered addresses ([dc38ded](https://github.com/DFXswiss/packages/commit/dc38ded0a4456911905148587907b59ed5dd8f5b))
+- **wallet:** prove that the version a speed-up replaces is signed by this wallet ([7fb836d](https://github.com/DFXswiss/packages/commit/7fb836dd3441e8e5778e417081359b9ecff72243))
+
+### Features
+
+- **wallet:** prove the chain of versions from the named payment to the version a speed-up replaces ([9b82440](https://github.com/DFXswiss/packages/commit/9b824400e0b9b322929b036da58b721365a85fdd))
+- **wallet:** speed up an unconfirmed transaction (bitcoinSpeedUp) ([76b2eda](https://github.com/DFXswiss/packages/commit/76b2edaf659012fd6d63fed424b2ebc4e68098b7))
+
+# [1.0.0-beta.34](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.33...@dfx.swiss/wallet@1.0.0-beta.34) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** prove the fee of the payment a cancellation replaces (SEC-276) ([#348](https://github.com/DFXswiss/packages/issues/348)) ([7e07fe7](https://github.com/DFXswiss/packages/commit/7e07fe700817faff75a02b0a1709d7dd7e27332e))
+
 # [1.0.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.32...@dfx.swiss/wallet@1.0.0-beta.33) (2026-12-15)
 
 ### Features

@@ -24,10 +24,15 @@ export interface ApiError {
   userMessage?: string;
   /** wallet-api `PaymentUnresolved`: the prepared payment that is still being sent. Absent otherwise. */
   prepareId?: string;
-  /** wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
+  /**
+   * wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (a multiple of 0.1); `FeeRateTooLow` of a
+   * speed-up: the lowest rate it takes. Absent otherwise.
+   */
   min?: number;
   /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
   max?: number;
+  /** wallet-api `PaymentSpedUp`: the txid of the speed-up that is in a block instead. Absent otherwise. */
+  replacedBy?: string;
   /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
@@ -52,6 +57,7 @@ export class ApiException extends Error implements ApiError {
     public readonly userMessage?: string,
     public readonly min?: number,
     public readonly max?: number,
+    public readonly replacedBy?: string,
     public readonly retryAfter?: number,
   ) {
     super(message);
