@@ -83,6 +83,15 @@ jobs:
           git config user.name "DFX"
           git config user.email "info@dfx.swiss"
 
+          # A commit of its own on main that develop lacks (a release that was never synced, a direct push) would make
+          # the next release pull request conflict with the version bump below, so it has to reach develop first.
+          git fetch origin main
+          missing=$(git rev-list --no-merges HEAD..origin/main)
+          if [ -n "$missing" ]; then
+            echo "::error::main has commits that develop lacks; merge main into develop first: ${missing//$'\n'/ }"
+            exit 1
+          fi
+
           npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes
           # from-package (not from-git) so a re-run/dispatch publishes any package.json version missing from
           # the registry, even when no tag sits on the checked-out commit (recovers a partially-failed publish)
@@ -97,14 +106,24 @@ jobs:
           git config user.name "DFX"
           git config user.email "info@dfx.swiss"
 
-          npx lerna version --conventional-commits --conventional-graduate --yes
+          # Version main, sync it into develop and push both branches with the tags in one atomic push: a run that is
+          # cancelled or fails leaves both branches updated or none. npm comes last; a new dispatch publishes the rest.
+          npx lerna version --conventional-commits --conventional-graduate --yes --no-push
+
+          git fetch origin develop
+          git checkout -B develop origin/develop
+          if ! git merge-base --is-ancestor main develop; then
+            git merge --no-ff -X theirs -m "chore: sync main into develop after release" main
+            # develop moved on after the release merge: count its next prerelease from the stable tags. Lerna would
+            # otherwise start at the newest prerelease tag and miss the features and breaking changes before it. The
+            # tags are dropped in this checkout only.
+            if ! git diff --quiet main develop; then
+              git tag --no-merged main | xargs -r git tag -d
+              npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes --no-push
+            fi
+          fi
+          git push --atomic --follow-tags origin main develop
+
+          git checkout main
           # from-package so a re-run/dispatch can recover a partially-failed publish (see beta step)
           npx lerna publish from-package --yes
-
-      - name: "Sync main back to develop"
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-        run: |
-          git fetch origin develop:develop
-          git checkout develop
-          git merge --no-ff -X theirs -m "chore: sync main into develop after release" main
-          git push origin develop
