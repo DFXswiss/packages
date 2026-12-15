@@ -983,6 +983,7 @@ describe('BitcoinSend', () => {
   // CONTRIBUTING "Password wallets are equal to PRF wallets", item 5: the sale needs no key, so a PRF session and a
   // password session (the ring of the seed its password opens, as `ring()` of these fixtures) name it alike.
   const SALE = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+  const WITH_SALE = expect.objectContaining({ sale: SALE });
   const sendWith = (api: ReturnType<typeof fakeApi>, keys: KeyRing) =>
     new BitcoinSend({ api: api as unknown as WalletApi, keys, submitBackoffMs: () => 0, now: NOW });
 
@@ -990,21 +991,21 @@ describe('BitcoinSend', () => {
     const api = fakeApi(serverPrepare());
     const prepared = await sendWith(api, ring()).prepare({ ...PARAMS, sale: SALE });
     expect(prepared.request).toMatchObject({ sale: SALE });
-    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale: SALE }), undefined);
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', WITH_SALE, undefined);
 
     const ordinary = fakeApi(serverPrepare());
     await sendWith(ordinary, ring()).prepare(PARAMS);
     expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('sale');
   });
 
-  it('names the sale with a PRF session alike, and checks the answer against that ring as for any payment', async () => {
+  it('names the sale with a PRF session alike, and checks the answer against its ring', async () => {
     // The fixtures' server prepare spends the password ring's coins, so the PRF ring refuses that answer with the same
     // check as every payment (prepare-mismatch); the request it sent named the sale exactly as the password session's.
     const api = fakeApi(serverPrepare());
     await expect(sendWith(api, prfRing()).prepare({ ...PARAMS, sale: SALE })).rejects.toMatchObject({
       code: 'prepare-mismatch',
     });
-    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale: SALE }), undefined);
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', WITH_SALE, undefined);
     const passwordRequest = fakeApi(serverPrepare());
     await sendWith(passwordRequest, ring()).prepare({ ...PARAMS, sale: SALE });
     expect(api.bitcoinPrepare.mock.calls[0][1]).toEqual(passwordRequest.bitcoinPrepare.mock.calls[0][1]);
