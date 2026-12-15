@@ -10,6 +10,7 @@ import type {
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinSale,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
@@ -56,6 +57,12 @@ export interface BitcoinSendParams {
   allowOwnDestination?: boolean;
   /** Refuses a prepared transaction whose fee is higher, in satoshis. */
   maxFee?: number | bigint;
+  /**
+   * The DFX sale this payment pays (the Sell page of an app): wallet-api keeps it with the payment, so the wallet shows
+   * the payment as a sale from the first second, never as a payment to the deposit address. The payout account is
+   * masked on the device (`CH…2957`); the full IBAN never goes to wallet-api.
+   */
+  sale?: WalletBitcoinSale;
 }
 
 /** What the server prepared, checked against the request and the PSBT itself. */
@@ -1389,6 +1396,8 @@ function prepareRequest(params: BitcoinSendParams, bip32Derivation: boolean): Wa
     ...(params.includeUnconfirmed !== undefined ? { includeUnconfirmed: params.includeUnconfirmed } : {}),
     ...(params.allowOwnDestination !== undefined ? { allowOwnDestination: params.allowOwnDestination } : {}),
     ...(bip32Derivation ? { bip32Derivation: true } : {}),
+    // The DFX sale this payment pays, as given: wallet-api checks it (400 `SaleInvalid`) and answers the payment as a sale.
+    ...(params.sale !== undefined ? { sale: params.sale } : {}),
   };
   if (params.feeRateSatPerVb !== undefined) {
     const rate = params.feeRateSatPerVb;

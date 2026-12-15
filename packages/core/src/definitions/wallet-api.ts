@@ -933,6 +933,8 @@ export interface WalletBitcoinHistoryEntry {
   replacementKind?: WalletBitcoinReplacementKind | null;
   /** {@link WalletHistoryId} of this transaction's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /** Only on a transaction the account sent for a DFX sale: the sale its prepare named. Absent on every other row. */
+  sale?: WalletBitcoinSale;
 }
 
 /**
@@ -1028,6 +1030,12 @@ export interface WalletBitcoinOutgoing {
   parentTxid?: string | null;
   /** {@link WalletHistoryId} of this payment's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /**
+   * The DFX sale this payment pays, as its prepare named it (a speed-up of it carries the same); null for an ordinary
+   * payment and a cancellation. Show such a payment as a sale, never as a payment to `destination` (DFX's deposit
+   * address). Absent from an older wallet-api.
+   */
+  sale?: WalletBitcoinSale | null;
 }
 
 /** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
@@ -1271,6 +1279,23 @@ interface WalletBitcoinPrepareBase {
    * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
    */
   bip32Derivation?: boolean;
+  /**
+   * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers the
+   * payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged history), never
+   * as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary payment.
+   */
+  sale?: WalletBitcoinSale;
+}
+
+/**
+ * The DFX sale a payment pays: the fiat currency DFX pays out (three capital letters), the proceeds DFX quoted (a
+ * decimal string above zero, at most 2 decimals; a quote, DFX fixes the rate when it processes the sale), and the payout
+ * account masked to its country code, `…` and its last four characters (`CH…2957`), or null. Never the full IBAN.
+ */
+export interface WalletBitcoinSale {
+  currency: string;
+  amount: string;
+  payoutAccount?: string | null;
 }
 
 /** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */
@@ -1861,6 +1886,11 @@ export interface WalletHistoryFiatLeg {
   /** Positive decimal string. */
   amount: string;
   direction: WalletHistoryDirection;
+  /**
+   * Only on the proceeds of a sale the wallet paid that DFX has not processed yet: the amount DFX quoted, to show as
+   * "about"; DFX fixes the rate when it processes the sale. Absent otherwise.
+   */
+  estimated?: true;
 }
 
 export interface WalletHistoryChainTxRef {
@@ -1955,6 +1985,11 @@ export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
    * `fiatBalances` is off.
    */
   fiatMovements?: WalletFiatMovement[];
+  /**
+   * A sale the wallet paid: the payout account DFX pays to, masked to its country code and last four characters
+   * (`CH…2957`), or null when the wallet did not name it. Absent on every other entry.
+   */
+  payoutAccount?: string | null;
 }
 
 /** The movements of a fiat balance as the DFX API names them; a later type may follow. */
