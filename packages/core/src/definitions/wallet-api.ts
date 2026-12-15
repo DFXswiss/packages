@@ -196,7 +196,9 @@ export type WalletApiErrorCode =
   | 'PrepareExpired'
   | 'TransactionMismatch'
   // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
-  // refused (400: another payment, account or session, used, expired, no user verification). Nothing was queued.
+  // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
+  // Nothing was queued. While the feature is on, the Spark send (`POST spark/send` and `send/:id/signature`) answers
+  // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
   | 'BroadcastRejected'
