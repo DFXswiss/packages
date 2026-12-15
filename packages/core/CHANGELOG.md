@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.30...@dfx.swiss/core@1.0.0-beta.31) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** a Bitcoin payment names the DFX sale it pays ([#360](https://github.com/DFXswiss/packages/issues/360)) ([49005cd](https://github.com/DFXswiss/packages/commit/49005cd7b4cf29f7e13e97b882e161500ec77a45))
+
 # [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.29...@dfx.swiss/core@1.0.0-beta.30) (2026-12-15)
 
 - fix(core,wallet)!: bind the transaction confirmation to the signed PSBT and follow wallet-api's switch alone (#358) ([cd2a462](https://github.com/DFXswiss/packages/commit/cd2a462655b0e91d3ef67b936f9691825d03bd77)), closes [#358](https://github.com/DFXswiss/packages/issues/358) [wallet-api#176](https://github.com/wallet-api/issues/176)
