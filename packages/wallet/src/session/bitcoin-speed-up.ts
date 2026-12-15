@@ -101,11 +101,22 @@ interface DecodedTransaction {
  *   key]` with the key of the own P2WPKH output it spends, the signature a low-S DER SIGHASH_ALL signature valid for
  *   its BIP-143 digest with the proven amount (`bitcoinSignatureFault`). So this wallet once signed exactly its outputs;
  * - recipient, amount and fee are read from that signed transaction, never from wallet-api's figures: exactly one of
- *   its outputs pays `destination`, that one pays `amount`, every other one pays this wallet;
+ *   its outputs pays `destination`, that one pays `amount`, every other one pays this wallet (for an own destination
+ *   see the payment to itself below);
  * - it pays the destination exactly once and exactly that amount, and at most one other output, with the reported
  *   change, to an own address that the replaced version already uses: one of its own outputs (its change) or the
  *   address of its first input, where wallet-api sends the change of a version without change; a remainder below 294
  *   sat only goes to the fee when there is no change output;
+ * - a payment to itself: when `destination` is an own address and is also where this replacement's change may go (the
+ *   address of the replaced version's first input, or the replaced version already paid it twice, its change being
+ *   there), wallet-api's honest replacement pays that address twice. Then, and only then, exactly two outputs to it
+ *   and no other output are accepted: one with exactly `amount`, the other the change, which must be the reported
+ *   change, change address and what stays like any change (the fee is the inputs minus both, as for any replacement).
+ *   A signed version may likewise pay an own destination twice, one of the two with `amount`. What a hostile wallet-api
+ *   gains from this: nothing beyond the rule above. Both outputs pay this wallet at an address the replaced version
+ *   already uses (no new address is linked), recipient and amount are those of the signed versions, and the fee keeps
+ *   every bound below and `maxFee`; a foreign destination paid twice, a third output, an own destination that is not
+ *   that change address, or neither output with `amount` stay refused;
  * - its fee is above the fee of the version it replaces and at most
  *   `max(ceil(rate × vsize), originalFee + ceil(0.1 × vsize)) + changeAddedToFee + packageFee.fee` with the requested
  *   rate and the largest vsize estimated here (with a change output, as wallet-api prices it), `packageFee` within the
@@ -117,14 +128,16 @@ interface DecodedTransaction {
  *   the first with the txid the caller named, the last byte for byte `originalTransactionHex`, each another
  *   transaction; each spends every input of the one before and only inputs of the replaced version (whose amounts and
  *   keys the PSBT proves), is signed by this wallet as above, and pays the destination exactly once with the same
- *   amount and nothing else but own addresses.
+ *   amount (or, for an own destination, twice with that amount on one of them) and nothing else but own addresses.
  *
  * So the replaced version is the end of a chain of transactions this wallet signed that starts at the payment the
  * caller named and never changed recipient or amount (for a first speed-up the chain is that payment alone). What
  * stays wallet-api's word: that the last version is the one live in the network (a stale but genuine version changes
  * neither recipient nor amount, and the fee stays within the bounds above and `maxFee`); that a coin it adds from the
  * offered addresses is confirmed and unspent (this device sees no confirmations; an unconfirmed one makes the node
- * refuse the replacement); and which of the offered coins it adds, within the fee bounds above. The result names
+ * refuse the replacement); which of the offered coins it adds, within the fee bounds above; and the unconfirmed
+ * ancestors `packageFee` reports, whose fee the replacement may carry on that claim alone (at most
+ * `ceil(rate × ancestorVsize)` for 24 ancestors and 101,000 vB at most, capped by `maxFee`). The result names
  * recipient and amount (`destination`, `amount`) for the review.
  */
 export function verifyBitcoinSpeedUpPrepare(
@@ -189,10 +202,14 @@ export function verifyBitcoinSpeedUpPrepare(
   const fault = bitcoinSignatureFault(original.bytes, prevouts);
   if (fault !== undefined) fail(`The replaced transaction is not signed by this wallet: ${fault}`);
   const destinationScript = bytesToHex(bitcoinOutputScript(prepare.destination, network));
-  const paid = original.outputs.filter((output) => output.script === destinationScript);
-  if (paid.length !== 1) fail('The replaced transaction does not pay the destination exactly once');
-  const amount = paid[0].amount;
-  if (amount !== toSats(prepare.amount, 'amount')) fail('The amount differs from what the payment pays');
+  // A payment to an own address may carry its change at that address as well (see `selfChange` below).
+  const ownDestination = ownScript(keys, destinationScript, scan);
+  const amount = toSats(prepare.amount, 'amount');
+  const paidTwice =
+    destinationPayments(original.outputs, destinationScript, ownDestination, amount, fail, {
+      count: 'The replaced transaction does not pay the destination exactly once',
+      amount: 'The amount differs from what the payment pays',
+    }) === 2;
   for (const output of original.outputs) {
     if (output.script !== destinationScript && !ownScript(keys, output.script, scan)) {
       fail('The replaced transaction pays someone else besides its destination');
@@ -209,14 +226,28 @@ export function verifyBitcoinSpeedUpPrepare(
     original,
     spent,
     destinationScript,
+    ownDestination,
     amount,
     scan,
     fail,
   });
 
+  // The change goes where wallet-api sends it: the change address of the replaced version, or the address of its first
+  // input when it has none. Both are addresses the replaced version uses, so the change links no further address.
+  const changeScripts = new Set(
+    original.outputs.filter((output) => output.script !== destinationScript).map((output) => output.script),
+  );
+  const first = summary.inputs.findIndex((input) => outpoint(input) === outpoint(original.inputs[0]));
+  changeScripts.add(addressScript(prepare.inputs[first].address, network));
+  // A payment to an own address that is also where its change goes: the address of the replaced version's first input
+  // (a payment that sent everything to its own address), or the replaced version already paid the destination twice
+  // (its change went there). Then wallet-api's honest replacement pays that address twice: the amount and the change.
+  const selfChange = ownDestination && (paidTwice || changeScripts.has(destinationScript));
+  if (selfChange) changeScripts.add(destinationScript);
+
   // Outputs: exactly the reported ones; the destination once with the payment's amount, at most one own change.
   if (summary.outputs.length !== prepare.outputs.length) fail('The PSBT outputs differ from the reported outputs');
-  let destinationCount = 0;
+  const toDestination: number[] = [];
   let change: { amount: bigint; address: string; script: string } | undefined;
   summary.outputs.forEach((output, i) => {
     const reported = prepare.outputs[i];
@@ -225,22 +256,29 @@ export function verifyBitcoinSpeedUpPrepare(
     }
     if (output.amount !== toSats(reported.value, `output ${i} value`)) fail(`Output ${i} has another value`);
     if (output.script === destinationScript) {
-      destinationCount++;
-      if (output.amount !== amount) fail('The speed-up pays the destination another amount than the payment');
+      toDestination.push(i);
     } else if (change === undefined && findBitcoinKey(keys, reported.address, scan)) {
       change = { amount: output.amount, address: reported.address, script: output.script };
     } else {
       fail(`Output ${i} is neither the destination nor one change address of this wallet`);
     }
   });
-  if (destinationCount !== 1) fail('The speed-up must pay the destination exactly once');
-  // The change goes where wallet-api sends it: the change address of the replaced version, or the address of its first
-  // input when it has none. Both are addresses the replaced version uses, so the change links no further address.
-  const changeScripts = new Set(
-    original.outputs.filter((output) => output.script !== destinationScript).map((output) => output.script),
-  );
-  const first = summary.inputs.findIndex((input) => outpoint(input) === outpoint(original.inputs[0]));
-  changeScripts.add(addressScript(prepare.inputs[first].address, network));
+  if (selfChange && toDestination.length === 2 && change === undefined) {
+    // Exactly two outputs, both to the destination: one pays the payment's amount, the other is the change, checked
+    // below like any change (the reported change, change address and what stays; the fee is the inputs minus both).
+    const [a, b] = toDestination;
+    const [paidAt, changeAt] = summary.outputs[a].amount === amount ? [a, b] : [b, a];
+    if (summary.outputs[paidAt].amount !== amount) {
+      fail('The speed-up pays the destination another amount than the payment');
+    }
+    const output = summary.outputs[changeAt];
+    change = { amount: output.amount, address: prepare.outputs[changeAt].address, script: output.script };
+  } else {
+    if (toDestination.length !== 1) fail('The speed-up must pay the destination exactly once');
+    if (summary.outputs[toDestination[0]].amount !== amount) {
+      fail('The speed-up pays the destination another amount than the payment');
+    }
+  }
   if (change !== undefined && !changeScripts.has(change.script)) {
     fail('The change goes to an address the replaced version does not use');
   }
@@ -384,12 +422,32 @@ function outpoint(input: { txid: string; vout: number }): string {
 }
 
 /**
+ * How often a signed version (`outputs`) pays the destination: exactly once, with `amount`; or, only when the
+ * destination is an own address (`ownDestination`), exactly twice, one of them with `amount` and the other its change at
+ * that same address. Anything else fails with `messages.count` (the count) or `messages.amount` (no output with
+ * `amount`).
+ */
+function destinationPayments(
+  outputs: { script: string; amount: bigint }[],
+  destinationScript: string,
+  ownDestination: boolean,
+  amount: bigint,
+  fail: (message: string) => never,
+  messages: { count: string; amount: string },
+): number {
+  const paid = outputs.filter((output) => output.script === destinationScript);
+  if (paid.length !== 1 && !(paid.length === 2 && ownDestination)) fail(messages.count);
+  if (!paid.some((output) => output.amount === amount)) fail(messages.amount);
+  return paid.length;
+}
+
+/**
  * Checks `versionTransactionsHex`: 1..{@link MAX_SPEED_UP_VERSIONS} signed transactions, in order, from the payment the
  * caller named (`named`) to the replaced version (`original`, byte for byte), each another transaction. Each version
  * spends every input of the one before (so it replaced it) and only inputs of the replaced version, whose amounts and
  * own keys the replacement PSBT proves (`spent`); each is signed by this wallet (`bitcoinSignatureFault`), pays the
- * destination exactly once with `amount` and nothing else but own addresses. The replaced version itself is checked by
- * the caller.
+ * destination exactly once with `amount` (an own destination also twice, one of them with `amount`:
+ * {@link destinationPayments}) and nothing else but own addresses. The replaced version itself is checked by the caller.
  */
 function checkVersionChain(
   keys: KeyRing,
@@ -399,12 +457,13 @@ function checkVersionChain(
     original: DecodedTransaction;
     spent: Map<string, ProvenBitcoinPrevout>;
     destinationScript: string;
+    ownDestination: boolean;
     amount: bigint;
     scan: number;
     fail: (message: string) => never;
   },
 ): void {
-  const { named, original, spent, destinationScript, amount, scan, fail } = context;
+  const { named, original, spent, destinationScript, ownDestination, amount, scan, fail } = context;
   if (!Array.isArray(versions) || versions.length === 0 || versions.length > MAX_SPEED_UP_VERSIONS) {
     fail(`The versions of the payment are no list of 1 to ${MAX_SPEED_UP_VERSIONS} transactions`);
   }
@@ -434,9 +493,10 @@ function checkVersionChain(
     });
     const fault = bitcoinSignatureFault(version.bytes, prevouts);
     if (fault !== undefined) fail(`${label} is not signed by this wallet: ${fault}`);
-    const paid = version.outputs.filter((output) => output.script === destinationScript);
-    if (paid.length !== 1) fail(`${label} does not pay the destination exactly once`);
-    if (paid[0].amount !== amount) fail(`${label} pays the destination another amount`);
+    destinationPayments(version.outputs, destinationScript, ownDestination, amount, fail, {
+      count: `${label} does not pay the destination exactly once`,
+      amount: `${label} pays the destination another amount`,
+    });
     for (const output of version.outputs) {
       if (output.script !== destinationScript && !ownScript(keys, output.script, scan)) {
         fail(`${label} pays someone else besides the destination`);

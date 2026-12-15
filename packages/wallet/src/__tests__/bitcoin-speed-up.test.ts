@@ -236,6 +236,10 @@ interface SpeedUpOptions {
    * a first speed-up of `original`.
    */
   earlier?: { txid: string; hex: string }[];
+  /** The payment's destination instead of DEST (an own address for a payment to itself). */
+  destination?: string;
+  /** The fee of the replaced version instead of 282 (`currentFee`). */
+  currentFee?: number;
 }
 
 /**
@@ -248,16 +252,18 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
   const inputs = [{ vout: 1, value: 100_000, address: receive(ring, 0) }];
   if (options.addInput) inputs.push({ vout: 2, value: 50_000, address: receive(ring, 1) });
   const total = inputs.reduce((sum, input) => sum + input.value, 0);
+  const destination = options.destination ?? DEST;
+  const currentFee = options.currentFee ?? 282;
   // The vsize depends on the inputs and the output scripts only: price it with a change output.
   const sized = buildPsbt(ring, coins, inputs, [
-    { address: DEST, amount: 1 },
+    { address: destination, amount: 1 },
     { address: change(ring, 0), amount: 1 },
   ]);
   const priced = estimateBitcoinVsize(describeBitcoinPsbt(ring, sized.psbt)).max;
   // A packageFee that is no whole positive number adds nothing here: the device refuses it anyway.
   const parentFee = options.packageFee?.fee;
   const forParents = Number.isSafeInteger(parentFee) && (parentFee as number) > 0 ? (parentFee as number) : 0;
-  const planned = Math.max(feeAt(100, priced), 282 + feeAt(1, priced)) + forParents;
+  const planned = Math.max(feeAt(100, priced), currentFee + feeAt(1, priced)) + forParents;
   const amount = options.amount ?? (options.noChange ? total - planned - 200 : 40_000);
   const original = options.original ?? payment(ring, { amount });
   let fee = options.fee ?? planned;
@@ -269,7 +275,7 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
     rest = 0;
   }
   const outputs = options.outputs ?? [
-    { address: DEST, amount: options.pay ?? amount },
+    { address: destination, amount: options.pay ?? amount },
     ...(rest > 0 ? [{ address: options.changeTo ?? change(ring, 0), amount: rest }] : []),
     ...(options.extra ? [options.extra] : []),
   ];
@@ -285,16 +291,16 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
     txid: signBitcoinPsbt(ring, built.psbt).txid,
     replacesTxid: versions[0].txid,
     currentTxid: original.txid,
-    destination: DEST,
+    destination,
     amount,
     change: rest,
     changeAddress: ownChange,
     changeAddedToFee: added,
-    currentFee: 282,
+    currentFee,
     currentFeeRate: 2,
     fee,
     feeRate: Math.ceil((fee * 10) / priced) / 10,
-    additionalFee: fee - 282,
+    additionalFee: fee - currentFee,
     remaining: rest,
     vsize: priced,
     totalInput: total,
@@ -303,7 +309,7 @@ function serverSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitco
     outputs: outputs.map((output) => ({
       address: output.address,
       value: output.amount,
-      kind: output.address === DEST ? ('destination' as const) : ('change' as const),
+      kind: output.address === destination ? ('destination' as const) : ('change' as const),
     })),
     feeRateLimits: { min: 1, max: 100 },
     originalTransactionHex: original.hex,
@@ -858,6 +864,261 @@ describe.each([
     });
   },
 );
+
+/** What a payment of a ring to itself pays: FUND:1 (100,000 sat) less a fee of 282 sat. */
+const SELF_AMOUNT = 99_718;
+
+/** A payment of `ring` that sent everything (no change) from FUND:1 at receive 0 to `to`, by default receive 0 itself. */
+function selfPayment(ring: KeyRing, to = receive(ring, 0)): { txid: string; hex: string } {
+  return signedTransaction(
+    ring,
+    [{ vout: 1, value: 100_000, address: receive(ring, 0) }],
+    [{ address: to, amount: BigInt(SELF_AMOUNT) }],
+  );
+}
+
+/**
+ * wallet-api's honest speed-up of a payment of `ring` to its own address receive 0 (`selfPayment`): it adds FUND:2 of the
+ * offered receive 1 and sends the new change to the address of the payment's first input, receive 0, the destination.
+ */
+function selfSpeedUp(ring: KeyRing, options: SpeedUpOptions = {}): WalletBitcoinSpeedUpPrepare {
+  const own = receive(ring, 0);
+  return serverSpeedUp(ring, {
+    original: selfPayment(ring),
+    destination: own,
+    amount: SELF_AMOUNT,
+    addInput: true,
+    changeTo: own,
+    ...options,
+  });
+}
+
+describe.each([
+  ['a PRF ring', prfRing],
+  ['a password ring', passwordRing],
+])('verifyBitcoinSpeedUpPrepare with %s: a payment to itself, its change at the same address', (_ring, makeRing) => {
+  const ring = makeRing();
+  const own = receive(ring, 0);
+  const all = selfPayment(ring);
+  const expected = {
+    blockchain: 'BitcoinRegtest' as const,
+    txid: all.txid,
+    feeRate: 10,
+    addresses: [receive(ring, 1)],
+  };
+  const honest = selfSpeedUp(ring);
+  const rest = honest.change;
+
+  it('accepts the honest replacement: two outputs to the address, the amount and the change, in either order', () => {
+    expect(honest.outputs.map((output) => [output.address, output.value])).toEqual([
+      [own, SELF_AMOUNT],
+      [own, rest],
+    ]);
+    expect(rest).toBeGreaterThan(294);
+    expect(honest.changeAddress).toBe(own);
+    const checked = verifyBitcoinSpeedUpPrepare(ring, honest, expected);
+    expect(checked).toMatchObject({ destination: own, amount: BigInt(SELF_AMOUNT), originalFee: 282n });
+    expect(checked.summary.fee).toBe(BigInt(honest.fee));
+    // The change first, then the amount.
+    const swapped = selfSpeedUp(ring, {
+      outputs: [
+        { address: own, amount: rest },
+        { address: own, amount: SELF_AMOUNT },
+      ],
+    });
+    expect(verifyBitcoinSpeedUpPrepare(ring, swapped, expected).amount).toBe(BigInt(SELF_AMOUNT));
+    // Also bounded by `maxFee`, unchanged.
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(ring, honest, { ...expected, maxFee: BigInt(honest.fee - 1) }),
+      'exceeds the limit',
+    );
+  });
+
+  it('accepts a second and a third speed-up, whose versions already pay the address twice', () => {
+    // The first speed-up as this wallet signed and sent it: the live version, paying receive 0 twice.
+    const live = signBitcoinPsbt(ring, honest.psbt);
+    const second = selfSpeedUp(ring, { original: live, earlier: [all], currentFee: honest.fee });
+    expect(verifyBitcoinSpeedUpPrepare(ring, second, expected)).toMatchObject({
+      originalTxid: live.txid,
+      destination: own,
+      amount: BigInt(SELF_AMOUNT),
+      originalFee: BigInt(honest.fee),
+    });
+    // The third: the chain holds the payment and two versions that pay the address twice.
+    const later = signBitcoinPsbt(ring, second.psbt);
+    const third = selfSpeedUp(ring, { original: later, earlier: [all, live], currentFee: second.fee });
+    expect(verifyBitcoinSpeedUpPrepare(ring, third, expected).originalTxid).toBe(later.txid);
+  });
+
+  it('accepts the change at the destination when the replaced version already has its change there', () => {
+    // The payment sent everything to receive 2; a speed-up added FUND:2 and sent its change to receive 2 as well. The
+    // first input is receive 0, so only the replaced version's own change makes receive 2 the change address.
+    const to = receive(ring, 2);
+    const named = selfPayment(ring, to);
+    const replaced = signedTransaction(
+      ring,
+      [
+        { vout: 1, value: 100_000, address: receive(ring, 0) },
+        { vout: 2, value: 50_000, address: receive(ring, 1) },
+      ],
+      [
+        { address: to, amount: BigInt(SELF_AMOUNT) },
+        { address: to, amount: 49_000n },
+      ],
+    );
+    const prepare = serverSpeedUp(ring, {
+      original: replaced,
+      earlier: [named],
+      destination: to,
+      amount: SELF_AMOUNT,
+      addInput: true,
+      changeTo: to,
+      currentFee: 1_282,
+    });
+    expect(verifyBitcoinSpeedUpPrepare(ring, prepare, { ...expected, txid: named.txid })).toMatchObject({
+      destination: to,
+      originalFee: 1_282n,
+    });
+  });
+
+  it.each<[string, () => { address: string; amount: number }[], string]>([
+    [
+      'a change output larger than the reported change',
+      () => [
+        { address: own, amount: SELF_AMOUNT },
+        { address: own, amount: rest + 1 },
+      ],
+      'The change differs from the reported change',
+    ],
+    [
+      'a change output smaller than the reported change',
+      () => [
+        { address: own, amount: SELF_AMOUNT },
+        { address: own, amount: rest - 1 },
+      ],
+      'The change differs from the reported change',
+    ],
+    [
+      'a third output to the address',
+      () => [
+        { address: own, amount: SELF_AMOUNT },
+        { address: own, amount: rest - 1_000 },
+        { address: own, amount: 1_000 },
+      ],
+      'The speed-up must pay the destination exactly once',
+    ],
+    [
+      'a third output to another own address',
+      () => [
+        { address: own, amount: SELF_AMOUNT },
+        { address: own, amount: rest - 1_000 },
+        { address: change(ring, 0), amount: 1_000 },
+      ],
+      'The speed-up must pay the destination exactly once',
+    ],
+    [
+      'neither output with the amount',
+      () => [
+        { address: own, amount: SELF_AMOUNT - 1 },
+        { address: own, amount: rest + 1 },
+      ],
+      'The speed-up pays the destination another amount than the payment',
+    ],
+  ])('refuses %s', (_case, outputs, message) => {
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(ring, selfSpeedUp(ring, { outputs: outputs() }), expected),
+      message,
+    );
+  });
+
+  it('refuses two outputs to an own destination that is not where the change goes, and to a foreign one', () => {
+    // The payment sent everything from receive 0 to receive 2: receive 2 is own, but the change goes to receive 0.
+    const to = receive(ring, 2);
+    const other = selfPayment(ring, to);
+    const twice = (destination: string, original: { txid: string; hex: string }) =>
+      serverSpeedUp(ring, { original, destination, amount: SELF_AMOUNT, addInput: true, changeTo: destination });
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(ring, twice(to, other), { ...expected, txid: other.txid }),
+      'The speed-up must pay the destination exactly once',
+    );
+    // The same at the address of the first input is the honest case.
+    expect(verifyBitcoinSpeedUpPrepare(ring, twice(own, all), expected).amount).toBe(BigInt(SELF_AMOUNT));
+    // Someone else's address paid twice: never.
+    const foreign = selfPayment(ring, DEST);
+    expectRefusal(
+      () => verifyBitcoinSpeedUpPrepare(ring, twice(DEST, foreign), { ...expected, txid: foreign.txid }),
+      'The speed-up must pay the destination exactly once',
+    );
+  });
+
+  it('refuses a version that pays the own address twice without the amount, or three times', () => {
+    const versions = (outputs: bigint[]) =>
+      signedTransaction(
+        ring,
+        [{ vout: 1, value: 100_000, address: own }],
+        outputs.map((amount) => ({ address: own, amount })),
+      );
+    // As the payment named and replaced.
+    const split = versions([50_000n, 49_718n]);
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(ring, selfSpeedUp(ring, { original: split }), { ...expected, txid: split.txid }),
+      'The amount differs from what the payment pays',
+    );
+    const thrice = versions([BigInt(SELF_AMOUNT) - 2_000n, 1_000n, 1_000n]);
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(ring, selfSpeedUp(ring, { original: thrice, amount: SELF_AMOUNT - 2_000 }), {
+          ...expected,
+          txid: thrice.txid,
+        }),
+      'The replaced transaction does not pay the destination exactly once',
+    );
+    // As a version in the middle of the chain.
+    const live = signBitcoinPsbt(ring, honest.psbt);
+    const middleSplit = signedTransaction(
+      ring,
+      [
+        { vout: 1, value: 100_000, address: own },
+        { vout: 2, value: 50_000, address: receive(ring, 1) },
+      ],
+      [
+        { address: own, amount: 90_000n },
+        { address: own, amount: 59_000n },
+      ],
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(
+          ring,
+          selfSpeedUp(ring, { original: live, earlier: [all, middleSplit], currentFee: honest.fee }),
+          expected,
+        ),
+      'Version 2 of the payment pays the destination another amount',
+    );
+    const middleThrice = signedTransaction(
+      ring,
+      [
+        { vout: 1, value: 100_000, address: own },
+        { vout: 2, value: 50_000, address: receive(ring, 1) },
+      ],
+      [
+        { address: own, amount: BigInt(SELF_AMOUNT) },
+        { address: own, amount: 49_000n },
+        { address: own, amount: 1_000n },
+      ],
+    );
+    expectRefusal(
+      () =>
+        verifyBitcoinSpeedUpPrepare(
+          ring,
+          selfSpeedUp(ring, { original: live, earlier: [all, middleThrice], currentFee: honest.fee }),
+          expected,
+        ),
+      'Version 2 of the payment does not pay the destination exactly once',
+    );
+  });
+});
 
 /**
  * The attack of a hostile wallet-api after a first speed-up: the payment PAYMENT (40,000 sat to DEST) is named, and the
@@ -1630,6 +1891,32 @@ describe.each([
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(result.prepared).toMatchObject({ originalTxid: paymentTxid(), destination: DEST, amount: 40_000n });
     expect(result.signed.txid).toBe(later.txid);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('speeds up a payment to its own address twice, the change at that address, and signs both', async () => {
+    const api = fakeApi(ring);
+    const own = receive(ring, 0);
+    const all = selfPayment(ring);
+    const first = selfSpeedUp(ring);
+    const live = signBitcoinPsbt(ring, first.psbt);
+    const second = selfSpeedUp(ring, { original: live, earlier: [all], currentFee: first.fee });
+    const confirm = jest.fn(() => true);
+    for (const prepare of [first, second]) {
+      api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(prepare);
+      api.bitcoinSubmit.mockResolvedValueOnce({
+        txid: prepare.txid,
+        prepareId: prepare.prepareId,
+        alreadySubmitted: false,
+      });
+      const result = await sender(api, ring).speedUp({ direction: 'outgoing', txid: all.txid }, confirm, {
+        feeRateSatPerVb: 10,
+        addresses: [receive(ring, 1)],
+      });
+      expect(result.prepared).toMatchObject({ destination: own, amount: BigInt(SELF_AMOUNT) });
+      expect(result.signed.txid).toBe(prepare.txid);
+    }
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
