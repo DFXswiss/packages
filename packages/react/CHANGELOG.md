@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.24...@dfx.swiss/react@1.12.0-beta.25) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept the fee wallet-api adds for unconfirmed parents ([#346](https://github.com/DFXswiss/packages/issues/346)) ([846b046](https://github.com/DFXswiss/packages/commit/846b0465a775ac2b9715ccde4f74f0386614696d))
+
 # [1.12.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.23...@dfx.swiss/react@1.12.0-beta.24) (2026-12-15)
 
 ### Bug Fixes
