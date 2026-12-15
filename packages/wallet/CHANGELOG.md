@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# 1.1.0-beta.0 (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet: the prereleases 1.0.0-beta.31 to 1.0.0-beta.37 below were published after 1.0.0 and continue as 1.1.0-beta.0
+
 # [1.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.36...@dfx.swiss/wallet@1.0.0-beta.37) (2026-12-15)
 
 ### Bug Fixes
@@ -87,6 +91,10 @@ The kind JSDoc names password as the confirmation of an e-mail account without a
 ### Bug Fixes
 
 - **wallet:** no wallet list request in a password change while wallet management is off ([#347](https://github.com/DFXswiss/packages/issues/347)) ([7124aa7](https://github.com/DFXswiss/packages/commit/7124aa72d339a1064f46f2e04cb295193fee3399))
+
+# [1.0.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.30...@dfx.swiss/wallet@1.0.0) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
 
 # [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.29...@dfx.swiss/wallet@1.0.0-beta.30) (2026-12-15)
 
