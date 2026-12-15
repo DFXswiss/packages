@@ -127,12 +127,14 @@ jobs:
               const { execFileSync } = require("child_process");
               const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
               const fields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
-              const files = git("ls-files", "packages/*/package.json").split("\n").filter(Boolean);
+              // the workspace packages only (glob: * stops at /, so packages/wallet/scripts/kat is left out)
+              const files = git("ls-files", ":(glob)packages/*/package.json").split("\n").filter(Boolean);
               const merged = Object.fromEntries(files.map((f) => [f, JSON.parse(fs.readFileSync(f, "utf8"))]));
               const develop = Object.fromEntries(files.map((f) => [f, JSON.parse(git("show", `origin/develop:${f}`))]));
               const kept = {};
               for (const f of files) {
-                if (semver.gt(develop[f].version, merged[f].version)) kept[merged[f].name] = develop[f].version;
+                const [ahead, own] = [develop[f].version, merged[f].version];
+                if (semver.valid(ahead) && semver.valid(own) && semver.gt(ahead, own)) kept[merged[f].name] = ahead;
               }
               if (Object.keys(kept).length === 0) process.exit(0);
               const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
