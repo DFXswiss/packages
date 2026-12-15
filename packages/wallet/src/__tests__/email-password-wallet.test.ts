@@ -225,18 +225,46 @@ describe('EmailPasswordWallet.register', () => {
     expect((await result.wallet.keys()).mnemonic()).toBe(words);
   });
 
-  it('sends no wallet name when none is given, and uses the given parameters and randomness', async () => {
+  it('sends no wallet name when none is given, and draws the salt from the given randomness', async () => {
     let fill = 0;
     let uuid = 0;
     const random = {
       bytes: (length: number) => new Uint8Array(length).fill(++fill),
       uuid: () => `00000000-0000-4000-8000-0000000000c${++uuid}`,
     };
-    const { server, email } = setup({ kdf: { memoryKiB: 131072, iterations: 4 }, random });
+    const { server, email } = setup({ random });
     await email.register({ email: EMAIL, password: PASSWORD });
     const register = JSON.parse(server.requests[0].body as string);
     expect(Object.keys(register).sort()).toEqual(['email', 'kdf', 'loginProof']);
-    expect(register.kdf).toEqual({ ...FLOOR_KDF, memoryKiB: 131072, iterations: 4, salt: 'AQEBAQEBAQEBAQEBAQEBAQ' });
+    expect(register.kdf).toEqual({ ...FLOOR_KDF, salt: 'AQEBAQEBAQEBAQEBAQEBAQ' });
+  });
+
+  it('pins the login proof to the floor defaults; deps.kdf applies to the passphrase slots only', async () => {
+    // Any other stored value would make the prelogin tell an account from an unknown address (whose fake parameters
+    // are the defaults).
+    const { server, email } = setup({ kdf: { memoryKiB: 131072, iterations: 4 } });
+    const result = await email.register({ email: EMAIL, password: PASSWORD });
+    const floor = { name: 'argon2id', version: 19, memoryKiB: 65536, iterations: 3, parallelism: 1 };
+    const register = JSON.parse(server.requests[0].body as string);
+    expect(register.kdf).toEqual({ ...floor, salt: expect.any(String) });
+    expect(base64UrlDecode(register.kdf.salt)).toHaveLength(16);
+    const seedSlot = (server.walletSeed?.slots as { kdf: PassphraseKdf }[])[0];
+    expect(seedSlot.kdf).toMatchObject({ memoryKiB: 131072, iterations: 4 });
+
+    await email.changePassword({
+      wallet: result.wallet,
+      email: EMAIL,
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    const change = server.emailPasswordChange as { kdf: PassphraseKdf; slots: { slot: { kdf: PassphraseKdf } }[] };
+    expect(change.kdf).toEqual({ ...floor, salt: expect.any(String) });
+    expect(base64UrlDecode(change.kdf.salt)).toHaveLength(16);
+    expect(change.kdf.salt).not.toBe(register.kdf.salt);
+    expect(change.slots[0].slot.kdf).toMatchObject({ memoryKiB: 131072, iterations: 4 });
+    await expect(email.login({ email: EMAIL, password: NEW_PASSWORD })).resolves.toMatchObject({
+      token: 'email-token',
+    });
   });
 
   it('refuses a weak password, an invalid address or wallet name before any request', async () => {

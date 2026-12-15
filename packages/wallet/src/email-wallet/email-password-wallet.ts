@@ -102,6 +102,15 @@ export interface EmailWalletSignIn extends WalletSessionResponse {
 export class EmailPasswordWallet {
   constructor(private readonly deps: EmailPasswordWalletDeps) {}
 
+  /**
+   * Parameters of a new login proof: always the floor defaults (64 MiB, 3 passes, parallelism 1) with a fresh 16-byte
+   * salt, never `deps.kdf`. wallet-api's prelogin answers these defaults for an unknown address, so any other stored
+   * value would tell that an account exists. `deps.kdf` applies to the passphrase slots only.
+   */
+  private loginKdf(): PassphraseKdf {
+    return newPassphraseKdf({ random: this.deps.random?.bytes });
+  }
+
   private proof(password: string, kdf: PassphraseKdf): Promise<string> {
     return deriveEmailLoginProof({ password, kdf, argon2id: this.deps.argon2id });
   }
@@ -132,7 +141,7 @@ export class EmailPasswordWallet {
     checkNewPassword(input.password);
     const email = normalizeEmail(input.email);
     const walletName = input.walletName === undefined ? undefined : emailWalletName(input.walletName);
-    const kdf = newPassphraseKdf({ ...this.deps.kdf, random: this.deps.random?.bytes });
+    const kdf = this.loginKdf();
     const loginProof = await this.proof(input.password, kdf);
     const session = await this.deps.api.emailRegister({
       email,
@@ -203,7 +212,7 @@ export class EmailPasswordWallet {
       commit: async (slots, { session, checkUnlocked }) => {
         const { kdf: currentKdf } = await this.deps.api.emailPrelogin({ email });
         const loginProof = await this.proof(input.currentPassword, currentKdf);
-        const kdf = newPassphraseKdf({ ...this.deps.kdf, random: this.deps.random?.bytes });
+        const kdf = this.loginKdf();
         const newLoginProof = await this.proof(input.newPassword, kdf);
         checkUnlocked();
         await this.deps.api.emailChangePassword({ loginProof, kdf, newLoginProof, slots }, session.token);
