@@ -135,7 +135,10 @@ export function verifyBitcoinSpeedUpPrepare(
     summary.inputs.map((input, i) => [
       `${input.txid}:${input.vout}`,
       // checkInputs proved that the reported address has the key of the proven own P2WPKH output.
-      { amount: input.amount, publicKey: (findBitcoinKey(keys, prepare.inputs[i].address, scan) as OwnBitcoinKey).publicKey },
+      {
+        amount: input.amount,
+        publicKey: (findBitcoinKey(keys, prepare.inputs[i].address, scan) as OwnBitcoinKey).publicKey,
+      },
     ]),
   );
   const seen = new Set<string>();

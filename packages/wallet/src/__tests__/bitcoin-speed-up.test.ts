@@ -705,10 +705,7 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
 const FORGED_AMOUNT = 99_718;
 
 function forgedOriginal(ring: KeyRing): { txid: string; hex: string } {
-  return rawTransaction(
-    [{ txid: fund(ring).txid, index: 1 }],
-    [{ address: DEST, amount: BigInt(FORGED_AMOUNT) }],
-  );
+  return rawTransaction([{ txid: fund(ring).txid, index: 1 }], [{ address: DEST, amount: BigInt(FORGED_AMOUNT) }]);
 }
 
 /** The same transaction, signed by `ring` (a payment the wallet really signed, with `options`). */
@@ -830,12 +827,7 @@ describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by th
     expect(checked.originalTxid).not.toBe(PAYMENT.txid);
     // As a first speed-up, the replaced version must be the named payment itself.
     expectRefusal(
-      () =>
-        verifyBitcoinSpeedUpPrepare(
-          R,
-          { ...laterSpeedUp(R, signed), replacesTxid: signed.txid },
-          OUT,
-        ),
+      () => verifyBitcoinSpeedUpPrepare(R, { ...laterSpeedUp(R, signed), replacesTxid: signed.txid }, OUT),
       'replaces another payment',
     );
   });
