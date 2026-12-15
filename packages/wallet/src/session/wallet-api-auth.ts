@@ -10,6 +10,7 @@ import type {
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
   WalletTransactionConfirmation,
+  WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
@@ -32,7 +33,6 @@ import { normalizeWalletName } from '../passkey/wallet-name';
 import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
 import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
-import { randomBytes } from '../util/random';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
 
@@ -403,10 +403,14 @@ export class WalletApiAuth {
    *
    * `payment.txid` is the txid of the transaction this device signs, computed by the device from the PSBT it checked
    * (`bitcoinPsbtTxid`; `BitcoinSend.transactionConfirmation` passes it). Before the ceremony the begin's answer must
-   * name this `prepareId` and this txid, and its challenge must be 64 bytes whose last 32 bytes are
+   * be of `kind` `passkey` (or name none, an older wallet-api), name this `prepareId` and this txid, and its challenge
+   * must be 64 bytes whose last 32 bytes are
    * {@link transactionConfirmationDigest} of the payment; otherwise `confirmation-mismatch` and no ceremony. Without a
-   * `credentialId` it is `credential-required` before anything is sent. A refusal of the begin is wallet-api's
-   * `ApiException` (403 `WalletFeatureDisabled` while the feature is off); a cancelled ceremony is the ceremony's error.
+   * `credentialId` it is `credential-required` before anything is sent. wallet-api's switch
+   * `transactionPasskeyConfirmation` is the only switch of this confirmation: while it is off the begin answers 403
+   * `WalletFeatureDisabled`, which fails closed as `confirmation-unavailable` (the refusal as `cause`), no ceremony runs,
+   * and a `BitcoinSend` gate releases the payment and signs nothing. Any other refusal of the begin is wallet-api's
+   * `ApiException`; a cancelled ceremony is the ceremony's error.
    */
   async transactionConfirmation(
     token: string,
@@ -414,30 +418,22 @@ export class WalletApiAuth {
     credentialId: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     requireCredential(credentialId);
-    const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+    let options: WalletTransactionConfirmationBeginResponse;
+    try {
+      options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+    } catch (error) {
+      if (isWalletFeatureDisabled(error)) {
+        throw new WalletError(
+          'confirmation-unavailable',
+          "wallet-api's transaction confirmation is off: nothing is signed",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
     checkConfirmationChallenge(options, payment);
     const response = await this.stepUpAssertion(options, credentialId, true);
     return { challengeId: options.challengeId, response };
-  }
-
-  /**
-   * A passkey confirmation of this device alone: one assertion with user verification on a random challenge, pinned to
-   * `credentialId` (another passkey is a `credential-mismatch`; without one it is `credential-required` and no
-   * ceremony), without the PRF extension, so no PRF is evaluated (a passkey without PRF confirms the same). For an app that confirms every payment while wallet-api's
-   * `transactionPasskeyConfirmation` is off: the user confirms with the passkey, and wallet-api does not check it.
-   */
-  async deviceConfirmation(credentialId: Uint8Array): Promise<void> {
-    requireCredential(credentialId);
-    const assertion = await this.deps.ceremonies.assert({
-      challenge: randomBytes(32),
-      credentialId,
-      continueCeremony: true,
-      withoutPrf: true,
-    });
-    wipeBytes(assertion.prfOutput, assertion.prfSecond);
-    if (!equalBytes(assertion.credentialId, credentialId)) {
-      throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
-    }
   }
 
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */
@@ -831,14 +827,20 @@ function requireCredential(credentialId: Uint8Array | undefined): asserts creden
 }
 
 /**
- * Refuses a begin answer that does not bind its challenge to exactly `payment`: the answer must name the same
+ * Refuses a begin answer of another `kind` than `passkey` (absent counts as `passkey`), and one that does not bind its
+ * challenge to exactly `payment`: the answer must name the same
  * `prepareId` and txid, and the challenge must be 32 random bytes followed by {@link transactionConfirmationDigest}.
  */
 function checkConfirmationChallenge(
-  options: { challenge: string; prepareId?: unknown; txid?: unknown },
+  options: { challenge: string; prepareId?: unknown; txid?: unknown; kind?: unknown },
   payment: { blockchain: string; prepareId: string; txid: string },
 ): void {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
+  // This device confirms with the passkey only (owner decision of 2026-12-15); an answer without `kind` is an older
+  // wallet-api, whose confirmation is a passkey one. Any other kind is refused before a ceremony.
+  if (options.kind !== undefined && options.kind !== 'passkey') {
+    throw mismatch('The confirmation was begun for another kind than the passkey');
+  }
   if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
     throw mismatch('The confirmation was begun for another prepared payment');
   }

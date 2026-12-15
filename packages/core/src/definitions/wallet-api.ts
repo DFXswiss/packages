@@ -606,6 +606,8 @@ export type WalletFeatureName =
   | 'passwordWallet'
   | 'portfolioHistory'
   | 'sessionReloadSecret'
+  // The passkey confirmation of every signed payment; the only switch of it (the app has none of its own).
+  | 'transactionPasskeyConfirmation'
   | 'ultra'
   | 'walletManagement'
   | 'walletNames'
@@ -1389,6 +1391,13 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
   prepareId: string;
   /** The txid of the prepared payment the challenge is bound to. */
   txid: string;
+  /**
+   * How the payment is to be confirmed: `passkey`, a WebAuthn assertion of a passkey of the account for `challenge`;
+   * `password`, the confirmation for an e-mail account without a passkey. A wallet-api that does not send it (none
+   * does before DFXswiss/wallet-api#176, which adds it) means `passkey`. `@dfx.swiss/wallet` confirms with the passkey
+   * only and refuses `password` (`confirmation-mismatch`).
+   */
+  kind?: 'passkey' | 'password';
 }
 
 /**

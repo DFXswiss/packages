@@ -166,7 +166,13 @@ describe('isWalletFeatureEnabled', () => {
 
   it('counts the config of an older wallet-api, without features, as off', () => {
     const older: WalletConfig = { families: { bitcoin: true, spark: false, evm: false } };
-    const names: WalletFeatureName[] = ['walletSettings', 'walletNames', 'opaqueHistoryIds', 'lastPasskeyConfirmation'];
+    const names: WalletFeatureName[] = [
+      'walletSettings',
+      'walletNames',
+      'opaqueHistoryIds',
+      'lastPasskeyConfirmation',
+      'transactionPasskeyConfirmation',
+    ];
     for (const name of names) {
       expect(isWalletFeatureEnabled(older, name)).toBe(false);
       expect(isWalletFeatureEnabled(undefined, name)).toBe(false);
@@ -194,12 +200,13 @@ describe('isWalletFeatureEnabled', () => {
       passwordWallet: true,
       portfolioHistory: true,
       sessionReloadSecret: true,
+      transactionPasskeyConfirmation: true,
       ultra: true,
       walletManagement: true,
       walletNames: true,
       walletSettings: true,
     };
-    expect(Object.keys(all)).toHaveLength(21);
+    expect(Object.keys(all)).toHaveLength(22);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
