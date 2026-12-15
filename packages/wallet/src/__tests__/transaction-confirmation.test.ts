@@ -1,29 +1,56 @@
 import type { WalletApi, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
+import { base64 } from '@scure/base';
+import { Transaction } from '@scure/btc-signer';
+import { createHash, randomBytes } from 'node:crypto';
 import { RP_IDS } from '../config/environment';
 import { KeyRing } from '../derivation/keyring';
-import { BitcoinSend, BitcoinSubmitError, WalletApiAuth, type TransactionConfirmer } from '../index';
+import {
+  BitcoinSend,
+  BitcoinSubmitError,
+  TRANSACTION_CONFIRMATION_DOMAIN,
+  WalletApiAuth,
+  bitcoinPsbtTxid,
+  transactionConfirmationDigest,
+  type TransactionConfirmer,
+} from '../index';
 import type { PasskeyCeremonies } from '../passkey/ceremonies';
 import type { PreparedBitcoinCancel, PreparedBitcoinSend } from '../session/bitcoin-send';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
+import { base64UrlEncode } from '../util/bytes';
 
 // The passkey confirmation of a transaction (wallet-api feature transactionPasskeyConfirmation): BitcoinSend runs the
-// gate after the review and before it signs, signs nothing without it, releases the prepared payment when it fails, and
-// sends its answer with every submit of the same payment; WalletApiAuth makes the ceremony bound to the payment.
+// gate after the review and before it signs, with the txid it computes from the PSBT, signs nothing without it,
+// releases the prepared payment when it fails, and sends its answer with every submit of the same payment;
+// WalletApiAuth makes the ceremony only for a challenge bound to exactly that payment.
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const PREPARE_ID = '77777777-7777-4777-8777-777777777777';
-const TXID = 'ab'.repeat(32);
+
+/** A PSBT of one segwit input and one output; its txid is what the device computes from it. */
+function psbtOf(marker: number): string {
+  const tx = new Transaction();
+  tx.addInput({
+    txid: new Uint8Array(32).fill(marker),
+    index: 0,
+    witnessUtxo: { script: new Uint8Array([0x00, 0x14, ...new Uint8Array(20).fill(1)]), amount: 10_000n },
+  });
+  tx.addOutput({ script: new Uint8Array([0x00, 0x14, ...new Uint8Array(20).fill(2)]), amount: 9_000n });
+  return base64.encode(tx.toPSBT(0));
+}
+const PSBT = psbtOf(3);
+const TXID = bitcoinPsbtTxid(PSBT);
 const SIGNED: SignedBitcoinTransaction = { hex: '00', txid: TXID } as SignedBitcoinTransaction;
 const CONFIRMATION: WalletTransactionConfirmation = {
   challengeId: 'challenge-id',
   response: { id: 'c', rawId: 'c', type: 'public-key' } as unknown as WalletTransactionConfirmation['response'],
 };
+const PAYMENT = { blockchain: 'BitcoinRegtest' as const, prepareId: PREPARE_ID, txid: TXID };
 
 function prepared(): PreparedBitcoinSend {
   return {
     blockchain: 'BitcoinRegtest',
-    prepare: { prepareId: PREPARE_ID, expiresAt: '2026-11-28T00:10:00.000Z', psbt: 'cHNidA==', txid: TXID },
+    prepare: { prepareId: PREPARE_ID, expiresAt: '2026-11-28T00:10:00.000Z', psbt: PSBT, txid: TXID },
   } as unknown as PreparedBitcoinSend;
 }
 
@@ -76,7 +103,8 @@ describe('BitcoinSend with a passkey gate', () => {
       if (flow === 'send') await send.send(PARAMS, confirm);
       else await send.cancelPayment('f'.repeat(64), confirm);
       expect(order).toEqual(['review', 'gate', 'sign']);
-      expect(gate).toHaveBeenCalledWith(prepared());
+      // The gate gets the txid this device computed from the PSBT it checked.
+      expect(gate).toHaveBeenCalledWith(PAYMENT);
       expect(api.bitcoinSubmit).toHaveBeenCalledWith(
         'BitcoinRegtest',
         { prepareId: PREPARE_ID, transactionHex: '00', confirmation: CONFIRMATION },
@@ -98,6 +126,16 @@ describe('BitcoinSend with a passkey gate', () => {
       expect(api.bitcoinSubmit).not.toHaveBeenCalled();
       expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
     }
+  });
+
+  it('asks no gate and releases a payment whose PSBT is not the transaction wallet-api reported', async () => {
+    const gate = jest.fn(async () => CONFIRMATION);
+    const { api, send } = setup(gate);
+    const other = prepared();
+    other.prepare = { ...other.prepare, psbt: psbtOf(4) };
+    await expect(send.transactionConfirmation(other)).rejects.toMatchObject({ code: 'txid-mismatch' });
+    expect(gate).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
   });
 
   it('does not ask the gate for a declined review', async () => {
@@ -145,16 +183,30 @@ describe('BitcoinSend with a passkey gate', () => {
   });
 
   it('releases the prepared payment when wallet-api refuses its confirmation: nothing was queued', async () => {
+    const refusal = (code: string) =>
+      new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, 'No.');
     for (const code of ['TransactionConfirmationRequired', 'TransactionConfirmationInvalid']) {
-      const { api, send } = setup();
-      api.bitcoinSubmit.mockRejectedValueOnce(
-        new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, 'No.'),
-      );
-      await expect(send.submit(prepared(), SIGNED, { confirmation: CONFIRMATION })).rejects.toMatchObject({
+      // A submit that carried a confirmation, and an instance with a gate.
+      for (const [gate, options] of [
+        [undefined, { confirmation: CONFIRMATION }],
+        [async () => CONFIRMATION, undefined],
+      ] as const) {
+        const { api, send } = setup(gate);
+        api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
+        await expect(send.submit(prepared(), SIGNED, options)).rejects.toMatchObject({
+          code: 'submit-refused',
+          refusal: { code },
+        });
+        expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+      }
+      // Without a gate and without a confirmation the package behaves as before: a final refusal releases nothing.
+      const plain = setup();
+      plain.api.bitcoinSubmit.mockRejectedValueOnce(refusal(code));
+      await expect(plain.send.submit(prepared(), SIGNED)).rejects.toMatchObject({
         code: 'submit-refused',
         refusal: { code },
       });
-      expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+      expect(plain.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
     }
     // Any other final refusal is the payment's stored outcome and releases nothing here.
     const { api, send } = setup();
@@ -240,6 +292,13 @@ describe('BitcoinSend signs nothing without the gate', () => {
     expect(codeOf(() => send.sign(changed))).toBe('confirmation-required');
   });
 
+  it('drops an unused success when the prepared payment is released', async () => {
+    const { send } = gated();
+    await send.transactionConfirmation(prepared());
+    await send.cancel(PREPARE_ID);
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
   it('signs nothing after a failed or cancelled gate, also when sign is called directly', async () => {
     const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
     const { api, send } = gated(async () => Promise.reject(cancelled));
@@ -280,17 +339,32 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     prfSecond: new Uint8Array(32).fill(2),
   };
 
-  function auth(answer = assertion) {
-    const api = {
-      bitcoinConfirmBegin: jest.fn(async () => ({
-        challenge: 'Q'.repeat(86),
-        challengeId: 'challenge-id',
-        rpId: RP_IDS.stg,
-        allowCredentials: [{ id: 'CQkJ', type: 'public-key' }],
-        prepareId: PREPARE_ID,
-        txid: TXID,
-      })),
+  /** wallet-api's challenge, built here independently: 32 random bytes, then SHA-256 of the lines of the payment. */
+  function challengeOf(payment: { blockchain: string; prepareId: string; txid: string }, nonce = randomBytes(32)) {
+    const text = [
+      'dfx-wallet-transaction-confirmation:v1',
+      payment.blockchain,
+      payment.prepareId.toLowerCase(),
+      payment.txid.toLowerCase(),
+    ].join('\n');
+    const digest = createHash('sha256').update(text, 'utf8').digest();
+    return base64UrlEncode(new Uint8Array(Buffer.concat([nonce, digest])));
+  }
+
+  function begin(change: Record<string, unknown> = {}) {
+    return {
+      challenge: challengeOf(PAYMENT),
+      challengeId: 'challenge-id',
+      rpId: RP_IDS.stg,
+      allowCredentials: [{ id: 'CQkJ', type: 'public-key' }],
+      prepareId: PREPARE_ID,
+      txid: TXID,
+      ...change,
     };
+  }
+
+  function auth(answer = assertion) {
+    const api = { bitcoinConfirmBegin: jest.fn(async () => begin()) };
     const ceremonies = { rpId: RP_IDS.stg, assert: jest.fn(async () => ({ ...answer })) };
     const flow = new WalletApiAuth({
       api: api as unknown as WalletApi,
@@ -303,9 +377,10 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
   it('begins the confirmation of exactly this payment and answers the assertion of the session passkey', async () => {
     const prfOutput = new Uint8Array(32).fill(1);
     const { api, ceremonies, flow } = auth({ ...assertion, prfOutput });
-    await expect(
-      flow.transactionConfirmation('session', { blockchain: 'BitcoinRegtest', prepareId: PREPARE_ID }, CREDENTIAL),
-    ).resolves.toEqual({ challengeId: 'challenge-id', response: assertion.assertion });
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toEqual({
+      challengeId: 'challenge-id',
+      response: assertion.assertion,
+    });
     expect(api.bitcoinConfirmBegin).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
     expect(ceremonies.assert).toHaveBeenCalledWith({
       challenge: expect.any(Uint8Array),
@@ -321,10 +396,68 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     const { api, ceremonies, flow } = auth();
     const off = new ApiException(403, 'x', 'WalletFeatureDisabled');
     api.bitcoinConfirmBegin.mockRejectedValueOnce(off);
-    await expect(
-      flow.transactionConfirmation('session', { blockchain: 'BitcoinRegtest', prepareId: PREPARE_ID }),
-    ).rejects.toBe(off);
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toBe(off);
     expect(ceremonies.assert).not.toHaveBeenCalled();
+  });
+
+  it('runs no ceremony for a challenge that is not bound to exactly the payment this device signs', async () => {
+    const digest = createHash('sha256').update('another payment').digest();
+    const cases: Record<string, unknown>[] = [
+      { prepareId: '88888888-8888-4888-8888-888888888888' },
+      { prepareId: undefined },
+      { txid: 'cd'.repeat(32) },
+      { txid: undefined },
+      // Bound to another txid, blockchain or prepareId than the device computed.
+      { challenge: challengeOf({ ...PAYMENT, txid: 'cd'.repeat(32) }) },
+      { challenge: challengeOf({ ...PAYMENT, blockchain: 'Bitcoin' }) },
+      { challenge: challengeOf({ ...PAYMENT, prepareId: '88888888-8888-4888-8888-888888888888' }) },
+      // 32 random bytes and any other digest, the digest alone, or a longer challenge.
+      { challenge: base64UrlEncode(new Uint8Array(Buffer.concat([randomBytes(32), digest]))) },
+      { challenge: base64UrlEncode(new Uint8Array(randomBytes(32))) },
+      { challenge: base64UrlEncode(new Uint8Array(Buffer.concat([randomBytes(33), digest]))) },
+      // No challenge that can be read.
+      { challenge: '***' },
+      { challenge: 42 },
+    ];
+    for (const change of cases) {
+      const { api, ceremonies, flow } = auth();
+      api.bitcoinConfirmBegin.mockResolvedValueOnce(begin(change));
+      await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
+        code: 'confirmation-mismatch',
+      });
+      expect(ceremonies.assert).not.toHaveBeenCalled();
+    }
+    // Upper-case hex from wallet-api names the same payment.
+    const { api, flow } = auth();
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(
+      begin({ prepareId: PREPARE_ID.toUpperCase(), txid: TXID.toUpperCase() }),
+    );
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
+      challengeId: 'challenge-id',
+    });
+  });
+
+  it('states the digest exactly as wallet-api builds it', () => {
+    expect(TRANSACTION_CONFIRMATION_DOMAIN).toBe('dfx-wallet-transaction-confirmation:v1');
+    const upper = { ...PAYMENT, prepareId: PREPARE_ID.toUpperCase(), txid: TXID.toUpperCase() };
+    const expected = createHash('sha256')
+      .update(`dfx-wallet-transaction-confirmation:v1\nBitcoinRegtest\n${PREPARE_ID}\n${TXID}`)
+      .digest();
+    expect(Buffer.from(transactionConfirmationDigest(upper))).toEqual(expected);
+  });
+
+  it('confirms nothing without the passkey of the session', async () => {
+    for (const missing of [undefined, new Uint8Array(0)]) {
+      const { api, ceremonies, flow } = auth();
+      await expect(
+        flow.transactionConfirmation('session', PAYMENT, missing as unknown as Uint8Array),
+      ).rejects.toMatchObject({ code: 'credential-required' });
+      await expect(flow.deviceConfirmation(missing as unknown as Uint8Array)).rejects.toMatchObject({
+        code: 'credential-required',
+      });
+      expect(api.bitcoinConfirmBegin).not.toHaveBeenCalled();
+      expect(ceremonies.assert).not.toHaveBeenCalled();
+    }
   });
 
   it('confirms on this device alone with a random challenge, pinned to the session passkey, and wipes PRF output', async () => {
@@ -340,7 +473,6 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     expect(answer.prfOutput).toEqual(new Uint8Array(32));
     expect(answer.prfSecond).toEqual(new Uint8Array(32));
 
-    await expect(flow.deviceConfirmation()).resolves.toBeUndefined();
     ceremonies.assert.mockImplementation(async () => ({ ...assertion, credentialId: new Uint8Array([7]) }));
     await expect(flow.deviceConfirmation(CREDENTIAL)).rejects.toMatchObject({ code: 'credential-mismatch' });
   });

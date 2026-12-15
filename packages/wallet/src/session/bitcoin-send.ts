@@ -18,6 +18,7 @@ import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/key
 import type { BitcoinPsbtSummary, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import {
   bitcoinOutputScript,
+  bitcoinPsbtTxid,
   describeBitcoinPsbt,
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
@@ -183,10 +184,22 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
  * submit (`WalletApiAuth.transactionConfirmation`), or `undefined` when there is none to send (a confirmation of this
  * device alone while wallet-api's feature is off). A rejection stops the payment: nothing is signed and the prepared
  * payment is released.
+ *
+ * `payment.txid` is the id of the transaction this device is about to sign, computed on this device from the PSBT it
+ * checked ({@link bitcoinPsbtTxid}), never taken from wallet-api's word; the gate passes it on to
+ * `WalletApiAuth.transactionConfirmation`, which refuses a challenge that is not bound to exactly this payment.
  */
 export type TransactionConfirmer = (
-  payment: SubmittableBitcoinPayment,
+  payment: ConfirmableBitcoinPayment,
 ) => Promise<WalletTransactionConfirmation | undefined>;
+
+/** The prepared payment a passkey confirmation is bound to: its blockchain, `prepareId` and the txid of what is signed. */
+export interface ConfirmableBitcoinPayment {
+  blockchain: WalletBitcoinBlockchain;
+  prepareId: string;
+  /** Lower-case hex txid of the transaction this device signs, computed from the checked PSBT. */
+  txid: string;
+}
 
 /** What `sign` and `submit` need of a prepared payment or cancellation. */
 export interface SubmittableBitcoinPayment {
@@ -380,6 +393,8 @@ export class BitcoinSend {
    * signing fails. 503 `SpendLockBusy` (try again) is passed on like any refusal.
    */
   cancel(prepareId: string): Promise<void> {
+    // A released payment is never signed: an unused success of its passkey gate goes with it.
+    this.confirmedPayments.delete(prepareId);
     return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);
   }
 
@@ -397,24 +412,32 @@ export class BitcoinSend {
    * `cancelPayment()` run it after the review and before they sign; another flow that signs a prepared payment of
    * wallet-api (for example a speed-up) calls it the same way:
    * `const confirmation = await send.transactionConfirmation(prepared)`, then signs and passes
-   * `{ confirmation }` to {@link submit}. `undefined` without a gate. When the gate rejects, the prepared payment is
-   * released on wallet-api and the rejection is thrown: nothing may be signed then. With a gate, {@link sign} and
-   * {@link signAsync} sign only a payment whose gate succeeded on this instance (same `prepareId` and `txid`), once:
-   * every other signature is `confirmation-required`.
+   * `{ confirmation }` to {@link submit}. `undefined` without a gate. The gate gets the txid this device computes from
+   * the PSBT it checked ({@link bitcoinPsbtTxid}); a PSBT whose txid is not the prepared one is `txid-mismatch` before
+   * the gate runs. When the gate rejects, the prepared payment is released on wallet-api and the rejection is thrown:
+   * nothing may be signed then. With a gate, {@link sign} and {@link signAsync} sign only a payment whose gate
+   * succeeded on this instance (same `prepareId` and `txid`), once: every other signature is `confirmation-required`.
+   * Releasing the payment ({@link cancel}) drops an unused success.
    */
   async transactionConfirmation(
     prepared: SubmittableBitcoinPayment,
   ): Promise<WalletTransactionConfirmation | undefined> {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
+    const { prepareId } = prepared.prepare;
+    let txid: string;
     let confirmation: WalletTransactionConfirmation | undefined;
     try {
-      confirmation = await gate(prepared);
+      txid = bitcoinPsbtTxid(prepared.prepare.psbt);
+      if (txid !== prepared.prepare.txid.toLowerCase()) {
+        throw new WalletError('txid-mismatch', 'The prepared PSBT is not the transaction wallet-api reported');
+      }
+      confirmation = await gate({ blockchain: prepared.blockchain, prepareId, txid });
     } catch (error) {
-      await this.release(prepared.prepare.prepareId);
+      await this.release(prepareId);
       throw error;
     }
-    this.confirmedPayments.set(prepared.prepare.prepareId, prepared.prepare.txid);
+    this.confirmedPayments.set(prepareId, txid);
     return confirmation;
   }
 
@@ -425,7 +448,7 @@ export class BitcoinSend {
   private takeConfirmation(prepared: SubmittableBitcoinPayment): void {
     if (!this.options.confirmTransaction) return;
     const { prepareId, txid } = prepared.prepare;
-    if (this.confirmedPayments.get(prepareId) !== txid) {
+    if (this.confirmedPayments.get(prepareId) !== txid.toLowerCase()) {
       throw new WalletError(
         'confirmation-required',
         'This payment was not confirmed with the passkey: run transactionConfirmation() first',
@@ -515,8 +538,12 @@ export class BitcoinSend {
         if (refusal && !refusal.retryable) {
           this.unknownOutcomes.delete(prepareId);
           // wallet-api refused the passkey confirmation (feature `transactionPasskeyConfirmation`): it checks it only
-          // for a payment it has not queued, so nothing was sent, and the prepared payment is released at once.
-          if (CONFIRMATION_REFUSALS.has(refusal.code)) await this.release(prepareId);
+          // for a payment it has not queued, so nothing was sent, and the prepared payment is released at once. Only an
+          // instance with a gate, or a submit that carried a confirmation, does so: without either, a refused submit
+          // keeps the prepared payment as every other final refusal does.
+          if (CONFIRMATION_REFUSALS.has(refusal.code) && (this.options.confirmTransaction || confirmation)) {
+            await this.release(prepareId);
+          }
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
             cause: error,
             refusal,

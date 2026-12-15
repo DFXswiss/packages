@@ -1099,11 +1099,14 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
 
 /**
  * `POST /wallet/bitcoin/:blockchain/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`;
- * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account. The
- * `challenge` is 32 random bytes and the SHA-256 digest of the blockchain, `prepareId` and `txid` of this prepared
- * payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in this session.
- * 404 `PrepareNotFound`, `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429
- * `PrepareRateLimited`, `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account, for
+ * one prepared payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in
+ * this session. The `challenge` (base64url) is 64 bytes: 32 random bytes, then SHA-256 of the UTF-8 text
+ * `dfx-wallet-transaction-confirmation:v1` + `\n` + blockchain + `\n` + lower-case `prepareId` + `\n` + lower-case
+ * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
+ * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
+ * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;

@@ -299,8 +299,9 @@ export class WalletApi {
   /**
    * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, 200, feature
    * `transactionPasskeyConfirmation`, 403 `WalletFeatureDisabled` while it is off): WebAuthn request options whose
-   * challenge is bound to this payment, account and session. The assertion goes to `bitcoinSubmit` (or `ultraSubmit`)
-   * as `confirmation`.
+   * challenge is bound to this payment, account and session (its format: the type of the answer). A client checks the
+   * challenge against the payment it signs before the ceremony (`WalletApiAuth.transactionConfirmation` of
+   * `@dfx.swiss/wallet` does). The assertion goes to `bitcoinSubmit` (or `ultraSubmit`) as `confirmation`.
    */
   async bitcoinConfirmBegin(
     blockchain: WalletBitcoinBlockchain,
