@@ -1005,6 +1005,21 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(seen).toEqual([]);
   });
 
+  it.each([
+    ['disconnect', (session: SparkDeviceSession) => session.disconnect()],
+    ['a new connect', (session: SparkDeviceSession) => session.connect(katKeys())],
+  ])('answers spark-session-not-running for a refusal that arrives after %s', async (_label, change) => {
+    const { api, session } = await start({ env: 'prd' });
+    const answer = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(answer.promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
+    await change(session);
+    answer.reject(apiError('SessionInvalid', 401));
+    expect(((await reading) as WalletError).code).toBe('spark-session-not-running');
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
   // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
   const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
   describe.each([

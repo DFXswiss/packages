@@ -276,9 +276,11 @@ export class SparkDeviceSession {
     try {
       row = await this.options.api.sparkLightningAddress(this.options.token);
     } catch (error) {
+      // A `disconnect` or `connect` while the answer was on its way: it belongs to the keys of before.
+      if (generation !== this.generation) throw notRunning();
       if (!OFF_CODES.includes(codeOf(error) as string)) throw error;
     }
-    // A `disconnect` or `connect` while the answer was on its way: it belongs to the keys of before, never kept.
+    // The same for an answer: it belongs to the keys of before, never kept.
     if (generation !== this.generation) throw notRunning();
     if (!row) return this.setAddress({ status: 'off' });
     if (row.status === 'registered') {
