@@ -352,8 +352,8 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-178 s, the release gate step about 55 s of it), then
-  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s; with the
+  parallel mutation check 165-268 s, the release gate step 29-45 s of it), then `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
   guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
   request cancels the older `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
@@ -505,8 +505,9 @@ and the security review comment carry it; a lower-case 40-character head, exactl
   alone changes only the statuses. Every other trigger only posts the statuses and ends green.
 - An error of the evaluation posts `error` on `release gate`, and a missing or failed run posts nothing; both block the
   merge. The jobs run the gate's plain tests (`.github/release-gate/`, about a second) before each evaluation; the
-  mutation check (about 55 s) runs in `PR CI` (`pr.yaml`, step `Test the release gate`) and in the author report,
-  not before an evaluation, so the gate's verdict never waits for it.
+  mutation check (its mutants in parallel, one per CPU; 29-45 s in PR CI so far) runs in `PR CI` (`pr.yaml`, step
+  `Test the release gate`) and in the author report, not before an evaluation, so the gate's verdict never waits for
+  it.
 - The jobs run only for the release pull request (head `develop` of this repository, compared without case;
   `Main only from develop` rejects every other head), for a comment with a record, on the schedule, or by hand, so a
   feature pull request starts no run of this workflow. A record comment on a pull request into `develop` starts the jobs
