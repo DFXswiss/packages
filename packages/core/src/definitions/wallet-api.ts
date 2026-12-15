@@ -82,6 +82,9 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  // The passkey confirmation of one prepared payment (`transactionPasskeyConfirmation`).
+  bitcoinConfirmBegin: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/confirm/begin`,
   // Cancelling a sent payment with a replacement (`bitcoinCancel`).
   bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
@@ -131,6 +134,10 @@ export const WalletApiUrl = {
   walletSlotDelete: (id: string, slotId: string) =>
     `wallet/wallets/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
   walletDelete: (id: string) => `wallet/wallets/${walletSegment(id)}/delete`,
+  // The name of a watch-only wallet (`walletNames`).
+  walletName: (id: string) => `wallet/wallets/${walletSegment(id)}/name`,
+  // The settings of the account, its display currency (`walletSettings`).
+  settings: 'wallet/settings',
   // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
   dfxLink: 'wallet/dfx-link',
   dfxLinkDelete: 'wallet/dfx-link/delete',
@@ -198,6 +205,12 @@ export type WalletApiErrorCode =
   | 'PrepareNotFound'
   | 'PrepareExpired'
   | 'TransactionMismatch'
+  // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
+  // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
+  // Nothing was queued. While the feature is on, the Spark send (`POST spark/send` and `send/:id/signature`) answers
+  // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
+  | 'TransactionConfirmationRequired'
+  | 'TransactionConfirmationInvalid'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
@@ -252,9 +265,9 @@ export type WalletApiErrorCode =
   | 'DescriptorTypeRegistered'
   | 'TooManyDescriptors'
   // A feature that is deployed but switched off in this environment (`walletFeatures` of wallet-api): every route of
-  // the feature answers 403 before any other work. `GET /wallet/config` also answers the feature switches under
-  // `features`; the packages learn that a feature is off from this code, and read `features` only where a request to
-  // a switched-off route must not be sent at all (`walletManagement` in a password change).
+  // the feature answers 403 before any other work. `features` of `GET /wallet/config` lists the switches; the packages
+  // learn that a feature is off from this code, and read `features` themselves only where a request to a switched-off
+  // route must not be sent at all (`walletManagement` in a password change).
   | 'WalletFeatureDisabled'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
@@ -299,6 +312,12 @@ export type WalletApiErrorCode =
   | 'WalletsRateLimited'
   | 'WalletFilterInvalid'
   | 'PasskeyNotConfigured'
+  // Wallet names (`walletNames`): a name that is not 1 to 64 characters without control characters after trimming, and
+  // a wallet whose kind keeps no name here (the passkey wallet, a seed, a private-key wallet).
+  | 'WalletNameInvalid'
+  | 'WalletNameNotSupported'
+  // Wallet settings (`walletSettings`); a currency other than CHF, EUR or USD answers `CurrencyInvalid`.
+  | 'WalletSettingsRateLimited'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'
   | 'DfxLinkActive'
@@ -551,14 +570,71 @@ export interface WalletFamilies {
   evm: boolean;
 }
 
+/**
+ * The feature switches of wallet-api (`walletFeatures`), each deployed switched off until it is released. While one is
+ * off, its routes answer 403 `WalletFeatureDisabled`. A later wallet-api may add more.
+ */
+export type WalletFeatureName =
+  | 'assetList'
+  | 'bitcoinCancel'
+  | 'businessReceipts'
+  | 'chainReceipts'
+  | 'customFeeRate'
+  | 'dfxHistory'
+  | 'fiatBalances'
+  | 'fiatValues'
+  | 'hardwareWallets'
+  | 'lastPasskeyConfirmation'
+  | 'liveUpdates'
+  | 'nextBlockFee'
+  | 'opaqueHistoryIds'
+  | 'passwordWallet'
+  | 'portfolioHistory'
+  | 'sessionReloadSecret'
+  | 'ultra'
+  | 'walletManagement'
+  | 'walletNames'
+  | 'walletSettings';
+
+/**
+ * `features` of `GET /wallet/config`: every switch of this wallet-api with its state. A switch an older wallet-api does
+ * not know is absent: `isWalletFeatureEnabled` (for the app) counts it as off; the packages themselves read only
+ * `walletManagement` in `PasswordWallet.changePassword`, where a missing switch counts as on.
+ */
+export type WalletFeatures = Partial<Record<WalletFeatureName, boolean>>;
+
 /** `GET /wallet/config` (public). */
 export interface WalletConfig {
   families: WalletFamilies;
   /**
-   * The feature switches of wallet-api (`walletFeatures`), each true while the feature is offered, for example
-   * `walletManagement`. Absent from an older wallet-api; a feature it does not name is unknown, not off.
+   * The feature switches of wallet-api (`walletFeatures`), each true while the feature is offered. Absent from an older
+   * wallet-api. The app shows a feature only while its switch is `true` (`isWalletFeatureEnabled`).
    */
-  features?: Partial<Record<string, boolean>>;
+  features?: WalletFeatures;
+}
+
+/** Whether `config` reports `feature` switched on; an absent switch or `features` counts as off. */
+export function isWalletFeatureEnabled(config: WalletConfig | undefined, feature: WalletFeatureName): boolean {
+  return config?.features?.[feature] === true;
+}
+
+// --- Wallet settings (switch `walletSettings`) ----------------------------------------------------------------
+
+/** The display currencies of the wallet settings (upper case, as on the wire). */
+export type WalletDisplayCurrency = 'CHF' | 'EUR' | 'USD';
+
+/**
+ * `GET /wallet/settings` (bearer), also the answer of `POST`: the settings of the account, stored by wallet-api instead
+ * of on the device. `currency` is `CHF` until it is changed. 403 `WalletFeatureDisabled`, 429
+ * `WalletSettingsRateLimited` (with `Retry-After`); never cached.
+ */
+export interface WalletSettings {
+  currency: WalletDisplayCurrency;
+}
+
+/** `POST /wallet/settings` (bearer): the new display currency. 400 `CurrencyInvalid` for any other value. */
+export interface WalletSettingsRequest {
+  currency: WalletDisplayCurrency;
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------
@@ -721,7 +797,8 @@ export interface WalletEncryptedSlotRequest {
 /**
  * The Argon2id parameters of a `passphrase` slot, exactly these fields; wallet-api answers them in this field order,
  * which is the order the device binds them into the associated data. Floors (400 `KdfParametersTooWeak`):
- * `memoryKiB` 65536, `iterations` 3, `salt` 16 bytes; ceilings (400 `EncryptedSecretInvalid`): 1048576, 64, 64 bytes.
+ * `memoryKiB` 65536, `iterations` 3, `salt` 16 bytes; ceilings of a slot sent to it (400 `EncryptedSecretInvalid`):
+ * 262144 (256 MiB), 64, 64 bytes. A slot stored before the memory ceiling fell from 1048576 is answered as stored.
  */
 export interface WalletPassphraseKdf {
   name: 'argon2id';
@@ -827,7 +904,16 @@ export interface WalletBitcoinHistoryEntry {
   netAmount: number;
   fee: number;
   direction: WalletBitcoinDirection;
+  /** {@link WalletHistoryId} of this transaction's entry of the merged history. */
+  historyId?: WalletHistoryId;
 }
+
+/**
+ * wallet-api feature `opaqueHistoryIds`: the opaque id of a chain transaction's entry of the merged history (`h-` and
+ * 22 base64url characters, random per account; it does not reveal the txid), as `historyEntry` and `historyReceipt`
+ * take it. Absent while the feature is off and from an older wallet-api: then the entry has its old id.
+ */
+export type WalletHistoryId = string;
 
 /**
  * Status of a submitted payment in wallet-api's outbox: `queued` (wallet-api holds the signed payment, the node has
@@ -888,6 +974,8 @@ export interface WalletBitcoinOutgoing {
   cancellable?: boolean;
   /** Its newest cancelling replacement, or null. Absent from a wallet-api without the feature. */
   cancellation?: WalletBitcoinCancellation | null;
+  /** {@link WalletHistoryId} of this payment's entry of the merged history. */
+  historyId?: WalletHistoryId;
 }
 
 /**
@@ -1111,11 +1199,41 @@ export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, Wallet
  * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
  * answers 410).
  */
-export type WalletBitcoinSubmitRequest = { prepareId: string } & (
+export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletTransactionConfirmation } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
   | { transactionHex?: never; psbt?: never }
 );
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`;
+ * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account, for
+ * one prepared payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in
+ * this session. The `challenge` (base64url) is 64 bytes: 32 random bytes, then SHA-256 of the UTF-8 text
+ * `dfx-wallet-transaction-confirmation:v1` + `\n` + blockchain + `\n` + lower-case `prepareId` + `\n` + lower-case
+ * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
+ * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
+ * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ */
+export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
+  prepareId: string;
+  /** The txid of the prepared payment the challenge is bound to. */
+  txid: string;
+}
+
+/**
+ * `confirmation` of a signed submit (feature `transactionPasskeyConfirmation`): the `challengeId` of
+ * {@link WalletTransactionConfirmationBeginResponse} and the WebAuthn assertion of a passkey of the account for its
+ * challenge, without PRF results. While the feature is on, wallet-api queues a signed payment only with it (403
+ * `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); a repeat of a payment it queued already and
+ * a submit without a signed transaction need none. While it is off, wallet-api ignores it.
+ */
+export interface WalletTransactionConfirmation {
+  challengeId: string;
+  /** `AuthenticationResponseJSON`, PRF results stripped. */
+  response: WalletWebAuthnResponseJSON;
+}
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -1127,6 +1245,8 @@ export interface WalletBitcoinSubmitResponse {
    * unresolved) or `confirmed` (HTTP 200).
    */
   status?: 'queued' | 'broadcast' | 'confirmed';
+  /** {@link WalletHistoryId} of the payment's entry of the merged history, on 200 and 202 alike. */
+  historyId?: WalletHistoryId;
 }
 
 /** `POST /wallet/bitcoin/:blockchain/balance-history` (bearer). */
@@ -1444,7 +1564,11 @@ export interface WalletListAddress {
   syncing: boolean;
 }
 
-/** One wallet of `GET /wallet/wallets`. Watch-only wallets carry no name; the device keeps it. */
+/**
+ * One wallet of `GET /wallet/wallets`, also the answer of the create routes and of `renameWallet`. With the feature
+ * `walletNames` an `address` or `xpub` wallet carries its `name`; the name of a seed or private key stays inside its
+ * ciphertext on the device.
+ */
 export interface WalletListEntry {
   /** `passkey` for the passkey wallet, else a UUID (the `importId` of `account` and `balance-history`). */
   id: string;
@@ -1462,6 +1586,11 @@ export interface WalletListEntry {
   addresses: WalletListAddress[];
   /** The ciphertext of a `seed` or `private-key` wallet, else null. */
   secret: { payload: WalletEncryptedPayload; slots: WalletEncryptedSlot[] } | null;
+  /**
+   * Feature `walletNames`: the name of an `address` or `xpub` wallet, null for none and for every other kind. Absent
+   * while the feature is off and from an older wallet-api.
+   */
+  name?: string | null;
 }
 
 /** `GET /wallet/wallets` (bearer): the passkey wallet first, then by creation. */
@@ -1483,6 +1612,8 @@ export interface WalletListQuery {
 export interface WalletAddressWalletRequest {
   blockchain: WalletBitcoinBlockchain;
   addresses: string[];
+  /** {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. */
+  name?: string | null;
 }
 
 /**
@@ -1494,6 +1625,22 @@ export interface WalletXpubWalletRequest {
   extendedKey: string;
   /** For a key whose origin and version do not name one; default `pkh`. Every given source must agree. */
   scriptType?: WalletBitcoinScriptType;
+  /**
+   * {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. An xpub wallet that exists already
+   * keeps its name.
+   */
+  name?: string | null;
+}
+
+/**
+ * `POST /wallet/wallets/:id/name` (bearer, feature `walletNames`; the route also needs `walletManagement`): the name of
+ * an `address` or `xpub` wallet of the account, trimmed by wallet-api, then 1 to 64 characters without control
+ * characters; null clears it. In a create request the field is ignored while the feature is off. Answers the wallet as
+ * the list shows it. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported` (the passkey wallet, a
+ * seed, a private-key wallet).
+ */
+export interface WalletNameRequest {
+  name: string | null;
 }
 
 /**
@@ -1505,6 +1652,11 @@ export interface WalletXpubWalletRequest {
 export interface WalletDescriptorWalletRequest {
   blockchain: WalletBitcoinBlockchain;
   descriptor: string;
+  /**
+   * {@link WalletNameRequest}`.name` of the new wallet; absent or null for none. An xpub wallet that exists already
+   * keeps its name.
+   */
+  name?: string | null;
 }
 
 /**
@@ -1625,7 +1777,10 @@ export interface WalletHistoryChainTxRef {
 export interface WalletHistoryEntry {
   /**
    * Stable: `d-<DFX uid>`, `c-<network id>-<txid>`, or `f-<hash>` for an entry of the fiat balance (an opaque hash of
-   * its order or of its single movement, 43 base64url characters).
+   * its order or of its single movement, 43 base64url characters). While the wallet-api feature `opaqueHistoryIds` is
+   * on, every entry has an opaque {@link WalletHistoryId} (`h-` and 22 base64url characters) instead, and only that id
+   * names it in `historyEntry` and `historyReceipt`; read it as an opaque string, never parse it. A cursor of a page
+   * with the old ids then answers 400 `HistoryCursorInvalid`: start again from the first page.
    */
   id: string;
   kind: WalletHistoryKind;
@@ -1836,6 +1991,11 @@ export interface WalletUltraWallet {
 export interface WalletUltraAccount {
   /** In the order of registration. */
   wallets: WalletUltraWallet[];
+  /**
+   * The unresolved payment of the Ultra accounts on this blockchain, or null; with `historyId` like the rows of
+   * `wallets`. Absent from a wallet-api that does not report it.
+   */
+  unresolvedPayment?: WalletBitcoinOutgoing | null;
 }
 
 /**
@@ -1902,6 +2062,8 @@ export interface WalletUltraCombineResponse {
 export interface WalletUltraSubmitRequest {
   preparedId: string;
   psbt: string;
+  /** The passkey confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`). */
+  confirmation?: WalletTransactionConfirmation;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------

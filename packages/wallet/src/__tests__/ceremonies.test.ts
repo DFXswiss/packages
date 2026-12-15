@@ -434,6 +434,34 @@ describe('assert', () => {
     const assertion = await ceremonies(credentials).assert({});
     expect(assertion.prfOutput).toBeUndefined();
   });
+
+  // The passkey confirmation of a payment opens no secret: its request carries no PRF extension, so the authenticator
+  // evaluates nothing, and an output an authenticator sends anyway is neither read nor returned.
+  it('asks for no PRF and reads none with withoutPrf', async () => {
+    for (const answer of [assertionCredential({ prf: PRF_A, second: PRF_B, flags: 0x08 }), assertionCredential({})]) {
+      const credentials = new FakeCredentials();
+      credentials.nextGet = answer;
+      const assertion = await ceremonies(credentials).assert({
+        challenge: new Uint8Array(64),
+        credentialId: CREDENTIAL_ID,
+        continueCeremony: true,
+        withoutPrf: true,
+      });
+      const options = credentials.got[0].publicKey as PublicKeyCredentialRequestOptions;
+      expect(options).not.toHaveProperty('extensions');
+      expect(options.userVerification).toBe('required');
+      expect(options.allowCredentials).toEqual([{ type: 'public-key', id: CREDENTIAL_ID }]);
+      expect(assertion).not.toHaveProperty('prfOutput');
+      expect(assertion).not.toHaveProperty('prfSecond');
+      expect(new Uint8Array(assertion.credentialId)).toEqual(CREDENTIAL_ID);
+      expect(assertion.assertion['clientExtensionResults']).toEqual({});
+    }
+    // Also not with the slot key asked for: withoutPrf wins.
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    await ceremonies(credentials).assert({ withSlotKey: true, withoutPrf: true });
+    expect(credentials.got[0].publicKey).not.toHaveProperty('extensions');
+  });
 });
 
 describe('guards', () => {

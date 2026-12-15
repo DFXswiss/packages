@@ -1,12 +1,20 @@
 export {
   WalletApiUrl,
   isWalletFeatureDisabled,
+  isWalletFeatureEnabled,
   walletApiRefusal,
   walletQuery,
   walletReceiptQuery,
 } from '@dfx.swiss/core';
 
 export type {
+  WalletDisplayCurrency,
+  WalletFeatureName,
+  WalletFeatures,
+  WalletHistoryId,
+  WalletNameRequest,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -123,6 +131,8 @@ export type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmation,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletChainId,

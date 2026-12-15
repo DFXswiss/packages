@@ -363,8 +363,22 @@ export type {
   WalletDataListId,
   WalletPrice,
 } from './wallet-data';
-export { WalletApiUrl, isWalletFeatureDisabled, walletApiRefusal, walletQuery, walletReceiptQuery } from './wallet-api';
+export {
+  WalletApiUrl,
+  isWalletFeatureDisabled,
+  isWalletFeatureEnabled,
+  walletApiRefusal,
+  walletQuery,
+  walletReceiptQuery,
+} from './wallet-api';
 export type {
+  WalletDisplayCurrency,
+  WalletFeatureName,
+  WalletFeatures,
+  WalletHistoryId,
+  WalletNameRequest,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -492,6 +506,8 @@ export type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmation,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletChainId,

@@ -375,6 +375,16 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
   return { ...summary, psbt: base64.encode(tx.toPSBT(0)), hex: bytesToHex(tx.extract()), txid: tx.id };
 }
 
+/**
+ * The txid (lower-case hex, display order) of the transaction a PSBT describes, computed on this device: double
+ * SHA-256 of its unsigned serialization without script signatures and witnesses. For the segwit inputs this wallet
+ * signs (P2WPKH, and the P2WSH of a DFX Ultra account) the script signature stays empty, so this is the txid of the
+ * signed transaction as well. A PSBT that cannot be read is `invalid-psbt`.
+ */
+export function bitcoinPsbtTxid(psbt: string | Uint8Array): string {
+  return bytesToHex(sha256(sha256(parsePsbt(psbt).unsignedTx)).reverse());
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
