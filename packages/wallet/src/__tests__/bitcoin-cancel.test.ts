@@ -4,7 +4,13 @@ import { sha256 } from '@noble/hashes/sha2';
 import { RawTx, Transaction } from '@scure/btc-signer';
 import { base64 } from '@scure/base';
 import { KeyRing } from '../derivation/keyring';
-import { BitcoinSend, BitcoinSubmitError, replacedBitcoinPayment, verifyBitcoinCancelPrepare } from '../index';
+import {
+  BitcoinSend,
+  BitcoinSubmitError,
+  INCREMENTAL_RELAY_FEE_RATE,
+  replacedBitcoinPayment,
+  verifyBitcoinCancelPrepare,
+} from '../index';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
@@ -198,8 +204,15 @@ function signedPayment(fee = 282): { txid: string; hex: string } {
   return signBitcoinPsbt(ring(), base64.encode(tx.toPSBT(0)));
 }
 
-/** An unsigned transaction with the given inputs: enough to hash it, and to name inputs the ring cannot sign. */
-function unsignedPayment(inputs: { txid: string; index: number }[], outputs: bigint[]): { txid: string; hex: string } {
+/**
+ * An unsigned transaction with the given inputs: enough to hash it, and to name inputs the ring cannot sign. Its
+ * outputs pay change 0, or `script`.
+ */
+function unsignedPayment(
+  inputs: { txid: string; index: number }[],
+  outputs: bigint[],
+  script: Uint8Array = bitcoinOutputScript(CHANGE0, 'regtest'),
+): { txid: string; hex: string } {
   const raw = RawTx.encode({
     version: 2,
     segwitFlag: false,
@@ -209,7 +222,7 @@ function unsignedPayment(inputs: { txid: string; index: number }[], outputs: big
       finalScriptSig: new Uint8Array(),
       sequence: 0xfffffffd,
     })),
-    outputs: outputs.map((amount) => ({ amount, script: bitcoinOutputScript(CHANGE0, 'regtest') })),
+    outputs: outputs.map((amount) => ({ amount, script })),
     witnesses: [],
     lockTime: 0,
   });
@@ -222,8 +235,18 @@ function unsignedPayment(inputs: { txid: string; index: number }[], outputs: big
 }
 
 /** serverCancel() of the given payment, with its signed transaction as wallet-api sends it (SEC-276). */
-function cancelOf(payment: { txid: string; hex: string }, originalFee = 282): WalletBitcoinCancelPrepare {
-  return { ...serverCancel(), replacesTxid: payment.txid, originalTransaction: payment.hex, originalFee };
+function cancelOf(
+  payment: { txid: string; hex: string },
+  originalFee = 282,
+  options: CancelOptions = {},
+): WalletBitcoinCancelPrepare {
+  return { ...serverCancel(options), replacesTxid: payment.txid, originalTransaction: payment.hex, originalFee };
+}
+
+/** The transaction without its witnesses: the same txid, smaller bytes. */
+function stripped(hex: string): string {
+  const tx = RawTx.decode(Buffer.from(hex, 'hex'));
+  return Buffer.from(RawTx.encode({ ...tx, segwitFlag: false, witnesses: undefined })).toString('hex');
 }
 
 // SEC-276: the fee of the payment a cancellation replaces, proven on this device instead of taken from wallet-api.
@@ -232,10 +255,54 @@ describe('the payment a cancellation replaces', () => {
     const payment = signedPayment();
     const cancel = cancelOf(payment);
     const summary = verifyBitcoinCancelPrepare(ring(), cancel, { ...EXPECTED, txid: payment.txid });
-    expect(replacedBitcoinPayment(cancel, summary)).toEqual({ fee: 282n, vsize: 141 });
+    // 113 bytes without witnesses and one P2WPKH witness: 140 vB with a 68-byte signature, 141 vB with a 72-byte one
+    // (the real size of a payment this package signed).
+    expect(replacedBitcoinPayment(cancel, summary)).toEqual({ fee: 282n, vsize: 140, maxVsize: 141 });
     // A payment at 20 sat/vB, far above any Fast of the regtest node, is proven the same way.
     const dear = signedPayment(2_820);
-    expect(replacedBitcoinPayment(cancelOf(dear, 2_820), summary)).toEqual({ fee: 2_820n, vsize: 141 });
+    expect(replacedBitcoinPayment(cancelOf(dear, 2_820), summary)).toEqual({ fee: 2_820n, vsize: 140, maxVsize: 141 });
+  });
+
+  it('counts the size from the witness-free transaction, never from the witnesses wallet-api sends with it', () => {
+    const payment = signedPayment();
+    const bare = { txid: payment.txid, hex: stripped(payment.hex) };
+    expect(bare.hex.length).toBeLessThan(payment.hex.length);
+    const summary = verifyBitcoinCancelPrepare(ring(), cancelOf(bare), { ...EXPECTED, txid: payment.txid });
+    expect(replacedBitcoinPayment(cancelOf(bare), summary)).toEqual({ fee: 282n, vsize: 140, maxVsize: 141 });
+  });
+
+  it('keeps the replacement rules: the payment’s fee plus 0.1 sat/vB of the cancellation’s largest size', () => {
+    expect(INCREMENTAL_RELAY_FEE_RATE).toBe(0.1);
+    const payment = signedPayment();
+    const expected = { ...EXPECTED, txid: payment.txid };
+    // 282 sat + ⌈0.1 × 110 vB⌉ = 293 sat; 292 sat (2.7 sat/vB for 110 vB) is one too few.
+    expect(() =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 282, { fee: 292, feeRate: 2.7 }), expected),
+    ).toThrow('The fee of 292 sat is below 293 sat');
+    expect(verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 282, { fee: 293, feeRate: 2.7 }), expected).fee).toBe(
+      293n,
+    );
+    // The payment at 20 sat/vB: its replacement pays 2,820 + 11 sat, the 392 sat of the default is refused.
+    const dear = signedPayment(2_820);
+    const dearExpected = { ...EXPECTED, txid: dear.txid };
+    expect(() => verifyBitcoinCancelPrepare(ring(), cancelOf(dear, 2_820), dearExpected)).toThrow('below 2831 sat');
+    expect(
+      verifyBitcoinCancelPrepare(ring(), cancelOf(dear, 2_820, { fee: 2_831, feeRate: 25.8 }), dearExpected).fee,
+    ).toBe(2_831n);
+  });
+
+  it('keeps the replacement rules: a fee rate above the payment’s, also for a payment smaller than its cancellation', () => {
+    // 1 input and one output with a 1-byte script: 61 bytes without witnesses, at most 89 vB; it pays 1,000 sat, so
+    // up to 11.24 sat/vB. 1,100 sat for the 110 vB of the cancellation pay its fee plus 11 sat, but only 10 sat/vB.
+    const payment = unsignedPayment([{ txid: FUND.txid, index: 1 }], [99_000n], new Uint8Array([0x51]));
+    const expected = { ...EXPECTED, txid: payment.txid };
+    expect(() =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 1_000, { fee: 1_100, feeRate: 10 }), expected),
+    ).toThrow('not above the fee rate of the payment');
+    // 1,236 sat × 89 vB > 1,000 sat × 110 vB.
+    expect(
+      verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 1_000, { fee: 1_236, feeRate: 11.3 }), expected).fee,
+    ).toBe(1_236n);
   });
 
   it('refuses a reported fee of the payment that differs from the proven one', () => {
@@ -304,10 +371,12 @@ describe('the payment a cancellation replaces', () => {
 
   it('hands the proven payment to confirm, and releases a cancellation whose payment does not prove', async () => {
     const payment = signedPayment(2_820);
-    const api = fakeApi(cancelOf(payment, 2_820));
+    const api = fakeApi(cancelOf(payment, 2_820, { fee: 2_831, feeRate: 25.8 }));
     const confirm = jest.fn(async () => true);
     await sender(api).cancelPayment(payment.txid, confirm);
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ replaced: { fee: 2_820n, vsize: 141 } }));
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ replaced: { fee: 2_820n, vsize: 140, maxVsize: 141 } }),
+    );
 
     const plain = fakeApi();
     const plainConfirm = jest.fn(async () => false);

@@ -407,7 +407,16 @@ wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-
 input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
 reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
 over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
-`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device.
+When wallet-api sends the signed payment with the cancellation (`originalTransaction`), the device proves that payment
+instead of taking `originalFee` on wallet-api's word: the transaction must hash (without witnesses) to the payment's
+txid and spend exactly the inputs of the replacement, whose amounts the PSBT proves; its fee is those amounts minus its
+outputs and must be the reported `originalFee`. Its size is bounded from its witness-free bytes and one P2WPKH witness
+per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from the witnesses it carries. The
+cancellation must then keep the replacement rules against it: at least the payment's fee plus
+`INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
+receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.

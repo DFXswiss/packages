@@ -725,12 +725,38 @@ function withoutWitness(tx: PreviousTransaction): Uint8Array {
   return concatBytes(...parts);
 }
 
-/** The payment a cancellation replaces, as this device proved it from its signed transaction. */
+/**
+ * The shortest signature (DER and sighash byte) counted for an input of the payment a cancellation replaces: 68 bytes.
+ * This package signs with 71 or 72 bytes; 68 or fewer needs r and s together to start with 24 zero bits, about 1 in 16
+ * million per input. Counting it shorter makes {@link ReplacedBitcoinPayment.vsize} a lower bound.
+ */
+export const REPLACED_MIN_SIGNATURE_LENGTH = 68;
+/** The longest low-S signature with its sighash byte: 72 bytes, as `estimateBitcoinVsize` counts it. */
+export const REPLACED_MAX_SIGNATURE_LENGTH = 72;
+
+/**
+ * The payment a cancellation replaces, as this device proved it from its signed transaction. Its size is counted from
+ * its serialization without witnesses, which its txid commits to, and one P2WPKH witness `[signature, public key]` per
+ * input (every input is an own P2WPKH output the replacement's PSBT proves), never from the witnesses the transaction
+ * wallet-api sent carries: those are not covered by the txid, so they could make it look larger or smaller.
+ */
 export interface ReplacedBitcoinPayment {
   /** Its inputs minus its outputs, in satoshis. */
   fee: bigint;
-  /** Its virtual size: the weight of its serialization with and without witnesses, over 4, rounded up. */
+  /**
+   * Lower bound of its virtual size, with signatures of {@link REPLACED_MIN_SIGNATURE_LENGTH} bytes: so `fee / vsize`
+   * is an upper bound of the fee rate it paid (what a limit of the replacement's fee may use).
+   */
   vsize: number;
+  /** Upper bound of its virtual size, with signatures of {@link REPLACED_MAX_SIGNATURE_LENGTH} bytes. */
+  maxVsize: number;
+}
+
+/** vsize of a transaction with `stripped` witness-free bytes and one P2WPKH witness per input, signatures of `sig`. */
+function p2wpkhVsize(stripped: number, inputs: number, sig: number): number {
+  // Marker and flag (2 weight units), and per input: item count, signature length, signature, key length, key.
+  const witness = 2 + inputs * (1 + 1 + sig + 1 + 33);
+  return Math.ceil((stripped * 4 + witness) / 4);
 }
 
 /**
@@ -741,7 +767,8 @@ export interface ReplacedBitcoinPayment {
  * - its inputs must be exactly `spent`, the inputs of the replacement, each once: the replacement conflicts with the
  *   payment (it spends every input of it, which also makes it a valid replacement) and the amount of every input of
  *   the payment is one the replacement's PSBT proves by the input's previous transaction;
- * - its fee is the sum of those amounts minus its outputs, and may not be negative.
+ * - its fee is the sum of those amounts minus its outputs, and may not be negative;
+ * - its vsize is bounded from its witness-free serialization ({@link ReplacedBitcoinPayment}).
  */
 export function proveReplacedBitcoinPayment(
   raw: string,
@@ -751,16 +778,15 @@ export function proveReplacedBitcoinPayment(
   const fail = (message: string): never => {
     throw new WalletError('cancel-mismatch', message);
   };
-  let bytes: Uint8Array = new Uint8Array();
   let tx: PreviousTransaction | undefined;
   try {
-    bytes = hexToBytes(raw);
-    tx = RawTx.decode(bytes) as unknown as PreviousTransaction;
+    tx = RawTx.decode(hexToBytes(raw)) as unknown as PreviousTransaction;
   } catch {
     fail('The replaced payment is no transaction');
   }
   const payment = tx as PreviousTransaction;
-  if (bytesToHex(previousTxid(payment)) !== txid.toLowerCase()) {
+  const stripped = withoutWitness(payment);
+  if (bytesToHex(sha256(sha256(stripped)).reverse()) !== txid.toLowerCase()) {
     fail(`The replaced payment is not transaction ${txid}`);
   }
   const amounts = new Map(spent.map((input) => [`${input.txid.toLowerCase()}:${input.vout}`, input.amount]));
@@ -782,7 +808,8 @@ export function proveReplacedBitcoinPayment(
   if (outputs > inputs) fail('The payment pays out more than its inputs');
   return {
     fee: inputs - outputs,
-    vsize: Math.ceil((withoutWitness(payment).length * 3 + bytes.length) / 4),
+    vsize: p2wpkhVsize(stripped.length, payment.inputs.length, REPLACED_MIN_SIGNATURE_LENGTH),
+    maxVsize: p2wpkhVsize(stripped.length, payment.inputs.length, REPLACED_MAX_SIGNATURE_LENGTH),
   };
 }
 
