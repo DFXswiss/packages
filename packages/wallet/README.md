@@ -717,7 +717,9 @@ the app decides whether it offers the login.
   not `local@domain.tld`, holds white space or a control character, or is longer than `EMAIL_MAX_LENGTH` (254)
   (`invalid-email`).
 - `new EmailPasswordWallet(deps)` takes the `PasswordWalletDeps` (`api`, `bitcoinNetwork`, `env`, `regtestEnvs`,
-  `argon2id`, `kdf`).
+  `argon2id`, `kdf`). `deps.kdf` applies to the passphrase slots only: the login proof always uses the floor defaults
+  (64 MiB, 3 passes, parallelism 1) with a fresh 16-byte salt, because wallet-api's prelogin answers exactly these for
+  an unknown address, and any other stored value would tell that an account exists.
   - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
     an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
     loginProof, walletName? }` and sets up the seed with `PasswordWallet.create(password)` (`POST /v1/wallet/seed`).
@@ -752,6 +754,13 @@ the app decides whether it offers the login.
   normalised address, the Argon2id parameters, the proofs and the ciphertexts (`secret-boundary.test.ts`). The public
   routes (prelogin, register, login) carry no token. There is no reset of a lost password: the recovery words restore
   the wallet.
+- Confirming a payment: an e-mail session has no passkey, so the passkey confirmation of a transaction
+  (`transactionConfirmation`, `deviceConfirmation`) answers `credential-required` for it. The app confirms a payment of
+  an e-mail session by asking for the password and checking it on the device with `PasswordWallet.slotKeyFromPassword`
+  (a wrong password fails with `slot-auth-failed`). This is the further allowed difference of the e-mail factor (next
+  to its registration and the step-up of its password change): the password takes the role of the passkey
+  confirmation. wallet-api has no server-side confirmation for an account without a passkey yet (wallet-api#176 is
+  open); until then the check is the device's own.
 
 ## Wallet management
 
