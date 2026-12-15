@@ -703,9 +703,9 @@ export interface BitcoinSpeedUpOptions {
   feeRateSatPerVb: number;
   /**
    * Own P2WPKH addresses, sent to wallet-api and bound on this device. Outgoing (optional): the only addresses whose
-   * confirmed coins may be added when the change does not cover the higher fee; without them the device accepts only a
-   * replacement that spends exactly the inputs of the version it replaces. Incoming (required): the only addresses whose
-   * outputs of the transaction the child may spend; the child pays the address of its first input.
+   * confirmed coins may be added when the change does not cover the higher fee; without them the device accepts only
+   * a replacement that spends exactly the inputs of the version it replaces. Incoming (required): the only addresses
+   * whose outputs of the transaction the child may spend; the child pays the address of its first input.
    */
   addresses?: string[];
   /** Refuses a prepared speed-up whose fee is higher, in satoshis: the fee the app shows. */

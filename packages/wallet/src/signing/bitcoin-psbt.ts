@@ -353,7 +353,8 @@ export interface ProvenBitcoinPrevout {
  * Why the raw transaction `raw` (with witnesses) is not a transaction this package signed, or `undefined` when it is.
  * `prevouts[i]` is the own key and the proven amount of the output input `i` spends (the caller proves both, for
  * example from a PSBT's previous transaction, and only for a P2WPKH output of the account, the one script type
- * {@link signBitcoinPsbt} signs). A transaction without inputs is refused. Every input must carry exactly what {@link signBitcoinPsbt} writes: an empty
+ * {@link signBitcoinPsbt} signs). A transaction without inputs is refused. Every input must carry exactly what
+ * {@link signBitcoinPsbt} writes: an empty
  * scriptSig and the witness `[signature, publicKey]` with the key of its prevout, the signature a low-S DER signature
  * with SIGHASH_ALL that is valid for the input's BIP-143 digest with the proven amount. A SIGHASH_ALL signature commits
  * to every outpoint and every output, so such a transaction pays exactly what this account once signed.
@@ -366,7 +367,7 @@ export function bitcoinSignatureFault(raw: Uint8Array, prevouts: ProvenBitcoinPr
     return 'it does not decode as a signed transaction';
   }
   // A transaction without inputs carries no signature at all, so it is never one this package signed. The decoder
-  // refuses such raw bytes today (the BIP 144 marker); this keeps "no signature" from reading as "signed" if it did not.
+  // refuses such raw bytes today (the BIP 144 marker); this keeps "no signature" from reading as "signed" otherwise.
   if (tx.inputsLength === 0) return 'it spends nothing';
   if (tx.inputsLength !== prevouts.length) return 'its inputs are not the proven ones';
   // One proven prevout per input, in input order.

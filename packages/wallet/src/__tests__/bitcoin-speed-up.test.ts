@@ -816,7 +816,7 @@ describe.each([
           'The change goes to an address the replaced version does not use',
         );
       }
-      // A payment that sent everything has no change: the change of its speed-up goes to the address of its first input.
+      // A payment that sent everything has no change: its speed-up's change goes to the address of its first input.
       const all = signedTransaction(
         ring,
         [{ vout: 1, value: 100_000, address: receive(ring, 0) }],

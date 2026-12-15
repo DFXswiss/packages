@@ -293,8 +293,9 @@ export function verifyBitcoinSpeedUpPrepare(
  * `describeBitcoinPsbt`) unless:
  * - it is a child (`kind`) of exactly that parent on this blockchain, and `originalTransactionHex` is that parent;
  * - `expected.addresses` names at least one offered address;
- * - it spends at least one input (`invalid-psbt` otherwise), and every input is an output of the parent at an offered address, an outpoint
- *   wallet-api reported with the amount the parent proves, each with the key of its reported own address;
+ * - it spends at least one input (`invalid-psbt` otherwise), and every input is an output of the parent at an offered
+ *   address, an outpoint wallet-api reported with the amount the parent proves, each with the key of its reported own
+ *   address;
  * - it has exactly one output, to the address of its first input (an offered own address, where wallet-api pays a
  *   child), which is the reported destination, amount and what stays;
  * - `packageFee` is there, pays something for the parent and keeps the bounds of a payment that spends unconfirmed
