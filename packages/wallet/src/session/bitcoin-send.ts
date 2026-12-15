@@ -598,7 +598,8 @@ export const MAX_ANCESTOR_VSIZE = 101_000;
  * remainder that is not in the fee is refused.
  *
  * A request with `includeUnconfirmed` may get a `packageFee` (child pays for parent): its `fee` is added to every bound
- * above, and it may be at most `ceil(rate × ancestorVsize)` with at most 24 ancestors and 101,000 vB. A `packageFee`
+ * above, and it may be at most `ceil(rate × ancestorVsize)` with at most 24 ancestors and 101,000 vB; with 0 ancestors
+ * its `fee` and `ancestorVsize` must be 0. A `packageFee`
  * without `includeUnconfirmed`, or outside these bounds, is refused.
  *
  * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account's
@@ -736,11 +737,13 @@ export function verifyBitcoinPrepare(
       !Number.isSafeInteger(fee) ||
       fee < 0 ||
       !Number.isSafeInteger(ancestorCount) ||
-      ancestorCount < 1 ||
+      ancestorCount < 0 ||
       ancestorCount > MAX_UNCONFIRMED_ANCESTORS ||
       !Number.isSafeInteger(ancestorVsize) ||
       ancestorVsize < 0 ||
-      ancestorVsize > MAX_ANCESTOR_VSIZE
+      ancestorVsize > MAX_ANCESTOR_VSIZE ||
+      // No unconfirmed ancestor found (the parent confirmed meanwhile): nothing to pay for.
+      (ancestorCount === 0 && (fee !== 0 || ancestorVsize !== 0))
     ) {
       fail(`Invalid packageFee: ${JSON.stringify(packageFee)}`);
     }

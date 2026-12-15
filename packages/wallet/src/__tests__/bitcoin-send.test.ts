@@ -1327,6 +1327,11 @@ describe('verifyBitcoinPrepare with unconfirmed parents (child pays for parent)'
     // A parent that pays the rate itself: nothing added.
     const none = { fee: 0, ancestorCount: 1, ancestorVsize: 0 };
     expect(verifyBitcoinPrepare(ring(), withParent(442, none), expected({ includeUnconfirmed: true })).fee).toBe(442n);
+    // No unconfirmed ancestor found at all (its parent confirmed meanwhile): nothing added, and accepted.
+    const noAncestor = { fee: 0, ancestorCount: 0, ancestorVsize: 0 };
+    expect(verifyBitcoinPrepare(ring(), withParent(442, noAncestor), expected({ includeUnconfirmed: true })).fee).toBe(
+      442n,
+    );
   });
 
   it('refuses the same fee without the fee for parents, or for a request without unconfirmed outputs', () => {
@@ -1355,7 +1360,9 @@ describe('verifyBitcoinPrepare with unconfirmed parents (child pays for parent)'
     const allowed = expected({ includeUnconfirmed: true });
     for (const packageFee of [
       { ...PACKAGE, ancestorCount: 25 },
-      { ...PACKAGE, ancestorCount: 0 },
+      // No ancestor, but a fee or a vsize for one.
+      { fee: 300, ancestorCount: 0, ancestorVsize: 150 },
+      { fee: 0, ancestorCount: 0, ancestorVsize: 150 },
       { ...PACKAGE, ancestorVsize: 101_001 },
       { ...PACKAGE, fee: -1 },
       { ...PACKAGE, fee: 300.5 },

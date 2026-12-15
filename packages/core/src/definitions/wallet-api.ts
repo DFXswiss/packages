@@ -1048,7 +1048,10 @@ export interface WalletBitcoinPrepare {
 export interface WalletBitcoinPackageFee {
   /** Sats in `fee` for the unconfirmed ancestors; 0 when they pay `feeRate` already. At most `feeRate × ancestorVsize`. */
   fee: number;
-  /** Unconfirmed transactions the payment depends on, itself not counted (mempool policy: at most 24). */
+  /**
+   * Unconfirmed transactions the payment depends on, itself not counted (mempool policy: at most 24); 0 (with `fee` and
+   * `ancestorVsize` 0) when none was found after all, for example a parent confirmed meanwhile.
+   */
   ancestorCount: number;
   /** vB of the ancestors `fee` pays for; 0 when `fee` is 0. */
   ancestorVsize: number;
