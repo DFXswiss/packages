@@ -194,6 +194,12 @@ export interface SubmittableBitcoinPayment {
   prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'expiresAt' | 'psbt' | 'txid'>;
 }
 
+/** wallet-api's refusals of a submit for its passkey confirmation; it answers them only for a payment it did not queue. */
+const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
+  'TransactionConfirmationRequired',
+  'TransactionConfirmationInvalid',
+]);
+
 /** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
 export const RECEIVE_ADDRESS_COUNT = 50;
 
@@ -479,6 +485,9 @@ export class BitcoinSend {
         // A final refusal is wallet-api's stored outcome of this prepareId, also after a lost answer.
         if (refusal && !refusal.retryable) {
           this.unknownOutcomes.delete(prepareId);
+          // wallet-api refused the passkey confirmation (feature `transactionPasskeyConfirmation`): it checks it only
+          // for a payment it has not queued, so nothing was sent, and the prepared payment is released at once.
+          if (CONFIRMATION_REFUSALS.has(refusal.code)) await this.release(prepareId);
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
             cause: error,
             refusal,

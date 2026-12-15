@@ -144,6 +144,27 @@ describe('BitcoinSend with a passkey gate', () => {
     );
   });
 
+  it('releases the prepared payment when wallet-api refuses its confirmation: nothing was queued', async () => {
+    for (const code of ['TransactionConfirmationRequired', 'TransactionConfirmationInvalid']) {
+      const { api, send } = setup();
+      api.bitcoinSubmit.mockRejectedValueOnce(
+        new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, 'No.'),
+      );
+      await expect(send.submit(prepared(), SIGNED, { confirmation: CONFIRMATION })).rejects.toMatchObject({
+        code: 'submit-refused',
+        refusal: { code },
+      });
+      expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+    }
+    // Any other final refusal is the payment's stored outcome and releases nothing here.
+    const { api, send } = setup();
+    api.bitcoinSubmit.mockRejectedValueOnce(
+      new ApiException(410, 'x', 'PrepareExpired', undefined, false, undefined, 'Expired.'),
+    );
+    await expect(send.submit(prepared(), SIGNED)).rejects.toMatchObject({ code: 'submit-refused' });
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
   it('keeps the confirmation with every kind of submit failure', async () => {
     const cases: [unknown, string][] = [
       [
