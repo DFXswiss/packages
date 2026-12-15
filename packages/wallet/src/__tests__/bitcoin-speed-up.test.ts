@@ -446,6 +446,24 @@ describe('verifyBitcoinSpeedUpPrepare (replace-by-fee)', () => {
 
   it('accepts further inputs, a remainder that went to the fee, and a fee for unconfirmed parents', () => {
     expect(verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { addInput: true }), OUT).summary.inputs).toHaveLength(2);
+    // A payment with two inputs of two own keys: each signature is checked with the key of its own input.
+    const twoKeys = signedTransaction(
+      R,
+      [
+        { vout: 1, value: 100_000, address: receive(R, 0) },
+        { vout: 2, value: 50_000, address: receive(R, 1) },
+      ],
+      [
+        { address: DEST, amount: 40_000n },
+        { address: change(R, 0), amount: 109_718n },
+      ],
+    );
+    expect(
+      verifyBitcoinSpeedUpPrepare(R, serverSpeedUp(R, { original: twoKeys, addInput: true }), {
+        ...OUT,
+        txid: twoKeys.txid,
+      }).originalFee,
+    ).toBe(282n);
     const noChange = serverSpeedUp(R, { noChange: true });
     expect(noChange.changeAddedToFee).toBe(200);
     expect(noChange.changeAddress).toBeNull();
