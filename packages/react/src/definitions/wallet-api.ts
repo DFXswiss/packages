@@ -1,6 +1,6 @@
 export {
   WalletApiUrl,
-  isConfirmKeyMissing,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -135,6 +135,7 @@ export type {
   WalletTransactionConfirmation,
   WalletPasskeyTransactionConfirmation,
   WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

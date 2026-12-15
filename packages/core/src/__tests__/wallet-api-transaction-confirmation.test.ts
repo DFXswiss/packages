@@ -5,6 +5,7 @@ import {
   WalletApiUrl,
   walletApiRefusal,
   type WalletApiErrorCode,
+  type WalletEmailConfirmationKeyParameters,
   type WalletEmailTransactionConfirmation,
   type WalletPasskeyTransactionConfirmation,
   type WalletTransactionConfirmation,
@@ -26,7 +27,7 @@ const confirmation: WalletTransactionConfirmation = {
     clientExtensionResults: {},
   } as WalletPasskeyTransactionConfirmation['response'],
 };
-// The confirmation of an e-mail account: a BIP340 signature instead of an assertion, on the same submit field.
+// The confirmation of an e-mail account: an Ed25519 signature instead of an assertion, on the same submit field.
 const emailConfirmation: WalletEmailTransactionConfirmation = { challengeId: 'challenge-id', signature: 'c2ln' };
 
 // The passkey confirmation of a payment (wallet-api feature transactionPasskeyConfirmation), through the package root
@@ -51,6 +52,30 @@ describe('WalletApi transaction confirmation', () => {
     });
     await api.bitcoinConfirmBegin('BitcoinRegtest', 'p-1', 'explicit');
     expect(http.request.mock.calls[1][0]).toMatchObject({ token: 'explicit' });
+  });
+
+  it('answers an e-mail account the same challenge with the parameters of its key instead of WebAuthn options', async () => {
+    const keyParameters: WalletEmailConfirmationKeyParameters = {
+      kdf: {
+        name: 'argon2id',
+        version: 19,
+        memoryKiB: 65536,
+        iterations: 3,
+        parallelism: 1,
+        salt: 'AAAAAAAAAAAAAAAAAAAAAA',
+      },
+      algorithm: 'Ed25519',
+      keyInfo: 'dfx-wallet-email-confirm-v1',
+    };
+    const begin = {
+      challenge: 'challenge',
+      challengeId: 'challenge-id',
+      prepareId: 'p-1',
+      txid: 't',
+      keyParameters,
+    } as WalletTransactionConfirmationBeginResponse;
+    const api = new WalletApi(mockHttp(begin));
+    await expect(api.bitcoinConfirmBegin('BitcoinRegtest', 'p-1', 'session')).resolves.toMatchObject({ keyParameters });
   });
 
   it('encodes the prepareId as one path segment and refuses a segment that leaves wallet-api', async () => {

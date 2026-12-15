@@ -365,7 +365,7 @@ export type {
 } from './wallet-data';
 export {
   WalletApiUrl,
-  isConfirmKeyMissing,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -510,6 +510,7 @@ export type {
   WalletTransactionConfirmation,
   WalletPasskeyTransactionConfirmation,
   WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

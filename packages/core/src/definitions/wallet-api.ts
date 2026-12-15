@@ -211,9 +211,9 @@ export type WalletApiErrorCode =
   // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
-  // 403 of a confirmation of an e-mail account that has no confirmation key yet (registered before it): nothing was
-  // queued; a new e-mail login sends the key (`isConfirmKeyMissing`).
-  | 'ConfirmKeyMissing'
+  // 409 of `confirm/begin` for an e-mail account that has no confirmation key yet (created before the key): the app asks
+  // the user to sign in again, which sends the key (`isConfirmationKeyMissing`).
+  | 'ConfirmationKeyMissing'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
@@ -352,17 +352,17 @@ export function isWalletFeatureDisabled(error: unknown): boolean {
 }
 
 /**
- * Whether `error` says that the e-mail account has no confirmation key yet (403 `ConfirmKeyMissing`, in the family of
- * `TransactionConfirmationRequired`): nothing was queued, and the app asks the user to sign in again, which sends the
- * key (`POST email/login` with `confirmKey`). Reads the `code` of the error itself, of a refusal it carries
- * (`refusal.code`, as on `BitcoinSubmitError`) and of its `cause`, never the message.
+ * Whether `error` says that the e-mail account has no confirmation key yet (409 `ConfirmationKeyMissing` of
+ * `confirm/begin`): nothing was signed, and the app asks the user to sign in again, which sends the key
+ * (`POST email/login` with `confirmPublicKey`). Reads the `code` of the error itself, of a refusal it carries
+ * (`refusal.code`) and of its `cause` (an error that wraps it), never the message.
  */
-export function isConfirmKeyMissing(error: unknown): boolean {
+export function isConfirmationKeyMissing(error: unknown): boolean {
   const codeOf = (value: unknown): unknown =>
     typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined;
   if (typeof error !== 'object' || error === null) return false;
   const { refusal, cause } = error as { refusal?: unknown; cause?: unknown };
-  return [error, refusal, cause].some((value) => codeOf(value) === 'ConfirmKeyMissing');
+  return [error, refusal, cause].some((value) => codeOf(value) === 'ConfirmationKeyMissing');
 }
 
 /**
@@ -1231,12 +1231,28 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
  * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
  * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
  * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
- * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
+ * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
+ * while the account has no confirmation key yet.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
   /** The txid of the prepared payment the challenge is bound to. */
   txid: string;
+  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
+  keyParameters?: WalletEmailConfirmationKeyParameters;
+}
+
+/**
+ * What an e-mail account's device needs to derive its confirmation key (wallet-api README, "Transaction confirmation",
+ * "E-mail accounts"): the Argon2id parameters of its login proof (`auth_kdf`), the algorithm and the HKDF info of the
+ * key, so no prelogin is needed after a reload or on another device.
+ */
+export interface WalletEmailConfirmationKeyParameters {
+  kdf: WalletPassphraseKdf;
+  algorithm: 'Ed25519';
+  /** `dfx-wallet-email-confirm-v1`. */
+  keyInfo: string;
 }
 
 /**
@@ -1254,10 +1270,10 @@ export interface WalletPasskeyTransactionConfirmation {
 
 /**
  * The confirmation of an e-mail account, which has no passkey (feature `emailPasswordLogin`): the `challengeId` of the
- * same `confirm/begin` and a BIP340 Schnorr signature with the account's confirmation key (the `confirmKey` of
- * register and password change) over SHA-256 of the UTF-8 domain `dfx-wallet-email-confirm-v1`, the 64 challenge
- * bytes and the 32-byte digest of the prepared payment, concatenated. wallet-api decides the kind of the account from
- * its database.
+ * same `confirm/begin` and the Ed25519 signature of the account's confirmation key (its public key is the
+ * `confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) over the UTF-8 text
+ * `dfx-wallet-email-transaction-confirmation:v1`, a line feed, then the 64 challenge bytes. wallet-api decides the kind
+ * of the account from its database; a wrong signature counts in the e-mail login's failure throttle.
  */
 export interface WalletEmailTransactionConfirmation {
   challengeId: string;
@@ -1529,11 +1545,11 @@ export interface WalletEmailRegisterRequest {
   /** 32 bytes, base64url. */
   loginProof: string;
   /**
-   * The BIP340 x-only public key of the account's confirmation key, 32 bytes, base64url: the key that signs a
-   * transaction confirmation ({@link WalletEmailTransactionConfirmation}). Derived on the device from the same Argon2id
-   * output as `loginProof` (HKDF-SHA-256, info `dfx-wallet-email-confirm-v1`).
+   * The Ed25519 public key of the account's confirmation key, 32 bytes, base64url: the key that signs a transaction
+   * confirmation ({@link WalletEmailTransactionConfirmation}). Its 32-byte private key is derived on the device from the
+   * same Argon2id output as `loginProof` (HKDF-SHA-256, salt empty, info `dfx-wallet-email-confirm-v1`).
    */
-  confirmKey: string;
+  confirmPublicKey: string;
   walletName?: string;
 }
 
@@ -1546,10 +1562,11 @@ export interface WalletEmailLoginRequest {
   /** 32 bytes, base64url. */
   loginProof: string;
   /**
-   * The x-only public key of the confirmation key of this password (as at register). The device sends it at every
-   * login; wallet-api stores it only for an account that has none yet (one registered before the confirmation key).
+   * The Ed25519 public key of the confirmation key of this password (as at register). wallet-api stores it only after
+   * the proof verified and only for an account that has none yet (one created before the key); this device sends it at
+   * every login, so such an account gets its key at its next login.
    */
-  confirmKey?: string;
+  confirmPublicKey?: string;
 }
 
 /**
@@ -1565,8 +1582,8 @@ export interface WalletEmailPasswordRequest {
   kdf: WalletPassphraseKdf;
   /** The new login proof, 32 bytes, base64url. */
   newLoginProof: string;
-  /** The x-only public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. */
-  confirmKey: string;
+  /** The Ed25519 public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. */
+  newConfirmPublicKey: string;
   /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
 }

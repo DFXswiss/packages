@@ -425,7 +425,7 @@ export type {
 export { WalletApi } from './client';
 export {
   WalletApiUrl,
-  isConfirmKeyMissing,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -570,6 +570,7 @@ export type {
   WalletTransactionConfirmation,
   WalletPasskeyTransactionConfirmation,
   WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

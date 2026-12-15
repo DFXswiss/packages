@@ -5,7 +5,7 @@ import {
   DfxHttpClient,
   WalletApi,
   WalletApiUrl,
-  isConfirmKeyMissing,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   walletReceiptQuery,
   type WalletApiErrorCode,
@@ -195,7 +195,7 @@ describe('WalletApi password wallet', () => {
       email: 'user@example.com',
       kdf,
       loginProof: 'cHJvb2Y',
-      confirmKey: 'a2V5',
+      confirmPublicKey: 'a2V5',
       walletName: 'Mine',
     };
     await expect(api.emailRegister(register)).resolves.toEqual({ token: 't', accountId: 'a' });
@@ -205,7 +205,7 @@ describe('WalletApi password wallet', () => {
     await api.emailLogin(login);
     expect(lastCall(mock)).toEqual({ url: 'wallet/email/login', method: 'POST', data: login, token: false });
     // The optional confirmation key of the login.
-    const withKey: WalletEmailLoginRequest = { ...login, confirmKey: 'a2V5' };
+    const withKey: WalletEmailLoginRequest = { ...login, confirmPublicKey: 'a2V5' };
     await api.emailLogin(withKey);
     expect(lastCall(mock).data).toEqual(withKey);
 
@@ -213,7 +213,7 @@ describe('WalletApi password wallet', () => {
       loginProof: 'cHJvb2Y',
       kdf,
       newLoginProof: 'bmV3',
-      confirmKey: 'a2V5',
+      newConfirmPublicKey: 'a2V5',
       slots: [{ secretId: 's', slot: PASSPHRASE_SLOT }],
     };
     // The answer of wallet-api#183: each new slot as stored.
@@ -248,27 +248,28 @@ describe('WalletApi password wallet', () => {
       'PassphraseSlotsMismatch',
     ];
     expect(codes).toHaveLength(11);
-    const missingKey: WalletApiErrorCode = 'ConfirmKeyMissing';
-    expect(missingKey).toBe('ConfirmKeyMissing');
+    // 409 of confirm/begin for an e-mail account without a confirmation key.
+    const missingKey: WalletApiErrorCode = 'ConfirmationKeyMissing';
+    expect(missingKey).toBe('ConfirmationKeyMissing');
   });
 
-  it('recognises ConfirmKeyMissing on the error, on a refusal it carries and on its cause', () => {
-    const missing = new ApiException(403, 'ConfirmKeyMissing', 'ConfirmKeyMissing');
-    expect(isConfirmKeyMissing(missing)).toBe(true);
-    // As on BitcoinSubmitError of @dfx.swiss/wallet: its own code is `submit-refused`.
-    expect(isConfirmKeyMissing({ code: 'submit-refused', refusal: { code: 'ConfirmKeyMissing' } })).toBe(true);
-    expect(isConfirmKeyMissing(Object.assign(new Error('refused'), { code: 'submit-refused', cause: missing }))).toBe(
+  it('recognises ConfirmationKeyMissing on the error, on a refusal it carries and on its cause', () => {
+    const missing = new ApiException(409, 'ConfirmationKeyMissing', 'ConfirmationKeyMissing');
+    expect(isConfirmationKeyMissing(missing)).toBe(true);
+    // On a refusal an error carries, and on an error that wraps it.
+    expect(isConfirmationKeyMissing({ code: 'submit-refused', refusal: { code: 'ConfirmationKeyMissing' } })).toBe(
       true,
     );
+    expect(isConfirmationKeyMissing(Object.assign(new Error('refused'), { code: 'x', cause: missing }))).toBe(true);
     for (const other of [
       new ApiException(403, 'TransactionConfirmationRequired', 'TransactionConfirmationRequired'),
-      new ApiException(403, 'ConfirmKeyMissing'),
-      { refusal: null, cause: 'ConfirmKeyMissing' },
-      'ConfirmKeyMissing',
+      new ApiException(409, 'ConfirmationKeyMissing'),
+      { refusal: null, cause: 'ConfirmationKeyMissing' },
+      'ConfirmationKeyMissing',
       null,
       undefined,
     ]) {
-      expect(isConfirmKeyMissing(other)).toBe(false);
+      expect(isConfirmationKeyMissing(other)).toBe(false);
     }
     expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
     expect(isWalletFeatureDisabled(new ApiException(401, 'Login failed', 'EmailLoginFailed'))).toBe(false);
