@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.28...@dfx.swiss/core@1.0.0-beta.29) (2026-12-15)
+
+### Bug Fixes
+
+- **core,wallet:** align the speed-up client with the wallet-api contract ([6c6b6d9](https://github.com/DFXswiss/packages/commit/6c6b6d9c9827e2a95c3fc9971aa0751a7eefb1eb))
+
+### Features
+
+- **core,react:** the speed-up routes of wallet-api (bitcoinSpeedUp) ([09a51a9](https://github.com/DFXswiss/packages/commit/09a51a92dfdee3c3fbcea0ea5efb0f1dfe2a5082))
+- **core:** add bitcoinSpeedUp to WalletFeatureName ([34461e2](https://github.com/DFXswiss/packages/commit/34461e2fe59ec83c4e14fe47f7cc2d85d5037707))
+- **wallet:** prove the chain of versions from the named payment to the version a speed-up replaces ([9b82440](https://github.com/DFXswiss/packages/commit/9b824400e0b9b322929b036da58b721365a85fdd))
+
 # [1.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.27...@dfx.swiss/core@1.0.0-beta.28) (2026-12-15)
 
 ### Bug Fixes
