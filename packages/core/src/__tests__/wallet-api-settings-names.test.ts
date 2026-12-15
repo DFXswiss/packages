@@ -187,6 +187,8 @@ describe('isWalletFeatureEnabled', () => {
       fiatValues: true,
       hardwareWallets: true,
       lastPasskeyConfirmation: true,
+      liveUpdates: true,
+      nextBlockFee: true,
       opaqueHistoryIds: true,
       passwordWallet: true,
       portfolioHistory: true,
@@ -196,7 +198,7 @@ describe('isWalletFeatureEnabled', () => {
       walletNames: true,
       walletSettings: true,
     };
-    expect(Object.keys(all)).toHaveLength(18);
+    expect(Object.keys(all)).toHaveLength(20);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
