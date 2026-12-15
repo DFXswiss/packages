@@ -10,6 +10,7 @@ import type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitResponse,
   WalletSubmitConfirmation,
+  WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
@@ -146,7 +147,10 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one;
  * offer to submit again only on `submit-unknown` or when `refusal.retryable` is true.
  */
-export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBitcoinSend> extends WalletError {
+export class BitcoinSubmitError<
+  P extends SubmittableBitcoinPayment = PreparedBitcoinSend,
+  C extends WalletSubmitConfirmation = WalletTransactionConfirmation,
+> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
   readonly response?: WalletBitcoinSubmitResponse;
   /** wallet-api's refusal with its user message and retry hint, when wallet-api sent one. */
@@ -154,9 +158,10 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
   /**
    * The passkey confirmation the payment was signed after ({@link BitcoinSendCommonOptions.confirmTransaction}), when it
    * had one: `submit(error.prepared, error.signed, { confirmation: error.confirmation })` sends it again, so the same
-   * signed payment needs no second ceremony.
+   * signed payment needs no second ceremony. Its type is the confirmation type `C` of the `BitcoinSend` that threw it
+   * (by default the passkey shape `WalletTransactionConfirmation`).
    */
-  readonly confirmation?: WalletSubmitConfirmation;
+  readonly confirmation?: C;
 
   constructor(
     code: 'submit-unknown' | 'submit-refused',
@@ -168,7 +173,7 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
       cause?: unknown;
       response?: WalletBitcoinSubmitResponse;
       refusal?: WalletApiRefusal;
-      confirmation?: WalletSubmitConfirmation;
+      confirmation?: C;
     },
   ) {
     super(code, message, options?.cause !== undefined ? { cause: options.cause } : undefined);
@@ -188,10 +193,14 @@ export class BitcoinSubmitError<P extends SubmittableBitcoinPayment = PreparedBi
  * `payment.txid` is the id of the transaction this device is about to sign, computed on this device from the PSBT it
  * checked ({@link bitcoinPsbtTxid}), never taken from wallet-api's word; the gate passes it on to
  * `WalletApiAuth.transactionConfirmation`, which refuses a challenge that is not bound to exactly this payment.
+ *
+ * `C` is the shape of the confirmation: by default the passkey assertion (`WalletTransactionConfirmation`, what
+ * `WalletApiAuth.transactionConfirmation` answers); the gate of an e-mail session (`emailPasswordConfirmer`) is a
+ * `TransactionConfirmer<WalletEmailTransactionConfirmation>`. wallet-api takes either (`WalletSubmitConfirmation`).
  */
-export type TransactionConfirmer = (
+export type TransactionConfirmer<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> = (
   payment: ConfirmableBitcoinPayment,
-) => Promise<WalletSubmitConfirmation | undefined>;
+) => Promise<C | undefined>;
 
 /** The prepared payment a passkey confirmation is bound to: its blockchain, `prepareId` and the txid of what is signed. */
 export interface ConfirmableBitcoinPayment {
@@ -221,7 +230,7 @@ export interface BitcoinSendResult extends WalletBitcoinSubmitResponse {
   signed: SignedBitcoinTransaction;
 }
 
-interface BitcoinSendCommonOptions {
+interface BitcoinSendCommonOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   /** `DfxApiClient.wallet`, or a `WalletApi` of its own. */
   api: WalletApi;
   /** Wallet session token; default the token stored on `api`. */
@@ -239,11 +248,13 @@ interface BitcoinSendCommonOptions {
    * after `confirm` said yes and before they sign; a rejection releases the prepared payment and signs nothing, and its
    * answer goes to wallet-api with the signed payment. Without it, nothing changes.
    */
-  confirmTransaction?: TransactionConfirmer;
+  confirmTransaction?: TransactionConfirmer<C>;
 }
 
 /** The passkey wallet (and an opened imported seed): the key ring of this device signs. */
-export interface BitcoinSendKeyOptions extends BitcoinSendCommonOptions {
+export interface BitcoinSendKeyOptions<
+  C extends WalletSubmitConfirmation = WalletTransactionConfirmation,
+> extends BitcoinSendCommonOptions<C> {
   /** The unlocked ring; its Bitcoin network selects the wallet-api blockchain. */
   keys: KeyRing;
   account?: never;
@@ -251,14 +262,18 @@ export interface BitcoinSendKeyOptions extends BitcoinSendCommonOptions {
 }
 
 /** A public-only account (e.g. a hardware wallet): `signer` signs, the device here only checks. */
-export interface BitcoinSendSignerOptions extends BitcoinSendCommonOptions {
+export interface BitcoinSendSignerOptions<
+  C extends WalletSubmitConfirmation = WalletTransactionConfirmation,
+> extends BitcoinSendCommonOptions<C> {
   keys?: never;
   /** The account's public keys; its Bitcoin network selects the wallet-api blockchain. */
   account: BitcoinAccountKeys;
   signer: BitcoinPsbtSigner;
 }
 
-export type BitcoinSendOptions = BitcoinSendKeyOptions | BitcoinSendSignerOptions;
+export type BitcoinSendOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> =
+  | BitcoinSendKeyOptions<C>
+  | BitcoinSendSignerOptions<C>;
 
 /**
  * Bitcoin on-chain send over wallet-api: `prepare` on the server, verify and describe the PSBT on this device,
@@ -279,7 +294,7 @@ export type BitcoinSendOptions = BitcoinSendKeyOptions | BitcoinSendSignerOption
  * the verified signature of each input's own key from its answer, finalizes the checked PSBT and requires the
  * prepared txid.
  */
-export class BitcoinSend {
+export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   readonly blockchain: WalletBitcoinBlockchain;
   /** `prepareId`s with an attempt whose outcome is unknown: a later 4xx for them proves nothing. */
   private readonly unknownOutcomes = new Set<string>();
@@ -295,7 +310,7 @@ export class BitcoinSend {
   private readonly pendingGates = new Map<string, object>();
   private readonly accountKeys: BitcoinAccountKeys;
 
-  constructor(private readonly options: BitcoinSendOptions) {
+  constructor(private readonly options: BitcoinSendOptions<C>) {
     const account = options.keys ?? options.account;
     if (!account || (!options.keys && typeof options.signer?.signPsbt !== 'function')) {
       throw new WalletError('invalid-options', 'BitcoinSend needs `keys`, or `account` and `signer`');
@@ -428,14 +443,14 @@ export class BitcoinSend {
    * released (the app cancels while the passkey dialog is open), or when a later call for the same `prepareId` starts,
    * records nothing when it resolves: it throws `send-cancelled` and nothing may be signed.
    */
-  async transactionConfirmation(prepared: SubmittableBitcoinPayment): Promise<WalletSubmitConfirmation | undefined> {
+  async transactionConfirmation(prepared: SubmittableBitcoinPayment): Promise<C | undefined> {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
     const { prepareId } = prepared.prepare;
     // The mark of this run of the gate: only the run that still holds it when the gate resolves records its success.
     const mark = {};
     let txid: string;
-    let confirmation: WalletSubmitConfirmation | undefined;
+    let confirmation: C | undefined;
     try {
       txid = bitcoinPsbtTxid(prepared.prepare.psbt);
       if (txid !== prepared.prepare.txid.toLowerCase()) {
@@ -527,7 +542,7 @@ export class BitcoinSend {
   async submit<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>(
     prepared: P,
     signed: SignedBitcoinTransaction,
-    submitOptions?: { outcomeUnknown?: boolean; confirmation?: WalletSubmitConfirmation },
+    submitOptions?: { outcomeUnknown?: boolean; confirmation?: C },
   ): Promise<WalletBitcoinSubmitResponse> {
     const attempts = Math.max(1, Math.floor(this.options.submitAttempts ?? 6));
     const backoff = this.options.submitBackoffMs ?? ((attempt: number) => Math.min(500 * 2 ** attempt, 8000));
@@ -537,7 +552,7 @@ export class BitcoinSend {
     const confirmation = submitOptions?.confirmation;
     if (submitOptions?.outcomeUnknown === true) this.unknownOutcomes.add(prepareId);
     let outcomeUnknown = this.unknownOutcomes.has(prepareId);
-    const kept = confirmation ? { confirmation } : {};
+    const kept: { confirmation?: C } = confirmation ? { confirmation } : {};
 
     for (let attempt = 0; ; attempt++) {
       let result: WalletBitcoinSubmitResponse;
@@ -1145,3 +1160,15 @@ function toSats(value: unknown, label: string, allowZero = false): bigint {
   }
   return amount;
 }
+
+// Compile-time check, types only (the build type-checks this file; the tests only transpile): without a type argument
+// the confirmation of `BitcoinSend`, `TransactionConfirmer` and `BitcoinSubmitError` is the passkey shape
+// `WalletTransactionConfirmation`, so code written against the published types reads `.response` without narrowing.
+// Widening a default to `WalletSubmitConfirmation` fails the build here.
+type _PasskeyShape<T extends { response: unknown }> = T;
+type _DefaultSendConfirmation = _PasskeyShape<NonNullable<Awaited<ReturnType<BitcoinSend['transactionConfirmation']>>>>;
+type _DefaultGateConfirmation = _PasskeyShape<NonNullable<Awaited<ReturnType<TransactionConfirmer>>>>;
+type _DefaultErrorConfirmation = _PasskeyShape<NonNullable<BitcoinSubmitError['confirmation']>>;
+type _DefaultSubmitConfirmation = _PasskeyShape<
+  NonNullable<NonNullable<Parameters<BitcoinSend['submit']>[2]>['confirmation']>
+>;

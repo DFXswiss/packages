@@ -1,4 +1,4 @@
-import type { WalletSessionResponse } from '@dfx.swiss/core';
+import type { WalletEmailTransactionConfirmation, WalletSessionResponse } from '@dfx.swiss/core';
 import type { KeyRing } from '../derivation/keyring';
 import type { PassphraseKdf } from '../encrypted-secret/encrypted-secret';
 import { checkNewPassword, newPassphraseKdf } from '../encrypted-secret/passphrase';
@@ -198,7 +198,7 @@ export class EmailPasswordWallet {
     wallet: PasswordWallet;
     token: string;
     askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
-  }): TransactionConfirmer {
+  }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
     return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
   }
 }
