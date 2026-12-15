@@ -28,6 +28,8 @@ export interface ApiError {
   min?: number;
   /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
   max?: number;
+  /** wallet-api `PaymentSpedUp`: the txid of the speed-up that is in a block instead. Absent otherwise. */
+  replacedBy?: string;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -41,6 +43,7 @@ export class ApiException extends Error implements ApiError {
     public readonly userMessage?: string,
     public readonly min?: number,
     public readonly max?: number,
+    public readonly replacedBy?: string,
   ) {
     super(message);
     this.name = 'ApiException';

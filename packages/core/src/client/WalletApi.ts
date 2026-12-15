@@ -52,6 +52,10 @@ import {
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinChildPaysForParentRequest,
+  WalletBitcoinSpeedUpPrepare,
+  WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
@@ -308,6 +312,45 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletBitcoinCancelPrepare> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid), method: 'POST' }, token);
+  }
+
+  /**
+   * Prepares the speed-up of the account's unconfirmed payment `txid` by replace-by-fee (`POST outgoing/:txid/speed-up`,
+   * 201, feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with
+   * `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409
+   * `SpeedUpNotPossible`, `PaymentNotBroadcast`, `PaymentAlreadyConfirmed`, `PaymentCancelled`, `CancelPending`,
+   * `PaymentSpentOnward`, `PaymentNotReplaceable`, `PaymentUnresolved`; 422 `FeeRateOutOfRange`, `FeeRateTooLow`,
+   * `SpeedUpSendsEverything`, `InsufficientFunds`, `TooManyUnconfirmedAncestors`; and the answers of prepare.
+   */
+  async bitcoinPrepareSpeedUp(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinSpeedUpRequest,
+    token?: string,
+  ): Promise<WalletBitcoinSpeedUpPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareSpeedUp(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /**
+   * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
+   * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
+   * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
+   * `OutputNotSpendable`, `OutputAlreadySpent`, `PaymentUnresolved`; 422 `FeeRateOutOfRange`, `OutputBelowCost`,
+   * `AncestryUnknown`, `ParentFeeSufficient`, `TooManyUnconfirmedAncestors`; and the answers of prepare.
+   */
+  async bitcoinPrepareChildPaysForParent(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinChildPaysForParentRequest,
+    token?: string,
+  ): Promise<WalletBitcoinChildPaysForParentPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareChildPaysForParent(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
   }
 
   /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */

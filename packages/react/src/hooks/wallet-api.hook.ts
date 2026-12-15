@@ -52,6 +52,10 @@ import {
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinChildPaysForParentRequest,
+  WalletBitcoinSpeedUpPrepare,
+  WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
@@ -129,6 +133,25 @@ export interface WalletApiInterface {
    * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
    */
   prepareBitcoinCancel: (blockchain: WalletBitcoinBlockchain, txid: string) => Promise<WalletBitcoinCancelPrepare>;
+  /**
+   * Prepares the speed-up of an unconfirmed payment of the account by replace-by-fee (`POST outgoing/:txid/speed-up`,
+   * feature `bitcoinSpeedUp`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareSpeedUp` does both),
+   * then submit.
+   */
+  prepareBitcoinSpeedUp: (
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinSpeedUpRequest,
+  ) => Promise<WalletBitcoinSpeedUpPrepare>;
+  /**
+   * Prepares a child that pays for an unconfirmed incoming transaction (`POST incoming/:txid/speed-up`, feature
+   * `bitcoinSpeedUp`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareSpeedUp`), then submit.
+   */
+  prepareBitcoinChildPaysForParent: (
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinChildPaysForParentRequest,
+  ) => Promise<WalletBitcoinChildPaysForParentPrepare>;
   /** Registers a public account descriptor; with `importId` one of an imported seed (M-03 part B). */
   registerBitcoinDescriptor: (
     blockchain: WalletBitcoinBlockchain,
@@ -336,6 +359,26 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       sessionCall<WalletBitcoinCancelPrepare>({
         url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid),
         method: 'POST',
+      }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinSpeedUp = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string, request: WalletBitcoinSpeedUpRequest) =>
+      sessionCall<WalletBitcoinSpeedUpPrepare>({
+        url: WalletApiUrl.bitcoinPrepareSpeedUp(blockchain, txid),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareBitcoinChildPaysForParent = useCallback(
+    (blockchain: WalletBitcoinBlockchain, txid: string, request: WalletBitcoinChildPaysForParentRequest) =>
+      sessionCall<WalletBitcoinChildPaysForParentPrepare>({
+        url: WalletApiUrl.bitcoinPrepareChildPaysForParent(blockchain, txid),
+        method: 'POST',
+        data: request,
       }),
     [sessionCall],
   );
@@ -634,6 +677,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitBitcoinSend,
       cancelBitcoinSend,
       prepareBitcoinCancel,
+      prepareBitcoinSpeedUp,
+      prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
@@ -688,6 +733,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitBitcoinSend,
       cancelBitcoinSend,
       prepareBitcoinCancel,
+      prepareBitcoinSpeedUp,
+      prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
       getImportedSeeds,
       createImportedSeed,
