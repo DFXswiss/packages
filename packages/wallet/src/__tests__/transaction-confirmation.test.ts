@@ -299,6 +299,89 @@ describe('BitcoinSend signs nothing without the gate', () => {
     expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
   });
 
+  /** A gate that resolves or rejects when the test says so, as a passkey dialog that is still open. */
+  function pendingGate() {
+    const runs: { resolve: (value: WalletTransactionConfirmation) => void; reject: (error: unknown) => void }[] = [];
+    const gate: TransactionConfirmer = () =>
+      new Promise<WalletTransactionConfirmation>((resolve, reject) => runs.push({ resolve, reject }));
+    const settled = async () => new Promise((resolve) => setTimeout(resolve, 0));
+    return { gate, runs, settled };
+  }
+
+  it('signs nothing while the gate is still running, and voids an earlier success with a new run', async () => {
+    const { gate, runs, settled } = pendingGate();
+    const { send } = gated(gate);
+    const first = send.transactionConfirmation(prepared());
+    await settled();
+    expect(runs).toHaveLength(1);
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+    runs[0].resolve(CONFIRMATION);
+    await expect(first).resolves.toBe(CONFIRMATION);
+    // An unused success, then a new run for the same payment: nothing may be signed until the new run succeeded.
+    const second = send.transactionConfirmation(prepared());
+    await settled();
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+    runs[1].resolve(CONFIRMATION);
+    await expect(second).resolves.toBe(CONFIRMATION);
+    expect(codeOf(() => send.sign(prepared()))).not.toBe('confirmation-required');
+  });
+
+  it('records no success for a payment released while its gate runs (cancel while the dialog is open)', async () => {
+    const { gate, runs, settled } = pendingGate();
+    const { api, send } = gated(gate);
+    const run = send.transactionConfirmation(prepared());
+    await settled();
+    await send.cancel(PREPARE_ID);
+    runs[0].resolve(CONFIRMATION);
+    await expect(run).rejects.toMatchObject({ code: 'send-cancelled' });
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+    // Released once, by the app's cancel: the run that lost its payment releases nothing more.
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('records no success for a run whose payment a later run for it released', async () => {
+    const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    const { gate, runs, settled } = pendingGate();
+    const { api, send } = gated(gate);
+    const first = send.transactionConfirmation(prepared());
+    await settled();
+    const second = send.transactionConfirmation(prepared());
+    await settled();
+    // The second run rejects and releases the payment; the first one resolves afterwards.
+    runs[1].reject(cancelled);
+    await expect(second).rejects.toBe(cancelled);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+    runs[0].resolve(CONFIRMATION);
+    await expect(first).rejects.toMatchObject({ code: 'send-cancelled' });
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
+  it('lets only the latest run of the gate record its success', async () => {
+    const { gate, runs, settled } = pendingGate();
+    const { send } = gated(gate);
+    const first = send.transactionConfirmation(prepared());
+    await settled();
+    const second = send.transactionConfirmation(prepared());
+    await settled();
+    runs[0].resolve(CONFIRMATION);
+    await expect(first).rejects.toMatchObject({ code: 'send-cancelled' });
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+    runs[1].resolve(CONFIRMATION);
+    await expect(second).resolves.toBe(CONFIRMATION);
+    expect(codeOf(() => send.sign(prepared()))).not.toBe('confirmation-required');
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
+  it('signs nothing after a success followed by a rejected gate for the same payment', async () => {
+    const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    const gate = jest.fn<Promise<WalletTransactionConfirmation>, []>(async () => CONFIRMATION);
+    const { send } = gated(gate as unknown as TransactionConfirmer);
+    await send.transactionConfirmation(prepared());
+    gate.mockRejectedValueOnce(cancelled);
+    await expect(send.transactionConfirmation(prepared())).rejects.toBe(cancelled);
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
   it('signs nothing after a failed or cancelled gate, also when sign is called directly', async () => {
     const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
     const { api, send } = gated(async () => Promise.reject(cancelled));
@@ -382,10 +465,12 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       response: assertion.assertion,
     });
     expect(api.bitcoinConfirmBegin).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+    // Without the PRF extension: the authenticator evaluates no PRF for a confirmation.
     expect(ceremonies.assert).toHaveBeenCalledWith({
       challenge: expect.any(Uint8Array),
       credentialId: CREDENTIAL,
       continueCeremony: true,
+      withoutPrf: true,
     });
     expect((ceremonies.assert.mock.calls[0] as unknown as [{ challenge: Uint8Array }])[0].challenge).toHaveLength(64);
     // No PRF output survives the ceremony: the confirmation opens no secret.
@@ -477,12 +562,68 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     const input = (
       ceremonies.assert.mock.calls[0] as unknown as [{ challenge: Uint8Array; credentialId?: Uint8Array }]
     )[0];
-    expect(input).toMatchObject({ credentialId: CREDENTIAL, continueCeremony: true });
+    expect(input).toEqual({
+      challenge: expect.any(Uint8Array),
+      credentialId: CREDENTIAL,
+      continueCeremony: true,
+      withoutPrf: true,
+    });
     expect(input.challenge).toHaveLength(32);
     expect(answer.prfOutput).toEqual(new Uint8Array(32));
     expect(answer.prfSecond).toEqual(new Uint8Array(32));
 
     ceremonies.assert.mockImplementation(async () => ({ ...assertion, credentialId: new Uint8Array([7]) }));
     await expect(flow.deviceConfirmation(CREDENTIAL)).rejects.toMatchObject({ code: 'credential-mismatch' });
+  });
+
+  it('pins the ceremony to the session passkey whatever the begin answer allows', async () => {
+    for (const allowCredentials of [
+      [
+        { id: 'AQID', type: 'public-key' },
+        { id: 'CQkJ', type: 'public-key' },
+      ],
+      [],
+    ]) {
+      const { api, ceremonies, flow } = auth();
+      api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ allowCredentials }));
+      await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
+        challengeId: 'challenge-id',
+      });
+      expect((ceremonies.assert.mock.calls[0] as unknown as [{ credentialId?: Uint8Array }])[0].credentialId).toBe(
+        CREDENTIAL,
+      );
+    }
+  });
+
+  // The owner's central case: "bei passkey ohne PRF soll Passkey alleine reichen". A password wallet session's passkey
+  // gives no PRF output; both ceremonies confirm with it exactly as with a PRF passkey.
+  it('confirms with a passkey without PRF output (a password wallet session)', async () => {
+    const withoutPrf = {
+      credentialId: CREDENTIAL,
+      assertion: assertion.assertion,
+      backupEligible: true,
+      backedUp: true,
+    };
+    const { ceremonies, flow } = auth(withoutPrf as typeof assertion);
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toEqual({
+      challengeId: 'challenge-id',
+      response: assertion.assertion,
+    });
+    await expect(flow.deviceConfirmation(CREDENTIAL)).resolves.toBeUndefined();
+    expect(ceremonies.assert).toHaveBeenCalledTimes(2);
+    for (const call of ceremonies.assert.mock.calls as unknown as [{ withoutPrf?: boolean }][]) {
+      expect(call[0].withoutPrf).toBe(true);
+    }
+  });
+
+  it('asks every device confirmation with a fresh random challenge', async () => {
+    const { ceremonies, flow } = auth();
+    await flow.deviceConfirmation(CREDENTIAL);
+    await flow.deviceConfirmation(CREDENTIAL);
+    const [first, second] = (ceremonies.assert.mock.calls as unknown as [{ challenge: Uint8Array }][]).map(
+      (call) => call[0].challenge,
+    );
+    expect(first).toHaveLength(32);
+    expect(Buffer.from(first).equals(Buffer.from(second))).toBe(false);
   });
 });
