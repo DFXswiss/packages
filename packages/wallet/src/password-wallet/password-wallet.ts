@@ -135,7 +135,10 @@ export interface PasswordWalletDeps {
   regtestEnvs?: readonly WalletEnv[];
   /** Runs Argon2id; default in this thread (`nobleArgon2id`). An app may pass one that runs in its own worker. */
   argon2id?: Argon2idFunction;
-  /** Parameters of new slots; default 64 MiB and 3 passes. Values below wallet-api's floor are refused. */
+  /**
+   * Parameters of new slots; default 64 MiB and 3 passes. Values below wallet-api's floor are refused (`kdf-too-weak`),
+   * and so is a memory above 256 MiB (`invalid-kdf`, `PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`).
+   */
   kdf?: { memoryKiB?: number; iterations?: number };
   /** Injectable randomness of the format, for tests only. */
   random?: EncryptedSecretRandom;
