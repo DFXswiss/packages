@@ -347,8 +347,9 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     userMessage,
     retryable,
     ...(typeof prepareId === 'string' ? { prepareId } : {}),
-    ...(Number.isSafeInteger(min) ? { min } : {}),
-    ...(Number.isSafeInteger(max) ? { max } : {}),
+    // Fee rate bounds are multiples of 0.1 sat/vB (the lowest is 0.1), not whole numbers.
+    ...(typeof min === 'number' && Number.isFinite(min) ? { min } : {}),
+    ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
   };
 }
 
@@ -883,7 +884,7 @@ export interface WalletBitcoinCancelPrepare {
   refund: number;
   /** Satoshis; the fee of the replacement. */
   fee: number;
-  /** sat/vB, rounded up. */
+  /** sat/vB: the fee over `vsize`, rounded up to the next 0.1. */
   feeRate: number;
   /** Upper bound of the virtual size of the signed replacement. */
   vsize: number;
@@ -930,7 +931,7 @@ export interface WalletBitcoinAccount {
   receiveAddressReused?: boolean;
 }
 
-/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). Whole sat/vB for 1, 6 and 144 blocks. */
+/** `GET /wallet/bitcoin/:blockchain/fees` (bearer). sat/vB in steps of 0.1 (at least 0.1) for 1, 6 and 144 blocks. */
 export interface WalletBitcoinFees {
   blockchain: WalletBitcoinBlockchain;
   /**
@@ -946,6 +947,7 @@ export interface WalletBitcoinFees {
   syncedAt?: string | null;
   /** True when the estimates are older than 2 minutes. Always sent, optional like `syncedAt`. */
   stale?: boolean;
+  /** sat/vB, multiples of 0.1 of at least 0.1 (the relay minimum of Bitcoin Core since 29.1). */
   rates: { fast: number; normal: number; slow: number };
   /**
    * Feature `customFeeRate` of wallet-api: the bounds of `feeRateSatPerVb` in prepare, from these rates. Absent while
@@ -954,9 +956,9 @@ export interface WalletBitcoinFees {
   custom?: WalletBitcoinFeeRateLimits;
 }
 
-/** The integer bounds of a custom fee rate in sat/vB, both included (feature `customFeeRate` of wallet-api). */
+/** The bounds of a custom fee rate in sat/vB (multiples of 0.1), both included (feature `customFeeRate` of wallet-api). */
 export interface WalletBitcoinFeeRateLimits {
-  /** The relay minimum, 1 sat/vB. */
+  /** The relay minimum, 0.1 sat/vB. */
   min: number;
   /** Five times the `fast` rate, at least 10 and at most 1000 sat/vB. */
   max: number;
@@ -1734,8 +1736,9 @@ export interface WalletUltraAccount {
 
 /**
  * `POST /wallet/ultra/:blockchain/prepare` (bearer): exactly one of `amount` (integer sats as a decimal string) and
- * `sendAll: true`; `feeRate` a choice (default `normal`) or integer sat/vB. 409 `AccountSyncPending` (with `Retry-After`)
- * until the account is scanned and synced; the other answers are those of the Bitcoin `prepare`.
+ * `sendAll: true`; `feeRate` a choice (default `normal`) or sat/vB in steps of 0.1 from 0.1 to 1000. 409
+ * `AccountSyncPending` (with `Retry-After`) until the account is scanned and synced; the other answers are those of the
+ * Bitcoin `prepare`.
  */
 export type WalletUltraPrepareRequest = {
   id: string;
@@ -1758,7 +1761,7 @@ export interface WalletUltraPrepare {
   /** Sats reaching the destination. */
   amount: number;
   fee: number;
-  /** sat/vB. */
+  /** sat/vB in steps of 0.1 (at least 0.1). */
   feeRate: number;
   /** 0 without a change output. */
   change: number;

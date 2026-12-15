@@ -151,9 +151,12 @@ export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './s
 export {
   BitcoinSend,
   BitcoinSubmitError,
+  bitcoinFeeRateSteps,
   estimateBitcoinVsize,
+  FEE_RATE_STEP,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
+  MIN_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
   verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
