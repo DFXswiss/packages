@@ -601,6 +601,9 @@ export type WalletFeatureName =
   | 'chainReceipts'
   | 'customFeeRate'
   | 'dfxHistory'
+  // The e-mail and password login. Its effective state: true only while wallet-api's `emailPasswordLogin` and
+  // `passwordWallet` are on and its two e-mail secrets are set.
+  | 'emailPasswordLogin'
   | 'fiatBalances'
   | 'fiatValues'
   | 'hardwareWallets'

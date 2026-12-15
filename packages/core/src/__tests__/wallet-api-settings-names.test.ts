@@ -183,6 +183,7 @@ describe('isWalletFeatureEnabled', () => {
       chainReceipts: true,
       customFeeRate: true,
       dfxHistory: true,
+      emailPasswordLogin: true,
       fiatBalances: true,
       fiatValues: true,
       hardwareWallets: true,
@@ -198,13 +199,29 @@ describe('isWalletFeatureEnabled', () => {
       walletNames: true,
       walletSettings: true,
     };
-    expect(Object.keys(all)).toHaveLength(20);
+    expect(Object.keys(all)).toHaveLength(21);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
         'lastPasskeyConfirmation',
       ),
     ).toBe(true);
+  });
+
+  it('reads the effective state of the e-mail and password login without a cast', () => {
+    const families = { bitcoin: true, spark: false, evm: false };
+    // wallet-api reports it true only while emailPasswordLogin and passwordWallet are on and its e-mail secrets are set.
+    expect(
+      isWalletFeatureEnabled(
+        { families, features: { emailPasswordLogin: true, passwordWallet: true } },
+        'emailPasswordLogin',
+      ),
+    ).toBe(true);
+    expect(isWalletFeatureEnabled({ families, features: { emailPasswordLogin: false } }, 'emailPasswordLogin')).toBe(
+      false,
+    );
+    // An older wallet-api that does not report it: off, so the app shows no e-mail login.
+    expect(isWalletFeatureEnabled({ families, features: { passwordWallet: true } }, 'emailPasswordLogin')).toBe(false);
   });
 
   it('reads the config through the client', async () => {
