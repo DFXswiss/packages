@@ -9,7 +9,7 @@ import type {
   WalletBitcoinBlockchain,
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
-  WalletTransactionConfirmation,
+  WalletPasskeyTransactionConfirmation,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
@@ -412,7 +412,7 @@ export class WalletApiAuth {
     token: string,
     payment: { blockchain: WalletBitcoinBlockchain; prepareId: string; txid: string },
     credentialId: Uint8Array,
-  ): Promise<WalletTransactionConfirmation> {
+  ): Promise<WalletPasskeyTransactionConfirmation> {
     requireCredential(credentialId);
     const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
     checkConfirmationChallenge(options, payment);
@@ -833,11 +833,12 @@ function requireCredential(credentialId: Uint8Array | undefined): asserts creden
 /**
  * Refuses a begin answer that does not bind its challenge to exactly `payment`: the answer must name the same
  * `prepareId` and txid, and the challenge must be 32 random bytes followed by {@link transactionConfirmationDigest}.
+ * Answers the 64 challenge bytes. Shared by the passkey confirmation and the one of an e-mail account.
  */
-function checkConfirmationChallenge(
+export function checkConfirmationChallenge(
   options: { challenge: string; prepareId?: unknown; txid?: unknown },
   payment: { blockchain: string; prepareId: string; txid: string },
-): void {
+): Uint8Array {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
   if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
     throw mismatch('The confirmation was begun for another prepared payment');
@@ -855,6 +856,7 @@ function checkConfirmationChallenge(
   if (!equalBytes(challenge.subarray(-32), transactionConfirmationDigest(payment))) {
     throw mismatch('The confirmation challenge is not bound to this payment');
   }
+  return challenge;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

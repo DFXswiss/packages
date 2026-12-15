@@ -1,4 +1,4 @@
-import type { WalletApi, WalletTransactionConfirmation } from '@dfx.swiss/core';
+import type { WalletApi, WalletPasskeyTransactionConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { base64 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
@@ -43,7 +43,7 @@ const TXID = bitcoinPsbtTxid(PSBT);
 const SIGNED: SignedBitcoinTransaction = { hex: '00', txid: TXID } as SignedBitcoinTransaction;
 const CONFIRMATION: WalletTransactionConfirmation = {
   challengeId: 'challenge-id',
-  response: { id: 'c', rawId: 'c', type: 'public-key' } as unknown as WalletTransactionConfirmation['response'],
+  response: { id: 'c', rawId: 'c', type: 'public-key' } as unknown as WalletPasskeyTransactionConfirmation['response'],
 };
 const PAYMENT = { blockchain: 'BitcoinRegtest' as const, prepareId: PREPARE_ID, txid: TXID };
 

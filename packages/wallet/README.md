@@ -807,14 +807,24 @@ the app decides whether it offers the login.
   (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
   device with `PasswordWallet.slotKeyFromPassword`: the owner decision of 2026-12-15 in CONTRIBUTING.md, "Password
   wallets are equal to PRF wallets", item 4.
-  - `emailPasswordConfirmer({ wallet, askPassword, serverConfirmation? })` is the `confirmTransaction` gate of
-    `BitcoinSend` for an e-mail session: it calls the app's `askPassword(payment)` and checks the answer. A wrong
-    password (`slot-auth-failed`) or none (`confirmation-cancelled`) rejects, so nothing is signed and the prepared
-    payment is released.
-  - `confirmWithPassword({ wallet, askPassword, subject })` is the same check for every other confirmation.
-  - `serverConfirmation` takes the server-side part of the confirmation, what wallet-api checks at submit for an
-    account without a passkey (wallet-api#176, built for e-mail accounts by wallet-api#183). Its contract is not
-    published yet; without it the gate sends no confirmation.
+  - The confirmation key: register and a password change send, next to the login proof, `confirmKey`, the BIP340
+    x-only public key (32 bytes, base64url) of a secp256k1 key the device derives from the same Argon2id output:
+    `confirmSeed = HKDF-SHA-256(loginKey, salt = empty, info = "dfx-wallet-email-confirm-v1")`, read big-endian modulo
+    n (0 is refused, `invalid-confirm-key`) as the private key (`deriveEmailCredentials`).
+  - `EmailPasswordWallet.transactionConfirmer({ wallet, token, email, askPassword })` (or `emailPasswordConfirmer` with
+    `api` and `argon2id` of its own) is the `confirmTransaction` gate of `BitcoinSend` for an e-mail session, for a
+    payment and a cancellation. It calls the app's `askPassword(payment)` and checks the answer on the device; a wrong
+    password (`slot-auth-failed`) or none (`confirmation-cancelled`) rejects before anything else is sent, so nothing is
+    signed and the prepared payment is released. Then it begins the confirmation like a passkey session
+    (`POST /v1/wallet/bitcoin/<blockchain>/prepare/<prepareId>/confirm/begin`, whose challenge must be bound to exactly
+    this payment, else `confirmation-mismatch`), reads the account's parameters (`POST /v1/wallet/email/prelogin`),
+    re-derives the confirmation key and answers `{ challengeId, signature }`: the BIP340 Schnorr signature of
+    SHA-256(`dfx-wallet-email-confirm-v1` || the 64 challenge bytes || the 32-byte payment digest)
+    (`signEmailConfirmation`, `emailConfirmationMessage`). wallet-api checks it with `confirmKey`; a signature covers
+    one one-time challenge and cannot be replayed. The password, the Argon2id output, the seed and the private key are
+    wiped once the signature is made.
+  - `confirmWithPassword({ wallet, askPassword, subject })` is the device check alone, for every other confirmation
+    (sell, signing, opening).
 
 ## Wallet management
 

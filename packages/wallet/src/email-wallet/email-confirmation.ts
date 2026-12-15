@@ -1,14 +1,20 @@
-import type { WalletTransactionConfirmation } from '@dfx.swiss/core';
+import type { WalletApi, WalletEmailTransactionConfirmation } from '@dfx.swiss/core';
+import type { Argon2idFunction } from '../encrypted-secret/passphrase';
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
+import { checkConfirmationChallenge, transactionConfirmationDigest } from '../session/wallet-api-auth';
 import { WalletError } from '../util/errors';
+import { normalizeEmail } from './email-address';
+import { signEmailConfirmation } from './email-keys';
 
 /**
  * The confirmation of an e-mail account (owner decision of 2026-12-15, CONTRIBUTING.md "Password wallets are equal to
  * PRF wallets", item 4): wherever the wallet asks for a passkey to confirm (payment, sell, cancellation, signing,
  * opening), an e-mail account has none and confirms with its wallet password instead, checked on this device with
  * `PasswordWallet.slotKeyFromPassword`. A wrong password fails with `EncryptedSecretUnreadableError`
- * (`slot-auth-failed`) and confirms nothing. The password is not kept and nothing of it is sent.
+ * (`slot-auth-failed`) and confirms nothing. For a prepared payment wallet-api checks the confirmation as well: the
+ * password signs the one-time challenge of `confirm/begin` with the account's confirmation key (`email-keys.ts`).
+ * Neither the password nor a key is sent or kept.
  */
 
 /**
@@ -17,48 +23,71 @@ import { WalletError } from '../util/errors';
  */
 export type EmailPasswordPrompt<T> = (subject: T) => Promise<string | undefined>;
 
-/**
- * The server-side part of the confirmation of a payment of an e-mail account: what wallet-api checks at submit for an
- * account without a passkey (wallet-api#176, built for e-mail accounts by wallet-api#183). wallet-api has not published
- * this contract yet; until it has, no server-side confirmation is sent and this hook stays unset. Called only after the
- * password was checked; its answer goes with the submit like a passkey confirmation.
- */
-export type EmailServerConfirmation = (
-  payment: ConfirmableBitcoinPayment,
-) => Promise<WalletTransactionConfirmation | undefined>;
+/** The password of a confirmation, asked and checked against the wallet seed's passphrase slot. */
+async function checkedPassword<T>(wallet: PasswordWallet, askPassword: EmailPasswordPrompt<T>, subject: T) {
+  const password = await askPassword(subject);
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new WalletError('confirmation-cancelled', 'The confirmation was cancelled');
+  }
+  // The key it gives is dropped here; the check is that the stored slot opens with it.
+  await wallet.slotKeyFromPassword(password);
+  return password;
+}
 
 /**
  * Asks for the wallet password and checks it on this device against the wallet seed's passphrase slot
- * (`PasswordWallet.slotKeyFromPassword`). Resolves when the password is right; rejects otherwise: `confirmation-cancelled`
- * when the user gave none, `slot-auth-failed` for a wrong password, and the errors of `slotKeyFromPassword`
- * (`wallet-locked`, `wallet-seed-missing`, ...). The derived key is dropped; nothing is sent but `GET wallet/seed`.
+ * (`PasswordWallet.slotKeyFromPassword`), for every confirmation that is not a prepared payment (sell, signing,
+ * opening). Resolves when the password is right; rejects otherwise: `confirmation-cancelled` when the user gave none,
+ * `slot-auth-failed` for a wrong password, and the errors of `slotKeyFromPassword` (`wallet-locked`,
+ * `wallet-seed-missing`, ...). Nothing is sent but `GET wallet/seed`.
  */
 export async function confirmWithPassword<T>(input: {
   wallet: PasswordWallet;
   askPassword: EmailPasswordPrompt<T>;
   subject: T;
 }): Promise<void> {
-  const password = await input.askPassword(input.subject);
-  if (typeof password !== 'string' || password.length === 0) {
-    throw new WalletError('confirmation-cancelled', 'The confirmation was cancelled');
-  }
-  await input.wallet.slotKeyFromPassword(password);
+  await checkedPassword(input.wallet, input.askPassword, input.subject);
 }
 
 /**
  * The gate of `BitcoinSend` (`confirmTransaction`) for an e-mail session, in place of `WalletApiAuth.transactionConfirmation`
- * (which answers `credential-required` without a passkey): it asks the app's `askPassword` with the payment and checks
- * the password with {@link confirmWithPassword}. A wrong or missing password rejects, so `BitcoinSend` signs nothing and
- * releases the prepared payment. A right one answers the server-side confirmation of `serverConfirmation` when it is set,
- * else `undefined` (no confirmation is sent).
+ * (which answers `credential-required` without a passkey), for a payment, a cancellation or a DFX Ultra payment:
+ *
+ * 1. asks the app's `askPassword(payment)` and checks the password on the device (as {@link confirmWithPassword});
+ *    a wrong or missing one rejects before anything else is sent, so `BitcoinSend` signs nothing and releases the
+ *    prepared payment;
+ * 2. `POST prepare/:prepareId/confirm/begin` of the session (`token`), whose answer must be bound to exactly this
+ *    payment (`confirmation-mismatch` otherwise, as for a passkey);
+ * 3. the Argon2id parameters of the account (`POST email/prelogin` of `email`), then the confirmation key from the
+ *    password, and a BIP340 signature of SHA-256(`dfx-wallet-email-confirm-v1` || challenge || digest);
+ *
+ * and answers `{ challengeId, signature }` for the submit. Every secret is wiped once the signature is made.
+ * `email` is checked when the gate is made (`invalid-email`).
  */
 export function emailPasswordConfirmer(input: {
+  api: WalletApi;
   wallet: PasswordWallet;
+  token: string;
+  email: string;
   askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
-  serverConfirmation?: EmailServerConfirmation;
+  argon2id?: Argon2idFunction;
+  /** BIP340 auxiliary randomness (32 bytes) per signature; fresh by default, for tests only. */
+  auxRand?: () => Uint8Array;
 }): TransactionConfirmer {
-  return async (payment) => {
-    await confirmWithPassword({ wallet: input.wallet, askPassword: input.askPassword, subject: payment });
-    return input.serverConfirmation ? input.serverConfirmation(payment) : undefined;
+  const email = normalizeEmail(input.email);
+  return async (payment): Promise<WalletEmailTransactionConfirmation> => {
+    const password = await checkedPassword(input.wallet, input.askPassword, payment);
+    const options = await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token);
+    const challenge = checkConfirmationChallenge(options, payment);
+    const { kdf } = await input.api.emailPrelogin({ email });
+    const signature = await signEmailConfirmation({
+      password,
+      kdf,
+      challenge,
+      digest: transactionConfirmationDigest(payment),
+      argon2id: input.argon2id,
+      auxRand: input.auxRand?.(),
+    });
+    return { challengeId: options.challengeId, signature };
   };
 }

@@ -200,7 +200,9 @@ describe('EmailPasswordWallet.register', () => {
     expect(paths()).toEqual(['POST /v1/wallet/email/register', 'GET /v1/wallet/seed', 'POST /v1/wallet/seed']);
 
     const register = JSON.parse(server.requests[0].body as string);
-    expect(Object.keys(register).sort()).toEqual(['email', 'kdf', 'loginProof', 'walletName']);
+    expect(Object.keys(register).sort()).toEqual(['confirmKey', 'email', 'kdf', 'loginProof', 'walletName']);
+    // The confirmation public key (BIP340 x-only) of the same Argon2id output as the proof.
+    expect(base64UrlDecode(register.confirmKey)).toHaveLength(32);
     expect(register.email).toBe(EMAIL);
     expect(register.walletName).toBe('Mine');
     expect(register.kdf).toEqual({ ...FLOOR_KDF, salt: expect.any(String) });
@@ -235,7 +237,7 @@ describe('EmailPasswordWallet.register', () => {
     const { server, email } = setup({ random });
     await email.register({ email: EMAIL, password: PASSWORD });
     const register = JSON.parse(server.requests[0].body as string);
-    expect(Object.keys(register).sort()).toEqual(['email', 'kdf', 'loginProof']);
+    expect(Object.keys(register).sort()).toEqual(['confirmKey', 'email', 'kdf', 'loginProof']);
     expect(register.kdf).toEqual({ ...FLOOR_KDF, salt: 'AQEBAQEBAQEBAQEBAQEBAQ' });
   });
 
@@ -459,7 +461,7 @@ describe('EmailPasswordWallet.changePassword', () => {
       'POST /v1/wallet/email/password',
     ]);
     const change = server.emailPasswordChange as Record<string, unknown>;
-    expect(Object.keys(change).sort()).toEqual(['kdf', 'loginProof', 'newLoginProof', 'slots']);
+    expect(Object.keys(change).sort()).toEqual(['confirmKey', 'kdf', 'loginProof', 'newLoginProof', 'slots']);
     expect(change.loginProof).toBe(oldProof);
     expect(change.newLoginProof).not.toBe(oldProof);
     expect(change.slots).toHaveLength(3);

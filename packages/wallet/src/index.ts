@@ -241,16 +241,19 @@ export type {
   WalletSeedPlaintext,
 } from './password-wallet/password-wallet';
 // E-mail and password accounts (wallet-api `emailPasswordLogin`): a password wallet that signs in without a passkey.
+export { EMAIL_MAX_LENGTH, normalizeEmail } from './email-wallet/email-address';
 export {
+  EMAIL_CONFIRM_INFO,
   EMAIL_LOGIN_PROOF_INFO,
-  EMAIL_MAX_LENGTH,
-  EmailPasswordWallet,
+  deriveEmailCredentials,
   deriveEmailLoginProof,
-  normalizeEmail,
-} from './email-wallet/email-password-wallet';
+  emailConfirmationMessage,
+  signEmailConfirmation,
+} from './email-wallet/email-keys';
+export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
 export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
 export { confirmWithPassword, emailPasswordConfirmer } from './email-wallet/email-confirmation';
-export type { EmailPasswordPrompt, EmailServerConfirmation } from './email-wallet/email-confirmation';
+export type { EmailPasswordPrompt } from './email-wallet/email-confirmation';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';

@@ -1,3 +1,4 @@
+import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { HDKey } from '@scure/bip32';
 import { createBase58check } from '@scure/base';
@@ -10,7 +11,8 @@ import {
   deriveSlotKey,
 } from '../index';
 import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
-import { base64UrlEncode, bytesToHex, concatBytes } from '../util/bytes';
+import { confirmPrivateKey } from '../email-wallet/email-keys';
+import { base64UrlEncode, bytesToHex, concatBytes, utf8ToBytes } from '../util/bytes';
 import { FakeWalletServer, RecordedRequest } from './helpers/fake-wallet-server';
 
 // The security boundary of the new device flows (password wallet, e-mail and password accounts, imported seeds under a
@@ -265,6 +267,29 @@ describe('secret boundary of the device flows', () => {
     const again = await email.login({ email: 'user@example.com', password: NEW_PASSWORD });
     expect(again.keys.mnemonic()).toBe(walletWords);
 
+    // A payment confirmation: the password signs the one-time challenge of confirm/begin. The signed submit is checked
+    // as BitcoinSend would send it.
+    server.confirmTxid = 'ab'.repeat(32);
+    const payment = { blockchain: 'BitcoinRegtest' as const, prepareId: 'p-1', txid: 'ab'.repeat(32) };
+    const gate = email.transactionConfirmer({
+      wallet: again.wallet,
+      token: again.token,
+      email: 'user@example.com',
+      askPassword: async () => NEW_PASSWORD,
+    });
+    const confirmation = await gate(payment);
+    server.requests.push({
+      url: 'https://api.example/v1/wallet/bitcoin/BitcoinRegtest/submit',
+      method: 'POST',
+      headers: { Authorization: `Bearer ${again.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prepareId: 'p-1', transactionHex: '00', confirmation }),
+    });
+
+    // Every Argon2id output also gives a confirmation seed and private key: none of them may go out either.
+    const confirmSecrets = argon.keys.flatMap((key) => {
+      const seed = hkdf(sha256, key, new Uint8Array(0), utf8ToBytes('dfx-wallet-email-confirm-v1'), 32);
+      return [seed, confirmPrivateKey(seed)];
+    });
     const secrets: (string | Uint8Array)[] = [
       PASSWORD,
       NEW_PASSWORD,
@@ -272,6 +297,7 @@ describe('secret boundary of the device flows', () => {
       IMPORT_WORDS,
       IMPORT_PASSPHRASE,
       ...argon.keys,
+      ...confirmSecrets,
     ];
     // Proofs (register, login, change: current and new) and slot keys (seed, unlock, re-wrap) all ran Argon2id.
     expect(argon.keys.length).toBeGreaterThanOrEqual(10);
@@ -283,7 +309,13 @@ describe('secret boundary of the device flows', () => {
       '/v1/wallet/email/login',
     ]);
     const paths = server.requests.map((request) => new URL(request.url).pathname);
-    expect(paths).toEqual(expect.arrayContaining([...publicRoutes, '/v1/wallet/email/password']));
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        ...publicRoutes,
+        '/v1/wallet/email/password',
+        '/v1/wallet/bitcoin/BitcoinRegtest/prepare/p-1/confirm/begin',
+      ]),
+    );
     for (const request of server.requests) {
       const path = new URL(request.url).pathname;
       expect(path.startsWith('/v1/wallet/')).toBe(true);
@@ -296,9 +328,9 @@ describe('secret boundary of the device flows', () => {
       const keys = Object.keys(JSON.parse(request.body as string)).sort();
       expect([
         ['email'],
-        ['email', 'kdf', 'loginProof', 'walletName'],
+        ['confirmKey', 'email', 'kdf', 'loginProof', 'walletName'],
         ['email', 'loginProof'],
-        ['kdf', 'loginProof', 'newLoginProof', 'slots'],
+        ['confirmKey', 'kdf', 'loginProof', 'newLoginProof', 'slots'],
       ]).toContainEqual(keys);
     }
   });

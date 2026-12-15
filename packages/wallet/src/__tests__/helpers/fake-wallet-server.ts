@@ -1,4 +1,6 @@
 import { DfxHttpClient, WalletApi } from '@dfx.swiss/core';
+import { transactionConfirmationDigest } from '../../session/wallet-api-auth';
+import { base64UrlEncode, concatBytes } from '../../util/bytes';
 
 /** One request the package sent, as it went out: URL, method, headers and body text. */
 export interface RecordedRequest {
@@ -32,8 +34,15 @@ export class FakeWalletServer {
   passwordChange?: Json;
   /** `features` of `GET config`; undefined answers the config of an older wallet-api, without `features`. */
   features?: Record<string, boolean>;
-  /** E-mail accounts by normalised address: the parameters and the login proof (the real service keeps an HMAC). */
-  readonly emailAccounts = new Map<string, { kdf: Json; proof: string }>();
+  /**
+   * E-mail accounts by normalised address: the parameters, the login proof (the real service keeps an HMAC) and the
+   * public confirmation key.
+   */
+  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmKey: string }>();
+  /** The txid `confirm/begin` binds its challenge to (the prepared payment's, as wallet-api knows it). */
+  confirmTxid = '';
+  /** The challenges `confirm/begin` handed out, by `challengeId`. */
+  readonly confirmChallenges = new Map<string, string>();
   /** The account id of the e-mail sessions. */
   emailAccountId = '00000000-0000-4000-8000-0000000000a1';
   /** The fake parameters the prelogin answers for an unknown address. */
@@ -132,7 +141,11 @@ export class FakeWalletServer {
       case 'register':
         if (this.registrationRateLimited) return this.refusal(429, 'RegistrationRateLimited', { retryAfter: 60 });
         if (account) return this.refusal(409, 'EmailTaken');
-        this.emailAccounts.set(data.email as string, { kdf: data.kdf as Json, proof: data.loginProof as string });
+        this.emailAccounts.set(data.email as string, {
+          kdf: data.kdf as Json,
+          proof: data.loginProof as string,
+          confirmKey: data.confirmKey as string,
+        });
         this.seedProtection = 'password';
         return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
       case 'login':
@@ -147,6 +160,7 @@ export class FakeWalletServer {
         if (named.join(',') !== this.passphraseSecrets().join(',')) return this.refusal(409, 'PassphraseSlotsMismatch');
         current.kdf = data.kdf as Json;
         current.proof = data.newLoginProof as string;
+        current.confirmKey = data.confirmKey as string;
         this.replaceSlots(data.slots as Json[]);
         const slots = (data.slots as Json[]).map((entry) => ({
           secretId: entry.secretId,
@@ -190,6 +204,23 @@ export class FakeWalletServer {
     }
     if (route === 'POST logout') return this.answer(204);
     if (route.startsWith('POST email/')) return this.email(path.slice('email/'.length), data);
+    const begin = /^POST bitcoin\/([^/]+)\/prepare\/([^/]+)\/confirm\/begin$/.exec(route);
+    if (begin) {
+      // As wallet-api: 32 random bytes (fixed here), then the digest of the prepared payment; no passkey to allow.
+      const [blockchain, prepareId] = [decodeURIComponent(begin[1]), decodeURIComponent(begin[2])];
+      const digest = transactionConfirmationDigest({ blockchain, prepareId, txid: this.confirmTxid });
+      const challenge = base64UrlEncode(concatBytes(new Uint8Array(32).fill(5), digest));
+      const challengeId = `challenge-${this.confirmChallenges.size + 1}`;
+      this.confirmChallenges.set(challengeId, challenge);
+      return this.answer(200, {
+        challenge,
+        challengeId,
+        prepareId,
+        txid: this.confirmTxid,
+        allowCredentials: [],
+        userVerification: 'required',
+      });
+    }
     if (route === 'GET imported-seeds') return this.answer(200, { items: this.importedSeeds });
     if (route === 'POST imported-seeds') {
       const seed = this.stored(data);

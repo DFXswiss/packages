@@ -218,7 +218,11 @@ CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no su
    `credential-required` without a passkey) is replaced by the wallet password: `emailPasswordConfirmer`
    is the `confirmTransaction` gate of `BitcoinSend`, and `confirmWithPassword` every other
    confirmation. wallet-api accepts this for e-mail accounts: DFXswiss/wallet-api#183 builds the
-   server side of the confirmation (DFXswiss/wallet-api#176) for them.
+   server side of the confirmation (DFXswiss/wallet-api#176) for them. The password also signs the
+   one-time challenge of `confirm/begin` with a confirmation key derived from it (BIP340; wallet-api
+   holds only its public key, sent at register and at a password change), so wallet-api checks the
+   confirmation of a prepared payment as it checks a passkey assertion, and no confirmation can be
+   replayed.
 
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`

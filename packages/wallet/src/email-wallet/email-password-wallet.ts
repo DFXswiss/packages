@@ -1,19 +1,15 @@
 import type { WalletSessionResponse } from '@dfx.swiss/core';
-import { hkdf } from '@noble/hashes/hkdf';
-import { sha256 } from '@noble/hashes/sha2';
 import type { KeyRing } from '../derivation/keyring';
-import { PassphraseKdf, checkPassphraseKdf } from '../encrypted-secret/encrypted-secret';
-import {
-  Argon2idFunction,
-  checkNewPassword,
-  newPassphraseKdf,
-  withArgon2idOutput,
-} from '../encrypted-secret/passphrase';
+import type { PassphraseKdf } from '../encrypted-secret/encrypted-secret';
+import { checkNewPassword, newPassphraseKdf } from '../encrypted-secret/passphrase';
 import { InvalidWalletNameError } from '../passkey/errors';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { PasswordWallet, PasswordWalletDeps } from '../password-wallet/password-wallet';
-import { base64UrlEncode, utf8ToBytes, wipeBytes } from '../util/bytes';
+import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { WalletError, isWalletError } from '../util/errors';
+import { normalizeEmail } from './email-address';
+import { EmailPasswordPrompt, emailPasswordConfirmer } from './email-confirmation';
+import { deriveEmailCredentials, deriveEmailLoginProof } from './email-keys';
 
 /**
  * The e-mail and password account of wallet-api (switch `emailPasswordLogin`, together with `passwordWallet`): a
@@ -21,54 +17,11 @@ import { WalletError, isWalletError } from '../util/errors';
  * ({@link PasswordWallet}); only the sign-in is new. The device proves the password with a login proof that cannot open
  * the seed: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
  * "dfx-wallet-email-login-v1")`, 32 bytes, base64url. `authKdf` has its own random salt, apart from the salt of the
- * passphrase slot, and the floor of the password wallet. The password, the Argon2id output and every key stay on the
- * device: requests carry only the normalised e-mail address, the Argon2id parameters, the proof and the ciphertexts.
+ * passphrase slot, and the floor of the password wallet. The same Argon2id output gives the confirmation key, whose
+ * public key (`confirmKey`) register and a password change send and which signs a transaction confirmation
+ * (`email-keys.ts`). The password, the Argon2id output and every private key stay on the device: requests carry only
+ * the normalised e-mail address, the Argon2id parameters, the proof, the public key, signatures and the ciphertexts.
  */
-
-/** HKDF info of the login proof. */
-export const EMAIL_LOGIN_PROOF_INFO = 'dfx-wallet-email-login-v1';
-
-/** Longest e-mail address (characters, after normalisation). */
-export const EMAIL_MAX_LENGTH = 254;
-
-/**
- * The e-mail address as wallet-api keys it: Unicode NFC, trimmed, lower case. Refused (`invalid-email`) when it is no
- * string, is longer than {@link EMAIL_MAX_LENGTH}, holds white space or a control character, or is not one `@` between
- * a non-empty local part and a domain with a dot.
- */
-export function normalizeEmail(email: unknown): string {
-  const normalized = typeof email === 'string' ? email.normalize('NFC').trim().toLowerCase() : '';
-  if (
-    [...normalized].length > EMAIL_MAX_LENGTH ||
-    /[\s\p{Cc}]/u.test(normalized) ||
-    !/^[^@]+@[^@.]+(\.[^@.]+)+$/u.test(normalized)
-  ) {
-    throw new WalletError('invalid-email', 'Enter a valid e-mail address');
-  }
-  return normalized;
-}
-
-/**
- * The login proof of `password` under `kdf` (checked first: below the floor `kdf-too-weak`, otherwise malformed
- * `invalid-kdf`, so a server cannot make the proof cheap to guess). Argon2id runs as for a passphrase slot
- * (`derivePassphraseKey`, the same {@link Argon2idFunction}); its output and the HKDF output are wiped before this
- * returns, also on error. Only the base64url proof leaves this function.
- */
-export async function deriveEmailLoginProof(input: {
-  password: string;
-  kdf: PassphraseKdf;
-  argon2id?: Argon2idFunction;
-}): Promise<string> {
-  const kdf = checkPassphraseKdf(input.kdf);
-  return withArgon2idOutput(input.password, kdf, input.argon2id, async (loginKey) => {
-    const proof = hkdf(sha256, loginKey, new Uint8Array(0), utf8ToBytes(EMAIL_LOGIN_PROOF_INFO), 32);
-    try {
-      return base64UrlEncode(proof);
-    } finally {
-      wipeBytes(proof);
-    }
-  });
-}
 
 /**
  * The wallet name of an e-mail registration: `normalizeWalletName` (trimmed, at most 64 UTF-8 bytes, no control, line
@@ -115,6 +68,11 @@ export class EmailPasswordWallet {
     return deriveEmailLoginProof({ password, kdf, argon2id: this.deps.argon2id });
   }
 
+  /** The login proof and the confirmation public key of a new password, from one Argon2id run. */
+  private credentials(password: string, kdf: PassphraseKdf): Promise<{ loginProof: string; confirmKey: string }> {
+    return deriveEmailCredentials({ password, kdf, argon2id: this.deps.argon2id });
+  }
+
   private wallet(session: WalletSessionResponse): PasswordWallet {
     return new PasswordWallet(this.deps, { token: session.token, walletAccountId: session.accountId });
   }
@@ -142,11 +100,12 @@ export class EmailPasswordWallet {
     const email = normalizeEmail(input.email);
     const walletName = input.walletName === undefined ? undefined : emailWalletName(input.walletName);
     const kdf = this.loginKdf();
-    const loginProof = await this.proof(input.password, kdf);
+    const { loginProof, confirmKey } = await this.credentials(input.password, kdf);
     const session = await this.deps.api.emailRegister({
       email,
       kdf,
       loginProof,
+      confirmKey,
       ...(walletName === undefined ? {} : { walletName }),
     });
     const wallet = this.wallet(session);
@@ -213,10 +172,24 @@ export class EmailPasswordWallet {
         const { kdf: currentKdf } = await this.deps.api.emailPrelogin({ email });
         const loginProof = await this.proof(input.currentPassword, currentKdf);
         const kdf = this.loginKdf();
-        const newLoginProof = await this.proof(input.newPassword, kdf);
+        const { loginProof: newLoginProof, confirmKey } = await this.credentials(input.newPassword, kdf);
         checkUnlocked();
-        await this.deps.api.emailChangePassword({ loginProof, kdf, newLoginProof, slots }, session.token);
+        await this.deps.api.emailChangePassword({ loginProof, kdf, newLoginProof, confirmKey, slots }, session.token);
       },
     });
+  }
+
+  /**
+   * The gate of `BitcoinSend` (`confirmTransaction`) for an e-mail session of this account (`emailPasswordConfirmer`
+   * with this instance's `api` and `argon2id`): the password, checked on the device, signs the one-time challenge of
+   * `confirm/begin` with the account's confirmation key.
+   */
+  transactionConfirmer(input: {
+    wallet: PasswordWallet;
+    token: string;
+    email: string;
+    askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
+  }): TransactionConfirmer {
+    return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
   }
 }
