@@ -1,4 +1,4 @@
-import { ApiError, ApiException } from '../definitions/error';
+import { ApiError, ApiException, retryAfterSeconds } from '../definitions/error';
 import { Utils } from '../utils';
 
 export enum ResponseType {
@@ -118,6 +118,8 @@ export class DfxHttpClient {
       // The bounds of `FeeRateOutOfRange`: sat/vB in steps of 0.1, so 0.1 is a bound too.
       typeof body?.min === 'number' && Number.isFinite(body.min) ? body.min : undefined,
       typeof body?.max === 'number' && Number.isFinite(body.max) ? body.max : undefined,
+      // wallet-api's refusals to wait: whole seconds until the request may be sent again.
+      retryAfterSeconds(body?.retryAfter),
     );
   }
 

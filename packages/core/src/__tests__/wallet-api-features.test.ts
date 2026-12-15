@@ -16,6 +16,7 @@ import {
   type WalletEmailPreloginRequest,
   type WalletEmailPreloginResponse,
   type WalletEmailRegisterRequest,
+  type WalletStoredPassphraseSlot,
   type WalletXpubCandidates,
   type WalletXpubCandidatesRequest,
   type WalletList,
@@ -208,8 +209,11 @@ describe('WalletApi password wallet', () => {
       newLoginProof: 'bmV3',
       slots: [{ secretId: 's', slot: PASSPHRASE_SLOT }],
     };
-    const changed: WalletEmailPasswordResponse | undefined = await api.emailChangePassword(change);
-    expect(changed).toBeDefined();
+    // The answer of wallet-api#183: each new slot as stored.
+    const stored: WalletStoredPassphraseSlot = { ...PASSPHRASE_SLOT, credentialId: null, createdAt: 'now' };
+    const answer: WalletEmailPasswordResponse = { slots: [{ secretId: 's', slot: stored }] };
+    mock.request.mockResolvedValueOnce(answer);
+    await expect(api.emailChangePassword(change)).resolves.toBe(answer);
     expect(lastCall(mock)).toEqual({
       url: 'wallet/email/password',
       method: 'POST',
@@ -224,13 +228,15 @@ describe('WalletApi password wallet', () => {
 
   it('names the refusals of the e-mail routes', () => {
     const codes: WalletApiErrorCode[] = [
+      'EmailInvalid',
       'EmailTaken',
       'EmailLoginFailed',
       'EmailLoginRateLimited',
+      'RegistrationRateLimited',
       'WalletFeatureDisabled',
       'PassphraseSlotsMismatch',
     ];
-    expect(codes).toHaveLength(5);
+    expect(codes).toHaveLength(7);
     expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
     expect(isWalletFeatureDisabled(new ApiException(401, 'Login failed', 'EmailLoginFailed'))).toBe(false);
   });

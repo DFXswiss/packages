@@ -165,6 +165,7 @@ export type WalletApiErrorCode =
   | 'SessionInvalid'
   | 'ChallengeInvalid'
   | 'ChallengeRateLimited'
+  | 'RegistrationRateLimited'
   | 'PrfResultsRefused'
   | 'CrossDeviceRegistration'
   | 'PasskeyCredentialAlreadyRegistered'
@@ -272,7 +273,9 @@ export type WalletApiErrorCode =
   | 'PassphraseSlotsMismatch'
   | 'PlaintextSecretRefused'
   | 'ChallengeLockBusy'
-  // E-mail and password accounts.
+  // E-mail and password accounts. `EmailInvalid` (400): not `local@domain.tld`, white space or a control character, or
+  // longer than 254 characters after NFC, trim and lower case.
+  | 'EmailInvalid'
   | 'EmailTaken'
   | 'EmailLoginFailed'
   | 'EmailLoginRateLimited'
@@ -1332,7 +1335,10 @@ export interface WalletSeedPasswordResponse {
 // A wallet account that signs in with an e-mail address and a login proof instead of a passkey. Its seed is the
 // password wallet's seed (`GET`/`POST /wallet/seed`). The login proof is HKDF-SHA-256 of an Argon2id key of the
 // password, made on the device; it cannot open the seed. The password and every key stay on the device. While either
-// switch is off every route answers 403 `WalletFeatureDisabled` before any other work.
+// switch is off every route answers 403 `WalletFeatureDisabled` before any other work. Every route answers 200; an
+// address wallet-api does not accept is 400 `EmailInvalid`. A refusal to wait (429 `EmailLoginRateLimited`,
+// `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`; 503 `ChallengeLockBusy`) carries
+// `retryAfter`, whole seconds, in its body: `ApiException.retryAfter`.
 
 /** `POST /wallet/email/prelogin` (public). */
 export interface WalletEmailPreloginRequest {
@@ -1386,7 +1392,17 @@ export interface WalletEmailPasswordRequest {
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
 }
 
-export type WalletEmailPasswordResponse = WalletSeedPasswordResponse;
+/** A stored passphrase slot, as the password change of an e-mail account answers it. */
+export interface WalletStoredPassphraseSlot extends WalletEncryptedSlot {
+  kind: 'passphrase';
+  credentialId: null;
+  kdf: WalletPassphraseKdf;
+}
+
+/** The new passphrase slot of every secret, as stored. */
+export interface WalletEmailPasswordResponse {
+  slots: WalletSecretSlot<WalletStoredPassphraseSlot>[];
+}
 
 // --- Wallet management (switch `walletManagement`) ----------------------------------------------------------
 

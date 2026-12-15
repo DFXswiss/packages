@@ -91,7 +91,7 @@ export type {
 } from './custody';
 export { CountryUrl } from './country';
 export type { Country } from './country';
-export { ApiException } from './error';
+export { ApiException, retryAfterSeconds } from './error';
 export type { ApiError } from './error';
 export type { Fees } from './fees';
 export { FiatUrl } from './fiat';
@@ -438,6 +438,7 @@ export type {
   WalletSeedRequest,
   WalletSeedState,
   WalletSlotRequest,
+  WalletStoredPassphraseSlot,
   WalletSyncState,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,

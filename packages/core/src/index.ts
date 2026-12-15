@@ -62,6 +62,7 @@ export {
   CountryUrl,
   // Error
   ApiException,
+  retryAfterSeconds,
   // Fiat
   FiatUrl,
   // JWT
@@ -503,6 +504,7 @@ export type {
   WalletSeedRequest,
   WalletSeedState,
   WalletSlotRequest,
+  WalletStoredPassphraseSlot,
   WalletSyncState,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,

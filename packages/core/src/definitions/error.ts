@@ -28,6 +28,17 @@ export interface ApiError {
   min?: number;
   /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
   max?: number;
+  /**
+   * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
+   * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
+   * otherwise.
+   */
+  retryAfter?: number;
+}
+
+/** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */
+export function retryAfterSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -41,6 +52,7 @@ export class ApiException extends Error implements ApiError {
     public readonly userMessage?: string,
     public readonly min?: number,
     public readonly max?: number,
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'ApiException';
