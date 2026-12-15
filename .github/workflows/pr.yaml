@@ -40,7 +40,8 @@ jobs:
   build:
     name: Lint, build and test
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-122 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
+    # 5 minutes (runs so far 71-288 s; with the parallel mutation check 165-268 s, the release gate step 29-45 s of
+    # it): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
     # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
     timeout-minutes: 5
     steps:
@@ -218,3 +219,10 @@ jobs:
       # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
       - name: Build and test the React packages on React 19
         run: bash scripts/check-react-19.sh
+
+      # The release gate of main (release-gate.yml) runs its tests before every evaluation; this step runs them for the
+      # change that brings them, before it reaches main. CONTRIBUTING.md, "Release gate (main)".
+      - name: Test the release gate
+        run: |
+          node --test .github/release-gate/release-gate.test.mjs
+          node .github/release-gate/mutation-check.mjs
