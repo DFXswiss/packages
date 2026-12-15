@@ -81,7 +81,12 @@
     {
       "workflow": ".github/workflows/release-gate.yml",
       "job": "evaluate",
-      "reason": "Release gate of main: posts the status Release gate (main) from the release records of the release pull request develop -> main. A merge condition, not an author-measured test; its tests run in the build job."
+      "reason": "Release gate of main: posts the release gate statuses from the release records of a pull request into main. A merge condition, not an author-measured test; its tests run in the build job."
+    },
+    {
+      "workflow": ".github/workflows/release-gate.yml",
+      "job": "judge",
+      "reason": "Release gate of main: judges the release pull request's own pull_request event from its release records. A merge condition, not an author-measured test; its tests run in the build job."
     },
     {
       "workflow": ".github/workflows/a38-guard.yml",
