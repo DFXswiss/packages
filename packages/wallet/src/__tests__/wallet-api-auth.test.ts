@@ -204,6 +204,19 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
     expect(result.slotKey).toMatchObject({ walletAccountId: 'account-1' });
   });
 
+  // The passkey that opened the session, which wallet-api does not name: a transaction confirmation is pinned to it.
+  it('names the passkey of the session in every result of login and register', async () => {
+    const { credentials, flow } = setup();
+    credentials.nextGet = withResults({ first: PRF });
+    expect((await flow.login()).credentialId).toBe(base64url(CREDENTIAL_ID));
+    credentials.nextGet = withResults({});
+    const locked = await flow.login();
+    expect(locked).toMatchObject({ state: 'locked', credentialId: base64url(CREDENTIAL_ID) });
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = withResults({ first: PRF });
+    expect((await flow.register()).credentialId).toBe(base64url(CREDENTIAL_ID));
+  });
+
   it('derives it at unlock only with the account and a matching seed', async () => {
     const { credentials, flow } = setup();
     credentials.nextGet = withResults({ first: PRF });

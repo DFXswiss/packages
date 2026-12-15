@@ -3,6 +3,7 @@ import type {
   WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinPackageFee,
   WalletBitcoinSpeedUpPrepare,
+  WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
@@ -1563,6 +1564,54 @@ describe.each([
     });
     expect(result.signed.txid).toBe(added.txid);
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the passkey gate before it signs a speed-up and submits its confirmation; a rejection signs nothing', async () => {
+    const confirmation = {
+      challengeId: 'challenge-id',
+      response: { id: 'c', rawId: 'c', type: 'public-key' },
+    } as unknown as WalletTransactionConfirmation;
+    const gated = (api: ReturnType<typeof fakeApi>, gate: jest.Mock) =>
+      new BitcoinSend({
+        api: api as unknown as WalletApi,
+        keys: ring,
+        token: 'session',
+        now: () => Date.parse('2026-12-15T00:00:00.000Z'),
+        submitBackoffMs: () => 0,
+        confirmTransaction: gate,
+      });
+    const api = fakeApi(ring);
+    const gate = jest.fn(async () => confirmation);
+    const out = { direction: 'outgoing' as const, txid: paymentTxid() };
+    const result = await gated(api, gate).speedUp(out, () => true, { feeRateSatPerVb: 10 });
+    expect(gate).toHaveBeenCalledWith({ blockchain: 'BitcoinRegtest', prepareId: api.out.prepareId, txid: api.out.txid });
+    expect(api.bitcoinSubmit).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      { prepareId: api.out.prepareId, transactionHex: result.signed.hex, confirmation },
+      'session',
+    );
+    // The child as well; a declined review never reaches the gate.
+    await gated(api, gate).speedUp({ direction: 'incoming', txid: parentTxid() }, () => true, {
+      feeRateSatPerVb: 5,
+      addresses: [receive(ring, 1)],
+    });
+    expect(gate).toHaveBeenLastCalledWith({
+      blockchain: 'BitcoinRegtest',
+      prepareId: api.child.prepareId,
+      txid: api.child.txid,
+    });
+    await expect(gated(api, gate).speedUp(out, () => false, { feeRateSatPerVb: 10 })).rejects.toMatchObject({
+      code: 'send-cancelled',
+    });
+    expect(gate).toHaveBeenCalledTimes(2);
+    // A rejected gate: released, nothing signed or submitted.
+    const rejected = fakeApi(ring);
+    const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    await expect(
+      gated(rejected, jest.fn().mockRejectedValue(cancelled)).speedUp(out, () => true, { feeRateSatPerVb: 10 }),
+    ).rejects.toBe(cancelled);
+    expect(rejected.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', rejected.out.prepareId, 'session');
+    expect(rejected.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
   it('speeds up a payment that was sped up before, through its proven chain of versions', async () => {

@@ -170,7 +170,8 @@ servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a 
 2026-12-11, and every review checks it: "Password-protected wallets must be absolutely equal
 to passkey wallets. With a passkey that has PRF, the PRF module signs (unlocks the key
 material); with a passkey without PRF, the password signs." The same rule is in the
-CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
+CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no such section; its README.md
+("Transaction confirmation") carries the owner's decision of 2026-12-15 below.
 
 1. An account of the passkey wallet keeps its seed in one of two ways (wallet-api
    `seedProtection`): `prf`, derived from the PRF output of the passkey (`WalletApiAuth`), or
@@ -195,6 +196,19 @@ CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
    creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
    the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
    difference needs a decision of the owner, written into this section.
+
+   Decision of the owner of 2026-12-15, in his words: "wenn ich eine transaktion mache, will ich
+   immer mit passkey bestätigen müssen, bei passkey ohne PRF soll Passkey alleine reichen" (every
+   transaction is confirmed with the passkey; for a passkey without PRF the passkey alone is
+   enough). So the passkey confirmation of a transaction (`BitcoinSend`'s `confirmTransaction`,
+   `WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, wallet-api feature
+   `transactionPasskeyConfirmation`) is the same passkey ceremony for a PRF session and a password
+   session: a password session does not take its password for it while the wallet is open. This
+   differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
+   the password") for this confirmation only; the ceremony opens no secret and evaluates no PRF: its
+   request carries no PRF extension (`PasskeyCeremonies.assert` with `withoutPrf`), so a passkey without
+   PRF confirms exactly like one with it, and no PRF output is read, kept or sent.
+
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.
@@ -387,8 +401,8 @@ and is meant for quick local iteration only.
   file reaches 100 % on all four metrics (`scripts/coverage-exemptions-processor.js`, the
   `testResultsProcessor` of each `jest.config.js`), and PR CI fails on an entry that the merge base
   with the PR base does not list (`scripts/coverage-exemptions-only-shrink.mjs`, step `Check that
-  coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
-  origin/develop`). Each entry must name an existing file with runtime
+coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
+origin/develop`). Each entry must name an existing file with runtime
   code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
   coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
   exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
@@ -637,7 +651,7 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
    workspace package names that package's current version (`^x.y.z`, `~x.y.z` or `x.y.z`), a
    released package does not depend on a prerelease, and `package-lock.json` has the same name,
    version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
-   package-lock.json and workspace manifests`), after failing when `npm install` changed
+package-lock.json and workspace manifests`), after failing when `npm install` changed
    `package-lock.json`.
 2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
    compares against older tags and bumps again.
