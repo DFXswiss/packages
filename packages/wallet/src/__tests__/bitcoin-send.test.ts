@@ -8,6 +8,7 @@ import {
   BitcoinSubmitError,
   RECEIVE_ADDRESS_COUNT,
   estimateBitcoinVsize,
+  maskPayoutAccount,
   verifyBitcoinPrepare,
 } from '../index';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
@@ -968,6 +969,25 @@ describe('BitcoinSend', () => {
       code: 'invalid-fee-rate',
     });
     expect(refused.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  it('names the DFX sale a payment pays in the prepare, and nothing for an ordinary payment', async () => {
+    const sale = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+    const api = fakeApi(serverPrepare());
+    await sender(api).prepare({ ...PARAMS, sale });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', expect.objectContaining({ sale }), undefined);
+
+    const ordinary = fakeApi(serverPrepare());
+    await sender(ordinary).prepare(PARAMS);
+    expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('sale');
+  });
+
+  it('masks the payout account of a sale to its country code and last four characters', () => {
+    expect(maskPayoutAccount('CH93 0076 2011 6238 5295 7')).toBe('CH…2957');
+    expect(maskPayoutAccount('de89370400440532013000')).toBe('DE…3000');
+    for (const value of [undefined, null, '', 'CH93', 'not an iban', '9300762011623852957']) {
+      expect(maskPayoutAccount(value)).toBeNull();
+    }
   });
 
   it('refuses a prepared fee above maxFee', async () => {

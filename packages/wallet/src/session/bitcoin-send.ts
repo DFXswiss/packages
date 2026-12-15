@@ -10,6 +10,7 @@ import type {
   WalletBitcoinFees,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinSale,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
@@ -56,6 +57,21 @@ export interface BitcoinSendParams {
   allowOwnDestination?: boolean;
   /** Refuses a prepared transaction whose fee is higher, in satoshis. */
   maxFee?: number | bigint;
+  /**
+   * The DFX sale this payment pays (the Sell page of an app): wallet-api keeps it with the payment, so the wallet shows
+   * the payment as a sale from the first second, never as a payment to the deposit address. Mask the payout account on
+   * the device ({@link maskPayoutAccount}); the full IBAN never goes to wallet-api.
+   */
+  sale?: WalletBitcoinSale;
+}
+
+/**
+ * The payout account of a sale as wallet-api keeps it: the country code of the IBAN, `…` and its last four letters or
+ * digits (`CH93 0076 2011 6238 5295 7` -> `CH…2957`); null for anything that is no IBAN of at least 8 characters.
+ */
+export function maskPayoutAccount(iban: string | null | undefined): string | null {
+  const compact = (iban ?? '').replace(/\s+/g, '').toUpperCase();
+  return /^[A-Z]{2}[0-9]{2}[A-Z0-9]{4,30}$/.test(compact) ? `${compact.slice(0, 2)}…${compact.slice(-4)}` : null;
 }
 
 /** What the server prepared, checked against the request and the PSBT itself. */
@@ -1334,6 +1350,8 @@ function prepareRequest(params: BitcoinSendParams, bip32Derivation: boolean): Wa
     ...(params.includeUnconfirmed !== undefined ? { includeUnconfirmed: params.includeUnconfirmed } : {}),
     ...(params.allowOwnDestination !== undefined ? { allowOwnDestination: params.allowOwnDestination } : {}),
     ...(bip32Derivation ? { bip32Derivation: true } : {}),
+    // The DFX sale this payment pays, as given: wallet-api checks it (400 `SaleInvalid`) and answers the payment as a sale.
+    ...(params.sale !== undefined ? { sale: params.sale } : {}),
   };
   if (params.feeRateSatPerVb !== undefined) {
     const rate = params.feeRateSatPerVb;
