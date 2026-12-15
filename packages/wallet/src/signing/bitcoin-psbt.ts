@@ -1,6 +1,6 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
-import { Address, OutScript, selectUTXO, SigHash, Transaction, bip32Path } from '@scure/btc-signer';
+import { Address, OutScript, RawTx, selectUTXO, SigHash, Transaction, bip32Path } from '@scure/btc-signer';
 import type { BTC_NETWORK } from '@scure/btc-signer/utils';
 import { base64 } from '@scure/base';
 import type { BitcoinNetwork } from '../config/environment';
@@ -696,6 +696,11 @@ function provenAmount(
  * (version, inputs, outputs, locktime), whether or not the PSBT carried it with witnesses.
  */
 function previousTxid(tx: PreviousTransaction): Uint8Array {
+  return sha256(sha256(withoutWitness(tx))).reverse();
+}
+
+/** The serialization of a transaction without witness data: version, inputs, outputs and locktime. */
+function withoutWitness(tx: PreviousTransaction): Uint8Array {
   const parts: Uint8Array[] = [uint32(tx.version), compactSize(tx.inputs.length)];
   for (const input of tx.inputs) {
     // The decoded txid is in display order; the serialization is little-endian.
@@ -707,7 +712,68 @@ function previousTxid(tx: PreviousTransaction): Uint8Array {
     parts.push(uint64(output.amount), compactSize(output.script.length), output.script);
   }
   parts.push(uint32(tx.lockTime));
-  return sha256(sha256(concatBytes(...parts))).reverse();
+  return concatBytes(...parts);
+}
+
+/** The payment a cancellation replaces, as this device proved it from its signed transaction. */
+export interface ReplacedBitcoinPayment {
+  /** Its inputs minus its outputs, in satoshis. */
+  fee: bigint;
+  /** Its virtual size: the weight of its serialization with and without witnesses, over 4, rounded up. */
+  vsize: number;
+}
+
+/**
+ * Proves the payment `txid` that a cancellation replaces from its signed transaction (`originalTransaction` of
+ * wallet-api's prepared cancellation), with code `cancel-mismatch` for every refusal:
+ * - the transaction must decode and hash to `txid` (double SHA-256 of its serialization without witnesses), so it is
+ *   the payment the user chose to cancel and nothing else;
+ * - its inputs must be exactly `spent`, the inputs of the replacement, each once: the replacement conflicts with the
+ *   payment (it spends every input of it, which also makes it a valid replacement) and the amount of every input of
+ *   the payment is one the replacement's PSBT proves by the input's previous transaction;
+ * - its fee is the sum of those amounts minus its outputs, and may not be negative.
+ */
+export function proveReplacedBitcoinPayment(
+  raw: string,
+  txid: string,
+  spent: readonly { txid: string; vout: number; amount: bigint }[],
+): ReplacedBitcoinPayment {
+  const fail = (message: string): never => {
+    throw new WalletError('cancel-mismatch', message);
+  };
+  let bytes: Uint8Array = new Uint8Array();
+  let tx: PreviousTransaction | undefined;
+  try {
+    bytes = hexToBytes(raw);
+    tx = RawTx.decode(bytes) as unknown as PreviousTransaction;
+  } catch {
+    fail('The replaced payment is no transaction');
+  }
+  const payment = tx as PreviousTransaction;
+  if (bytesToHex(previousTxid(payment)) !== txid.toLowerCase()) {
+    fail(`The replaced payment is not transaction ${txid}`);
+  }
+  const amounts = new Map(spent.map((input) => [`${input.txid.toLowerCase()}:${input.vout}`, input.amount]));
+  if (amounts.size !== spent.length || payment.inputs.length !== spent.length) {
+    fail('The cancellation does not spend exactly the inputs of the payment');
+  }
+  let inputs = 0n;
+  const seen = new Set<string>();
+  payment.inputs.forEach((input, i) => {
+    const key = `${bytesToHex(input.txid)}:${input.index}`;
+    const amount = amounts.get(key);
+    if (amount === undefined || seen.has(key)) {
+      fail(`Input ${i} of the payment is not an input of the cancellation; its amount cannot be verified`);
+    }
+    seen.add(key);
+    inputs += amount as bigint;
+  });
+  const outputs = payment.outputs.reduce((sum, output) => sum + output.amount, 0n);
+  if (outputs > inputs) fail('The payment pays out more than its inputs');
+  return {
+    fee: inputs - outputs,
+    vsize: Math.ceil((withoutWitness(payment).length * 3 + bytes.length) / 4),
+  };
 }
 
 function nonEmpty(value: { length: number } | undefined): boolean {

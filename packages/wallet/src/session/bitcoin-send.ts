@@ -14,9 +14,10 @@ import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import type { BitcoinAccountKeys } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/keyring';
-import type { BitcoinPsbtSummary, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
+import type { BitcoinPsbtSummary, ReplacedBitcoinPayment, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import {
   bitcoinOutputScript,
+  proveReplacedBitcoinPayment,
   describeBitcoinPsbt,
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
@@ -552,7 +553,9 @@ export class BitcoinSend {
       await this.release(prepare.prepareId);
       throw error;
     }
-    return { blockchain: this.blockchain, prepare, summary };
+    // Proven by verifyBitcoinCancelPrepare already, so this cannot throw any more.
+    const replaced = replacedBitcoinPayment(prepare, summary);
+    return { blockchain: this.blockchain, prepare, summary, ...(replaced ? { replaced } : {}) };
   }
 
   /**
@@ -901,10 +904,34 @@ export function verifyBitcoinCancelPrepare(
     fail('The fee does not fit the reported fee rate');
   }
   if (tenfoldFee <= (stepCount - 1n) * BigInt(prepare.vsize)) fail('The reported fee rate is higher than the fee pays');
+  // The payment it replaces, when wallet-api sent its signed transaction: proven here (replacedBitcoinPayment), and the
+  // reported `originalFee` must be the proven one.
+  const replaced = replacedBitcoinPayment(prepare, summary);
+  if (replaced !== undefined && replaced.fee !== toSats(prepare.originalFee, 'originalFee')) {
+    fail(`The reported fee of the payment differs from its proven fee of ${replaced.fee} sat`);
+  }
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {
     fail(`The fee of ${summary.fee} sat exceeds the limit of ${expected.maxFee} sat`);
   }
   return summary;
+}
+
+/**
+ * The payment a cancellation replaces, proven on this device from `originalTransaction` of wallet-api's answer and the
+ * input amounts the replacement's PSBT proves ({@link proveReplacedBitcoinPayment}): its fee and its vsize. Undefined
+ * when wallet-api sent no `originalTransaction`; then nothing about the payment is proven and `originalFee` is
+ * wallet-api's word only. Throws `cancel-mismatch` for a transaction that is not the payment or does not spend exactly
+ * the inputs of the replacement.
+ */
+export function replacedBitcoinPayment(
+  prepare: Pick<WalletBitcoinCancelPrepare, 'originalTransaction' | 'replacesTxid'>,
+  summary: Pick<BitcoinPsbtSummary, 'inputs'>,
+): ReplacedBitcoinPayment | undefined {
+  if (prepare.originalTransaction === undefined || prepare.originalTransaction === null) return undefined;
+  if (typeof prepare.originalTransaction !== 'string') {
+    throw new WalletError('cancel-mismatch', 'The replaced payment is no transaction');
+  }
+  return proveReplacedBitcoinPayment(prepare.originalTransaction, prepare.replacesTxid, summary.inputs);
 }
 
 /** A cancellation checked on this device: what the review shows and what is signed. */
@@ -913,6 +940,11 @@ export interface PreparedBitcoinCancel {
   prepare: WalletBitcoinCancelPrepare;
   /** Decoded from the PSBT on this device. */
   summary: BitcoinPsbtSummary;
+  /**
+   * The payment it replaces, proven on this device ({@link replacedBitcoinPayment}): its fee and vsize. Absent while
+   * wallet-api sends no `originalTransaction`.
+   */
+  replaced?: ReplacedBitcoinPayment;
 }
 
 /**

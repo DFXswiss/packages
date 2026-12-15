@@ -86,6 +86,7 @@ export type {
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
+  ReplacedBitcoinPayment,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
@@ -158,6 +159,7 @@ export {
   MAX_PREPARE_FEE_RATE,
   MIN_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
+  replacedBitcoinPayment,
   verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
