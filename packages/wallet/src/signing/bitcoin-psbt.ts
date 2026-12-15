@@ -344,6 +344,49 @@ function signatureOf(input: ReturnType<Transaction['getInput']>, publicKey: Uint
   return undefined;
 }
 
+/** The own key and the amount of the output an input of a signed transaction spends, proven by the caller. */
+export interface ProvenBitcoinPrevout {
+  publicKey: Uint8Array;
+  amount: bigint;
+}
+
+/**
+ * Why the raw transaction `raw` (with witnesses) is not a transaction this package signed, or `undefined` when it is.
+ * `prevouts[i]` is the own key and the proven amount of the output input `i` spends (the caller proves both, for
+ * example from a PSBT's previous transaction, and only for a P2WPKH output of the account, the one script type
+ * {@link signBitcoinPsbt} signs). A transaction without inputs is refused. Every input must carry exactly what
+ * {@link signBitcoinPsbt} writes: an empty
+ * scriptSig and the witness `[signature, publicKey]` with the key of its prevout, the signature a low-S DER signature
+ * with SIGHASH_ALL that is valid for the input's BIP-143 digest with the proven amount. A SIGHASH_ALL signature commits
+ * to every outpoint and every output, so such a transaction pays exactly what this account once signed.
+ */
+export function bitcoinSignatureFault(raw: Uint8Array, prevouts: ProvenBitcoinPrevout[]): string | undefined {
+  let tx: Transaction;
+  try {
+    tx = Transaction.fromRaw(raw, { allowUnknownOutputs: true, disableScriptCheck: true });
+  } catch {
+    return 'it does not decode as a signed transaction';
+  }
+  // A transaction without inputs carries no signature at all, so it is never one this package signed. The decoder
+  // refuses such raw bytes today (the BIP 144 marker); this keeps "no signature" from reading as "signed" otherwise.
+  if (tx.inputsLength === 0) return 'it spends nothing';
+  if (tx.inputsLength !== prevouts.length) return 'its inputs are not the proven ones';
+  // One proven prevout per input, in input order.
+  for (let i = 0; i < tx.inputsLength; i++) {
+    const input = tx.getInput(i);
+    const { publicKey, amount } = prevouts[i];
+    if (nonEmpty(input.finalScriptSig)) return `input ${i} has a scriptSig`;
+    const witness = input.finalScriptWitness;
+    if (witness?.length !== 2) return `input ${i} has no witness [signature, public key]`;
+    if (!equalBytes(witness[1], publicKey)) return `input ${i} is not signed with the key of the output it spends`;
+    const scriptCode = OutScript.encode({ type: 'pkh', hash: hash160(publicKey) });
+    if (!validSignature(witness[0], tx.preimageWitnessV0(i, scriptCode, SigHash.ALL, amount), publicKey)) {
+      return `the signature of input ${i} is no valid SIGHASH_ALL signature of its key`;
+    }
+  }
+  return undefined;
+}
+
 /** A DER signature with the SIGHASH_ALL byte, low S, valid for `digest` and `publicKey`. */
 function validSignature(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
   if (signature.length < 9 || signature[signature.length - 1] !== SigHash.ALL) return false;

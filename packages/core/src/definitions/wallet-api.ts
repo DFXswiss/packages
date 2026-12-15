@@ -88,6 +88,12 @@ export const WalletApiUrl = {
   // Cancelling a sent payment with a replacement (`bitcoinCancel`).
   bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
+  // Speeding up an unconfirmed transaction (`bitcoinSpeedUp`): a sent payment by replace-by-fee, an incoming one by a
+  // child that pays for its parent.
+  bitcoinPrepareSpeedUp: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/speed-up`,
+  bitcoinPrepareChildPaysForParent: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/incoming/${walletSegment(txid)}/speed-up`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
   bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,
@@ -197,7 +203,15 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
+  // 410 on every submit (a payment, a cancellation, a speed-up) also when an input is an unconfirmed output of a
+  // version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+  // block, or it was replaced): nothing was sent, start a new payment.
   | 'PrepareExpired'
+  // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
+  | 'PrepareAlreadySubmitted'
+  | 'SubmitRateLimited'
+  // `addresses` of a prepare (also of a speed-up) that belong to more than one wallet of the account.
+  | 'AddressesOfSeveralWallets'
   | 'TransactionMismatch'
   // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
   // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
@@ -316,7 +330,24 @@ export type WalletApiErrorCode =
   | 'CancelPending'
   | 'PaymentHasDescendants'
   | 'CancelNotAffordable'
-  | 'PaymentCancelled';
+  | 'PaymentCancelled'
+  // Speeding up a transaction (`bitcoinSpeedUp`); `FeeRateTooLow` carries `min`, `PaymentSpedUp` `replacedBy`.
+  | 'SpeedUpNotPossible'
+  | 'PaymentAlreadyConfirmed'
+  | 'PaymentSpentOnward'
+  | 'PaymentNotReplaceable'
+  | 'FeeRateTooLow'
+  | 'SpeedUpSendsEverything'
+  | 'ParentNotFound'
+  | 'ParentConfirmed'
+  | 'ParentReplaced'
+  | 'ParentIsOutgoingPayment'
+  | 'OutputNotSpendable'
+  | 'OutputAlreadySpent'
+  | 'OutputBelowCost'
+  | 'AncestryUnknown'
+  | 'ParentFeeSufficient'
+  | 'PaymentSpedUp';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -332,7 +363,8 @@ export function isWalletFeatureDisabled(error: unknown): boolean {
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
  * payment that is still being sent (`PaymentUnresolved`); `min` and `max` are the bounds of a custom fee rate in
- * sat/vB (`FeeRateOutOfRange`).
+ * sat/vB (`FeeRateOutOfRange`; `FeeRateTooLow` of a speed-up carries `min` alone); `replacedBy` is the txid of the
+ * speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`).
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -342,6 +374,7 @@ export interface WalletApiRefusal {
   prepareId?: string;
   min?: number;
   max?: number;
+  replacedBy?: string;
 }
 
 /**
@@ -352,7 +385,8 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId, min, max } = error as Partial<WalletApiRefusal>;
+  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy } =
+    error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -370,6 +404,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     // Fee rate bounds are multiples of 0.1 sat/vB (the lowest is 0.1), not whole numbers.
     ...(typeof min === 'number' && Number.isFinite(min) ? { min } : {}),
     ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
+    ...(typeof replacedBy === 'string' ? { replacedBy } : {}),
   };
 }
 
@@ -556,6 +591,7 @@ export interface WalletFamilies {
 export type WalletFeatureName =
   | 'assetList'
   | 'bitcoinCancel'
+  | 'bitcoinSpeedUp'
   | 'businessReceipts'
   | 'chainReceipts'
   | 'customFeeRate'
@@ -883,9 +919,32 @@ export interface WalletBitcoinHistoryEntry {
   netAmount: number;
   fee: number;
   direction: WalletBitcoinDirection;
+  /**
+   * Feature `bitcoinSpeedUp` (only while it is on): whether this unconfirmed transaction can be sped up now, a payment
+   * of the account by `bitcoinPrepareSpeedUp`, another one by `bitcoinPrepareChildPaysForParent`; else the code the
+   * route answers. It reads what the route reads: an incoming row whose unconfirmed outputs of this wallet are all
+   * spent, or reserved by a live prepared payment of the account, says `OutputAlreadySpent`. Absent from a wallet-api
+   * without the feature or while it is off.
+   */
+  speedUp?: WalletBitcoinSpeedUpState;
+  /** Feature `bitcoinSpeedUp`: what a replacement the account sent does to its payment; null for any other. */
+  replacementKind?: WalletBitcoinReplacementKind | null;
   /** {@link WalletHistoryId} of this transaction's entry of the merged history. */
   historyId?: WalletHistoryId;
 }
+
+/**
+ * Whether a transaction can be sped up now (feature `bitcoinSpeedUp`). `possible` covers what wallet-api knows
+ * without a fee rate: the route may still refuse for the rate or the funds.
+ */
+export interface WalletBitcoinSpeedUpState {
+  possible: boolean;
+  /** While `possible` is false: the code the route answers instead (for example `PaymentAlreadyConfirmed`). */
+  reason?: WalletApiErrorCode | string;
+}
+
+/** What a replacement the account sent does to its payment: cancel it, or speed it up (feature `bitcoinSpeedUp`). */
+export type WalletBitcoinReplacementKind = 'cancel' | 'speedUp';
 
 /**
  * wallet-api feature `opaqueHistoryIds`: the opaque id of a chain transaction's entry of the merged history (`h-` and
@@ -953,8 +1012,134 @@ export interface WalletBitcoinOutgoing {
   cancellable?: boolean;
   /** Its newest cancelling replacement, or null. Absent from a wallet-api without the feature. */
   cancellation?: WalletBitcoinCancellation | null;
+  /**
+   * Feature `bitcoinSpeedUp` (only while it is on): whether `bitcoinPrepareSpeedUp` would prepare a speed-up of this
+   * row now, else the code it answers; always not possible on a replacement. `PaymentSpentOnward` also while a
+   * payment of the account that is prepared and not submitted yet spends an output of any version of this payment.
+   */
+  speedUp?: WalletBitcoinSpeedUpState;
+  /** Feature `bitcoinSpeedUp`: with `replacesTxid`, whether this row cancels its payment or speeds it up; null else. */
+  replacementKind?: WalletBitcoinReplacementKind | null;
+  /** Feature `bitcoinSpeedUp`: the live version of this payment (its newest speed-up on its way), else its own txid. */
+  currentTxid?: string;
+  /** Feature `bitcoinSpeedUp`: the incoming transaction this row pays for (child pays for parent), else null. */
+  parentTxid?: string | null;
   /** {@link WalletHistoryId} of this payment's entry of the merged history. */
   historyId?: WalletHistoryId;
+}
+
+/** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
+export interface WalletBitcoinSpeedUpRequest {
+  /** sat/vB in steps of 0.1 within `custom` of `GET fees`, above the rate of the version it replaces by 0.1. */
+  feeRateSatPerVb: number;
+  /**
+   * Own P2WPKH addresses of the wallet that sent the payment whose confirmed coins may be added when the change does
+   * not cover the higher fee; without them only the change pays.
+   */
+  addresses?: string[];
+  /** As in prepare: a hardware wallet (feature `hardwareWallets`). */
+  bip32Derivation?: boolean;
+}
+
+/** The body of `POST /wallet/bitcoin/:blockchain/incoming/:txid/speed-up` (feature `bitcoinSpeedUp`). */
+export interface WalletBitcoinChildPaysForParentRequest {
+  /** Own P2WPKH addresses whose outputs of the transaction the child spends; as `addresses` of prepare. */
+  addresses: string[];
+  /** sat/vB in steps of 0.1 within `custom` of `GET fees`: the rate of child, parent and its ancestors together. */
+  feeRateSatPerVb: number;
+  bip32Derivation?: boolean;
+}
+
+/** What both speed-up routes answer (feature `bitcoinSpeedUp`); sign `psbt` and submit it like a payment. */
+export interface WalletBitcoinSpeedUpPrepareBase {
+  prepareId: string;
+  expiresAt: string;
+  blockchain: WalletBitcoinBlockchain;
+  /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`. */
+  psbt: string;
+  /** Submit only accepts a transaction with exactly this txid. */
+  txid: string;
+  /** The address of the output to the destination (outgoing) or to the wallet (incoming). */
+  destination: string;
+  /**
+   * Satoshis paid now: the fee of the version that is replaced (outgoing), or of the parent and its unconfirmed
+   * ancestors (incoming, an unknown fee counted as 0).
+   */
+  currentFee: number;
+  /** sat/vB of `currentFee`, rounded up to 0.1. */
+  currentFeeRate: number;
+  /** Satoshis; the fee of the new transaction. */
+  fee: number;
+  /**
+   * sat/vB: the rate of the replacement (outgoing), or of child, parent and its ancestors together (incoming), rounded
+   * up to 0.1; at least the chosen rate.
+   */
+  feeRate: number;
+  /** Satoshis the speed-up costs on top of what is paid now. */
+  additionalFee: number;
+  /** Satoshis that stay in the wallet: the change (outgoing) or the child's output (incoming). */
+  remaining: number;
+  /** Upper bound of the virtual size of the signed transaction. */
+  vsize: number;
+  totalInput: number;
+  inputs: WalletBitcoinPrepareInput[];
+  outputs: WalletBitcoinPrepareOutput[];
+  /** The bounds the rate was checked against. */
+  feeRateLimits: WalletBitcoinFeeRateLimits;
+  /**
+   * Hex: the signed version that is replaced (outgoing), or the parent as stored, without witness (incoming), so that
+   * the device reads recipient, amount and the current fee from the transaction itself.
+   */
+  originalTransactionHex: string;
+  /** The part of `fee` for unconfirmed ancestors, as on prepare; always present for incoming. */
+  packageFee?: WalletBitcoinPackageFee;
+  /** Feature `fiatValues`: `amount` and `fee` at the stored BTC prices, as on prepare. For display only. */
+  fiat?: WalletBitcoinPrepareFiat;
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (bearer, feature `bitcoinSpeedUp`): the replacement of
+ * the account's unconfirmed payment with the same amount to the same destination and a higher fee (replace-by-fee),
+ * from its change first, then from confirmed coins of `addresses`. Release it with `bitcoinCancelPrepare` when the
+ * user declines.
+ */
+export interface WalletBitcoinSpeedUpPrepare extends WalletBitcoinSpeedUpPrepareBase {
+  kind: 'speedUp';
+  /** The payment it speeds up (the outgoing row with `replacesTxid` null). */
+  replacesTxid: string;
+  /** The version it replaces: the payment or its live speed-up; `originalTransactionHex` is this transaction. */
+  currentTxid: string;
+  /** Satoshis to the destination: the payment's amount, never changed. */
+  amount: number;
+  /** Satoshis; the new change, 0 without change output. */
+  change: number;
+  changeAddress: string | null;
+  /** Satoshis of a remainder below 294 that went into the fee. */
+  changeAddedToFee: number;
+  /** Confirmed coins of `addresses` added to the inputs. */
+  addedInputs: number;
+  /**
+   * Hex: the signed transactions of every version of the payment, in order, from the first one (txid `replacesTxid`)
+   * to the one this speed-up replaces (txid `currentTxid`), both inclusive. Each version spends every input of the one
+   * before and pays the same destination the same amount. A first speed-up has one element, equal to
+   * `originalTransactionHex`, which always equals the last element. The device checks the whole chain.
+   */
+  versionTransactionsHex: string[];
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/incoming/:txid/speed-up` (bearer, feature `bitcoinSpeedUp`): a child that spends
+ * the wallet's outputs of the unconfirmed incoming transaction to one own address, with a fee that lets child, parent
+ * and its unconfirmed ancestors together pay the chosen rate. Release it with `bitcoinCancelPrepare` when the user
+ * declines.
+ */
+export interface WalletBitcoinChildPaysForParentPrepare extends WalletBitcoinSpeedUpPrepareBase {
+  kind: 'childPaysForParent';
+  /** The incoming transaction the child pays for; `originalTransactionHex` is this transaction. */
+  parentTxid: string;
+  /** Satoshis of the child's output, equal to `remaining`. */
+  amount: number;
+  packageFee: WalletBitcoinPackageFee;
 }
 
 /**
