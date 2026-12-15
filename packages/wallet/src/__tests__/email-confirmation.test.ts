@@ -233,6 +233,23 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
     expect(askPassword).not.toHaveBeenCalled();
   });
 
+  it('confirms only a begin of kind password (or none, an older wallet-api) and refuses a passkey one', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    for (const kind of ['passkey', 'other', null]) {
+      const { gate, askPassword } = await gateOver({ kind, keyParameters });
+      await expect(gate(PAYMENT)).rejects.toMatchObject({
+        code: 'confirmation-mismatch',
+        message: 'The confirmation was begun for another kind than the password',
+      });
+      expect(askPassword).not.toHaveBeenCalled();
+    }
+    for (const kind of ['password', undefined]) {
+      const { gate, askPassword } = await gateOver({ kind, keyParameters });
+      await expect(gate(PAYMENT)).resolves.toMatchObject({ challengeId: 'c' });
+      expect(askPassword).toHaveBeenCalledWith(PAYMENT);
+    }
+  });
+
   it('refuses Argon2id parameters below the floor in the key parameters and signs nothing', async () => {
     const { gate } = await gateOver({
       keyParameters: {

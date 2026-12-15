@@ -432,6 +432,7 @@ export type {
   WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinChildPaysForParentRequest,
   WalletBitcoinReplacementKind,
+  WalletBitcoinSale,
   WalletBitcoinSpeedUpPrepare,
   WalletBitcoinSpeedUpPrepareBase,
   WalletBitcoinSpeedUpRequest,

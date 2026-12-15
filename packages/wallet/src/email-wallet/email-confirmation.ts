@@ -91,7 +91,7 @@ export function emailPasswordConfirmer(input: {
 }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
   return async (payment): Promise<WalletEmailTransactionConfirmation> => {
     const options = await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token);
-    const challenge = checkConfirmationChallenge(options, payment);
+    const challenge = checkConfirmationChallenge(options, payment, 'password');
     const { kdf } = emailKeyParameters(options);
     const password = await checkedPassword(input.wallet, input.askPassword, payment);
     const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id: input.argon2id });

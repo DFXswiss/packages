@@ -222,6 +222,9 @@ describe('useWalletApi', () => {
       import('../index').WalletBitcoinReplacementKind,
     ] = [undefined, undefined, undefined, { possible: false, reason: 'ParentConfirmed' }, 'speedUp'];
     expect(types[3].possible).toBe(false);
+    // The sale a Bitcoin payment pays, through the package root as well.
+    const sale: import('../index').WalletBitcoinSale = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+    expect(sale.currency).toBe('EUR');
   });
 
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {

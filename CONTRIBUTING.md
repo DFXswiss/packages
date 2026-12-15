@@ -201,8 +201,9 @@ CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no su
    immer mit passkey bestätigen müssen, bei passkey ohne PRF soll Passkey alleine reichen" (every
    transaction is confirmed with the passkey; for a passkey without PRF the passkey alone is
    enough). So the passkey confirmation of a transaction (`BitcoinSend`'s `confirmTransaction`,
-   `WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, wallet-api feature
-   `transactionPasskeyConfirmation`) is the same passkey ceremony for a PRF session and a password
+   `WalletApiAuth.transactionConfirmation`; its only switch is wallet-api's feature
+   `transactionPasskeyConfirmation`, and no app has a switch of its own for it) is the same
+   passkey ceremony for a PRF session and a password
    session: a password session does not take its password for it while the wallet is open. This
    differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
    the password") for this confirmation only; the ceremony opens no secret and evaluates no PRF: its

@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.13.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.33...@dfx.swiss/react@1.13.0-beta.1) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# 1.13.0-beta.0 (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react: the prereleases 1.12.0-beta.27 to 1.12.0-beta.33 below were published after 1.12.0 and continue as 1.13.0-beta.0
+
+# [1.12.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.32...@dfx.swiss/react@1.12.0-beta.33) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** a Bitcoin payment names the DFX sale it pays ([#360](https://github.com/DFXswiss/packages/issues/360)) ([49005cd](https://github.com/DFXswiss/packages/commit/49005cd7b4cf29f7e13e97b882e161500ec77a45))
+
+# [1.12.0-beta.32](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.31...@dfx.swiss/react@1.12.0-beta.32) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
 # [1.12.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.30...@dfx.swiss/react@1.12.0-beta.31) (2026-12-15)
 
 ### Features
@@ -24,6 +42,10 @@ See [Conventional Commits](https://conventionalcommits.org) for commit guideline
 **Note:** Version bump only for package @dfx.swiss/react
 
 # [1.12.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.26...@dfx.swiss/react@1.12.0-beta.27) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.26...@dfx.swiss/react@1.12.0) (2026-12-15)
 
 **Note:** Version bump only for package @dfx.swiss/react
 
