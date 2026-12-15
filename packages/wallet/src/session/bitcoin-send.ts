@@ -15,13 +15,14 @@ import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import type { BitcoinAccountKeys } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/keyring';
-import type { BitcoinPsbtSummary, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
+import type { BitcoinPsbtSummary, ReplacedBitcoinPayment, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import {
   bitcoinOutputScript,
   bitcoinPsbtTxid,
   describeBitcoinPsbt,
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
+  proveReplacedBitcoinPayment,
   signBitcoinPsbt,
 } from '../signing/bitcoin-psbt';
 import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
@@ -103,6 +104,12 @@ export const MIN_FEE_RATE = 0.1;
 
 /** wallet-api's fee rates are multiples of this, in sat/vB (0.1, the step of the relay fees of Bitcoin Core 29.1). */
 export const FEE_RATE_STEP = 0.1;
+
+/**
+ * The incremental relay fee of Bitcoin Core since 29.1, in sat/vB (100 sat/kvB): what a replacement pays for its own
+ * size on top of the fee of the transaction it replaces (wallet-api's `INCREMENTAL_RELAY_SAT_PER_VB`).
+ */
+export const INCREMENTAL_RELAY_FEE_RATE = 0.1;
 
 /** Steps of {@link FEE_RATE_STEP} per sat/vB. */
 const FEE_RATE_STEPS_PER_SAT = 10;
@@ -677,8 +684,10 @@ export class BitcoinSend {
   /**
    * Prepares the cancellation of the wallet's unconfirmed payment `txid` on wallet-api (feature `bitcoinCancel`) and
    * verifies it on this device ({@link verifyBitcoinCancelPrepare}): wallet-api decides whether the payment can be
-   * cancelled, builds the replacement and its fee; this device only checks that it spends the wallet's own coins and
-   * pays them back to the wallet. When the device refuses it, it is released on wallet-api before the error is thrown.
+   * cancelled, builds the replacement and its fee; this device checks that it spends the wallet's own coins and pays
+   * them back to the wallet, and, once wallet-api sends the signed payment, proves that payment's fee and size
+   * (`replaced`) and the replacement rules against it. When the device refuses it, it is released on wallet-api before
+   * the error is thrown.
    * Only with `keys`: a public-only account throws `async-signer` (wallet-api names no derivation for a cancellation).
    * A refusal of wallet-api is its `ApiException` (read it with `walletApiRefusal`).
    */
@@ -699,7 +708,9 @@ export class BitcoinSend {
       await this.release(prepare.prepareId);
       throw error;
     }
-    return { blockchain: this.blockchain, prepare, summary };
+    // Proven by verifyBitcoinCancelPrepare already, so this cannot throw any more.
+    const replaced = replacedBitcoinPayment(prepare, summary);
+    return { blockchain: this.blockchain, prepare, summary, ...(replaced ? { replaced } : {}) };
   }
 
   /**
@@ -983,6 +994,12 @@ export function verifyBitcoinPrepare(
  * refund, fee, total, fee rate or vsize differ from what the PSBT proves. Money can only go back to this wallet; the
  * fee is wallet-api's (the replacement rules decide it) and is shown to the user before signing; `maxFee` adds an
  * absolute cap of this device, as for a payment.
+ *
+ * When wallet-api sends the signed payment (`originalTransaction`), the payment is proven ({@link
+ * replacedBitcoinPayment}) and the cancellation must also keep the replacement rules against it: `originalFee` is the
+ * proven fee, the fee is at least that fee plus {@link INCREMENTAL_RELAY_FEE_RATE} for the cancellation's largest
+ * vsize, and its fee rate is above the payment's. An upper limit of the fee from the proven payment is the caller's
+ * (it needs the current fast rate; `PreparedBitcoinCancel.replaced` gives what it needs, `maxFee` applies it).
  */
 export function verifyBitcoinCancelPrepare(
   keys: KeyRing,
@@ -1052,10 +1069,52 @@ export function verifyBitcoinCancelPrepare(
     fail('The fee does not fit the reported fee rate');
   }
   if (tenfoldFee <= (stepCount - 1n) * BigInt(prepare.vsize)) fail('The reported fee rate is higher than the fee pays');
+  // The payment it replaces, when wallet-api sent its signed transaction: proven here (replacedBitcoinPayment), and the
+  // reported `originalFee` must be the proven one.
+  const replaced = replacedBitcoinPayment(prepare, summary);
+  if (replaced !== undefined) {
+    if (replaced.fee !== toSats(prepare.originalFee, 'originalFee')) {
+      fail(`The reported fee of the payment differs from its proven fee of ${replaced.fee} sat`);
+    }
+    // The replacement rules (BIP 125 rules 3 and 4, as Bitcoin Core applies them) for the largest size the
+    // cancellation can have: at least the payment's fee plus the incremental relay fee for its own size.
+    const incremental = BigInt(Math.round(INCREMENTAL_RELAY_FEE_RATE * FEE_RATE_STEPS_PER_SAT));
+    const perSat = BigInt(FEE_RATE_STEPS_PER_SAT);
+    const required = replaced.fee + (incremental * BigInt(vsize.max) + perSat - 1n) / perSat;
+    if (summary.fee < required) {
+      fail(
+        `The fee of ${summary.fee} sat is below ${required} sat: the payment's ${replaced.fee} sat plus ${INCREMENTAL_RELAY_FEE_RATE} sat/vB for ${vsize.max} vB`,
+      );
+    }
+    // And a higher fee rate than the payment's (Bitcoin Core's feerate rule), for the largest sizes of both: never
+    // stricter than what wallet-api prices from the payment's real size.
+    if (summary.fee * BigInt(replaced.maxVsize) <= replaced.fee * BigInt(vsize.max)) {
+      fail('The fee rate is not above the fee rate of the payment');
+    }
+  }
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {
     fail(`The fee of ${summary.fee} sat exceeds the limit of ${expected.maxFee} sat`);
   }
   return summary;
+}
+
+/**
+ * The payment a cancellation replaces, proven on this device from `originalTransaction` of wallet-api's answer and the
+ * input amounts the replacement's PSBT proves ({@link proveReplacedBitcoinPayment}): its fee and its vsize. Undefined
+ * when wallet-api sent no `originalTransaction`; then nothing about the payment is proven and `originalFee` is
+ * wallet-api's word only. Throws `cancel-mismatch` for a transaction that is not the payment, does not spend exactly
+ * the inputs of the replacement, or that the wallet did not sign (a P2WPKH witness of each input's own key with a valid
+ * SIGHASH_ALL signature).
+ */
+export function replacedBitcoinPayment(
+  prepare: Pick<WalletBitcoinCancelPrepare, 'originalTransaction' | 'replacesTxid'>,
+  summary: Pick<BitcoinPsbtSummary, 'inputs'>,
+): ReplacedBitcoinPayment | undefined {
+  if (prepare.originalTransaction === undefined || prepare.originalTransaction === null) return undefined;
+  if (typeof prepare.originalTransaction !== 'string') {
+    throw new WalletError('cancel-mismatch', 'The replaced payment is no transaction');
+  }
+  return proveReplacedBitcoinPayment(prepare.originalTransaction, prepare.replacesTxid, summary.inputs);
 }
 
 /** A cancellation checked on this device: what the review shows and what is signed. */
@@ -1064,6 +1123,11 @@ export interface PreparedBitcoinCancel {
   prepare: WalletBitcoinCancelPrepare;
   /** Decoded from the PSBT on this device. */
   summary: BitcoinPsbtSummary;
+  /**
+   * The payment it replaces, proven on this device ({@link replacedBitcoinPayment}): its fee and vsize. Absent while
+   * wallet-api sends no `originalTransaction`.
+   */
+  replaced?: ReplacedBitcoinPayment;
 }
 
 /**

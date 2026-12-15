@@ -982,10 +982,15 @@ export interface WalletBitcoinCancelPrepare {
   feeRate: number;
   /** Upper bound of the virtual size of the signed replacement. */
   vsize: number;
-  /** Satoshis; the fee of the payment it cancels. */
+  /** Satoshis; the fee of the payment it cancels (wallet-api's word; `@dfx.swiss/wallet` proves it from `originalTransaction`). */
   originalFee: number;
   /** Satoshis; what the payment it cancels pays to its destination. */
   originalAmount: number;
+  /**
+   * The signed transaction of the payment it cancels, hex, as it was submitted; its txid is `replacesTxid`. Optional:
+   * a wallet-api before DFXswiss/wallet-api#173 does not send it.
+   */
+  originalTransaction?: string;
   totalInput: number;
   inputs: WalletBitcoinPrepareInput[];
   /** The one output, to `refundAddress`. */
