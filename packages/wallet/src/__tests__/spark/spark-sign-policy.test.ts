@@ -259,7 +259,8 @@ describe('Spark sign policy: Breez signer', () => {
 // --- Lightning address (wallet-api docs/lightning-address.md, section 4) ------------------------------------------
 
 const IDENTITY = OWN.identityPublicKey;
-const OTHER = vectors.vectors[1];
+/** The Lightning-address vector of another wallet (`OTHER` above is that identity as bytes). */
+const PEER = vectors.vectors[1];
 const OTHER_DOMAIN = vectors.vectors[4];
 const text = (...fields: string[]) => fields.join('\n');
 /** The register message of the device's own name, domain and description with a fresh timestamp. */
@@ -284,7 +285,7 @@ const OTHER_LNURL_MESSAGES: [string, string][] = [
   ['metadata', text('breez-lnurl:v2', 'metadata', OWN.domain, IDENTITY, String(NOW_S))],
   [
     'transfer-from',
-    text('breez-lnurl:v2', 'transfer-from', OWN.domain, OWN.name, IDENTITY, OTHER.identityPublicKey, String(NOW_S)),
+    text('breez-lnurl:v2', 'transfer-from', OWN.domain, OWN.name, IDENTITY, PEER.identityPublicKey, String(NOW_S)),
   ],
   [
     'transfer-to',
@@ -293,7 +294,7 @@ const OTHER_LNURL_MESSAGES: [string, string][] = [
       'transfer-to',
       OWN.domain,
       OWN.name,
-      OTHER.identityPublicKey,
+      PEER.identityPublicKey,
       IDENTITY,
       OWN.descriptionHash,
       String(NOW_S),
@@ -303,7 +304,7 @@ const OTHER_LNURL_MESSAGES: [string, string][] = [
   ['a register from before v2', `${OWN.name}-${NOW_S}`],
   ['an unregister from before v2', `unregister:${OWN.name}-${NOW_S}`],
   ['a recover or metadata read from before v2', `${IDENTITY}-${NOW_S}`],
-  ['a transfer from before v2', `transfer:${OWN.name}-${OTHER.identityPublicKey}`],
+  ['a transfer from before v2', `transfer:${OWN.name}-${PEER.identityPublicKey}`],
 ];
 
 /** Every LNURL message form, the register included. */
@@ -341,10 +342,10 @@ describe('Spark sign policy: the register message of the job address', () => {
     ['another domain with the name and description of that domain', OTHER_DOMAIN_REGISTER, 'message-domain'],
     [
       'the name of another identity',
-      text('breez-lnurl:v2', 'register', OWN.domain, OTHER.name, OTHER.descriptionHash, String(NOW_S)),
+      text('breez-lnurl:v2', 'register', OWN.domain, PEER.name, PEER.descriptionHash, String(NOW_S)),
       'message-name',
     ],
-    ['another description', REGISTER.replace(OWN.descriptionHash, OTHER.descriptionHash), 'message-description'],
+    ['another description', REGISTER.replace(OWN.descriptionHash, PEER.descriptionHash), 'message-description'],
     ['a stale timestamp', REGISTER.replace(String(NOW_S), String(NOW_S - 601)), 'message-timestamp'],
     ['a future timestamp', REGISTER.replace(String(NOW_S), String(NOW_S + 601)), 'message-timestamp'],
     ['a final line end', `${REGISTER}\n`, 'message-format'],
