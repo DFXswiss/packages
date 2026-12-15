@@ -9,6 +9,7 @@ import {
   newPassphraseKdf,
   withArgon2idOutput,
 } from '../encrypted-secret/passphrase';
+import { InvalidWalletNameError } from '../passkey/errors';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { PasswordWallet, PasswordWalletDeps } from '../password-wallet/password-wallet';
 import { base64UrlEncode, utf8ToBytes, wipeBytes } from '../util/bytes';
@@ -69,6 +70,17 @@ export async function deriveEmailLoginProof(input: {
   });
 }
 
+/**
+ * The wallet name of an e-mail registration: `normalizeWalletName` (trimmed, at most 64 UTF-8 bytes, no control, line
+ * separator or bidi character) and, as wallet-api's `register` checks it (400 `WalletNameInvalid`), no character of
+ * Unicode category C at all (also no format character such as a zero-width joiner). `InvalidWalletNameError` otherwise.
+ */
+function emailWalletName(name: unknown): string {
+  const normalized = normalizeWalletName(name);
+  if (/\p{C}/u.test(normalized)) throw new InvalidWalletNameError('must not contain control or format characters');
+  return normalized;
+}
+
 /** What {@link EmailPasswordWallet} needs: the same as a {@link PasswordWallet}, whose instances it makes. */
 export type EmailPasswordWalletDeps = PasswordWalletDeps;
 
@@ -119,7 +131,7 @@ export class EmailPasswordWallet {
   async register(input: { email: string; password: string; walletName?: string }): Promise<EmailWalletSignIn> {
     checkNewPassword(input.password);
     const email = normalizeEmail(input.email);
-    const walletName = input.walletName === undefined ? undefined : normalizeWalletName(input.walletName);
+    const walletName = input.walletName === undefined ? undefined : emailWalletName(input.walletName);
     const kdf = newPassphraseKdf({ ...this.deps.kdf, random: this.deps.random?.bytes });
     const loginProof = await this.proof(input.password, kdf);
     const session = await this.deps.api.emailRegister({

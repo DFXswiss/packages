@@ -246,6 +246,12 @@ describe('EmailPasswordWallet.register', () => {
     await expect(email.register({ email: EMAIL, password: PASSWORD, walletName: ' ' })).rejects.toBeInstanceOf(
       InvalidWalletNameError,
     );
+    // wallet-api's rule (400 `WalletNameInvalid`): no character of category C, also no zero-width joiner or soft hyphen.
+    for (const walletName of ['A\u200dB', 'Soft\u00adhyphen', 'Private\ue000']) {
+      await expect(email.register({ email: EMAIL, password: PASSWORD, walletName })).rejects.toMatchObject({
+        code: 'invalid-wallet-name',
+      });
+    }
     expect(server.requests).toHaveLength(0);
     expect(argon.outputs).toHaveLength(0);
   });
