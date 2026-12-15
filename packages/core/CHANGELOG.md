@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.26...@dfx.swiss/core@1.0.0-beta.27) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
 # [1.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.0.0-beta.25...@dfx.swiss/core@1.0.0-beta.26) (2026-12-15)
 
 ### Features
