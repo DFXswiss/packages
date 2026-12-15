@@ -196,6 +196,81 @@ describe('BitcoinSend with a passkey gate', () => {
   });
 });
 
+describe('BitcoinSend signs nothing without the gate', () => {
+  const KEYS = () => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+
+  function gated(gate: TransactionConfirmer = async () => CONFIRMATION, signer?: { signPsbt: jest.Mock }) {
+    const api = fakeApi();
+    const send = new BitcoinSend({
+      api: api as unknown as WalletApi,
+      ...(signer ? { account: KEYS(), signer } : { keys: KEYS() }),
+      token: 'session',
+      confirmTransaction: gate,
+    } as ConstructorParameters<typeof BitcoinSend>[0]);
+    return { api, send };
+  }
+
+  // The stand-in PSBT is no transaction: an attempt that passed the gate check fails later, with another code.
+  const codeOf = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return (error as { code?: string }).code ?? 'other';
+    }
+    return 'signed';
+  };
+
+  it('refuses to sign a payment the gate did not confirm, and signs a confirmed one once', async () => {
+    const { send } = gated();
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+    await send.transactionConfirmation(prepared());
+    expect(codeOf(() => send.sign(prepared()))).not.toBe('confirmation-required');
+    // One signature per ceremony: the success was taken by the attempt above.
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
+  it('binds the success to the prepareId and the txid of the confirmed payment', async () => {
+    const { send } = gated();
+    await send.transactionConfirmation(prepared());
+    const other = prepared();
+    other.prepare = { ...other.prepare, prepareId: '88888888-8888-4888-8888-888888888888' };
+    expect(codeOf(() => send.sign(other))).toBe('confirmation-required');
+    const changed = prepared();
+    changed.prepare = { ...changed.prepare, txid: 'cd'.repeat(32) };
+    expect(codeOf(() => send.sign(changed))).toBe('confirmation-required');
+  });
+
+  it('signs nothing after a failed or cancelled gate, also when sign is called directly', async () => {
+    const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    const { api, send } = gated(async () => Promise.reject(cancelled));
+    await expect(send.transactionConfirmation(prepared())).rejects.toBe(cancelled);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+    expect(codeOf(() => send.sign(prepared()))).toBe('confirmation-required');
+  });
+
+  it('counts a confirmation of this device alone (the gate answers none) as the gate success', async () => {
+    const { send } = gated(async () => undefined);
+    await expect(send.transactionConfirmation(prepared())).resolves.toBeUndefined();
+    expect(codeOf(() => send.sign(prepared()))).not.toBe('confirmation-required');
+  });
+
+  it('asks no signer before the gate succeeded (signAsync with a signer)', async () => {
+    const signer = { signPsbt: jest.fn() };
+    const { send } = gated(undefined, signer);
+    await expect(send.signAsync(prepared())).rejects.toMatchObject({ code: 'confirmation-required' });
+    expect(signer.signPsbt).not.toHaveBeenCalled();
+    await send.transactionConfirmation(prepared());
+    const error = (await send.signAsync(prepared()).catch((caught: unknown) => caught)) as { code?: string };
+    expect(error.code).not.toBe('confirmation-required');
+    await expect(send.signAsync(prepared())).rejects.toMatchObject({ code: 'confirmation-required' });
+  });
+
+  it('checks nothing without a gate', () => {
+    const send = new BitcoinSend({ api: fakeApi() as unknown as WalletApi, keys: KEYS(), token: 'session' });
+    expect(codeOf(() => send.sign(prepared()))).not.toBe('confirmation-required');
+  });
+});
+
 describe('WalletApiAuth passkey confirmation of a payment', () => {
   const CREDENTIAL = new Uint8Array([9, 9, 9]);
   const assertion = {

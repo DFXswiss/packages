@@ -423,6 +423,23 @@ remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `Pre
 `submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
 A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
 
+**Passkey confirmation of a transaction** (wallet-api feature `transactionPasskeyConfirmation`). With the option
+`confirmTransaction` (a `TransactionConfirmer`), `send()` and `cancelPayment()` run that gate after `confirm` said yes
+and before they sign. The gate is usually `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId },
+credentialId)`: `POST prepare/:prepareId/confirm/begin`, whose challenge wallet-api binds to this prepared payment, its
+txid, the account and the session, then one assertion of the session's passkey with user verification, PRF output wiped
+and no PRF results sent. Its answer goes with every attempt of `submit` as `confirmation`. While wallet-api's feature is
+off the begin answers 403 `WalletFeatureDisabled`; a gate may then confirm with `WalletApiAuth.deviceConfirmation()` (a
+ceremony of this device alone) and answer `undefined`. A rejected gate releases the prepared payment and signs nothing.
+With a gate, `sign` and `signAsync` sign only a payment whose gate succeeded on the same instance (same `prepareId` and
+`txid`), once per success; every other signature is `confirmation-required`. Another flow that signs a prepared payment
+(for example a speed-up) calls the gate with one line, `const confirmation = await send.transactionConfirmation(prepared)`,
+then `send.sign(prepared)` and `send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`.
+`BitcoinSubmitError.confirmation` keeps the confirmation: `send.submit(error.prepared, error.signed, { confirmation:
+error.confirmation })` resubmits the same signed payment without a second ceremony. wallet-api's refusals
+`TransactionConfirmationRequired` and `TransactionConfirmationInvalid` (nothing queued) release the prepared payment.
+The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
+
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
 and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:

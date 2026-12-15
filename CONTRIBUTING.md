@@ -204,7 +204,8 @@ CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
    `transactionPasskeyConfirmation`) is the same passkey ceremony for a PRF session and a password
    session: a password session does not take its password for it while the wallet is open. This
    differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
-   the password") for this confirmation only; the ceremony opens no secret and asks no PRF output.
+   the password") for this confirmation only; the ceremony opens no secret and uses no PRF output (any
+   PRF output an authenticator returns is wiped at once and never sent).
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.

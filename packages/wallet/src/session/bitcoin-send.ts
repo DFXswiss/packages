@@ -270,6 +270,11 @@ export class BitcoinSend {
   readonly blockchain: WalletBitcoinBlockchain;
   /** `prepareId`s with an attempt whose outcome is unknown: a later 4xx for them proves nothing. */
   private readonly unknownOutcomes = new Set<string>();
+  /**
+   * With a passkey gate (`confirmTransaction`): the prepared payments the gate confirmed and that are not signed yet,
+   * `prepareId` → `txid`. `sign` and `signAsync` sign only such a payment, once.
+   */
+  private readonly confirmedPayments = new Map<string, string>();
   private readonly accountKeys: BitcoinAccountKeys;
 
   constructor(private readonly options: BitcoinSendOptions) {
@@ -393,28 +398,51 @@ export class BitcoinSend {
    * wallet-api (for example a speed-up) calls it the same way:
    * `const confirmation = await send.transactionConfirmation(prepared)`, then signs and passes
    * `{ confirmation }` to {@link submit}. `undefined` without a gate. When the gate rejects, the prepared payment is
-   * released on wallet-api and the rejection is thrown: nothing may be signed then.
+   * released on wallet-api and the rejection is thrown: nothing may be signed then. With a gate, {@link sign} and
+   * {@link signAsync} sign only a payment whose gate succeeded on this instance (same `prepareId` and `txid`), once:
+   * every other signature is `confirmation-required`.
    */
   async transactionConfirmation(
     prepared: SubmittableBitcoinPayment,
   ): Promise<WalletTransactionConfirmation | undefined> {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
+    let confirmation: WalletTransactionConfirmation | undefined;
     try {
-      return await gate(prepared);
+      confirmation = await gate(prepared);
     } catch (error) {
       await this.release(prepared.prepare.prepareId);
       throw error;
     }
+    this.confirmedPayments.set(prepared.prepare.prepareId, prepared.prepare.txid);
+    return confirmation;
+  }
+
+  /**
+   * With a passkey gate: takes the gate's success for exactly this prepared payment (one signature per success), and
+   * refuses with `confirmation-required` when there is none. Without a gate nothing is checked.
+   */
+  private takeConfirmation(prepared: SubmittableBitcoinPayment): void {
+    if (!this.options.confirmTransaction) return;
+    const { prepareId, txid } = prepared.prepare;
+    if (this.confirmedPayments.get(prepareId) !== txid) {
+      throw new WalletError(
+        'confirmation-required',
+        'This payment was not confirmed with the passkey: run transactionConfirmation() first',
+      );
+    }
+    this.confirmedPayments.delete(prepareId);
   }
 
   /**
    * Signs the verified PSBT locally with `keys`; the signed transaction must have the prepared txid. With a `signer`
-   * it throws `async-signer`: use {@link signAsync}.
+   * it throws `async-signer`: use {@link signAsync}. With a passkey gate only after its success for this payment
+   * ({@link transactionConfirmation}), else `confirmation-required`.
    */
   sign(prepared: SubmittableBitcoinPayment): SignedBitcoinTransaction {
     if (!this.options.keys)
       throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
+    this.takeConfirmation(prepared);
     return checkTxid(prepared, signBitcoinPsbt(this.options.keys, prepared.prepare.psbt, this.options.scan));
   }
 
@@ -426,6 +454,7 @@ export class BitcoinSend {
   async signAsync(prepared: PreparedBitcoinSend): Promise<SignedBitcoinTransaction> {
     const { keys, signer, scan } = this.options;
     if (keys) return this.sign(prepared);
+    this.takeConfirmation(prepared);
     const psbt = prepared.prepare.psbt;
     const described = describeBitcoinPsbtKeys(this.accountKeys, psbt, scan);
     const signedPsbt = await (signer as BitcoinPsbtSigner).signPsbt(psbt, {
