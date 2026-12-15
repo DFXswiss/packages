@@ -135,7 +135,10 @@ export interface PasswordWalletDeps {
   regtestEnvs?: readonly WalletEnv[];
   /** Runs Argon2id; default in this thread (`nobleArgon2id`). An app may pass one that runs in its own worker. */
   argon2id?: Argon2idFunction;
-  /** Parameters of new slots; default 64 MiB and 3 passes. Values below wallet-api's floor are refused. */
+  /**
+   * Parameters of new slots; default 64 MiB and 3 passes. Values below wallet-api's floor are refused (`kdf-too-weak`),
+   * and so is a memory above 256 MiB (`invalid-kdf`, `PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`).
+   */
   kdf?: { memoryKiB?: number; iterations?: number };
   /** Injectable randomness of the format, for tests only. */
   random?: EncryptedSecretRandom;
@@ -392,8 +395,23 @@ export class PasswordWallet {
   }
 
   /**
+   * Whether wallet-api offers wallet management: false only when `features.walletManagement` of `GET /wallet/config`
+   * says so. An older wallet-api without `features`, a feature list without the switch and a config that cannot be read
+   * count as offered, so the wallet list is asked as before: a password change must never leave out a private key that
+   * wallet-api holds (409 `PassphraseSlotsMismatch`).
+   */
+  private async walletManagementOffered(): Promise<boolean> {
+    try {
+      return (await this.deps.api.config()).features?.walletManagement !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
    * Every secret of the account with a passphrase slot: the wallet seed, the imported seeds, and the private-key wallets
-   * (wallet management; skipped while its switch is off).
+   * (wallet management; not asked while wallet-api's config switches it off, and skipped on its 403
+   * `WalletFeatureDisabled`). The imported seeds are always read: wallet-api answers them whatever the app shows.
    */
   private async protectedSecrets(): Promise<ProtectedSecret[]> {
     const { token } = this.session;
@@ -406,6 +424,7 @@ export class PasswordWallet {
     for (const seed of (await this.deps.api.importedSeeds(token)).items) {
       add(seed.id, 'imported-seed', seed.slots as EncryptedSlot[]);
     }
+    if (!(await this.walletManagementOffered())) return secrets;
     try {
       for (const wallet of (await this.deps.api.wallets(token)).items) {
         if (wallet.kind === 'private-key' && wallet.secret) {

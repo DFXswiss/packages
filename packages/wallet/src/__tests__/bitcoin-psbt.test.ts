@@ -10,6 +10,7 @@ jest.mock('@scure/btc-signer', () => {
 import { KeyRing } from '../derivation/keyring';
 import {
   bitcoinOutputScript,
+  bitcoinPsbtTxid,
   btcSignerNetwork,
   buildBitcoinSendPsbt,
   describeBitcoinPsbt,
@@ -158,6 +159,15 @@ function singleInputPsbt(previous: { txid: string; raw: Uint8Array }, witnessAmo
   tx.addOutputAddress(DESTINATION, 49_000n, btcSignerNetwork('regtest'));
   return tx.toPSBT(0);
 }
+
+describe('bitcoinPsbtTxid', () => {
+  it('computes the txid of the signed transaction from the unsigned PSBT (independent signer as known answer)', () => {
+    expect(bitcoinPsbtTxid(ownPsbt())).toBe(OWN_PSBT_TXID);
+    expect(bitcoinPsbtTxid(base64.encode(ownPsbt()))).toBe(OWN_PSBT_TXID);
+    expect(bitcoinPsbtTxid(ownPsbt())).toBe(signBitcoinPsbt(regtestRing(), ownPsbt()).txid);
+    expectWalletError(() => bitcoinPsbtTxid('not base64!'), 'invalid-psbt');
+  });
+});
 
 describe('signBitcoinPsbt', () => {
   afterEach(() => jest.restoreAllMocks());

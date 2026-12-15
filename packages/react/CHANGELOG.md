@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.12.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.28...@dfx.swiss/react@1.12.0-beta.29) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
+# [1.12.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.27...@dfx.swiss/react@1.12.0-beta.28) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.26...@dfx.swiss/react@1.12.0-beta.27) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [1.12.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.25...@dfx.swiss/react@1.12.0-beta.26) (2026-12-15)
+
+### Features
+
+- **core,react:** add the KYC step TaxResidence ([fcfe145](https://github.com/DFXswiss/packages/commit/fcfe1456d96bb536261b57257142a22e181473c4))
+
 # [1.12.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.12.0-beta.24...@dfx.swiss/react@1.12.0-beta.25) (2026-12-15)
 
 ### Bug Fixes

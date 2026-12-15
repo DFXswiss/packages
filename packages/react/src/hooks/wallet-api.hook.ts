@@ -10,6 +10,7 @@ import {
   WalletList,
   WalletListEntry,
   WalletListQuery,
+  WalletNameRequest,
   WalletPortfolio,
   WalletPortfolioHistory,
   WalletPrivateKeyWalletRequest,
@@ -19,6 +20,8 @@ import {
   WalletSeedPasswordResponse,
   WalletSeedRequest,
   WalletSeedState,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -67,13 +70,14 @@ import {
   WalletImportedSeedList,
   WalletImportedSeedRequest,
   WalletSessionReloadSecret,
+  WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
 
 /** wallet-api (`/v1/wallet/*`) for the passkey wallet screens. */
 export interface WalletApiInterface {
-  /** The families the app shows (`GET wallet/config`, public). */
+  /** The families and feature switches the app shows (`GET wallet/config`, public); see `isWalletFeatureEnabled`. */
   getConfig: () => Promise<WalletConfig>;
   /** Current prices of the configured source (`GET wallet/prices`, public), e.g. `{ bitcoin: { chf, eur, usd } }`. */
   getPrices: () => Promise<WalletApiPrices>;
@@ -124,6 +128,16 @@ export interface WalletApiInterface {
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
+   * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
+   * ceremony with `@dfx.swiss/wallet` (`WalletApiAuth.transactionConfirmation` does both); its answer goes to the submit
+   * as `confirmation`.
+   */
+  beginBitcoinConfirmation: (
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+  ) => Promise<WalletTransactionConfirmationBeginResponse>;
   /**
    * Prepares the replacement that cancels an unconfirmed payment of the account (`POST outgoing/:txid/cancel`, feature
    * `bitcoinCancel`); verify and sign it with `@dfx.swiss/wallet` (`BitcoinSend.prepareCancel` does both), then submit.
@@ -176,6 +190,15 @@ export interface WalletApiInterface {
   addWalletSlot: (id: string, slot: WalletSlotRequest) => Promise<WalletEncryptedSlot>;
   deleteWalletSlot: (id: string, slotId: string) => Promise<void>;
   deleteWallet: (id: string) => Promise<void>;
+  /**
+   * Sets or clears (`name: null`) the name of an `address` or `xpub` wallet (`POST wallet/wallets/:id/name`, switch
+   * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
+   */
+  renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
+  /** The settings of the account, its display currency (`GET wallet/settings`, switch `walletSettings`). */
+  getWalletSettings: () => Promise<WalletSettings>;
+  /** Changes the display currency (`POST wallet/settings`) and answers the settings after the change. */
+  saveWalletSettings: (request: WalletSettingsRequest) => Promise<WalletSettings>;
   /** The link of the DFX account for the merged history (switch `dfxHistory`). */
   getDfxLink: () => Promise<WalletDfxLink>;
   /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
@@ -328,6 +351,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const beginBitcoinConfirmation = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<WalletTransactionConfirmationBeginResponse>({
+        url: WalletApiUrl.bitcoinConfirmBegin(blockchain, prepareId),
+        method: 'POST',
+      }),
     [sessionCall],
   );
 
@@ -489,6 +521,23 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const renameWallet = useCallback(
+    (id: string, request: WalletNameRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getWalletSettings = useCallback(
+    () => sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const saveWalletSettings = useCallback(
+    (request: WalletSettingsRequest) =>
+      sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getDfxLink = useCallback(
     () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
     [sessionCall],
@@ -588,6 +637,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   return useMemo(
     () => ({
+      renameWallet,
+      getWalletSettings,
+      saveWalletSettings,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -633,6 +685,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      beginBitcoinConfirmation,
       prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,
@@ -642,6 +695,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       deleteImportedSeedSlot,
     }),
     [
+      renameWallet,
+      getWalletSettings,
+      saveWalletSettings,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -687,6 +743,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      beginBitcoinConfirmation,
       prepareBitcoinCancel,
       registerBitcoinDescriptor,
       getImportedSeeds,

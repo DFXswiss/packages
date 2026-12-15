@@ -423,6 +423,50 @@ remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `Pre
 `submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
 A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
 
+**Passkey confirmation of a transaction** (wallet-api feature `transactionPasskeyConfirmation`). With the option
+`confirmTransaction` (a `TransactionConfirmer`), `send()` and `cancelPayment()` run that gate after `confirm` said yes
+and before they sign. Before it runs the gate, `BitcoinSend` computes the txid of the checked PSBT on this device
+(`bitcoinPsbtTxid`; another txid than the prepared one is `txid-mismatch`, released, nothing signed) and hands the gate
+`{ blockchain, prepareId, txid }`. The gate is usually
+`WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId, txid }, credentialId)`:
+`POST prepare/:prepareId/confirm/begin`, then one assertion of the session's passkey with user verification and without
+the PRF extension: the authenticator evaluates no PRF, so a passkey without PRF confirms exactly like one with it, and
+no PRF output exists to read, keep or send. Before the ceremony it checks that the begin names this `prepareId` and this `txid` and
+that the challenge is 64 bytes whose last 32 bytes are `transactionConfirmationDigest(payment)`: SHA-256 of the UTF-8
+text `dfx-wallet-transaction-confirmation:v1`, blockchain, lower-case `prepareId` and lower-case txid, joined by `\n`
+(as wallet-api builds it). Otherwise it is `confirmation-mismatch`, no ceremony runs, and `BitcoinSend` releases the
+payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
+without it `transactionConfirmation` and `deviceConfirmation` are `credential-required` before anything is sent. Its
+answer goes with every attempt of `submit` as `confirmation`. While wallet-api's feature is off the begin answers 403
+`WalletFeatureDisabled`; a gate may then confirm with `WalletApiAuth.deviceConfirmation(credentialId)` (a ceremony of
+this device alone, pinned to that passkey, also without the PRF extension) and answer `undefined`. A rejected gate
+releases the prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a payment whose gate
+succeeded on the same instance (same `prepareId` and `txid`), once per success; every other signature is
+`confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
+payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
+that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
+its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
+success of the same payment. Another flow that signs a prepared payment (for example a speed-up) calls the gate with one line,
+`const confirmation = await send.transactionConfirmation(prepared)`, then `send.sign(prepared)` and
+`send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`. `BitcoinSubmitError.confirmation` keeps the
+confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
+payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
+`TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
+submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal.
+The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
+`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
+own here: its client confirms after the review with
+`WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
+where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
+checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirmation: while wallet-api's
+`transactionPasskeyConfirmation` is on, wallet-api refuses every Spark send, `POST spark/send` and
+`POST spark/send/:id/signature` answer 403 `TransactionConfirmationRequired` and store nothing, so `send()` throws that
+refusal (wallet-api README, "Transaction confirmation"). When the feature is switched on after the send was prepared,
+`send()` has already signed the transfer on this device when the signature route answers 403: the signed transfer is
+only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
+publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device. `LoginAutoSigner`
+signs the DFX login text only and moves no value.
+
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
 and whether a retry can succeed. The client shows what wallet-api answers and keeps no payment state of its own:
@@ -651,8 +695,12 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (`POST /v1/wallet/seed`), checks that the stored slot opens, and returns the `KeyRing`. Passwords have at least
   `PASSWORD_MIN_LENGTH` (10) characters.
 - The slot key is Argon2id of the password (Unicode NFKC, UTF-8) with `{ memoryKiB, iterations, parallelism: 1, salt }`
-  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused), imported at once as a
-  non-extractable AES-256-GCM key. The slot's associated data is
+  (default 64 MiB, 3 passes, a random 16-byte salt; below wallet-api's floor is refused, `kdf-too-weak`), imported at
+  once as a non-extractable AES-256-GCM key. A new slot asks for at most 256 MiB
+  (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`, `checkNewPassphraseKdf`; more is `invalid-kdf`, as wallet-api refuses it),
+  so a phone or a browser extension can unlock it; a stored slot of up to 1 GiB, the former ceiling, still opens, but
+  until the next password change no further secret (an import or a private-key wallet) can be wrapped under its key
+  (`invalid-kdf`). The slot's associated data is
   `dfx.swiss/encrypted-secret|v1|slot|<purpose>|<account>|<secret id>|<slot id>|passphrase|<kdf>`, where `<kdf>` is the
   JSON of the parameters without white space in the order `name, version, memoryKiB, iterations, parallelism, salt`.
 - `unlock(password)` opens the data key as a non-extractable `CryptoKey` and keeps it with the password key in memory;
@@ -664,7 +712,10 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   and of every private-key wallet with a passphrase slot under the new password, asks the passkey for the step-up
   assertion (`assert` gets the request options) only after every slot opened, and sends all new slots at once
   (`POST /v1/wallet/seed/password`). Objects made with the old key (`ImportedWallets`, `WalletManagement`) are made
-  again with `slotKey()`. There is no reset of a lost password.
+  again with `slotKey()`. There is no reset of a lost password. It reads the imported seeds always and the wallet list
+  (`GET /v1/wallet/wallets`) only while `features.walletManagement` of `GET /v1/wallet/config` is not `false`: an
+  older wallet-api without `features`, a list without the switch or a config that cannot be read count as on (a 403
+  `WalletFeatureDisabled` of the list is still skipped), so no private key wallet-api holds is left out.
 - Argon2id runs in JavaScript (`@noble/hashes`: no WebAssembly, no network). It takes about a second on a desktop and
   several on a phone and occupies its thread; this package may start no `Worker` (wallet client rule). The derivation
   waits one task first, so a busy state can paint; an app that wants it off the main thread passes its own
@@ -700,7 +751,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
 before anything is sent:
 
-- `addAddresses(addresses)` and `addExtendedKey(key, scriptType?)` add watch-only wallets. `parseExtendedPublicKey`
+- `addAddresses(addresses, { name? })` and `addExtendedKey(key, scriptType?, { name? })` add watch-only wallets; with
+  wallet-api's switch `walletNames` the name is stored there with the wallet (it is ignored while the switch is off).
+  `parseExtendedPublicKey`
   takes an account key (depth 3) of the network, xpub/ypub/zpub or tpub/upub/vpub, with or without its origin (coin
   type of the network, account below 2^31; without an origin, its child number must be hardened), and the script type
   all its sources agree on. `looksLikePlaintextSecret` follows the plaintext guard of wallet-api's wallet routes: a WIF
@@ -708,9 +761,10 @@ before anything is sent:
   twelve or more words in a row whatever separates them (commas, numbering, one word per address entry, Han characters
   without separators) are refused here
   (`plaintext-secret-refused`, `extended-private-key`) and never sent.
-- `addDescriptor(descriptor)` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`, `sh(wpkh)`,
-  `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api takes them),
-  checked first by `parseAccountDescriptor`. A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
+- `addDescriptor(descriptor, { name? })` adds a watch-only wallet of a single-key account descriptor (`wpkh`, `tr`,
+  `sh(wpkh)`, `pkh` over `[origin]xpub/<0;1>/*` or `/0/*`, checksum optional, at most 300 characters as wallet-api
+  takes them), checked first by `parseAccountDescriptor`; `name` as for `addExtendedKey` (sent only when given, an xpub
+  wallet that exists already keeps its name). A SLIP-132 key in it (ypub/zpub, upub/vpub, as some wallets export) is
   sent as the xpub/tpub of the same key bytes with a new checksum (wallet-api, like Bitcoin Core, takes only those);
   the checksum of the input is checked as written
   (`plaintext-secret-refused`, `descriptor-checksum`, `descriptor-not-supported`, `extended-key-wrong-network`,
@@ -725,8 +779,12 @@ before anything is sent:
 - `addSeed({ mnemonic, passphrase?, name })` adds BIP-39 recovery words through the flow of `ImportedWallets.add`
   (encrypted here under the session's PRF or password key, four account descriptors registered). Pass `env` (and
   `regtestEnvs`) in the deps on regtest, as for `ImportedWallets`.
-- `list()` answers every wallet with the name this session can decrypt (watch-only wallets have none on wallet-api);
-  `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is not final.
+- `list()` answers every wallet with its name: a seed or private-key wallet's from its ciphertext when this session can
+  decrypt it, an `address` or `xpub` wallet's as wallet-api stores it (switch `walletNames`; null without one and
+  while the switch is off). `rename(id, name)` sets or clears (null) the name of an `address` or `xpub` wallet on
+  wallet-api; a refused name throws `invalid-wallet-name`, a seed or private-key wallet `wallet-name-not-supported`
+  (its name stays inside its ciphertext). `remove(id)` throws `wallet-payment-pending` while a payment of the wallet is
+  not final.
 
 `src/__tests__/secret-boundary.test.ts` runs all these flows through the real `WalletApi` and checks every request
 for passwords, derived keys, seed words, private keys and private extended keys, and for the field names wallet-api's
@@ -748,6 +806,15 @@ never a secret: `kind`, `watchOnly`, `canSend` (recovery words and a compressed 
 `wordCount` and `firstAddress` (the first BIP-84 receive address) of a seed, `firstAddress` and `scriptType` (`wpkh`
 or, uncompressed, `pkh`) of a WIF key, `keyShort` (first 8 and last 6 characters, without origin) and `scriptType`
 when known of a key or descriptor, `addressCount` and `firstAddress` of addresses.
+
+### Opaque history ids
+
+With wallet-api's switch `opaqueHistoryIds` every entry of the merged history has an opaque id (`h-` and 22 base64url
+characters) that does not reveal the txid, and every row of the Bitcoin and Ultra account answers (`history`,
+`outgoing`, `unresolvedPayment`) and both submit answers carry it as `historyId`. `BitcoinSend` hands these answers to
+the app unchanged (`account`, `receiveAccount`, `outcome`, `submit`, `send`, `cancelPayment`), so the app opens the
+entry of a payment with `WalletApi.historyEntry(historyId)`. Read `historyId` as optional: it is absent while the
+switch is off and from an older wallet-api; then the entry has its old id.
 
 ## Local storage
 

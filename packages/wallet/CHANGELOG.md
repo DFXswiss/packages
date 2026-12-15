@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.32...@dfx.swiss/wallet@1.0.0-beta.33) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
+# [1.0.0-beta.32](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.31...@dfx.swiss/wallet@1.0.0-beta.32) (2026-12-15)
+
+### Features
+
+- **wallet:** 256 MiB Argon2id ceiling for new password slots; docs: permanent RP ID and frozen derivations ([#326](https://github.com/DFXswiss/packages/issues/326)) ([20a0d6f](https://github.com/DFXswiss/packages/commit/20a0d6f9676d662b37251b99735afd692259aa3b))
+
+# [1.0.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.30...@dfx.swiss/wallet@1.0.0-beta.31) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** no wallet list request in a password change while wallet management is off ([#347](https://github.com/DFXswiss/packages/issues/347)) ([7124aa7](https://github.com/DFXswiss/packages/commit/7124aa72d339a1064f46f2e04cb295193fee3399))
+
+# [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.29...@dfx.swiss/wallet@1.0.0-beta.30) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.28...@dfx.swiss/wallet@1.0.0-beta.29) (2026-12-15)
 
 ### Bug Fixes
