@@ -411,7 +411,9 @@ over the reported vsize rounded up (neither lower nor higher). The fee is wallet
 When wallet-api sends the signed payment with the cancellation (`originalTransaction`), the device proves that payment
 instead of taking `originalFee` on wallet-api's word: the transaction must hash (without witnesses) to the payment's
 txid and spend exactly the inputs of the replacement, whose amounts the PSBT proves; its fee is those amounts minus its
-outputs and must be the reported `originalFee`. Its size is bounded from its witness-free bytes and one P2WPKH witness
+outputs and must be the reported `originalFee`. The wallet must have signed it: every input needs an empty scriptSig and
+a P2WPKH witness of the key of the output it spends, with a low-S SIGHASH_ALL signature over its BIP-143 digest with the
+proven amount, so wallet-api cannot name a transaction it made up with another fee. Its size is bounded from its witness-free bytes and one P2WPKH witness
 per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from the witnesses it carries. The
 cancellation must then keep the replacement rules against it: at least the payment's fee plus
 `INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`

@@ -74,7 +74,8 @@ export interface BitcoinPsbtOutput {
 
 export interface BitcoinPsbtSummary {
   network: BitcoinNetwork;
-  inputs: { txid: string; vout: number; amount: bigint; path: string }[];
+  /** `script`: the lowercase hex P2WPKH script of the spent output, proven by its previous transaction. */
+  inputs: { txid: string; vout: number; amount: bigint; path: string; script: string }[];
   outputs: BitcoinPsbtOutput[];
   /** Sum of the inputs minus the sum of the outputs, in satoshis. */
   fee: bigint;
@@ -426,6 +427,11 @@ interface PreviousTransaction {
   lockTime: number;
 }
 
+/** A transaction as `RawTx` decodes it, with its witnesses (one item list per input; absent without the segwit flag). */
+interface SignedTransaction extends PreviousTransaction {
+  witnesses?: Uint8Array[][];
+}
+
 /** An input as read from the raw PSBT by {@link readPsbtInputs}. */
 interface RawPsbtInput {
   /** Display (big-endian) order. */
@@ -768,46 +774,85 @@ function p2wpkhVsize(stripped: number, inputs: number, sig: number): number {
  *   payment (it spends every input of it, which also makes it a valid replacement) and the amount of every input of
  *   the payment is one the replacement's PSBT proves by the input's previous transaction;
  * - its fee is the sum of those amounts minus its outputs, and may not be negative;
+ * - the wallet signed it: every input has an empty scriptSig and a P2WPKH witness `[signature, public key]` whose
+ *   key is the one of the output it spends (`script` of `spent`, which the replacement's PSBT proves), and whose
+ *   signature is a low-S DER signature with SIGHASH_ALL, valid for the BIP-143 digest of the payment with the proven
+ *   amount. Otherwise wallet-api could name the txid of a transaction it made up that spends the wallet's outputs with
+ *   any fee;
  * - its vsize is bounded from its witness-free serialization ({@link ReplacedBitcoinPayment}).
  */
 export function proveReplacedBitcoinPayment(
   raw: string,
   txid: string,
-  spent: readonly { txid: string; vout: number; amount: bigint }[],
+  spent: readonly { txid: string; vout: number; amount: bigint; script: string }[],
 ): ReplacedBitcoinPayment {
   const fail = (message: string): never => {
     throw new WalletError('cancel-mismatch', message);
   };
-  let tx: PreviousTransaction | undefined;
+  let tx: SignedTransaction | undefined;
   try {
-    tx = RawTx.decode(hexToBytes(raw)) as unknown as PreviousTransaction;
+    tx = RawTx.decode(hexToBytes(raw)) as unknown as SignedTransaction;
   } catch {
     fail('The replaced payment is no transaction');
   }
-  const payment = tx as PreviousTransaction;
+  const payment = tx as SignedTransaction;
   const stripped = withoutWitness(payment);
   if (bytesToHex(sha256(sha256(stripped)).reverse()) !== txid.toLowerCase()) {
     fail(`The replaced payment is not transaction ${txid}`);
   }
-  const amounts = new Map(spent.map((input) => [`${input.txid.toLowerCase()}:${input.vout}`, input.amount]));
-  if (amounts.size !== spent.length || payment.inputs.length !== spent.length) {
+  const outputs = new Map(
+    spent.map((input) => [
+      `${input.txid.toLowerCase()}:${input.vout}`,
+      { amount: input.amount, script: hexToBytes(input.script) },
+    ]),
+  );
+  if (outputs.size !== spent.length || payment.inputs.length !== spent.length) {
     fail('The cancellation does not spend exactly the inputs of the payment');
   }
   let inputs = 0n;
   const seen = new Set<string>();
-  payment.inputs.forEach((input, i) => {
+  const previous = payment.inputs.map((input, i) => {
     const key = `${bytesToHex(input.txid)}:${input.index}`;
-    const amount = amounts.get(key);
-    if (amount === undefined || seen.has(key)) {
+    const output = outputs.get(key);
+    if (output === undefined || seen.has(key)) {
       fail(`Input ${i} of the payment is not an input of the cancellation; its amount cannot be verified`);
     }
     seen.add(key);
-    inputs += amount as bigint;
+    inputs += (output as { amount: bigint }).amount;
+    return output as { amount: bigint; script: Uint8Array };
   });
-  const outputs = payment.outputs.reduce((sum, output) => sum + output.amount, 0n);
-  if (outputs > inputs) fail('The payment pays out more than its inputs');
+  const paid = payment.outputs.reduce((sum, output) => sum + output.amount, 0n);
+  if (paid > inputs) fail('The payment pays out more than its inputs');
+  // The wallet signed it. Without this, wallet-api could name the txid of a transaction it made up that spends the
+  // same outputs with any fee, and the cancellation would have to outbid that fee.
+  let unsigned: Transaction | undefined;
+  try {
+    // Its scripts may be of any kind; `@scure/btc-signer` refuses only a version other than -1 to 3 (its option
+    // `allowUnknownVersion` refuses every version), which no payment of this wallet has.
+    unsigned = Transaction.fromRaw(stripped, {
+      allowUnknownInputs: true,
+      allowUnknownOutputs: true,
+      disableScriptCheck: true,
+    });
+  } catch {
+    fail(`The replaced payment has version ${payment.version}`);
+  }
+  payment.inputs.forEach((input, i) => {
+    const { amount, script } = previous[i];
+    if (input.finalScriptSig.length > 0) fail(`Input ${i} of the payment carries a scriptSig`);
+    const witness = payment.witnesses?.[i];
+    if (witness?.length !== 2) fail(`Input ${i} of the payment is not signed with a P2WPKH witness`);
+    const [signature, publicKey] = witness as Uint8Array[];
+    const keyHash = script.subarray(2);
+    if (!isP2wpkhScript(script) || publicKey.length !== 33 || !equalBytes(hash160(publicKey), keyHash)) {
+      fail(`Input ${i} of the payment is not signed by the key of the output it spends`);
+    }
+    const scriptCode = OutScript.encode({ type: 'pkh', hash: keyHash });
+    const digest = (unsigned as Transaction).preimageWitnessV0(i, scriptCode, SigHash.ALL, amount);
+    if (!validSignature(signature, digest, publicKey)) fail(`The signature of input ${i} of the payment is not valid`);
+  });
   return {
-    fee: inputs - outputs,
+    fee: inputs - paid,
     vsize: p2wpkhVsize(stripped.length, payment.inputs.length, REPLACED_MIN_SIGNATURE_LENGTH),
     maxVsize: p2wpkhVsize(stripped.length, payment.inputs.length, REPLACED_MAX_SIGNATURE_LENGTH),
   };
@@ -860,6 +905,8 @@ function summarize(
       vout: input.index as number,
       amount,
       path: keys.bitcoinAddress(key.chain, key.index).path,
+      // The P2WPKH script of the output it spends, proven by the previous transaction like the amount.
+      script: bytesToHex((input.witnessUtxo as { script: Uint8Array }).script),
     };
   });
 

@@ -1102,8 +1102,9 @@ export function verifyBitcoinCancelPrepare(
  * The payment a cancellation replaces, proven on this device from `originalTransaction` of wallet-api's answer and the
  * input amounts the replacement's PSBT proves ({@link proveReplacedBitcoinPayment}): its fee and its vsize. Undefined
  * when wallet-api sent no `originalTransaction`; then nothing about the payment is proven and `originalFee` is
- * wallet-api's word only. Throws `cancel-mismatch` for a transaction that is not the payment or does not spend exactly
- * the inputs of the replacement.
+ * wallet-api's word only. Throws `cancel-mismatch` for a transaction that is not the payment, does not spend exactly
+ * the inputs of the replacement, or that the wallet did not sign (a P2WPKH witness of each input's own key with a valid
+ * SIGHASH_ALL signature).
  */
 export function replacedBitcoinPayment(
   prepare: Pick<WalletBitcoinCancelPrepare, 'originalTransaction' | 'replacesTxid'>,
