@@ -407,10 +407,82 @@ wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-
 input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
 reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
 over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
-`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device.
+When wallet-api sends the signed payment with the cancellation (`originalTransaction`), the device proves that payment
+instead of taking `originalFee` on wallet-api's word: the transaction must hash (without witnesses) to the payment's
+txid and spend exactly the inputs of the replacement, whose amounts the PSBT proves; its fee is those amounts minus its
+outputs and must be the reported `originalFee`. The wallet must have signed it: every input needs an empty scriptSig and
+a P2WPKH witness of the key of the output it spends, with a low-S SIGHASH_ALL signature over its BIP-143 digest with the
+proven amount, so wallet-api cannot name a transaction it made up with another fee. Its size is bounded from its witness-free bytes and one P2WPKH witness
+per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from the witnesses it carries. The
+cancellation must then keep the replacement rules against it: at least the payment's fee plus
+`INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
+receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
+
+An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
+is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
+followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
+destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it,
+and only coins of these addresses are accepted: without `addresses` the replacement must spend exactly the inputs of
+the version it replaces); `incoming` spends the wallet's outputs of a transaction that pays it to one own address with a
+fee that lets child and parent together pay the rate (child pays for parent; `addresses`, required, names those
+outputs' own addresses, and the child may spend only outputs of the transaction at these addresses). wallet-api tells
+which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
+anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
+and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
+its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; the replacement must spend each of
+its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee; every
+further input must be held by an address of `addresses` ("Input i spends an address that was not offered"), as
+wallet-api adds coins only from there. The
+replaced version must carry this wallet's own signature on every input, as the package signs: an empty scriptSig and
+the witness `[signature, public key]` with the key of the own P2WPKH output it spends, the signature a low-S DER
+signature with SIGHASH_ALL that is valid for its BIP-143 digest with the proven amount (`bitcoinSignatureFault`);
+anything else (no witness, another key, another sighash, an input of another script type) is refused. Such a signature
+commits to every output, so destination and amount are read from a transaction this wallet signed: every other output
+of it must be the wallet's own, and the replacement must pay the destination exactly that amount once, with at most one
+other output, the change, to an own address the replaced version already uses: one of its own outputs, or the address
+of its first input (where wallet-api sends the change of a version without change). A payment to itself is the one
+exception: when the destination is an own address and is also where the change may go (the address of the replaced
+version's first input, or the replaced version already paid it twice), the honest replacement pays that address twice,
+and exactly two outputs to it and no other are accepted, one with exactly the amount and one the reported change (a
+signed version may likewise pay an own destination twice, one of them with the amount). Both stay in the wallet at an
+address the replaced version already uses, and the fee bounds and `maxFee` are unchanged, so a hostile wallet-api gains
+nothing from it; a foreign destination paid twice, a third output or another own address stay refused. The fee must be
+above the replaced fee and at most
+`max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
+replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
+(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. wallet-api also
+sends the chain of versions of the payment (`versionTransactionsHex`): the signed transactions from the payment the
+caller named (txid `replacesTxid`) to the replaced version (txid `currentTxid`), both inclusive, one element for a first
+speed-up. The device requires 1 to 25 (`MAX_SPEED_UP_VERSIONS`) elements, the txid of the first to be the named one,
+the last to be `originalTransactionHex` byte for byte, no version twice, and of every version: it spends every input of
+the version before and only inputs of the replaced version (whose amounts and keys the PSBT proves), it carries this
+wallet's own signature as above, and it pays the destination exactly once with the same amount (an own destination
+also twice, one of them with that amount) and nothing else but own addresses. So the replaced version is the end of a chain of transactions this wallet signed that starts at the
+payment the customer named and never changed recipient or amount. What stays wallet-api's word: that the last element
+is the version currently live in the network (a stale but genuine version changes neither recipient nor amount, and the
+fee stays within the bounds above and `maxFee`); that a coin it adds from `addresses` is confirmed and unspent (the
+device sees no confirmations; a replacement with an unconfirmed new input is refused by the network, BIP 125 rule 2);
+which of the offered coins it adds, within the fee bounds; and the unconfirmed ancestors `packageFee` reports, whose fee
+the replacement may carry on that claim alone (at most `ceil(rate × ancestorVsize)`, 24 ancestors and 101,000 vB at
+most, capped by `maxFee`). Incoming: the parent comes as its transaction and must
+be the one named; `addresses` must name at least one address; the child spends at least one input, and every input is
+an output of the parent at an address of `addresses` ("Input i spends no output of the parent", "Input i spends an
+address that was not offered"), so its amount is proven by the parent; it has exactly one output, to the address of its
+first input (where wallet-api pays a child, so an offered own address); `packageFee` must be there and pay something for
+the parent, within the bounds of a payment that spends unconfirmed outputs; the fee is at most
+`ceil(rate × vsize) + packageFee.fee`. What stays wallet-api's word there: that the parent is unconfirmed, the ancestors
+`packageFee` reports (within those bounds), and which of the parent's outputs at `addresses` the child spends. Both
+take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a failed signature, and are signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
+(`async-signer` otherwise), a PRF session and a password session alike.
+
+`send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
@@ -427,8 +499,9 @@ A refusal with `retryable` is wallet-api's stored outcome and is handled as the 
 `src/config/environments/<env>.ts` of wallet-api; it is the only switch of this confirmation, and an app has no switch
 of its own for it: it reads the feature from `features` of `GET /v1/wallet/config` (`isWalletFeatureEnabled`, an
 absent switch counts as off); with the feature off nothing changes and no confirmation request is sent). With the option
-`confirmTransaction` (a `TransactionConfirmer`), `send()` and `cancelPayment()` run that gate after `confirm` said yes
-and before they sign. Before it runs the gate, `BitcoinSend` computes the txid of the checked PSBT on this device
+`confirmTransaction` (a `TransactionConfirmer`), `send()`, `cancelPayment()` and `speedUp()` run that gate after
+`confirm` said yes and before they sign (in `confirmSignSubmit`, their one confirmation point). Before it runs the gate,
+`BitcoinSend` computes the txid of the checked PSBT on this device
 (`bitcoinPsbtTxid`; another txid than the prepared one is `txid-mismatch`, released, nothing signed) and hands the gate
 `{ blockchain, prepareId, txid }`. The gate is usually
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId, txid }, credentialId)`:

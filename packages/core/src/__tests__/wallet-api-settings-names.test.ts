@@ -185,6 +185,7 @@ describe('isWalletFeatureEnabled', () => {
     const all: Record<WalletFeatureName, true> = {
       assetList: true,
       bitcoinCancel: true,
+      bitcoinSpeedUp: true,
       businessReceipts: true,
       chainReceipts: true,
       customFeeRate: true,

@@ -181,6 +181,38 @@ describe('useWalletApi', () => {
     expect([states, cancellation]).toEqual([['pending'], null]);
   });
 
+  it('prepares the speed-up of a sent and of an incoming transaction (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const api = root.useWalletApi('wallet-session');
+    const outgoing: import('../index').WalletBitcoinSpeedUpRequest = { feeRateSatPerVb: 12.5, addresses: ['bcrt1q…'] };
+    await api.prepareBitcoinSpeedUp('BitcoinRegtest', 'a'.repeat(64), outgoing);
+    let [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/outgoing/${'a'.repeat(64)}/speed-up$`));
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(outgoing);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    const incoming: import('../index').WalletBitcoinChildPaysForParentRequest = {
+      addresses: ['bcrt1q…'],
+      feeRateSatPerVb: 5,
+    };
+    await api.prepareBitcoinChildPaysForParent('BitcoinRegtest', 'b'.repeat(64), incoming);
+    [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/incoming/${'b'.repeat(64)}/speed-up$`));
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(incoming);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    const types: [
+      import('../index').WalletBitcoinSpeedUpPrepare | undefined,
+      import('../index').WalletBitcoinChildPaysForParentPrepare | undefined,
+      import('../index').WalletBitcoinSpeedUpPrepareBase | undefined,
+      import('../index').WalletBitcoinSpeedUpState,
+      import('../index').WalletBitcoinReplacementKind,
+    ] = [undefined, undefined, undefined, { possible: false, reason: 'ParentConfirmed' }, 'speedUp'];
+    expect(types[3].possible).toBe(false);
+  });
+
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
     // Through the package root (CONTRIBUTING, "Adding or changing an API call").
     const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
