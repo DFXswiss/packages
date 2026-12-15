@@ -10,6 +10,12 @@ import {
   type WalletApiErrorCode,
   type WalletAssetRegistry,
   type WalletDescriptorWalletRequest,
+  type WalletEmailLoginRequest,
+  type WalletEmailPasswordRequest,
+  type WalletEmailPasswordResponse,
+  type WalletEmailPreloginRequest,
+  type WalletEmailPreloginResponse,
+  type WalletEmailRegisterRequest,
   type WalletXpubCandidates,
   type WalletXpubCandidatesRequest,
   type WalletList,
@@ -171,6 +177,62 @@ describe('WalletApi password wallet', () => {
       data: change,
       token: 'wallet-token',
     });
+  });
+
+  it('uses the e-mail routes: the public ones without any token, the password change with the wallet session', async () => {
+    const mock = createMockHttpClient({ token: 't', accountId: 'a' });
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    const kdf = PASSPHRASE_SLOT.kdf;
+
+    const prelogin: WalletEmailPreloginRequest = { email: 'user@example.com' };
+    await api.emailPrelogin(prelogin);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/email/prelogin', method: 'POST', data: prelogin, token: false });
+
+    const register: WalletEmailRegisterRequest = {
+      email: 'user@example.com',
+      kdf,
+      loginProof: 'cHJvb2Y',
+      walletName: 'Mine',
+    };
+    await expect(api.emailRegister(register)).resolves.toEqual({ token: 't', accountId: 'a' });
+    expect(lastCall(mock)).toEqual({ url: 'wallet/email/register', method: 'POST', data: register, token: false });
+
+    const login: WalletEmailLoginRequest = { email: 'user@example.com', loginProof: 'cHJvb2Y' };
+    await api.emailLogin(login);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/email/login', method: 'POST', data: login, token: false });
+
+    const change: WalletEmailPasswordRequest = {
+      loginProof: 'cHJvb2Y',
+      kdf,
+      newLoginProof: 'bmV3',
+      slots: [{ secretId: 's', slot: PASSPHRASE_SLOT }],
+    };
+    const changed: WalletEmailPasswordResponse | undefined = await api.emailChangePassword(change);
+    expect(changed).toBeDefined();
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/email/password',
+      method: 'POST',
+      data: change,
+      token: 'wallet-token',
+    });
+    await api.emailChangePassword(change, 'explicit');
+    expect(lastCall(mock).token).toBe('explicit');
+    const prelogin2: WalletEmailPreloginResponse = { kdf };
+    expect(prelogin2.kdf.name).toBe('argon2id');
+  });
+
+  it('names the refusals of the e-mail routes', () => {
+    const codes: WalletApiErrorCode[] = [
+      'EmailTaken',
+      'EmailLoginFailed',
+      'EmailLoginRateLimited',
+      'WalletFeatureDisabled',
+      'PassphraseSlotsMismatch',
+    ];
+    expect(codes).toHaveLength(5);
+    expect(isWalletFeatureDisabled(new ApiException(403, 'Feature disabled', 'WalletFeatureDisabled'))).toBe(true);
+    expect(isWalletFeatureDisabled(new ApiException(401, 'Login failed', 'EmailLoginFailed'))).toBe(false);
   });
 
   it('adds a passphrase slot to an imported seed', async () => {

@@ -115,6 +115,11 @@ export const WalletApiUrl = {
   seed: 'wallet/seed',
   seedPasswordBegin: 'wallet/seed/password/begin',
   seedPassword: 'wallet/seed/password',
+  // E-mail and password accounts (`emailPasswordLogin`, together with `passwordWallet`).
+  emailPrelogin: 'wallet/email/prelogin',
+  emailRegister: 'wallet/email/register',
+  emailLogin: 'wallet/email/login',
+  emailPassword: 'wallet/email/password',
   // Wallet management (`walletManagement`).
   wallets: 'wallet/wallets',
   walletsAddresses: 'wallet/wallets/addresses',
@@ -267,6 +272,10 @@ export type WalletApiErrorCode =
   | 'PassphraseSlotsMismatch'
   | 'PlaintextSecretRefused'
   | 'ChallengeLockBusy'
+  // E-mail and password accounts.
+  | 'EmailTaken'
+  | 'EmailLoginFailed'
+  | 'EmailLoginRateLimited'
   // Wallet management.
   | 'ExtendedKeyInvalid'
   | 'PublicKeyInvalid'
@@ -1318,6 +1327,66 @@ export interface WalletSeedPasswordRequest {
 export interface WalletSeedPasswordResponse {
   slots: WalletSecretSlot<WalletEncryptedSlot>[];
 }
+
+// --- E-mail and password accounts (switch `emailPasswordLogin`, together with `passwordWallet`) ---------------
+// A wallet account that signs in with an e-mail address and a login proof instead of a passkey. Its seed is the
+// password wallet's seed (`GET`/`POST /wallet/seed`). The login proof is HKDF-SHA-256 of an Argon2id key of the
+// password, made on the device; it cannot open the seed. The password and every key stay on the device. While either
+// switch is off every route answers 403 `WalletFeatureDisabled` before any other work.
+
+/** `POST /wallet/email/prelogin` (public). */
+export interface WalletEmailPreloginRequest {
+  email: string;
+}
+
+/**
+ * The Argon2id parameters of the account's login proof. For an unknown address wallet-api answers deterministic fake
+ * parameters, so the answer does not tell whether an account exists.
+ */
+export interface WalletEmailPreloginResponse {
+  kdf: WalletPassphraseKdf;
+}
+
+/**
+ * `POST /wallet/email/register` (public): creates a `password` account; the answer is the session of
+ * `register/finish`. The device then stores its seed with `POST /wallet/seed`. 409 `EmailTaken`.
+ */
+export interface WalletEmailRegisterRequest {
+  email: string;
+  /** The Argon2id parameters of the login proof, with a fresh random salt (floors as {@link WalletPassphraseKdf}). */
+  kdf: WalletPassphraseKdf;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+  walletName?: string;
+}
+
+/**
+ * `POST /wallet/email/login` (public): the answer is the session of `authenticate/finish`. A wrong proof and an
+ * unknown address answer the same 401 `EmailLoginFailed`; failures are throttled (429 `EmailLoginRateLimited`).
+ */
+export interface WalletEmailLoginRequest {
+  email: string;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+}
+
+/**
+ * `POST /wallet/email/password` (bearer): the password change of an e-mail account. The step-up is the current login
+ * proof (401 `EmailLoginFailed` when it is wrong); it replaces the login proof, its parameters and every passphrase
+ * slot of the account at once, with the rules of `POST /wallet/seed/password` (409 `PassphraseSlotsMismatch`).
+ */
+export interface WalletEmailPasswordRequest {
+  /** The current login proof, 32 bytes, base64url. */
+  loginProof: string;
+  /** The Argon2id parameters of the new login proof, with a fresh random salt. */
+  kdf: WalletPassphraseKdf;
+  /** The new login proof, 32 bytes, base64url. */
+  newLoginProof: string;
+  /** 1..21 entries, distinct secret and slot ids. */
+  slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
+}
+
+export type WalletEmailPasswordResponse = WalletSeedPasswordResponse;
 
 // --- Wallet management (switch `walletManagement`) ----------------------------------------------------------
 
