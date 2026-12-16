@@ -449,7 +449,7 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s), then
   `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
   guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
   request cancels the older `pr.yaml` run, so it never waits.
