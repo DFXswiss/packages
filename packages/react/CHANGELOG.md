@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.14.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.13.0...@dfx.swiss/react@1.14.0-beta.0) (2026-12-16)
+
+### Features
+
+- **react:** add quoteFor to useBuy for the public buy quote ([#362](https://github.com/DFXswiss/packages/issues/362)) ([74f9777](https://github.com/DFXswiss/packages/commit/74f97771528af2f3d65c056ac160dbba32cee803))
+
 # [1.13.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.13.0-beta.2...@dfx.swiss/react@1.13.0) (2026-12-16)
 
 **Note:** Version bump only for package @dfx.swiss/react
