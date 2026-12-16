@@ -1,7 +1,5 @@
-import { RecommendationApi } from '../client/RecommendationApi';
 import {
   DfxApiClient,
-  DfxHttpClient,
   RecommendationMethod,
   RecommendationStatus,
   RecommendationType,
@@ -9,18 +7,10 @@ import {
 } from '../index';
 import type { Recommendation } from '../index';
 
-function createMockHttpClient(response?: any) {
-  const requestMock = jest.fn().mockResolvedValue(response);
+// The recommendation calls as a consumer reaches them: client.recommendation of a DfxApiClient from the package root,
+// through the real HTTP client. Route, method, JSON body and the session token are checked per call.
 
-  return {
-    request: requestMock,
-    requestAbsolute: jest.fn(),
-    getBaseUrl: jest.fn().mockReturnValue('https://api.dfx.swiss'),
-    getApiUrl: jest.fn().mockReturnValue('https://api.dfx.swiss/v1'),
-    setToken: jest.fn(),
-    getToken: jest.fn(),
-  } as unknown as DfxHttpClient & { request: jest.Mock };
-}
+const API = 'https://api.dfx.swiss/v1';
 
 const recommendation: Recommendation = {
   id: 42,
@@ -31,11 +21,26 @@ const recommendation: Recommendation = {
   name: 'Alias',
 };
 
-describe('RecommendationApi', () => {
-  it('is wired into DfxApiClient', () => {
-    expect(new DfxApiClient().recommendation).toBeInstanceOf(RecommendationApi);
-  });
+/** A client with the session token set whose fetch answers `body`, or an empty body when `body` is undefined. */
+function createClient(body?: unknown) {
+  const json = body === undefined ? jest.fn().mockRejectedValue(new SyntaxError()) : jest.fn().mockResolvedValue(body);
+  const fetchFn = jest.fn().mockResolvedValue({ ok: true, status: 200, json });
+  const client = new DfxApiClient({ apiUrl: API, fetchFn });
+  client.setToken('session');
 
+  return { client, fetchFn };
+}
+
+function expectRequest(fetchFn: jest.Mock, method: string, path: string, data?: unknown) {
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  const [url, init] = fetchFn.mock.calls[0];
+  expect(url).toBe(`${API}/${path}`);
+  expect(init.method).toBe(method);
+  expect(init.headers.Authorization).toBe('Bearer session');
+  expect(init.body).toBe(data === undefined ? undefined : JSON.stringify(data));
+}
+
+describe('client.recommendation through the package root', () => {
   it('builds the confirm and reject routes from the id', () => {
     expect(RecommendationUrl.recommendation).toBe('recommendation');
     expect(RecommendationUrl.confirm(7)).toBe('recommendation/7/confirm');
@@ -46,73 +51,39 @@ describe('RecommendationApi', () => {
     expect(RecommendationMethod.WALLET).toBe('Wallet');
   });
 
-  describe('list', () => {
-    it('requests the recommendations of the authenticated account', async () => {
-      const mockHttp = createMockHttpClient([recommendation]);
-      const api = new RecommendationApi(mockHttp);
+  it('lists the recommendations of the authenticated account', async () => {
+    const { client, fetchFn } = createClient([recommendation]);
 
-      const result = await api.list();
-
-      expect(result).toEqual([recommendation]);
-      expect(mockHttp.request).toHaveBeenCalledWith({ url: 'recommendation', method: 'GET' });
-    });
-
-    it('does not opt out of the auth token', async () => {
-      const mockHttp = createMockHttpClient([]);
-      const api = new RecommendationApi(mockHttp);
-
-      await api.list();
-
-      expect(mockHttp.request.mock.calls[0][0]).not.toHaveProperty('token');
-    });
+    await expect(client.recommendation.list()).resolves.toEqual([recommendation]);
+    expectRequest(fetchFn, 'GET', 'recommendation');
   });
 
-  describe('create', () => {
-    it('posts alias and mail to the recommendation endpoint', async () => {
-      const mockHttp = createMockHttpClient(recommendation);
-      const api = new RecommendationApi(mockHttp);
+  it('posts alias and mail to the recommendation endpoint', async () => {
+    const { client, fetchFn } = createClient(recommendation);
+    const data = { recommendedAlias: 'Alias', recommendedMail: 'someone@example.com' };
 
-      const result = await api.create({ recommendedAlias: 'Alias', recommendedMail: 'someone@example.com' });
-
-      expect(result).toEqual(recommendation);
-      expect(mockHttp.request).toHaveBeenCalledWith({
-        url: 'recommendation',
-        method: 'POST',
-        data: { recommendedAlias: 'Alias', recommendedMail: 'someone@example.com' },
-      });
-    });
-
-    it('sends the alias alone when no mail is given', async () => {
-      const mockHttp = createMockHttpClient(recommendation);
-      const api = new RecommendationApi(mockHttp);
-
-      await api.create({ recommendedAlias: 'Alias' });
-
-      expect(mockHttp.request).toHaveBeenCalledWith({
-        url: 'recommendation',
-        method: 'POST',
-        data: { recommendedAlias: 'Alias' },
-      });
-    });
+    await expect(client.recommendation.create(data)).resolves.toEqual(recommendation);
+    expectRequest(fetchFn, 'POST', 'recommendation', data);
   });
 
-  describe('confirm and reject', () => {
-    it('confirms by id', async () => {
-      const mockHttp = createMockHttpClient(undefined);
-      const api = new RecommendationApi(mockHttp);
+  it('sends the alias alone when no mail is given', async () => {
+    const { client, fetchFn } = createClient(recommendation);
 
-      await api.confirm(42);
+    await client.recommendation.create({ recommendedAlias: 'Alias' });
+    expectRequest(fetchFn, 'POST', 'recommendation', { recommendedAlias: 'Alias' });
+  });
 
-      expect(mockHttp.request).toHaveBeenCalledWith({ url: 'recommendation/42/confirm', method: 'PUT' });
-    });
+  it('confirms by id', async () => {
+    const { client, fetchFn } = createClient();
 
-    it('rejects by id', async () => {
-      const mockHttp = createMockHttpClient(undefined);
-      const api = new RecommendationApi(mockHttp);
+    await expect(client.recommendation.confirm(42)).resolves.toBeUndefined();
+    expectRequest(fetchFn, 'PUT', 'recommendation/42/confirm');
+  });
 
-      await api.reject(42);
+  it('rejects by id', async () => {
+    const { client, fetchFn } = createClient();
 
-      expect(mockHttp.request).toHaveBeenCalledWith({ url: 'recommendation/42/reject', method: 'PUT' });
-    });
+    await expect(client.recommendation.reject(42)).resolves.toBeUndefined();
+    expectRequest(fetchFn, 'PUT', 'recommendation/42/reject');
   });
 });
