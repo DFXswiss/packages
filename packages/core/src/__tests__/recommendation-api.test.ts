@@ -1,13 +1,13 @@
+import { RecommendationApi } from '../client/RecommendationApi';
 import {
   DfxApiClient,
   DfxHttpClient,
-  Recommendation,
-  RecommendationApi,
   RecommendationMethod,
   RecommendationStatus,
   RecommendationType,
   RecommendationUrl,
 } from '../index';
+import type { Recommendation } from '../index';
 
 function createMockHttpClient(response?: any) {
   const requestMock = jest.fn().mockResolvedValue(response);
