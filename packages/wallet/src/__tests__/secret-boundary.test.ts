@@ -1,13 +1,21 @@
+import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { HDKey } from '@scure/bip32';
 import { createBase58check } from '@scure/base';
-import { Argon2idFunction, ImportedWallets, PasswordWallet, WalletManagement, deriveSlotKey } from '../index';
+import {
+  Argon2idFunction,
+  EmailPasswordWallet,
+  ImportedWallets,
+  PasswordWallet,
+  WalletManagement,
+  deriveSlotKey,
+} from '../index';
 import { BITCOIN_BIP32_VERSIONS } from '../derivation/bitcoin-keys';
-import { base64UrlEncode, bytesToHex, concatBytes } from '../util/bytes';
+import { base64UrlEncode, bytesToHex, concatBytes, utf8ToBytes } from '../util/bytes';
 import { FakeWalletServer, RecordedRequest } from './helpers/fake-wallet-server';
 
-// The security boundary of the new device flows (password wallet, imported seeds under a password, private keys,
-// watch-only keys): no request the package builds carries a password, a key derived from it, the words of a seed, a
+// The security boundary of the new device flows (password wallet, e-mail and password accounts, imported seeds under a
+// password, private keys, watch-only keys): no request the package builds carries a password, a key derived from it, the words of a seed, a
 // private key in any spelling, or a private extended key. Every request goes through the real DfxHttpClient and
 // WalletApi and is checked as it would go out: URL, headers and body. The body is also checked for the field names
 // wallet-api's plaintext guards refuse and for secret-shaped texts.
@@ -86,15 +94,58 @@ const SECRET_FIELD = {
     return SECRET_FIELD_NAMES.has(name) || SECRET_FIELD_PARTS.test(name);
   },
 };
-const SECRET_TEXT = [
-  /^(0x)?[0-9a-f]{64}$/i,
-  /(^|\s)(\p{L}+\s+){11,}\p{L}+(\s|$)/u,
-  /[xtyzuv]prv[1-9A-HJ-NP-Za-km-z]{100,}/,
-  /(^|[^1-9A-HJ-NP-Za-km-z])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}($|[^1-9A-HJ-NP-Za-km-z])/,
+const BASE58CHECK = createBase58check(sha256);
+
+function base58checkPayload(text: string): Uint8Array | undefined {
+  try {
+    return BASE58CHECK.decode(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A private extended key anywhere in the text: 111 base58 characters from an `xprv`, `tprv`, `yprv`, `zprv`, `uprv` or
+ * `vprv` prefix that decode with a valid base58check checksum to the 78 bytes of BIP-32 with private key data (byte 45
+ * is 0). A pattern alone is not enough: the ciphertexts and nonces of the requests are random base64url, and base58
+ * is 58 of its 64 characters, so random texts contain key-shaped runs. Every real key carries the checksum.
+ */
+function containsExtendedPrivateKey(text: string): boolean {
+  for (let start = 0; start < text.length; start++) {
+    if (!/^[xtyzuv]prv/.test(text.slice(start, start + 4))) continue;
+    const payload = base58checkPayload(text.slice(start, start + 111));
+    if (payload?.length === 78 && payload[45] === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * A WIF private key anywhere in the text, also glued to other characters: 51 or 52 base58 characters from `5`, `K`,
+ * `L`, `9` or `c` that decode with a valid base58check checksum to the version byte (0x80 mainnet, 0xef testnet) and 32
+ * key bytes, plus 0x01 for a compressed key. The checksum and the version byte keep a random ciphertext from passing
+ * for a key (a chance of about 2^-39 per position); a real WIF always has both.
+ */
+function containsWif(text: string): boolean {
+  for (let start = 0; start < text.length; start++) {
+    if (!'5KLc9'.includes(text[start])) continue;
+    for (const length of [51, 52]) {
+      const payload = base58checkPayload(text.slice(start, start + length));
+      const version = payload?.[0] === 0x80 || payload?.[0] === 0xef;
+      if (version && (payload?.length === 33 || (payload?.length === 34 && payload[33] === 1))) return true;
+    }
+  }
+  return false;
+}
+
+const SECRET_TEXT: ((text: string) => boolean)[] = [
+  (text) => /^(0x)?[0-9a-f]{64}$/i.test(text),
+  (text) => /(^|\s)(\p{L}+\s+){11,}\p{L}+(\s|$)/u.test(text),
+  containsExtendedPrivateKey,
+  containsWif,
 ];
 
 function guardFindings(value: unknown, path = 'body'): string[] {
-  if (typeof value === 'string') return SECRET_TEXT.some((shape) => shape.test(value)) ? [`${path}: ${value}`] : [];
+  if (typeof value === 'string') return SECRET_TEXT.some((shape) => shape(value)) ? [`${path}: ${value}`] : [];
   if (Array.isArray(value)) return value.flatMap((entry, index) => guardFindings(entry, `${path}[${index}]`));
   if (value && typeof value === 'object') {
     return Object.entries(value).flatMap(([key, entry]) => [
@@ -222,9 +273,105 @@ describe('secret boundary of the device flows', () => {
     expect(server.requests.length).toBeGreaterThanOrEqual(15);
     expect(leaks(server.requests, secrets)).toEqual([]);
     for (const request of server.requests) {
-      expect(new URL(request.url).pathname.startsWith('/v1/wallet/')).toBe(true);
-      expect(Object.keys(request.headers).sort()).toEqual(['Authorization', 'Content-Type']);
+      const path = new URL(request.url).pathname;
+      expect(path.startsWith('/v1/wallet/')).toBe(true);
+      // The public `GET config` of the password change (wallet-api's features) carries no token; every other call does.
+      const headers = path === '/v1/wallet/config' ? ['Content-Type'] : ['Authorization', 'Content-Type'];
+      expect(Object.keys(request.headers).sort()).toEqual(headers);
       expect(guardFindings(request.body ? JSON.parse(request.body) : undefined)).toEqual([]);
+    }
+  });
+
+  it('sends no password, Argon2id output, key or seed word in the e-mail flows; the public ones carry no token', async () => {
+    const server = new FakeWalletServer();
+    const argon = recordingArgon();
+    const email = new EmailPasswordWallet({ api: server.api, bitcoinNetwork: 'testnet4', argon2id: argon });
+
+    // Register, sign out of memory, sign in again, use the password key, change the password, sign in with the new one.
+    const registered = await email.register({ email: 'User@Example.com', password: PASSWORD, walletName: 'Mine' });
+    const walletWords = registered.keys.mnemonic();
+    registered.wallet.lock();
+    const signedIn = await email.login({ email: 'user@example.com', password: PASSWORD });
+    const imports = new ImportedWallets(
+      { api: server.api, blockchain: 'BitcoinTestnet4', bitcoinNetwork: 'testnet4' },
+      { token: signedIn.token, walletAccountId: signedIn.accountId, slotKey: signedIn.wallet.slotKey() },
+    );
+    await imports.add({ mnemonic: IMPORT_WORDS, passphrase: IMPORT_PASSPHRASE, name: 'Old wallet' });
+    await email.changePassword({
+      wallet: signedIn.wallet,
+      email: 'user@example.com',
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    await expect(email.login({ email: 'user@example.com', password: PASSWORD })).rejects.toMatchObject({
+      code: 'EmailLoginFailed',
+    });
+    const again = await email.login({ email: 'user@example.com', password: NEW_PASSWORD });
+    expect(again.keys.mnemonic()).toBe(walletWords);
+
+    // A payment confirmation: the password signs the one-time challenge of confirm/begin. The signed submit is checked
+    // as BitcoinSend would send it.
+    server.confirmTxid = 'ab'.repeat(32);
+    const payment = { blockchain: 'BitcoinRegtest' as const, prepareId: 'p-1', txid: 'ab'.repeat(32) };
+    const gate = email.transactionConfirmer({
+      wallet: again.wallet,
+      token: again.token,
+      askPassword: async () => NEW_PASSWORD,
+    });
+    const confirmation = await gate(payment);
+    server.requests.push({
+      url: 'https://api.example/v1/wallet/bitcoin/BitcoinRegtest/submit',
+      method: 'POST',
+      headers: { Authorization: `Bearer ${again.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prepareId: 'p-1', transactionHex: '00', confirmation }),
+    });
+
+    // Every Argon2id output also gives an Ed25519 confirmation private key (the HKDF output itself): none may go out.
+    const confirmSecrets = argon.keys.map((key) =>
+      hkdf(sha256, key, new Uint8Array(0), utf8ToBytes('dfx-wallet-email-confirm-v1'), 32),
+    );
+    const secrets: (string | Uint8Array)[] = [
+      PASSWORD,
+      NEW_PASSWORD,
+      walletWords,
+      IMPORT_WORDS,
+      IMPORT_PASSPHRASE,
+      ...argon.keys,
+      ...confirmSecrets,
+    ];
+    // Proofs (register, login, change: current and new) and slot keys (seed, unlock, re-wrap) all ran Argon2id.
+    expect(argon.keys.length).toBeGreaterThanOrEqual(10);
+    expect(leaks(server.requests, secrets)).toEqual([]);
+    const publicRoutes = new Set([
+      '/v1/wallet/config',
+      '/v1/wallet/email/prelogin',
+      '/v1/wallet/email/register',
+      '/v1/wallet/email/login',
+    ]);
+    const paths = server.requests.map((request) => new URL(request.url).pathname);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        ...publicRoutes,
+        '/v1/wallet/email/password',
+        '/v1/wallet/bitcoin/BitcoinRegtest/prepare/p-1/confirm/begin',
+      ]),
+    );
+    for (const request of server.requests) {
+      const path = new URL(request.url).pathname;
+      expect(path.startsWith('/v1/wallet/')).toBe(true);
+      const headers = publicRoutes.has(path) ? ['Content-Type'] : ['Authorization', 'Content-Type'];
+      expect(Object.keys(request.headers).sort()).toEqual(headers);
+      expect(guardFindings(request.body ? JSON.parse(request.body) : undefined)).toEqual([]);
+    }
+    // What the e-mail routes carry: the address, the public parameters, the proofs and the re-wrapped slots.
+    for (const request of server.requests.filter((entry) => entry.url.includes('/v1/wallet/email/'))) {
+      const keys = Object.keys(JSON.parse(request.body as string)).sort();
+      expect([
+        ['email'],
+        ['confirmPublicKey', 'email', 'kdf', 'loginProof', 'walletName'],
+        ['confirmPublicKey', 'email', 'loginProof'],
+        ['kdf', 'loginProof', 'newConfirmPublicKey', 'newLoginProof', 'slots'],
+      ]).toContainEqual(keys);
     }
   });
 
@@ -245,6 +392,16 @@ describe('secret boundary of the device flows', () => {
     ]);
     expect(guardFindings({ phrase: IMPORT_WORDS, key: bytesToHex(PRIVATE_KEY) })).toHaveLength(2);
     expect(guardFindings({ key: ACCOUNT_NODE.privateExtendedKey })).toHaveLength(1);
+    // A random base64url ciphertext may hold a key-shaped run of base58 characters (`-`, `_`, `0`, `O`, `I` and `l` end
+    // it): without a valid checksum it is no key. A real key is found anywhere in a text, also glued to other characters.
+    const keyShaped = (key: string) => `${key.slice(0, -1)}${key.endsWith('1') ? '2' : '1'}`;
+    const keyShapedRuns = {
+      ciphertext: `HgKm-${keyShaped(WIF)}_Zq9`,
+      nonce: `0${keyShaped(ACCOUNT_NODE.privateExtendedKey)}-`,
+    };
+    expect(guardFindings(keyShapedRuns)).toEqual([]);
+    const gluedKeys = { ciphertext: `HgKm${WIF}Zq9`, nonce: `Zq${ACCOUNT_NODE.privateExtendedKey}9` };
+    expect(guardFindings(gluedKeys)).toHaveLength(2);
     expect(
       guardFindings({ PIN: '1', prf_output: 'x', masterKey: 'x', seedProtection: 'password', publicKey: '02' }),
     ).toEqual([

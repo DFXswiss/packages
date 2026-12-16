@@ -2,7 +2,7 @@ import { argon2idAsync } from '@noble/hashes/argon2';
 import { base64UrlDecode, base64UrlEncode, utf8ToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { randomBytes } from '../util/random';
-import { PassphraseKdf, PassphraseSlotKey, checkPassphraseKdf } from './encrypted-secret';
+import { PassphraseKdf, PassphraseSlotKey, checkNewPassphraseKdf, checkPassphraseKdf } from './encrypted-secret';
 
 /**
  * The key of a `passphrase` slot from the personal password (wallet-api `passwordWallet`, for passkeys without PRF):
@@ -55,12 +55,15 @@ export function checkNewPassword(password: string): void {
   }
 }
 
-/** Parameters for a new slot with a fresh random salt. */
+/**
+ * Parameters for a new slot with a fresh random salt. A memory above `PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB` (256 MiB)
+ * is refused with `invalid-kdf`, as wallet-api refuses such a slot.
+ */
 export function newPassphraseKdf(
   options: { memoryKiB?: number; iterations?: number; random?: (length: number) => Uint8Array } = {},
 ): PassphraseKdf {
   const salt = (options.random ?? randomBytes)(PASSPHRASE_KDF_DEFAULTS.saltBytes);
-  return checkPassphraseKdf({
+  return checkNewPassphraseKdf({
     name: 'argon2id',
     version: 19,
     memoryKiB: options.memoryKiB ?? PASSPHRASE_KDF_DEFAULTS.memoryKiB,
@@ -73,6 +76,44 @@ export function newPassphraseKdf(
 /** Lets the caller's busy state paint before the derivation occupies the thread. */
 function nextTask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Runs Argon2id of `password` with `kdf` (already checked against the floor) and hands a copy of its 32-byte output to
+ * `use`. The password bytes, the output and the copy are wiped when `use` settles, whatever it does; `use` must not keep
+ * the bytes. Shared by the slot key here and the login proof of an e-mail account, so both run the same computation
+ * with the same floor.
+ */
+export async function withArgon2idOutput<T>(
+  password: string,
+  kdf: PassphraseKdf,
+  argon2id: Argon2idFunction | undefined,
+  use: (output: Uint8Array<ArrayBuffer>) => Promise<T>,
+): Promise<T> {
+  const bytes = passwordBytes(password);
+  const salt = base64UrlDecode(kdf.salt);
+  let output: Uint8Array | undefined;
+  try {
+    await nextTask();
+    output = await (argon2id ?? nobleArgon2id)(bytes, salt, {
+      memoryKiB: kdf.memoryKiB,
+      iterations: kdf.iterations,
+      parallelism: 1,
+      dkLen: 32,
+    });
+    if (!(output instanceof Uint8Array) || output.length !== 32) {
+      throw new WalletError('invalid-kdf', 'The key derivation gave no 32-byte key');
+    }
+    const material = new Uint8Array(32);
+    material.set(output);
+    try {
+      return await use(material);
+    } finally {
+      wipeBytes(material);
+    }
+  } finally {
+    wipeBytes(bytes, output instanceof Uint8Array ? output : undefined);
+  }
 }
 
 /**
@@ -90,29 +131,8 @@ export async function derivePassphraseKey(input: {
   if (typeof input.walletAccountId !== 'string' || input.walletAccountId.length === 0) {
     throw new WalletError('invalid-encrypted-secret', 'Invalid wallet account');
   }
-  const password = passwordBytes(input.password);
-  const salt = base64UrlDecode(kdf.salt);
-  let output: Uint8Array | undefined;
-  try {
-    await nextTask();
-    output = await (input.argon2id ?? nobleArgon2id)(password, salt, {
-      memoryKiB: kdf.memoryKiB,
-      iterations: kdf.iterations,
-      parallelism: 1,
-      dkLen: 32,
-    });
-    if (!(output instanceof Uint8Array) || output.length !== 32) {
-      throw new WalletError('invalid-kdf', 'The key derivation gave no 32-byte key');
-    }
-    const material = new Uint8Array(32);
-    material.set(output);
-    try {
-      const key = await globalThis.crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
-      return { kind: 'passphrase', walletAccountId: input.walletAccountId, kdf, key };
-    } finally {
-      wipeBytes(material);
-    }
-  } finally {
-    wipeBytes(password, output instanceof Uint8Array ? output : undefined);
-  }
+  return withArgon2idOutput(input.password, kdf, input.argon2id, async (material) => {
+    const key = await globalThis.crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    return { kind: 'passphrase', walletAccountId: input.walletAccountId, kdf, key };
+  });
 }

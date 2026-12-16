@@ -91,7 +91,7 @@ export type {
 } from './custody';
 export { CountryUrl } from './country';
 export type { Country } from './country';
-export { ApiException } from './error';
+export { ApiException, retryAfterSeconds } from './error';
 export type { ApiError } from './error';
 export type { Fees } from './fees';
 export { FiatUrl } from './fiat';
@@ -363,8 +363,23 @@ export type {
   WalletDataListId,
   WalletPrice,
 } from './wallet-data';
-export { WalletApiUrl, isWalletFeatureDisabled, walletApiRefusal, walletQuery, walletReceiptQuery } from './wallet-api';
+export {
+  WalletApiUrl,
+  isConfirmationKeyMissing,
+  isWalletFeatureDisabled,
+  isWalletFeatureEnabled,
+  walletApiRefusal,
+  walletQuery,
+  walletReceiptQuery,
+} from './wallet-api';
 export type {
+  WalletDisplayCurrency,
+  WalletFeatureName,
+  WalletFeatures,
+  WalletHistoryId,
+  WalletNameRequest,
+  WalletSettings,
+  WalletSettingsRequest,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -404,6 +419,12 @@ export type {
   WalletAssetFamily,
   WalletAssetRegistry,
   WalletEncryptedSecret,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
   WalletKind,
   WalletList,
   WalletListAddress,
@@ -432,6 +453,7 @@ export type {
   WalletSeedRequest,
   WalletSeedState,
   WalletSlotRequest,
+  WalletStoredPassphraseSlot,
   WalletSyncState,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -476,6 +498,14 @@ export type {
   WalletBitcoinCancellation,
   WalletBitcoinCancellationState,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinChildPaysForParentRequest,
+  WalletBitcoinReplacementKind,
+  WalletBitcoinSale,
+  WalletBitcoinSpeedUpPrepare,
+  WalletBitcoinSpeedUpPrepareBase,
+  WalletBitcoinSpeedUpRequest,
+  WalletBitcoinSpeedUpState,
   WalletBitcoinPackageFee,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareFiat,
@@ -485,6 +515,11 @@ export type {
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
+  WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
+  WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
+  WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
   WalletChainId,

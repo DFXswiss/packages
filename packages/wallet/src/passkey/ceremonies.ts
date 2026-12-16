@@ -274,9 +274,15 @@ export class PasskeyCeremonies {
     continueCeremony?: boolean;
     /** Also ask for the second PRF output (the imported seeds' slot key): login and unlock only. */
     withSlotKey?: boolean;
+    /**
+     * A ceremony that opens no secret (the passkey confirmation of a payment): the request carries no PRF extension, so
+     * the authenticator evaluates nothing, and the answer has no PRF output even if an authenticator sent one.
+     */
+    withoutPrf?: boolean;
   }): Promise<SeedAssertion> {
     this.requireTopLevelOrigin();
     if (!input.continueCeremony) this.requireActivation();
+    const withoutPrf = input.withoutPrf === true;
 
     const options: CredentialRequestOptions = {
       publicKey: {
@@ -287,7 +293,7 @@ export class PasskeyCeremonies {
         ...(input.credentialId
           ? { allowCredentials: [{ type: 'public-key' as const, id: source(input.credentialId) }] }
           : {}),
-        extensions: prfInputs(input.withSlotKey === true),
+        ...(withoutPrf ? {} : { extensions: prfInputs(input.withSlotKey === true) }),
       },
     };
 
@@ -296,6 +302,13 @@ export class PasskeyCeremonies {
     const credential = result;
     if (!credential) throw new PasskeyError('no-credential', 'The authenticator returned no assertion');
 
+    if (withoutPrf) {
+      return {
+        credentialId: copy(credential.rawId),
+        assertion: credentialToJSON(credential),
+        ...backupFlags((credential.response as AuthenticatorAssertionResponse).authenticatorData),
+      };
+    }
     const prfSecond = readPrf(credential, 'second');
     return {
       credentialId: copy(credential.rawId),

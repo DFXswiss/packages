@@ -185,6 +185,8 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
     expect(result).toEqual({
       token: 'register-token',
       accountId: ACCOUNT,
+      // The passkey of the session, which a transaction confirmation is pinned to (wallet-api does not name it).
+      credentialId: 'CQkJ',
       families: BITCOIN_ONLY,
       state: 'locked',
       addresses: [],
@@ -285,6 +287,7 @@ describe('WalletApiAuth.register({ allowPassword: true })', () => {
     expect(result).toEqual({
       token: 'login-token',
       accountId: ACCOUNT,
+      credentialId: 'CQkJ',
       families: BITCOIN_ONLY,
       state: 'locked',
       addresses: [],
@@ -451,6 +454,7 @@ describe('WalletApiAuth.login of a password account', () => {
     expect(result).toEqual({
       token: 'login-token',
       accountId: ACCOUNT,
+      credentialId: 'CQkJ',
       families: BITCOIN_ONLY,
       state: 'locked',
       addresses: [],

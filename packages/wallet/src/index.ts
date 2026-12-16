@@ -78,6 +78,7 @@ export {
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
   signBitcoinPsbt,
+  bitcoinPsbtTxid,
 } from './signing/bitcoin-psbt';
 export type {
   BitcoinSpendableUtxo,
@@ -86,6 +87,7 @@ export type {
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
+  ReplacedBitcoinPayment,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
@@ -146,7 +148,11 @@ export type { WalletSnapshot, SnapshotAsset, SnapshotBlocklists } from './provid
 // Session and flows (§8, D5, X24)
 export { PasskeyAuth, PasskeyRefusedError } from './session/passkey-auth';
 export type { WalletState, AuthResult, PasskeyRefusal, RegisterExtras, PasskeyAuthDeps } from './session/passkey-auth';
-export { WalletApiAuth } from './session/wallet-api-auth';
+export {
+  TRANSACTION_CONFIRMATION_DOMAIN,
+  WalletApiAuth,
+  transactionConfirmationDigest,
+} from './session/wallet-api-auth';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
   BitcoinSend,
@@ -154,10 +160,12 @@ export {
   bitcoinFeeRateSteps,
   estimateBitcoinVsize,
   FEE_RATE_STEP,
+  INCREMENTAL_RELAY_FEE_RATE,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
   MIN_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
+  replacedBitcoinPayment,
   verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
@@ -171,9 +179,24 @@ export type {
   BitcoinPrepareExpectation,
   BitcoinVsizeEstimate,
   PreparedBitcoinCancel,
+  PreparedBitcoinChildPaysForParent,
+  PreparedBitcoinReplaceByFee,
   PreparedBitcoinSend,
+  PreparedBitcoinSpeedUp,
+  BitcoinSpeedUpOptions,
+  BitcoinSpeedUpTarget,
+  ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
+  TransactionConfirmer,
 } from './session/bitcoin-send';
+// Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
+export {
+  MAX_SPEED_UP_VERSIONS,
+  P2WPKH_OUTPUT_VBYTES,
+  verifyBitcoinChildPaysForParentPrepare,
+  verifyBitcoinSpeedUpPrepare,
+} from './session/bitcoin-speed-up';
+export type { BitcoinSpeedUpCheck, BitcoinSpeedUpExpectation } from './session/bitcoin-speed-up';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
 export {
@@ -186,7 +209,9 @@ export {
   decryptSecret,
   addSlot as addEncryptedSecretSlot,
   PASSPHRASE_KDF_LIMITS,
+  PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB,
   checkPassphraseKdf,
+  checkNewPassphraseKdf,
   passphraseKdfText,
   openDataKey,
   decryptPayload,
@@ -226,10 +251,26 @@ export {
 } from './password-wallet/password-wallet';
 export type {
   PasswordChangeAssertion,
+  PasswordChangeCommit,
   PasswordWalletDeps,
   PasswordWalletSession,
   WalletSeedPlaintext,
 } from './password-wallet/password-wallet';
+// E-mail and password accounts (wallet-api `emailPasswordLogin`): a password wallet that signs in without a passkey.
+export { EMAIL_MAX_LENGTH, normalizeEmail } from './email-wallet/email-address';
+export {
+  EMAIL_CONFIRMATION_SIGNATURE_DOMAIN,
+  EMAIL_CONFIRM_INFO,
+  EMAIL_LOGIN_PROOF_INFO,
+  deriveEmailCredentials,
+  deriveEmailLoginProof,
+  emailConfirmationMessage,
+  signEmailConfirmation,
+} from './email-wallet/email-keys';
+export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
+export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
+export { confirmWithPassword, emailPasswordConfirmer } from './email-wallet/email-confirmation';
+export type { EmailPasswordPrompt } from './email-wallet/email-confirmation';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
@@ -247,6 +288,7 @@ export type {
   PrivateKeyPlaintext,
   WalletManagementDeps,
   WalletManagementSession,
+  WatchOnlyWalletOptions,
 } from './wallet-management/wallet-management';
 export {
   BIP39_LANGUAGES,

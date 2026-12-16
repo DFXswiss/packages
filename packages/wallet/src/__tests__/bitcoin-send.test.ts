@@ -8,6 +8,8 @@ import {
   BitcoinSubmitError,
   RECEIVE_ADDRESS_COUNT,
   estimateBitcoinVsize,
+  mnemonicFromPrfV1,
+  PRF_OUTPUT_BYTES,
   verifyBitcoinPrepare,
 } from '../index';
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
@@ -40,6 +42,14 @@ const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
 function ring(): KeyRing {
   return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+}
+
+/** A PRF session: the ring derived from the PRF output of its passkey. */
+function prfRing(): KeyRing {
+  return KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7)), {
+    bitcoinNetwork: 'regtest',
+    env: 'stg',
+  });
 }
 
 interface ServerPrepareOptions {
@@ -907,6 +917,30 @@ describe('BitcoinSend', () => {
     expect(second).toEqual({ receiveAddresses: first.receiveAddresses, historyLimit: 10 });
   });
 
+  it('hands the opaque historyId of wallet-api to the app unchanged (wallet-api#146)', async () => {
+    const historyId = `h-${'Ab0_-'.repeat(4)}Ab`;
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    const payment = { txid: prepare.txid, status: 'queued', historyId };
+    const account = {
+      history: [{ txid: prepare.txid, historyId }],
+      outgoing: [payment],
+      unresolvedPayment: payment,
+    };
+    api.bitcoinAccount.mockResolvedValueOnce(account).mockResolvedValueOnce(account);
+    const send = sender(api);
+    for (const answer of [await send.receiveAccount(), await send.account([RECEIVE0])]) {
+      expect(answer.history[0].historyId).toBe(historyId);
+      expect(answer.outgoing?.[0].historyId).toBe(historyId);
+      expect(answer.unresolvedPayment?.historyId).toBe(historyId);
+    }
+
+    const submitted = { txid: prepare.txid, prepareId: prepare.prepareId, alreadySubmitted: false, historyId };
+    api.bitcoinSubmit.mockResolvedValueOnce(submitted).mockResolvedValueOnce({ ...submitted, status: 'queued' });
+    await expect(send.send(PARAMS, CONFIRM)).resolves.toMatchObject({ historyId, txid: prepare.txid });
+    await expect(send.outcome(prepare.prepareId)).resolves.toMatchObject({ historyId, status: 'queued' });
+  });
+
   it('keeps prepared and signed when the server answers the submit with another txid', async () => {
     const prepare = serverPrepare();
     const api = fakeApi(prepare);
@@ -944,6 +978,37 @@ describe('BitcoinSend', () => {
       code: 'invalid-fee-rate',
     });
     expect(refused.bitcoinPrepare).not.toHaveBeenCalled();
+  });
+
+  // CONTRIBUTING "Password wallets are equal to PRF wallets", item 5: the sale needs no key, so a PRF session and a
+  // password session (the ring of the seed its password opens, as `ring()` of these fixtures) name it alike.
+  const SALE = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+  const WITH_SALE = expect.objectContaining({ sale: SALE });
+  const sendWith = (api: ReturnType<typeof fakeApi>, keys: KeyRing) =>
+    new BitcoinSend({ api: api as unknown as WalletApi, keys, submitBackoffMs: () => 0, now: NOW });
+
+  it('prepares a payment of a sale with a password session, and names the sale only then', async () => {
+    const api = fakeApi(serverPrepare());
+    const prepared = await sendWith(api, ring()).prepare({ ...PARAMS, sale: SALE });
+    expect(prepared.request).toMatchObject({ sale: SALE });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', WITH_SALE, undefined);
+
+    const ordinary = fakeApi(serverPrepare());
+    await sendWith(ordinary, ring()).prepare(PARAMS);
+    expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('sale');
+  });
+
+  it('names the sale with a PRF session alike, and checks the answer against its ring', async () => {
+    // The fixtures' server prepare spends the password ring's coins, so the PRF ring refuses that answer with the same
+    // check as every payment (prepare-mismatch); the request it sent named the sale exactly as the password session's.
+    const api = fakeApi(serverPrepare());
+    await expect(sendWith(api, prfRing()).prepare({ ...PARAMS, sale: SALE })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
+    expect(api.bitcoinPrepare).toHaveBeenCalledWith('BitcoinRegtest', WITH_SALE, undefined);
+    const passwordRequest = fakeApi(serverPrepare());
+    await sendWith(passwordRequest, ring()).prepare({ ...PARAMS, sale: SALE });
+    expect(api.bitcoinPrepare.mock.calls[0][1]).toEqual(passwordRequest.bitcoinPrepare.mock.calls[0][1]);
   });
 
   it('refuses a prepared fee above maxFee', async () => {

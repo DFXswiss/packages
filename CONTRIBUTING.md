@@ -170,7 +170,8 @@ servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a 
 2026-12-11, and every review checks it: "Password-protected wallets must be absolutely equal
 to passkey wallets. With a passkey that has PRF, the PRF module signs (unlocks the key
 material); with a passkey without PRF, the password signs." The same rule is in the
-CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
+CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no such section; its README.md
+("Transaction confirmation") carries the owner's decision of 2026-12-15 below.
 
 1. An account of the passkey wallet keeps its seed in one of two ways (wallet-api
    `seedProtection`): `prf`, derived from the PRF output of the passkey (`WalletApiAuth`), or
@@ -195,6 +196,35 @@ CONTRIBUTING.md of DFXswiss/app and DFXswiss/wallet-api.
    creating, unlocking and changing the password, `rememberOnDevice` and its companions, and
    the derivation of the key (Argon2id from the password, HKDF from the PRF output). Any other
    difference needs a decision of the owner, written into this section.
+
+   Decision of the owner of 2026-12-15, in his words: "wenn ich eine transaktion mache, will ich
+   immer mit passkey bestätigen müssen, bei passkey ohne PRF soll Passkey alleine reichen" (every
+   transaction is confirmed with the passkey; for a passkey without PRF the passkey alone is
+   enough). So the passkey confirmation of a transaction (`BitcoinSend`'s `confirmTransaction`,
+   `WalletApiAuth.transactionConfirmation`; its only switch is wallet-api's feature
+   `transactionPasskeyConfirmation`, and no app has a switch of its own for it) is the same
+   passkey ceremony for a PRF session and a password
+   session: a password session does not take its password for it while the wallet is open. This
+   differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
+   the password") for this confirmation only; the ceremony opens no secret and evaluates no PRF: its
+   request carries no PRF extension (`PasskeyCeremonies.assert` with `withoutPrf`), so a passkey without
+   PRF confirms exactly like one with it, and no PRF output is read, kept or sent.
+
+   Decision of the owner of 2026-12-15 on e-mail accounts (an account that signs in with an e-mail
+   address and a password and has no passkey, `EmailPasswordWallet`), in his words: "Wherever the
+   wallet asks for a passkey to confirm (payment, sell, cancellation, signing, opening), an e-mail
+   account confirms with its wallet password, checked on the device
+   (PasswordWallet.slotKeyFromPassword); a wrong password signs nothing." So for an e-mail session the
+   passkey confirmation (`WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, which answer
+   `credential-required` without a passkey) is replaced by the wallet password: `emailPasswordConfirmer`
+   is the `confirmTransaction` gate of `BitcoinSend`, and `confirmWithPassword` every other
+   confirmation. wallet-api accepts this for e-mail accounts (DFXswiss/wallet-api#176, its README
+   "Transaction confirmation", "E-mail accounts"; DFXswiss/wallet-api#183 stores the key): the password
+   also signs the one-time challenge of `confirm/begin` with an Ed25519 confirmation key derived from
+   it (wallet-api holds only its public key, sent at register, at a password change and at the login of
+   an account without one), so wallet-api checks the confirmation of a prepared payment as it checks a
+   passkey assertion, and no confirmation can be replayed.
+
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.
@@ -221,6 +251,88 @@ and must import what they test the way a consumer does, through the package root
 import deep paths and do not guard the exports; nothing enforces this rule yet, so the review checks
 it. A name that only a deep import reaches is not part of the public API.
 
+## Passkey wallet: permanent RP ID and frozen derivations
+
+**Both rules below are binding, approved by the owner on 2026-12-11, and every review checks them.** The seed of a PRF
+wallet exists nowhere but in the PRF output of its passkey, and that output depends on the RP ID and on every input of
+the derivation. Changing either makes every wallet of an environment unreachable, on every device and in every later
+client (browser extension, Android, iOS, desktop). The same rules are in the CONTRIBUTING.md of DFXswiss/wallet-api and
+DFXswiss/app.
+
+### The WebAuthn RP ID is permanent
+
+1. The RP IDs are `app.dfx.swiss` (PRD), `stg-app.dfx.swiss` (STG) and `dev-app.dfx.swiss` (DEV)
+   (`packages/wallet/src/config/environment.ts:13-27`; wallet-api `src/config/relying-party.ts:8-13` and README.md
+   lines 434-449). They never change. A passkey is bound to its RP ID for good, and the seed of a PRF wallet comes from
+   the PRF output of that passkey (`packages/wallet/src/derivation/v1.ts:12-48`), so a new RP ID would orphan every
+   passkey and every wallet of its environment. `localhost` (LOC, and a DEV or STG build on a developer's machine,
+   `rpIdFor` in `environment.ts:40-43`) is for development and holds no customer wallet.
+2. `dfx.swiss` is never an RP ID, and neither is any other parent of `app.dfx.swiss`: a page may request a ceremony for
+   its own host or any registrable parent of it, so with `dfx.swiss` every subdomain of DFX could request the PRF output
+   and derive the seed.
+3. The domain `app.dfx.swiss` is never given up, let lapse or put to another use. No code of a third party is ever
+   hosted under it, and no other host that serves code lives below it (CONTRIBUTING.md of DFXswiss/app, section
+   "Staging"). Its host must always be able to serve static files under `/.well-known/` with status 200, without a
+   redirect and as `application/json`: later clients prove there that they belong to the RP ID (`assetlinks.json` for
+   Android, `apple-app-site-association` for iOS and macOS, `webauthn` for related origins).
+4. Later clients join through the same RP ID, never through a new one: a browser extension with a host permission for
+   the RP ID's host, an Android app through Digital Asset Links, an iOS or macOS app through Associated Domains, another
+   web origin through Related Origin Requests. Each signs in with the same passkey and derives the same seed. The
+   package takes the RP ID only from `RP_IDS` of the build's environment (`rpIdFor`), never from a server, a URL or user
+   input. A pull request that adds a second RP ID for an existing environment is rejected.
+
+### Frozen derivations and formats
+
+5. Version 1 of the following is frozen. Changing an input, a constant, an order or an encoding changes or breaks every
+   wallet or every stored secret:
+   - Seed derivation v1 (`packages/wallet/src/derivation/v1.ts:12-24`, `:32-48`, `:75-77`): PRF input
+     (`prf.eval.first`, `passkey/ceremonies.ts:94-95`) is SHA-256 of the UTF-8 label `dfx.swiss/passkey-seed/prf/v1`;
+     HKDF-SHA-256 over the 32-byte PRF output with salt `dfx.swiss/passkey-seed/hkdf/v1` and info `bip39-entropy-128`
+     gives 16 bytes of entropy, 12 English BIP-39 words, with the empty BIP-39 passphrase. The known-answer vectors in
+     `packages/wallet/src/__tests__/fixtures/derivation-v1.json` pin it.
+   - The key of a `passkey-prf` slot of an encrypted secret (`encrypted-secret/encrypted-secret.ts:33-36`, `:274-309`):
+     PRF input (`prf.eval.second`) is SHA-256 of `dfx.swiss/encrypted-secret/prf/v1`; HKDF-SHA-256 with salt
+     `dfx.swiss/encrypted-secret/kek/v1` and info `passkey-prf|<wallet account id>|<credential id>` gives an
+     AES-256-GCM key.
+   - Envelope v1 (`encrypted-secret.ts:7-36`, `:162-173`, `:258-272`): a random 256-bit data key, AES-256-GCM with a
+     12-byte nonce and a 128-bit tag, and these associated data (AAD) of the payload and of a slot:
+
+     ```text
+     dfx.swiss/encrypted-secret|v1|payload|<purpose>|<wallet account>|<secret id>
+     dfx.swiss/encrypted-secret|v1|slot|<purpose>|<wallet account>|<secret id>|<slot id>|<kind>|<binding>
+     ```
+
+     The binding is the credential id of a `passkey-prf` slot, or the Argon2id parameters of a `passphrase` slot as
+     JSON without white space, fields in exactly the order `name, version, memoryKiB, iterations, parallelism, salt`
+     (`encrypted-secret.ts:56-64`, `:225`, `:249-251`). The password key is Argon2id version 0x13 with one lane and 32
+     bytes of output, over the password in Unicode NFKC as UTF-8 (`passphrase.ts:26-49`, `:101-106`).
+
+   - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
+     `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4 and regtest)
+     with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
+     (`derivation/spark-keys.ts:10`).
+
+6. Every input of a derivation, a key or an associated data is a constant that is the same on every platform, or an
+   input of the user (the PRF output, the password) or an id wallet-api stores (wallet account, credential, secret and
+   slot ids, the Argon2id parameters). Nothing specific to an origin, a host, a browser, an operating system, a device
+   or an app build enters it: no origin or RP ID text, user agent, client data, authenticator data, credential public
+   key, device id or local setting.
+7. A change comes only as a new version beside the old one: new labels (`.../v2`), a new `v` of the envelope or of the
+   payload, a new path added beside the old ones, each with known-answer vectors of its own. Old versions stay readable
+   forever: no version is removed, the v1 vectors never change, and nothing rewrites a stored secret into a new version
+   without its owner's unlock. A PRF wallet of v1 stays on v1; moving it would need a new seed and a transfer of its
+   coins, which only the owner decides.
+8. A new `passphrase` slot asks for at most 256 MiB of Argon2id memory (`PASSPHRASE_KDF_NEW_SLOT_MAX_MEMORY_KIB`,
+   `encrypted-secret.ts:228-246`; wallet-api `MAX_KDF_MEMORY_KIB`), because phones and browser extensions run Argon2id
+   in one JavaScript thread and must unlock what a desktop set up; the defaults are 64 MiB and 3 passes
+   (`passphrase.ts:20-21`). A stored slot of up to 1 GiB, the former ceiling, still opens (`PASSPHRASE_KDF_LIMITS`), and
+   a password change moves it to the parameters of a new slot; until then no further secret is wrapped under its key
+   (`invalid-kdf`). Raising the ceiling needs the owner's decision.
+9. A pull request that changes anything listed in 5 to 8 other than by a new version beside it, or that changes a
+   known-answer vector of v1, is rejected; reviews report it as a defect.
+
 ## Switching a feature on or off is a one-line change
 
 Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
@@ -232,9 +344,12 @@ says; the app may override the list), so it stays outside this rule. The switche
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
-as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`, but the
-packages do not read them (`WalletConfig` of `@dfx.swiss/core` carries `families` alone): they learn that a
-feature is off from 403 `WalletFeatureDisabled` of its routes. The lookup switches (`lnurl`, `ens`) are not
+as `enabled` of `SparkDeviceSession`). The endpoint also answers the feature switches under `features`
+(`WalletConfig.features` of `@dfx.swiss/core`, optional, absent from an older wallet-api). The packages learn that a
+feature is off from 403 `WalletFeatureDisabled` of its routes; they read `features` only where a request to a
+switched-off route must not be sent at all, today `walletManagement` in `PasswordWallet.changePassword`, and a missing
+switch counts as on there. For the app, `isWalletFeatureEnabled` reads them and counts an absent switch as off, so a
+feature is shown only while its switch is `true`. The lookup switches (`lnurl`, `ens`) are not
 answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
 403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
 never need a change here.
@@ -302,8 +417,8 @@ and is meant for quick local iteration only.
   file reaches 100 % on all four metrics (`scripts/coverage-exemptions-processor.js`, the
   `testResultsProcessor` of each `jest.config.js`), and PR CI fails on an entry that the merge base
   with the PR base does not list (`scripts/coverage-exemptions-only-shrink.mjs`, step `Check that
-  coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
-  origin/develop`). Each entry must name an existing file with runtime
+coverage exemptions only shrink`; locally `node scripts/coverage-exemptions-only-shrink.mjs
+origin/develop`). Each entry must name an existing file with runtime
   code: `jest.config.js` throws on a missing file, and Jest fails the run on an entry without
   coverage data, such as a type-only module (e.g. wallet's `src/providers/snapshot.ts`). Do not
   exclude type-only modules from `collectCoverageFrom` either; they stay collected so they are
@@ -317,17 +432,23 @@ and is meant for quick local iteration only.
 ## A38
 
 This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38.md)
-at commit `3528240c62d72e8f50f8ec5ddda0c4d213f0f04a`. Repo job selection:
+[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The guard takes its AI attribution patterns from the Actions
+variable `A38_ATTRIBUTION_PATTERNS` (input `attribution_patterns`); without it every assessed pull request fails
+([attribution patterns](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#attribution-patterns)). Repo job selection:
 `.github/a38.json`. Target-branch applicability and fork workflow approval:
 `.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
 there but no longer filters: after a fresh enforce pass the guard approves
 every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/3528240c62d72e8f50f8ec5ddda0c4d213f0f04a/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+[wired in](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
-The author report runs the same four Lerna tasks that job runs at full scope,
+The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
+request needs no author local-CI report: the guard records the reason `public
+repository`, and the required GitHub check of `lifecycle.required_checks` is the
+Ready gate. The reviews, the required check and a pull request without conflict
+stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
@@ -343,7 +464,7 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s), then
   `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
   guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
   request cancels the older `pr.yaml` run, so it never waits.
@@ -371,9 +492,10 @@ pull request run: its check `Lint, build and test` is the result of the `pr.yaml
 of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
 `Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
 minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
-on a pull request event, so it cannot be a required check of `main` while the release pull request
-is opened with `GITHUB_TOKEN`.
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only on a pull
+request event, without a job condition, so a head created with `GITHUB_TOKEN` gets no run of it
+until a person or an App pushes to `develop` or a person closes and reopens the release pull
+request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
@@ -405,8 +527,23 @@ The newest well-formed second review comment that covers the current head
 returns a Ready pull request to draft when its `blocks_merge` is true and it
 counts at least one defect; a newer well-formed second review with
 `blocks_merge` false clears that. The merger does not click Approve and run
-workflows. Do not ask a maintainer to approve workflow runs. Post the A38
-report on the current head.
+workflows. Do not ask a maintainer to approve workflow runs. Post the review
+comments on the current head instead: with them the review rule is met, and the
+guard approves held fork runs without an author report (see above).
+
+### Test and review protocol
+
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
+([ADR-1065](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/platform/adr/1065-a38-test-and-review-protocol.md))
+applies on top of every rule above; it replaces and weakens none. This repository's row:
+
+- Branches `develop` and `main`, no `staging`.
+- Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
+  infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
+  has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
+- Heavy suites: none.
+- Release pull request `develop` -> `main`: its whole `PR CI` run. It needs no release review, no Cloudflare
+  security review and no release gate.
 
 ## Git & pull requests
 
@@ -466,11 +603,26 @@ changelog updates.)
 Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
 for these approvals exists, no production rollout starts by itself. A push to `main`,
 including the merge of a `develop -> main` release pull request, therefore publishes
-nothing. The stable release (graduate to stable versions, publish them under `latest`, then
-sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+nothing. The stable release (graduate to stable versions, sync `main` back to `develop`, then
+publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
 release that failed halfway. A dispatch on `develop` re-publishes beta.
+
+The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
+and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
+branches or none:
+
+- The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
+- When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
+  the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
+  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
+  push to `develop` or a dispatch there.
+- The beta run stops when `main` has a commit, other than a merge commit, that `develop` lacks. Merge `main` into
+  `develop` through a pull request first.
+
+Merge the release pull request, and every pull request that brings `main` into `develop`, with a merge commit. After a
+squash or a rebase Git no longer knows that both branches share these commits, and the version files conflict.
 
 ### When a release does not publish
 
@@ -545,7 +697,7 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
    workspace package names that package's current version (`^x.y.z`, `~x.y.z` or `x.y.z`), a
    released package does not depend on a prerelease, and `package-lock.json` has the same name,
    version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
-   package-lock.json and workspace manifests`), after failing when `npm install` changed
+package-lock.json and workspace manifests`), after failing when `npm install` changed
    `package-lock.json`.
 2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
    compares against older tags and bumps again.

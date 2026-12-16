@@ -214,6 +214,37 @@ describe('useApi responses', () => {
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 
+    // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) keeps the speed-up that is in a block instead; only text.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'PaymentSpedUp', code: 'PaymentSpedUp', replacedBy: 'ab12' }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ replacedBy: 'ab12' });
+    mockFetch.mockResolvedValueOnce(
+      response({ ok: false, status: 409, json: async () => ({ statusCode: 409, message: 'x', replacedBy: 7 }) }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ replacedBy: undefined });
+
+    // A refusal to wait of wallet-api keeps its whole seconds; anything else under the name is not taken.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 429,
+        json: async () => ({ statusCode: 429, message: 'x', code: 'EmailLoginRateLimited', retryAfter: 30 }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'EmailLoginRateLimited',
+      retryAfter: 30,
+    });
+    mockFetch.mockResolvedValueOnce(
+      response({ ok: false, status: 503, json: async () => ({ statusCode: 503, message: 'x', retryAfter: 1.5 }) }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ retryAfter: undefined });
+
     mockFetch.mockResolvedValueOnce(
       response({ ok: false, status: 502, statusText: 'Bad Gateway', json: () => Promise.reject(new Error('html')) }),
     );

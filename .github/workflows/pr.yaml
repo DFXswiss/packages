@@ -40,7 +40,7 @@ jobs:
   build:
     name: Lint, build and test
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-122 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
+    # 5 minutes (runs so far 71-288 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
     # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
     timeout-minutes: 5
     steps:

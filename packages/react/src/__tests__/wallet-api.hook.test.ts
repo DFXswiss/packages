@@ -16,7 +16,18 @@ jest.mock('../contexts/fiat.context', () => ({ useFiatContext: () => ({ currenci
 import { useBuy } from '../hooks/buy.hook';
 import { useSell } from '../hooks/sell.hook';
 import { useWalletApi } from '../hooks/wallet-api.hook';
-import type { WalletDescriptorWalletRequest, WalletListQuery, WalletXpubCandidatesRequest } from '../index';
+import type {
+  WalletDescriptorWalletRequest,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
+  WalletListQuery,
+  WalletStoredPassphraseSlot,
+  WalletXpubCandidatesRequest,
+} from '../index';
 
 const mockFetch = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -149,6 +160,24 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 
+  it('begins the passkey confirmation of a prepared payment with the wallet session (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const begin: import('../index').WalletTransactionConfirmationBeginResponse = {
+      challenge: 'c',
+      challengeId: 'challenge-id',
+      prepareId: 'p-1',
+      txid: 'ab'.repeat(32),
+    } as import('../index').WalletTransactionConfirmationBeginResponse;
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => begin });
+    await expect(
+      root.useWalletApi('wallet-session').beginBitcoinConfirmation('BitcoinRegtest', 'p-1'),
+    ).resolves.toEqual(begin);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p-1\/confirm\/begin$/);
+    expect(init.method).toBe('POST');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
   it('prepares the cancellation of a sent payment with the wallet session (through the package root)', async () => {
     const root = jest.requireActual<typeof import('../index')>('../index');
     const prepared: import('../index').WalletBitcoinCancelPrepare | undefined = undefined;
@@ -161,6 +190,41 @@ describe('useWalletApi', () => {
     const states: import('../index').WalletBitcoinCancellationState[] = ['pending'];
     const cancellation: import('../index').WalletBitcoinCancellation | null = null;
     expect([states, cancellation]).toEqual([['pending'], null]);
+  });
+
+  it('prepares the speed-up of a sent and of an incoming transaction (through the package root)', async () => {
+    const root = jest.requireActual<typeof import('../index')>('../index');
+    const api = root.useWalletApi('wallet-session');
+    const outgoing: import('../index').WalletBitcoinSpeedUpRequest = { feeRateSatPerVb: 12.5, addresses: ['bcrt1q…'] };
+    await api.prepareBitcoinSpeedUp('BitcoinRegtest', 'a'.repeat(64), outgoing);
+    let [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/outgoing/${'a'.repeat(64)}/speed-up$`));
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(outgoing);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    const incoming: import('../index').WalletBitcoinChildPaysForParentRequest = {
+      addresses: ['bcrt1q…'],
+      feeRateSatPerVb: 5,
+    };
+    await api.prepareBitcoinChildPaysForParent('BitcoinRegtest', 'b'.repeat(64), incoming);
+    [url, init] = lastCall();
+    expect(url).toMatch(new RegExp(`/v1/wallet/bitcoin/BitcoinRegtest/incoming/${'b'.repeat(64)}/speed-up$`));
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(incoming);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    const types: [
+      import('../index').WalletBitcoinSpeedUpPrepare | undefined,
+      import('../index').WalletBitcoinChildPaysForParentPrepare | undefined,
+      import('../index').WalletBitcoinSpeedUpPrepareBase | undefined,
+      import('../index').WalletBitcoinSpeedUpState,
+      import('../index').WalletBitcoinReplacementKind,
+    ] = [undefined, undefined, undefined, { possible: false, reason: 'ParentConfirmed' }, 'speedUp'];
+    expect(types[3].possible).toBe(false);
+    // The sale a Bitcoin payment pays, through the package root as well.
+    const sale: import('../index').WalletBitcoinSale = { currency: 'EUR', amount: '10.53', payoutAccount: 'CH…2957' };
+    expect(sale.currency).toBe('EUR');
   });
 
   it('uses the descriptor and imported-seed routes with the wallet session (M-03 part B)', async () => {
@@ -337,6 +401,47 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/imported-seeds\/i-1\/slots$/, 'POST', 'Bearer wallet-session', passphraseSlot);
   });
 
+  it('changes the password of an e-mail account with the wallet session (through the package root)', async () => {
+    const stored: WalletStoredPassphraseSlot = { ...passphraseSlot, credentialId: null, createdAt: 'now' };
+    const answer: WalletEmailPasswordResponse = { slots: [{ secretId: 'w-1', slot: stored }] };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const api = await rootApi('wallet-session');
+    const change: WalletEmailPasswordRequest = {
+      loginProof: 'cHJvb2Y',
+      kdf: passphraseSlot.kdf,
+      newLoginProof: 'bmV3',
+      newConfirmPublicKey: 'a2V5',
+      slots: [{ secretId: 'w-1', slot: passphraseSlot }],
+    };
+    await expect(api.emailChangePassword(change)).resolves.toEqual(answer);
+    expectCall(/\/v1\/wallet\/email\/password$/, 'POST', 'Bearer wallet-session', change);
+    // The public sign-in calls stay out of the hook, like the passkey sign-in.
+    expect(api).not.toHaveProperty('emailLogin');
+    expect(api).not.toHaveProperty('emailRegister');
+    expect(api).not.toHaveProperty('emailPrelogin');
+  });
+
+  it('re-exports the e-mail types and retryAfterSeconds through the package root', async () => {
+    const root = await import('../index');
+    expect(root.retryAfterSeconds(30)).toBe(30);
+    expect(root.retryAfterSeconds('30')).toBeUndefined();
+    // Type-only names: a missing re-export fails the type check of this file.
+    const prelogin: WalletEmailPreloginRequest = { email: 'user@example.com' };
+    const preloginAnswer: WalletEmailPreloginResponse = { kdf: passphraseSlot.kdf };
+    const register: WalletEmailRegisterRequest = {
+      email: 'user@example.com',
+      kdf: passphraseSlot.kdf,
+      loginProof: 'cHJvb2Y',
+      confirmPublicKey: 'a2V5',
+    };
+    const login: WalletEmailLoginRequest = {
+      email: 'user@example.com',
+      loginProof: 'cHJvb2Y',
+      confirmPublicKey: 'a2V5',
+    };
+    expect([prelogin, preloginAnswer, register, login]).toHaveLength(4);
+  });
+
   it('uses the wallet routes with the wallet session', async () => {
     const api = await rootApi('wallet-session');
     await api.getWallets();
@@ -371,6 +476,34 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/wallets\/k-1\/slots\/s-1\/delete$/, 'POST', 'Bearer wallet-session');
     await api.deleteWallet('k-1');
     expectCall(/\/v1\/wallet\/wallets\/k-1\/delete$/, 'POST', 'Bearer wallet-session');
+  });
+
+  it('uses the wallet name and settings routes with the wallet session', async () => {
+    const { isWalletFeatureEnabled } = await import('../index');
+    const api = await rootApi('wallet-session');
+    const rename: import('../index').WalletNameRequest = { name: 'Cold storage' };
+    await api.renameWallet('w-1', rename);
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/name$/, 'POST', 'Bearer wallet-session', rename);
+    await api.renameWallet('w-1', { name: null });
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/name$/, 'POST', 'Bearer wallet-session', { name: null });
+    const named = { blockchain: 'Bitcoin' as const, addresses: ['bc1q'], name: 'Cold storage' };
+    await api.createAddressWallet(named);
+    expectCall(/\/v1\/wallet\/wallets\/addresses$/, 'POST', 'Bearer wallet-session', named);
+
+    const settings: import('../index').WalletSettings = { currency: 'EUR' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings });
+    await expect(api.getWalletSettings()).resolves.toEqual(settings);
+    expectCall(/\/v1\/wallet\/settings$/, 'GET', 'Bearer wallet-session');
+    const request: import('../index').WalletSettingsRequest = { currency: 'USD' };
+    await api.saveWalletSettings(request);
+    expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
+
+    const config: import('../index').WalletConfig = {
+      families: { bitcoin: true, spark: false, evm: false },
+      features: { walletSettings: true, walletNames: true, opaqueHistoryIds: false },
+    };
+    expect(isWalletFeatureEnabled(config, 'walletNames')).toBe(true);
+    expect(isWalletFeatureEnabled(config, 'opaqueHistoryIds')).toBe(false);
   });
 
   it('uses the DFX link and the merged history with the wallet session', async () => {
