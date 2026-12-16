@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.2.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.1.1-beta.0...@dfx.swiss/core@1.2.0-beta.0) (2026-12-16)
+
+### Features
+
+- **core,react:** add the unauthenticated invoice payment call ([#369](https://github.com/DFXswiss/packages/issues/369)) ([39b2dc1](https://github.com/DFXswiss/packages/commit/39b2dc1d21d48b886a9e7fbfb1e01a58b5622732)), closes [#201](https://github.com/DFXswiss/packages/issues/201) [#206](https://github.com/DFXswiss/packages/issues/206) [#206](https://github.com/DFXswiss/packages/issues/206) [#206](https://github.com/DFXswiss/packages/issues/206)
+
 ## [1.1.1-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.1.0...@dfx.swiss/core@1.1.1-beta.0) (2026-12-16)
 
 **Note:** Version bump only for package @dfx.swiss/core
