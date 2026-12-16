@@ -103,6 +103,8 @@ export function useKyc(): KycInterface {
         'Content-Type': 'application/json',
         'x-kyc-code': code,
       },
+      // fetch forwards custom headers on a cross-origin redirect: never follow one with the KYC code
+      redirect: 'error',
       body: JSON.stringify(data),
     };
   }, []);

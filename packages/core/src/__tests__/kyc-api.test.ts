@@ -294,6 +294,7 @@ describe('client.kyc through the package root', () => {
     } else {
       expect(init.headers.Authorization).toBeUndefined();
       expect(init.headers['x-kyc-code']).toBe(CODE);
+      expect(init.redirect).toBe('error');
     }
     expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(
       body === undefined ? undefined : JSON.parse(JSON.stringify(body)),

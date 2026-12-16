@@ -225,6 +225,7 @@ describe('useKyc', () => {
     expect(calledUrl).toBe(expectedUrl);
     expect(init.method).toBe(method);
     expect(headers(init)).toEqual({ 'Content-Type': 'application/json', 'x-kyc-code': CODE });
+    expect(init.redirect).toBe('error');
     expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toEqual(body);
   });
 

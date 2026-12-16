@@ -225,6 +225,8 @@ export class KycApi {
       ...config,
       token: false,
       headers: { 'x-kyc-code': code },
+      // fetch forwards custom headers on a cross-origin redirect: never follow one with the KYC code
+      redirect: 'error',
     });
   }
 }
