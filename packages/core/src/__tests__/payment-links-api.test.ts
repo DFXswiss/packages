@@ -182,6 +182,23 @@ describe('PaymentLinksApi pay flow', () => {
       });
     });
 
+    it('identifies the route by routeId and the payment by externalId', async () => {
+      const mockHttp = createMockHttpClient({ ...requestBase, error: 'Not Found', message: 'none', statusCode: 404 });
+      const api = new PaymentLinksApi(mockHttp);
+
+      await api.getInvoicePayment({
+        routeId: '42',
+        externalId: 'ext-1',
+        amount: '5',
+      });
+
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'paymentLink/payment?routeId=42&externalId=ext-1&amount=5',
+        method: 'GET',
+        token: false,
+      });
+    });
+
     it('returns a quoted pay request', async () => {
       const quoted: PaymentLinkPayResponse = {
         ...requestBase,
