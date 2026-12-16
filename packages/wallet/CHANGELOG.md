@@ -1,0 +1,479 @@
+# Change Log
+
+All notable changes to this project will be documented in this file.
+See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
+
+# [1.1.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.1.0-beta.1...@dfx.swiss/wallet@1.1.0-beta.2) (2026-12-15)
+
+### Features
+
+- **wallet:** e-mail and password login of the wallet ([#356](https://github.com/DFXswiss/packages/issues/356)) ([1610a6c](https://github.com/DFXswiss/packages/commit/1610a6cdeb9a450bba9b97837303ac1572c7cc9f)), closes [wallet-api#183](https://github.com/wallet-api/issues/183) [#176](https://github.com/DFXswiss/packages/issues/176) [wallet-api#176](https://github.com/wallet-api/issues/176) [wallet-api#176](https://github.com/wallet-api/issues/176) [wallet-api#183](https://github.com/wallet-api/issues/183)
+
+# [1.1.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.37...@dfx.swiss/wallet@1.1.0-beta.1) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# 1.1.0-beta.0 (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet: the prereleases 1.0.0-beta.31 to 1.0.0-beta.37 below were published after 1.0.0 and continue as 1.1.0-beta.0
+
+# [1.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.36...@dfx.swiss/wallet@1.0.0-beta.37) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** a Bitcoin payment names the DFX sale it pays ([#360](https://github.com/DFXswiss/packages/issues/360)) ([49005cd](https://github.com/DFXswiss/packages/commit/49005cd7b4cf29f7e13e97b882e161500ec77a45))
+
+# [1.0.0-beta.36](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.35...@dfx.swiss/wallet@1.0.0-beta.36) (2026-12-15)
+
+- fix(core,wallet)!: bind the transaction confirmation to the signed PSBT and follow wallet-api's switch alone (#358) ([cd2a462](https://github.com/DFXswiss/packages/commit/cd2a462655b0e91d3ef67b936f9691825d03bd77)), closes [#358](https://github.com/DFXswiss/packages/issues/358) [wallet-api#176](https://github.com/wallet-api/issues/176)
+
+### BREAKING CHANGES
+
+- WalletApiAuth.deviceConfirmation is removed. A 403 WalletFeatureDisabled answer to
+  the begin of WalletApiAuth.transactionConfirmation is now a WalletError with code
+  confirmation-unavailable (the ApiException as its cause) instead of the ApiException itself.
+
+- test(wallet): keep the PSBT binding test within the print width
+
+- fix(wallet): never say that nothing was sent when the outcome is unknown
+
+A refused confirmation after a lost answer is submit-unknown with the package's unknown-outcome
+message; the refusal stays attached, and its userMessage is documented as not to be shown. The
+README names the exception to 'a final refusal is submit-refused also after a lost answer' and
+states exactly what the Spark sign policy checks.
+
+- feat(core,wallet): name the kind of a transaction confirmation and refuse a password one
+
+WalletTransactionConfirmationBeginResponse carries wallet-api's optional kind ('passkey' |
+'password'). WalletApiAuth.transactionConfirmation confirms only kind passkey, or an answer without
+kind from an older wallet-api, and refuses any other kind with confirmation-mismatch before a
+ceremony. Tests cover the kinds and the unknown outcome with wallet-api's real refusal texts.
+
+- chore(react): leave the beginBitcoinConfirmation JSDoc as on develop
+
+The rewording goes into a docs(react) change of its own, so this pull request does not version
+@dfx.swiss/react.
+
+- fix(wallet): sign only a PSBT string after the passkey gate
+
+takeConfirmation refuses a PSBT that is no string (bytes a caller could change while a hardware
+signer waits) with confirmation-required. The BitcoinSubmitError JSDoc asks for outcome(prepareId)
+instead of a resubmit when a refused confirmation follows a lost answer, as submit does.
+
+- docs(core,wallet): describe the kind of a transaction confirmation exactly
+
+The kind JSDoc names password as the confirmation of an e-mail account without a passkey and no
+
+# [1.0.0-beta.35](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.34...@dfx.swiss/wallet@1.0.0-beta.35) (2026-12-15)
+
+### Bug Fixes
+
+- **core,wallet:** align the speed-up client with the wallet-api contract ([6c6b6d9](https://github.com/DFXswiss/packages/commit/6c6b6d9c9827e2a95c3fc9971aa0751a7eefb1eb))
+- **wallet:** accept the honest speed-up of a payment to an own address ([daffb69](https://github.com/DFXswiss/packages/commit/daffb6974e12e55a8bef52748ea3cbe672927d28))
+- **wallet:** bind a speed-up to the offered addresses ([dc38ded](https://github.com/DFXswiss/packages/commit/dc38ded0a4456911905148587907b59ed5dd8f5b))
+- **wallet:** prove that the version a speed-up replaces is signed by this wallet ([7fb836d](https://github.com/DFXswiss/packages/commit/7fb836dd3441e8e5778e417081359b9ecff72243))
+
+### Features
+
+- **wallet:** prove the chain of versions from the named payment to the version a speed-up replaces ([9b82440](https://github.com/DFXswiss/packages/commit/9b824400e0b9b322929b036da58b721365a85fdd))
+- **wallet:** speed up an unconfirmed transaction (bitcoinSpeedUp) ([76b2eda](https://github.com/DFXswiss/packages/commit/76b2edaf659012fd6d63fed424b2ebc4e68098b7))
+
+# [1.0.0-beta.34](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.33...@dfx.swiss/wallet@1.0.0-beta.34) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** prove the fee of the payment a cancellation replaces (SEC-276) ([#348](https://github.com/DFXswiss/packages/issues/348)) ([7e07fe7](https://github.com/DFXswiss/packages/commit/7e07fe700817faff75a02b0a1709d7dd7e27332e))
+
+# [1.0.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.32...@dfx.swiss/wallet@1.0.0-beta.33) (2026-12-15)
+
+### Features
+
+- **core,wallet:** passkey confirmation of every transaction in the wallet ([#351](https://github.com/DFXswiss/packages/issues/351)) ([ab0c607](https://github.com/DFXswiss/packages/commit/ab0c607af96fa3856dbfa9377d89c9f0956550ce))
+
+# [1.0.0-beta.32](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.31...@dfx.swiss/wallet@1.0.0-beta.32) (2026-12-15)
+
+### Features
+
+- **wallet:** 256 MiB Argon2id ceiling for new password slots; docs: permanent RP ID and frozen derivations ([#326](https://github.com/DFXswiss/packages/issues/326)) ([20a0d6f](https://github.com/DFXswiss/packages/commit/20a0d6f9676d662b37251b99735afd692259aa3b))
+
+# [1.0.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.30...@dfx.swiss/wallet@1.0.0-beta.31) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** no wallet list request in a password change while wallet management is off ([#347](https://github.com/DFXswiss/packages/issues/347)) ([7124aa7](https://github.com/DFXswiss/packages/commit/7124aa72d339a1064f46f2e04cb295193fee3399))
+
+# [1.0.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.30...@dfx.swiss/wallet@1.0.0) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.29...@dfx.swiss/wallet@1.0.0-beta.30) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.28...@dfx.swiss/wallet@1.0.0-beta.29) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept the fee wallet-api adds for unconfirmed parents ([#346](https://github.com/DFXswiss/packages/issues/346)) ([846b046](https://github.com/DFXswiss/packages/commit/846b0465a775ac2b9715ccde4f74f0386614696d))
+
+# [1.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.27...@dfx.swiss/wallet@1.0.0-beta.28) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** accept fractional fee rates below 1 sat/vB ([#345](https://github.com/DFXswiss/packages/issues/345)) ([251e477](https://github.com/DFXswiss/packages/commit/251e477af7bbab7bcb62cf2b8862a053bd025984))
+
+# [1.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.26...@dfx.swiss/wallet@1.0.0-beta.27) (2026-12-14)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.25...@dfx.swiss/wallet@1.0.0-beta.26) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.24...@dfx.swiss/wallet@1.0.0-beta.25) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.23...@dfx.swiss/wallet@1.0.0-beta.24) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.22...@dfx.swiss/wallet@1.0.0-beta.23) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.21...@dfx.swiss/wallet@1.0.0-beta.22) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet:** keep BIP-21 queries on their line and wipe the derived seed node ([d54a4c7](https://github.com/DFXswiss/packages/commit/d54a4c70ccfc95f2b05fca47d1d4715eec3c5d1e))
+- **wallet:** read base58 addresses without digits as addresses, not as words ([0f249ae](https://github.com/DFXswiss/packages/commit/0f249aed7043b7c3e96600bbec31acfd8135e30f))
+
+### Features
+
+- **wallet:** derive the password key without opening the wallet seed ([2e183c9](https://github.com/DFXswiss/packages/commit/2e183c942f8497cfcc127b810815bc8f40e3f7a3))
+- **wallet:** give the import preview as data instead of English text ([45fcfb2](https://github.com/DFXswiss/packages/commit/45fcfb2ba4b3ffa420cddeb9c7f74a7595ecc87d))
+- **wallet:** recognise what a user adds as a wallet and add descriptors and seeds ([fe99539](https://github.com/DFXswiss/packages/commit/fe9953920c0b96326fcdf9de40ea407ac5136b00))
+- **wallet:** send SLIP-132 descriptor keys as xpub/tpub and keep descriptors within 300 characters ([8d460f4](https://github.com/DFXswiss/packages/commit/8d460f483d02534e4926630f64874ccf5b65f1b0))
+
+# [1.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.20...@dfx.swiss/wallet@1.0.0-beta.21) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.19...@dfx.swiss/wallet@1.0.0-beta.20) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.18...@dfx.swiss/wallet@1.0.0-beta.19) (2026-12-12)
+
+### Features
+
+- **core,react,wallet:** fiat values of a prepared payment and the BTC value route ([c4b55c8](https://github.com/DFXswiss/packages/commit/c4b55c8f9cbb281b176ffa9694ad0c770307f33a))
+- **core,react,wallet:** testValue of fiat values and blockchain of the BTC value route ([e9ebbe5](https://github.com/DFXswiss/packages/commit/e9ebbe5084804e7af352b2de5fed79b4ea54b13e))
+
+# [1.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.17...@dfx.swiss/wallet@1.0.0-beta.18) (2026-12-12)
+
+### Bug Fixes
+
+- **core:** type the bitcoin fees answer as wallet-api sends it ([9a2ee61](https://github.com/DFXswiss/packages/commit/9a2ee61acfbf50f3581846cb08d3de1b5ae8f485))
+
+### Features
+
+- **core:** custom fee rate bounds of wallet-api ([aacab53](https://github.com/DFXswiss/packages/commit/aacab5351fc8f8b2a2d9c8061faf6913cd6754b0))
+
+# [1.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.16...@dfx.swiss/wallet@1.0.0-beta.17) (2026-12-12)
+
+### Bug Fixes
+
+- **wallet,react:** bound the reported fee rate of a cancellation and add the react contract ([b0738d3](https://github.com/DFXswiss/packages/commit/b0738d3e71e4a62ac4a251f9271b30962f2bc281))
+
+### Features
+
+- **core,wallet:** cancel an unconfirmed bitcoin payment through wallet-api ([1d2a76f](https://github.com/DFXswiss/packages/commit/1d2a76fe660f454355c49cecc039a7edafc59f3c))
+
+# [1.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.15...@dfx.swiss/wallet@1.0.0-beta.16) (2026-12-12)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.14...@dfx.swiss/wallet@1.0.0-beta.15) (2026-12-11)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.13...@dfx.swiss/wallet@1.0.0-beta.14) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.12...@dfx.swiss/wallet@1.0.0-beta.13) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.11...@dfx.swiss/wallet@1.0.0-beta.12) (2026-12-10)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.10...@dfx.swiss/wallet@1.0.0-beta.11) (2026-12-09)
+
+### Bug Fixes
+
+- **wallet:** renew the device unlock only after the password and detect a clock set back ([88ce739](https://github.com/DFXswiss/packages/commit/88ce73964789e1a01db58d15ae6caf49e4457091))
+
+### Features
+
+- **wallet:** keep a password wallet unlocked on this device and rate new passwords ([dc5753a](https://github.com/DFXswiss/packages/commit/dc5753ad5be97f873b48b56dbef4adaa2e201cfc))
+
+# [1.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.9...@dfx.swiss/wallet@1.0.0-beta.10) (2026-12-09)
+
+### Bug Fixes
+
+- **wallet:** never write back a device unlock removed while the seed was read ([e1d75e9](https://github.com/DFXswiss/packages/commit/e1d75e9c57583efa3f7cce5d8be15f67e46a06c0))
+- **wallet:** record device unlock uses apart from the entry that holds the key ([a456271](https://github.com/DFXswiss/packages/commit/a456271a6695b079f41e7d41ca393a6b99a92529))
+
+### Features
+
+- **wallet:** keep a password wallet unlocked on this device for up to seven days ([9f23206](https://github.com/DFXswiss/packages/commit/9f23206ec5dadcbbe09baf79c2de6624a123f107))
+
+# [1.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.8...@dfx.swiss/wallet@1.0.0-beta.9) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet:** accept a payment to an own receive address without a derivation on the signer path ([41a94dc](https://github.com/DFXswiss/packages/commit/41a94dcccf7a0e626f301542d084ce7c3533ceb9))
+- **wallet:** keep a password account locked on a login with PRF output ([25f19b3](https://github.com/DFXswiss/packages/commit/25f19b341bcc17378f10a4845d30fb2f4fca91d5))
+- **wallet:** load each hardware SDK from its own module and signer subpath ([2215029](https://github.com/DFXswiss/packages/commit/2215029604c64b495e92e851aa9cff9cccb07609))
+- **wallet:** read the Trezor master fingerprint from m/0' without a coin ([94aa8a3](https://github.com/DFXswiss/packages/commit/94aa8a31e05bb2288867570ca8436304b9fefdbe))
+
+### Features
+
+- **core,wallet:** ask wallet-api for the BIP-32 derivations of a hardware payment and give the account descriptor to register ([25d2a15](https://github.com/DFXswiss/packages/commit/25d2a1508a112e6d3f3e4b8817c20933ec5d2c42))
+- **wallet:** add hardwareSupport() with the device and platform table ([1b7aff7](https://github.com/DFXswiss/packages/commit/1b7aff79e9a8794f347d791e205884e6aa326f7c))
+- **wallet:** add Ledger, Trezor and BitBox02 signers under [@dfx](https://github.com/dfx).swiss/wallet/hardware ([949564b](https://github.com/DFXswiss/packages/commit/949564b6213b6aa7b133b73deeae75e73a66e049))
+- **wallet:** add PSBT signer interface and watch-only Bitcoin account ([3fcbe86](https://github.com/DFXswiss/packages/commit/3fcbe865836a5fc857fbdf74501f27a3507fc789))
+- **wallet:** register passkeys without PRF as password accounts and sign the password step-up ([08cf8d7](https://github.com/DFXswiss/packages/commit/08cf8d73c9bea5849aacef3178874cd52f978878))
+
+# [1.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.7...@dfx.swiss/wallet@1.0.0-beta.8) (2026-12-08)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.0.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.6...@dfx.swiss/wallet@1.0.0-beta.7) (2026-12-08)
+
+### Features
+
+- **core,react,wallet:** release a prepared Bitcoin payment that will not be submitted ([25cdbc1](https://github.com/DFXswiss/packages/commit/25cdbc133ee9299ffddbb359e6f906ce0e3c4b55)), closes [DFXswiss/wallet-api#94](https://github.com/DFXswiss/wallet-api/issues/94)
+
+# [1.0.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.5...@dfx.swiss/wallet@1.0.0-beta.6) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet:** state the seed check of exportRecovery exactly and cover wallet-api-auth fully ([ceae9e2](https://github.com/DFXswiss/packages/commit/ceae9e298175e67a15f0d3cc9175999c96b53f3a)), closes [#298](https://github.com/DFXswiss/packages/issues/298) [#299](https://github.com/DFXswiss/packages/issues/299)
+
+### Features
+
+- **wallet:** add exportRecovery, the emergency export with the first receive address ([7005830](https://github.com/DFXswiss/packages/commit/700583080b03373167a0a716468564d23fc85452))
+
+# [1.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.4...@dfx.swiss/wallet@1.0.0-beta.5) (2026-12-08)
+
+### Bug Fixes
+
+- **wallet,core,react:** review 1 findings of the seed import ([c7c7095](https://github.com/DFXswiss/packages/commit/c7c7095f8932aedcf71cdde5852290a8542a21f0))
+- **wallet,core:** review 1 pass 2 findings of the seed import ([85ef3e4](https://github.com/DFXswiss/packages/commit/85ef3e416475c6fe6d31c0e23b80e8e102f638fc))
+- **wallet:** an unusable second PRF output leaves imports unavailable instead of failing the sign-in; IMPORT_SEND_SCAN for sends from imports ([89160f1](https://github.com/DFXswiss/packages/commit/89160f1c46a1785f2c321df19dd434b496f54cf2))
+- **wallet:** nextAddress hands out only an address the sync service derived and found unused ([25ee2f5](https://github.com/DFXswiss/packages/commit/25ee2f58a82b90d2fdd85b033b2f5abfdc99807a))
+- **wallet:** nothing decrypted before a lock is handed out after it; a failed delete keeps the import; own-words check on every stored network and the EVM account ([52f7367](https://github.com/DFXswiss/packages/commit/52f736798f9712a69b538f94e26382bc15705997))
+- **wallet:** open() repairs missing descriptors of an import; nextAddress waits until the addresses are read; wipe leaves no reference to the slot key ([d68deee](https://github.com/DFXswiss/packages/commit/d68deee242b8224bc72696d01cf51be61c3c4eaf))
+- **wallet:** use the one BIP-380 checksum of derivation/descriptor for imported seeds, removing the duplicate export after the develop merge ([6f1e6c8](https://github.com/DFXswiss/packages/commit/6f1e6c8785ee435d7d2ddb1f2c3c7fd9bd6d1030))
+
+### Features
+
+- **core,react,wallet:** encrypted seed import for the passkey wallet (M-03 part B) ([98f4459](https://github.com/DFXswiss/packages/commit/98f44593f5e17d6245886ebde362011beb72a7ab))
+- **core,wallet:** name an imported-seed delete refused while one of its payments is not final (import-payment-pending) ([750bb5e](https://github.com/DFXswiss/packages/commit/750bb5ee269371a295d40fde3e6c52f93b6da8bc))
+
+# [1.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.3...@dfx.swiss/wallet@1.0.0-beta.4) (2026-12-07)
+
+### Bug Fixes
+
+- **wallet:** give back a TabLock lock granted after its release ([051e5c0](https://github.com/DFXswiss/packages/commit/051e5c08af33c869b78a01d3c2ab6ccd6a43bccc))
+- **wallet:** resolve a replaced TabLock takeOver with the newer claim ([2843fea](https://github.com/DFXswiss/packages/commit/2843feadbce063a6415f087537ea8447890010dd))
+- **wallet:** serialize the TabLock claims of one tab ([352d0a2](https://github.com/DFXswiss/packages/commit/352d0a297b431d6292c3d924632ea3bd48af0d1d))
+
+# [1.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.2...@dfx.swiss/wallet@1.0.0-beta.3) (2026-12-07)
+
+### Features
+
+- **wallet:** add the voluntary recovery-word self-check helpers ([dd0305b](https://github.com/DFXswiss/packages/commit/dd0305b602814b48f5aa9e56415f60bb4ba3bc2c))
+
+# [1.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.1...@dfx.swiss/wallet@1.0.0-beta.2) (2026-12-07)
+
+### Bug Fixes
+
+- **wallet:** check the Base58 checksum before building a descriptor ([623773a](https://github.com/DFXswiss/packages/commit/623773a0a1c2eb614822702a70e5223bc1e497fd))
+- **wallet:** check version, depth and account of the serialized key ([c4c89e4](https://github.com/DFXswiss/packages/commit/c4c89e4383b270a4fe9f8300132af290d49c63dc))
+
+### Features
+
+- **wallet:** add bitcoinAccountDescriptor for a watch-only export ([b452706](https://github.com/DFXswiss/packages/commit/b4527069033ae79cf3040fccfa2a018857269f11))
+- **wallet:** add bitcoinSegwitAccountKey (zpub/vpub) ([c2966b1](https://github.com/DFXswiss/packages/commit/c2966b1e78366f44b9d38cbb2b9580d3f748cbf8))
+
+# [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.0...@dfx.swiss/wallet@1.0.0-beta.1) (2026-12-07)
+
+### Features
+
+- **core,wallet:** confirm revoking the last passkey ([366c102](https://github.com/DFXswiss/packages/commit/366c102bc0853d38e82e07e7b97879c5935ce456))
+
+# [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.2.0...@dfx.swiss/wallet@1.0.0-beta.0) (2026-12-07)
+
+### Bug Fixes
+
+- **core,wallet:** WalletApi rejects refused segments; exact baseline and closed gaps in the wallet client rule ([#284](https://github.com/DFXswiss/packages/issues/284)) ([f4466a5](https://github.com/DFXswiss/packages/commit/f4466a547cf2e7707fc18ee24bb1678b5291468f))
+
+### Features
+
+- **wallet:** use the RP ID localhost for DEV and STG builds served from localhost ([#305](https://github.com/DFXswiss/packages/issues/305)) ([84b9fac](https://github.com/DFXswiss/packages/commit/84b9fac67666a191ff52749209c355f8589e3e45))
+
+### wallet
+
+- Spark device signer (S3) ([#286](https://github.com/DFXswiss/packages/issues/286)) ([7bf081a](https://github.com/DFXswiss/packages/commit/7bf081a8b05e5161111b497a9273fcc341fe9ecd))
+
+### BREAKING CHANGES
+
+- SparkWallet, SparkSdk and their helpers (on-device Spark wallet of #275) are removed from
+  @dfx.swiss/wallet; use SparkDeviceSession.
+
+- Expect a refused Spark id to reject
+
+The Spark methods of WalletApi are async since the merge of develop, so a dot segment rejects the returned promise instead of throwing.
+
+- feat(core,wallet): align the Spark device signer with the merged wallet-api routes
+
+* core: POST wallet/spark/send/:id/refusal (sparkRefuseSend), the send
+  statuses publishing and unknown, and the error codes
+  SparkDestinationUnsupported, SparkAmountRequired and SparkInvoiceSendOpen.
+* wallet: a prepared send the device does not sign (check mismatch, user
+  declined, signing failed) is refused at wallet-api at once, so it no
+  longer counts as open until it expires.
+* wallet: parseSparkDestination accepts only what wallet-api accepts for a
+  send, a mainnet Spark address or a mainnet BOLT11 invoice; Lightning
+  addresses and Bitcoin addresses are refused like LNURL and BIP-21.
+
+- fix(wallet): read BOLT11 invoices within the limits wallet-api accepts
+
+The device accepted invoices up to 7089 characters and with any number of
+data words, while wallet-api refuses a send destination longer than 2048
+characters and an invoice with fewer than 117 data words. decodeBolt11 now
+uses the same limits, so parseSparkDestination accepts exactly what
+wallet-api accepts.
+
+# [0.2.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0) (2026-12-01)
+
+### Bug Fixes
+
+- **core:** keep every WalletApi path below wallet/; known violations of the wallet client rule ([#280](https://github.com/DFXswiss/packages/issues/280)) ([ded39b2](https://github.com/DFXswiss/packages/commit/ded39b22c887fa62063437a335ce69436f91ce14)), closes [#275](https://github.com/DFXswiss/packages/issues/275) [#275](https://github.com/DFXswiss/packages/issues/275) [#279](https://github.com/DFXswiss/packages/issues/279)
+- **wallet:** DEV and STG relying parties outside app.dfx.swiss ([#277](https://github.com/DFXswiss/packages/issues/277)) ([3365b05](https://github.com/DFXswiss/packages/commit/3365b05281a26c5a2633949044788370aa26d169))
+- **wallet:** keep the Spark SDK loader internal ([#282](https://github.com/DFXswiss/packages/issues/282)) ([b2808a2](https://github.com/DFXswiss/packages/commit/b2808a23dedf0a9aedfff46a0e511fd9f70057a3))
+- **wallet:** treat a Spark send below the SDK minimum as refused ([#285](https://github.com/DFXswiss/packages/issues/285)) ([dab314f](https://github.com/DFXswiss/packages/commit/dab314fec62e70d05da60e7764236e6761cb089e))
+
+- f8d56d92 - fix(wallet)!: sign only inputs proven by their previous transaction (#278) ([965e60f](https://github.com/DFXswiss/packages/commit/965e60f86339392c7ba3108c2d6b37ba66542c8b)), closes [#278](https://github.com/DFXswiss/packages/issues/278)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
+- **wallet:** Spark switch, off by default ([#281](https://github.com/DFXswiss/packages/issues/281)) ([101df07](https://github.com/DFXswiss/packages/commit/101df077b3f181a1ad08b50abe173e2c01c63333))
+
+### BREAKING CHANGES
+
+- buildBitcoinSendPsbt needs rawTransaction (the full
+  previous transaction) for every UTXO; signBitcoinPsbt and
+  describeBitcoinPsbt refuse inputs without nonWitnessUtxo and PSBTs of
+  version 2. EsploraClient.rawTransaction is named transactionHex.
+
+- test(wallet): pin the signatures to an independent signer and the library's txid check
+
+Compare the signed transaction of the main PSBT byte for byte with the
+one bitcoinjs-lib produces for it, so a wrong sighash, amount or key is
+caught.
+
+@scure/btc-signer refuses a final previous transaction of another txid
+itself (as undecodable): document that, and test that the raw check
+still refuses it with previous-transaction-mismatch. Document that
+buildBitcoinSendPsbt checks the previous transactions of the UTXOs the
+coin selection spends.
+
+- test(wallet): cover bitcoin-send fully and remove it from the coverage exemptions
+
+Test every refusal of verifyBitcoinPrepare (input and output counts,
+outpoints, values, totals, destination and change counts, a missing fee
+rate bound, satoshi values that are not integers, decimal strings or
+bigints), account(), the optional request flags, an unknown fee rate
+choice, maxFee, the submit backoff and a submit failure that is not an
+API answer, and long CompactSize lengths in estimateBitcoinVsize.
+
+- docs(wallet): wrap the PSBT and prepare check comments at the print width
+
+- docs(wallet): clarify which UTXOs the builder checks and wrap the witness-only fixture
+
+- fix(wallet): refuse PSBT inputs that already carry signature data
+
+A partial signature of another key, or a final scriptSig or witness, in
+an input would end up in the extracted transaction instead of the
+wallet's own signature; signBitcoinPsbt and describeBitcoinPsbt now
+refuse such an input with invalid-psbt.
+
+Pin the default submit backoff (500 ms doubling, at most 8 s) in the
+BitcoinSend test.
+
+- docs(wallet): wrap the proven-amount paragraph of the README at the print width
+
+- fix(wallet): refuse PSBTs with two inputs that spend the same output
+
+Each input was proven against its previous transaction on its own, so a
+PSBT spending one output twice counted its amount twice in the inputs and
+the fee. describeBitcoinPsbt and signBitcoinPsbt now refuse such a PSBT
+with invalid-psbt, naming the outpoint and both inputs.
+
+# [0.2.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.2.0-beta.0) (2026-11-28)
+
+### Features
+
+- **core,wallet,react:** add the wallet-api client and Bitcoin send ([#271](https://github.com/DFXswiss/packages/issues/271)) ([ed8d403](https://github.com/DFXswiss/packages/commit/ed8d4039ab639b73e3ba6a2bbe00c7eb16e7187f))
+- **core,wallet:** add Bitcoin regtest support ([#270](https://github.com/DFXswiss/packages/issues/270)) ([058826a](https://github.com/DFXswiss/packages/commit/058826a68888cf177ee1e5ddcbe547463ddbe96b))
+
+## [0.1.3-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.3-beta.0...@dfx.swiss/wallet@0.1.3-beta.1) (2026-11-23)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.3-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.2...@dfx.swiss/wallet@0.1.3-beta.0) (2026-11-17)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.2-beta.0...@dfx.swiss/wallet@0.1.2) (2026-11-11)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.2-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1...@dfx.swiss/wallet@0.1.2-beta.0) (2026-11-11)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1-beta.4...@dfx.swiss/wallet@0.1.1) (2026-11-06)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.1-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1-beta.3...@dfx.swiss/wallet@0.1.1-beta.4) (2026-11-05)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.1-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1-beta.2...@dfx.swiss/wallet@0.1.1-beta.3) (2026-11-04)
+
+### Bug Fixes
+
+- **wallet:** accept a synced passkey ([#255](https://github.com/DFXswiss/packages/issues/255)) ([8ca6416](https://github.com/DFXswiss/packages/commit/8ca641640e7139f42005a5cbae2fbb31e119bf66))
+
+## [0.1.1-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1-beta.1...@dfx.swiss/wallet@0.1.1-beta.2) (2026-11-04)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## [0.1.1-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@0.1.1-beta.0...@dfx.swiss/wallet@0.1.1-beta.1) (2026-11-04)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+## 0.1.1-beta.0 (2026-11-03)
+
+**Note:** Version bump only for package @dfx.swiss/wallet

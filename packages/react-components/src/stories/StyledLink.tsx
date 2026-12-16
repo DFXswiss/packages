@@ -1,4 +1,4 @@
-import { HTMLAttributeAnchorTarget } from 'react';
+import { HTMLAttributeAnchorTarget, type JSX } from 'react';
 
 interface StyledLinkProps {
   label: string;

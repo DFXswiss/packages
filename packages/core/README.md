@@ -17,9 +17,11 @@ const client = new DfxApiClient({
   apiUrl: 'https://api.dfx.swiss/v1', // optional, this is the default
 });
 
-// Authenticate
-const message = await client.auth.getSignMessage(walletAddress);
-const signIn = await client.auth.authenticate({ address, signature });
+// Authenticate: sign the single-use challenge (valid 5 minutes) and send it back unchanged.
+// `message` is the deprecated static text, signed only when the API issues no challenge.
+const { message, challenge } = await client.auth.getSignInfo(address);
+const signature = await wallet.signMessage(challenge ?? message);
+const signIn = await client.auth.authenticate({ address, signature, challenge });
 client.setToken(signIn.accessToken);
 
 // Use API
@@ -34,6 +36,10 @@ const user = await client.user.get();
 | Property | Description |
 |----------|-------------|
 | `auth` | Authentication (wallet, email, LNURL) |
+| `chain` | Chain classification |
+| `wallet` | wallet-api (`/v1/wallet/*`): passkey sessions, addresses, config (families and feature switches, `isWalletFeatureEnabled`), Bitcoin account, fees, prepare, submit (rows and answers with the opaque `historyId` while `opaqueHistoryIds` is on), wallet settings (`walletSettings`, `saveWalletSettings`), wallet names (`renameWallet`, `name` of the create requests); own wallet session token (`setSessionToken`) |
+| `passkey` | Deprecated: backend passkey routes (being removed), use `wallet` |
+| `walletData` | Deprecated: backend `walletData/*` routes (being removed), use `wallet` |
 | `asset` | Asset listing and filtering |
 | `bank` | Bank operations |
 | `bankAccount` | Bank account management |

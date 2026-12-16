@@ -1,0 +1,29 @@
+{
+  "rules": {
+    "@typescript-eslint/no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@breeztech/*", "@reown/*", "@walletconnect/*"],
+            "message": "Load the Breez and WalletConnect SDKs only through the dynamic import() in their loader module.",
+            "allowTypeImports": true
+          },
+          {
+            "group": ["@ledgerhq/*", "ledger-bitcoin", "ledger-bitcoin/*", "@trezor/*", "bitbox-api", "bitbox-api/*"],
+            "message": "Load each hardware wallet SDK only through the dynamic import() in its module of src/hardware/sdk/.",
+            "allowTypeImports": true
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/spark/loader.ts", "src/walletconnect/loader.ts", "src/hardware/sdk/*.ts"],
+      "rules": {
+        "@typescript-eslint/no-restricted-imports": "off"
+      }
+    }
+  ]
+}

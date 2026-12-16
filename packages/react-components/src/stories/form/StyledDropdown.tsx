@@ -16,7 +16,7 @@ export interface StyledDropdownProps<T> extends ControlProps {
   descriptionFunc?: (item: T) => string;
   priceFunc?: (item: T) => string;
   assetIconFunc?: (item: T) => AssetIconVariant;
-  rootRef?: RefObject<HTMLElement>;
+  rootRef?: RefObject<HTMLElement | null>;
   forceEnable?: boolean;
   hideBalanceWhenClosed?: boolean;
 }

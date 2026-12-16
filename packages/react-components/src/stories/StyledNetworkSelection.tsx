@@ -1,4 +1,5 @@
 import StyledNetworkChip from './StyledNetworkChip';
+import type { JSX } from 'react';
 
 interface StyledNetworkSelectionProps {
   networks: { network: string; isActive: boolean }[];

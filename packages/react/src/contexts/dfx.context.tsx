@@ -1,4 +1,4 @@
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, type JSX } from 'react';
 import { AssetContextProvider, AssetContextProviderProps } from './asset.context';
 import { AuthContextProvider } from './auth.context';
 import { BankAccountContextProvider } from './bank-account.context';

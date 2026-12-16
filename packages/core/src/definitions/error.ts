@@ -15,6 +15,35 @@ export interface ApiError {
    * account (HTTP 401). Absent otherwise.
    */
   switchToCode?: string;
+  /**
+   * wallet-api, on the codes of its payment routes: whether the same request can succeed when it is sent again.
+   * Absent for every other answer.
+   */
+  retryable?: boolean;
+  /** wallet-api, on the codes of its payment routes: a sentence meant for the user (`message` is the code then). */
+  userMessage?: string;
+  /** wallet-api `PaymentUnresolved`: the prepared payment that is still being sent. Absent otherwise. */
+  prepareId?: string;
+  /**
+   * wallet-api `FeeRateOutOfRange`: the lowest custom fee rate in sat/vB (a multiple of 0.1); `FeeRateTooLow` of a
+   * speed-up: the lowest rate it takes. Absent otherwise.
+   */
+  min?: number;
+  /** wallet-api `FeeRateOutOfRange`: the highest custom fee rate in sat/vB (a multiple of 0.1). Absent otherwise. */
+  max?: number;
+  /** wallet-api `PaymentSpedUp`: the txid of the speed-up that is in a block instead. Absent otherwise. */
+  replacedBy?: string;
+  /**
+   * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
+   * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
+   * otherwise.
+   */
+  retryAfter?: number;
+}
+
+/** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */
+export function retryAfterSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export class ApiException extends Error implements ApiError {
@@ -23,6 +52,13 @@ export class ApiException extends Error implements ApiError {
     message: string,
     public readonly code?: string,
     public readonly switchToCode?: string,
+    public readonly retryable?: boolean,
+    public readonly prepareId?: string,
+    public readonly userMessage?: string,
+    public readonly min?: number,
+    public readonly max?: number,
+    public readonly replacedBy?: string,
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'ApiException';

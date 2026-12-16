@@ -1,4 +1,5 @@
-import { Sell, SellUrl, SellPaymentInfo, ConfirmSellData } from '../definitions/sell';
+import { Blockchain } from '../definitions/blockchain';
+import { Sell, SellUrl, SellPaymentInfo, SellAddressCheck, ConfirmSellData } from '../definitions/sell';
 import { Transaction } from '../definitions/transaction';
 import { Utils } from '../utils';
 import { DfxHttpClient } from './DfxHttpClient';
@@ -22,5 +23,15 @@ export class SellApi {
       method: 'PUT',
       data,
     });
+  }
+
+  /** Books the released payouts of sell route `sellRouteId` (DFX customer session; DEV, LOC, STG only). */
+  async simulatePayout(sellRouteId: number): Promise<void> {
+    return this.http.request<void>({ url: SellUrl.simulatePayout(sellRouteId), method: 'PUT' });
+  }
+
+  async checkAddress(blockchain: Blockchain): Promise<SellAddressCheck> {
+    const query = Utils.buildQuery({ blockchain });
+    return this.http.request<SellAddressCheck>({ url: `${SellUrl.addressCheck}${query}`, method: 'GET' });
   }
 }

@@ -1,5 +1,15 @@
 import jwtDecode from 'jwt-decode';
-import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from 'react';
 import { Jwt } from '../definitions/jwt';
 import { Session } from '../definitions/session';
 import { useStore } from '../hooks/store.hook';
@@ -24,7 +34,7 @@ export function AuthContextProvider(props: PropsWithChildren): JSX.Element {
   const [isInitialized, setIsInitialized] = useState(false);
   const [jwt, setJwt] = useState<Jwt>();
 
-  const tokenRef = useRef<string>();
+  const tokenRef = useRef<string | undefined>(undefined);
 
   const isLoggedIn = tokenRef.current != null && !isExpired();
 

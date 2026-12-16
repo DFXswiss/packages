@@ -39,6 +39,8 @@ export enum TransactionError {
   KYC_DATA_REQUIRED = 'KycDataRequired',
   NAME_REQUIRED = 'NameRequired',
   KYC_REQUIRED_INSTANT = 'KycRequiredInstant',
+  // the tax self-certification (KYC step TaxResidence) is missing
+  TAX_RESIDENCE_REQUIRED = 'TaxResidenceRequired',
   LIMIT_EXCEEDED = 'LimitExceeded',
   NATIONALITY_NOT_ALLOWED = 'NationalityNotAllowed',
   PAYMENT_METHOD_NOT_ALLOWED = 'PaymentMethodNotAllowed',
@@ -47,6 +49,7 @@ export enum TransactionError {
   TRADING_NOT_ALLOWED = 'TradingNotAllowed',
   RECOMMENDATION_REQUIRED = 'RecommendationRequired',
   EMAIL_REQUIRED = 'EmailRequired',
+  LIGHTNING_ADDRESS_REQUIRED = 'LightningAddressRequired',
 }
 
 export enum TransactionType {
