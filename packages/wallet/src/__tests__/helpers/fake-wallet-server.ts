@@ -1,4 +1,6 @@
 import { DfxHttpClient, WalletApi } from '@dfx.swiss/core';
+import { transactionConfirmationDigest } from '../../session/wallet-api-auth';
+import { base64UrlEncode, concatBytes } from '../../util/bytes';
 
 /** One request the package sent, as it went out: URL, method, headers and body text. */
 export interface RecordedRequest {
@@ -32,6 +34,32 @@ export class FakeWalletServer {
   passwordChange?: Json;
   /** `features` of `GET config`; undefined answers the config of an older wallet-api, without `features`. */
   features?: Record<string, boolean>;
+  /**
+   * E-mail accounts by normalised address: the parameters, the login proof (the real service keeps an HMAC) and the
+   * Ed25519 public key of the confirmation key (absent for an account created before the key).
+   */
+  readonly emailAccounts = new Map<string, { kdf: Json; proof: string; confirmPublicKey?: string }>();
+  /** The txid `confirm/begin` binds its challenge to (the prepared payment's, as wallet-api knows it). */
+  confirmTxid = '';
+  /** The challenges `confirm/begin` handed out, by `challengeId`. */
+  readonly confirmChallenges = new Map<string, string>();
+  /** The account id of the e-mail sessions. */
+  emailAccountId = '00000000-0000-4000-8000-0000000000a1';
+  /** The fake parameters the prelogin answers for an unknown address. */
+  unknownEmailKdf: Json = {
+    name: 'argon2id',
+    version: 19,
+    memoryKiB: 65536,
+    iterations: 3,
+    parallelism: 1,
+    salt: 'ZmFrZS1zYWx0LWZha2Utcw',
+  };
+  /** Answers every e-mail login with 429 `EmailLoginRateLimited` and `retryAfter: 30`. */
+  emailRateLimited = false;
+  /** Answers every e-mail registration with 429 `RegistrationRateLimited` and `retryAfter: 60`. */
+  registrationRateLimited = false;
+  /** The last request of `POST email/password`. */
+  emailPasswordChange?: Json;
 
   readonly api: WalletApi;
 
@@ -70,6 +98,85 @@ export class FakeWalletServer {
     };
   }
 
+  /** Replaces the passphrase slot of every secret named in `changes`. */
+  private replaceSlots(changes: Json[]): void {
+    const replace = (secretId: unknown, slots: Json[]) => {
+      const change = changes.find((entry) => entry.secretId === secretId);
+      if (!change) return slots;
+      return [
+        ...slots.filter((slot) => slot.kind !== 'passphrase'),
+        { ...(change.slot as Json), credentialId: null, createdAt: 'now' },
+      ];
+    };
+    if (this.walletSeed) this.walletSeed.slots = replace(this.walletSeed.id, this.walletSeed.slots as Json[]);
+    for (const seed of this.importedSeeds) seed.slots = replace(seed.id, seed.slots as Json[]);
+    for (const wallet of this.wallets) {
+      const secret = wallet.secret as Json | null;
+      if (secret) secret.slots = replace(wallet.id, secret.slots as Json[]);
+    }
+  }
+
+  /** The ids of every secret that holds a passphrase slot, as wallet-api compares them in a password change. */
+  private passphraseSecrets(): string[] {
+    const has = (slots: unknown) => (slots as Json[]).some((slot) => slot.kind === 'passphrase');
+    return [
+      ...(this.walletSeed && has(this.walletSeed.slots) ? [this.walletSeed.id as string] : []),
+      ...this.importedSeeds.filter((seed) => has(seed.slots)).map((seed) => seed.id as string),
+      ...this.wallets
+        .filter((wallet) => wallet.secret && has((wallet.secret as Json).slots))
+        .map((wallet) => wallet.id as string),
+    ].sort();
+  }
+
+  private refusal(status: number, code: string, extra: Json = {}): Response {
+    return this.answer(status, { statusCode: status, code, message: code, ...extra });
+  }
+
+  /** The e-mail routes of wallet-api#183: every success is 200, a refusal to wait carries `retryAfter` in seconds. */
+  private email(route: string, data: Json): Response {
+    const account = this.emailAccounts.get(data.email as string);
+    switch (route) {
+      case 'prelogin':
+        return this.answer(200, { kdf: account?.kdf ?? this.unknownEmailKdf });
+      case 'register':
+        if (this.registrationRateLimited) return this.refusal(429, 'RegistrationRateLimited', { retryAfter: 60 });
+        if (account) return this.refusal(409, 'EmailTaken');
+        this.emailAccounts.set(data.email as string, {
+          kdf: data.kdf as Json,
+          proof: data.loginProof as string,
+          confirmPublicKey: data.confirmPublicKey as string,
+        });
+        this.seedProtection = 'password';
+        return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
+      case 'login':
+        if (this.emailRateLimited) return this.refusal(429, 'EmailLoginRateLimited', { retryAfter: 30 });
+        if (!account || account.proof !== data.loginProof) return this.refusal(401, 'EmailLoginFailed');
+        // As wallet-api: `confirmPublicKey` is stored only after the proof verified and only while the account has none.
+        if (!account.confirmPublicKey && typeof data.confirmPublicKey === 'string') {
+          account.confirmPublicKey = data.confirmPublicKey;
+        }
+        return this.answer(200, { token: 'email-token', accountId: this.emailAccountId });
+      case 'password': {
+        this.emailPasswordChange = data;
+        const current = [...this.emailAccounts.values()].find((entry) => entry.proof === data.loginProof);
+        if (!current) return this.refusal(401, 'EmailLoginFailed');
+        const named = (data.slots as Json[]).map((entry) => entry.secretId as string).sort();
+        if (named.join(',') !== this.passphraseSecrets().join(',')) return this.refusal(409, 'PassphraseSlotsMismatch');
+        current.kdf = data.kdf as Json;
+        current.proof = data.newLoginProof as string;
+        current.confirmPublicKey = data.newConfirmPublicKey as string;
+        this.replaceSlots(data.slots as Json[]);
+        const slots = (data.slots as Json[]).map((entry) => ({
+          secretId: entry.secretId,
+          slot: { ...(entry.slot as Json), credentialId: null, createdAt: '2026-12-15T00:00:00.000Z' },
+        }));
+        return this.answer(200, { slots });
+      }
+      default:
+        return this.refusal(404, 'NotFound');
+    }
+  }
+
   private async handle(url: string, init: RequestInit): Promise<Response> {
     const headers = { ...(init.headers as Record<string, string>) };
     const body = init.body === undefined ? undefined : String(init.body);
@@ -96,21 +203,31 @@ export class FakeWalletServer {
     }
     if (route === 'POST seed/password') {
       this.passwordChange = data;
-      const replace = (secretId: unknown, slots: Json[]) => {
-        const change = (data.slots as Json[]).find((entry) => entry.secretId === secretId);
-        if (!change) return slots;
-        return [
-          ...slots.filter((slot) => slot.kind !== 'passphrase'),
-          { ...(change.slot as Json), credentialId: null, createdAt: 'now' },
-        ];
-      };
-      if (this.walletSeed) this.walletSeed.slots = replace(this.walletSeed.id, this.walletSeed.slots as Json[]);
-      for (const seed of this.importedSeeds) seed.slots = replace(seed.id, seed.slots as Json[]);
-      for (const wallet of this.wallets) {
-        const secret = wallet.secret as Json | null;
-        if (secret) secret.slots = replace(wallet.id, secret.slots as Json[]);
-      }
+      this.replaceSlots(data.slots as Json[]);
       return this.answer(200, { slots: data.slots });
+    }
+    if (route === 'POST logout') return this.answer(204);
+    if (route.startsWith('POST email/')) return this.email(path.slice('email/'.length), data);
+    const begin = /^POST bitcoin\/([^/]+)\/prepare\/([^/]+)\/confirm\/begin$/.exec(route);
+    if (begin) {
+      // As wallet-api#176: 32 random bytes (fixed here), then the digest of the prepared payment. For the e-mail account
+      // the parameters of its key instead of WebAuthn options, 409 ConfirmationKeyMissing while it has no key.
+      const [blockchain, prepareId] = [decodeURIComponent(begin[1]), decodeURIComponent(begin[2])];
+      const [account] = [...this.emailAccounts.values()];
+      if (account && !account.confirmPublicKey) return this.refusal(409, 'ConfirmationKeyMissing');
+      const digest = transactionConfirmationDigest({ blockchain, prepareId, txid: this.confirmTxid });
+      const challenge = base64UrlEncode(concatBytes(new Uint8Array(32).fill(5), digest));
+      const challengeId = `challenge-${this.confirmChallenges.size + 1}`;
+      this.confirmChallenges.set(challengeId, challenge);
+      return this.answer(200, {
+        challenge,
+        challengeId,
+        prepareId,
+        txid: this.confirmTxid,
+        ...(account
+          ? { keyParameters: { kdf: account.kdf, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' } }
+          : { allowCredentials: [], userVerification: 'required' }),
+      });
     }
     if (route === 'GET imported-seeds') return this.answer(200, { items: this.importedSeeds });
     if (route === 'POST imported-seeds') {

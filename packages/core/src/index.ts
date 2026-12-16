@@ -62,6 +62,7 @@ export {
   CountryUrl,
   // Error
   ApiException,
+  retryAfterSeconds,
   // Fiat
   FiatUrl,
   // JWT
@@ -424,6 +425,7 @@ export type {
 export { WalletApi } from './client';
 export {
   WalletApiUrl,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -477,6 +479,12 @@ export type {
   WalletAssetFamily,
   WalletAssetRegistry,
   WalletEncryptedSecret,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
   WalletKind,
   WalletList,
   WalletListAddress,
@@ -505,6 +513,7 @@ export type {
   WalletSeedRequest,
   WalletSeedState,
   WalletSlotRequest,
+  WalletStoredPassphraseSlot,
   WalletSyncState,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -552,6 +561,7 @@ export type {
   WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinChildPaysForParentRequest,
   WalletBitcoinReplacementKind,
+  WalletBitcoinSale,
   WalletBitcoinSpeedUpPrepare,
   WalletBitcoinSpeedUpPrepareBase,
   WalletBitcoinSpeedUpRequest,
@@ -566,6 +576,9 @@ export type {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
+  WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

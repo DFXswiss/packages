@@ -3,6 +3,30 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.1.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.1.0-beta.2...@dfx.swiss/wallet@1.1.0-beta.3) (2026-12-16)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.1.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.1.0-beta.1...@dfx.swiss/wallet@1.1.0-beta.2) (2026-12-15)
+
+### Features
+
+- **wallet:** e-mail and password login of the wallet ([#356](https://github.com/DFXswiss/packages/issues/356)) ([1610a6c](https://github.com/DFXswiss/packages/commit/1610a6cdeb9a450bba9b97837303ac1572c7cc9f)), closes [wallet-api#183](https://github.com/wallet-api/issues/183) [#176](https://github.com/DFXswiss/packages/issues/176) [wallet-api#176](https://github.com/wallet-api/issues/176) [wallet-api#176](https://github.com/wallet-api/issues/176) [wallet-api#183](https://github.com/wallet-api/issues/183)
+
+# [1.1.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.37...@dfx.swiss/wallet@1.1.0-beta.1) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# 1.1.0-beta.0 (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet: the prereleases 1.0.0-beta.31 to 1.0.0-beta.37 below were published after 1.0.0 and continue as 1.1.0-beta.0
+
+# [1.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.36...@dfx.swiss/wallet@1.0.0-beta.37) (2026-12-15)
+
+### Bug Fixes
+
+- **wallet:** a Bitcoin payment names the DFX sale it pays ([#360](https://github.com/DFXswiss/packages/issues/360)) ([49005cd](https://github.com/DFXswiss/packages/commit/49005cd7b4cf29f7e13e97b882e161500ec77a45))
+
 # [1.0.0-beta.36](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.35...@dfx.swiss/wallet@1.0.0-beta.36) (2026-12-15)
 
 - fix(core,wallet)!: bind the transaction confirmation to the signed PSBT and follow wallet-api's switch alone (#358) ([cd2a462](https://github.com/DFXswiss/packages/commit/cd2a462655b0e91d3ef67b936f9691825d03bd77)), closes [#358](https://github.com/DFXswiss/packages/issues/358) [wallet-api#176](https://github.com/wallet-api/issues/176)
@@ -81,6 +105,10 @@ The kind JSDoc names password as the confirmation of an e-mail account without a
 ### Bug Fixes
 
 - **wallet:** no wallet list request in a password change while wallet management is off ([#347](https://github.com/DFXswiss/packages/issues/347)) ([7124aa7](https://github.com/DFXswiss/packages/commit/7124aa72d339a1064f46f2e04cb295193fee3399))
+
+# [1.0.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.30...@dfx.swiss/wallet@1.0.0) (2026-12-15)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
 
 # [1.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.0.0-beta.29...@dfx.swiss/wallet@1.0.0-beta.30) (2026-12-15)
 

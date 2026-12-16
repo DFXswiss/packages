@@ -124,6 +124,11 @@ export const WalletApiUrl = {
   seed: 'wallet/seed',
   seedPasswordBegin: 'wallet/seed/password/begin',
   seedPassword: 'wallet/seed/password',
+  // E-mail and password accounts (`emailPasswordLogin`, together with `passwordWallet`).
+  emailPrelogin: 'wallet/email/prelogin',
+  emailRegister: 'wallet/email/register',
+  emailLogin: 'wallet/email/login',
+  emailPassword: 'wallet/email/password',
   // Wallet management (`walletManagement`).
   wallets: 'wallet/wallets',
   walletsAddresses: 'wallet/wallets/addresses',
@@ -173,6 +178,7 @@ export type WalletApiErrorCode =
   | 'SessionInvalid'
   | 'ChallengeInvalid'
   | 'ChallengeRateLimited'
+  | 'RegistrationRateLimited'
   | 'PrfResultsRefused'
   | 'CrossDeviceRegistration'
   | 'PasskeyCredentialAlreadyRegistered'
@@ -219,6 +225,9 @@ export type WalletApiErrorCode =
   // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
+  // 409 of `confirm/begin` for an e-mail account that has no confirmation key yet (created before the key): the app asks
+  // the user to sign in again, which sends the key (`isConfirmationKeyMissing`).
+  | 'ConfirmationKeyMissing'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
@@ -294,6 +303,24 @@ export type WalletApiErrorCode =
   | 'PassphraseSlotsMismatch'
   | 'PlaintextSecretRefused'
   | 'ChallengeLockBusy'
+  // E-mail and password accounts. `EmailInvalid` (400): not `local@domain.tld`, white space or a control character, or
+  // longer than 254 characters after NFC, trim and lower case.
+  | 'EmailInvalid'
+  | 'EmailTaken'
+  | 'EmailLoginFailed'
+  | 'EmailLoginRateLimited'
+  // 503: wallet-api's e-mail login secrets are not set; the app treats it like the feature switched off.
+  | 'EmailLoginNotConfigured'
+  // 400: a login proof that is not 32 bytes in canonical base64url.
+  | 'LoginProofInvalid'
+  // 400: a confirmation public key (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password
+  // change) that is not 32 bytes in canonical base64url.
+  | 'ConfirmPublicKeyInvalid'
+  // 409: the e-mail password change for an account that has no e-mail login (a passkey account).
+  | 'EmailAccountRequired'
+  // 400: a wallet name of the registration that is empty, longer than 64 characters or holds a control or format
+  // character.
+  | 'WalletNameInvalid'
   // Wallet management.
   | 'ExtendedKeyInvalid'
   | 'PublicKeyInvalid'
@@ -356,6 +383,20 @@ export type WalletApiErrorCode =
  */
 export function isWalletFeatureDisabled(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'WalletFeatureDisabled';
+}
+
+/**
+ * Whether `error` says that the e-mail account has no confirmation key yet (409 `ConfirmationKeyMissing` of
+ * `confirm/begin`): nothing was signed, and the app asks the user to sign in again, which sends the key
+ * (`POST email/login` with `confirmPublicKey`). Reads the `code` of the error itself, of a refusal it carries
+ * (`refusal.code`) and of its `cause` (an error that wraps it), never the message.
+ */
+export function isConfirmationKeyMissing(error: unknown): boolean {
+  const codeOf = (value: unknown): unknown =>
+    typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined;
+  if (typeof error !== 'object' || error === null) return false;
+  const { refusal, cause } = error as { refusal?: unknown; cause?: unknown };
+  return [error, refusal, cause].some((value) => codeOf(value) === 'ConfirmationKeyMissing');
 }
 
 /**
@@ -596,6 +637,9 @@ export type WalletFeatureName =
   | 'chainReceipts'
   | 'customFeeRate'
   | 'dfxHistory'
+  // The e-mail and password login. Its effective state: true only while wallet-api's `emailPasswordLogin` and
+  // `passwordWallet` are on and its two e-mail secrets are set.
+  | 'emailPasswordLogin'
   | 'fiatBalances'
   | 'fiatValues'
   | 'hardwareWallets'
@@ -933,6 +977,8 @@ export interface WalletBitcoinHistoryEntry {
   replacementKind?: WalletBitcoinReplacementKind | null;
   /** {@link WalletHistoryId} of this transaction's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /** Only on a transaction the account sent for a DFX sale: the sale its prepare named. Absent on every other row. */
+  sale?: WalletBitcoinSale;
 }
 
 /**
@@ -1028,6 +1074,12 @@ export interface WalletBitcoinOutgoing {
   parentTxid?: string | null;
   /** {@link WalletHistoryId} of this payment's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /**
+   * The DFX sale this payment pays, as its prepare named it (a speed-up of it carries the same); null for an ordinary
+   * payment and a cancellation. Show such a payment as a sale, never as a payment to `destination` (DFX's deposit
+   * address). Absent from an older wallet-api.
+   */
+  sale?: WalletBitcoinSale | null;
 }
 
 /** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
@@ -1271,6 +1323,23 @@ interface WalletBitcoinPrepareBase {
    * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
    */
   bip32Derivation?: boolean;
+  /**
+   * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers the
+   * payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged history), never
+   * as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary payment.
+   */
+  sale?: WalletBitcoinSale;
+}
+
+/**
+ * The DFX sale a payment pays: the fiat currency DFX pays out (three capital letters), the proceeds DFX quoted (a
+ * decimal string above zero, at most 2 decimals; a quote, DFX fixes the rate when it processes the sale), and the payout
+ * account masked to its country code, `…` and its last four characters (`CH…2957`), or null. Never the full IBAN.
+ */
+export interface WalletBitcoinSale {
+  currency: string;
+  amount: string;
+  payoutAccount?: string | null;
 }
 
 /** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */
@@ -1370,7 +1439,7 @@ export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, Wallet
  * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
  * answers 410).
  */
-export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletTransactionConfirmation } & (
+export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletSubmitConfirmation } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
   | { transactionHex?: never; psbt?: never }
@@ -1385,7 +1454,9 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
  * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
  * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
  * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
- * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
+ * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
+ * while the account has no confirmation key yet.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
@@ -1394,10 +1465,25 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
   /**
    * How the payment is to be confirmed: `passkey`, a WebAuthn assertion of a passkey of the account for `challenge`;
    * `password`, the confirmation for an e-mail account without a passkey. A wallet-api that does not send it (none
-   * does before DFXswiss/wallet-api#176, which adds it) means `passkey`. `@dfx.swiss/wallet` confirms with the passkey
-   * only and refuses `password` (`confirmation-mismatch`).
+   * does before DFXswiss/wallet-api#176, which adds it) means `passkey`. `WalletApiAuth.transactionConfirmation` of
+   * `@dfx.swiss/wallet` confirms with the passkey only and refuses `password` (`confirmation-mismatch`); the e-mail
+   * confirmation (`emailPasswordConfirmer`) confirms only `password` (or no kind, with `keyParameters`).
    */
   kind?: 'passkey' | 'password';
+  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
+  keyParameters?: WalletEmailConfirmationKeyParameters;
+}
+
+/**
+ * What an e-mail account's device needs to derive its confirmation key (wallet-api README, "Transaction confirmation",
+ * "E-mail accounts"): the Argon2id parameters of its login proof (`auth_kdf`), the algorithm and the HKDF info of the
+ * key, so no prelogin is needed after a reload or on another device.
+ */
+export interface WalletEmailConfirmationKeyParameters {
+  kdf: WalletPassphraseKdf;
+  algorithm: 'Ed25519';
+  /** `dfx-wallet-email-confirm-v1`. */
+  keyInfo: string;
 }
 
 /**
@@ -1412,6 +1498,27 @@ export interface WalletTransactionConfirmation {
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
 }
+
+/**
+ * The confirmation of an e-mail account, which has no passkey (feature `emailPasswordLogin`): the `challengeId` of the
+ * same `confirm/begin` and the Ed25519 signature of the account's confirmation key (its public key is the
+ * `confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) over the UTF-8 text
+ * `dfx-wallet-email-transaction-confirmation:v1`, a line feed, then the 64 challenge bytes. wallet-api decides the kind
+ * of the account from its database; a wrong signature counts in the e-mail login's failure throttle.
+ */
+export interface WalletEmailTransactionConfirmation {
+  challengeId: string;
+  /** 64 bytes, base64url. */
+  signature: string;
+}
+
+/**
+ * `confirmation` of a signed submit (Bitcoin and DFX Ultra): the passkey assertion ({@link WalletTransactionConfirmation},
+ * what `WalletApiAuth.transactionConfirmation` answers) or the signature of an e-mail account
+ * ({@link WalletEmailTransactionConfirmation}). A name of its own, so `WalletTransactionConfirmation` stays the passkey
+ * shape.
+ */
+export type WalletSubmitConfirmation = WalletTransactionConfirmation | WalletEmailTransactionConfirmation;
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -1627,7 +1734,7 @@ export interface WalletSecretSlot<S> {
  * other (409 `PassphraseSlotsMismatch`), with a fresh passkey assertion on the challenge of `password/begin`.
  */
 export interface WalletSeedPasswordRequest {
-  /** 1..21 entries, distinct secret and slot ids. */
+  /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
@@ -1636,6 +1743,102 @@ export interface WalletSeedPasswordRequest {
 
 export interface WalletSeedPasswordResponse {
   slots: WalletSecretSlot<WalletEncryptedSlot>[];
+}
+
+// --- E-mail and password accounts (switch `emailPasswordLogin`, together with `passwordWallet`) ---------------
+// A wallet account that signs in with an e-mail address and a login proof instead of a passkey. Its seed is the
+// password wallet's seed (`GET`/`POST /wallet/seed`). The login proof is HKDF-SHA-256 of an Argon2id key of the
+// password, made on the device; it cannot open the seed. The password and every key stay on the device. While either
+// switch is off every route answers 403 `WalletFeatureDisabled` before any other work. Every route answers 200; an
+// address wallet-api does not accept is 400 `EmailInvalid`, a malformed proof 400 `LoginProofInvalid`. While wallet-api's
+// e-mail login secrets are not set, every route answers 503 `EmailLoginNotConfigured` (treat it like the switch off).
+// A refusal to wait (429 `EmailLoginRateLimited`,
+// `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`; 503 `ChallengeLockBusy`) carries
+// `retryAfter`, whole seconds, in its body: `ApiException.retryAfter`.
+
+/** `POST /wallet/email/prelogin` (public). */
+export interface WalletEmailPreloginRequest {
+  email: string;
+}
+
+/**
+ * The Argon2id parameters of the account's login proof. For an unknown address wallet-api answers deterministic fake
+ * parameters, so the answer does not tell whether an account exists.
+ */
+export interface WalletEmailPreloginResponse {
+  kdf: WalletPassphraseKdf;
+}
+
+/**
+ * `POST /wallet/email/register` (public): creates a `password` account; the answer is the session of
+ * `register/finish`. The device then stores its seed with `POST /wallet/seed`. 409 `EmailTaken`; 400
+ * `WalletNameInvalid` for a wallet name that is empty, longer than 64 characters or holds a control or format character.
+ */
+export interface WalletEmailRegisterRequest {
+  email: string;
+  /** The Argon2id parameters of the login proof, with a fresh random salt (floors as {@link WalletPassphraseKdf}). */
+  kdf: WalletPassphraseKdf;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+  /**
+   * The Ed25519 public key of the account's confirmation key, 32 bytes, base64url: the key that signs a transaction
+   * confirmation ({@link WalletEmailTransactionConfirmation}). Its 32-byte private key is derived on the device from the
+   * same Argon2id output as `loginProof` (HKDF-SHA-256, salt empty, info `dfx-wallet-email-confirm-v1`). 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
+   */
+  confirmPublicKey: string;
+  walletName?: string;
+}
+
+/**
+ * `POST /wallet/email/login` (public): the answer is the session of `authenticate/finish`. A wrong proof and an
+ * unknown address answer the same 401 `EmailLoginFailed`; failures are throttled (429 `EmailLoginRateLimited`).
+ */
+export interface WalletEmailLoginRequest {
+  email: string;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+  /**
+   * The Ed25519 public key of the confirmation key of this password (as at register). wallet-api stores it only after
+   * the proof verified and only for an account that has none yet (one created before the key); this device sends it at
+   * every login, so such an account gets its key at its next login. 400 `ConfirmPublicKeyInvalid` when it is not 32
+   * bytes in canonical base64url.
+   */
+  confirmPublicKey?: string;
+}
+
+/**
+ * `POST /wallet/email/password` (bearer): the password change of an e-mail account. The step-up is the current login
+ * proof (401 `EmailLoginFailed` when it is wrong); it replaces the login proof, its parameters and every passphrase
+ * slot of the account at once, with the rules of `POST /wallet/seed/password` (409 `PassphraseSlotsMismatch`), and ends
+ * every other session of the account. 409 `EmailAccountRequired` for an account without e-mail login.
+ */
+export interface WalletEmailPasswordRequest {
+  /** The current login proof, 32 bytes, base64url. */
+  loginProof: string;
+  /** The Argon2id parameters of the new login proof, with a fresh random salt. */
+  kdf: WalletPassphraseKdf;
+  /** The new login proof, 32 bytes, base64url. */
+  newLoginProof: string;
+  /**
+   * The Ed25519 public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
+   */
+  newConfirmPublicKey: string;
+  /** 1..41 entries, distinct secret and slot ids. */
+  slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
+}
+
+/** A stored passphrase slot, as the password change of an e-mail account answers it. */
+export interface WalletStoredPassphraseSlot extends WalletEncryptedSlot {
+  kind: 'passphrase';
+  credentialId: null;
+  kdf: WalletPassphraseKdf;
+}
+
+/** The new passphrase slot of every secret, as stored. */
+export interface WalletEmailPasswordResponse {
+  slots: WalletSecretSlot<WalletStoredPassphraseSlot>[];
 }
 
 // --- Wallet management (switch `walletManagement`) ----------------------------------------------------------
@@ -1861,6 +2064,11 @@ export interface WalletHistoryFiatLeg {
   /** Positive decimal string. */
   amount: string;
   direction: WalletHistoryDirection;
+  /**
+   * Only on the proceeds of a sale the wallet paid that DFX has not processed yet: the amount DFX quoted, to show as
+   * "about"; DFX fixes the rate when it processes the sale. Absent otherwise.
+   */
+  estimated?: true;
 }
 
 export interface WalletHistoryChainTxRef {
@@ -1955,6 +2163,11 @@ export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
    * `fiatBalances` is off.
    */
   fiatMovements?: WalletFiatMovement[];
+  /**
+   * A sale the wallet paid: the payout account DFX pays to, masked to its country code and last four characters
+   * (`CH…2957`), or null when the wallet did not name it. Absent on every other entry.
+   */
+  payoutAccount?: string | null;
 }
 
 /** The movements of a fiat balance as the DFX API names them; a later type may follow. */
@@ -2163,8 +2376,11 @@ export interface WalletUltraCombineResponse {
 export interface WalletUltraSubmitRequest {
   preparedId: string;
   psbt: string;
-  /** The passkey confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`). */
-  confirmation?: WalletTransactionConfirmation;
+  /**
+   * The confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`): a passkey
+   * assertion, or the signature of an e-mail account.
+   */
+  confirmation?: WalletSubmitConfirmation;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------

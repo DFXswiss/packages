@@ -852,6 +852,103 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.
 
+## E-mail and password login
+
+A wallet account may sign in with an e-mail address and a password instead of a passkey (wallet-api switch
+`emailPasswordLogin` in `src/config/environments/<env>.ts` of wallet-api, together with `passwordWallet`; while either
+is off its routes answer 403 `WalletFeatureDisabled`). It is a `password` account without a passkey: its seed is the
+password wallet's seed in exactly the same envelope, and only the sign-in is new. This package has no switch of its own;
+the app decides whether it offers the login.
+
+- The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
+  "dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+  wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
+  salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
+  them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
+  independent of the passphrase slot key and cannot open the seed. The Argon2id output and the HKDF output are wiped
+  once the proof is made.
+- `normalizeEmail(email)` keys the address as wallet-api does (Unicode NFC, trimmed, lower case) and refuses one that is
+  not `local@domain.tld`, holds white space or a control character, or is longer than `EMAIL_MAX_LENGTH` (254)
+  (`invalid-email`).
+- `new EmailPasswordWallet(deps)` takes the `PasswordWalletDeps` (`api`, `bitcoinNetwork`, `env`, `regtestEnvs`,
+  `argon2id`, `kdf`). `deps.kdf` applies to the passphrase slots only: the login proof always uses the floor defaults
+  (64 MiB, 3 passes, parallelism 1) with a fresh 16-byte salt, because wallet-api's prelogin answers exactly these for
+  an unknown address, and any other stored value would tell that an account exists.
+  - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
+    an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
+    loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+    (`POST /v1/wallet/seed`).
+    409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
+    signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
+  - `login({ email, password })` sends `POST /v1/wallet/email/prelogin` `{ email }` (the parameters; fake ones for an
+    unknown address), then `POST /v1/wallet/email/login` `{ email, loginProof, confirmPublicKey }`, and opens the
+    seed with `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an
+    unknown address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure
+    after the sign-in signs the session out.
+  - Every e-mail route answers 200. Refusals come as `ApiException` with `code`; a refusal to wait (429
+    `EmailLoginRateLimited`, `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`, 503
+    `ChallengeLockBusy`) also carries `retryAfter`, whole seconds until the request may be sent again. wallet-api applies
+    the address rule of `normalizeEmail` as well (400 `EmailInvalid`), so a valid address on the device is valid there.
+    Further refusals of the e-mail routes: 503 `EmailLoginNotConfigured` while wallet-api's e-mail login secrets are not
+    set (the app treats it like the switch off), 400 `LoginProofInvalid` for a proof that is not 32 bytes of canonical
+    base64url (the device always sends one), 400 `ConfirmPublicKeyInvalid` for a confirmation public key
+    (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) that is not 32 bytes of
+    canonical base64url (the device always sends one), 409 `EmailAccountRequired` from the password change of an
+    account without e-mail login (a passkey account), and 400 `WalletNameInvalid` from the registration. `register`
+    refuses such a wallet name before any request: besides `normalizeWalletName`, no character of Unicode category C
+    (also no zero-width joiner or soft hyphen), the rule of wallet-api. A password change ends every other session of
+    the account.
+  - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
+    and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,
+    `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
+  - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
+    `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
+    `slot-auth-failed` before anything is sent), then sends the current login proof as the step-up, a new proof under
+    fresh parameters, the public key of the new confirmation key and the new slots at once
+    (`POST /v1/wallet/email/password` `{ loginProof, kdf, newLoginProof, newConfirmPublicKey, slots }`). 401
+    `EmailLoginFailed` and 409 `PassphraseSlotsMismatch` stand; a lock meanwhile ends it with `wallet-locked`.
+- Nothing of the password, the Argon2id output or a private key leaves the device or is logged: the requests carry the
+  normalised address, the Argon2id parameters, the proofs, the confirmation public key (`confirmPublicKey`,
+  `newConfirmPublicKey`), the confirmation signature (`confirmation.signature`) and the ciphertexts
+  (`secret-boundary.test.ts`). The public routes (prelogin, register, login) carry no token. There is no reset of a
+  lost password: the recovery words restore the wallet.
+- Confirming: an e-mail session has no passkey, so the passkey confirmation (`WalletApiAuth.transactionConfirmation`,
+  `deviceConfirmation`) answers `credential-required` for it. Wherever the wallet asks for a passkey to confirm
+  (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
+  device with `PasswordWallet.slotKeyFromPassword`: the owner decision of 2026-12-15 in CONTRIBUTING.md, "Password
+  wallets are equal to PRF wallets", item 4.
+  - The confirmation key (wallet-api#176, its README "Transaction confirmation", "E-mail accounts"): an Ed25519 key
+    whose 32-byte private key is `HKDF-SHA-256(loginKey, salt = empty, info = "dfx-wallet-email-confirm-v1")`, from
+    the same Argon2id output as the login proof (`deriveEmailCredentials`). Its public key (32 bytes, base64url) goes
+    out as `confirmPublicKey` at register and at every login (wallet-api stores it at a login only after the proof
+    verified and only while the account has none, i.e. for an account created before the key) and as
+    `newConfirmPublicKey` at a password change. Ed25519 comes from `@noble/curves`, already a dependency of this package
+    (also used through `@scure/bip32` and `@scure/btc-signer`); no dependency is added.
+  - `EmailPasswordWallet.transactionConfirmer({ wallet, token, askPassword })` (or `emailPasswordConfirmer` with `api`
+    and `argon2id` of its own) is the `confirmTransaction` gate of `BitcoinSend` for an e-mail session, for a payment
+    and a cancellation:
+    1. `POST /v1/wallet/bitcoin/<blockchain>/prepare/<prepareId>/confirm/begin`, as for a passkey session. The answer
+       must be bound to exactly this payment (`prepareId`, txid, and the digest in the last 32 challenge bytes, the
+       check of `WalletApiAuth.transactionConfirmation`) and carry `keyParameters` (`kdf`, `algorithm: 'Ed25519'`,
+       `keyInfo: 'dfx-wallet-email-confirm-v1'`); otherwise `confirmation-mismatch` and nothing is asked or signed.
+    2. It calls the app's `askPassword(payment)` and checks the answer on the device (`slotKeyFromPassword`); a wrong
+       password (`slot-auth-failed`) or none (`confirmation-cancelled`) rejects.
+    3. It derives the key with the Argon2id parameters of `keyParameters` (floor checked, no prelogin) and answers
+       `{ challengeId, signature }`: the Ed25519 signature of the UTF-8 text
+       `dfx-wallet-email-transaction-confirmation:v1`, a line feed and the 64 challenge bytes (`signEmailConfirmation`,
+       `emailConfirmationMessage`). wallet-api verifies it with the stored public key; a signature covers one one-time
+       challenge and cannot be replayed.
+
+    A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
+    private key are wiped once the signature is made.
+  - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
+    `ApiException` before it asks for the password, nothing is signed and the payment is released;
+    `isConfirmationKeyMissing(error)` of `@dfx.swiss/core` tells the app to ask the user to sign in again, which sends
+    the key.
+  - `confirmWithPassword({ wallet, askPassword, subject })` is the device check alone, for every other confirmation
+    (sell, signing, opening).
+
 ## Wallet management
 
 `WalletManagement` adds the wallets of wallet-api's switch `walletManagement` and checks every input on this device
