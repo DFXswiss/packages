@@ -1,11 +1,13 @@
-import { DfxHttpClient } from '../client/DfxHttpClient';
-import { RecommendationApi } from '../client/RecommendationApi';
 import {
+  DfxApiClient,
+  DfxHttpClient,
   Recommendation,
+  RecommendationApi,
   RecommendationMethod,
   RecommendationStatus,
   RecommendationType,
-} from '../definitions/recommendation';
+  RecommendationUrl,
+} from '../index';
 
 function createMockHttpClient(response?: any) {
   const requestMock = jest.fn().mockResolvedValue(response);
@@ -30,6 +32,20 @@ const recommendation: Recommendation = {
 };
 
 describe('RecommendationApi', () => {
+  it('is wired into DfxApiClient', () => {
+    expect(new DfxApiClient().recommendation).toBeInstanceOf(RecommendationApi);
+  });
+
+  it('builds the confirm and reject routes from the id', () => {
+    expect(RecommendationUrl.recommendation).toBe('recommendation');
+    expect(RecommendationUrl.confirm(7)).toBe('recommendation/7/confirm');
+    expect(RecommendationUrl.reject(7)).toBe('recommendation/7/reject');
+  });
+
+  it('accepts the wallet method the API reports for wallet invitations', () => {
+    expect(RecommendationMethod.WALLET).toBe('Wallet');
+  });
+
   describe('list', () => {
     it('requests the recommendations of the authenticated account', async () => {
       const mockHttp = createMockHttpClient([recommendation]);

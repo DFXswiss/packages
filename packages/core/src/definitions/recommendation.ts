@@ -21,6 +21,7 @@ export enum RecommendationMethod {
   REF_CODE = 'RefCode',
   MAIL = 'Mail',
   RECOMMENDATION_CODE = 'RecommendationCode',
+  WALLET = 'Wallet',
 }
 
 export interface Recommendation {
@@ -33,7 +34,7 @@ export interface Recommendation {
   name?: string;
   mail?: string;
   confirmationDate?: Date;
-  /** Absent for mail invitations, which do not expire. */
+  /** Absent for mail and wallet invitations, which do not expire. */
   expirationDate?: Date;
 }
 
