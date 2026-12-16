@@ -6,14 +6,25 @@
  * is relaxed to optional — the unused directive is TS2578 and ts-jest fails the suite.
  */
 
-import { PaymentLinksApi } from '../client/PaymentLinksApi';
-import { PaymentStandardType } from '../index';
+import { DfxApiClient, PaymentStandardType } from '../index';
+import type { PaymentLinkInvoicePaymentQuery } from '../index';
 
-function getInvoicePayment(params: Parameters<PaymentLinksApi['getInvoicePayment']>[0]) {
+type InvoicePaymentParams = Parameters<DfxApiClient['paymentLinks']['getInvoicePayment']>[0];
+
+function getInvoicePayment(params: InvoicePaymentParams) {
   return params;
 }
 
 describe('PaymentLinkInvoicePaymentQuery', () => {
+  it('is the exported type of the getInvoicePayment parameter', () => {
+    const toExported = (params: InvoicePaymentParams): PaymentLinkInvoicePaymentQuery => params;
+    const toParams = (query: PaymentLinkInvoicePaymentQuery): InvoicePaymentParams => query;
+
+    const query = { route: 'shop', message: 'inv-1', amount: '5' };
+
+    expect(toParams(toExported(query))).toEqual(query);
+  });
+
   it('requires amount on getInvoicePayment', () => {
     const valid = getInvoicePayment({
       routeId: '1',

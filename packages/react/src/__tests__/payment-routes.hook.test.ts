@@ -14,6 +14,7 @@ jest.mock('../hooks/api.hook', () => ({
 import { PaymentLinkMode, PaymentLinkPaymentStatus, PaymentStandardType, usePaymentRoutes } from '../index';
 import type {
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   PaymentLinkPaymentQuery,
   PaymentLinkPayResponse,
   PaymentRouteType,
@@ -69,12 +70,13 @@ describe('usePaymentRoutes getInvoicePayment', () => {
 
   it('omits optional fields that were not set', async () => {
     const { getInvoicePayment } = usePaymentRoutes();
-
-    await getInvoicePayment({
+    const query: PaymentLinkInvoicePaymentQuery = {
       route: 'shop',
       message: 'inv-1',
       amount: '5',
-    });
+    };
+
+    await getInvoicePayment(query);
 
     expect(mockCall).toHaveBeenCalledWith({
       url: 'paymentLink/payment?route=shop&message=inv-1&amount=5',
