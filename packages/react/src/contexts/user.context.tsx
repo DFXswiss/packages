@@ -1,7 +1,17 @@
-import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ApiKey, PhoneCallTime, UpdateUser, User, UserAddress } from '../definitions/user';
+import {
+  createContext,
+  PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type JSX,
+} from 'react';
+import { ApiKey, PhoneCallTime, UpdateUser, User, UserAddress, UserStatus } from '../definitions/user';
 import { useUser } from '../hooks/user.hook';
 import { useApiSession } from '../hooks/api-session.hook';
+import { useAuthContext } from './auth.context';
 import { Language } from '../definitions/language';
 import { Fiat } from '../definitions/fiat';
 import { TransactionFilterKey } from '../definitions/transaction';
@@ -22,6 +32,7 @@ interface UserInterface {
   custodyAddresses: UserAddress[];
   renameAddress: (address: string, label: string) => Promise<void>;
   changeAddress: (address: string) => Promise<void>;
+  reactivateAddress: () => Promise<void>;
   deleteAddress: (address: string) => Promise<void>;
   deleteAccount: () => Promise<void>;
   addSpecialCode: (code: string) => Promise<void>;
@@ -42,6 +53,7 @@ export function useUserContext(): UserInterface {
 
 export function UserContextProvider(props: PropsWithChildren): JSX.Element {
   const { isLoggedIn, updateSession, deleteSession } = useApiSession();
+  const { getAuthToken } = useAuthContext();
   const {
     getUser,
     updateUser: updateUserApi,
@@ -50,6 +62,7 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     addSpecialCode,
     renameUserAddress,
     changeUserAddress,
+    reactivateUserAddress,
     deleteUserAddress,
     deleteUserAccount,
     generateCTApiKey,
@@ -93,9 +106,23 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
 
   const updateMail = useCallback(
     async (mail: string): Promise<void> => {
-      return updateMailApi(mail);
+      // The endpoint returns an empty body, so the refreshed user has to be fetched. The refresh is
+      // best-effort, and keeps the previous object when the address did not move — a change pending
+      // mail verification (202) leaves it untouched, and a fresh identity there would re-trigger
+      // effects that watch `user` and re-submit endlessly. A cleared state stays cleared: a refresh
+      // landing after a logout must not put the signed-out user back.
+      setIsUserUpdating(true);
+      return updateMailApi(mail)
+        .then(() =>
+          getUser()
+            .then((refreshed) =>
+              setUser((prev) => (prev && refreshed && refreshed.mail !== prev.mail ? refreshed : prev)),
+            )
+            .catch(() => undefined),
+        )
+        .finally(() => setIsUserUpdating(false));
     },
-    [updateMailApi],
+    [getUser, updateMailApi],
   );
 
   const verifyMail = useCallback(
@@ -155,6 +182,37 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     },
     [user, changeUserAddress, updateSession],
   );
+
+  const reactivateAddress = useCallback(async (): Promise<void> => {
+    // The signed-in address was deleted. The new token is the one that opens the guarded routes again. A session that
+    // was ended or switched while the request ran stays as it is, and so does the user that belongs to it.
+    const token = getAuthToken();
+
+    setIsUserUpdating(true);
+    try {
+      const { accessToken } = await reactivateUserAddress();
+      if (getAuthToken() !== token) return;
+
+      updateSession(accessToken);
+      try {
+        const reloaded = await getUser();
+        if (getAuthToken() === accessToken) setUser(reloaded);
+      } catch (error) {
+        // The address is active again even though the reload failed. Keeping the deleted status would offer a
+        // reactivation the API now refuses.
+        if (getAuthToken() === accessToken) {
+          setUser((prev) =>
+            prev?.activeAddress
+              ? { ...prev, activeAddress: { ...prev.activeAddress, status: UserStatus.ACTIVE } }
+              : prev,
+          );
+        }
+        throw error;
+      }
+    } finally {
+      setIsUserUpdating(false);
+    }
+  }, [getAuthToken, reactivateUserAddress, updateSession, getUser]);
 
   const deleteAddress = useCallback(
     async (address: string): Promise<void> => {
@@ -252,6 +310,7 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
       custodyAddresses,
       renameAddress,
       changeAddress,
+      reactivateAddress,
       deleteAddress,
       deleteAccount,
       addSpecialCode,
@@ -275,6 +334,7 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     updateCurrency,
     renameAddress,
     changeAddress,
+    reactivateAddress,
     deleteAddress,
     deleteAccount,
     addSpecialCode,

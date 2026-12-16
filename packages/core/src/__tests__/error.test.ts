@@ -1,4 +1,5 @@
-import { ApiException } from '../definitions/error';
+// Through the package root, so a missing export fails these tests.
+import { ApiException, retryAfterSeconds } from '../index';
 
 describe('ApiException', () => {
   it('has correct statusCode and message', () => {
@@ -31,5 +32,51 @@ describe('ApiException', () => {
         expect(e.statusCode).toBe(409);
       }
     }
+  });
+
+  it('carries the retry hint and the payment of a wallet-api refusal when provided', () => {
+    const error = new ApiException(409, 'PaymentUnresolved', 'PaymentUnresolved', undefined, true, 'p', 'Wait.');
+    expect(error.userMessage).toBe('Wait.');
+    expect(error.retryable).toBe(true);
+    expect(error.prepareId).toBe('p');
+    expect(new ApiException(400, 'Bad').retryable).toBeUndefined();
+  });
+
+  it('carries the seconds to wait of a wallet-api refusal when provided', () => {
+    const error = new ApiException(
+      429,
+      'EmailLoginRateLimited',
+      'EmailLoginRateLimited',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // `replacedBy` (develop's tenth argument), then `retryAfter`.
+      undefined,
+      30,
+    );
+    expect(error.retryAfter).toBe(30);
+    expect(error.replacedBy).toBeUndefined();
+    expect(new ApiException(400, 'Bad').retryAfter).toBeUndefined();
+  });
+
+  it('takes only whole, non-negative seconds as retryAfter', () => {
+    expect(retryAfterSeconds(2)).toBe(2);
+    expect(retryAfterSeconds(0)).toBe(0);
+    for (const value of [undefined, null, '5', 1.5, -1, Number.NaN, Infinity, 2 ** 60]) {
+      expect(retryAfterSeconds(value)).toBeUndefined();
+    }
+  });
+
+  it('carries switchToCode when provided', () => {
+    const error = new ApiException(401, 'User is merged', undefined, 'MASTER-CODE');
+    expect(error.switchToCode).toBe('MASTER-CODE');
+  });
+
+  it('leaves switchToCode undefined when not provided', () => {
+    const error = new ApiException(401, 'Unauthorized');
+    expect(error.switchToCode).toBeUndefined();
   });
 });

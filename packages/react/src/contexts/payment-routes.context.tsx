@@ -1,4 +1,4 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState, type JSX } from 'react';
 import {
   AssignPaymentLink,
   CreatePaymentLink,
@@ -171,9 +171,10 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
     setPaymentRoutesLoading(true);
     return getPaymentRoutes()
       .then((routes: PaymentRoutes) => {
-        routes.buy = routes.buy.filter((route) => route.active).sort(sortRoutes);
-        routes.sell = routes.sell.filter((route) => route.active).sort(sortRoutes);
-        routes.swap = routes.swap.filter((route) => route.active).sort(sortRoutes);
+        // the API leaves out the list of a switched-off product (e.g. swap); the context shows it as no routes
+        routes.buy = activeRoutes(routes.buy);
+        routes.sell = activeRoutes(routes.sell);
+        routes.swap = activeRoutes(routes.swap);
         setPaymentRoutes(routes);
       })
       .catch((error: ApiError) => setError(error.message ?? 'Unknown error'))
@@ -230,6 +231,10 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
       .then(() => setUserPaymentLinksConfig((prevConfig) => ({ ...prevConfig, ...config })))
       .then(loadPaymentLinks)
       .finally(() => setUserPaymentLinksConfigLoading(false));
+  }
+
+  function activeRoutes<T extends PaymentRoute>(routes: T[] | undefined): T[] {
+    return (routes ?? []).filter((route) => route.active).sort(sortRoutes);
   }
 
   function sortRoutes(a: PaymentRoute, b: PaymentRoute): number {

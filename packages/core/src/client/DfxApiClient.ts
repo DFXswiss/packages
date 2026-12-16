@@ -1,10 +1,16 @@
 import { DfxHttpClient } from './DfxHttpClient';
 import { AuthApi } from './AuthApi';
+import { ChainApi } from './ChainApi';
+import { PasskeyApi } from './PasskeyApi';
+import { WalletDataApi } from './WalletDataApi';
+import { WalletApi } from './WalletApi';
 import { AssetApi } from './AssetApi';
 import { BankApi } from './BankApi';
 import { BankAccountApi } from './BankAccountApi';
+import { BlockchainApi } from './BlockchainApi';
 import { BuyApi } from './BuyApi';
 import { CountryApi } from './CountryApi';
+import { CustodyApi } from './CustodyApi';
 import { FiatApi } from './FiatApi';
 import { KycApi } from './KycApi';
 import { LanguageApi } from './LanguageApi';
@@ -28,11 +34,20 @@ export class DfxApiClient {
   private readonly http: DfxHttpClient;
 
   readonly auth: AuthApi;
+  readonly chain: ChainApi;
+  /** @deprecated Backend passkey routes (`auth/passkey/*`, `passkey/*`) are being removed; use {@link wallet}. */
+  readonly passkey: PasskeyApi;
+  /** @deprecated Backend `walletData/*` routes are being removed; use {@link wallet}. */
+  readonly walletData: WalletDataApi;
+  /** wallet-api (`/v1/wallet/*`) with its own wallet session token, separate from {@link setToken}. */
+  readonly wallet: WalletApi;
   readonly asset: AssetApi;
   readonly bank: BankApi;
   readonly bankAccount: BankAccountApi;
+  readonly blockchain: BlockchainApi;
   readonly buy: BuyApi;
   readonly country: CountryApi;
+  readonly custody: CustodyApi;
   readonly fiat: FiatApi;
   readonly kyc: KycApi;
   readonly language: LanguageApi;
@@ -52,11 +67,17 @@ export class DfxApiClient {
     });
 
     this.auth = new AuthApi(this.http);
+    this.chain = new ChainApi(this.http);
+    this.passkey = new PasskeyApi(this.http);
+    this.walletData = new WalletDataApi(this.http);
+    this.wallet = new WalletApi(this.http);
     this.asset = new AssetApi(this.http);
     this.bank = new BankApi(this.http);
     this.bankAccount = new BankAccountApi(this.http);
+    this.blockchain = new BlockchainApi(this.http);
     this.buy = new BuyApi(this.http);
     this.country = new CountryApi(this.http);
+    this.custody = new CustodyApi(this.http);
     this.fiat = new FiatApi(this.http);
     this.kyc = new KycApi(this.http);
     this.language = new LanguageApi(this.http);

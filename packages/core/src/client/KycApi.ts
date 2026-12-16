@@ -20,6 +20,8 @@ import {
   KycChangeAddressData,
   KycChangeNameData,
   KycChangePhoneData,
+  KycTaxResidenceData,
+  KycTaxResidenceInfo,
   PaymentData,
   RecallData,
   TfaSetup,
@@ -112,6 +114,14 @@ export class KycApi {
   }
 
   async setOperationalData(code: string, url: string, data: KycOperationalData): Promise<KycStepBase> {
+    return this.kycRequest<KycStepBase>(code, { url, method: 'PUT', data });
+  }
+
+  async getTaxResidenceData(code: string, url: string): Promise<KycTaxResidenceInfo> {
+    return this.kycRequest<KycTaxResidenceInfo>(code, { url, method: 'GET' });
+  }
+
+  async setTaxResidenceData(code: string, url: string, data: KycTaxResidenceData): Promise<KycStepBase> {
     return this.kycRequest<KycStepBase>(code, { url, method: 'PUT', data });
   }
 

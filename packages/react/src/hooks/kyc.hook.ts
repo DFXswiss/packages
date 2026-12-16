@@ -29,6 +29,8 @@ import {
   KycChangeAddressData,
   KycChangeNameData,
   KycChangePhoneData,
+  KycTaxResidenceData,
+  KycTaxResidenceInfo,
 } from '../definitions/kyc';
 import { Utils } from '../utils';
 import { useApi } from './api.hook';
@@ -38,7 +40,6 @@ export interface CallConfig {
   code: string;
   method: 'GET' | 'PUT' | 'POST' | 'DELETE';
   data?: any;
-  noJson?: boolean;
 }
 
 export interface KycInterface {
@@ -63,6 +64,8 @@ export interface KycInterface {
   setSignatoryPowerData: (code: string, url: string, data: KycSignatoryPowerData) => Promise<KycStepBase>;
   setBeneficialData: (code: string, url: string, data: KycBeneficialData) => Promise<KycStepBase>;
   setOperationalData: (code: string, url: string, data: KycOperationalData) => Promise<KycStepBase>;
+  getTaxResidenceData: (code: string, url: string) => Promise<KycTaxResidenceInfo>;
+  setTaxResidenceData: (code: string, url: string, data: KycTaxResidenceData) => Promise<KycStepBase>;
   getFinancialData: (code: string, url: string, lang?: string) => Promise<KycFinancialQuestions>;
   setFinancialData: (code: string, url: string, data: KycFinancialResponses) => Promise<KycStepBase>;
   setPaymentData: (code: string, url: string, data: PaymentData) => Promise<KycStepBase>;
@@ -93,14 +96,14 @@ export function useKyc(): KycInterface {
   const kycUrl = useMemo(() => buildKycUrl(defaultUrl), [defaultUrl]);
 
   // --- HELPER METHODS --- //
-  const buildInit = useCallback(({ code, method, data, noJson }: CallConfig): RequestInit => {
+  const buildInit = useCallback(({ code, method, data }: CallConfig): RequestInit => {
     return {
       method: method,
       headers: {
-        ...(noJson ? undefined : { 'Content-Type': 'application/json' }),
+        'Content-Type': 'application/json',
         'x-kyc-code': code,
       },
-      body: noJson ? data : JSON.stringify(data),
+      body: JSON.stringify(data),
     };
   }, []);
 
@@ -251,6 +254,20 @@ export function useKyc(): KycInterface {
     [call],
   );
 
+  const getTaxResidenceData = useCallback(
+    async (code: string, url: string): Promise<KycTaxResidenceInfo> => {
+      return call({ url, code, method: 'GET' });
+    },
+    [call],
+  );
+
+  const setTaxResidenceData = useCallback(
+    async (code: string, url: string, data: KycTaxResidenceData): Promise<KycStepBase> => {
+      return call({ url, code, method: 'PUT', data });
+    },
+    [call],
+  );
+
   const getFinancialData = useCallback(
     async (code: string, url: string, lang?: string): Promise<KycFinancialQuestions> => {
       lang && (url += `?lang=${lang}`);
@@ -381,6 +398,8 @@ export function useKyc(): KycInterface {
       setSignatoryPowerData,
       setBeneficialData,
       setOperationalData,
+      getTaxResidenceData,
+      setTaxResidenceData,
       getFinancialData,
       getFile,
       setFinancialData,
@@ -414,6 +433,8 @@ export function useKyc(): KycInterface {
       setSignatoryPowerData,
       setBeneficialData,
       setOperationalData,
+      getTaxResidenceData,
+      setTaxResidenceData,
       getFinancialData,
       getFile,
       setFinancialData,

@@ -9,7 +9,20 @@ export const SellUrl = {
   quote: 'sell/quote',
   receive: 'sell/paymentInfos',
   confirm: (id: number) => `sell/paymentInfos/${id}/confirm`,
+  addressCheck: 'sell/address-check',
+  /** Books the released payouts of a sell route at the bank; DEV, LOC and STG only. No body. */
+  simulatePayout: (sellRouteId: number) => `sell/${sellRouteId}/simulatePayout`,
 };
+
+export enum SellAddressCheckResult {
+  OK = 'Ok',
+  LIKELY_RETURN = 'LikelyReturn',
+  UNKNOWN = 'Unknown',
+}
+
+export interface SellAddressCheck {
+  result: SellAddressCheckResult;
+}
 
 // EIP-5792 wallet_sendCalls data for gasless transactions
 export interface Eip5792Call {

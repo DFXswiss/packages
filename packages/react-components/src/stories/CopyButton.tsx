@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { IconColor, IconVariant } from './DfxIcon';
 import StyledIconButton from './StyledIconButton';
 

@@ -1,6 +1,7 @@
 import { Noop } from 'react-hook-form';
 import StyledVerticalStack from '../layout-helpers/StyledVerticalStack';
 import DfxIcon, { IconSize, IconVariant } from '../DfxIcon';
+import type { JSX } from 'react';
 
 export interface StyledModalButtonProps {
   onClick: () => void;
