@@ -94,15 +94,58 @@ const SECRET_FIELD = {
     return SECRET_FIELD_NAMES.has(name) || SECRET_FIELD_PARTS.test(name);
   },
 };
-const SECRET_TEXT = [
-  /^(0x)?[0-9a-f]{64}$/i,
-  /(^|\s)(\p{L}+\s+){11,}\p{L}+(\s|$)/u,
-  /[xtyzuv]prv[1-9A-HJ-NP-Za-km-z]{100,}/,
-  /(^|[^1-9A-HJ-NP-Za-km-z])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}($|[^1-9A-HJ-NP-Za-km-z])/,
+const BASE58CHECK = createBase58check(sha256);
+
+function base58checkPayload(text: string): Uint8Array | undefined {
+  try {
+    return BASE58CHECK.decode(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A private extended key anywhere in the text: 111 base58 characters from an `xprv`, `tprv`, `yprv`, `zprv`, `uprv` or
+ * `vprv` prefix that decode with a valid base58check checksum to the 78 bytes of BIP-32 with private key data (byte 45
+ * is 0). A pattern alone is not enough: the ciphertexts and nonces of the requests are random base64url, and base58
+ * is 58 of its 64 characters, so random texts contain key-shaped runs. Every real key carries the checksum.
+ */
+function containsExtendedPrivateKey(text: string): boolean {
+  for (let start = 0; start < text.length; start++) {
+    if (!/^[xtyzuv]prv/.test(text.slice(start, start + 4))) continue;
+    const payload = base58checkPayload(text.slice(start, start + 111));
+    if (payload?.length === 78 && payload[45] === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * A WIF private key anywhere in the text, also glued to other characters: 51 or 52 base58 characters from `5`, `K`,
+ * `L`, `9` or `c` that decode with a valid base58check checksum to the version byte (0x80 mainnet, 0xef testnet) and 32
+ * key bytes, plus 0x01 for a compressed key. The checksum and the version byte keep a random ciphertext from passing
+ * for a key (a chance of about 2^-39 per position); a real WIF always has both.
+ */
+function containsWif(text: string): boolean {
+  for (let start = 0; start < text.length; start++) {
+    if (!'5KLc9'.includes(text[start])) continue;
+    for (const length of [51, 52]) {
+      const payload = base58checkPayload(text.slice(start, start + length));
+      const version = payload?.[0] === 0x80 || payload?.[0] === 0xef;
+      if (version && (payload?.length === 33 || (payload?.length === 34 && payload[33] === 1))) return true;
+    }
+  }
+  return false;
+}
+
+const SECRET_TEXT: ((text: string) => boolean)[] = [
+  (text) => /^(0x)?[0-9a-f]{64}$/i.test(text),
+  (text) => /(^|\s)(\p{L}+\s+){11,}\p{L}+(\s|$)/u.test(text),
+  containsExtendedPrivateKey,
+  containsWif,
 ];
 
 function guardFindings(value: unknown, path = 'body'): string[] {
-  if (typeof value === 'string') return SECRET_TEXT.some((shape) => shape.test(value)) ? [`${path}: ${value}`] : [];
+  if (typeof value === 'string') return SECRET_TEXT.some((shape) => shape(value)) ? [`${path}: ${value}`] : [];
   if (Array.isArray(value)) return value.flatMap((entry, index) => guardFindings(entry, `${path}[${index}]`));
   if (value && typeof value === 'object') {
     return Object.entries(value).flatMap(([key, entry]) => [
@@ -349,6 +392,16 @@ describe('secret boundary of the device flows', () => {
     ]);
     expect(guardFindings({ phrase: IMPORT_WORDS, key: bytesToHex(PRIVATE_KEY) })).toHaveLength(2);
     expect(guardFindings({ key: ACCOUNT_NODE.privateExtendedKey })).toHaveLength(1);
+    // A random base64url ciphertext may hold a key-shaped run of base58 characters (`-`, `_`, `0`, `O`, `I` and `l` end
+    // it): without a valid checksum it is no key. A real key is found anywhere in a text, also glued to other characters.
+    const keyShaped = (key: string) => `${key.slice(0, -1)}${key.endsWith('1') ? '2' : '1'}`;
+    const keyShapedRuns = {
+      ciphertext: `HgKm-${keyShaped(WIF)}_Zq9`,
+      nonce: `0${keyShaped(ACCOUNT_NODE.privateExtendedKey)}-`,
+    };
+    expect(guardFindings(keyShapedRuns)).toEqual([]);
+    const gluedKeys = { ciphertext: `HgKm${WIF}Zq9`, nonce: `Zq${ACCOUNT_NODE.privateExtendedKey}9` };
+    expect(guardFindings(gluedKeys)).toHaveLength(2);
     expect(
       guardFindings({ PIN: '1', prf_output: 'x', masterKey: 'x', seedProtection: 'password', publicKey: '02' }),
     ).toEqual([
