@@ -246,6 +246,7 @@ export type {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   PaymentLinkMerchantAsset,
   PaymentLinkMerchantTransfer,
   PaymentLinkMerchantInfo,
