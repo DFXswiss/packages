@@ -347,6 +347,7 @@ export type {
 } from './spark/device/spark-device-signer';
 export { SPARK_SIGN_JOBS, BREEZ_PATH_ALLOW_LIST, decideSignRequest } from './spark/device/spark-sign-policy';
 export type {
+  LightningAddressBinding,
   SparkSignJob,
   StartedReceive,
   SparkSignContext,
@@ -355,6 +356,25 @@ export type {
   SparkSignDecision,
 } from './spark/device/spark-sign-policy';
 export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
+// The wallet's own Lightning address (wallet-api docs/lightning-address.md): its name, and the one message it signs.
+export {
+  LIGHTNING_ADDRESS_DOMAINS,
+  LIGHTNING_ADDRESS_NAME_LABEL,
+  LIGHTNING_ADDRESS_NAME_LENGTH,
+  LNURL_MESSAGE_PREFIX,
+  LNURL_MESSAGE_VALIDITY_SECONDS,
+  LNURL_MESSAGE_VERSION,
+  SPARK_IDENTITY_PROOF_TITLE,
+  checkLightningAddressRegister,
+  isLnurlServerMessage,
+  isSparkIdentityProofText,
+  lightningAddressDescription,
+  lightningAddressName,
+  lightningAddressOf,
+  lightningAddressRegisterMessage,
+  normalizeLightningAddressDomain,
+} from './spark/lightning-address';
+export type { LightningAddressRegister, LightningAddressRegisterRefusal } from './spark/lightning-address';
 export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
 export type { Bolt11Info } from './spark/device/bolt11';
 export {
@@ -372,9 +392,11 @@ export {
   SPARK_RECEIVE_TIMEOUT_MS,
   SPARK_SEND_PREPARE_TIMEOUT_MS,
   SPARK_MAX_STARTED,
+  LIGHTNING_ADDRESS_MISMATCH,
   SparkDeviceSession,
 } from './spark/device/spark-device-session';
 export type {
+  SparkLightningAddressState,
   SparkDeviceStatus,
   SparkDeviceStopReason,
   SparkDeviceState,

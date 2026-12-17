@@ -149,12 +149,31 @@ seed, and only as ciphertext (section "Imported seeds").
   (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
   `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
   `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
-  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. It always refuses `signMessage` (no
-  message format is allowed yet, so never a DFX login text), the static-deposit methods (`getStaticDepositPublicKey`,
-  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
-  watchtower recovery and token methods, and every call of the Breez signer (its allow-list of derivation paths is
-  empty and never contains `m`, the identity key). Refusal codes: `policy`, `unknown-method`, `invalid-request`,
-  `locked`. A refusal never signs.
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. `signMessage` is signed only in the job
+  `address`, for the Lightning address below; it refuses every other message. It always refuses the static-deposit
+  methods (`getStaticDepositPublicKey`, `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds:
+  they would reveal the deposit secret), watchtower recovery and token methods, and every call of the Breez signer
+  (its allow-list of derivation paths is empty and never contains `m`, the identity key). On every call that signs
+  bytes the caller chooses with the identity key (`signMessage`, `signAuthenticationChallenge` and the `userStatement`
+  of `prepareStaticDepositClaim`, `startStaticDepositRefund` and `startWatchtowerExitRecovery`) it refuses, under every
+  job, bytes with the title of wallet-api's Spark identity proof and a DFX login text, and on all of them but
+  `signMessage` every message form of the LNURL server (`isLnurlServerMessage`: bytes that start with `breez-lnurl:`,
+  and the forms from before `v2`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`. A refusal
+  never signs.
+- **Lightning address (wallet-api `docs/lightning-address.md`):** the wallet's own address `<name>@<domain>`. The
+  domain is pinned per environment in the client (`LIGHTNING_ADDRESS_DOMAINS`, chosen by the `env` option of
+  `SparkDeviceSession`); an environment without one signs no register message and shows no address. The name is the
+  first 16 lower-case hex characters of SHA-256 over `dfx-lightning-address:v1`, LF, the domain, LF, the identity
+  public key (`lightningAddressName`, known-answer vectors in `src/__tests__/fixtures/lightning-address-v1.json`).
+  The sync service of wallet-api registers it; a sign request of the job `address` names the row that
+  `GET spark/lightning-address` answers `pending` with its `id`, and the device signs only the register message of its
+  own name on that domain: exactly the six LF-separated fields `breez-lnurl:v2`, `register`, the domain, the name, the
+  SHA-256 hex of `Pay to <name>@<domain>` and a timestamp within 600 s of the device clock
+  (`checkLightningAddressRegister`). `lightningAddress()` reads the address (`WalletApi.sparkLightningAddress`) and
+  answers `off`, `pending`, `failed` with wallet-api's code, or `registered` only when the address equals the device's
+  own derivation (otherwise `failed` with `address-mismatch`); it keeps the result (`lightningAddressState`) and emits
+  `lightningAddress` when it changes. The route answers 403 `WalletFeatureDisabled` while wallet-api's feature
+  `lightningAddress` is off, which reads as `off`.
 - **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
   `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
 - **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
@@ -557,12 +576,14 @@ refusal (wallet-api README, "Transaction confirmation"). When the feature is swi
 only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
 publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
-`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`), and
+`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
+`address`), and
 runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
 `prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
 started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
-`receive` or `send` job only when it names a receive or send of this device. Within any bound job, also `session` and
-`claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
+`receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
+wallet-api answers `pending`, and only the register message of the device's own Lightning address, nothing else.
+Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
 for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
 jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
 that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses

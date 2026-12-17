@@ -195,6 +195,7 @@ describe('isWalletFeatureEnabled', () => {
       fiatValues: true,
       hardwareWallets: true,
       lastPasskeyConfirmation: true,
+      lightningAddress: true,
       liveUpdates: true,
       nextBlockFee: true,
       opaqueHistoryIds: true,

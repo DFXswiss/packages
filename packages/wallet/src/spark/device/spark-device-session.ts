@@ -1,6 +1,7 @@
 import type {
   WalletApi,
   WalletSparkCreateReceiveRequest,
+  WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
@@ -9,10 +10,13 @@ import type {
   WalletSparkSignRequest,
   WalletSparkState,
 } from '@dfx.swiss/core';
+import type { WalletEnv } from '../../config/environment';
 import type { KeyRing } from '../../derivation/keyring';
+import { bytesToHex } from '../../util/bytes';
 import { Emitter } from '../../util/emitter';
 import { WalletError } from '../../util/errors';
 import { browserEnvironment, SparkEnvironment, sparkRetryDelay } from '../environment';
+import { LIGHTNING_ADDRESS_DOMAINS, lightningAddressName, lightningAddressOf } from '../lightning-address';
 import type { SdkUnsignedTransferPackage } from '../sdk-types';
 import { decodeSparkJson, encodeSparkJson } from './spark-codec';
 import { SparkDeviceSigner, SparkSdkLoaderLike, SparkSignerKind } from './spark-device-signer';
@@ -24,7 +28,7 @@ import {
   SparkSendConfirmation,
   SparkSendMismatchError,
 } from './spark-send-check';
-import { decideSignRequest, StartedReceive } from './spark-sign-policy';
+import { decideSignRequest, LightningAddressBinding, StartedReceive } from './spark-sign-policy';
 
 /** Long poll of `GET sign-requests`; wallet-api's maximum. */
 export const SPARK_POLL_WAIT_SECONDS = 25;
@@ -66,9 +70,28 @@ export interface SparkSignOutcome {
   code?: WalletSparkRefusalCode;
 }
 
+/**
+ * The wallet's own Lightning address as this device shows it (wallet-api docs/lightning-address.md, section 6):
+ * - `off`: no address domain is pinned for the environment, or wallet-api answers that the feature `lightningAddress`
+ *   or the spark family is off;
+ * - `pending`: the address is being set up; no name is shown before wallet-api answers it `registered`;
+ * - `registered`: the address, only when it equals this device's own derivation (`lightningAddressOf`);
+ * - `failed`: not available right now, with wallet-api's code of the last attempt, or `address-mismatch` when the
+ *   registered address is not the device's own derivation.
+ */
+export type SparkLightningAddressState =
+  | { status: 'off' }
+  | { status: 'pending' }
+  | { status: 'registered'; address: string }
+  | { status: 'failed'; errorCode: string };
+
+/** The code of a registered address that is not this device's own derivation. */
+export const LIGHTNING_ADDRESS_MISMATCH = 'address-mismatch';
+
 export interface SparkDeviceSessionEvents {
   state: SparkDeviceState;
   signRequest: SparkSignOutcome;
+  lightningAddress: SparkLightningAddressState;
 }
 
 export interface SparkDeviceSessionOptions {
@@ -85,6 +108,12 @@ export interface SparkDeviceSessionOptions {
   loader?: SparkSdkLoaderLike;
   /** Default: `browserEnvironment()`. */
   environment?: SparkEnvironment;
+  /**
+   * The environment of the app build. Its address domain in `LIGHTNING_ADDRESS_DOMAINS` is the only domain for which
+   * the device signs the register message of its Lightning address (job `address`) and shows the address; without an
+   * environment, or for one without a domain, it signs none and the address is `off`.
+   */
+  env?: WalletEnv;
   random?: () => number;
   now?: () => number;
 }
@@ -116,6 +145,9 @@ const STOP_CODES: Readonly<Record<string, SparkDeviceStopReason>> = {
   SessionRequired: 'unauthorized',
   SessionInvalid: 'unauthorized',
 };
+
+/** wallet-api's answers that the Lightning address is switched off: the feature, or the spark family before it. */
+const OFF_CODES = ['WalletFeatureDisabled', 'WalletFamilyDisabled'];
 
 /** A sign request that was closed meanwhile (answered elsewhere, expired, unknown): nothing to do. */
 const CLOSED_CODES = ['SparkRequestExpired', 'SparkRequestClosed', 'SparkRequestNotFound'];
@@ -165,6 +197,9 @@ export class SparkDeviceSession {
   private creating = 0;
   private readonly receives = new Map<string, StartedReceive>();
   private readonly sends = new Map<string, true>();
+  private address?: SparkLightningAddressState;
+  /** Counts the calls of `lightningAddress()`, so only the newest one stores its answer. */
+  private addressRead = 0;
 
   constructor(private readonly options: SparkDeviceSessionOptions) {
     this.environment = options.environment ?? browserEnvironment();
@@ -203,6 +238,8 @@ export class SparkDeviceSession {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.keys = undefined;
+    // The address belongs to the identity of these keys; the next `connect` reads it again.
+    this.address = undefined;
     await this.release();
     this.setState({ status: 'idle', attempt: 0 });
   }
@@ -216,6 +253,76 @@ export class SparkDeviceSession {
 
   payments(query: WalletSparkPaymentsQuery = {}): Promise<WalletSparkPayments> {
     return this.options.api.sparkPayments(query, this.options.token);
+  }
+
+  /** The Lightning address last read by `lightningAddress()`; `undefined` before the first read. */
+  get lightningAddressState(): SparkLightningAddressState | undefined {
+    return this.address && { ...this.address };
+  }
+
+  /**
+   * Reads the wallet's own Lightning address from wallet-api and checks it against this device's derivation from its
+   * identity key and the environment's pinned domain (wallet-api docs/lightning-address.md, sections 5 and 6). Never
+   * answers a name the device computed itself before wallet-api answers it `registered`, and never a registered
+   * address that differs from that derivation. Keeps the result (`lightningAddressState`) and emits
+   * `lightningAddress` when it changed. Needs the key ring of `connect`; the same for a PRF and a password session.
+   */
+  async lightningAddress(): Promise<SparkLightningAddressState> {
+    const keys = this.keys;
+    const notRunning = () => new WalletError('spark-session-not-running', 'The Spark session is not running');
+    if (!keys) throw notRunning();
+    const read = ++this.addressRead;
+    const domain = this.lightningAddressDomain();
+    if (!domain) return this.setAddress({ status: 'off' });
+    const generation = this.generation;
+    let row: WalletSparkLightningAddress | undefined;
+    try {
+      row = await this.options.api.sparkLightningAddress(this.options.token);
+    } catch (error) {
+      // A `disconnect` or `connect` while the answer was on its way: it belongs to the keys of before.
+      if (generation !== this.generation) throw notRunning();
+      if (!OFF_CODES.includes(codeOf(error) as string)) throw error;
+    }
+    // The same for an answer: it belongs to the keys of before, never kept.
+    if (generation !== this.generation) throw notRunning();
+    // Only the newest read keeps its answer: an older one that arrives later is answered but never stored.
+    const keep = (next: SparkLightningAddressState) => (read === this.addressRead ? this.setAddress(next) : next);
+    if (!row) return keep({ status: 'off' });
+    if (row.status === 'registered') {
+      const own = lightningAddressOf(domain, bytesToHex(keys.sparkIdentity().publicKey));
+      return keep(
+        row.address === own
+          ? { status: 'registered', address: own }
+          : { status: 'failed', errorCode: LIGHTNING_ADDRESS_MISMATCH },
+      );
+    }
+    if (row.status === 'failed') return keep({ status: 'failed', errorCode: row.errorCode });
+    return keep({ status: 'pending' });
+  }
+
+  private lightningAddressDomain(): string | null {
+    const env = this.options.env;
+    return env === undefined ? null : LIGHTNING_ADDRESS_DOMAINS[env];
+  }
+
+  private setAddress(next: SparkLightningAddressState): SparkLightningAddressState {
+    const previous = this.address;
+    this.address = next;
+    if (JSON.stringify(previous) !== JSON.stringify(next)) this.emitter.emit('lightningAddress', { ...next });
+    return { ...next };
+  }
+
+  /**
+   * The row a sign request of the job `address` may be bound to: the one wallet-api answers `pending` with its `id`,
+   * with the environment's domain and the name this device derives from its own identity. `undefined` (every request
+   * of the job is refused) without a domain, without such a row, or when wallet-api cannot be read.
+   */
+  private async addressBinding(signer: SparkDeviceSigner): Promise<LightningAddressBinding | undefined> {
+    const domain = this.lightningAddressDomain();
+    if (!domain) return undefined;
+    const row = await this.options.api.sparkLightningAddress(this.options.token).catch(() => undefined);
+    if (row?.status !== 'pending' || typeof row.id !== 'string') return undefined;
+    return { id: row.id, domain, name: lightningAddressName(domain, signer.identityPublicKey) };
   }
 
   /**
@@ -407,9 +514,18 @@ export class SparkDeviceSession {
       await this.answer(request, { refuse: 'invalid-request' });
       return false;
     }
+    const generation = this.generation;
+    const lightningAddress = request.job === 'address' ? await this.addressBinding(signer) : undefined;
+    // `disconnect` or a new `connect` while the row was read: nothing is answered after it, as in the loop.
+    if (generation !== this.generation) return false;
+    // A lock while the row was read wipes the key ring, not the signer: refused as in the loop, nothing signed.
+    if ((this.keys as KeyRing).wiped) {
+      await this.answer(request, { refuse: 'locked' });
+      return false;
+    }
     const decision = decideSignRequest(
       { job: request.job, jobRef: request.jobRef, signer: request.signer, method: request.method, args },
-      { receives: this.receives, sends: this.sends },
+      { receives: this.receives, sends: this.sends, lightningAddress, now: this.now() },
     );
     if (!decision.allow) {
       if (decision.reason === 'unbound-job' && this.creating > 0) return true;

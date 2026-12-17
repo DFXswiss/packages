@@ -618,6 +618,7 @@ export type {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletSparkLightningAddress,
   WalletSparkJob,
   WalletSparkPayment,
   WalletSparkPayments,
