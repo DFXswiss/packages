@@ -58,7 +58,8 @@ export type Entry = Cells & { digest: string };
 export type Dynamic = Cells & { name: string };
 // [run id, event, active seconds]
 export type Sample = [number, string, number];
-export type Doc = { name?: string; on?: any; jobs?: Record<string, { if?: unknown; steps?: { run?: string }[] }> };
+export type Step = { run?: string; uses?: string; with?: Record<string, unknown> };
+export type Doc = { name?: string; on?: any; jobs?: Record<string, { if?: unknown; steps?: Step[] }> };
 export type Files = Record<string, Doc>;
 
 const cells = (main: string, staging: string, develop: string): Cells => ({ main, staging, develop });
@@ -236,22 +237,27 @@ function words(line: string): string[] {
   return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
 }
 
-const GH_FLAGS_WITH_VALUE = new Set(['--ref', '-r', '--repo', '-R', '--field', '-f', '--raw-field', '-F', '--json']);
+// The flags of `gh workflow run`: with a value, and without one (`--json` reads the inputs from stdin).
+const GH_FLAGS_WITH_VALUE = new Set(['--ref', '-r', '--repo', '-R', '--field', '-f', '--raw-field', '-F']);
+const GH_FLAGS_WITHOUT_VALUE = new Set(['--json']);
 const unresolved = (word: string) => /[$`]/.test(word);
 
 // The dispatches the steps of a workflow send: `gh workflow run <file or name> [--ref|-r <branch>]` (without a ref:
 // the default branch), also across backslash line continuations. `workflow` or `ref` is null when the text holds a
-// variable; a dispatch through the REST API or github-script is reported with both null, as the checker cannot read it.
+// variable or a flag the checker does not know; a dispatch through the REST API, github-script or an action (a `uses`
+// step whose name holds "dispatch" or whose `with` names a `workflow`) is reported with both null, as the checker
+// cannot read it.
 export function dispatchesOf(doc: Doc): { workflow: string | null; ref: string | null }[] {
   const out: { workflow: string | null; ref: string | null }[] = [];
   for (const job of Object.values(doc?.jobs ?? {})) {
     for (const step of job?.steps ?? []) {
-      const text = [String(step?.run ?? ''), JSON.stringify((step as any)?.with ?? {})].join('\n');
+      const text = [String(step?.run ?? ''), JSON.stringify(step?.with ?? {})].join('\n');
       const joined = text.replace(/\\\r?\n/g, ' ');
       for (const m of joined.matchAll(/\bgh\s+workflow\s+run\b([^\n;&|]*)/g)) {
         const args = words(m[1]);
         let workflow: string | undefined;
         let ref: string = DEFAULT_BRANCH;
+        let unknownFlag = false;
         for (let k = 0; k < args.length; k++) {
           const a = args[k];
           const eq = /^(--?[A-Za-z-]+)=(.*)$/.exec(a);
@@ -260,14 +266,18 @@ export function dispatchesOf(doc: Doc): { workflow: string | null; ref: string |
           if (flag === '--ref' || flag === '-r') ref = value ?? '';
           if (GH_FLAGS_WITH_VALUE.has(flag)) {
             if (!eq) k++;
-          } else if (!a.startsWith('-') && workflow === undefined) workflow = a;
+          } else if (GH_FLAGS_WITHOUT_VALUE.has(flag)) continue;
+          else if (a.startsWith('-')) unknownFlag = true;
+          else if (workflow === undefined) workflow = a;
         }
         out.push({
-          workflow: workflow === undefined || unresolved(workflow) ? null : workflow,
-          ref: unresolved(ref) || ref === '' ? null : ref,
+          workflow: workflow === undefined || unresolved(workflow) || unknownFlag ? null : workflow,
+          ref: unresolved(ref) || ref === '' || unknownFlag ? null : ref,
         });
       }
-      if (/actions\/workflows\/[^\s]*\/dispatches|createWorkflowDispatch/.test(text)) {
+      const action =
+        step?.uses !== undefined && (/dispatch/i.test(String(step.uses)) || 'workflow' in (step.with ?? {}));
+      if (action || /actions\/workflows\/[^\s]*\/dispatches|createWorkflowDispatch/.test(text)) {
         out.push({ workflow: null, ref: null });
       }
     }
@@ -354,8 +364,17 @@ export function parseTable(md: string): { rows: { line: number; cells: string[] 
   const rows: { line: number; cells: string[] }[] = [];
   let header: string[] | null = null;
   let delimiter = false;
+  let blankAfterTable: number | null = null;
   md.split('\n').forEach((line, i) => {
-    if (line.trim() === '') return;
+    if (line.trim() === '') {
+      // A blank line ends a Markdown table: only blank lines may follow it.
+      if (header && blankAfterTable === null) blankAfterTable = i + 1;
+      return;
+    }
+    if (blankAfterTable !== null && blankAfterTable > 0) {
+      errors.push(`line ${blankAfterTable}: a blank line inside the table`);
+      blankAfterTable = 0;
+    }
     if (!line.startsWith('|')) {
       errors.push(`line ${i + 1}: the file holds only the table: ${line}`);
       return;

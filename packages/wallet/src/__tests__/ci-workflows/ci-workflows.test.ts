@@ -274,6 +274,16 @@ describe('checkTable', () => {
     has(check([...lines.slice(0, 3), lines[1], ...lines.slice(3)].join('\n')), 'a second delimiter row');
   });
 
+  it('fails on a blank line inside the table, and allows blank lines after it', () => {
+    const lines = md().split('\n');
+    has(check([...lines.slice(0, 4), '', ...lines.slice(4)].join('\n')), 'line 5: a blank line inside the table');
+    has(check([lines[0], '', ...lines.slice(1)].join('\n')), 'line 2: a blank line inside the table');
+    const errors = check([...lines.slice(0, 3), '', '', ...lines.slice(3, 5), '', ...lines.slice(5)].join('\n'));
+    expect(errors.filter((e) => e.includes('blank line'))).toEqual(['line 4: a blank line inside the table']);
+    expect(check(`${md()}\n\n\n`)).toEqual([]);
+    expect(check(`\n\n${md()}`)).toEqual([]);
+  });
+
   it('fails on prose or a second link in the workflow cell', () => {
     has(
       check(replaced('build', '(../.github/workflows/build.yml)', '(../.github/workflows/build.yml) manual too')),
@@ -396,6 +406,21 @@ describe('checkEntry and expectedLabels', () => {
       entry('cron.yml', CELLS['cron.yml'], { ...FILES, 'cron.yml': { ...FILES['cron.yml'], jobs: script } as Doc }),
       'a dispatch',
     );
+    // A dispatch through an action: by its name, or by a `workflow` input.
+    for (const step of [
+      { uses: 'someone/workflow-dispatch@v1', with: { workflow: 'build.yml', ref: 'main' } },
+      { uses: 'someone/Trigger-Dispatch@v1' },
+      { uses: 'someone/run-other@v1', with: { workflow: 'build.yml' } },
+    ]) {
+      const jobs = { d: { steps: [step] } };
+      const doc = { ...FILES['cron.yml'], jobs } as Doc;
+      has(entry('cron.yml', CELLS['cron.yml'], { ...FILES, 'cron.yml': doc }), 'cron.yml: a dispatch whose workflow');
+    }
+    expect(dispatchesOf({ jobs: { a: { steps: [{ uses: 'actions/checkout@v4', with: { ref: 'main' } }] } } })).toEqual(
+      [],
+    );
+    // A flag the checker does not know makes the dispatch unreadable.
+    has(cron('gh workflow run build.yml --unknown x --ref develop'), 'cron.yml: a dispatch whose workflow or ref');
     // A manual-only workflow starts no dispatch, so its unreadable dispatch is no error.
     const hand = { on: { workflow_dispatch: null }, jobs: { d: { steps: [{ run: 'gh workflow run "$X"' }] } } };
     expect(entry('h.yml', NO, { 'h.yml': hand })).toEqual([]);
@@ -416,6 +441,10 @@ describe('checkEntry and expectedLabels', () => {
       { workflow: 'c.yml', ref: DEFAULT_BRANCH },
     ]);
     expect(of('gh workflow run b.yml --ref')).toEqual([{ workflow: 'b.yml', ref: null }]);
+    // --json takes no value: the --ref after it still counts.
+    expect(of('gh workflow run b.yml --json --ref main')).toEqual([{ workflow: 'b.yml', ref: 'main' }]);
+    expect(of('echo {} | gh workflow run --json b.yml -r main')).toEqual([{ workflow: 'b.yml', ref: 'main' }]);
+    expect(of('gh workflow run b.yml --yes')).toEqual([{ workflow: null, ref: null }]);
     expect(of('echo gh workflow list')).toEqual([]);
     expect(dispatchesOf({})).toEqual([]);
     // A dispatch without a ref runs on the default branch.
