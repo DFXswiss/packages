@@ -538,6 +538,8 @@ export class SparkDeviceSession {
           pause = Math.max(pause, await this.handle(request, signer));
         }
         attempt = 0;
+        // Ended during the last request: a sleep now would overlap the one of the next loop and take its wake-up.
+        if (!alive()) return;
         if (pause) await this.sleep(pause);
       } catch (error) {
         if (!alive()) return;

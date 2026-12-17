@@ -1006,6 +1006,27 @@ describe('SparkDeviceSession: Lightning address', () => {
     await session.disconnect();
   });
 
+  it('never lets the pause of an ended loop take the wake-up of the next one', async () => {
+    const { api, env, poll, session } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress
+      .mockRejectedValueOnce(apiError('InternalServerError', 500))
+      .mockReturnValueOnce(row.promise);
+    // The first request is held back, so the batch ends with a pause; the second one is still reading its row.
+    await poll.respond([addressRequest(), addressRequest()]);
+    env.set({ visible: false });
+    await session.connect(katKeys());
+    await flush();
+    expect(session.sessionState.status).toBe('paused');
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_RETRY_MAX_MS);
+    env.set({ visible: true });
+    await flush();
+    expect(session.sessionState.status).toBe('running');
+    await session.disconnect();
+  });
+
   it('refuses with locked and signs nothing when the wallet locks while the row is read', async () => {
     const { api, signers, poll, keys } = await start({ env: 'prd' });
     const row = deferred<unknown>();
