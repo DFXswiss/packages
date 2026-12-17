@@ -60,6 +60,7 @@ export {
   CustodyValueCurrency,
   // Country
   CountryUrl,
+  TaxTinRequirement,
   // Error
   ApiException,
   retryAfterSeconds,

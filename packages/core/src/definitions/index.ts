@@ -90,7 +90,7 @@ export type {
   CreatableCustodyOrderType,
   CustodyPdfQuery,
 } from './custody';
-export { CountryUrl } from './country';
+export { CountryUrl, TaxTinRequirement } from './country';
 export type { Country } from './country';
 export { ApiException, retryAfterSeconds } from './error';
 export type { ApiError } from './error';
