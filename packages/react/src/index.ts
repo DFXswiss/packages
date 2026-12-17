@@ -35,6 +35,8 @@ export { useUser } from './hooks/user.hook';
 export { useSwap } from './hooks/swap.hook';
 export { usePasskey } from './hooks/passkey.hook';
 export type { PasskeyInterface } from './hooks/passkey.hook';
+export { useKycClient } from './hooks/kyc-client.hook';
+export type { KycClientInterface } from './hooks/kyc-client.hook';
 export { useWalletApi } from './hooks/wallet-api.hook';
 export type { WalletApiInterface } from './hooks/wallet-api.hook';
 export { useChain } from './hooks/chain.hook';
@@ -120,7 +122,7 @@ export {
   CreatableCustodyOrderType,
   CustodyPdfQuery,
 } from './definitions/custody';
-export { ApiError, ApiException } from './definitions/error';
+export { ApiError, ApiException, retryAfterSeconds } from './definitions/error';
 export { Fiat, FiatUrl } from './definitions/fiat';
 export { CustomFile } from './definitions/file';
 export {
@@ -175,6 +177,7 @@ export {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   hasPaymentQuote,
 } from './definitions/route';
 export { InfoBanner, SettingsUrl } from './definitions/settings';
@@ -258,6 +261,18 @@ export {
   isStepDone,
   buildKycUrl,
 } from './definitions/kyc';
+export { KycClientUrl } from './definitions/kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
+} from './definitions/kyc-client';
 export {
   Sell,
   SellPaymentInfo,
@@ -300,6 +315,7 @@ export type {
 } from './definitions/passkey';
 export {
   WalletApiUrl,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -377,6 +393,13 @@ export type {
   WalletSeedPasswordBeginResponse,
   WalletSeedPasswordRequest,
   WalletSeedPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletStoredPassphraseSlot,
   WalletSeedProtection,
   WalletSeedRequest,
   WalletSeedState,
@@ -424,6 +447,7 @@ export type {
   WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinChildPaysForParentRequest,
   WalletBitcoinReplacementKind,
+  WalletBitcoinSale,
   WalletBitcoinSpeedUpPrepare,
   WalletBitcoinSpeedUpPrepareBase,
   WalletBitcoinSpeedUpRequest,
@@ -438,6 +462,9 @@ export type {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
+  WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,
@@ -454,6 +481,7 @@ export { ChainUrl } from './definitions/chain';
 export type { ChainCapabilities, ChainFamily, ChainInfo, EvmFeeModel, NativeAssetInfo } from './definitions/chain';
 export {
   SignIn,
+  CompanyChallenge,
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,

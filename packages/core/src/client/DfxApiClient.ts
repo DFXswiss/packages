@@ -13,6 +13,7 @@ import { CountryApi } from './CountryApi';
 import { CustodyApi } from './CustodyApi';
 import { FiatApi } from './FiatApi';
 import { KycApi } from './KycApi';
+import { KycClientApi } from './KycClientApi';
 import { LanguageApi } from './LanguageApi';
 import { PaymentLinksApi } from './PaymentLinksApi';
 import { PaymentRoutesApi } from './PaymentRoutesApi';
@@ -50,6 +51,7 @@ export class DfxApiClient {
   readonly custody: CustodyApi;
   readonly fiat: FiatApi;
   readonly kyc: KycApi;
+  readonly kycClient: KycClientApi;
   readonly language: LanguageApi;
   readonly paymentLinks: PaymentLinksApi;
   readonly paymentRoutes: PaymentRoutesApi;
@@ -80,6 +82,7 @@ export class DfxApiClient {
     this.custody = new CustodyApi(this.http);
     this.fiat = new FiatApi(this.http);
     this.kyc = new KycApi(this.http);
+    this.kycClient = new KycClientApi(this.http);
     this.language = new LanguageApi(this.http);
     this.paymentLinks = new PaymentLinksApi(this.http);
     this.paymentRoutes = new PaymentRoutesApi(this.http);

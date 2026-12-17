@@ -18,6 +18,7 @@ export type { Asset } from './asset';
 export { AuthUrl, AuthWalletType, AccountMergeStatus, AccountMergeReason } from './auth';
 export type {
   SignMessage,
+  CompanyChallenge,
   SignIn,
   LnurlAuth,
   LnurlAuthStatus,
@@ -91,7 +92,7 @@ export type {
 } from './custody';
 export { CountryUrl } from './country';
 export type { Country } from './country';
-export { ApiException } from './error';
+export { ApiException, retryAfterSeconds } from './error';
 export type { ApiError } from './error';
 export type { Fees } from './fees';
 export { FiatUrl } from './fiat';
@@ -178,6 +179,18 @@ export type {
   UserName,
   UserData,
 } from './kyc';
+export { KycClientUrl } from './kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
+} from './kyc-client';
 export { LanguageUrl } from './language';
 export type { Language } from './language';
 export type { PriceStep } from './price-step';
@@ -233,6 +246,7 @@ export type {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   PaymentLinkMerchantAsset,
   PaymentLinkMerchantTransfer,
   PaymentLinkMerchantInfo,
@@ -365,6 +379,7 @@ export type {
 } from './wallet-data';
 export {
   WalletApiUrl,
+  isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
   walletApiRefusal,
@@ -418,6 +433,12 @@ export type {
   WalletAssetFamily,
   WalletAssetRegistry,
   WalletEncryptedSecret,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
   WalletKind,
   WalletList,
   WalletListAddress,
@@ -446,6 +467,7 @@ export type {
   WalletSeedRequest,
   WalletSeedState,
   WalletSlotRequest,
+  WalletStoredPassphraseSlot,
   WalletSyncState,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -493,6 +515,7 @@ export type {
   WalletBitcoinChildPaysForParentPrepare,
   WalletBitcoinChildPaysForParentRequest,
   WalletBitcoinReplacementKind,
+  WalletBitcoinSale,
   WalletBitcoinSpeedUpPrepare,
   WalletBitcoinSpeedUpPrepareBase,
   WalletBitcoinSpeedUpRequest,
@@ -507,6 +530,9 @@ export type {
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
+  WalletEmailTransactionConfirmation,
+  WalletEmailConfirmationKeyParameters,
   WalletTransactionConfirmationBeginResponse,
   WalletBtcPricePoint,
   WalletBtcValue,

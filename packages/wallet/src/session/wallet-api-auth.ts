@@ -830,16 +830,25 @@ function requireCredential(credentialId: Uint8Array | undefined): asserts creden
  * Refuses a begin answer of another `kind` than `passkey` (absent counts as `passkey`), and one that does not bind its
  * challenge to exactly `payment`: the answer must name the same
  * `prepareId` and txid, and the challenge must be 32 random bytes followed by {@link transactionConfirmationDigest}.
+ * Answers the 64 challenge bytes. Shared by the passkey confirmation (`expectedKind` `passkey`, the default) and the
+ * one of an e-mail account (`password`): a begin answer of another `kind` is refused before a ceremony or a password
+ * prompt; an answer without `kind` (a wallet-api before wallet-api#176) passes, and the e-mail confirmation then still
+ * requires its `keyParameters`.
  */
-function checkConfirmationChallenge(
+export function checkConfirmationChallenge(
   options: { challenge: string; prepareId?: unknown; txid?: unknown; kind?: unknown },
   payment: { blockchain: string; prepareId: string; txid: string },
-): void {
+  expectedKind: 'passkey' | 'password' = 'passkey',
+): Uint8Array {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
-  // This device confirms with the passkey only (owner decision of 2026-12-15); an answer without `kind` is an older
-  // wallet-api, whose confirmation is a passkey one. Any other kind is refused before a ceremony.
-  if (options.kind !== undefined && options.kind !== 'passkey') {
-    throw mismatch('The confirmation was begun for another kind than the passkey');
+  // The passkey confirmation (owner decision of 2026-12-15) confirms only kind `passkey`, the e-mail confirmation only
+  // kind `password`; an answer without `kind` is an older wallet-api. Any other kind is refused before a ceremony.
+  if (options.kind !== undefined && options.kind !== expectedKind) {
+    throw mismatch(
+      expectedKind === 'passkey'
+        ? 'The confirmation was begun for another kind than the passkey'
+        : 'The confirmation was begun for another kind than the password',
+    );
   }
   if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
     throw mismatch('The confirmation was begun for another prepared payment');
@@ -857,6 +866,7 @@ function checkConfirmationChallenge(
   if (!equalBytes(challenge.subarray(-32), transactionConfirmationDigest(payment))) {
     throw mismatch('The confirmation challenge is not bound to this payment');
   }
+  return challenge;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

@@ -13,6 +13,11 @@ import { Fiat } from '../definitions/fiat';
 import { useApi } from './api.hook';
 
 export interface BuyInterface {
+  /**
+   * The public buy quote (`PUT buy/quote`), sent without the session token: the price of the pair and amount with
+   * the standard fee, independent of the signed-in account. It carries no payment details and confirms nothing.
+   */
+  quoteFor: (info: BuyPaymentInfo) => Promise<Buy>;
   receiveFor: (info: BuyPaymentInfo) => Promise<Buy>;
   /** Personal IBANs of the authenticated account, across all currencies. */
   getPersonalIbans: () => Promise<VirtualIban[]>;
@@ -33,6 +38,13 @@ export interface BuyInterface {
 export function useBuy(): BuyInterface {
   const { call } = useApi();
   const { currencies } = useFiatContext();
+
+  const quoteFor = useCallback(
+    async (info: BuyPaymentInfo): Promise<Buy> => {
+      return call<Buy>({ url: BuyUrl.quote, method: 'PUT', data: info, token: false });
+    },
+    [call],
+  );
 
   const receiveFor = useCallback(
     async (info: BuyPaymentInfo): Promise<Buy> => {
@@ -77,6 +89,7 @@ export function useBuy(): BuyInterface {
 
   return useMemo(
     () => ({
+      quoteFor,
       receiveFor,
       getPersonalIbans,
       createPersonalIban,
@@ -85,6 +98,15 @@ export function useBuy(): BuyInterface {
       simulatePaymentFor,
       currencies: currencies?.filter((c) => c.sellable || c.cardSellable || c.instantSellable),
     }),
-    [receiveFor, getPersonalIbans, createPersonalIban, invoiceFor, confirmFor, simulatePaymentFor, currencies],
+    [
+      quoteFor,
+      receiveFor,
+      getPersonalIbans,
+      createPersonalIban,
+      invoiceFor,
+      confirmFor,
+      simulatePaymentFor,
+      currencies,
+    ],
   );
 }

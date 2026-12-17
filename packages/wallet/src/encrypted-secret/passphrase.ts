@@ -79,6 +79,44 @@ function nextTask(): Promise<void> {
 }
 
 /**
+ * Runs Argon2id of `password` with `kdf` (already checked against the floor) and hands a copy of its 32-byte output to
+ * `use`. The password bytes, the output and the copy are wiped when `use` settles, whatever it does; `use` must not keep
+ * the bytes. Shared by the slot key here and the login proof of an e-mail account, so both run the same computation
+ * with the same floor.
+ */
+export async function withArgon2idOutput<T>(
+  password: string,
+  kdf: PassphraseKdf,
+  argon2id: Argon2idFunction | undefined,
+  use: (output: Uint8Array<ArrayBuffer>) => Promise<T>,
+): Promise<T> {
+  const bytes = passwordBytes(password);
+  const salt = base64UrlDecode(kdf.salt);
+  let output: Uint8Array | undefined;
+  try {
+    await nextTask();
+    output = await (argon2id ?? nobleArgon2id)(bytes, salt, {
+      memoryKiB: kdf.memoryKiB,
+      iterations: kdf.iterations,
+      parallelism: 1,
+      dkLen: 32,
+    });
+    if (!(output instanceof Uint8Array) || output.length !== 32) {
+      throw new WalletError('invalid-kdf', 'The key derivation gave no 32-byte key');
+    }
+    const material = new Uint8Array(32);
+    material.set(output);
+    try {
+      return await use(material);
+    } finally {
+      wipeBytes(material);
+    }
+  } finally {
+    wipeBytes(bytes, output instanceof Uint8Array ? output : undefined);
+  }
+}
+
+/**
  * The key of a `passphrase` slot of `walletAccountId`: Argon2id of the password with `kdf` (checked first; parameters
  * below the floor are refused, `kdf-too-weak`), imported as a non-extractable AES-256-GCM key. A wrong password gives a
  * key that opens nothing (`slot-auth-failed` on decryption).
@@ -93,29 +131,8 @@ export async function derivePassphraseKey(input: {
   if (typeof input.walletAccountId !== 'string' || input.walletAccountId.length === 0) {
     throw new WalletError('invalid-encrypted-secret', 'Invalid wallet account');
   }
-  const password = passwordBytes(input.password);
-  const salt = base64UrlDecode(kdf.salt);
-  let output: Uint8Array | undefined;
-  try {
-    await nextTask();
-    output = await (input.argon2id ?? nobleArgon2id)(password, salt, {
-      memoryKiB: kdf.memoryKiB,
-      iterations: kdf.iterations,
-      parallelism: 1,
-      dkLen: 32,
-    });
-    if (!(output instanceof Uint8Array) || output.length !== 32) {
-      throw new WalletError('invalid-kdf', 'The key derivation gave no 32-byte key');
-    }
-    const material = new Uint8Array(32);
-    material.set(output);
-    try {
-      const key = await globalThis.crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
-      return { kind: 'passphrase', walletAccountId: input.walletAccountId, kdf, key };
-    } finally {
-      wipeBytes(material);
-    }
-  } finally {
-    wipeBytes(password, output instanceof Uint8Array ? output : undefined);
-  }
+  return withArgon2idOutput(input.password, kdf, input.argon2id, async (material) => {
+    const key = await globalThis.crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    return { kind: 'passphrase', walletAccountId: input.walletAccountId, kdf, key };
+  });
 }

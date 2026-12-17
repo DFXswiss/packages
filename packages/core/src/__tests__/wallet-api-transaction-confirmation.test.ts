@@ -5,6 +5,9 @@ import {
   WalletApiUrl,
   walletApiRefusal,
   type WalletApiErrorCode,
+  type WalletEmailConfirmationKeyParameters,
+  type WalletEmailTransactionConfirmation,
+  type WalletSubmitConfirmation,
   type WalletTransactionConfirmation,
   type WalletTransactionConfirmationBeginResponse,
 } from '../index';
@@ -24,6 +27,8 @@ const confirmation: WalletTransactionConfirmation = {
     clientExtensionResults: {},
   } as WalletTransactionConfirmation['response'],
 };
+// The confirmation of an e-mail account: an Ed25519 signature instead of an assertion, on the same submit field.
+const emailConfirmation: WalletEmailTransactionConfirmation = { challengeId: 'challenge-id', signature: 'c2ln' };
 
 // The passkey confirmation of a payment (wallet-api feature transactionPasskeyConfirmation), through the package root
 // as a consumer imports it (CONTRIBUTING, "Adding or changing an API call").
@@ -49,6 +54,30 @@ describe('WalletApi transaction confirmation', () => {
     expect(http.request.mock.calls[1][0]).toMatchObject({ token: 'explicit' });
   });
 
+  it('answers an e-mail account the same challenge with the parameters of its key instead of WebAuthn options', async () => {
+    const keyParameters: WalletEmailConfirmationKeyParameters = {
+      kdf: {
+        name: 'argon2id',
+        version: 19,
+        memoryKiB: 65536,
+        iterations: 3,
+        parallelism: 1,
+        salt: 'AAAAAAAAAAAAAAAAAAAAAA',
+      },
+      algorithm: 'Ed25519',
+      keyInfo: 'dfx-wallet-email-confirm-v1',
+    };
+    const begin = {
+      challenge: 'challenge',
+      challengeId: 'challenge-id',
+      prepareId: 'p-1',
+      txid: 't',
+      keyParameters,
+    } as WalletTransactionConfirmationBeginResponse;
+    const api = new WalletApi(mockHttp(begin));
+    await expect(api.bitcoinConfirmBegin('BitcoinRegtest', 'p-1', 'session')).resolves.toMatchObject({ keyParameters });
+  });
+
   it('encodes the prepareId as one path segment and refuses a segment that leaves wallet-api', async () => {
     expect(WalletApiUrl.bitcoinConfirmBegin('BitcoinRegtest', 'p/1')).toBe(
       'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/confirm/begin',
@@ -71,6 +100,18 @@ describe('WalletApi transaction confirmation', () => {
     expect(http.request.mock.calls[1][0]).toMatchObject({
       url: 'wallet/ultra/BitcoinRegtest/submit',
       data: { preparedId: 'p', psbt: 'cHNidA==', confirmation },
+    });
+    // WalletTransactionConfirmation stays the passkey shape: its `response` is read without narrowing.
+    expect(confirmation.response.id).toBe('credential');
+    // Both shapes go in the same submit field (WalletSubmitConfirmation).
+    const both: WalletSubmitConfirmation[] = [confirmation, emailConfirmation];
+    await api.bitcoinSubmit(
+      'BitcoinRegtest',
+      { prepareId: 'p', transactionHex: '00', confirmation: both[1] },
+      'session',
+    );
+    expect(http.request.mock.calls[2][0]).toMatchObject({
+      data: { prepareId: 'p', transactionHex: '00', confirmation: { challengeId: 'challenge-id', signature: 'c2ln' } },
     });
   });
 

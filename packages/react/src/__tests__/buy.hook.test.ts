@@ -73,6 +73,22 @@ describe('useBuy', () => {
     expect(result).toEqual(virtualIban);
   });
 
+  it('asks the public quote without the session token', async () => {
+    const quote = { amount: 300, estimatedAmount: 0.0031, rate: 95500, isValid: true };
+    respond(quote);
+    const request = { currency: { id: 1 } as Fiat, asset: { id: 113 } as never, amount: 300 };
+
+    const result = await useBuy().quoteFor(request);
+
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/buy\/quote$/);
+    expect(init.method).toBe('PUT');
+    expect((init.headers as Record<string, string>).Authorization ?? '').toBe('');
+    expect(JSON.parse(init.body as string)).toEqual({ currency: { id: 1 }, asset: { id: 113 }, amount: 300 });
+    expect(result).toEqual(quote);
+    expect(mockGetAuthToken).not.toHaveBeenCalled();
+  });
+
   it('requests payment infos', async () => {
     await useBuy().receiveFor({ currency: {} as Fiat, asset: {} as never, amount: 10 });
 

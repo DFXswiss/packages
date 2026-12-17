@@ -5,6 +5,12 @@ import {
   WalletApiUrl,
   WalletAssetRegistry,
   WalletEncryptedSecret,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
   WalletList,
   WalletListEntry,
   WalletListQuery,
@@ -498,6 +504,28 @@ export class WalletApi {
   /** Replaces every passphrase slot of the account at once (re-wrapped on the device under the new password). */
   async changeSeedPassword(request: WalletSeedPasswordRequest, token?: string): Promise<WalletSeedPasswordResponse> {
     return this.sessionCall({ url: WalletApiUrl.seedPassword, method: 'POST', data: request }, token);
+  }
+
+  // --- E-mail and password accounts (switch `emailPasswordLogin`) -------------------------------------------
+
+  /** The Argon2id parameters of the login proof of `email` (fake ones for an unknown address). */
+  async emailPrelogin(request: WalletEmailPreloginRequest): Promise<WalletEmailPreloginResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailPrelogin, method: 'POST', data: request });
+  }
+
+  /** Creates an e-mail account (`seedProtection: 'password'`); answers its wallet session. */
+  async emailRegister(request: WalletEmailRegisterRequest): Promise<WalletSessionResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailRegister, method: 'POST', data: request });
+  }
+
+  /** Signs in to an e-mail account with its login proof; answers a wallet session. */
+  async emailLogin(request: WalletEmailLoginRequest): Promise<WalletSessionResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailLogin, method: 'POST', data: request });
+  }
+
+  /** Changes the password of an e-mail account: new login proof and every passphrase slot at once. */
+  async emailChangePassword(request: WalletEmailPasswordRequest, token?: string): Promise<WalletEmailPasswordResponse> {
+    return this.sessionCall({ url: WalletApiUrl.emailPassword, method: 'POST', data: request }, token);
   }
 
   // --- Wallet management (bearer; switch `walletManagement`) ------------------------------------------------

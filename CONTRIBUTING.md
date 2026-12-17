@@ -210,6 +210,21 @@ CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no su
    request carries no PRF extension (`PasskeyCeremonies.assert` with `withoutPrf`), so a passkey without
    PRF confirms exactly like one with it, and no PRF output is read, kept or sent.
 
+   Decision of the owner of 2026-12-15 on e-mail accounts (an account that signs in with an e-mail
+   address and a password and has no passkey, `EmailPasswordWallet`), in his words: "Wherever the
+   wallet asks for a passkey to confirm (payment, sell, cancellation, signing, opening), an e-mail
+   account confirms with its wallet password, checked on the device
+   (PasswordWallet.slotKeyFromPassword); a wrong password signs nothing." So for an e-mail session the
+   passkey confirmation (`WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, which answer
+   `credential-required` without a passkey) is replaced by the wallet password: `emailPasswordConfirmer`
+   is the `confirmTransaction` gate of `BitcoinSend`, and `confirmWithPassword` every other
+   confirmation. wallet-api accepts this for e-mail accounts (DFXswiss/wallet-api#176, its README
+   "Transaction confirmation", "E-mail accounts"; DFXswiss/wallet-api#183 stores the key): the password
+   also signs the one-time challenge of `confirm/begin` with an Ed25519 confirmation key derived from
+   it (wallet-api holds only its public key, sent at register, at a password change and at the login of
+   an account without one), so wallet-api checks the confirmation of a prepared payment as it checks a
+   passkey assertion, and no confirmation can be replayed.
+
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
    key and with a `passphrase` key, or with a PRF session and with a password session.
@@ -436,10 +451,8 @@ Ready gate. The reviews, the required check and a pull request without conflict
 stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
-`bash scripts/check-react-19.sh` and the tests of the release gate (`node --test
-.github/release-gate/release-gate.test.mjs`, `node .github/release-gate/mutation-check.mjs`). Publish, Storybook
-deploy, the release bot, the release gate's evaluation and the main-branch ancestry check are excluded. Two steps of
-that job run only in GitHub: `Check
+`bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
+main-branch ancestry check are excluded. Two steps of that job run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
@@ -451,11 +464,10 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s; with the
-  parallel mutation check 165-268 s, the release gate step 29-45 s of it), then `a38-guard.yml`
-  via `workflow_run` (2 minutes), which may wait behind the `pull_request_target` guard run of
-  the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull request cancels
-  the older `pr.yaml` run, so it never waits.
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s), then
+  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
+  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
+  request cancels the older `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
   2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
@@ -471,22 +483,19 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
   minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
-- `release-gate.yml` (pull request into `main` from `develop`, a comment with a release record, or a dispatch):
-  `targets` 1 minute, then `evaluate` 2 minutes, which may wait behind `judge` of the same pull request (6 minutes):
-  1 + 6 + 2 = 9 minutes; on the release pull request's own event `judge` 6 minutes, which may wait behind `evaluate`
-  of the same pull request: 2 + 6 = 8 minutes.
 - Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
-  requests (45 minutes), `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
-  dispatches) and the scheduled sweep of `release-gate.yml` over the open pull requests into `main` every 15 minutes.
+  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
+  dispatches).
 
 The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
 pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
 of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
 `Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
 minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
-on a pull request event, so it has no run on a head created with `GITHUB_TOKEN` until a person
-creates an event (see "Release gate (main)").
+sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only on a pull
+request event, without a job condition, so a head created with `GITHUB_TOKEN` gets no run of it
+until a person or an App pushes to `develop` or a person closes and reopens the release pull
+request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
@@ -497,13 +506,7 @@ pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_targ
 `issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
 statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
 checks out or runs pull request code; it reads the base manifest and the head workflow files
-through the API as data only. `release-gate.yml` holds only `statuses: write` besides read scopes, and only its job `judge` also
-`actions: write` (to cancel its own run while the gate is pending): it skips the
-pull request event of every head other than this repository's `develop` (compared without case; `Main only from
-develop` rejects every other head), so no fork pull request runs it, and a
-comment, scheduled or dispatched run uses the gate code of the default branch and reads the pull request through the
-API as data only. Every
-action from outside this repository is pinned to a full
+through the API as data only. Every action from outside this repository is pinned to a full
 commit SHA.
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
@@ -530,8 +533,8 @@ guard approves held fork runs without an author report (see above).
 
 ### Test and review protocol
 
-The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/1b72cc376872b26da45aa2c7dd8deb73d7aa9293/docs/a38.md#test-and-review-protocol)
-([ADR-1065](https://github.com/DFXswiss/agent/blob/1b72cc376872b26da45aa2c7dd8deb73d7aa9293/docs/platform/adr/1065-a38-test-and-review-protocol.md))
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
+([ADR-1065](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/platform/adr/1065-a38-test-and-review-protocol.md))
 applies on top of every rule above; it replaces and weakens none. This repository's row:
 
 - Branches `develop` and `main`, no `staging`.
@@ -539,101 +542,8 @@ applies on top of every rule above; it replaces and weakens none. This repositor
   infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
   has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
 - Heavy suites: none.
-- Release pull request `develop` -> `main`: before every merge, on exactly its head, its whole `PR CI` run as today,
-  the release review and the Cloudflare security review, each passed. A new head needs both again.
-
-### Release gate (main)
-
-The workflow `release gate` (`.github/workflows/release-gate.yml`) enforces the two reviews on the head of a pull
-request into `main` with three commit statuses, each linking the pull request:
-
-| Status | pending | success | failure |
-| --- | --- | --- | --- |
-| `release gate / release review` | `not recorded yet` | `passed` | `failed`, `edited record - post a new record comment` or `malformed record - post a new record comment` |
-| `release gate / Cloudflare security review` | `not recorded yet` | `passed` | as above |
-| `release gate` | `waiting for the review records` | `all reviews passed`: both items success | `a review failed or is blocked`: an item is failure |
-
-An evaluation that cannot read the pull request posts `error` on `release gate` (`the gate could not read the pull
-request`). Every text is fixed, printable ASCII and at most 140 characters, and a status is posted only when its state,
-text or link (the pull request) changed, so the sweep does not fill the 1000 statuses GitHub keeps per commit and context. No check, status,
-job or workflow name contains the protocol's name, and no job is named like a required status (a skipped job of that
-name would count as passed). Each review is recorded by one line in a pull request comment (the release review comment
-and the security review comment carry it; a lower-case 40-character head, exactly these three keys, on one line):
-
-```text
-<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<head sha>","result":"pass"} -->
-<!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<head sha>","result":"pass"} -->
-```
-
-- A record counts only when its comment's author is of type `User` (no bot, app, organization or mannequin), is listed
-  in the Actions repository variable `A38_RELEASE_RECORDERS` (a JSON array of logins or a comma-separated list), and
-  has write, maintain or admin access; and the comment was never edited (`updated_at` equals `created_at`) and was not
-  posted through a GitHub App. Only administrators change the variable; no file of any branch can name a recorder. An
-  unset, empty or malformed variable lets no record count.
-- Any edited comment of a listed recorder, or any comment posted through a GitHub App in a recorder's name, blocks
-  both kinds for that recorder (`edited record - post a new record comment`), whatever it holds now: the API cannot
-  show the body before the edit, so editing one's own `fail` record blocks instead of erasing it. A comment of a
-  listed recorder that carries the marker but holds a record that does not parse blocks both kinds for that recorder
-  the same way (`malformed record - post a new record comment`). The recorder lifts their own block per kind with a
-  newer clean (unedited, not App-posted) record of that kind; another recorder's record never lifts it. Comments of
-  anyone not listed never count and never block, so a stranger cannot hold a release by posting and editing a comment.
-- Per kind, each listed recorder's newest entry counts (creation time, then comment ID): a clean record for the head
-  (`pass` or `fail`; both in one comment count as `fail`) or a block (above). A recorder corrects their own mistake
-  with a newer record. The kind passes only when no recorder's newest entry is `fail` or blocked and at least one is
-  `pass`; another recorder's `pass` never overrides a `fail` or a block. Records of another head do not count. The item
-  of a kind is pending without any entry, success for `pass` and failure for `fail` or a block.
-- The statuses are evaluated again on every created, edited or deleted comment that carries a record or carried one
-  before an edit, every 15 minutes for every open pull request into `main` (so a later `fail` record, a deleted record
-  or a changed recorder list changes them without a comment event), by hand on the default branch
-  (`gh workflow run release-gate.yml --ref <default branch> -f pr=<number>`; a dispatch on another branch is refused),
-  and on the release pull request's own events (below). All judging runs of a pull request share one concurrency
-  group, keyed by its number, so an older result never overwrites a newer one. `evaluate` and `judge` share that
-  group, and GitHub keeps only one waiting run per group: a waiting `judge` is dropped when a newer `evaluate` queues,
-  so a cancelled required run while all three statuses are success means: close and reopen the pull request once
-  more. A head that no run has evaluated yet
-  has no status: the required check stays pending and the merge stays blocked.
-- On the release pull request's own `pull_request` event (`develop` -> `main` from this repository) the job `judge`
-  never skips. It posts the statuses and ends green only on overall success; it fails on a failure, for a pull request
-  that is closed or not into `main`, for a head without SHA and for a head that is not the event's head
-  (`github.event.pull_request.head.sha`). While the gate is pending it cancels its own run through the API, so its
-  check shows cancelled instead of green, and it fails when the cancel does not land within 300 s; only this job holds
-  `actions: write`. The ruleset "Require workflows to pass" carries this verdict. The release pull request is opened
-  with `GITHUB_TOKEN`, and `publish.yaml` pushes its release commit to `develop` with `GITHUB_TOKEN`, which gives the
-  release pull request a new head; neither starts a `pull_request` run. A ruleset-required workflow runs only on `opened`,
-  `synchronize` and `reopened`, so after the records arrive a person closes and reopens the pull request (or pushes a
-  new commit), which starts `judge` again; editing the title or the text starts no required run. A record comment
-  alone changes only the statuses. Every other trigger only posts the statuses and ends green.
-- An error of the evaluation posts `error` on `release gate`, and a missing or failed run posts nothing; both block the
-  merge. The jobs run the gate's plain tests (`.github/release-gate/`, about a second) before each evaluation; the
-  mutation check (its mutants in parallel, one per CPU; 29-45 s in PR CI so far) runs in `PR CI` (`pr.yaml`, step
-  `Test the release gate`) and in the author report, not before an evaluation, so the gate's verdict never waits for
-  it.
-- The jobs run only for the release pull request (head `develop` of this repository, compared without case;
-  `Main only from develop` rejects every other head), for a comment with a record, on the schedule, or by hand, so a
-  feature pull request starts no run of this workflow. A record comment on a pull request into `develop` starts the jobs
-  `targets` and `evaluate` for some seconds; they post nothing, since the pull request is not into `main`.
-- `.github/workflows/main-from-develop.yml` (check `Main only from develop`) runs on every pull request into `main`,
-  without a job condition, and fails unless the head is exactly `develop` of this repository (compared with case);
-  otherwise a pull request into `main` from another head would skip the release gate, and a skipped required workflow
-  counts as passed. It runs for seconds without checkout and without a secret. Like the gate, it has no run on a head
-  created with `GITHUB_TOKEN` until a person closes and reopens the pull request.
-- The workflow holds `statuses: write` besides read scopes, and only its job `judge` also `actions: write`; it checks
-  out only `.github/release-gate` and reads the pull request through the API as data; a comment, scheduled or
-  dispatched run uses the gate code of the default branch. It is independent of `pr.yaml` and the A38 guard,
-  whose scope (`.github/pr-guard.json`, `main` excluded) is unchanged.
-- Residual gaps, stated openly: a deleted comment leaves no trace. A token with write access to issues (a person with
-  write access, or a workflow token with `issues: write` on a branch) can delete a recorder's newest `fail` record or
-  blocking comment, so that recorder's older entry counts again, or none, and the kind can pass. An edit within the
-  same second as the comment's creation keeps `updated_at` equal to `created_at` and is invisible to the gate. After the
-  required `pull_request` run of a head passed, later records (a new `fail`, a block) change only the commit statuses,
-  which can be forged; the passed required run stays green. The person who merges therefore checks the status
-  `release gate` at merge time, or closes and reopens the pull request so the required run judges the records again.
-- The statuses alone can be forged: any account that can push a branch can add a workflow there that posts them with
-  the source GitHub Actions. The administrators therefore set, all required: the status checks `release gate` and
-  `Main only from develop` on `main` with the expected source GitHub Actions; the ruleset "Require workflows to pass"
-  on `main`, pinned to `.github/workflows/release-gate.yml` and `.github/workflows/main-from-develop.yml` on the default
-  branch; and the variable `A38_RELEASE_RECORDERS`. Where that ruleset is unavailable, the gate does not hold against a
-  forged status.
+- Release pull request `develop` -> `main`: its whole `PR CI` run. It needs no release review, no Cloudflare
+  security review and no release gate.
 
 ## Git & pull requests
 
@@ -693,11 +603,26 @@ changelog updates.)
 Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
 for these approvals exists, no production rollout starts by itself. A push to `main`,
 including the merge of a `develop -> main` release pull request, therefore publishes
-nothing. The stable release (graduate to stable versions, publish them under `latest`, then
-sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+nothing. The stable release (graduate to stable versions, sync `main` back to `develop`, then
+publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
 release that failed halfway. A dispatch on `develop` re-publishes beta.
+
+The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
+and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
+branches or none:
+
+- The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
+- When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
+  the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
+  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
+  push to `develop` or a dispatch there.
+- The beta run stops when `main` has a commit, other than a merge commit, that `develop` lacks. Merge `main` into
+  `develop` through a pull request first.
+
+Merge the release pull request, and every pull request that brings `main` into `develop`, with a merge commit. After a
+squash or a rebase Git no longer knows that both branches share these commits, and the version files conflict.
 
 ### When a release does not publish
 
