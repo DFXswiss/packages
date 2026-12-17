@@ -23,6 +23,7 @@ import {
   conditionHolds,
   digestOf,
   dispatchedBranches,
+  dispatchesOf,
   expectedLabels,
   formatMean,
   isManualOnly,
@@ -263,6 +264,29 @@ describe('checkTable', () => {
     has(check(''), 'table header');
     has(check(replaced('build', '01:00 |', '01:00 | 2 |')), '6 cells, expected 5');
   });
+
+  it('fails on a table without its delimiter row, with it later or twice', () => {
+    const lines = md().split('\n');
+    has(check([lines[0], ...lines.slice(2)].join('\n')), 'the delimiter row (| --- | ... |) must follow the header');
+    has(check([lines[0], ...lines.slice(2)].join('\n')), 'the table has no delimiter row');
+    has(check([lines[0], lines[2], lines[1], ...lines.slice(3)].join('\n')), 'must follow the header');
+    has(check([lines[0], '| --- | --- | --- | --- |', ...lines.slice(2)].join('\n')), 'must follow the header');
+    has(check([...lines.slice(0, 3), lines[1], ...lines.slice(3)].join('\n')), 'a second delimiter row');
+  });
+
+  it('fails on prose or a second link in the workflow cell', () => {
+    has(
+      check(replaced('build', '(../.github/workflows/build.yml)', '(../.github/workflows/build.yml) manual too')),
+      'exactly one link',
+    );
+    has(check(replaced('build', '| [Build]', '| See [Build]')), 'exactly one link');
+    const two = '[Build](../.github/workflows/build.yml), [Gate](../.github/workflows/gate.yml)';
+    has(
+      check(md([ROW.build.replace('[Build](../.github/workflows/build.yml)', two), ...others('build')])),
+      'exactly one link',
+    );
+    has(check(replaced('dyn', 'Q (GitHub-managed)', 'Q (GitHub-managed) daily')), 'links no workflow file');
+  });
 });
 
 describe('checkEntry and expectedLabels', () => {
@@ -328,6 +352,83 @@ describe('checkEntry and expectedLabels', () => {
     expect(matchesBranch({ branches: ['rel/**'] }, 'rel/1/2')).toBe(true);
     expect(matchesBranch({ 'branches-ignore': ['main'] }, 'main')).toBe(false);
     expect(matchesBranch({ types: ['opened'] }, 'main')).toBe(true);
+    // A filter of tags alone starts on no branch.
+    expect(matchesBranch({ tags: ['v*'] }, 'develop')).toBe(false);
+    expect(matchesBranch({ 'tags-ignore': ['v*'] }, 'develop')).toBe(false);
+    expect(matchesBranch({ branches: ['develop'], tags: ['v*'] }, 'develop')).toBe(true);
+    // Patterns apply in order and the last match wins.
+    expect(matchesBranch({ branches: ['**', '!develop'] }, 'develop')).toBe(false);
+    expect(matchesBranch({ branches: ['**', '!develop'] }, 'main')).toBe(true);
+    expect(matchesBranch({ branches: ['!develop', '**'] }, 'develop')).toBe(true);
+    expect(matchesBranch({ branches: ['rel/**', '!rel/old/*', 'rel/old/keep'] }, 'rel/old/keep')).toBe(true);
+    expect(matchesBranch({ branches: ['rel/**', '!rel/old/*'] }, 'rel/old/x')).toBe(false);
+    expect(matchesBranch({ 'branches-ignore': ['**', '!develop'] }, 'develop')).toBe(true);
+    // ? and + quantify the preceding character, [] is a character class, other characters are literal.
+    expect(matchesBranch({ branches: ['mains?'] }, 'main')).toBe(true);
+    expect(matchesBranch({ branches: ['mains?'] }, 'mainss')).toBe(false);
+    expect(matchesBranch({ branches: ['dev+elop'] }, 'devvvelop')).toBe(true);
+    expect(matchesBranch({ branches: ['dev+elop'] }, 'delop')).toBe(false);
+    expect(matchesBranch({ branches: ['v[0-9]'] }, 'v1')).toBe(true);
+    expect(matchesBranch({ branches: ['v[0-9]'] }, 'vx')).toBe(false);
+    expect(matchesBranch({ branches: ['a.b'] }, 'axb')).toBe(false);
+    expect(matchesBranch({ branches: ['(a)'] }, '(a)')).toBe(true);
+  });
+
+  it('rejects an event outside the rules and a dispatch the checker cannot read', () => {
+    for (const event of ['release', 'pull_request_review', 'workflow_call', 'merge_group', 'repository_dispatch']) {
+      const files = { 'x.yml': { on: { [event]: null, push: null }, jobs: { a: {} } } };
+      has(entry('x.yml', { ...NO, main: 'push', develop: 'push' }, files), `x.yml: event ${event} is not covered`);
+    }
+    const files = (run: string, extra: Partial<Doc> = {}) => ({
+      ...FILES,
+      'cron.yml': { ...FILES['cron.yml'], jobs: { d: { steps: [{ run }] } }, ...extra },
+    });
+    const cron = (run: string) => entry('cron.yml', CELLS['cron.yml'], files(run));
+    expect(cron('gh workflow run build.yml --ref develop')).toEqual([]);
+    has(cron('gh workflow run build.yml --ref "$BRANCH"'), 'cron.yml: a dispatch whose workflow or ref');
+    has(cron('gh workflow run "$WF" --ref develop'), 'cron.yml: a dispatch whose workflow or ref');
+    has(cron('gh workflow run --ref develop'), 'cron.yml: a dispatch whose workflow or ref');
+    has(cron('gh api -X POST repos/o/r/actions/workflows/build.yml/dispatches -f ref=develop'), 'cron.yml: a dispatch');
+    const script = {
+      d: { steps: [{ uses: 'actions/github-script@x', with: { script: 'createWorkflowDispatch()' } }] },
+    };
+    has(
+      entry('cron.yml', CELLS['cron.yml'], { ...FILES, 'cron.yml': { ...FILES['cron.yml'], jobs: script } as Doc }),
+      'a dispatch',
+    );
+    // A manual-only workflow starts no dispatch, so its unreadable dispatch is no error.
+    const hand = { on: { workflow_dispatch: null }, jobs: { d: { steps: [{ run: 'gh workflow run "$X"' }] } } };
+    expect(entry('h.yml', NO, { 'h.yml': hand })).toEqual([]);
+  });
+
+  it('dispatchesOf reads -r, --ref=, no ref, flags before the name and line continuations', () => {
+    const of = (run: string) => dispatchesOf({ jobs: { a: { steps: [{ run }] } } });
+    expect(of('gh workflow run b.yml -r main')).toEqual([{ workflow: 'b.yml', ref: 'main' }]);
+    expect(of('gh workflow run b.yml --ref=main')).toEqual([{ workflow: 'b.yml', ref: 'main' }]);
+    expect(of('gh workflow run b.yml')).toEqual([{ workflow: 'b.yml', ref: DEFAULT_BRANCH }]);
+    expect(of('gh workflow run --repo "$R" -f x=1 b.yml')).toEqual([{ workflow: 'b.yml', ref: DEFAULT_BRANCH }]);
+    expect(of('gh workflow run b.yml \\\n  --repo "$R" \\\n  --ref main')).toEqual([
+      { workflow: 'b.yml', ref: 'main' },
+    ]);
+    expect(of('gh workflow run b.yml --ref main && echo done')).toEqual([{ workflow: 'b.yml', ref: 'main' }]);
+    expect(of('gh workflow run "B uild" --ref main\ngh workflow run c.yml')).toEqual([
+      { workflow: 'B uild', ref: 'main' },
+      { workflow: 'c.yml', ref: DEFAULT_BRANCH },
+    ]);
+    expect(of('gh workflow run b.yml --ref')).toEqual([{ workflow: 'b.yml', ref: null }]);
+    expect(of('echo gh workflow list')).toEqual([]);
+    expect(dispatchesOf({})).toEqual([]);
+    // A dispatch without a ref runs on the default branch.
+    const bare = {
+      ...FILES,
+      'cron.yml': { ...FILES['cron.yml'], jobs: { d: { steps: [{ run: 'gh workflow run build.yml' }] } } },
+    };
+    expect([...dispatchedBranches('build.yml', bare)]).toEqual([DEFAULT_BRANCH]);
+    const short = {
+      ...FILES,
+      'cron.yml': { ...FILES['cron.yml'], jobs: { d: { steps: [{ run: 'gh workflow run build.yml -r main' }] } } },
+    };
+    expect(expectedLabels('build.yml', short, 'main')).toEqual(['PR', 'dispatch']);
   });
 
   it('conditionHolds is false only for a surely false condition', () => {
@@ -336,6 +437,10 @@ describe('checkEntry and expectedLabels', () => {
     expect(conditionHolds('false', 'push', 'main')).toBe(false);
     expect(conditionHolds('${{ false }}', 'push', 'main')).toBe(false);
     expect(conditionHolds("github.event_name == 'push'", 'schedule', 'develop')).toBe(false);
+    // GitHub compares texts ignoring case.
+    expect(conditionHolds("github.event_name == 'Push'", 'push', 'develop')).toBe(true);
+    expect(conditionHolds("github.event_name != 'PUSH'", 'push', 'develop')).toBe(false);
+    expect(conditionHolds("github.ref == 'refs/heads/Develop'", 'push', 'develop')).toBe(true);
     expect(conditionHolds("github.event_name != 'push'", 'push', 'develop')).toBe(false);
     expect(conditionHolds("github.ref == 'refs/heads/main'", 'push', 'develop')).toBe(false);
     expect(conditionHolds("github.ref == 'refs/heads/main'", 'pull_request', 'main')).toBe(true);

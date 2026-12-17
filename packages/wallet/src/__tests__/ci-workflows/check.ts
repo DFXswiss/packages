@@ -21,7 +21,9 @@
 // - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
 //   event, activity type, branch, path, cron, input or job condition fails until its cells are reviewed and its
 //   digest updated;
-// - the canonical cells contradict the YAML by the rules above (checkEntry);
+// - the canonical cells contradict the YAML by the rules above (checkEntry), a file has an event outside
+//   KNOWN_EVENTS, or an automatic workflow sends a dispatch whose workflow or ref the checker cannot read;
+// - a workflow cell is not exactly one link (or one DYNAMIC name), or the header is not followed by the delimiter row;
 // - the runtime cell is not the mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or
 //   not `—` for a file without a sample; a file without an entry in MEASUREMENTS or an entry without a file fails;
 // - anything but the table is in the file.
@@ -39,6 +41,16 @@ export const EXISTING_BRANCHES = new Set(['main', 'develop']);
 export const DISABLED = new Set(['storybook.yml']);
 export const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 export const LABELS = ['push', 'PR', 'dispatch', 'schedule', 'comment', 'CI run'];
+// The events the rules read; any other event of a workflow file fails until a rule covers it.
+export const KNOWN_EVENTS = new Set([
+  'push',
+  'pull_request',
+  'pull_request_target',
+  'workflow_dispatch',
+  'schedule',
+  'issue_comment',
+  'workflow_run',
+]);
 
 export type Branch = (typeof BRANCHES)[number];
 export type Cells = Record<Branch, string>;
@@ -109,24 +121,40 @@ export function isManualOnly(doc: Doc): boolean {
   return events.length > 0 && events.every((e) => e === 'workflow_dispatch');
 }
 
-function globToRegExp(pattern: string): RegExp {
+// A GitHub filter pattern as a regular expression: `**` any text, `*` any text without `/`, `?` and `+` zero-or-one
+// and one-or-more of the preceding character, `[...]` a character class; every other character stands for itself.
+export function globToRegExp(pattern: string): RegExp {
   const body = pattern
     .split(/(\*\*|\*)/)
-    .map((part) => (part === '**' ? '.*' : part === '*' ? '[^/]*' : part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')))
+    .map((part) => (part === '**' ? '.*' : part === '*' ? '[^/]*' : part.replace(/[.^${}()|\\]/g, '\\$&')))
     .join('');
   return new RegExp(`^${body}$`);
 }
 
-// Whether a push or pull request filter matches a branch (`branches`, `branches-ignore`, glob patterns).
+// Whether a list of patterns matches a branch: patterns apply in order, a `!` pattern excludes, the last match wins.
+function matchesList(list: unknown[], branch: string): boolean {
+  let hit = false;
+  for (const raw of list) {
+    const p = String(raw);
+    if (p.startsWith('!')) {
+      if (globToRegExp(p.slice(1)).test(branch)) hit = false;
+    } else if (globToRegExp(p).test(branch)) hit = true;
+  }
+  return hit;
+}
+
+// Whether a push or pull request filter matches a branch (`branches`, `branches-ignore`). A filter with only `tags` or
+// `tags-ignore` starts on tags alone, never on a branch.
 export function matchesBranch(cfg: any, branch: string): boolean {
-  const hit = (list: string[]) => list.some((p) => globToRegExp(String(p)).test(branch));
-  if (cfg?.branches) return hit(cfg.branches);
-  if (cfg?.['branches-ignore']) return !hit(cfg['branches-ignore']);
+  if (cfg?.branches) return matchesList(cfg.branches, branch);
+  if (cfg?.['branches-ignore']) return !matchesList(cfg['branches-ignore'], branch);
+  if (cfg?.tags || cfg?.['tags-ignore']) return false;
   return true;
 }
 
 // Three-valued evaluation of a job condition for an event on a branch: false only when the condition is surely false.
-// Known atoms: true, false, github.event_name, github.ref and github.base_ref compared with == or != to a quoted text;
+// Known atoms: true, false, github.event_name, github.ref and github.base_ref compared with == or != to a quoted text
+// (ignoring case, as GitHub does);
 // every other atom may be true or false. Supports !, &&, || and parentheses; anything else counts as unknown.
 type Tri = boolean | null;
 export function conditionHolds(cond: unknown, event: string, branch: string): boolean {
@@ -165,7 +193,9 @@ export function conditionHolds(cond: unknown, event: string, branch: string): bo
       const left = t in ctx ? ctx[t] : null;
       const right = rhs === undefined ? undefined : literal(rhs);
       if (left === null || right === undefined) return null;
-      return op === '==' ? left === right : left !== right;
+      // GitHub compares texts ignoring case.
+      const equal = left.toLowerCase() === right.toLowerCase();
+      return op === '==' ? equal : !equal;
     }
     return null;
   }
@@ -201,23 +231,58 @@ export function isAutomatic(file: string, doc: Doc): boolean {
   return !isManualOnly(doc) && !DISABLED.has(file) && Object.keys(eventsOf(doc.on)).length > 0;
 }
 
-// The branches on which a workflow file is dispatched by another automatically started workflow of the repository
-// (`gh workflow run <file or name> ... --ref <branch>`).
+// Splits the arguments of one shell command line into words, without quotes.
+function words(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+}
+
+const GH_FLAGS_WITH_VALUE = new Set(['--ref', '-r', '--repo', '-R', '--field', '-f', '--raw-field', '-F', '--json']);
+const unresolved = (word: string) => /[$`]/.test(word);
+
+// The dispatches the steps of a workflow send: `gh workflow run <file or name> [--ref|-r <branch>]` (without a ref:
+// the default branch), also across backslash line continuations. `workflow` or `ref` is null when the text holds a
+// variable; a dispatch through the REST API or github-script is reported with both null, as the checker cannot read it.
+export function dispatchesOf(doc: Doc): { workflow: string | null; ref: string | null }[] {
+  const out: { workflow: string | null; ref: string | null }[] = [];
+  for (const job of Object.values(doc?.jobs ?? {})) {
+    for (const step of job?.steps ?? []) {
+      const text = [String(step?.run ?? ''), JSON.stringify((step as any)?.with ?? {})].join('\n');
+      const joined = text.replace(/\\\r?\n/g, ' ');
+      for (const m of joined.matchAll(/\bgh\s+workflow\s+run\b([^\n;&|]*)/g)) {
+        const args = words(m[1]);
+        let workflow: string | undefined;
+        let ref: string = DEFAULT_BRANCH;
+        for (let k = 0; k < args.length; k++) {
+          const a = args[k];
+          const eq = /^(--?[A-Za-z-]+)=(.*)$/.exec(a);
+          const flag = eq ? eq[1] : a;
+          const value = eq ? eq[2] : args[k + 1];
+          if (flag === '--ref' || flag === '-r') ref = value ?? '';
+          if (GH_FLAGS_WITH_VALUE.has(flag)) {
+            if (!eq) k++;
+          } else if (!a.startsWith('-') && workflow === undefined) workflow = a;
+        }
+        out.push({
+          workflow: workflow === undefined || unresolved(workflow) ? null : workflow,
+          ref: unresolved(ref) || ref === '' ? null : ref,
+        });
+      }
+      if (/actions\/workflows\/[^\s]*\/dispatches|createWorkflowDispatch/.test(text)) {
+        out.push({ workflow: null, ref: null });
+      }
+    }
+  }
+  return out;
+}
+
+// The branches on which a workflow file is dispatched by another automatically started workflow of the repository.
 export function dispatchedBranches(file: string, files: Files): Set<string> {
-  const target = files[file];
-  const names = new Set([file, target?.name].filter(Boolean));
+  const names = new Set([file, files[file]?.name].filter(Boolean));
   const out = new Set<string>();
   for (const [other, doc] of Object.entries(files)) {
     if (other === file || !isAutomatic(other, doc)) continue;
-    for (const job of Object.values(doc.jobs ?? {})) {
-      for (const step of job?.steps ?? []) {
-        for (const m of String(step?.run ?? '').matchAll(/gh\s+workflow\s+run\s+("[^"]+"|'[^']+'|\S+)([^\n]*)/g)) {
-          const name = m[1].replace(/^["']|["']$/g, '');
-          const ref = /--ref[\s=]+("[^"]+"|'[^']+'|\S+)/.exec(m[2]);
-          if (names.has(name) && ref) out.add(ref[1].replace(/^["']|["']$/g, ''));
-        }
-      }
-    }
+    for (const d of dispatchesOf(doc))
+      if (d.workflow !== null && d.ref !== null && names.has(d.workflow)) out.add(d.ref);
   }
   return out;
 }
@@ -265,6 +330,12 @@ export function checkEntry(file: string, files: Files, entry: Entry): string[] {
   if (entry.digest !== actual) {
     errors.push(`${file}: triggers or job conditions changed (digest ${actual}); review its cells and digest`);
   }
+  for (const event of Object.keys(eventsOf(files[file].on))) {
+    if (!KNOWN_EVENTS.has(event)) errors.push(`${file}: event ${event} is not covered by the rules of check.ts`);
+  }
+  if (isAutomatic(file, files[file]) && dispatchesOf(files[file]).some((d) => d.workflow === null || d.ref === null)) {
+    errors.push(`${file}: a dispatch whose workflow or ref check.ts cannot read`);
+  }
   for (const branch of BRANCHES) {
     const cell = parseCell(entry[branch]);
     if (cell.error) {
@@ -282,6 +353,7 @@ export function parseTable(md: string): { rows: { line: number; cells: string[] 
   const errors: string[] = [];
   const rows: { line: number; cells: string[] }[] = [];
   let header: string[] | null = null;
+  let delimiter = false;
   md.split('\n').forEach((line, i) => {
     if (line.trim() === '') return;
     if (!line.startsWith('|')) {
@@ -292,24 +364,33 @@ export function parseTable(md: string): { rows: { line: number; cells: string[] 
       .slice(1, line.endsWith('|') ? -1 : undefined)
       .split('|')
       .map((c) => c.trim());
+    const isDelimiter = parts.every((c) => /^:?-+:?$/.test(c));
     if (!header) header = parts;
-    else if (parts.every((c) => /^:?-+:?$/.test(c))) return;
+    else if (!delimiter) {
+      if (isDelimiter && parts.length === header.length) delimiter = true;
+      else errors.push(`line ${i + 1}: the delimiter row (| --- | ... |) must follow the header`);
+      if (!isDelimiter) rows.push({ line: i + 1, cells: parts });
+    } else if (isDelimiter) errors.push(`line ${i + 1}: a second delimiter row`);
     else rows.push({ line: i + 1, cells: parts });
   });
   if (!header || header.join('|') !== HEADER.join('|')) errors.push(`the table header must be: ${HEADER.join(' | ')}`);
+  else if (!delimiter) errors.push('the table has no delimiter row');
   return { rows, errors };
 }
 
-// The files a workflow cell links, or the GitHub-managed workflow it names.
+// The file a workflow cell links, or the GitHub-managed workflow it names. The cell is exactly one link, or exactly
+// the name of a GitHub-managed workflow: no second link and no other text.
 function filesOf(cell: string, dynamic: Record<string, Dynamic>): { files?: string[]; error?: string } {
-  const links = [...cell.matchAll(/\[[^\]]+\]\(([^)]*)\)/g)].map((m) => m[1]);
-  if (links.length === 0) {
-    const file = Object.keys(dynamic).find((f) => dynamic[f].name === cell);
-    return file ? { files: [file] } : { error: `"${cell}" links no workflow file and is no GitHub-managed workflow` };
+  const file = Object.keys(dynamic).find((f) => dynamic[f].name === cell);
+  if (file) return { files: [file] };
+  const links = [...cell.matchAll(/\[[^\]]*\]\(([^)]*)\)/g)];
+  if (links.length === 0) return { error: `"${cell}" links no workflow file and is no GitHub-managed workflow` };
+  const one = /^\[[^\]|]+\]\(([^)]*)\)$/.exec(cell);
+  if (!one) return { error: `"${cell}" must be exactly one link to a workflow file, without other text` };
+  if (!/^\.\.\/\.github\/workflows\/[^/)]+\.ya?ml$/.test(one[1])) {
+    return { error: `link ${one[1]} is not ../.github/workflows/<file>.yml or .yaml` };
   }
-  const bad = links.find((l) => !/^\.\.\/\.github\/workflows\/[^/]+\.ya?ml$/.test(l));
-  if (bad) return { error: `link ${bad} is not ../.github/workflows/<file>.yml or .yaml` };
-  return { files: links.map((l) => l.slice('../.github/workflows/'.length)) };
+  return { files: [one[1].slice('../.github/workflows/'.length)] };
 }
 
 export type Options = {
