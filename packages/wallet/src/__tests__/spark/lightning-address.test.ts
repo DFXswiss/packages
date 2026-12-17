@@ -185,6 +185,10 @@ describe('Lightning address: every LNURL server message form', () => {
     ['an old form with an e-mail style name', `alice.o'neil+tips-${NOW_S}`],
     ['a register from before v2 after a BOM', `${BOM}${NAME}-${NOW_S}`],
     ['a transfer from before v2 after a BOM', `${BOM}transfer:${NAME}-${OTHER_IDENTITY}`],
+    ['the prefix after two BOMs', `${BOM}${BOM}breez-lnurl:v2\nregister`],
+    ['the prefix after three BOMs', `${BOM}${BOM}${BOM}breez-lnurl:v2\nregister`],
+    ['a transfer from before v2 after two BOMs', `${BOM}${BOM}transfer:${NAME}-${OTHER_IDENTITY}`],
+    ['a register from before v2 with a BOM inside and at the end', `${NAME}-${BOM}${NOW_S}${BOM}`],
   ];
 
   it.each(forms)('recognizes %s', (_label, text) => {
@@ -202,6 +206,8 @@ describe('Lightning address: every LNURL server message form', () => {
     ['a text without a hyphen', bytes('spark protocol message')],
     ['a text with white space around a hyphen', bytes('a - b')],
     ['a text with a line end around a hyphen', bytes('a-b\nc')],
+    ['a text with a BOM and white space around a hyphen', bytes(`${BOM}a - b`)],
+    ['BOMs only', bytes(`${BOM}${BOM}`)],
     ['an empty statement', new Uint8Array()],
     ['the first byte of a BOM only', new Uint8Array([0xef, 0x00, ...bytes('breez-lnurl:')])],
     ['the first two bytes of a BOM only', new Uint8Array([0xef, 0xbb, 0x00, ...bytes('breez-lnurl:')])],

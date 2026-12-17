@@ -276,8 +276,9 @@ export class SparkDeviceSession {
    * identity key and the environment's pinned domain (wallet-api docs/lightning-address.md, sections 5 and 6). Never
    * answers a name the device computed itself before wallet-api answers it `registered`, and never a registered
    * address that differs from that derivation. Keeps the result (`lightningAddressState`) and emits
-   * `lightningAddress` when it changed. Throws `spark-timeout` when wallet-api does not answer in time. Needs the key
-   * ring of `connect`; the same for a PRF and a password session.
+   * `lightningAddress` when it changed. Throws `spark-timeout` when wallet-api does not answer in time and
+   * `spark-answer-invalid` when its answer cannot be read. Needs the key ring of `connect`; the same for a PRF and a
+   * password session.
    */
   async lightningAddress(): Promise<SparkLightningAddressState> {
     const keys = this.keys;
@@ -325,8 +326,9 @@ export class SparkDeviceSession {
   }
 
   /**
-   * wallet-api's answer about the address, `undefined` when it is switched off there. Every other error is thrown, and
-   * `spark-timeout` when no answer came within `SPARK_ADDRESS_READ_TIMEOUT_MS` (a later answer is ignored).
+   * wallet-api's answer about the address, `undefined` when it is switched off there. Every other error is thrown,
+   * `spark-timeout` when no answer came within `SPARK_ADDRESS_READ_TIMEOUT_MS` (a later answer is ignored), and
+   * `spark-answer-invalid` for an answer without a status: the client answers `undefined` for a body that is no JSON.
    */
   private async readAddressRow(): Promise<WalletSparkLightningAddress | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -336,14 +338,19 @@ export class SparkDeviceSession {
         SPARK_ADDRESS_READ_TIMEOUT_MS,
       );
     });
+    let row: WalletSparkLightningAddress | undefined;
     try {
-      return await Promise.race([this.options.api.sparkLightningAddress(this.options.token), late]);
+      row = await Promise.race([this.options.api.sparkLightningAddress(this.options.token), late]);
     } catch (error) {
       if (OFF_CODES.includes(codeOf(error) as string)) return undefined;
       throw error;
     } finally {
       clearTimeout(timer);
     }
+    if (typeof row?.status !== 'string') {
+      throw new WalletError('spark-answer-invalid', 'The answer about the Lightning address cannot be read');
+    }
+    return row;
   }
 
   /**

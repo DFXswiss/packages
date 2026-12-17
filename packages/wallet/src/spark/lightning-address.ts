@@ -151,24 +151,25 @@ const LNURL_PREFIX_BYTES = utf8ToBytes(LNURL_MESSAGE_PREFIX);
 /**
  * The forms of the LNURL server's messages from before version 2 that it still accepts: a register `<name>-<timestamp>`,
  * an unregister `unregister:<name>-<timestamp>`, a recover or metadata read `<identity>-<timestamp>`, a transfer
- * `transfer:<name>-<to identity>`. Each is one text without white space or control characters around a `-`. The
- * pattern takes every such text, more than the server's names allow, so no old form passes.
+ * `transfer:<name>-<to identity>`. Each is one text with a `-` and without white space or control characters. Every
+ * such text is taken for one, more than the server's names allow, so no old form passes. U+FEFF (a BOM) counts as white
+ * space in a pattern, but no number of them, at any place, may hide an old form: it is left out here.
  */
-const LNURL_LEGACY_FORM = /^[^\s\p{Cc}]*-[^\s\p{Cc}]*$/u;
+const NOT_IN_LNURL_LEGACY_FORM = /[^\S\uFEFF]|\p{Cc}/u;
 
 /**
  * True when `bytes` are a message of the LNURL server in any form, the register included: bytes that start with
- * `breez-lnurl:`, or valid UTF-8 in one of the forms from before version 2, each also after one leading BOM. The device refuses such
- * bytes on every call that signs caller-chosen bytes with the identity key, except the one register message of the job
- * `address`. Operator challenges and deposit or exit statements are binary protocol data with control bytes, never
- * such a text.
+ * `breez-lnurl:`, also after any number of BOMs, or valid UTF-8 in one of the forms from before version 2, with BOMs at
+ * any place. The device refuses such bytes on every call that signs caller-chosen bytes with the identity key, except
+ * the one register message of the job `address`. Operator challenges and deposit or exit statements are binary protocol
+ * data with control bytes, never such a text.
  */
 export function isLnurlServerMessage(bytes: Uint8Array): boolean {
-  const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  let start = 0;
+  while (bytes[start] === 0xef && bytes[start + 1] === 0xbb && bytes[start + 2] === 0xbf) start += 3;
   if (LNURL_PREFIX_BYTES.every((byte, index) => bytes[start + index] === byte)) return true;
-  // Without the leading BOM, as for the prefix: U+FEFF counts as white space and would hide an old form.
-  const text = utf8Text(bytes.subarray(start));
-  return text !== undefined && LNURL_LEGACY_FORM.test(text);
+  const text = utf8Text(bytes);
+  return text !== undefined && text.includes('-') && !NOT_IN_LNURL_LEGACY_FORM.test(text);
 }
 
 /** True when `bytes` contain the title of wallet-api's Spark identity proof anywhere. */

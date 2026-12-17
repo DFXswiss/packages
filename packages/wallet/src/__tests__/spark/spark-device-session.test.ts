@@ -925,6 +925,21 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(poll.waiting).toBe(1);
   });
 
+  it.each([
+    ['undefined, as for a body that is no JSON', undefined],
+    ['null', null],
+    ['an object without a status', {}],
+  ])('takes %s for an unreadable answer, never for a missing row', async (_label, answer) => {
+    const { api, signers, poll, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue(answer);
+    await poll.respond([addressRequest()]);
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+    await expect(session.lightningAddress()).rejects.toMatchObject({ code: 'spark-answer-invalid' });
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
   it('gives up a row read that is never answered and goes on with the next request', async () => {
     const { api, signers, poll, outcomes } = await start({ env: 'prd' });
     api.sparkLightningAddress.mockReturnValue(deferred<unknown>().promise);

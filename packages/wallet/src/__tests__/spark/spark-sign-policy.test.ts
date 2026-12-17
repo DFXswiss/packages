@@ -311,6 +311,8 @@ const OTHER_LNURL_MESSAGES: [string, string][] = [
   ['an unregister from before v2 after a BOM', `${BOM}unregister:${OWN.name}-${NOW_S}`],
   ['a recover or metadata read from before v2 after a BOM', `${BOM}${IDENTITY}-${NOW_S}`],
   ['a transfer from before v2 after a BOM', `${BOM}transfer:${OWN.name}-${PEER.identityPublicKey}`],
+  ['the register after two BOMs', `${BOM}${BOM}${REGISTER}`],
+  ['a transfer from before v2 after two BOMs', `${BOM}${BOM}transfer:${OWN.name}-${PEER.identityPublicKey}`],
 ];
 
 /** Every LNURL message form, the register included. */

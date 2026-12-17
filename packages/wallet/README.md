@@ -174,8 +174,9 @@ seed, and only as ciphertext (section "Imported seeds").
   own derivation (otherwise `failed` with `address-mismatch`); it keeps the result (`lightningAddressState`) and emits
   `lightningAddress` when it changes, with `undefined` when `disconnect` forgets it. The route answers 403
   `WalletFeatureDisabled` while wallet-api's feature `lightningAddress` is off, or `WalletFamilyDisabled` while the
-  spark family is off; both read as `off`. A read without an answer for 10 s ends with `spark-timeout`. When the row of
-  a sign request cannot be read, the request is neither signed nor refused: it is tried again until it expires.
+  spark family is off; both read as `off`. A read without an answer for 10 s ends with `spark-timeout`, one with an
+  unreadable answer with `spark-answer-invalid`. When the row of a sign request cannot be read, the request is neither
+  signed nor refused: it is tried again until it expires.
 - **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
   `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
 - **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
