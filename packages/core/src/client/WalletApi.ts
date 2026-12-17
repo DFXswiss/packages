@@ -752,9 +752,9 @@ export class WalletApi {
   }
 
   /**
-   * The wallet's own Lightning address as wallet-api keeps it (feature `lightningAddress`, 403 `WalletFeatureDisabled`
-   * while it is off). Show a `registered` address only when it equals the device's own derivation
-   * (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
+   * The wallet's own Lightning address as wallet-api keeps it (403 `WalletFamilyDisabled` while the spark family is off,
+   * `WalletFeatureDisabled` while the feature `lightningAddress` is off). Show a `registered` address only when it equals
+   * the device's own derivation (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
    */
   async sparkLightningAddress(token?: string): Promise<WalletSparkLightningAddress> {
     return this.sessionCall({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }, token);

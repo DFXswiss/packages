@@ -154,6 +154,15 @@ const STOP_CODES: Readonly<Record<string, SparkDeviceStopReason>> = {
 /** wallet-api's answers that the Lightning address is switched off: the feature, or the spark family before it. */
 const OFF_CODES = ['WalletFeatureDisabled', 'WalletFamilyDisabled'];
 
+/** True when `answer` is one of the three answers of `WalletSparkLightningAddress`, with its field. */
+function isLightningAddressRow(answer: unknown): answer is WalletSparkLightningAddress {
+  const row = (answer ?? {}) as Record<string, unknown>;
+  const filled = (value: unknown) => typeof value === 'string' && value !== '';
+  if (row.status === 'pending') return row.id === undefined || filled(row.id);
+  if (row.status === 'registered') return filled(row.address);
+  return row.status === 'failed' && filled(row.errorCode);
+}
+
 /** A sign request that was closed meanwhile (answered elsewhere, expired, unknown): nothing to do. */
 const CLOSED_CODES = ['SparkRequestExpired', 'SparkRequestClosed', 'SparkRequestNotFound'];
 
@@ -328,7 +337,7 @@ export class SparkDeviceSession {
   /**
    * wallet-api's answer about the address, `undefined` when it is switched off there. Every other error is thrown,
    * `spark-timeout` when no answer came within `SPARK_ADDRESS_READ_TIMEOUT_MS` (a later answer is ignored), and
-   * `spark-answer-invalid` for an answer without a status: the client answers `undefined` for a body that is no JSON.
+   * `spark-answer-invalid` for an answer that is none of the known ones, as the `undefined` of a body that is no JSON.
    */
   private async readAddressRow(): Promise<WalletSparkLightningAddress | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -338,19 +347,19 @@ export class SparkDeviceSession {
         SPARK_ADDRESS_READ_TIMEOUT_MS,
       );
     });
-    let row: WalletSparkLightningAddress | undefined;
+    let answer: unknown;
     try {
-      row = await Promise.race([this.options.api.sparkLightningAddress(this.options.token), late]);
+      answer = await Promise.race([this.options.api.sparkLightningAddress(this.options.token), late]);
     } catch (error) {
       if (OFF_CODES.includes(codeOf(error) as string)) return undefined;
       throw error;
     } finally {
       clearTimeout(timer);
     }
-    if (typeof row?.status !== 'string') {
+    if (!isLightningAddressRow(answer)) {
       throw new WalletError('spark-answer-invalid', 'The answer about the Lightning address cannot be read');
     }
-    return row;
+    return answer;
   }
 
   /**
@@ -363,7 +372,7 @@ export class SparkDeviceSession {
     const domain = this.lightningAddressDomain();
     if (!domain) return undefined;
     const row = await this.readAddressRow();
-    if (row?.status !== 'pending' || typeof row.id !== 'string') return undefined;
+    if (row?.status !== 'pending' || row.id === undefined) return undefined;
     return { id: row.id, domain, name: lightningAddressName(domain, signer.identityPublicKey) };
   }
 

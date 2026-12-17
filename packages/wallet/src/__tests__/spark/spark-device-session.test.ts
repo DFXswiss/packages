@@ -929,6 +929,12 @@ describe('SparkDeviceSession: Lightning address', () => {
     ['undefined, as for a body that is no JSON', undefined],
     ['null', null],
     ['an object without a status', {}],
+    ['an unknown status', { status: 'unknown', id: ROW }],
+    ['a pending row with the id null', { status: 'pending', id: null }],
+    ['a pending row with an empty id', { status: 'pending', id: '' }],
+    ['a registered row without its address', { status: 'registered' }],
+    ['a failed row without its code', { status: 'failed' }],
+    ['a failed row whose code is no text', { status: 'failed', errorCode: 7 }],
   ])('takes %s for an unreadable answer, never for a missing row', async (_label, answer) => {
     const { api, signers, poll, session } = await start({ env: 'prd' });
     api.sparkLightningAddress.mockResolvedValue(answer);
