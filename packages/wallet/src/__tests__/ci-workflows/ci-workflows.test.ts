@@ -9,6 +9,7 @@ import {
   DEFAULT_BRANCH,
   DISABLED,
   DYNAMIC,
+  NOT_STARTING,
   Doc,
   Entry,
   EXISTING_BRANCHES,
@@ -139,6 +140,7 @@ const MEAS: Record<string, Sample[]> = {
   'dynamic/q': [[7, 'pull_request', 1]],
 };
 const OPTS = {
+  liveSettings: ['storybook.yml'],
   dynamic: { 'dynamic/q': { name: 'Q (GitHub-managed)', main: NONE, staging: NONE, develop: 'PR' } },
   workflows: Object.fromEntries(Object.entries(CELLS).map(([f, c]) => [f, { ...c, digest: digestOf(FILES[f]) }])),
 };
@@ -382,6 +384,21 @@ describe('checkEntry and expectedLabels', () => {
     expect(matchesBranch({ branches: ['v[0-9]'] }, 'vx')).toBe(false);
     expect(matchesBranch({ branches: ['a.b'] }, 'axb')).toBe(false);
     expect(matchesBranch({ branches: ['(a)'] }, '(a)')).toBe(true);
+  });
+
+  it('drops an event that GitHub ends at startup (NOT_STARTING), and rejects a stale entry', () => {
+    expect(NOT_STARTING).toEqual({ 'a38-guard.yml': ['pull_request_target'] });
+    const guard: Doc = { on: { pull_request_target: null, push: null, schedule: null }, jobs: { g: {} } };
+    const files = { 'a38-guard.yml': guard };
+    expect(entry('a38-guard.yml', { main: 'push', develop: 'push + schedule' }, files)).toEqual([]);
+    const errors = entry('a38-guard.yml', { main: 'push + PR', develop: 'push + PR + schedule' }, files);
+    has(errors, 'a38-guard.yml main: the YAML gives "push", the cell "push + PR"');
+    has(errors, 'a38-guard.yml develop: the YAML gives "push + schedule"');
+    // The same workflow under another name starts on its pull_request_target.
+    expect(expectedLabels('other.yml', { 'other.yml': guard }, 'main')).toEqual(['push', 'PR']);
+    const stale = { 'a38-guard.yml': { on: { push: null }, jobs: { g: {} } } };
+    has(entry('a38-guard.yml', { main: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
+    has(check(md(), FILES, MEAS, { ...OPTS, liveSettings: ['gone.yml'] }), 'names gone.yml, which is no workflow');
   });
 
   it('rejects an event outside the rules and a dispatch the checker cannot read', () => {

@@ -11,8 +11,9 @@
 // - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
 //   branch's file only, so they belong to the default branch's cell.
 // An event counts only when at least one job can run on it: a job `if` that is false for the event and branch
-// (conditionHolds) removes it. A branch that does not exist in the repository, a workflow that starts only by hand
-// (workflow_dispatch), and a workflow disabled on GitHub (DISABLED) have `—` in every cell.
+// (conditionHolds) removes it, and so does an event whose runs GitHub ends at startup (NOT_STARTING). A branch that
+// does not exist in the repository, a workflow that starts only by hand (workflow_dispatch), and a workflow disabled on
+// GitHub (DISABLED) have `—` in every cell.
 // WORKFLOWS holds the canonical cells of every file and the digest of its triggers and job conditions; the samples of
 // the runtime are in ./measurements. checkTable() fails when
 // - a workflow file is linked by no row or by two, a link names no workflow file, or a row without a link is no
@@ -39,6 +40,10 @@ export const DEFAULT_BRANCH = 'develop';
 export const BRANCHES = ['main', 'staging', 'develop'] as const;
 export const EXISTING_BRANCHES = new Set(['main', 'develop']);
 export const DISABLED = new Set(['storybook.yml']);
+// Events whose runs GitHub ends with startup_failure (no job runs), so they start nothing that does work. Read from the
+// GitHub Actions run list on 2026-12-17: every pull_request_target run of a38-guard.yml since 2026-11-16 failed at
+// startup; its newest successful one (#173, 2026-11-16) lies before the measurement window.
+export const NOT_STARTING: Record<string, string[]> = { 'a38-guard.yml': ['pull_request_target'] };
 export const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 export const LABELS = ['push', 'PR', 'dispatch', 'schedule', 'comment', 'CI run'];
 // The events the rules read; any other event of a workflow file fails until a rule covers it.
@@ -69,7 +74,7 @@ export const DYNAMIC: Record<string, Dynamic> = {};
 
 // The canonical branch cells and the digest (digestOf) of every workflow file.
 export const WORKFLOWS: Record<string, Entry> = {
-  'a38-guard.yml': { ...cells('PR', NONE, 'PR + schedule + comment + CI run'), digest: '5cc5c813dbd6efae' },
+  'a38-guard.yml': { ...cells(NONE, NONE, 'schedule + comment + CI run'), digest: '5cc5c813dbd6efae' },
   'auto-release-pr.yaml': { ...cells(NONE, NONE, 'push'), digest: 'a26eddee81b7a363' },
   'develop-head-ci.yml': { ...cells(NONE, NONE, 'schedule'), digest: '914bb6731c737d57' },
   'main-from-develop.yml': { ...cells('PR', NONE, NONE), digest: '839d69e54206e107' },
@@ -302,7 +307,8 @@ export function expectedLabels(file: string, files: Files, branch: string): stri
   const doc = files[file];
   const labels = new Set<string>();
   if (!EXISTING_BRANCHES.has(branch) || !isAutomatic(file, doc)) return [];
-  const on = eventsOf(doc.on);
+  const on = { ...eventsOf(doc.on) };
+  for (const event of NOT_STARTING[file] ?? []) delete on[event];
   if ('push' in on && matchesBranch(on.push, branch) && anyJobRuns(doc, 'push', branch)) labels.add('push');
   for (const event of ['pull_request', 'pull_request_target']) {
     if (event in on && matchesBranch(on[event], branch) && anyJobRuns(doc, event, branch)) labels.add('PR');
@@ -342,6 +348,9 @@ export function checkEntry(file: string, files: Files, entry: Entry): string[] {
   }
   for (const event of Object.keys(eventsOf(files[file].on))) {
     if (!KNOWN_EVENTS.has(event)) errors.push(`${file}: event ${event} is not covered by the rules of check.ts`);
+  }
+  for (const event of NOT_STARTING[file] ?? []) {
+    if (!(event in eventsOf(files[file].on))) errors.push(`${file}: NOT_STARTING names ${event}, which it lacks`);
   }
   if (isAutomatic(file, files[file]) && dispatchesOf(files[file]).some((d) => d.workflow === null || d.ref === null)) {
     errors.push(`${file}: a dispatch whose workflow or ref check.ts cannot read`);
@@ -416,6 +425,8 @@ export type Options = {
   measurements?: Record<string, Sample[]>;
   dynamic?: Record<string, Dynamic>;
   workflows?: Record<string, Entry>;
+  // The files DISABLED and NOT_STARTING name (default: both lists).
+  liveSettings?: string[];
 };
 
 // files: { '<file name>': <parsed YAML> } of every *.yml and *.yaml under .github/workflows.
@@ -468,6 +479,9 @@ export function checkTable(md: string, files: Files, measurements: Record<string
   }
   for (const file of Object.keys(dynamic)) if (!seen.has(file)) errors.push(`missing row for ${file}`);
   for (const file of Object.keys(workflows)) if (!(file in files)) errors.push(`WORKFLOWS entry ${file} has no file`);
+  for (const file of opts.liveSettings ?? [...DISABLED, ...Object.keys(NOT_STARTING)]) {
+    if (!(file in files)) errors.push(`DISABLED or NOT_STARTING names ${file}, which is no workflow file`);
+  }
   for (const [file, samples] of Object.entries(measurements)) {
     if (!(file in files) && !(file in dynamic)) errors.push(`measurement for ${file}, which is no workflow`);
     errors.push(...checkSamples(file, samples));
