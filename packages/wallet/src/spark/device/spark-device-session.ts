@@ -34,6 +34,10 @@ import { decideSignRequest, LightningAddressBinding, StartedReceive } from './sp
 export const SPARK_POLL_WAIT_SECONDS = 25;
 /** Pause before a request held back while this device is still creating its receive or send is read again. */
 export const SPARK_DEFER_MS = 250;
+/** How long one read of the Lightning address row may take. */
+export const SPARK_ADDRESS_READ_TIMEOUT_MS = 10_000;
+/** Longest pause before a request of the job `address` is tried again after its row could not be read. */
+export const SPARK_ADDRESS_RETRY_MAX_MS = 8_000;
 /** Interval at which a receive or send request is read again while the sync service works on it. */
 export const SPARK_REQUEST_POLL_MS = 1_000;
 /** How long `receive` waits for the payment request. */
@@ -91,7 +95,8 @@ export const LIGHTNING_ADDRESS_MISMATCH = 'address-mismatch';
 export interface SparkDeviceSessionEvents {
   state: SparkDeviceState;
   signRequest: SparkSignOutcome;
-  lightningAddress: SparkLightningAddressState;
+  /** The new state; `undefined` when `disconnect` (also the one inside `connect`) forgot the address. */
+  lightningAddress: SparkLightningAddressState | undefined;
 }
 
 export interface SparkDeviceSessionOptions {
@@ -200,6 +205,8 @@ export class SparkDeviceSession {
   private address?: SparkLightningAddressState;
   /** Counts the calls of `lightningAddress()`, so only the newest one stores its answer. */
   private addressRead = 0;
+  /** Failed reads of the row in a row for the job `address`; sets the pause before the next one. */
+  private addressFailures = 0;
 
   constructor(private readonly options: SparkDeviceSessionOptions) {
     this.environment = options.environment ?? browserEnvironment();
@@ -239,7 +246,11 @@ export class SparkDeviceSession {
     this.unsubscribe = undefined;
     this.keys = undefined;
     // The address belongs to the identity of these keys; the next `connect` reads it again.
-    this.address = undefined;
+    this.addressFailures = 0;
+    if (this.address) {
+      this.address = undefined;
+      this.emitter.emit('lightningAddress', undefined);
+    }
     await this.release();
     this.setState({ status: 'idle', attempt: 0 });
   }
@@ -265,7 +276,8 @@ export class SparkDeviceSession {
    * identity key and the environment's pinned domain (wallet-api docs/lightning-address.md, sections 5 and 6). Never
    * answers a name the device computed itself before wallet-api answers it `registered`, and never a registered
    * address that differs from that derivation. Keeps the result (`lightningAddressState`) and emits
-   * `lightningAddress` when it changed. Needs the key ring of `connect`; the same for a PRF and a password session.
+   * `lightningAddress` when it changed. Throws `spark-timeout` when wallet-api does not answer in time. Needs the key
+   * ring of `connect`; the same for a PRF and a password session.
    */
   async lightningAddress(): Promise<SparkLightningAddressState> {
     const keys = this.keys;
@@ -277,11 +289,11 @@ export class SparkDeviceSession {
     const generation = this.generation;
     let row: WalletSparkLightningAddress | undefined;
     try {
-      row = await this.options.api.sparkLightningAddress(this.options.token);
+      row = await this.readAddressRow();
     } catch (error) {
       // A `disconnect` or `connect` while the answer was on its way: it belongs to the keys of before.
       if (generation !== this.generation) throw notRunning();
-      if (!OFF_CODES.includes(codeOf(error) as string)) throw error;
+      throw error;
     }
     // The same for an answer: it belongs to the keys of before, never kept.
     if (generation !== this.generation) throw notRunning();
@@ -313,14 +325,37 @@ export class SparkDeviceSession {
   }
 
   /**
+   * wallet-api's answer about the address, `undefined` when it is switched off there. Every other error is thrown, and
+   * `spark-timeout` when no answer came within `SPARK_ADDRESS_READ_TIMEOUT_MS` (a later answer is ignored).
+   */
+  private async readAddressRow(): Promise<WalletSparkLightningAddress | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new WalletError('spark-timeout', 'The Lightning address was not answered in time')),
+        SPARK_ADDRESS_READ_TIMEOUT_MS,
+      );
+    });
+    try {
+      return await Promise.race([this.options.api.sparkLightningAddress(this.options.token), late]);
+    } catch (error) {
+      if (OFF_CODES.includes(codeOf(error) as string)) return undefined;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
    * The row a sign request of the job `address` may be bound to: the one wallet-api answers `pending` with its `id`,
    * with the environment's domain and the name this device derives from its own identity. `undefined` (every request
-   * of the job is refused) without a domain, without such a row, or when wallet-api cannot be read.
+   * of the job is refused) without a domain, without such a row, or while the address is switched off at wallet-api.
+   * Throws when the row could not be read: that says nothing about the row, so the request is not refused for it.
    */
   private async addressBinding(signer: SparkDeviceSigner): Promise<LightningAddressBinding | undefined> {
     const domain = this.lightningAddressDomain();
     if (!domain) return undefined;
-    const row = await this.options.api.sparkLightningAddress(this.options.token).catch(() => undefined);
+    const row = await this.readAddressRow();
     if (row?.status !== 'pending' || typeof row.id !== 'string') return undefined;
     return { id: row.id, domain, name: lightningAddressName(domain, signer.identityPublicKey) };
   }
@@ -477,17 +512,17 @@ export class SparkDeviceSession {
         }
         this.setState({ status: 'running', attempt: 0 });
         const { requests } = await this.options.api.sparkSignRequests(SPARK_POLL_WAIT_SECONDS, this.options.token);
-        let deferred = false;
+        let pause = 0;
         for (const request of requests) {
           if (!alive()) return;
           if (keys.wiped) {
             await this.answer(request, { refuse: 'locked' });
             continue;
           }
-          deferred = (await this.handle(request, signer)) || deferred;
+          pause = Math.max(pause, await this.handle(request, signer));
         }
         attempt = 0;
-        if (deferred) await this.sleep(SPARK_DEFER_MS);
+        if (pause) await this.sleep(pause);
       } catch (error) {
         if (!alive()) return;
         const stop = STOP_CODES[codeOf(error) as string];
@@ -502,9 +537,13 @@ export class SparkDeviceSession {
     }
   }
 
-  /** Decides, signs or refuses one request. Returns `true` when it was held back for a request being created. */
-  private async handle(request: WalletSparkSignRequest, signer: SparkDeviceSigner): Promise<boolean> {
-    if (Date.parse(request.expiresAt) <= this.now()) return false; // wallet-api refuses a late answer anyway
+  /**
+   * Decides, signs or refuses one request. Returns 0, or the pause in ms before the requests are read again when it was
+   * held back: for a receive or send being created, or because the row of the job `address` could not be read.
+   */
+  private async handle(request: WalletSparkSignRequest, signer: SparkDeviceSigner): Promise<number> {
+    const expired = () => Date.parse(request.expiresAt) <= this.now();
+    if (expired()) return 0; // wallet-api refuses a late answer anyway
     const envelope = request.request;
     let args: unknown;
     try {
@@ -512,25 +551,39 @@ export class SparkDeviceSession {
       args = decodeSparkJson(envelope.args);
     } catch {
       await this.answer(request, { refuse: 'invalid-request' });
-      return false;
+      return 0;
     }
-    const generation = this.generation;
-    const lightningAddress = request.job === 'address' ? await this.addressBinding(signer) : undefined;
-    // `disconnect` or a new `connect` while the row was read: nothing is answered after it, as in the loop.
-    if (generation !== this.generation) return false;
-    // A lock while the row was read wipes the key ring, not the signer: refused as in the loop, nothing signed.
-    if ((this.keys as KeyRing).wiped) {
-      await this.answer(request, { refuse: 'locked' });
-      return false;
+    let lightningAddress: LightningAddressBinding | undefined;
+    if (request.job === 'address') {
+      const generation = this.generation;
+      let unread = false;
+      try {
+        lightningAddress = await this.addressBinding(signer);
+      } catch {
+        unread = true;
+      }
+      // `disconnect` or a new `connect` while the row was read: nothing is answered after it, as in the loop.
+      if (generation !== this.generation) return 0;
+      // A lock while the row was read wipes the key ring, not the signer: refused as in the loop, nothing signed.
+      if ((this.keys as KeyRing).wiped) {
+        await this.answer(request, { refuse: 'locked' });
+        return 0;
+      }
+      if (expired()) return 0;
+      this.addressFailures = unread ? this.addressFailures + 1 : 0;
+      // Held back until the row can be read or the request expires; the cap keeps the other jobs going meanwhile.
+      if (unread) {
+        return Math.min(sparkRetryDelay(this.addressFailures, this.options.random), SPARK_ADDRESS_RETRY_MAX_MS);
+      }
     }
     const decision = decideSignRequest(
       { job: request.job, jobRef: request.jobRef, signer: request.signer, method: request.method, args },
       { receives: this.receives, sends: this.sends, lightningAddress, now: this.now() },
     );
     if (!decision.allow) {
-      if (decision.reason === 'unbound-job' && this.creating > 0) return true;
+      if (decision.reason === 'unbound-job' && this.creating > 0) return SPARK_DEFER_MS;
       await this.answer(request, { refuse: decision.code });
-      return false;
+      return 0;
     }
     let answer: unknown;
     try {
@@ -541,10 +594,10 @@ export class SparkDeviceSession {
       // Closed by `disconnect` or a pause meanwhile: the loop ends or pauses, nothing is answered.
       if (codeOf(error) === 'spark-signer-closed') throw error;
       await this.answer(request, { refuse: 'invalid-request' });
-      return false;
+      return 0;
     }
     await this.answer(request, { answer });
-    return false;
+    return 0;
   }
 
   private async answer(

@@ -172,8 +172,10 @@ seed, and only as ciphertext (section "Imported seeds").
   (`checkLightningAddressRegister`). `lightningAddress()` reads the address (`WalletApi.sparkLightningAddress`) and
   answers `off`, `pending`, `failed` with wallet-api's code, or `registered` only when the address equals the device's
   own derivation (otherwise `failed` with `address-mismatch`); it keeps the result (`lightningAddressState`) and emits
-  `lightningAddress` when it changes. The route answers 403 `WalletFeatureDisabled` while wallet-api's feature
-  `lightningAddress` is off, which reads as `off`.
+  `lightningAddress` when it changes, with `undefined` when `disconnect` forgets it. The route answers 403
+  `WalletFeatureDisabled` while wallet-api's feature `lightningAddress` is off, or `WalletFamilyDisabled` while the
+  spark family is off; both read as `off`. A read without an answer for 10 s ends with `spark-timeout`. When the row of
+  a sign request cannot be read, the request is neither signed nor refused: it is tried again until it expires.
 - **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
   `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
 - **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
@@ -202,7 +204,8 @@ import { SparkDeviceSession } from '@dfx.swiss/wallet';
 
 const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
 const { families } = await api.config();
-const spark = new SparkDeviceSession({ enabled: families.spark, api, token });
+// `env`: the environment of the app build; without it the Lightning address stays `off`.
+const spark = new SparkDeviceSession({ enabled: families.spark, api, token, env: 'prd' });
 await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
 
 const { wallet } = await spark.state(); // balance from wallet-api's database
@@ -582,7 +585,7 @@ runs no gate for any of them. What the policy checks: `signAuthenticationChallen
 `prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
 started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
 `receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
-wallet-api answers `pending`, and only the register message of the device's own Lightning address, nothing else.
+wallet-api answers `pending`, and it signs only the register message of the device's own Lightning address.
 Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
 for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
 jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction

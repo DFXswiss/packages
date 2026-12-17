@@ -3,6 +3,8 @@ import addressVectors from '../fixtures/lightning-address-v1.json';
 import type { WalletSparkSignRequest } from '@dfx.swiss/core';
 import {
   LIGHTNING_ADDRESS_MISMATCH,
+  SPARK_ADDRESS_READ_TIMEOUT_MS,
+  SPARK_ADDRESS_RETRY_MAX_MS,
   SPARK_DEFER_MS,
   SPARK_MAX_STARTED,
   SPARK_POLL_WAIT_SECONDS,
@@ -884,13 +886,72 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(signingCalls(signers)).toEqual([]);
   });
 
-  it('refuses without signing when wallet-api cannot answer the row', async () => {
+  it.each(['WalletFeatureDisabled', 'WalletFamilyDisabled'])('refuses without signing for %s', async (code) => {
     const { api, signers, poll } = await start({ env: 'prd' });
-    api.sparkLightningAddress.mockRejectedValue(apiError('WalletFeatureDisabled', 403));
+    api.sparkLightningAddress.mockRejectedValue(apiError(code, 403));
     const request = addressRequest();
     await poll.respond([request]);
     expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'policy' }, 'tok');
     expect(signingCalls(signers)).toEqual([]);
+  });
+
+  it('holds a request back while its row cannot be read, with a growing pause, then signs it', async () => {
+    const { api, signers, poll, outcomes, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockRejectedValue(apiError('InternalServerError', 500));
+    const request = addressRequest();
+    const other = signRequest();
+    // The pauses of the first, second and third failure (random 0.5), the last one capped.
+    for (const pause of [2_000, 4_000, SPARK_ADDRESS_RETRY_MAX_MS, SPARK_ADDRESS_RETRY_MAX_MS]) {
+      await poll.respond([request, other]);
+      expect(poll.waiting).toBe(0);
+      await jest.advanceTimersByTimeAsync(pause - 1);
+      expect(poll.waiting).toBe(0);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(poll.waiting).toBe(1);
+    }
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+    // The other request of each batch is answered all the same, and the session keeps running.
+    expect(outcomes.map(({ id }) => id)).toEqual([other.id, other.id, other.id, other.id]);
+    expect(session.sessionState).toEqual({ status: 'running', attempt: 0 });
+
+    api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+    await poll.respond([request]);
+    expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(request.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+    // A row that was read starts the pauses anew.
+    api.sparkLightningAddress.mockRejectedValue(apiError('InternalServerError', 500));
+    await poll.respond([addressRequest()]);
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(poll.waiting).toBe(1);
+  });
+
+  it('gives up a row read that is never answered and goes on with the next request', async () => {
+    const { api, signers, poll, outcomes } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockReturnValue(deferred<unknown>().promise);
+    const next = signRequest();
+    await poll.respond([addressRequest(), next]);
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_READ_TIMEOUT_MS - 1);
+    expect(outcomes).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(outcomes.map(({ id, outcome }) => [id, outcome])).toEqual([[next.id, 'signed']]);
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+  });
+
+  it('signs nothing when the request expires while the row is read', async () => {
+    const { api, signers, poll, outcomes } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    await poll.respond([{ ...addressRequest(), expiresAt: new Date(Date.now() + 5_000).toISOString() }]);
+    await jest.advanceTimersByTimeAsync(5_000);
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    expect(signingCalls(signers)).toEqual([]);
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(outcomes).toEqual([]);
+    expect(poll.waiting).toBe(1);
   });
 
   it.each([
@@ -1010,8 +1071,20 @@ describe('SparkDeviceSession: Lightning address', () => {
     await session.disconnect();
   });
 
-  it('needs the key ring of connect and forgets the address on disconnect', async () => {
+  it('ends a read that wallet-api never answers with spark-timeout', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockReturnValue(deferred<unknown>().promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_READ_TIMEOUT_MS);
+    expect(((await reading) as WalletError).code).toBe('spark-timeout');
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
+  it('needs the key ring of connect and forgets the address on disconnect, with an event', async () => {
     const { api, session } = await start({ env: 'prd' }, false);
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
     const error = await session.lightningAddress().catch((caught: unknown) => caught);
     expect((error as WalletError).code).toBe('spark-session-not-running');
     expect(api.sparkLightningAddress).not.toHaveBeenCalled();
@@ -1021,6 +1094,9 @@ describe('SparkDeviceSession: Lightning address', () => {
     expect(session.lightningAddressState).toEqual({ status: 'pending' });
     await session.disconnect();
     expect(session.lightningAddressState).toBeUndefined();
+    // Once: an address that is already forgotten is not reported again.
+    await session.disconnect();
+    expect(seen).toEqual([{ status: 'pending' }, undefined]);
   });
 
   it('keeps only the answer of the newest read when two reads overlap', async () => {
