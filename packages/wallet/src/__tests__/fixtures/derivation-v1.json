@@ -22,7 +22,7 @@
   "provenance": {
     "generator": "packages/wallet/scripts/kat/generate.mjs",
     "libraries": {
-      "@breeztech/breez-sdk-spark": "0.27.2",
+      "@breeztech/breez-sdk-spark": "0.28.3",
       "@buildonspark/spark-sdk": "0.14.0",
       "bech32": "2.0.0",
       "bip32": "5.0.1",
@@ -40,6 +40,7 @@
       "bitcoin": "bip32 + tiny-secp256k1, bitcoinjs-lib payments.p2wpkh, BIP-380 checksum",
       "evm": "ethers HDNodeWallet",
       "spark": "Breez SDK Spark defaultExternalSigners(mnemonic, null, \"mainnet\", 1) = bip32 m/8797555'/1'/0'; address by Spark SDK encodeSparkAddress, cross-checked with bech32",
+      "sparkRegtest": "Breez SDK Spark defaultExternalSigners(mnemonic, null, \"regtest\", 1) gives the same identity; address by Spark SDK encodeSparkAddress with network REGTEST, cross-checked with bech32 (HRP sparkrt)",
       "signatures": "ethers signMessage (EVM), bitcoinjs-message (BIP-137), ethers keccak256 + tiny-secp256k1 sign (D31)"
     }
   },
@@ -141,7 +142,10 @@
         "path": "m/8797555'/1'/0'",
         "identityPublicKey": "02b9a41dbace108c8aaeca0880048276d0501caa2540f8a7049d18bf4697a04ce8",
         "payload": "0a2102b9a41dbace108c8aaeca0880048276d0501caa2540f8a7049d18bf4697a04ce8",
-        "address": "spark1pgss9wdyrkavuyyv32hv5zyqqjp8d5zsrj4z2s8c5uzf6x9lg6t6qn8gdpffdh"
+        "address": "spark1pgss9wdyrkavuyyv32hv5zyqqjp8d5zsrj4z2s8c5uzf6x9lg6t6qn8gdpffdh",
+        "regtest": {
+          "address": "sparkrt1pgss9wdyrkavuyyv32hv5zyqqjp8d5zsrj4z2s8c5uzf6x9lg6t6qn8gl884pg"
+        }
       },
       "login": {
         "prd": {
@@ -279,7 +283,10 @@
         "path": "m/8797555'/1'/0'",
         "identityPublicKey": "032841b7133a49f9f7696a3133144fd0517328a0e423eabf9c5cd1c3eff0901492",
         "payload": "0a21032841b7133a49f9f7696a3133144fd0517328a0e423eabf9c5cd1c3eff0901492",
-        "address": "spark1pgssx2zpkufn5j0e7a5k5vfnz38aq5tn9zswggl2h7w9e5wralcfq9yjtzt59t"
+        "address": "spark1pgssx2zpkufn5j0e7a5k5vfnz38aq5tn9zswggl2h7w9e5wralcfq9yjtzt59t",
+        "regtest": {
+          "address": "sparkrt1pgssx2zpkufn5j0e7a5k5vfnz38aq5tn9zswggl2h7w9e5wralcfq9yjey9gf5"
+        }
       },
       "login": {
         "prd": {
@@ -417,7 +424,10 @@
         "path": "m/8797555'/1'/0'",
         "identityPublicKey": "02009d89dfd115e6c6e9130d04b9651dc7d93cf528288ee2195e89775623095620",
         "payload": "0a2102009d89dfd115e6c6e9130d04b9651dc7d93cf528288ee2195e89775623095620",
-        "address": "spark1pgssyqya380az90xcm53xrgyh9j3m37e8n6js2ywugv4azth2c3sj43qp5yfrz"
+        "address": "spark1pgssyqya380az90xcm53xrgyh9j3m37e8n6js2ywugv4azth2c3sj43qp5yfrz",
+        "regtest": {
+          "address": "sparkrt1pgssyqya380az90xcm53xrgyh9j3m37e8n6js2ywugv4azth2c3sj43qnj240a"
+        }
       },
       "login": {
         "prd": {
