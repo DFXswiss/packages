@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=4
+# agent-resources: cpus=2
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
 # whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
@@ -143,8 +143,9 @@ preflight() {
   mkdir -p "${RUN}" "${LOGS}" "${SRC}"
 }
 
-# The app's production build needs about 10 GB of memory; a machine with less RAM (4 cores, 8 GiB) gets a swap file so
-# that it does not stop with an out-of-memory error. It stays until the machine is gone (`down` keeps it).
+# The app's production build needs about 10 GB of memory; a machine with less RAM (2 cores and 4 GiB, 4 cores and 8 GiB)
+# gets a swap file so that it does not stop with an out-of-memory error. It stays until the machine is gone (`down`
+# keeps it).
 swap() {
   local total
   total="$(awk '/^MemTotal:/ {print int($2 / 1024 / 1024)}' /proc/meminfo)"
