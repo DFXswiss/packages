@@ -31,8 +31,8 @@ permissions:
 # changes.base) and adding or removing the label ci:full. Every other pull request event (an edit of title or text,
 # another label, ready for review) changes neither the commit nor the scope of the run: its run skips the job, under
 # a name that is not the required check, in a concurrency group of its own. So it neither repeats nor cancels the run
-# of the head, GitHub concludes it skipped, and the dfx pr guard judges the older run of the same head
-# (pr_lifecycle.ci_state). The same condition stands in the concurrency group and in the job's name and if; GitHub
+# of the head, and GitHub concludes it skipped; the required check stays the one of the head's code run. The same
+# condition stands in the concurrency group and in the job's name and if; GitHub
 # allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks that the three
 # agree and what each event starts.
 # A new code event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of
@@ -52,8 +52,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-288 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
-    # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
+    # 5 minutes (runs so far 71-288 s); no workflow follows it via workflow_run, so the chain ends within 5 minutes.
     timeout-minutes: 5
     steps:
       - name: Checkout

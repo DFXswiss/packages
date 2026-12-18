@@ -40,10 +40,13 @@ export const DEFAULT_BRANCH = 'develop';
 export const BRANCHES = ['main', 'staging', 'develop'] as const;
 export const EXISTING_BRANCHES = new Set(['main', 'develop']);
 export const DISABLED = new Set(['storybook.yml']);
-// Events whose runs GitHub ends with startup_failure (no job runs), so they start nothing that does work. Read from the
-// GitHub Actions run list on 2026-12-17: every pull_request_target run of a38-guard.yml since 2026-11-16 failed at
-// startup; its newest successful one (#173, 2026-11-16) lies before the measurement window.
-export const NOT_STARTING: Record<string, string[]> = { 'a38-guard.yml': ['pull_request_target'] };
+// Events whose runs GitHub ends with startup_failure (no job runs), so they start nothing that does work, per file.
+// None today: the only entry was the pull_request_target of the retired a38-guard.yml.
+export const NOT_STARTING: Record<string, string[]> = {};
+// The A38 guard workflows this repository retired: the Hub of agent.dfx.swiss judges A38 with the check run
+// agent/approval (ADR-871 section 7 phase 3 of DFXswiss/agent). Neither file may exist, and no workflow_run may list
+// their names (checkRetired).
+export const RETIRED = { files: ['a38-guard.yml', 'a38-pr-event.yml'], names: ['dfx pr guard', 'a38 pr event'] };
 export const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 export const LABELS = ['push', 'PR', 'dispatch', 'schedule', 'comment', 'CI run'];
 // The events the rules read; any other event of a workflow file fails until a rule covers it.
@@ -74,7 +77,6 @@ export const DYNAMIC: Record<string, Dynamic> = {};
 
 // The canonical branch cells and the digest (digestOf) of every workflow file.
 export const WORKFLOWS: Record<string, Entry> = {
-  'a38-guard.yml': { ...cells(NONE, NONE, 'schedule + comment + CI run'), digest: '5cc5c813dbd6efae' },
   'auto-release-pr.yaml': { ...cells(NONE, NONE, 'push'), digest: 'a26eddee81b7a363' },
   'develop-head-ci.yml': { ...cells(NONE, NONE, 'schedule'), digest: '914bb6731c737d57' },
   'main-from-develop.yml': { ...cells('PR', NONE, NONE), digest: '839d69e54206e107' },
@@ -303,12 +305,17 @@ export function dispatchedBranches(file: string, files: Files): Set<string> {
 }
 
 // The labels the YAML gives a branch cell, by the rules at the top of this file, in the order of LABELS.
-export function expectedLabels(file: string, files: Files, branch: string): string[] {
+export function expectedLabels(
+  file: string,
+  files: Files,
+  branch: string,
+  notStarting: Record<string, string[]> = NOT_STARTING,
+): string[] {
   const doc = files[file];
   const labels = new Set<string>();
   if (!EXISTING_BRANCHES.has(branch) || !isAutomatic(file, doc)) return [];
   const on = { ...eventsOf(doc.on) };
-  for (const event of NOT_STARTING[file] ?? []) delete on[event];
+  for (const event of notStarting[file] ?? []) delete on[event];
   if ('push' in on && matchesBranch(on.push, branch) && anyJobRuns(doc, 'push', branch)) labels.add('push');
   for (const event of ['pull_request', 'pull_request_target']) {
     if (event in on && matchesBranch(on[event], branch) && anyJobRuns(doc, event, branch)) labels.add('PR');
@@ -340,7 +347,12 @@ export function parseCell(cell: string): { labels?: string[]; error?: string } {
 }
 
 // The errors of a WORKFLOWS entry against its YAML.
-export function checkEntry(file: string, files: Files, entry: Entry): string[] {
+export function checkEntry(
+  file: string,
+  files: Files,
+  entry: Entry,
+  notStarting: Record<string, string[]> = NOT_STARTING,
+): string[] {
   const errors: string[] = [];
   const actual = digestOf(files[file]);
   if (entry.digest !== actual) {
@@ -349,7 +361,7 @@ export function checkEntry(file: string, files: Files, entry: Entry): string[] {
   for (const event of Object.keys(eventsOf(files[file].on))) {
     if (!KNOWN_EVENTS.has(event)) errors.push(`${file}: event ${event} is not covered by the rules of check.ts`);
   }
-  for (const event of NOT_STARTING[file] ?? []) {
+  for (const event of notStarting[file] ?? []) {
     if (!(event in eventsOf(files[file].on))) errors.push(`${file}: NOT_STARTING names ${event}, which it lacks`);
   }
   if (isAutomatic(file, files[file]) && dispatchesOf(files[file]).some((d) => d.workflow === null || d.ref === null)) {
@@ -361,7 +373,7 @@ export function checkEntry(file: string, files: Files, entry: Entry): string[] {
       errors.push(`${file} ${branch}: ${cell.error}`);
       continue;
     }
-    const want = expectedLabels(file, files, branch).join(' + ') || NONE;
+    const want = expectedLabels(file, files, branch, notStarting).join(' + ') || NONE;
     if (want !== entry[branch]) errors.push(`${file} ${branch}: the YAML gives "${want}", the cell "${entry[branch]}"`);
   }
   return errors;
@@ -419,6 +431,20 @@ function filesOf(cell: string, dynamic: Record<string, Dynamic>): { files?: stri
     return { error: `link ${one[1]} is not ../.github/workflows/<file>.yml or .yaml` };
   }
   return { files: [one[1].slice('../.github/workflows/'.length)] };
+}
+
+// The errors of a retired guard workflow: a RETIRED file under .github/workflows, or a workflow_run trigger that lists
+// a RETIRED workflow name.
+export function checkRetired(files: Files): string[] {
+  const errors: string[] = [];
+  for (const file of RETIRED.files) if (file in files) errors.push(`${file} is retired and must not exist`);
+  for (const [file, doc] of Object.entries(files)) {
+    const listed: unknown[] = eventsOf(doc?.on).workflow_run?.workflows ?? [];
+    for (const name of RETIRED.names) {
+      if (listed.includes(name)) errors.push(`${file}: workflow_run lists the retired workflow "${name}"`);
+    }
+  }
+  return errors;
 }
 
 export type Options = {

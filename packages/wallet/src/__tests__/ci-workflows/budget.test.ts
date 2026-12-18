@@ -28,10 +28,10 @@ describe('the default CI budget of the real repository', () => {
 
   it('totals per branch and change', () => {
     expect(totals(repoFiles())).toEqual([
-      ['feature', 'push to a pull request into develop', 316 + 0 + 60],
-      ['feature', 'other pull request event', 0 + 0 + 60],
-      ['feature', 'comment on a pull request', 117],
-      ['develop', 'push', 316 + 146 + 21 + 5 + 60 + 0 + 8],
+      ['feature', 'push to a pull request into develop', 316],
+      ['feature', 'other pull request event', 0],
+      ['feature', 'comment on a pull request', 0],
+      ['develop', 'push', 316 + 146 + 21 + 5 + 0 + 8],
       ['main', 'push', 0],
       ['main', 'pull request event of the release pull request', 5],
     ]);
@@ -43,7 +43,8 @@ describe('the default CI budget of the real repository', () => {
     expect(startingOn(files, 'develop', 'push')).toEqual(['auto-release-pr.yaml', 'pr.yaml', 'publish.yaml']);
     expect(startingOn(files, 'main', 'PR')).toEqual(['main-from-develop.yml']);
     expect(startingOn(files, 'main', 'push')).toEqual([]);
-    expect(followUpsOf(files, 'PR CI')).toEqual(['a38-guard.yml']);
+    expect(followUpsOf(files, 'PR CI')).toEqual([]);
+    expect(startingOn(files, 'develop', 'comment')).toEqual([]);
   });
 });
 
@@ -81,10 +82,15 @@ describe('the default CI budget at the limit and over it', () => {
       'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['main', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(316 + 146 + 21 + 316 + 5 + 2 * 60 + 0 + 8);
+    expect(chainTotal(develop).total).toBe(316 + 146 + 21 + 316 + 5 + 0 + 8);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(/^develop \/ push .*: 932 s, over the budget of 600 s$/),
+      expect.stringMatching(/^develop \/ push .*: 812 s, over the budget of 600 s$/),
     ]);
+  });
+
+  it('fails a new workflow on a comment until it has a bound', () => {
+    const files = { ...repoFiles(), 'talk.yml': { on: { issue_comment: { types: ['created'] } }, jobs: { a: {} } } };
+    has(checkBudget(chains(files)), 'no measured bound for talk.yml#issue_comment');
   });
 
   it('fails a new workflow on a push to develop until it has a bound', () => {

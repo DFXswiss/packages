@@ -10,9 +10,6 @@
 //   run, 316 s (50294697300); runs that reached the job's timeout of 5 minutes show 300 to 316 s with the post steps.
 //   One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past the job's timeout. A job
 //   that hangs on GitHub's side is not bounded by this repository; it is named here and in CONTRIBUTING.md, not hidden.
-// - a38-guard.yml: the newest 150 successful runs (50142198576 to 50334796462): workflow_run 118 runs, longest 60 s
-//   (50177799550); issue_comment 27 runs, longest 69 s (50300832820), and 117 s is the longest comment run
-//   CONTRIBUTING.md records, so 117 s is the bound. pull_request_target ends at startup (./check NOT_STARTING): 0 s.
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
@@ -21,6 +18,8 @@
 // - develop-head-ci.yml: 19 successful runs, longest 8 s (49528299685).
 // - storybook.yml: disabled on GitHub (./check DISABLED), no run and no bound: enabling it fails the budget test until
 //   it is measured.
+// No workflow follows PR CI through workflow_run and none runs on a comment (the guard workflow is retired, ./check
+// RETIRED); a new one fails the budget test until it has a bound here (`<file>#workflow_run`, `<file>#issue_comment`).
 // A bound is the longest run seen, not a proof of a maximum: runner speed varies and a run's work depends on its
 // change. A workflow without a bound fails; it never counts as 0.
 import { DISABLED, Files, NOT_STARTING, expectedLabels } from './check';
@@ -33,9 +32,6 @@ export type Bound = { seconds: number; evidence: string };
 export const BOUNDS: Record<string, Bound> = {
   'pr.yaml': { seconds: 316, evidence: 'run 50294697300 (longest of 200 runs)' },
   'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose only job is skipped runs no job' },
-  'a38-guard.yml#workflow_run': { seconds: 60, evidence: 'run 50177799550 (longest of 118 runs)' },
-  'a38-guard.yml#issue_comment': { seconds: 117, evidence: 'CONTRIBUTING.md, longest comment run so far' },
-  'a38-guard.yml#pull_request_target': { seconds: 0, evidence: 'ends at startup (NOT_STARTING)' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
   'auto-release-pr.yaml': { seconds: 21, evidence: 'run 49511094441 (longest of 50 runs)' },
   'main-from-develop.yml': { seconds: 5, evidence: 'run 50285604471 (longest of 41 runs)' },
@@ -106,8 +102,15 @@ export function chains(files: Files): Chain[] {
           count: n,
           why: `after each ${prCi} run`,
         }));
-  const notStarting = (file: string, event: string): Item[] =>
-    (NOT_STARTING[file] ?? []).includes(event) ? [{ key: `${file}#${event}`, why: 'ends at startup' }] : [];
+  // Events a workflow has but GitHub ends at startup (NOT_STARTING): each still counts, with its own bound.
+  const notStarting = (event: string): Item[] =>
+    Object.entries(NOT_STARTING)
+      .filter(([file, events]) => events.includes(event) && !DISABLED.has(file))
+      .map(([file]) => ({ key: `${file}#${event}`, why: 'ends at startup' }));
+  const comment = startingOn(files, 'develop', 'comment').map((file) => ({
+    key: `${file}#issue_comment`,
+    why: 'issue_comment',
+  }));
   const prIntoDevelop = startingOn(files, 'develop', 'PR');
   const pushDevelop = startingOn(files, 'develop', 'push');
   const prIntoMain = startingOn(files, 'main', 'PR');
@@ -120,7 +123,7 @@ export function chains(files: Files): Chain[] {
       change: 'push to a pull request into develop (opened, synchronize, reopened, base change, ci:full label)',
       items: [
         ...plain(prIntoDevelop, 'pull_request into develop'),
-        ...notStarting('a38-guard.yml', 'pull_request_target'),
+        ...notStarting('pull_request_target'),
         ...guardRun(prRuns(prIntoDevelop)),
       ],
     },
@@ -129,14 +132,14 @@ export function chains(files: Files): Chain[] {
       change: 'other pull request event (edit of title or text, another label, ready for review)',
       items: [
         { key: 'pr.yaml#skipped', why: 'the job is skipped (no code change)' },
-        ...notStarting('a38-guard.yml', 'pull_request_target'),
+        ...notStarting('pull_request_target'),
         ...guardRun(1),
       ],
     },
     {
       branch: 'feature',
       change: 'comment on a pull request',
-      items: [{ key: 'a38-guard.yml#issue_comment', why: 'issue_comment' }],
+      items: comment,
     },
     {
       branch: 'develop',
