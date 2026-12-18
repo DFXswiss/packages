@@ -109,6 +109,9 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
           `${isLoopbackAddress(l.address) ? 'ok  ' : 'OUT '} ${l.proto} ${l.address}:${l.port} ${l.program} ${l.user}`,
         );
       }
+      for (const l of report.others) {
+        io.log(`INFO ${l.proto} ${l.address}:${l.port} ${l.program ?? '?'} ${l.user ?? '?'} (not the site's; not counted)`);
+      }
       if (report.site.length === 0) io.error('no listener of the site');
       return report.ok ? 0 : 1;
     }

@@ -590,8 +590,9 @@ peer_check() {
   [[ "${result}" == 0 && "${invalid}" == 0 && "${peers}" -ge 1 ]]
 }
 
-# Every TCP/UDP listener on the machine (IPv4 and IPv6) of the site's programs (nginx, bitcoind, electrs: also a distro
-# nginx) or of its service users is bound to a loopback address (lib/listeners.mjs on `ss -H -lntup`).
+# Every TCP/UDP listener on the machine (IPv4 and IPv6) of the site's binaries (nginx, bitcoind, electrs, node, whoever
+# runs them, root and www-data included) or of its service users is bound to a loopback address; every other
+# non-loopback listener (sshd, the guest agent) is listed as INFO without failing (lib/listeners.mjs on `ss -H -lntup`).
 listeners_check() {
   node "${HERE}/bin/site.mjs" listeners >"${EVIDENCE}/listeners.txt" 2>&1
 }
@@ -708,7 +709,7 @@ smoke() {
     failed=1
   fi
   if listeners_check; then
-    echo "PASS every listener of the site's programs and users (IPv4, IPv6, also a distro nginx) is on loopback"
+    echo "PASS every listener of nginx, bitcoind, electrs, node (any user) and the site's users is on loopback (IPv4, IPv6)"
   else
     echo "FAIL a listener of the site is not on loopback:"
     cat "${EVIDENCE}/listeners.txt"

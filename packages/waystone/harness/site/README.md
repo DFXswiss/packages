@@ -72,9 +72,11 @@ while such a check runs; the live harness needs no mining loop of its own.
 
 nginx runs only as the site's own program: `up` installs the Ubuntu package with a `policy-rc.d` that refuses service
 starts, then stops and disables the distro `nginx` service and removes its default site (also when nginx was installed
-before); `down` leaves no nginx running. `status` and `smoke` fail when any listener of the site's programs (nginx,
-bitcoind, electrs, whoever runs them) or of its service users is bound to a non-loopback address, IPv4 or IPv6
-(`site.mjs listeners` on `ss -H -lntup`).
+before); `down` leaves no nginx running. `status` and `smoke` fail when any listener of the site's binaries (nginx,
+bitcoind, electrs, node, whoever runs them, root and www-data included) or of its service users is bound to a
+non-loopback address, IPv4 or IPv6 (`site.mjs listeners` on `ss -H -lntup`); every other non-loopback listener of the
+machine (sshd, the platform's guest agent) is listed as `INFO` in the output and the evidence (`listeners.txt`) without
+failing. In the combined run this includes the live stack's Node.js servers, which must therefore bind to loopback.
 
 The wallet-api sync must not use the node's cookie: it reads the `walletsync` login (or, as the second option the owner
 allows, a cookie readable only by the sync service user, which this layout does not need). `smoke` checks the login:
