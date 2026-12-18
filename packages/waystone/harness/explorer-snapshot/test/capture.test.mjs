@@ -16,7 +16,9 @@ import {
   highlightsFromEvidence,
   LABEL,
   main,
+  MAX_ATTEMPTS,
   parseArgs,
+  retryDelayMs,
   renderIndex,
   sanitizeBlock,
   sanitizeTx,
@@ -214,6 +216,38 @@ test('main captures through fetch, writes data.json and index.html and refuses a
   assert.match(plain.capturedAt, /^\d{4}-/);
 });
 
+test('retryDelayMs follows Retry-After (at most 60 s), else grows with the attempt', () => {
+  assert.equal(retryDelayMs('3', 1), 3000);
+  assert.equal(retryDelayMs('120', 1), 60_000);
+  assert.equal(retryDelayMs(undefined, 2), 2000);
+  assert.equal(retryDelayMs('soon', 3), 3000);
+  assert.equal(MAX_ATTEMPTS, 10);
+});
+
+test('main waits on 429 and asks again, and gives up after the last attempt', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'waystone-snapshot-429-'));
+  const api = explorerApi();
+  let refusals = 2;
+  const slept = [];
+  const fetchImpl = async (url) => {
+    if (refusals > 0) {
+      refusals -= 1;
+      return { ok: false, status: 429, headers: { get: () => (refusals === 1 ? '2' : null) } };
+    }
+    return { ok: true, json: () => api.getJson(new URL(url).pathname) };
+  };
+  const data = await main(['--out', out], { fetchImpl, sleep: async (ms) => slept.push(ms), log: () => undefined });
+  assert.equal(data.blocks.length, 3);
+  assert.deepEqual(slept, [2000, 2000]);
+  const always = async () => ({ ok: false, status: 429 });
+  const pauses = [];
+  await assert.rejects(
+    main(['--out', out], { fetchImpl: always, sleep: async (ms) => pauses.push(ms), log: () => undefined }),
+    /HTTP 429/,
+  );
+  assert.equal(pauses.length, MAX_ATTEMPTS - 1);
+});
+
 /** Runs capture.mjs as a process; resolves its exit code, stdout and stderr. */
 function runScript(args) {
   const child = spawn(process.execPath, [join(HERE, 'capture.mjs'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -226,7 +260,13 @@ function runScript(args) {
 
 test('the script captures from a stand-in explorer on 127.0.0.1 and writes both files', async () => {
   const api = explorerApi();
+  let limited = true; // the first request is answered 429 with Retry-After 0, as a rate-limited site does
   const server = createServer(async (req, res) => {
+    if (limited) {
+      limited = false;
+      res.writeHead(429, { 'retry-after': '0' }).end();
+      return;
+    }
     try {
       const body = JSON.stringify(await api.getJson(req.url));
       res.writeHead(200, { 'content-type': 'application/json' }).end(body);

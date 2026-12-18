@@ -352,8 +352,13 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
         const tip = Number(await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/blocks/tip/height`)).text());
         facts.explorer = { confirmations: tip - payment.height + 1, blockTxCount: block.tx_count, tip };
         await explorer.goto(blockLink as string);
-        await expect(explorer.locator('body')).toContainText(payment.blockHash.slice(0, 8), { timeout: 60_000 });
-        await expect(explorer.locator('body')).toContainText(payment.txid.slice(0, 8));
+        // The block page shows "Block <height>", the hash shortened to its head and tail ("407085...06b8d22") and the
+        // full txids of its transactions.
+        const body = explorer.locator('body');
+        await expect(body).toContainText(new RegExp(`Block\\s*${payment.height}`), { timeout: 60_000 });
+        await expect(body).toContainText(payment.blockHash.slice(0, 6));
+        await expect(body).toContainText(payment.blockHash.slice(-6));
+        await expect(body).toContainText(payment.txid);
         facts.screenshotExplorerBlock = await shot('06-explorer-block', explorer);
       }
     } finally {

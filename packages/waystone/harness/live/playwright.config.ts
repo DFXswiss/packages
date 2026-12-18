@@ -4,6 +4,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const evidence = process.env.WAYSTONE_EVIDENCE_DIR ?? '/tmp/waystone-live-evidence';
+// A Chromium already on the machine (run-live.sh names it), else the one of the app's Playwright.
+const chromium = process.env.WAYSTONE_LIVE_CHROMIUM;
 
 export default defineConfig({
   testDir: '.',
@@ -18,6 +20,8 @@ export default defineConfig({
   outputDir: `${evidence}/playwright-output`,
   use: {
     ...devices['Desktop Chrome'],
+    // The full Chromium in the new headless mode: no separate headless shell is needed (--no-shell).
+    ...(chromium ? { launchOptions: { executablePath: chromium, args: ['--headless=new'] } } : { channel: 'chromium' }),
     viewport: { width: 1280, height: 900 },
     locale: 'en-US',
     trace: 'retain-on-failure',

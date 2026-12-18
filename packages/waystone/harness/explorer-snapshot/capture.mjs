@@ -122,6 +122,15 @@ export function renderIndex(template, { data, view, style }) {
   return template.replace(/__(STYLE_HASH|SCRIPT_HASH|STYLE|DATA|SCRIPT)__/g, (name) => parts[name]);
 }
 
+/** Attempts of one API path while the site answers 429. */
+export const MAX_ATTEMPTS = 10;
+
+/** The pause before attempt `attempt + 1`: the Retry-After seconds of the answer (at most 60), else attempt seconds. */
+export function retryDelayMs(retryAfter, attempt) {
+  const seconds = /^\d+$/.test(retryAfter ?? '') ? Math.min(Number(retryAfter), 60) : attempt;
+  return seconds * 1000;
+}
+
 export function parseArgs(argv) {
   const options = { base: DEFAULT_BASE, out: HERE, evidence: undefined, maxBlocks: 5000 };
   for (let i = 0; i < argv.length; i += 2) {
@@ -137,11 +146,21 @@ export function parseArgs(argv) {
 }
 
 export async function main(argv, deps = {}) {
-  const { fetchImpl = fetch, now = () => new Date().toISOString(), log = console.log } = deps;
+  const {
+    fetchImpl = fetch,
+    now = () => new Date().toISOString(),
+    log = console.log,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = deps;
   const options = parseArgs(argv);
   const origin = checkBase(options.base);
-  const getJson = async (path) => {
+  // The site's API limits the request rate (429): wait as it says (Retry-After) or a growing pause, then ask again.
+  const getJson = async (path, attempt = 1) => {
     const response = await fetchImpl(`${origin}${path}`, { redirect: 'error' });
+    if (response.status === 429 && attempt < MAX_ATTEMPTS) {
+      await sleep(retryDelayMs(response.headers?.get('retry-after'), attempt));
+      return getJson(path, attempt + 1);
+    }
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
     return response.json();
   };

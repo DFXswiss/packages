@@ -167,9 +167,9 @@ preflight() {
 swap() {
   local total free size
   total="$(awk '/^MemTotal:/ {print int($2 / 1024 / 1024)}' /proc/meminfo)"
-  # At most 8 GiB, and never so much that the builds (about 12 GiB) lose their disk.
+  # At most 8 GiB, and at least 3 GiB of disk stay free for the rest of the run.
   free="$(df --output=avail -BG / | tail -1 | tr -dc '0-9')"
-  size=$((free - 12 < 8 ? free - 12 : 8))
+  size=$((free - 3 < 8 ? free - 3 : 8))
   if ((total < 12 && size >= 2)) && ! swapon --show=NAME --noheadings | grep -q .; then
     fallocate -l "${size}G" /swapfile-waystone-live
     chmod 600 /swapfile-waystone-live
@@ -349,15 +349,28 @@ restart_wallet() {
 
 front_api_up() {
   (cd "${SRC}/front-api" && npm ci --omit=dev --no-audit --no-fund)
-  # BACKEND_URL empty: front-api starts its own local backend stub (scripts/local-backend.js) on loopback.
-  start_bg front-api "${SRC}/front-api" env PORT="${FRONT_API_PORT}" BIND=127.0.0.1 BACKEND_URL= \
-    LOCAL_BACKEND_PORT="${BACKEND_STUB_PORT}" WALLET_API_URL="http://127.0.0.1:${WALLET_API_PORT}" FEATURE_ENV=loc \
-    UPSTREAM_CHECK_INTERVAL_MS=1000 node -r "${LOOPBACK_ONLY}" scripts/start-local.js
+  # The DFX API behind front-api: front-api's own local backend (scripts/local-backend.js) with CORS added, so that the
+  # browser's preflights of the app's DFX API calls pass (lib/dfx-api-stub.mjs).
+  start_bg dfx-api-stub "${SRC}/front-api" node "${HERE}/lib/dfx-api-stub.mjs" \
+    "${SRC}/front-api/scripts/local-backend.js" "${BACKEND_STUB_PORT}"
+  wait_http "http://127.0.0.1:${BACKEND_STUB_PORT}/v1/asset" 30 ok
+  start_bg front-api "${SRC}/front-api" env PORT="${FRONT_API_PORT}" BIND=127.0.0.1 \
+    BACKEND_URL="http://127.0.0.1:${BACKEND_STUB_PORT}" WALLET_API_URL="http://127.0.0.1:${WALLET_API_PORT}" \
+    FEATURE_ENV=loc UPSTREAM_CHECK_INTERVAL_MS=1000 node -r "${LOOPBACK_ONLY}" scripts/start-local.js
   wait_http "http://127.0.0.1:${FRONT_API_PORT}/v1/wallet/config" 120 ok
 }
 
+# The heap of the app's production build: half of RAM and swap, at most 8 GiB, so that the kernel does not kill the build
+# next to the running services on a small machine (4 cores and 8 GiB ran out of memory with 8 GiB and with 70 %). Source maps are not built: the
+# harness serves the build to its own browser only.
+app_heap_mb() {
+  awk '/^(MemTotal|SwapTotal):/ {kib += $2} END {mb = int(kib / 1024 * 0.5); print (mb > 8192 ? 8192 : mb)}' /proc/meminfo
+}
+
 app_up() {
-  local dir="${SRC}/app"
+  local dir="${SRC}/app" heap
+  swap
+  heap="$(app_heap_mb)"
   log "app: the packed @dfx.swiss packages of this checkout instead of the published ones (harness copy only)"
   (cd "${dir}" && npm ci --no-audit --no-fund --ignore-scripts &&
     npm install --no-save --no-audit --no-fund --ignore-scripts "${STATE}"/packs/*.tgz)
@@ -365,12 +378,24 @@ app_up() {
   # on http://localhost:3000, the tests' switch set.
   (cd "${dir}" && export REACT_APP_API_URL="http://localhost:${FRONT_API_PORT}" \
     REACT_APP_PUBLIC_URL="http://localhost:${APP_PORT}" REACT_APP_BUILD_ID=waystone-live REACT_APP_FEATURE_ENV=test \
-    CI=false NODE_OPTIONS=--max-old-space-size=8192 &&
+    CI=false GENERATE_SOURCEMAP=false NODE_OPTIONS="--max-old-space-size=${heap}" &&
     node scripts/generate-version.js && npx react-app-rewired build)
   start_bg app "${dir}" node "${HERE}/lib/static-server.mjs" "${dir}/build" "${APP_PORT}"
   wait_http "http://127.0.0.1:${APP_PORT}/wallet" 60 ok
-  log "app: Playwright and Chromium of the app's e2e-stack"
-  (cd "${dir}/e2e-stack" && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+  log "app: Playwright of the app's e2e-stack and a Chromium"
+  (cd "${dir}/e2e-stack" && npm ci --no-audit --no-fund)
+  # A Chromium of a Playwright install already on the machine (work VMs have one) is used as it is; only without one the
+  # app's Playwright downloads its own (its extraction stalled on an arm64 work VM).
+  local chromium
+  chromium="$(find "${PLAYWRIGHT_BROWSERS_PATH:-${HOME}/.cache/ms-playwright}" -path '*/chromium-*/chrome-linux*/chrome' \
+    -type f -perm -u+x 2>/dev/null | sort -V | tail -1)"
+  if [[ -n "${chromium}" ]]; then
+    echo "${chromium}" >"${RUN}/chromium"
+    log "app: Chromium ${chromium} ($("${chromium}" --version 2>/dev/null))"
+  else
+    rm -f "${RUN}/chromium"
+    (cd "${dir}/e2e-stack" && npx playwright install --with-deps --no-shell chromium)
+  fi
 }
 
 pids() {
@@ -476,13 +501,19 @@ run_test() {
   # Fail fast: the contract between the packages and wallet-api first, the browser only when it holds.
   run_contract || die "the contract test failed; the browser suite was not started"
   local e2e="${SRC}/app/e2e-stack/waystone-live" result=0
-  rm -rf "${e2e}"
-  mkdir -p "${e2e}/lib" "${EVIDENCE}"
-  cp "${HERE}/waystone-live.spec.ts" "${HERE}/playwright.config.ts" "${e2e}/"
-  cp "${HERE}"/lib/*.mjs "${e2e}/lib/"
+  local lib="${SRC}/app/e2e-stack/node_modules/waystone-live-lib"
+  rm -rf "${e2e}" "${lib}"
+  mkdir -p "${e2e}" "${lib}" "${EVIDENCE}"
+  # Playwright transpiles the files of the test directory to CommonJS, which breaks ES modules; the helpers therefore go
+  # into node_modules as an ES module package (not transformed, loaded by Node itself) and the spec imports them there.
+  cp "${HERE}"/lib/*.mjs "${lib}/"
+  echo '{ "name": "waystone-live-lib", "private": true, "type": "module" }' >"${lib}/package.json"
+  sed "s#from './lib/#from 'waystone-live-lib/#" "${HERE}/waystone-live.spec.ts" >"${e2e}/waystone-live.spec.ts"
+  cp "${HERE}/playwright.config.ts" "${e2e}/"
   (cd "${SRC}/app/e2e-stack" && WAYSTONE_LIVE_CONTROL="${HERE}/run-live.sh" WAYSTONE_EVIDENCE_DIR="${EVIDENCE}" \
     WAYSTONE_LIVE_DIR="${STATE}" WAYSTONE_DIST="${PACKAGE}/dist/index.js" WAYSTONE_LIVE_COMMITS="$(commits_json)" \
     WAYSTONE_LIVE_NO_EXPLORER="$([[ "$(cat "${RUN}/mode")" == "app" ]] && echo 1 || echo 0)" \
+    WAYSTONE_LIVE_CHROMIUM="$(cat "${RUN}/chromium" 2>/dev/null)" \
     npx playwright test -c waystone-live/playwright.config.ts) || result=$?
   [[ -f "${EXPLORER_STATE}/run/evidence.json" ]] && cp "${EXPLORER_STATE}/run/evidence.json" "${EVIDENCE}/explorer-scenario.json"
   cp "${LOGS}"/*.log "${EVIDENCE}/" 2>/dev/null || true
@@ -580,7 +611,7 @@ vanilla_stop() {
 }
 
 down() {
-  for name in app front-api wallet-sync wallet-api; do stop_bg "${name}"; done
+  for name in app front-api dfx-api-stub wallet-sync wallet-api; do stop_bg "${name}"; done
   vanilla_stop
   docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
   if [[ -d "${EXPLORER_STATE}" ]]; then
