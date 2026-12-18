@@ -393,14 +393,22 @@ regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the
   grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
   on every open of the wallet;
 - `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
-- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then awaits the app's
-  `confirmPayment({ version, prepareId, txid, from, destination, amountSats, feeSats, changeSats })` (the txid computed
-  on the device; a rejection is `waystone-shared-confirmation-refused` and signs nothing), signs, checks every witness and
-  submits; it answers `{ paymentId, txid, status, confirmedTxid }`, and `waystone-shared-txid-mismatch` when wallet-api
-  answers another txid. There is no faucet call.
+- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
+  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
+  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
+  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+  `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
+  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
+  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
+  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
+  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
+  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
+  confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
+  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
+  `waystone-shared-txid-mismatch`. There is no faucet call.
 
 Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
-`waystone-faucet-limited` and `waystone-live-disposed`.
+`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
 
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
