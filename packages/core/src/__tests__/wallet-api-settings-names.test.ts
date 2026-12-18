@@ -182,7 +182,7 @@ describe('isWalletFeatureEnabled', () => {
   it('names exactly the switches of wallet-api (WALLET_FEATURES)', () => {
     // A Record needs every name of the union and refuses any other key, so the type check fails on a missing or an
     // extra switch.
-    const all: Record<WalletFeatureName, true> = {
+    const _all: Record<WalletFeatureName, true> = {
       assetList: true,
       bitcoinCancel: true,
       bitcoinSpeedUp: true,
@@ -209,12 +209,8 @@ describe('isWalletFeatureEnabled', () => {
       walletSettings: true,
       waystoneRegtest: true,
     };
-    // The count follows the record, never a literal (issue #384): the Record type above keeps the record exactly equal
-    // to the union, so a new switch is added there once and the count follows.
-    const names = Object.keys(all) as WalletFeatureName[];
-    expect(names.length).toBeGreaterThan(0);
-    expect(new Set(names).size).toBe(names.length);
-    expect(names.filter((name) => all[name])).toHaveLength(names.length);
+    // The check is the `Record<WalletFeatureName, true>` literal above, type-checked by ts-jest: a missing or an extra
+    // switch fails compilation, so no count is kept here (issue #384: a literal count went stale).
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
