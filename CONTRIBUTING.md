@@ -436,20 +436,19 @@ origin/develop`). Each entry must name an existing file with runtime
 
 This repository requires A38 according to the canonical A38 standard in
 [DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
-at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The Hub of agent.dfx.swiss judges A38, not a workflow of this
-repository: its check run `agent/approval` turns green only when every A38 rule holds on the current head, and the
-Hub moves a pull request between Draft and Ready
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The gate of the Hub of agent.dfx.swiss judges A38, not a
+workflow of this repository: its check run `agent/approval` turns green only when every A38 rule holds on the current
+head. Draft and Ready are the author's; nothing sets Ready automatically (`lifecycle.auto_ready` is false)
 ([ADR-871](https://github.com/DFXswiss/agent/blob/c048c1e6491d39f8014e64a710b0dc295666914a/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
 section 7, phase 3). This repository runs no A38 guard workflow. A change below `.github/workflows/` is never
 approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
-review rule, auto-merge and fork workflow approval: `.github/pr-guard.json`, which the Hub reads from the default
-branch.
+review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
 request needs no author local-CI report, and the required GitHub check of
-`lifecycle.required_checks` is the Ready gate. The reviews, the required check and a pull request without conflict
+`lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
 stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
@@ -477,8 +476,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
 - Comment: no workflow runs on a comment.
-- Approved fork run: a held fork run that is approved starts at its approval; it is not part of
-  the chain of the comment or event that led to the approval. From the approval, `pr.yaml` ends
+- Approved fork run: a held fork run starts when a maintainer with write access approves it (see
+  below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
   within 5 minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
 - Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
@@ -502,10 +501,14 @@ on a push to `develop`, or by `workflow_dispatch`). No workflow runs on `pull_re
 no run started by a fork pull request holds a write token. Every action from outside this repository is pinned to a
 full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
-external contributors as `action_required`. Ready does not start CI. The Hub of
-agent.dfx.swiss sets Ready when the review rule below is met, required GitHub
-jobs are green, and the PR is mergeable.
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. Draft and
+Ready are the author's: the author marks the pull request Ready when the review
+rule below is met, required GitHub jobs are green, and the PR is mergeable.
+
+GitHub holds fork runs from external contributors as `action_required`. Until
+the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
+phase 2), a maintainer with write access approves them once the review
+comments for the current head exist.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -514,11 +517,11 @@ or an empty list keeps two reviews required. An entry that exists only on
 the pull request head does not count.
 
 The newest well-formed second review comment that covers the current head
-returns a Ready pull request to draft when its `blocks_merge` is true and it
-counts at least one defect; a newer well-formed second review with
-`blocks_merge` false clears that. The merger does not click Approve and run
-workflows. Do not ask a maintainer to approve workflow runs. Post the review
-comments on the current head instead: with them the review rule is met.
+blocks the merge when its `blocks_merge` is true and it counts at least one
+defect: `agent/approval` stays red and the Hub's merge conditions are not met;
+a newer well-formed second review with `blocks_merge` false clears that. Post
+the review comments on the current head before asking a maintainer to approve
+held fork runs: with them the review rule is met.
 
 #### Default CI budget
 

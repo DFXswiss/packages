@@ -15,7 +15,7 @@
     "Daniel-DFX"
   ],
   "workflow_approval": {
-    "enabled": true,
+    "enabled": false,
     "workflows": [
       ".github/workflows/pr.yaml",
       ".github/workflows/main-from-develop.yml"
@@ -23,7 +23,7 @@
   },
   "lifecycle": {
     "enabled": true,
-    "auto_ready": true,
+    "auto_ready": false,
     "required_workflows": [".github/workflows/pr.yaml"],
     "ignored_workflows": [],
     "required_checks": {
