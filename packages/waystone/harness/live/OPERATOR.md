@@ -11,17 +11,17 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 
 ## 1. Prerequisites
 
-| Item           | Requirement                                                                                                                                                                                                                                                                                                                                                 |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Machine        | Ubuntu 24.04, disposable, root (for example a work VM); never a shared or production host                                                                                                                                                                                                                                                                   |
-| Size           | minimum 2 cores, 4 GiB RAM, 30 GiB disk (`agent-resources: cpus=2` in `run-live.sh`, the smallest size that works; the builds take much longer); 4 cores, 8 GiB, 60 GiB are faster, 8 cores, 16 GiB, 120 GiB recommended. The app's production build needs about 10 GB of memory: below 12 GiB RAM `up` adds an 8 GiB swap file (`/swapfile-waystone-live`) |
-| Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                                                                                                                                                                                                                   |
-| Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                                                                                                                                                                                                             |
-| Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2)                                                                                                                                                                                                                      |
-| git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                                                                                                                                                                                                           |
-| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`)                                                                                                                                                                                     |
-| Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing) with its Chromium, installed by `up` (`npx playwright install --with-deps chromium`)                                                                                                                                                                                                |
-| Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                                                                                                                                                                                                                 |
+| Item           | Requirement                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Machine        | Ubuntu 24.04, disposable, root (for example a work VM); never a shared or production host                                                                                                                                                                                                                                                                                                                  |
+| Size           | minimum 2 cores, 4 GiB RAM, 30 GiB disk (`agent-resources: cpus=2` in `run-live.sh`, the smallest size that works; the builds take much longer); 4 cores, 8 GiB, 60 GiB are faster, 8 cores, 16 GiB, 120 GiB recommended. The app's production build needs about 10 GB of memory: below 12 GiB RAM `up` adds an 8 GiB swap file (`/swapfile-waystone-live`)                                                |
+| Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                                                                                                                                                                                                                                                                  |
+| Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                                                                                                                                                                                                                                                            |
+| Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2)                                                                                                                                                                                                                                                                     |
+| git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                                                                                                                                                                                                                                                          |
+| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`)                                                                                                                                                                                                                                    |
+| Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing), installed without a browser download (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`); the browser is a Chromium already on the machine (`$PLAYWRIGHT_BROWSERS_PATH`, work VMs: `/opt/playwright-browsers`, Chrome for Testing 159 in the acceptance run), only without one `npx playwright install --no-shell chromium` (bounded to 900 s) |
+| Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                                                                                                                                                                                                                                                                |
 
 ## 2. Pinned versions and hashes
 
@@ -69,22 +69,30 @@ Override the state directory with `WAYSTONE_LIVE_DIR` (default `/var/lib/wayston
 
 ### Ports (all `127.0.0.1`)
 
-| Port  | Service                                                              | Runs as             |
-| ----- | -------------------------------------------------------------------- | ------------------- |
-| 3000  | front-api (`http://localhost:3000`, the app's API URL)               | root                |
-| 3001  | the app (`http://localhost:3001`, passkey relying party `localhost`) | root                |
-| 3100  | wallet-api                                                           | root                |
-| 3101  | sync service health                                                  | root                |
-| 3104  | front-api's local backend stub                                       | root                |
-| 55432 | Postgres (Docker, published on loopback only)                        | Docker              |
-| 4080  | waystone.info (nginx)                                                | `waystone-explorer` |
-| 8999  | explorer backend (plus a Unix socket)                                | `waystone-explorer` |
-| 18443 | patched node RPC (cookie auth, no P2P socket, no peer)               | `waystone-explorer` |
-| 18543 | vanilla node RPC, only during the `vanilla on` case                  | `waystone-explorer` |
+| Port  | Service                                                                        | Runs as             |
+| ----- | ------------------------------------------------------------------------------ | ------------------- |
+| 3000  | front-api (`http://localhost:3000`, the app's API URL)                         | root                |
+| 3001  | the app (`http://localhost:3001`, passkey relying party `localhost`)           | root                |
+| 3100  | wallet-api                                                                     | root                |
+| 3101  | sync service health                                                            | root                |
+| 3104  | DFX API stand-in: front-api's local backend with CORS (`lib/dfx-api-stub.mjs`) | root                |
+| 55432 | Postgres (Docker, published on loopback only)                                  | Docker              |
+| 4080  | waystone.info (nginx)                                                          | `waystone-explorer` |
+| 8999  | explorer backend (plus a Unix socket)                                          | `waystone-explorer` |
+| 18443 | patched node RPC (cookie auth, no P2P socket, no peer)                         | `waystone-explorer` |
+| 18543 | vanilla node RPC, only during the `vanilla on` case                            | `waystone-explorer` |
 
 wallet-api and front-api run with the preload `lib/loopback-only.cjs`, which binds every TCP listener of the process to
 `127.0.0.1`. The explorer's processes run as `waystone-explorer`, whose packets an iptables/ip6tables owner rule keeps
 on the loopback interface.
+
+### Time limits and heartbeats
+
+Every long step runs with a time limit and prints `== <step>: still running after <n> s (limit <m> s)` every 60 s, so a
+stall shows in the log and ends: npm installs and builds 900 s each (packages, wallet-api, front-api, app, the app's
+production build, a Chromium download), the site (Core, electrs, explorer) and the node build 3600 s, the browser suite
+2400 s (each case 15 min, each expectation 30 s). A step over its limit ends with `run-live.sh: <step> did not end
+within <m> s`.
 
 ## 4. Health checks after startup
 

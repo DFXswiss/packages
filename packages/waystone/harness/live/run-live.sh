@@ -87,6 +87,20 @@ die() {
 
 as_explorer() { runuser -u "${EXPLORER_USER}" -- "$@"; }
 
+# Runs a long step with a time limit (`timeout`, then KILL 30 s later) and a heartbeat line every 60 s, so that a stall
+# is visible in the log and ends: bounded <seconds> <name> <command...>.
+bounded() {
+  local limit="$1" name="$2" t0="${SECONDS}" rc=0 heartbeat
+  shift 2
+  (while sleep 60; do echo "== ${name}: still running after $((SECONDS - t0)) s (limit ${limit} s)"; done) &
+  heartbeat=$!
+  timeout --kill-after=30 "${limit}" "$@" || rc=$?
+  kill "${heartbeat}" 2>/dev/null || true
+  wait "${heartbeat}" 2>/dev/null || true
+  if ((rc == 124 || rc == 137)); then echo "run-live.sh: ${name} did not end within ${limit} s" >&2; fi
+  return "${rc}"
+}
+
 usage() {
   echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
   exit 2
@@ -241,8 +255,9 @@ fetch_source() {
 build_packages() {
   log "packages: build core, react, wallet, waystone and pack them (npm pack, nothing is published)"
   git -C "${REPO}" rev-parse HEAD >"${RUN}/packages.commit" 2>/dev/null || echo "local checkout ${REPO}" >"${RUN}/packages.commit"
-  (cd "${REPO}" && npm ci --no-audit --no-fund &&
-    npx lerna run build --scope @dfx.swiss/core --scope @dfx.swiss/react --scope @dfx.swiss/wallet --scope @dfx.swiss/waystone)
+  (cd "${REPO}" && bounded 900 "packages npm ci" npm ci --no-audit --no-fund &&
+    bounded 900 "packages build" npx lerna run build --scope @dfx.swiss/core --scope @dfx.swiss/react \
+      --scope @dfx.swiss/wallet --scope @dfx.swiss/waystone)
   rm -rf "${STATE}/packs"
   mkdir -p "${STATE}/packs"
   for pkg in core react wallet waystone; do
@@ -255,7 +270,8 @@ explorer_up() {
   if curl -sf --max-time 2 "http://127.0.0.1:${EXPLORER_PORT}/api/blocks/tip/height" >/dev/null; then
     log "waystone.info already runs on 127.0.0.1:${EXPLORER_PORT}"
   else
-    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/explorer/run-explorer.sh" up
+    # The site builds Core, electrs and the explorer: the longest step of a cold start.
+    WAYSTONE_HARNESS=1 bounded 3600 "site up" bash "${PACKAGE}/harness/explorer/run-explorer.sh" up
   fi
   echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
 }
@@ -268,7 +284,7 @@ bare_node_up() {
     -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
     log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
   else
-    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/regtest-node/run.sh" build
+    WAYSTONE_HARNESS=1 bounded 3600 "node build" bash "${PACKAGE}/harness/regtest-node/run.sh" build
     id "${EXPLORER_USER}" >/dev/null 2>&1 ||
       useradd --system --home-dir "${EXPLORER_STATE}" --shell /usr/sbin/nologin "${EXPLORER_USER}"
     command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
@@ -310,7 +326,8 @@ wallet_api_build() {
   local dir="${SRC}/wallet-api"
   # The switch is turned on in this harness copy only, never in a commit.
   node "${HERE}/lib/switch.mjs" "${dir}/src/config/environments/loc.ts" on
-  (cd "${dir}" && npm ci --no-audit --no-fund && npm run build)
+  (cd "${dir}" && bounded 900 "wallet-api npm ci" npm ci --no-audit --no-fund &&
+    bounded 900 "wallet-api build" npm run build)
   log "wallet-api: migrations as the schema owner"
   (cd "${dir}" && DATABASE_URL="postgres://wallet:${PG_OWNER_PW}@127.0.0.1:${PG_PORT}/wallet" ENVIRONMENT=loc \
     node ./node_modules/typeorm/cli.js migration:run -d dist/data-source.js)
@@ -348,7 +365,7 @@ restart_wallet() {
 }
 
 front_api_up() {
-  (cd "${SRC}/front-api" && npm ci --omit=dev --no-audit --no-fund)
+  (cd "${SRC}/front-api" && bounded 900 "front-api npm ci" npm ci --omit=dev --no-audit --no-fund)
   # The DFX API behind front-api: front-api's own local backend (scripts/local-backend.js) with CORS added, so that the
   # browser's preflights of the app's DFX API calls pass (lib/dfx-api-stub.mjs).
   start_bg dfx-api-stub "${SRC}/front-api" node "${HERE}/lib/dfx-api-stub.mjs" \
@@ -372,18 +389,19 @@ app_up() {
   swap
   heap="$(app_heap_mb)"
   log "app: the packed @dfx.swiss packages of this checkout instead of the published ones (harness copy only)"
-  (cd "${dir}" && npm ci --no-audit --no-fund --ignore-scripts &&
-    npm install --no-save --no-audit --no-fund --ignore-scripts "${STATE}"/packs/*.tgz)
+  (cd "${dir}" && bounded 900 "app npm ci" npm ci --no-audit --no-fund --ignore-scripts &&
+    bounded 900 "app packs" npm install --no-save --no-audit --no-fund --ignore-scripts "${STATE}"/packs/*.tgz)
   # As e2e-stack/images/frontend/Dockerfile: the loc relying party on http://localhost:3001, the API through front-api
   # on http://localhost:3000, the tests' switch set.
   (cd "${dir}" && export REACT_APP_API_URL="http://localhost:${FRONT_API_PORT}" \
     REACT_APP_PUBLIC_URL="http://localhost:${APP_PORT}" REACT_APP_BUILD_ID=waystone-live REACT_APP_FEATURE_ENV=test \
     CI=false GENERATE_SOURCEMAP=false NODE_OPTIONS="--max-old-space-size=${heap}" &&
-    node scripts/generate-version.js && npx react-app-rewired build)
+    node scripts/generate-version.js && bounded 900 "app build" npx react-app-rewired build)
   start_bg app "${dir}" node "${HERE}/lib/static-server.mjs" "${dir}/build" "${APP_PORT}"
   wait_http "http://127.0.0.1:${APP_PORT}/wallet" 60 ok
   log "app: Playwright of the app's e2e-stack and a Chromium"
-  (cd "${dir}/e2e-stack" && npm ci --no-audit --no-fund)
+  # PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: no browser download as a side effect of the install.
+  (cd "${dir}/e2e-stack" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bounded 900 "e2e-stack npm ci" npm ci --no-audit --no-fund)
   # A Chromium of a Playwright install already on the machine (work VMs have one) is used as it is; only without one the
   # app's Playwright downloads its own (its extraction stalled on an arm64 work VM).
   local chromium
@@ -394,7 +412,7 @@ app_up() {
     log "app: Chromium ${chromium} ($("${chromium}" --version 2>/dev/null))"
   else
     rm -f "${RUN}/chromium"
-    (cd "${dir}/e2e-stack" && npx playwright install --with-deps --no-shell chromium)
+    (cd "${dir}/e2e-stack" && bounded 900 "Chromium download" npx playwright install --with-deps --no-shell chromium)
   fi
 }
 
@@ -514,7 +532,7 @@ run_test() {
     WAYSTONE_LIVE_DIR="${STATE}" WAYSTONE_DIST="${PACKAGE}/dist/index.js" WAYSTONE_LIVE_COMMITS="$(commits_json)" \
     WAYSTONE_LIVE_NO_EXPLORER="$([[ "$(cat "${RUN}/mode")" == "app" ]] && echo 1 || echo 0)" \
     WAYSTONE_LIVE_CHROMIUM="$(cat "${RUN}/chromium" 2>/dev/null)" \
-    npx playwright test -c waystone-live/playwright.config.ts) || result=$?
+    bounded 2400 "browser suite" npx playwright test -c waystone-live/playwright.config.ts) || result=$?
   [[ -f "${EXPLORER_STATE}/run/evidence.json" ]] && cp "${EXPLORER_STATE}/run/evidence.json" "${EVIDENCE}/explorer-scenario.json"
   cp "${LOGS}"/*.log "${EVIDENCE}/" 2>/dev/null || true
   node "${HERE}/lib/evidence.mjs" summary "${EVIDENCE}/live.json" || result=1
