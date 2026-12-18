@@ -356,12 +356,18 @@ export type WalletApiErrorCode =
   // The live Waystone regtest path (`waystoneRegtest`, `/wallet/waystone/regtest/live/*`).
   | 'WaystoneNodeUnavailable'
   | 'WaystoneAddressMismatch'
+  // 409: faucet, prepare or submit before the address is registered.
+  | 'WaystoneAddressMissing'
+  // 400: an amount that is no whole number of sats or below the smallest payment.
+  | 'WaystoneAmountInvalid'
   | 'WaystoneFaucetLimited'
   | 'WaystoneDestinationInvalid'
   | 'WaystoneUtxoLocked'
   | 'WaystoneInsufficientFunds'
   | 'WaystonePrepareExpired'
   | 'WaystonePrepareUsed'
+  // 404: a submit of a prepare wallet-api does not know (or no longer keeps).
+  | 'WaystonePrepareNotFound'
   | 'WaystoneTransactionMismatch'
   | 'WaystoneWitnessInvalid'
   // DFX account link and merged history, business receipts.

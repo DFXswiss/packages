@@ -118,11 +118,6 @@ export interface WaystoneLiveSendRequest {
   destination: string;
   /** Whole sats, at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS`. */
   amountSats: number;
-  /**
-   * INTEGRATION TESTS ONLY; an app must never offer it. Flips one byte of the first signature AFTER the device's own
-   * check, so an integration test can show that the node refuses the spend by its rules.
-   */
-  tamperSignature?: boolean;
 }
 
 /** The most a prepared payment may pay as fee. */
@@ -136,6 +131,9 @@ const API_ERRORS: ReadonlyMap<string, WaystoneLiveErrorCode> = new Map([
   ['WaystoneNodeUnavailable', 'waystone-node-unavailable'],
   ['WaystoneFaucetLimited', 'waystone-faucet-limited'],
   ['WaystoneAddressMismatch', 'waystone-live-address-mismatch'],
+  ['WaystoneAddressMissing', 'waystone-live-no-address'],
+  ['WaystoneAmountInvalid', 'waystone-live-amount-invalid'],
+  ['WaystonePrepareNotFound', 'waystone-live-prepare-expired'],
   ['WaystoneDestinationInvalid', 'waystone-live-destination-invalid'],
   ['WaystoneInsufficientFunds', 'waystone-live-insufficient-funds'],
   ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
@@ -296,10 +294,6 @@ export class WaystoneLiveWallet {
     // The device's own check of every witness; a refusal means nothing is submitted.
     if (!tx.inputs.every((_, index) => checkWaystoneDemoInput(tx, index, prevouts).valid)) {
       throw liveError('waystone-live-prepare-mismatch');
-    }
-    if (request.tamperSignature === true) {
-      const signature = tx.inputs[0].witness[0];
-      signature[signature.length - 2] ^= 0x01;
     }
     const signedTx = bytesToHex(serializeRawTx(tx));
     return call(() => this.options.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }));

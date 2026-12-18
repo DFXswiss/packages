@@ -336,16 +336,15 @@ wallet, so a password session and a PRF session use it alike. All requests go to
   otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
   `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
   `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
-  `tamperSignature: true` is for integration tests only (an app never offers it): it changes one signature byte after
-  that check, so a test can show that the node refuses the spend.
 
 `faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
 `dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
 `waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
 `WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
-`waystone-live-address-mismatch`, `waystone-live-no-address`, `waystone-live-destination-invalid`,
-`waystone-live-amount-invalid`, `waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409),
-`waystone-live-prepare-expired` (410), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
+`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
+also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
 `WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
 `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
 The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,

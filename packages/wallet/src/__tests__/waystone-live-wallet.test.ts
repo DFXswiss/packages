@@ -298,15 +298,6 @@ describe('WaystoneLiveWallet', () => {
     await expect(s.wallet.send({ destination: DESTINATION, amountSats: 40_000 })).resolves.toBe(s.submitted);
   });
 
-  it('tamperSignature (integration tests only) flips a signature byte after the local check', async () => {
-    const s = await ready('secp256k1+secp521r1');
-    await s.wallet.send({ destination: DESTINATION, amountSats: 40_000, tamperSignature: true });
-    const tx = s.signedTx();
-    const prevouts = UTXOS.map((utxo) => ({ amount: BigInt(utxo.amountSats), script: hexToBytes(s.spk) }));
-    expect(checkWaystoneDemoInput(tx, 0, prevouts)).toMatchObject({ valid: false, error: 'invalid-signature' });
-    expect(checkWaystoneDemoInput(tx, 1, prevouts)).toMatchObject({ valid: true });
-  });
-
   describe('signs nothing unless the prepare is exactly the payment (waystone-live-prepare-mismatch)', () => {
     type Setup = ReturnType<typeof setup>;
     type Change = (s: Setup) => void;
@@ -434,6 +425,9 @@ describe('WaystoneLiveWallet', () => {
     ['WaystoneNodeUnavailable', 'waystone-node-unavailable'],
     ['WaystoneFaucetLimited', 'waystone-faucet-limited'],
     ['WaystoneAddressMismatch', 'waystone-live-address-mismatch'],
+    ['WaystoneAddressMissing', 'waystone-live-no-address'],
+    ['WaystoneAmountInvalid', 'waystone-live-amount-invalid'],
+    ['WaystonePrepareNotFound', 'waystone-live-prepare-expired'],
     ['WaystoneDestinationInvalid', 'waystone-live-destination-invalid'],
     ['WaystoneInsufficientFunds', 'waystone-live-insufficient-funds'],
     ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],

@@ -115,8 +115,11 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystonePrepareUsed',
       'WaystoneTransactionMismatch',
       'WaystoneWitnessInvalid',
+      'WaystoneAddressMissing',
+      'WaystoneAmountInvalid',
+      'WaystonePrepareNotFound',
     ];
-    expect(codes).toHaveLength(14);
+    expect(codes).toHaveLength(17);
     const config: WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { [feature]: true },
