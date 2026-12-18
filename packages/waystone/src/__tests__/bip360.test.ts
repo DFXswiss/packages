@@ -16,9 +16,9 @@ import {
   type P2mrPrevout,
   type P2mrTreeNode,
 } from '../index';
-import { p2mrSigMsg } from '../waystone/p2mr-spend';
-import { bytesToHex, hexToBytes } from '../util/bytes';
-import { WalletError } from '../util/errors';
+import { p2mrSigMsg } from '../p2mr-spend';
+import { bytesToHex, hexToBytes } from '../bytes';
+import { WaystoneError } from '../errors';
 
 // The BIP-360 vectors, unchanged (fixtures/bip360/README.md). Through the package root, as a consumer uses it.
 const FIXTURES = join(__dirname, 'fixtures', 'bip360');
@@ -96,7 +96,7 @@ function errorCode(run: () => unknown): string | undefined {
   try {
     run();
   } catch (error) {
-    return (error as WalletError).code;
+    return (error as WaystoneError).code;
   }
   return undefined;
 }

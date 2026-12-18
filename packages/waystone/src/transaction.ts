@@ -1,5 +1,5 @@
-import { concatBytes } from '../util/bytes';
-import { WalletError } from '../util/errors';
+import { concatBytes } from './bytes';
+import { WaystoneError } from './errors';
 import { compactSize } from './p2mr';
 
 /**
@@ -82,8 +82,8 @@ class Reader {
   }
 }
 
-function invalid(): WalletError {
-  return new WalletError('p2mr-invalid-transaction');
+function invalid(): WaystoneError {
+  return new WaystoneError('p2mr-invalid-transaction');
 }
 
 /** Little-endian 32-bit unsigned. */

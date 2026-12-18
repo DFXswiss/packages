@@ -4,17 +4,13 @@ import type {
   WalletWaystoneVerify,
   WalletWaystoneVerifyRequest,
 } from '@dfx.swiss/core';
+import { waystoneRegtestSpend } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
-import {
-  WAYSTONE_UNSUPPORTED,
-  WaystoneRegtestExperiment,
-  waystoneRegtestSpend,
-  type WaystoneRegtestApi,
-  type WalletEnv,
-} from '../index';
+import { WAYSTONE_UNSUPPORTED, WaystoneRegtestExperiment, type WaystoneRegtestApi, type WalletEnv } from '../index';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
-import kat from './fixtures/waystone-regtest-kat.json';
+// The known-answer vector of @dfx.swiss/waystone (computed with the BIP-340 and BIP-360 reference implementations).
+import kat from '../../../waystone/src/__tests__/fixtures/waystone-regtest-kat.json';
 
 // The answer wallet-api gives for the key of the known-answer vector, written from the vector of the reference
 // implementations, not from the package's own code.
@@ -66,17 +62,6 @@ async function runError(experiment: WaystoneRegtestExperiment): Promise<WalletEr
   }
   throw new Error('expected the run to fail');
 }
-
-describe('Waystone regtest spend', () => {
-  it('is the known-answer vector of the reference implementations', () => {
-    const spend = waystoneRegtestSpend(hexToBytes(kat.publicKey));
-    expect(bytesToHex(spend.tree.merkleRoot)).toBe(kat.merkleRoot);
-    expect(spend.address).toBe(kat.address);
-    expect(bytesToHex(spend.scriptPubKey)).toBe(kat.scriptPubKey);
-    expect(bytesToHex(spend.sigHash)).toBe(kat.sigHash);
-    expect(spend.tree.leaves.map((leaf) => bytesToHex(leaf.script))).toEqual(kat.leaves.map((leaf) => leaf.script));
-  });
-});
 
 describe('WaystoneRegtestExperiment', () => {
   it('signs only what it computed itself, checks both witnesses on the device and at wallet-api, and wipes the key', async () => {

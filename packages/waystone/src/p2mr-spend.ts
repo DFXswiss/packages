@@ -1,7 +1,7 @@
 import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
-import { concatBytes, equalBytes } from '../util/bytes';
-import { WalletError } from '../util/errors';
+import { concatBytes, equalBytes } from './bytes';
+import { WaystoneError } from './errors';
 import { p2mrLeafHash, p2mrRootFromControlBlock, p2mrWitnessProgram, TAPSCRIPT_LEAF_VERSION, taggedHash } from './p2mr';
 import { RawTx, u32le, u64le, varBytes } from './transaction';
 
@@ -75,14 +75,15 @@ export function p2mrSigMsg({
   annex,
   keyVersion = 0x00,
 }: P2mrSigMsgInput): Uint8Array {
-  if (!VALID_HASH_TYPES.includes(hashType)) throw new WalletError('p2mr-invalid-hash-type');
-  if (prevouts.length !== tx.inputs.length) throw new WalletError('p2mr-invalid-prevouts');
+  if (!VALID_HASH_TYPES.includes(hashType)) throw new WaystoneError('p2mr-invalid-hash-type');
+  if (prevouts.length !== tx.inputs.length) throw new WaystoneError('p2mr-invalid-prevouts');
   if (!Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex >= tx.inputs.length) {
-    throw new WalletError('p2mr-invalid-input-index');
+    throw new WaystoneError('p2mr-invalid-input-index');
   }
   const outputType = hashType === 0 ? 0x01 : hashType & 0x03;
   const anyoneCanPay = (hashType & SIGHASH_ANYONECANPAY) !== 0;
-  if (outputType === SIGHASH_SINGLE && inputIndex >= tx.outputs.length) throw new WalletError('p2mr-invalid-hash-type');
+  if (outputType === SIGHASH_SINGLE && inputIndex >= tx.outputs.length)
+    throw new WaystoneError('p2mr-invalid-hash-type');
 
   const parts: Uint8Array[] = [Uint8Array.of(0x00, hashType), u32le(tx.version), u32le(tx.lockTime)];
   if (!anyoneCanPay) {
@@ -128,7 +129,7 @@ export function checksigLeafKey(script: Uint8Array): Uint8Array | undefined {
 
 /** `<key> OP_CHECKSIG` for an x-only key. */
 export function checksigLeafScript(xOnlyKey: Uint8Array): Uint8Array {
-  if (xOnlyKey.length !== 32) throw new WalletError('p2mr-invalid-key');
+  if (xOnlyKey.length !== 32) throw new WaystoneError('p2mr-invalid-key');
   return concatBytes(Uint8Array.of(0x20), xOnlyKey, Uint8Array.of(0xac));
 }
 
@@ -186,9 +187,9 @@ export function checkP2mrWitness(
   prevouts: readonly P2mrPrevout[],
   execute: P2mrLeafExecutor,
 ): P2mrSpendCheck {
-  if (prevouts.length !== tx.inputs.length) throw new WalletError('p2mr-invalid-prevouts');
+  if (prevouts.length !== tx.inputs.length) throw new WaystoneError('p2mr-invalid-prevouts');
   if (!Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex >= tx.inputs.length) {
-    throw new WalletError('p2mr-invalid-input-index');
+    throw new WaystoneError('p2mr-invalid-input-index');
   }
   const program = p2mrWitnessProgram(prevouts[inputIndex].script);
   if (!program) return fail('not-p2mr-output');

@@ -396,55 +396,28 @@ export type {
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
 
-// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`): BIP-360 only, no broadcast.
-export { P2MR_SPEC, WAYSTONE_PROPOSAL_URL, WAYSTONE_UNSUPPORTED } from './waystone/sources';
-export type { WaystoneUnsupported, WaystoneUnsupportedPart } from './waystone/sources';
-export {
-  P2MR_MAX_DEPTH,
-  P2MR_WITNESS_VERSION,
-  TAPSCRIPT_LEAF_VERSION,
-  decodeP2mrAddress,
-  p2mrAddress,
-  p2mrLeafHash,
-  p2mrOutput,
-  p2mrScriptPubKey,
-  p2mrTree,
-  verifyP2mrControlBlock,
-} from './waystone/p2mr';
-export type { P2mrLeaf, P2mrLeafInput, P2mrTree, P2mrTreeNode } from './waystone/p2mr';
-export { checkP2mrInput, p2mrSigHash, signP2mrChecksigLeaf } from './waystone/p2mr-spend';
-export type { P2mrPrevout, P2mrSpendCheck, P2mrSpendError, P2mrSigMsgInput } from './waystone/p2mr-spend';
-export { parseRawTx, serializeRawTx } from './waystone/transaction';
-export type { RawTx, RawTxInput, RawTxOutput } from './waystone/transaction';
-export { WaystoneRegtestExperiment, waystoneRegtestSpend } from './waystone/regtest-experiment';
-// EXPERIMENTAL offline Waystone signing demo: assumed leaf version, flags and secp521r1 scheme; no interoperability.
-export {
-  WAYSTONE_DEMO_ASSUMPTIONS,
-  WAYSTONE_DEMO_HASH_TYPE,
-  WAYSTONE_DEMO_KEY_TYPES,
-  WAYSTONE_DEMO_LEAF_VERSION,
-  checkWaystoneDemoInput,
-  parseWaystoneDemoLeaf,
-  runWaystoneOfflineDemo,
-  waystoneDemoLeafScript,
-} from './waystone/demo/offline-demo';
-export type {
-  WaystoneDemoKeyType,
-  WaystoneDemoKeyTypeInfo,
-  WaystoneDemoOptions,
-  WaystoneDemoReport,
-} from './waystone/demo/offline-demo';
-export {
-  P521_DEMO_PUBLIC_KEY_BYTES,
-  P521_DEMO_SIGNATURE_BYTES,
-  p521DemoPublicKey,
-  p521DemoSign,
-  p521DemoVerify,
-} from './waystone/demo/p521-schnorr';
+// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
+// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
+// are re-exported from it so an app needs only this package.
+export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
 export type {
   WaystoneCheck,
   WaystoneRegtestApi,
   WaystoneRegtestExperimentDeps,
   WaystoneRegtestReport,
-  WaystoneRegtestSpend,
 } from './waystone/regtest-experiment';
+export { runWaystoneOfflineDemo } from './waystone/offline-demo';
+export type { WaystoneDemoOptions } from './waystone/offline-demo';
+export {
+  P2MR_SPEC,
+  WAYSTONE_DEMO_ASSUMPTIONS,
+  WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_UNSUPPORTED,
+} from '@dfx.swiss/waystone';
+export type {
+  WaystoneDemoKeyType,
+  WaystoneDemoReport,
+  WaystoneUnsupported,
+  WaystoneUnsupportedPart,
+} from '@dfx.swiss/waystone';

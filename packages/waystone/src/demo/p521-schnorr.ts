@@ -3,8 +3,8 @@ import { p521 } from '@noble/curves/p521';
 import { sha256 } from '@noble/hashes/sha2';
 import { shake256 } from '@noble/hashes/sha3';
 import { randomBytes } from '@noble/hashes/utils';
-import { concatBytes, utf8ToBytes } from '../../util/bytes';
-import { WalletError } from '../../util/errors';
+import { concatBytes, utf8ToBytes } from '../bytes';
+import { WaystoneError } from '../errors';
 
 /**
  * EXPERIMENTAL DEMO, NOT A STANDARD. A Schnorr signature over secp521r1 (P-521) shaped like BIP-340, for the offline
@@ -59,9 +59,9 @@ function multiply(point: InstanceType<typeof Point>, scalar: bigint): InstanceTy
 }
 
 function secretScalar(secretKey: Uint8Array): bigint {
-  if (secretKey.length !== P521_DEMO_SECRET_KEY_BYTES) throw new WalletError('p521-demo-invalid-key');
+  if (secretKey.length !== P521_DEMO_SECRET_KEY_BYTES) throw new WaystoneError('p521-demo-invalid-key');
   const d = bytesToNumberBE(secretKey);
-  if (d === 0n || d >= N) throw new WalletError('p521-demo-invalid-key');
+  if (d === 0n || d >= N) throw new WaystoneError('p521-demo-invalid-key');
   return d;
 }
 
@@ -82,9 +82,9 @@ export function packP521DemoSignature(r: bigint, s: bigint): Uint8Array {
 
 /** Signs a 32-byte message; `auxRand` defaults to fresh randomness. */
 export function p521DemoSign(message: Uint8Array, secretKey: Uint8Array, auxRand?: Uint8Array): Uint8Array {
-  if (message.length !== 32) throw new WalletError('p521-demo-invalid-message');
+  if (message.length !== 32) throw new WaystoneError('p521-demo-invalid-message');
   const aux = auxRand ?? randomBytes(32);
-  if (aux.length !== 32) throw new WalletError('p521-demo-invalid-aux');
+  if (aux.length !== 32) throw new WaystoneError('p521-demo-invalid-aux');
   const dPrime = secretScalar(secretKey);
   const publicPoint = Point.BASE.multiply(dPrime);
   const d = hasEvenY(publicPoint) ? dPrime : N - dPrime;
@@ -92,7 +92,7 @@ export function p521DemoSign(message: Uint8Array, secretKey: Uint8Array, auxRand
   const t = bytes66(d ^ (taggedShake('WaystoneDemo/P521/aux', aux) & MASK_521));
   const kPrime = taggedShake('WaystoneDemo/P521/nonce', t, px, message) % N;
   /* istanbul ignore next -- a zero nonce needs a SHAKE256 output that is a multiple of n */
-  if (kPrime === 0n) throw new WalletError('p521-demo-nonce');
+  if (kPrime === 0n) throw new WaystoneError('p521-demo-nonce');
   const noncePoint = Point.BASE.multiply(kPrime);
   const k = hasEvenY(noncePoint) ? kPrime : N - kPrime;
   const r = noncePoint.toAffine().x;

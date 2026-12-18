@@ -1,9 +1,17 @@
 import { schnorr } from '@noble/curves/secp256k1';
 import { bech32m } from '@scure/base';
-import type { BitcoinNetwork } from '../config/environment';
-import { BITCOIN_HRP } from '../derivation/bitcoin-keys';
-import { concatBytes, equalBytes } from '../util/bytes';
-import { WalletError } from '../util/errors';
+import { concatBytes, equalBytes } from './bytes';
+import { WaystoneError } from './errors';
+
+/** The Bitcoin networks a P2MR address can name. */
+export type BitcoinNetwork = 'mainnet' | 'testnet4' | 'regtest';
+
+/** The bech32m human-readable part of each network. */
+export const BITCOIN_HRP: Readonly<Record<BitcoinNetwork, string>> = Object.freeze({
+  mainnet: 'bc',
+  testnet4: 'tb',
+  regtest: 'bcrt',
+});
 
 /**
  * Pay-to-Merkle-Root (BIP-360 v0.13.0, see `sources.ts`): a SegWit version 2 output whose 32-byte witness program is
@@ -50,11 +58,11 @@ export function taggedHash(tag: string, ...messages: Uint8Array[]): Uint8Array {
 
 /** Bitcoin CompactSize of `n`. */
 export function compactSize(n: number): Uint8Array {
-  if (!Number.isSafeInteger(n) || n < 0) throw new WalletError('p2mr-invalid-length');
+  if (!Number.isSafeInteger(n) || n < 0) throw new WaystoneError('p2mr-invalid-length');
   if (n < 0xfd) return Uint8Array.of(n);
   if (n <= 0xffff) return Uint8Array.of(0xfd, n & 0xff, n >>> 8);
   if (n <= 0xffffffff) return Uint8Array.of(0xfe, n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, n >>> 24);
-  throw new WalletError('p2mr-invalid-length');
+  throw new WaystoneError('p2mr-invalid-length');
 }
 
 /** Whether `leafVersion` is a byte with its low bit clear, as BIP-341 requires of a leaf version. */
@@ -69,7 +77,7 @@ export function isLeafVersion(leafVersion: unknown): leafVersion is number {
 
 /** `hash_TapLeaf(leafVersion || compact_size(len(script)) || script)`. */
 export function p2mrLeafHash(leafVersion: number, script: Uint8Array): Uint8Array {
-  if (!isLeafVersion(leafVersion)) throw new WalletError('p2mr-invalid-leaf-version');
+  if (!isLeafVersion(leafVersion)) throw new WaystoneError('p2mr-invalid-leaf-version');
   return taggedHash('TapLeaf', Uint8Array.of(leafVersion), compactSize(script.length), script);
 }
 
@@ -89,9 +97,9 @@ interface BuiltNode {
 }
 
 function buildNode(node: P2mrTreeNode, depth: number): BuiltNode {
-  if (depth > P2MR_MAX_DEPTH) throw new WalletError('p2mr-tree-too-deep');
+  if (depth > P2MR_MAX_DEPTH) throw new WaystoneError('p2mr-tree-too-deep');
   if (Array.isArray(node)) {
-    if (node.length !== 2) throw new WalletError('p2mr-invalid-tree');
+    if (node.length !== 2) throw new WaystoneError('p2mr-invalid-tree');
     const left = buildNode(node[0], depth + 1);
     const right = buildNode(node[1], depth + 1);
     return {
@@ -103,14 +111,14 @@ function buildNode(node: P2mrTreeNode, depth: number): BuiltNode {
     };
   }
   const leaf = node as P2mrLeafInput;
-  if (!(leaf?.script instanceof Uint8Array)) throw new WalletError('p2mr-invalid-tree');
+  if (!(leaf?.script instanceof Uint8Array)) throw new WaystoneError('p2mr-invalid-tree');
   const leafHash = p2mrLeafHash(leaf.leafVersion, leaf.script);
   return { hash: leafHash, leaves: [{ leaf, leafHash, path: [] }] };
 }
 
 /** Builds a script tree: its Merkle root and every leaf with its control block. */
 export function p2mrTree(tree: P2mrTreeNode): P2mrTree {
-  if (tree === null || tree === undefined) throw new WalletError('p2mr-empty-tree');
+  if (tree === null || tree === undefined) throw new WaystoneError('p2mr-empty-tree');
   const built = buildNode(tree, 0);
   return {
     merkleRoot: built.hash,
@@ -128,13 +136,13 @@ export function p2mrTree(tree: P2mrTreeNode): P2mrTree {
  * refused (`p2mr-internal-key`), and so is one without a tree (`p2mr-empty-tree`).
  */
 export function p2mrOutput(input: { scriptTree: P2mrTreeNode | null; internalPubkey?: unknown }): P2mrTree {
-  if (input.internalPubkey !== undefined && input.internalPubkey !== null) throw new WalletError('p2mr-internal-key');
+  if (input.internalPubkey !== undefined && input.internalPubkey !== null) throw new WaystoneError('p2mr-internal-key');
   return p2mrTree(input.scriptTree as P2mrTreeNode);
 }
 
 /** `OP_2 OP_PUSHBYTES_32 <merkleRoot>`. */
 export function p2mrScriptPubKey(merkleRoot: Uint8Array): Uint8Array {
-  if (merkleRoot.length !== 32) throw new WalletError('p2mr-invalid-root');
+  if (merkleRoot.length !== 32) throw new WaystoneError('p2mr-invalid-root');
   return concatBytes(Uint8Array.of(0x52, 0x20), merkleRoot);
 }
 
@@ -146,7 +154,7 @@ export function p2mrWitnessProgram(scriptPubKey: Uint8Array): Uint8Array | undef
 
 /** The bech32m address of a P2MR output (`bc1z`, `tb1z`, `bcrt1z`). */
 export function p2mrAddress(merkleRoot: Uint8Array, network: BitcoinNetwork): string {
-  if (merkleRoot.length !== 32) throw new WalletError('p2mr-invalid-root');
+  if (merkleRoot.length !== 32) throw new WaystoneError('p2mr-invalid-root');
   return bech32m.encode(BITCOIN_HRP[network], [P2MR_WITNESS_VERSION, ...bech32m.toWords(merkleRoot)]);
 }
 
@@ -156,17 +164,17 @@ export function decodeP2mrAddress(address: string): { network: BitcoinNetwork; m
   try {
     decoded = bech32m.decode(address as `${string}1${string}`);
   } catch (cause) {
-    throw new WalletError('p2mr-invalid-address', undefined, { cause });
+    throw new WaystoneError('p2mr-invalid-address', undefined, { cause });
   }
   const network = (Object.keys(BITCOIN_HRP) as BitcoinNetwork[]).find((key) => BITCOIN_HRP[key] === decoded.prefix);
-  if (!network || decoded.words[0] !== P2MR_WITNESS_VERSION) throw new WalletError('p2mr-invalid-address');
+  if (!network || decoded.words[0] !== P2MR_WITNESS_VERSION) throw new WaystoneError('p2mr-invalid-address');
   let merkleRoot: Uint8Array;
   try {
     merkleRoot = bech32m.fromWords(decoded.words.slice(1));
   } catch (cause) {
-    throw new WalletError('p2mr-invalid-address', undefined, { cause });
+    throw new WaystoneError('p2mr-invalid-address', undefined, { cause });
   }
-  if (merkleRoot.length !== 32) throw new WalletError('p2mr-invalid-address');
+  if (merkleRoot.length !== 32) throw new WaystoneError('p2mr-invalid-address');
   return { network, merkleRoot };
 }
 

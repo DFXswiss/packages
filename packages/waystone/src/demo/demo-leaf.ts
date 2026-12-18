@@ -1,14 +1,12 @@
 import { schnorr } from '@noble/curves/secp256k1';
-import { isRegtestAllowed, type WalletEnv } from '../../config/environment';
-import { bytesToHex, concatBytes, wipeBytes } from '../../util/bytes';
-import { WalletError } from '../../util/errors';
+import { bytesToHex, concatBytes } from '../bytes';
+import { WaystoneError } from '../errors';
 import type { P2mrLeafInput } from '../p2mr';
 import { checkP2mrWitness, type P2mrLeafExecutor, type P2mrSpendCheck } from '../p2mr-spend';
-import { CSV_144_DROP, syntheticRegtestSpend, type WaystoneRegtestSpend } from '../regtest-experiment';
+import { CSV_144_DROP, syntheticRegtestSpend, type WaystoneRegtestSpend } from '../regtest-spend';
 import type { RawTx } from '../transaction';
 import {
   p521DemoPublicKey,
-  p521DemoRandomSecretKey,
   p521DemoSign,
   p521DemoVerify,
   P521_DEMO_PUBLIC_KEY_BYTES,
@@ -23,8 +21,9 @@ import {
  * (`WAYSTONE_DEMO_ASSUMPTIONS`) so the shape of a Waystone spend can be shown end to end on the device: it builds a
  * P2MR output with such a leaf over synthetic keys, signs a synthetic regtest spend and checks it.
  *
- * It is offline (no request at all), regtest only (PRD refused), uses fresh CSPRNG keys that are zeroed after the run,
- * and makes no claim of interoperability or consensus: the result means only that this demo agrees with itself.
+ * It is offline (no request at all), builds regtest addresses only, takes synthetic keys from its caller (the caller
+ * makes them from the CSPRNG and zeroes them), and makes no claim of interoperability or consensus: the result means
+ * only that this demo agrees with itself.
  * SHRINCS and every key type that contains it are not part of the demo (no implementation in this package).
  */
 
@@ -84,7 +83,7 @@ function pushData(data: Uint8Array): Uint8Array {
 /** `<flag || publicKey> OP_CHECKSIG` of the demo leaf. */
 export function waystoneDemoLeafScript(keyType: WaystoneDemoKeyType, publicKey: Uint8Array): Uint8Array {
   const info = WAYSTONE_DEMO_KEY_TYPES[keyType];
-  if (publicKey.length !== info.publicKeyBytes) throw new WalletError('waystone-demo-invalid-key');
+  if (publicKey.length !== info.publicKeyBytes) throw new WaystoneError('waystone-demo-invalid-key');
   return concatBytes(pushData(concatBytes(Uint8Array.of(info.flag), publicKey)), Uint8Array.of(0xac));
 }
 
@@ -138,13 +137,12 @@ export function checkWaystoneDemoInput(
   return checkP2mrWitness(tx, inputIndex, prevouts, executeWaystoneDemoLeaf);
 }
 
-export interface WaystoneDemoOptions {
-  env: WalletEnv;
-  regtestEnvs?: readonly WalletEnv[];
+export interface WaystoneDemoKeys {
   keyType: WaystoneDemoKeyType;
-  /** Sources of the synthetic keys; tests only. Default: the CSPRNG. */
-  randomSecp256k1Key?: () => Uint8Array;
-  randomSecp521r1Key?: () => Uint8Array;
+  /** 32-byte synthetic secp256k1 secret key; used only by the hybrid key type. */
+  secp256k1SecretKey: Uint8Array;
+  /** 66-byte synthetic secp521r1 secret key. */
+  secp521r1SecretKey: Uint8Array;
 }
 
 export interface WaystoneDemoReport {
@@ -173,66 +171,63 @@ function result(check: { valid: boolean; error?: string }): { valid: boolean; er
   return check.valid ? { valid: true } : { valid: false, error: check.error };
 }
 
-/** Runs the offline demo once: synthetic keys, a demo leaf, a signed synthetic regtest spend, its check and negatives. */
-export function runWaystoneOfflineDemo(options: WaystoneDemoOptions): WaystoneDemoReport {
-  if (!isRegtestAllowed(options.env, options.regtestEnvs)) throw new WalletError('waystone-regtest-unavailable');
-  const info = WAYSTONE_DEMO_KEY_TYPES[options.keyType];
-  if (!info) throw new WalletError('waystone-demo-invalid-key-type');
-  const k1Secret = (options.randomSecp256k1Key ?? schnorr.utils.randomPrivateKey)();
-  const p521Secret = (options.randomSecp521r1Key ?? p521DemoRandomSecretKey)();
-  try {
-    const p521Public = p521DemoPublicKey(p521Secret);
-    const publicKey =
-      info.keyType === 'secp521r1' ? p521Public : concatBytes(schnorr.getPublicKey(k1Secret), p521Public);
-    const script = waystoneDemoLeafScript(info.keyType, publicKey);
-    const leaves: [P2mrLeafInput, P2mrLeafInput] = [
-      { script, leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
-      { script: concatBytes(CSV_144_DROP, script), leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
-    ];
-    const spend = syntheticRegtestSpend(leaves, WAYSTONE_DEMO_HASH_TYPE, info.flag);
-    const p521Signature = p521DemoSign(spend.sigHash, p521Secret);
-    const signatureData =
-      info.keyType === 'secp521r1' ? p521Signature : concatBytes(schnorr.sign(spend.sigHash, k1Secret), p521Signature);
-    const signature = concatBytes(signatureData, Uint8Array.of(WAYSTONE_DEMO_HASH_TYPE));
-    const leaf = spend.tree.leaves[0];
-    const check = (witness: Uint8Array[]) =>
-      result(checkWaystoneDemoInput({ ...spend.tx, inputs: [{ ...spend.tx.inputs[0], witness }] }, 0, spend.prevouts));
-    const flipped = (index: number) => {
-      const copy = signature.slice();
-      copy[index] ^= 0x01;
-      return copy;
-    };
-    const badPath = leaf.controlBlock.slice();
-    badPath[1] ^= 0x01;
-    const negatives: [string, Uint8Array[]][] = [
-      ['tampered secp521r1 signature', [flipped(signature.length - 2), leaf.script, leaf.controlBlock]],
-      ['other hash type', [concatBytes(signatureData, Uint8Array.of(0x02)), leaf.script, leaf.controlBlock]],
-      ['truncated signature', [signature.subarray(1), leaf.script, leaf.controlBlock]],
-      ['tampered Merkle path', [signature, leaf.script, badPath]],
-    ];
-    if (info.keyType === 'secp256k1+secp521r1') {
-      negatives.unshift(['tampered secp256k1 signature', [flipped(0), leaf.script, leaf.controlBlock]]);
-    }
-    return {
-      label: 'experimental-offline-demo',
-      interoperable: false,
-      consensus: false,
-      broadcast: false,
-      network: 'regtest',
-      keyType: info.keyType,
-      flag: info.flag,
-      leafVersion: WAYSTONE_DEMO_LEAF_VERSION,
-      publicKeyBytes: info.publicKeyBytes,
-      signatureBytes: info.signatureBytes,
-      address: spend.address,
-      merkleRoot: bytesToHex(spend.tree.merkleRoot),
-      sigHash: bytesToHex(spend.sigHash),
-      witness: [signature, leaf.script, leaf.controlBlock].map(bytesToHex),
-      check: check([signature, leaf.script, leaf.controlBlock]),
-      negatives: negatives.map(([name, witness]) => ({ name, ...check(witness) })),
-      assumptions: WAYSTONE_DEMO_ASSUMPTIONS,
-    };
-  } finally {
-    wipeBytes(k1Secret, p521Secret);
+/**
+ * Signs the synthetic regtest spend of a demo leaf with the given synthetic keys and checks it and a set of changed
+ * witnesses. It neither makes nor keeps keys; the caller owns them.
+ */
+export function signWaystoneDemo(keys: WaystoneDemoKeys): WaystoneDemoReport {
+  const info = WAYSTONE_DEMO_KEY_TYPES[keys.keyType];
+  if (!info) throw new WaystoneError('waystone-demo-invalid-key-type');
+  const k1Secret = keys.secp256k1SecretKey;
+  const p521Secret = keys.secp521r1SecretKey;
+  const p521Public = p521DemoPublicKey(p521Secret);
+  const publicKey = info.keyType === 'secp521r1' ? p521Public : concatBytes(schnorr.getPublicKey(k1Secret), p521Public);
+  const script = waystoneDemoLeafScript(info.keyType, publicKey);
+  const leaves: [P2mrLeafInput, P2mrLeafInput] = [
+    { script, leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
+    { script: concatBytes(CSV_144_DROP, script), leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
+  ];
+  const spend = syntheticRegtestSpend(leaves, WAYSTONE_DEMO_HASH_TYPE, info.flag);
+  const p521Signature = p521DemoSign(spend.sigHash, p521Secret);
+  const signatureData =
+    info.keyType === 'secp521r1' ? p521Signature : concatBytes(schnorr.sign(spend.sigHash, k1Secret), p521Signature);
+  const signature = concatBytes(signatureData, Uint8Array.of(WAYSTONE_DEMO_HASH_TYPE));
+  const leaf = spend.tree.leaves[0];
+  const check = (witness: Uint8Array[]) =>
+    result(checkWaystoneDemoInput({ ...spend.tx, inputs: [{ ...spend.tx.inputs[0], witness }] }, 0, spend.prevouts));
+  const flipped = (index: number) => {
+    const copy = signature.slice();
+    copy[index] ^= 0x01;
+    return copy;
+  };
+  const badPath = leaf.controlBlock.slice();
+  badPath[1] ^= 0x01;
+  const negatives: [string, Uint8Array[]][] = [
+    ['tampered secp521r1 signature', [flipped(signature.length - 2), leaf.script, leaf.controlBlock]],
+    ['other hash type', [concatBytes(signatureData, Uint8Array.of(0x02)), leaf.script, leaf.controlBlock]],
+    ['truncated signature', [signature.subarray(1), leaf.script, leaf.controlBlock]],
+    ['tampered Merkle path', [signature, leaf.script, badPath]],
+  ];
+  if (info.keyType === 'secp256k1+secp521r1') {
+    negatives.unshift(['tampered secp256k1 signature', [flipped(0), leaf.script, leaf.controlBlock]]);
   }
+  return {
+    label: 'experimental-offline-demo',
+    interoperable: false,
+    consensus: false,
+    broadcast: false,
+    network: 'regtest',
+    keyType: info.keyType,
+    flag: info.flag,
+    leafVersion: WAYSTONE_DEMO_LEAF_VERSION,
+    publicKeyBytes: info.publicKeyBytes,
+    signatureBytes: info.signatureBytes,
+    address: spend.address,
+    merkleRoot: bytesToHex(spend.tree.merkleRoot),
+    sigHash: bytesToHex(spend.sigHash),
+    witness: [signature, leaf.script, leaf.controlBlock].map(bytesToHex),
+    check: check([signature, leaf.script, leaf.controlBlock]),
+    negatives: negatives.map(([name, witness]) => ({ name, ...check(witness) })),
+    assumptions: WAYSTONE_DEMO_ASSUMPTIONS,
+  };
 }

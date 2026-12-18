@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "@typescript-eslint/no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@dfx.swiss/*", "react", "react-dom"],
+            "message": "@dfx.swiss/waystone stays independent of the other DFX packages and of React."
+          }
+        ]
+      }
+    ]
+  }
+}

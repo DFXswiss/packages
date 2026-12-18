@@ -300,39 +300,24 @@ What it does (`WaystoneRegtestExperiment.run()`):
 2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
    x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
    0xc0) and an unsigned spend of a synthetic output that is not on any chain.
-3. The device computes all of it itself (`waystoneRegtestSpend`) and signs only when wallet-api's answer is exactly
-   that; otherwise it signs nothing (`waystone-prepare-mismatch`).
-4. It checks its witness and a witness with a tampered signature with `checkP2mrInput`, and has wallet-api check both
-   with its own implementation (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
+3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
+   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
+4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
+   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
    it.
 
-`checkP2mrInput` follows BIP-360 "Script Validation" but executes only `<key> OP_CHECKSIG` under leaf version 0xc0. Every
-other leaf version and script is refused (`unsupported-leaf-version`, `unsupported-script`) instead of judged. The
-signature message is the one of BIP-341 with the BIP-342 extension, as BIP-360 prescribes.
+`runWaystoneOfflineDemo({ env, keyType })` is the wallet's entry to the experimental offline Waystone signing demo
+(`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or consensus
+claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it admits only environments with regtest, makes fresh synthetic keys
+from the CSPRNG for each run and zeroes them afterwards; it makes no request.
 
-Not part of the specified path (`WAYSTONE_UNSUPPORTED`): the Waystone leaf type and its key-type prefix bytes, secp521r1
-Schnorr, SHRINCS, hybrid keys, and anything that would claim consensus support. The proposal does not specify them
-with test vectors yet; `checkP2mrInput` and wallet-api refuse them. Only the offline demo below shows them, under
-stated assumptions.
-
-### Experimental offline signing demo
-
-`runWaystoneOfflineDemo({ env, keyType })` shows the shape of a Waystone spend where the proposal has no rules yet. It is
-labelled `experimental-offline-demo` and reports `interoperable: false` and `consensus: false`: it agrees only with
-itself. It makes no request, runs only where regtest is admitted (never on PRD), and uses fresh CSPRNG keys that are
-zeroed after the run. Key types: `secp521r1` and `secp256k1+secp521r1`; SHRINCS is not part of it. Its assumptions are
-listed in `WAYSTONE_DEMO_ASSUMPTIONS`: leaf version 0xc2 (CHECKSIGMUX draft), placeholder prefix bytes 0xa1 and 0xa3, a
-BIP-340-shaped Schnorr over P-521 with SHAKE256 tagged hashes and 131-byte signatures (`p521DemoSign`,
-`p521DemoVerify`; no standard), hybrid signatures as the BIP-340 signature followed by the P-521 one over the same
-signature hash, and `key_version` set to the prefix byte. Each run checks its witness and a set of changed witnesses
-(tampered signatures, another hash type, a truncated signature, a tampered Merkle path), which must all be refused.
+All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
+([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
+(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
 
 Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
-`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`.
-
-Test vectors: `src/__tests__/fixtures/bip360/` holds the BIP-360 vectors unchanged (their SHA-256 is pinned), and
-`src/__tests__/fixtures/waystone-regtest-kat.json` a known-answer vector of the experiment that
-`scripts/kat/waystone-regtest.py` computes with the BIP-340 and BIP-360 reference implementations.
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
+`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
 
 ## Passkey wallet on wallet-api
 

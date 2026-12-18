@@ -16,19 +16,19 @@ import {
   type P2mrTreeNode,
   type RawTx,
 } from '../index';
-import { compactSize, isLeafVersion, p2mrRootFromControlBlock, p2mrWitnessProgram } from '../waystone/p2mr';
-import { checksigLeafKey, checksigLeafScript, p2mrSigMsg } from '../waystone/p2mr-spend';
-import { MAX_RAW_TX_BYTES, u64le } from '../waystone/transaction';
-import { bytesToHex, concatBytes, hexToBytes } from '../util/bytes';
-import { WalletError } from '../util/errors';
+import { compactSize, isLeafVersion, p2mrRootFromControlBlock, p2mrWitnessProgram } from '../p2mr';
+import { checksigLeafKey, checksigLeafScript, p2mrSigMsg } from '../p2mr-spend';
+import { MAX_RAW_TX_BYTES, u64le } from '../transaction';
+import { bytesToHex, concatBytes, hexToBytes } from '../bytes';
+import { WaystoneError } from '../errors';
 import kat from './fixtures/waystone-regtest-kat.json';
 
 function code(run: () => unknown): string | undefined {
   try {
     run();
   } catch (error) {
-    expect(error).toBeInstanceOf(WalletError);
-    return (error as WalletError).code;
+    expect(error).toBeInstanceOf(WaystoneError);
+    return (error as WaystoneError).code;
   }
   return undefined;
 }
