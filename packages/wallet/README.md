@@ -284,6 +284,43 @@ plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account 
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
 `Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
 
+## Waystone / P2MR regtest experiment
+
+An experiment with the output type of the Waystone proposal
+([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
+BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
+wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
+environment that admits regtest; PRD is refused in code whatever the lists say.
+
+What it does (`WaystoneRegtestExperiment.run()`):
+
+1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
+   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
+   a PRF session run it alike.
+2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
+   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
+   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
+3. The device computes all of it itself (`waystoneRegtestSpend`) and signs only when wallet-api's answer is exactly
+   that; otherwise it signs nothing (`waystone-prepare-mismatch`).
+4. It checks its witness and a witness with a tampered signature with `checkP2mrInput`, and has wallet-api check both
+   with its own implementation (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
+   it.
+
+`checkP2mrInput` follows BIP-360 "Script Validation" but executes only `<key> OP_CHECKSIG` under leaf version 0xc0. Every
+other leaf version and script is refused (`unsupported-leaf-version`, `unsupported-script`) instead of judged. The
+signature message is the one of BIP-341 with the BIP-342 extension, as BIP-360 prescribes.
+
+Not implemented, on purpose (`WAYSTONE_UNSUPPORTED`): the Waystone leaf type and its key-type prefix bytes, secp521r1
+Schnorr, SHRINCS, hybrid keys, and anything that would claim consensus support. The proposal does not specify them
+with test vectors yet; the experiment refuses them instead of guessing.
+
+Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`.
+
+Test vectors: `src/__tests__/fixtures/bip360/` holds the BIP-360 vectors unchanged (their SHA-256 is pinned), and
+`src/__tests__/fixtures/waystone-regtest-kat.json` a known-answer vector of the experiment that
+`scripts/kat/waystone-regtest.py` computes with the BIP-340 and BIP-360 reference implementations.
+
 ## Passkey wallet on wallet-api
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).

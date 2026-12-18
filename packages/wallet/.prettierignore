@@ -1,0 +1,2 @@
+# The BIP-360 test vectors are kept byte for byte as published (their SHA-256 is pinned in waystone-bip360.test.ts).
+src/__tests__/fixtures/bip360/

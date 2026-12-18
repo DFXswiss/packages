@@ -24,6 +24,10 @@ import {
   WalletSeedState,
   WalletSettings,
   WalletSettingsRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -231,6 +235,10 @@ export interface WalletApiInterface {
   getWalletSettings: () => Promise<WalletSettings>;
   /** Changes the display currency (`POST wallet/settings`) and answers the settings after the change. */
   saveWalletSettings: (request: WalletSettingsRequest) => Promise<WalletSettings>;
+  /** The P2MR output and unsigned synthetic spend of the regtest Waystone experiment (switch `waystoneRegtest`). */
+  waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
+  /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
+  waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
   /** The link of the DFX account for the merged history (switch `dfxHistory`). */
   getDfxLink: () => Promise<WalletDfxLink>;
   /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
@@ -596,6 +604,18 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const waystoneRegtestPrepare = useCallback(
+    (request: WalletWaystonePrepareRequest) =>
+      sessionCall<WalletWaystonePrepare>({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneRegtestVerify = useCallback(
+    (request: WalletWaystoneVerifyRequest) =>
+      sessionCall<WalletWaystoneVerify>({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getDfxLink = useCallback(
     () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
     [sessionCall],
@@ -698,6 +718,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       renameWallet,
       getWalletSettings,
       saveWalletSettings,
+      waystoneRegtestPrepare,
+      waystoneRegtestVerify,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -759,6 +781,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       renameWallet,
       getWalletSettings,
       saveWalletSettings,
+      waystoneRegtestPrepare,
+      waystoneRegtestVerify,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,

@@ -103,6 +103,10 @@ import {
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
 } from '../definitions/wallet-api';
 import { Utils } from '../utils';
 import { DfxHttpClient, RequestConfig, ResponseType } from './DfxHttpClient';
@@ -587,6 +591,18 @@ export class WalletApi {
   /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
   async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
     return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
+  }
+
+  // --- Waystone regtest experiment (bearer; switch `waystoneRegtest`) ------------------------------------------
+
+  /** The P2MR output and the unsigned synthetic spend for a disposable key of the device. Regtest only, no broadcast. */
+  async waystoneRegtestPrepare(request: WalletWaystonePrepareRequest, token?: string): Promise<WalletWaystonePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
+  }
+
+  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------

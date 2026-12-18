@@ -395,3 +395,32 @@ export type {
   SdkTransferTarget,
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
+
+// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`): BIP-360 only, no broadcast.
+export { P2MR_SPEC, WAYSTONE_PROPOSAL_URL, WAYSTONE_UNSUPPORTED } from './waystone/sources';
+export type { WaystoneUnsupported, WaystoneUnsupportedPart } from './waystone/sources';
+export {
+  P2MR_MAX_DEPTH,
+  P2MR_WITNESS_VERSION,
+  TAPSCRIPT_LEAF_VERSION,
+  decodeP2mrAddress,
+  p2mrAddress,
+  p2mrLeafHash,
+  p2mrOutput,
+  p2mrScriptPubKey,
+  p2mrTree,
+  verifyP2mrControlBlock,
+} from './waystone/p2mr';
+export type { P2mrLeaf, P2mrLeafInput, P2mrTree, P2mrTreeNode } from './waystone/p2mr';
+export { checkP2mrInput, p2mrSigHash, signP2mrChecksigLeaf } from './waystone/p2mr-spend';
+export type { P2mrPrevout, P2mrSpendCheck, P2mrSpendError, P2mrSigMsgInput } from './waystone/p2mr-spend';
+export { parseRawTx, serializeRawTx } from './waystone/transaction';
+export type { RawTx, RawTxInput, RawTxOutput } from './waystone/transaction';
+export { WaystoneRegtestExperiment, waystoneRegtestSpend } from './waystone/regtest-experiment';
+export type {
+  WaystoneCheck,
+  WaystoneRegtestApi,
+  WaystoneRegtestExperimentDeps,
+  WaystoneRegtestReport,
+  WaystoneRegtestSpend,
+} from './waystone/regtest-experiment';

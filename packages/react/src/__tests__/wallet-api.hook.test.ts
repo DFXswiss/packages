@@ -498,6 +498,20 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await api.saveWalletSettings(request);
     expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
 
+    const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
+    await api.waystoneRegtestPrepare(prepareRequest);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/prepare$/, 'POST', 'Bearer wallet-session', prepareRequest);
+    const verifyRequest: import('../index').WalletWaystoneVerifyRequest = {
+      unsignedTx: '02',
+      prevouts: [{ amountSats: 100000, scriptPubKey: '5220' }],
+      inputIndex: 0,
+      witness: ['00'],
+    };
+    const verified: import('../index').WalletWaystoneVerify = { valid: false, error: 'invalid-signature' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => verified });
+    await expect(api.waystoneRegtestVerify(verifyRequest)).resolves.toEqual(verified);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/verify$/, 'POST', 'Bearer wallet-session', verifyRequest);
+
     const config: import('../index').WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { walletSettings: true, walletNames: true, opaqueHistoryIds: false },

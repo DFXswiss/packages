@@ -144,6 +144,9 @@ export const WalletApiUrl = {
   walletName: (id: string) => `wallet/wallets/${walletSegment(id)}/name`,
   // The settings of the account, its display currency (`walletSettings`).
   settings: 'wallet/settings',
+  // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
+  waystoneRegtestPrepare: 'wallet/waystone/regtest/prepare',
+  waystoneRegtestVerify: 'wallet/waystone/regtest/verify',
   // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
   dfxLink: 'wallet/dfx-link',
   dfxLinkDelete: 'wallet/dfx-link/delete',
@@ -338,6 +341,12 @@ export type WalletApiErrorCode =
   | 'WalletNameNotSupported'
   // Wallet settings (`walletSettings`); a currency other than CHF, EUR or USD answers `CurrencyInvalid`.
   | 'WalletSettingsRateLimited'
+  // The Waystone regtest experiment (`waystoneRegtest`): 400 for a public key that is no BIP-340 x-only key or a
+  // malformed verify request, 429 for the per-account budget, 403 where the environment serves no `BitcoinRegtest`.
+  | 'WaystonePublicKeyInvalid'
+  | 'WaystoneRequestInvalid'
+  | 'WaystoneRateLimited'
+  | 'WaystoneRegtestUnavailable'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'
   | 'DfxLinkActive'
@@ -655,7 +664,9 @@ export type WalletFeatureName =
   | 'ultra'
   | 'walletManagement'
   | 'walletNames'
-  | 'walletSettings';
+  | 'walletSettings'
+  // The regtest-only Waystone/P2MR experiment for passkey wallets (`/wallet/waystone/regtest/*`).
+  | 'waystoneRegtest';
 
 /**
  * `features` of `GET /wallet/config`: every switch of this wallet-api with its state. A switch an older wallet-api does
@@ -696,6 +707,81 @@ export interface WalletSettings {
 /** `POST /wallet/settings` (bearer): the new display currency. 400 `CurrencyInvalid` for any other value. */
 export interface WalletSettingsRequest {
   currency: WalletDisplayCurrency;
+}
+
+// --- Waystone regtest experiment (switch `waystoneRegtest`) -----------------------------------------------------
+
+/**
+ * `POST /wallet/waystone/regtest/prepare` (bearer): the x-only BIP-340 public key (64 lower-case hex characters) of a
+ * disposable key the device made for this one run. It is never derived from the wallet seed. 400
+ * `WaystonePublicKeyInvalid`.
+ */
+export interface WalletWaystonePrepareRequest {
+  publicKey: string;
+}
+
+/** One leaf of the P2MR script tree (BIP-360): leaf version 192 (0xc0) only, all hex. */
+export interface WalletWaystoneLeaf {
+  leafVersion: number;
+  script: string;
+  leafHash: string;
+  controlBlock: string;
+}
+
+/** One spent output of the synthetic spend: its value and scriptPubKey (hex). */
+export interface WalletWaystonePrevout {
+  amountSats: number;
+  scriptPubKey: string;
+}
+
+/** A part of the Waystone proposal the experiment does not implement, with the reason in plain words. */
+export interface WalletWaystoneUnsupported {
+  part: string;
+  reason: string;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/prepare`: the P2MR output of a two-leaf tree over the device's key, and an
+ * unsigned spend of a synthetic prevout (never on chain) through leaf `spend.leafIndex`. Regtest only, never broadcast.
+ * 403 `WalletFeatureDisabled` while the switch is off and `WaystoneRegtestUnavailable` where the environment serves no
+ * `BitcoinRegtest`; 429 `WaystoneRateLimited` (with `Retry-After`); never cached.
+ */
+export interface WalletWaystonePrepare {
+  network: 'regtest';
+  blockchain: 'BitcoinRegtest';
+  broadcast: false;
+  sources: { bip360: { version: string; commit: string } };
+  output: { merkleRoot: string; scriptPubKey: string; address: string };
+  leaves: WalletWaystoneLeaf[];
+  spend: {
+    unsignedTx: string;
+    inputIndex: number;
+    prevouts: WalletWaystonePrevout[];
+    leafIndex: number;
+    hashType: number;
+    sigHash: string;
+  };
+  unsupported: WalletWaystoneUnsupported[];
+}
+
+/**
+ * `POST /wallet/waystone/regtest/verify` (bearer): a transaction, one prevout per input, and the witness of
+ * `inputIndex`, which wallet-api checks by BIP-360 "Script Validation" with its own implementation. 400
+ * `WaystoneRequestInvalid`.
+ */
+export interface WalletWaystoneVerifyRequest {
+  unsignedTx: string;
+  prevouts: WalletWaystonePrevout[];
+  inputIndex: number;
+  witness: string[];
+}
+
+/** Answer of `POST /wallet/waystone/regtest/verify`; `error` names the first rule the witness breaks. */
+export interface WalletWaystoneVerify {
+  valid: boolean;
+  error?: string;
+  leafVersion?: number;
+  merkleRoot?: string;
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------
