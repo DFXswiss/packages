@@ -40,6 +40,7 @@ import { tamperSubmitBody } from './lib/tamper.mjs';
 const CONTROL = process.env.WAYSTONE_LIVE_CONTROL ?? '';
 const EVIDENCE_DIR = process.env.WAYSTONE_EVIDENCE_DIR ?? '';
 const KEY_TYPE = process.env.WAYSTONE_LIVE_KEY_TYPE ?? 'secp521r1';
+const NO_EXPLORER = process.env.WAYSTONE_LIVE_NO_EXPLORER === '1';
 const AMOUNT_SATS = Number(process.env.WAYSTONE_LIVE_AMOUNT_SATS ?? '100000');
 // @dfx.swiss/waystone as built by run-live.sh (dist), for the tampered signature only.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -322,6 +323,10 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
     expect(blockLink).toBe(`${EXPLORER_ORIGIN}/block/${payment.blockHash}`);
     const explorer = await contextA.newPage();
     try {
+      if (NO_EXPLORER) {
+        // `up --no-explorer`: the explorer does not run; its checks are not made, and the evidence says so.
+        facts.explorer = 'not checked: up --no-explorer (the explorer did not run)';
+      } else {
       const tx = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/tx/${payment.txid}`)).json();
       expect(tx.txid).toBe(payment.txid);
       expect(tx.status).toMatchObject({ confirmed: true, block_hash: payment.blockHash, block_height: payment.height });
@@ -344,6 +349,7 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
       await explorer.goto(blockLink as string);
       await expect(explorer.locator('body')).toContainText(payment.blockHash, { timeout: 60_000 });
       facts.screenshotExplorerBlock = await shot('06-explorer-block', explorer);
+      }
     } finally {
       await explorer.close();
     }

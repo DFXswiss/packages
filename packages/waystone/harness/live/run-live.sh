@@ -88,7 +88,7 @@ die() {
 as_explorer() { runuser -u "${EXPLORER_USER}" -- "$@"; }
 
 usage() {
-  echo "usage: run-live.sh up [--services-only]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
+  echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
   exit 2
 }
 
@@ -379,10 +379,10 @@ pids() {
 
 check() {
   log "listeners (loopback only)"
-  local ports="${WALLET_API_PORT},${SYNC_HEALTH_PORT},${PG_PORT},${NODE_PORT}"
-  if [[ "$(cat "${RUN}/mode" 2>/dev/null)" != "services" ]]; then
-    ports+=",${FRONT_API_PORT},${APP_PORT},${BACKEND_STUB_PORT},${EXPLORER_PORT}"
-  fi
+  local ports="${WALLET_API_PORT},${SYNC_HEALTH_PORT},${PG_PORT},${NODE_PORT}" mode
+  mode="$(cat "${RUN}/mode" 2>/dev/null || echo full)"
+  [[ "${mode}" != "services" ]] && ports+=",${FRONT_API_PORT},${APP_PORT},${BACKEND_STUB_PORT}"
+  [[ "${mode}" == "full" ]] && ports+=",${EXPLORER_PORT}"
   ss -ltnpH | node "${HERE}/lib/listeners.mjs" "${ports}" "$(pids)"
 }
 
@@ -405,18 +405,19 @@ up() {
   case "${1:-}" in
     "") ;;
     --services-only) mode=services ;;
+    --no-explorer) mode=app ;;
     *) usage ;;
   esac
   preflight
   secrets
   echo "${mode}" >"${RUN}/mode"
   build_packages
-  if [[ "${mode}" == "services" ]]; then bare_node_up; else explorer_up; fi
+  if [[ "${mode}" == "full" ]]; then explorer_up; else bare_node_up; fi
   fetch_source wallet-api DFXswiss/wallet-api "${WAYSTONE_WALLET_API_DIR:-}"
   database_up
   wallet_api_build
   restart_wallet
-  if [[ "${mode}" == "full" ]]; then
+  if [[ "${mode}" != "services" ]]; then
     fetch_source front-api DFXswiss/front-api "${WAYSTONE_FRONT_API_DIR:-}"
     fetch_source app DFXswiss/app "${WAYSTONE_APP_DIR:-}"
     front_api_up
@@ -424,7 +425,7 @@ up() {
   fi
   check
   touch "${RUN}/services.done"
-  [[ "${mode}" == "full" ]] && touch "${RUN}/up.done"
+  [[ "${mode}" != "services" ]] && touch "${RUN}/up.done"
   status
 }
 
@@ -450,7 +451,7 @@ EOF
     (cd "${deps}" && npx --yes "esbuild@${ESBUILD_VERSION}" entry.mjs --bundle --platform=node --format=cjs \
       --log-level=warning --outfile=bundle.cjs)
   fi
-  [[ "$(cat "${RUN}/mode")" == "full" ]] && front="http://127.0.0.1:${FRONT_API_PORT}"
+  [[ "$(cat "${RUN}/mode")" != "services" ]] && front="http://127.0.0.1:${FRONT_API_PORT}"
   mkdir -p "${EVIDENCE}"
   log "contract test (packages ${BRANCH} packs <-> wallet-api $(cat "${RUN}/wallet-api.commit"))"
   WAYSTONE_CONTRACT_DEPS="${deps}" WAYSTONE_CONTRACT_WALLET_API="http://127.0.0.1:${WALLET_API_PORT}" \
@@ -481,6 +482,7 @@ run_test() {
   cp "${HERE}"/lib/*.mjs "${e2e}/lib/"
   (cd "${SRC}/app/e2e-stack" && WAYSTONE_LIVE_CONTROL="${HERE}/run-live.sh" WAYSTONE_EVIDENCE_DIR="${EVIDENCE}" \
     WAYSTONE_LIVE_DIR="${STATE}" WAYSTONE_DIST="${PACKAGE}/dist/index.js" WAYSTONE_LIVE_COMMITS="$(commits_json)" \
+    WAYSTONE_LIVE_NO_EXPLORER="$([[ "$(cat "${RUN}/mode")" == "app" ]] && echo 1 || echo 0)" \
     npx playwright test -c waystone-live/playwright.config.ts) || result=$?
   [[ -f "${EXPLORER_STATE}/run/evidence.json" ]] && cp "${EXPLORER_STATE}/run/evidence.json" "${EVIDENCE}/explorer-scenario.json"
   cp "${LOGS}"/*.log "${EVIDENCE}/" 2>/dev/null || true
