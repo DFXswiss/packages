@@ -74,7 +74,7 @@
     {
       "workflow": ".github/workflows/a38-guard.yml",
       "job": "guard",
-      "reason": "A38 report guard bot itself (trusted base audit of the author report). Not part of the measured local suite."
+      "reason": "The dfx pr guard itself (trusted base audit of reviews and required checks). Not part of the measured local suite."
     }
   ]
 }
