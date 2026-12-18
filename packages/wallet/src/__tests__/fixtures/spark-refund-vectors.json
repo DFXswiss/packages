@@ -3,7 +3,7 @@
     "source": "Breez SDK Spark, https://github.com/breez/spark-sdk",
     "tag": "0.28.3",
     "commit": "a273276885f94cdc52366b9c85993648cd1d7445",
-    "generator": "packages/wallet/scripts/kat/spark-refund-vectors.rs, a test module appended to crates/spark/src/utils/transactions.rs of that commit and run with `cargo test --lib device_vectors -- --nocapture` and `cargo test --lib print_sequence_vectors -- --nocapture` (rustc 1.95.0)",
+    "generator": "a test module (not part of this package) appended to crates/spark/src/utils/transactions.rs of that commit and run with `cargo test --lib device_vectors -- --nocapture` and `cargo test --lib print_sequence_vectors -- --nocapture` (rustc 1.95.0)",
     "builders": "create_spark_tx, create_initial_timelock_node_txs, create_decremented_timelock_node_txs, create_zero_timelock_node_txs, create_refund_txs, create_initial_timelock_refund_txs (utils/transactions.rs); create_lightning_htlc_refund_txs (utils/htlc_transactions.rs); next_sequence, next_lightning_htlc_sequence, current_sequence, enforce_timelock (core/constants.rs); sighash_from_tx (bitcoin/service.rs)",
     "keys": "verifyingKey, receiverKey and identityKey are the public keys of the secret keys 0x03, 0x07 and 0x09 repeated 32 times; the payment hash is SHA-256 of the text `device vectors preimage`; the parent transaction spends the outpoint 0101...01:0"
   },

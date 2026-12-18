@@ -3,7 +3,7 @@
     "source": "Breez SDK Spark, https://github.com/breez/spark-sdk",
     "tag": "0.28.3",
     "commit": "a273276885f94cdc52366b9c85993648cd1d7445",
-    "generator": "packages/wallet/scripts/kat/spark-renewal-vectors.rs, a test module appended to crates/spark/src/services/timelock_manager.rs of that commit and run with `cargo test --lib print_renewal_vectors -- --nocapture` (rustc 1.95.0)",
+    "generator": "a test module (not part of this package) appended to crates/spark/src/services/timelock_manager.rs of that commit and run with `cargo test --lib print_renewal_vectors -- --nocapture` (rustc 1.95.0)",
     "builders": "RenewalArm::for_leaf and decrement_refund_signing_jobs (services/timelock_manager.rs): the arm of every leaf and every job of a decrement are their answers. For the arms refund, node and zero the module makes the builder calls of renew_refund, renew_node and renew_zero_timelock in their order, with the fee ladder off as the SDK keeps it for a remote signer: create_decremented_timelock_node_txs, create_zero_timelock_node_txs, create_initial_timelock_node_txs, create_initial_timelock_refund_txs, create_refund_txs, create_spark_tx, first_output (utils/transactions.rs); TreeNode::needs_renewal (tree/mod.rs); sighash_from_tx (bitcoin/service.rs)",
     "keys": "ownKey is the public key of the secret key 0x05 repeated 32 times, the key the leaf is held under; operatorKey is the key share of the SDK test leaf (create_test_leaf_held_under); verifyingKey is their sum; the parent node transaction spends the outpoint 0101...01:0; jobs are in the order the SDK signs them, each with its transaction and the hash its signature signs"
   },

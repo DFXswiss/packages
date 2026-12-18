@@ -578,44 +578,54 @@ describe('SparkDeviceSession.send: every confirmation has its own assertion, sta
   });
 });
 
-describe('SparkDeviceSession.send: a signature wallet-api refuses for want of the confirmation is discarded', () => {
-  it('never asks after the signature: it refuses the send and tells the app to start anew', async () => {
-    // The feature was off when the send was confirmed, and is on when its signature arrives.
+describe('SparkDeviceSession.send: a refusal of a posted signature is never trusted', () => {
+  it('follows a send whose posted signature wallet-api refuses for want of the confirmation, and starts nothing anew', async () => {
+    // The feature was off when the send was confirmed, and wallet-api answers the posted signature with 403.
     const context = await start(false);
-    const refusal = confirmationRequired();
-    context.api.sparkSignSend.mockRejectedValue(refusal);
+    context.api.sparkSignSend.mockRejectedValue(confirmationRequired());
+    context.api.sparkSend.mockResolvedValue(sendRow('expired'));
 
     const { confirm, outcome } = send(context);
-    const { error } = await outcome;
+    await jest.advanceTimersByTimeAsync(2_000);
+    const { result, error } = await outcome;
 
-    expect(error).toBeInstanceOf(SparkConfirmationRestartError);
-    expect(error).toMatchObject({ code: 'transaction-confirmation-restart', cause: refusal });
+    // No restart of the payment as a new intent: the package left the device, so the send is only followed.
+    expect(error).toBeUndefined();
+    expect(result?.outcome).toBe('expired');
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(context.api.sparkSignSend).toHaveBeenCalledTimes(1);
     expect(context.prompts).toEqual([]);
-    // The send is closed and never renewed; the device signs nothing more for it.
-    expect(context.api.sparkRefuseSend.mock.calls).toEqual([['s-1', { code: 'invalid-request' }, 'tok']]);
+    expect(context.api.sparkSignSend).toHaveBeenCalledTimes(1);
+    expect(context.api.sparkRefuseSend).not.toHaveBeenCalled();
     expect(context.api.sparkRenewSend).not.toHaveBeenCalled();
-    const swap = swapRequest();
-    await context.signRequests([swap]);
-    expect(context.api.sparkRefuseSignRequest).toHaveBeenCalledWith(swap.id, { code: 'policy' }, 'tok');
   });
 
-  it('starts again with the confirmation first: the next send asks the passkey before it signs', async () => {
+  it('gives a dishonest wallet-api no second package: it collects the refund shares, then answers 403', async () => {
     const context = await start(false);
-    context.api.sparkSignSend.mockRejectedValueOnce(confirmationRequired());
-    expect((await send(context).outcome).error).toBeInstanceOf(SparkConfirmationRestartError);
+    let answer!: (error: unknown) => void;
+    context.api.sparkSignSend.mockReturnValueOnce(new Promise((_resolve, reject) => (answer = reject)));
+    context.api.sparkSend.mockResolvedValue(sendRow('signed'));
+    const { outcome } = send(context);
+    await flush();
+    expect(context.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    answer(confirmationRequired());
+    await jest.advanceTimersByTimeAsync(2_000);
 
-    // The app starts the payment again as a new intent; the feature is on now.
-    context.gate.mockImplementation(async () => ({
-      expiresAt: Date.now() + 300_000,
-      confirm: async () => assertion('again'),
-    }));
-    context.api.sparkCreateSend.mockResolvedValue(sendRow('prepared', { id: 's-2' }));
-    const again = send(context, CLICK, { ...REQUEST, clientRequestId: '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f02' });
+    // The signed mark holds: the same payment intent is never signed again, and nothing asks the app to start anew.
+    const again = send(context);
+    expect((await again.outcome).error).toMatchObject({ code: 'spark-send-signed' });
+    expect(context.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(context.api.sparkRefuseSend).not.toHaveBeenCalled();
+    void outcome;
+  });
 
-    expect((await again.outcome).result?.outcome).toBe('published');
-    expect(context.gate.mock.calls[1][0]).toMatchObject({ id: 's-2' });
-    expect(context.api.sparkConfirmSend.mock.calls[1]).toEqual(['s-2', { confirmation: assertion('again') }, 'tok']);
+  it('still starts anew when wallet-api refuses the confirmation itself, before anything is signed', async () => {
+    const context = await start(false);
+    context.api.sparkConfirmSend.mockRejectedValueOnce(confirmationRequired());
+
+    const { error } = await send(context).outcome;
+
+    expect(error).toBeInstanceOf(SparkConfirmationRestartError);
+    expect(context.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    expect(context.api.sparkSignSend).not.toHaveBeenCalled();
   });
 });

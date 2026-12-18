@@ -615,8 +615,9 @@ export class SparkWalletStore {
     const { sending } = this.state;
     if (sending.stage !== 'failed' || !sending.request) return Promise.resolve();
     const { clientRequestId } = sending;
-    // `transaction-confirmation-restart`: wallet-api asks for the passkey and the send was closed without it. The
-    // payment starts again as a new intent (a new request id), and then asks the passkey first.
+    // `transaction-confirmation-restart`: wallet-api refused the confirmation for want of the passkey, before anything
+    // was signed (a refusal after the signed package was posted never ends a send: the device follows it). The payment
+    // starts again as a new intent (a new request id), and then asks the passkey first.
     if (sending.code === 'transaction-confirmation-restart') {
       const { clientRequestId: _closed, ...request } = sending.request;
       return this.runSend(request);

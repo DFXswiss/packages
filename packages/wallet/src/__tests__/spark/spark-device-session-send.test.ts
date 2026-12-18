@@ -647,13 +647,15 @@ describe('SparkDeviceSession.send: confirmation and signature', () => {
     expect(context.api.sparkRefuseSend).not.toHaveBeenCalled();
   });
 
-  it('keeps a signed send bound and reports the refusal when wallet-api refuses the signature', async () => {
+  it('keeps a signed send bound and follows it when wallet-api refuses the posted signature', async () => {
     const context = await start();
     context.api.sparkCreateSend.mockResolvedValue(sendRow('prepared'));
-    const closed = apiError('SparkRequestClosed', 409);
-    context.api.sparkSignSend.mockRejectedValue(closed);
+    context.api.sparkSignSend.mockRejectedValue(apiError('SparkRequestClosed', 409));
+    context.api.sparkSend.mockImplementation(async () => sendRow('expired'));
 
-    expect((await send(context).outcome).error).toBe(closed);
+    const { outcome } = send(context);
+    await tick();
+    expect((await outcome).result?.outcome).toBe('expired');
     expect(context.api.sparkRefuseSend).not.toHaveBeenCalled();
     expect(context.api.sparkRenewSend).not.toHaveBeenCalled();
     const frost = signRequest({

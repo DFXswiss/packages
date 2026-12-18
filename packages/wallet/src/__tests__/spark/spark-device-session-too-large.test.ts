@@ -1,14 +1,14 @@
 /**
- * 413 `SparkAnswerTooLarge`: wallet-api did not take an answer or a signature because it is too large. The same bytes
- * never fit, so the device posts them exactly once: a sign request is then refused once with the code `answer-too-large`,
- * which wallet-api reads to end the job waiting for it, and a send ends with its own code (`spark-send-too-large`) and
- * is closed with the same refusal code.
+ * 413 `SparkAnswerTooLarge`: wallet-api did not take an answer because it is too large. The same bytes never fit, so
+ * the device posts them exactly once: a sign request is then refused once with the code `answer-too-large`, which
+ * wallet-api reads to end the job waiting for it. A 413 on the posted signature of a send is not trusted to mean that
+ * wallet-api stored nothing: the send is only followed, as after a lost answer.
  */
 import type { WalletSparkSend, WalletSparkSignRequest } from '@dfx.swiss/core';
 import fixture from '../fixtures/derivation-v1.json';
 import { isSparkAnswerTooLarge, SparkSendTooLargeError, SparkSignOutcome } from '../../index';
 import { sparkClaimSigningPayload } from '../../spark/device/spark-claim-payload';
-import { SPARK_REQUEST_POLL_MS, SparkDeviceSession } from '../../spark/device/spark-device-session';
+import { SparkDeviceSession } from '../../spark/device/spark-device-session';
 import { bytesToHex, hexToBytes } from '../../util/bytes';
 import {
   apiError,
@@ -266,11 +266,12 @@ describe('SparkDeviceSession: the answer of a sign request is too large', () => 
   });
 });
 
-describe('SparkDeviceSession.send: the signature of a send is too large', () => {
+describe('SparkDeviceSession.send: a 413 on the posted signature is not trusted either', () => {
   async function sending(error: () => Error) {
     const context = await start([], (fake) => {
       fake.sparkCreateSend.mockResolvedValue(sendRow('prepared'));
       fake.sparkSignSend.mockRejectedValue(error());
+      fake.sparkSend.mockResolvedValue(sendRow('signed'));
     });
     const confirm = jest.fn(() => true);
     const outcome = context.session.send(SEND, confirm).then(
@@ -278,27 +279,29 @@ describe('SparkDeviceSession.send: the signature of a send is too large', () => 
       (failure: unknown) => failure,
     );
     await flush();
-    return { ...context, confirm, failure: await outcome };
+    return { ...context, confirm, outcome };
   }
 
   it.each([
     ['wallet-api', TOO_LARGE],
     ['a proxy', PROXY_TOO_LARGE],
-  ])('ends with spark-send-too-large, posts the signature once and closes the send (413 of %s)', async (_, error) => {
-    const { api, signers, session, confirm, failure } = await sending(error);
+  ])('follows the send, posts the signature once and closes nothing (413 of %s)', async (_, error) => {
+    const { api, signers, session, confirm } = await sending(error);
 
-    expect(failure).toBeInstanceOf(SparkSendTooLargeError);
-    expect(failure).toMatchObject({ code: 'spark-send-too-large', sendId: 's-1' });
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
     expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
-    // Closed at wallet-api at once, not left open until it expires; never renewed.
-    expect(api.sparkRefuseSend.mock.calls).toEqual([['s-1', { code: 'answer-too-large' }, 'tok']]);
+    // wallet-api may hold the package all the same: it is neither closed nor renewed, only read.
+    expect(api.sparkRefuseSend).not.toHaveBeenCalled();
     expect(api.sparkRenewSend).not.toHaveBeenCalled();
-
-    await jest.advanceTimersByTimeAsync(300_000);
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(api.sparkSend).toHaveBeenCalled();
     expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
     await session.disconnect();
+  });
+
+  it('keeps the exported error of a send too large for apps that show its code', () => {
+    expect(new SparkSendTooLargeError('s-1')).toMatchObject({ code: 'spark-send-too-large', sendId: 's-1' });
   });
 
   it('signs nothing more for that send: a repetition of the same payment intent is refused on the device', async () => {
@@ -311,24 +314,6 @@ describe('SparkDeviceSession.send: the signature of a send is too large', () => 
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
     expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
-    await session.disconnect();
-  });
-
-  it('is not bound to the send any more: a sign request of it is refused', async () => {
-    const { api, session } = await sending(TOO_LARGE);
-    const frost = signRequest({
-      job: 'send',
-      jobRef: 's-1',
-      method: 'signFrost',
-      request: { args: [[{ derivation: { type: 'signingLeaf', leafId: { id: 'leaf' } }, adaptorV2: false }]] },
-    });
-    api.sparkSignRequests.mockResolvedValueOnce({ requests: [frost] });
-    await session.disconnect();
-    await session.connect(katKeys());
-    await flush();
-    await jest.advanceTimersByTimeAsync(SPARK_REQUEST_POLL_MS);
-    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
-    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(frost.id, { code: 'policy' }, 'tok');
     await session.disconnect();
   });
 });

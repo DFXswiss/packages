@@ -6,7 +6,7 @@
  *   wallet's own key of the leaf.
  *
  * The expected transactions and hashes are the SDK's own: `fixtures/spark-renewal-vectors.json` is recorded from the
- * SDK's builders at tag 0.28.3 (`scripts/kat/spark-renewal-vectors.rs`), for each of the four kinds of a renewal, and
+ * SDK's builders at tag 0.28.3 (with a test module of the SDK, see its provenance), for each of the four kinds of a renewal, and
  * `fixtures/spark-renewal-live-vectors.json` holds two renewals of the kind `zero` the SDK made on a local Spark
  * network. The second part checks what the builder refuses, with transactions written out in the test.
  */

@@ -60,13 +60,6 @@ export interface WalletApiAuthDeps {
   bitcoinNetwork?: BitcoinNetwork;
   /** Environments that may use regtest; default `DEFAULT_REGTEST_ENVS`. */
   regtestEnvs?: readonly WalletEnv[];
-  /**
-   * The app's own switch of the Spark family (default `true`). `false` leaves Spark out of every sign-in and address
-   * registration as if wallet-api had the family off: no Spark address, no identity proof, and the signer module is not
-   * loaded for it. A Spark address wallet-api already holds is still only compared with the seed, as for every family
-   * that is off.
-   */
-  spark?: boolean;
 }
 
 /**
@@ -148,11 +141,7 @@ export class WalletApiAuth {
     if (refresh || !this.configRequest) {
       const request = this.deps.api.config().then((config) => {
         this.configuredSparkNetwork = config?.sparkNetwork;
-        const families = normalizeFamilies(config?.families);
-        return {
-          families: this.deps.spark === false ? { ...families, spark: false } : families,
-          sparkNetwork: config?.sparkNetwork,
-        };
+        return { families: normalizeFamilies(config?.families), sparkNetwork: config?.sparkNetwork };
       });
       request.catch(() => {
         if (this.configRequest === request) this.configRequest = undefined;

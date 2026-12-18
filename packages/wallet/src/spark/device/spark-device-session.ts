@@ -1544,8 +1544,8 @@ export class SparkDeviceSession implements SparkWalletSession {
           throw new SparkFeeIncreasedError(row.id, confirmed.feeSat, pkg.feeSat);
         }
 
-        // One signed package per confirmation: a yes the device has signed a package with is used up, so a package
-        // renewed after the signature (410 on its way) is confirmed again, whatever it costs.
+        // One signed package per confirmation: a yes the device has signed a package with is used up. (A package that
+        // left the device is never followed by another one in the same send, see the signature below.)
         const stands = this.boundSends.get(row.id)?.confirmed === true;
         // The package that follows the leaf swap the user confirmed, with exactly the confirmed amount and fee (checked
         // above), is signed without a second question: wallet-api took that confirmation, with its passkey assertion
@@ -1638,26 +1638,14 @@ export class SparkDeviceSession implements SparkWalletSession {
         this.packageSighashes.expect('send', row.id, expected);
         try {
           row = await api.sparkSignSend(row.id, { signature }, token);
-        } catch (error) {
-          if (isSparkAnswerTooLarge(error)) {
-            // wallet-api did not take the signature and never will: it is not posted again. The send is closed
-            // (refused below) and ends with its own code.
-            signedTransfer = false;
-            throw new SparkSendTooLargeError(row.id);
-          } else if (isTransactionConfirmationRequired(error)) {
-            // wallet-api asks for the passkey and holds no confirmation of this package (the feature was switched on
-            // after the send was confirmed). It stored nothing. The passkey is never asked after a signature: the
-            // signature is discarded, the send refused (below), and the app starts the payment again, with the
-            // confirmation first.
-            signedTransfer = false;
-            throw new SparkConfirmationRestartError(error);
-          } else if (codeOf(error) !== 'SparkRequestExpired' && !isLostAnswer(error)) {
-            throw error;
-          }
-          // A lost answer, or a 410 after the signed package left the device: wallet-api may hold the package (and may
-          // have collected the shares of its refunds meanwhile). The send is never renewed now and nothing is signed
-          // again in this send; it is only followed, and the signed mark holds. A package that really ran out ends
-          // `expired` there, and a new payment starts with a new scan.
+        } catch {
+          // Once the signed package has left the device, no answer of wallet-api is trusted to say it stored nothing:
+          // a lost answer, a 410, a 403 `TransactionConfirmationRequired`, a 413 `SparkAnswerTooLarge` and every other
+          // refusal are handled alike. wallet-api may hold the package (and may have collected the shares of its
+          // refunds meanwhile), so the send is never renewed, refused or started again as a new intent, nothing is
+          // signed again in this send, and the signed mark of the payment holds; the send is only followed. The
+          // confirmation of the package, with its passkey assertion, happened at wallet-api before it was signed
+          // (`confirmSend` above), so a 403 can only be legitimate there, never after the package was posted.
         }
         // The signed package went out (or may have): its leaves are no longer the wallet's (README "Held leaf rule"),
         // so a leaf of it that comes back is claimed in this session.
@@ -2049,17 +2037,15 @@ export class SparkDeviceSession implements SparkWalletSession {
   /** Closes a prepared send as refused (best effort: wallet-api expires it anyway). */
   private async refuseSend(id: string, error: unknown): Promise<void> {
     const code: WalletSparkRefusalCode =
-      error instanceof SparkSendTooLargeError
-        ? 'answer-too-large'
-        : error instanceof SparkSendMismatchError ||
-            error instanceof SparkFeeIncreasedError ||
-            error instanceof SparkSwapTooLargeError ||
-            error instanceof SparkSwapChangedError ||
-            error instanceof SparkSighashError
-          ? 'policy'
-          : codeOf(error) === 'spark-send-declined' || codeOf(error) === 'passkey-declined'
-            ? 'user-declined'
-            : 'invalid-request';
+      error instanceof SparkSendMismatchError ||
+      error instanceof SparkFeeIncreasedError ||
+      error instanceof SparkSwapTooLargeError ||
+      error instanceof SparkSwapChangedError ||
+      error instanceof SparkSighashError
+        ? 'policy'
+        : codeOf(error) === 'spark-send-declined' || codeOf(error) === 'passkey-declined'
+          ? 'user-declined'
+          : 'invalid-request';
     await this.options.api.sparkRefuseSend(id, { code }, this.options.token).catch(() => undefined);
   }
 

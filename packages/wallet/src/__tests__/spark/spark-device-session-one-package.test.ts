@@ -87,6 +87,40 @@ describe('one signed package per confirmation', () => {
     await session.disconnect();
   });
 
+  it.each([
+    ['403 TransactionConfirmationRequired', () => apiError('TransactionConfirmationRequired', 403)],
+    ['413 SparkAnswerTooLarge', () => apiError('SparkAnswerTooLarge', 413)],
+  ])(
+    'gives a dishonest wallet-api no second package after it collected the refund shares and answered %s',
+    async (_name, refusal) => {
+      const harness = await startSession();
+      const { api, signers, session } = harness;
+      let answer!: (error: unknown) => void;
+      api.sparkSignSend.mockReturnValueOnce(new Promise((_resolve, reject) => (answer = reject)));
+      api.sparkSend.mockResolvedValue({ ...rows()[0], status: 'signed' });
+      const { confirm, ended } = await harness.openSend(rows(), () => true);
+      expect(await harness.frost(JOB, refund('leaf-p'))).toBe('signed');
+
+      answer(refusal());
+      await flush();
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+      expect(api.sparkRenewSend).not.toHaveBeenCalled();
+      expect(api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      // No error that would make the app start the payment anew as a new intent.
+      expect(ended.error).toBeUndefined();
+
+      api.sparkCreateSend.mockResolvedValueOnce(rows()[1]);
+      const again = await session
+        .send({ destination: RECEIVER.address, amountSats: 1005, clientRequestId: SEND_1.clientRequestId }, () => true)
+        .catch((error: unknown) => error);
+      expect(again).toMatchObject({ code: 'spark-send-signed' });
+      expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+      await session.disconnect();
+    },
+  );
+
   it('signs no package for a send that was declined between the yes and the signature', async () => {
     const harness = await startSession();
     const { api, signers, session } = harness;

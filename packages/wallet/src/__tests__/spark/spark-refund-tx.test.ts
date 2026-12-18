@@ -1,8 +1,8 @@
 /**
  * The device builds the refund transactions of a leaf itself and signs only their hashes. These tests compare its
  * builders, byte for byte, with what Breez SDK Spark 0.28.3 builds: `fixtures/spark-refund-vectors.json` is the output
- * of the SDK's own functions at tag 0.28.3 (commit a2732768), recorded with the generator
- * `scripts/kat/spark-refund-vectors.rs`. The device's code never produced a byte of the fixture.
+ * of the SDK's own functions at tag 0.28.3 (commit a2732768), recorded with a test module of the SDK (its provenance
+ * names how it ran; the module is not part of this package). The device's code never produced a byte of the fixture.
  */
 import fixture from '../fixtures/spark-refund-vectors.json';
 import {

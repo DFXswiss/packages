@@ -266,9 +266,10 @@ seed, and only as ciphertext (section "Imported seeds").
     back-off, no new session start. If that refusal does not arrive, only the refusal is sent again when the request
     is handed out again; the signer is not called and the answer not posted. A `prepareClaim` whose answer was too
     large allows no `signMessage`;
-  - a send throws `SparkSendTooLargeError` (code `spark-send-too-large`, with `sendId`), the code an app shows. The
-    send is closed with `POST send/:id/refusal` and the code `answer-too-large`, and the device signs nothing more
-    for it; repeating the payment intent finds it refused. It is not renewed.
+  - a send is not ended by it: a 413 on the posted signature of a package is not trusted to mean that wallet-api
+    stored nothing (section "Passkey confirmation of a Spark send"), so the send is only followed, its signed mark holds
+    and it is neither renewed nor refused; wallet-api ends it (`answer-too-large` below, or `expired`).
+    `SparkSendTooLargeError` (code `spark-send-too-large`) stays exported for apps that show the code.
 - **What wallet-api makes of it, for an app to show:** the size of what a device signs grows with the leaves it
   covers, and wallet-api asks a device to sign for at most 48 leaves at once. A send that cannot be signed for its
   size ends `failed` with `send.errorCode` `leaf-limit` (more than 48 leaves: no sign request was made) or
@@ -1623,9 +1624,7 @@ Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wal
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). An app with its own switch of the Spark family passes it as `spark`
-(default `true`): `spark: false` leaves Spark out of every sign-in and address registration as if wallet-api had the
-family off. While the spark family is on, the Spark address is stored with
+proof of a family that is off is sent). While the spark family is on, the Spark address is stored with
 the proof of its identity (section [Spark device signer](#spark-device-signer), "Identity proof"): the key ring
 signs it, nothing of the Breez SDK is loaded for a sign-in, and
 `syncAddresses(token, keys, families, accountId)` needs the account id of the session for it. On login, every stored address wallet-api holds is checked
@@ -2018,15 +2017,19 @@ await spark.send(request, (prepared, approval) => {
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
   400 `TransactionConfirmationInvalid` (another passkey, a used challenge, another send, a fee that changed) and every
-  other refusal end the send unsigned and refused. 403 `TransactionConfirmationRequired` (no gate, or the feature was
-  switched on meanwhile) ends it with `SparkConfirmationRestartError` (`transaction-confirmation-restart`): the app
-  starts the payment again as a new intent. A signature refused the same way is discarded alike; the passkey is never
-  asked after a signature.
+  other refusal of the confirmation end the send unsigned and refused. 403 `TransactionConfirmationRequired` of the
+  confirmation (no gate, or the feature was switched on meanwhile) ends it with `SparkConfirmationRestartError`
+  (`transaction-confirmation-restart`): nothing was signed, and the app starts the payment again as a new intent. Once
+  the signed package has been posted, no refusal is trusted to say that wallet-api stored nothing: a 403, a 413
+  `SparkAnswerTooLarge`, a 410 and every other refusal or a lost answer leave the send to be followed only. Its leaves
+  count as given away, the signed mark of the payment holds, nothing is renewed, refused or started anew, and the
+  passkey is never asked after a signature.
 - **One assertion per confirmation.** While the feature is on, a renewed package is confirmed again with a fresh
   challenge, also with the same amount and fee. The package that follows a confirmed leaf swap with exactly the
   confirmed amount and fee is signed without a second question: wallet-api took that confirmation with the swap.
-- **E-mail accounts** (begin `kind` `password`) are not confirmed by this gate (`confirmation-mismatch`); wallet-api
-  still refuses their sends while the feature is on.
+- **E-mail accounts** (begin `kind` `password`) are refused by the passkey gate (`confirmation-mismatch`); their
+  session confirms with `emailSparkSendConfirmer` (`EmailPasswordWallet.sparkSendConfirmer`) instead, with the wallet
+  password, as described above.
 
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.

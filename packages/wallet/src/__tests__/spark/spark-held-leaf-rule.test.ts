@@ -150,15 +150,20 @@ describe('held leaf rule: a leaf the device signed away', () => {
 
   it.each([
     ['was too large', apiError('SparkAnswerTooLarge', 413)],
-    ['came without the passkey the account asks for', apiError('PaymentConfirmationRequired', 403)],
-  ])('keeps the leaves of a package wallet-api did not take because it %s', async (_case, error) => {
-    const harness = await holding();
-    harness.api.sparkSignSend.mockRejectedValueOnce(error);
-    await harness.openSend([preparedSend(SEND_1, PACKAGE)], () => true);
-    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    for (const id of HELD) expect(await harness.claim(CLAIM, [id], NEXT)).toBe(REFUSED);
-    await harness.session.disconnect();
-  });
+    ['came without the passkey the account asks for', apiError('TransactionConfirmationRequired', 403)],
+  ])(
+    'gives away the leaves of a package wallet-api refused after it was posted, because it %s',
+    async (_case, error) => {
+      const harness = await holding();
+      harness.api.sparkSignSend.mockRejectedValueOnce(error);
+      await harness.openSend([preparedSend(SEND_1, PACKAGE)], () => true);
+      expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+      // wallet-api may hold the package: its leaves are no longer the wallet's, as after a lost answer.
+      expect(await harness.claim(CLAIM, ['leaf-q'], NEXT)).toBe('signed');
+      expect(await harness.claim(CLAIM, ['leaf-k'], NEXT)).toBe(REFUSED);
+      await harness.session.disconnect();
+    },
+  );
 
   it('keeps the leaves of a package its signer did not sign', async () => {
     const harness = await holding();
