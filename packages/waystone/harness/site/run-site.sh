@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=4
+# agent-resources: cpus=2
 #
 # EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
@@ -140,6 +140,27 @@ toolchain_of() {
   rustup toolchain list | grep -q "^${name}-" || rustup toolchain install "${name}" --profile minimal >/dev/null
 }
 
+# The smallest work VM (2 cores, 4 GiB RAM) is enough when the explorer's frontend build gets a temporary 4 GiB swap
+# file; on a VM with 7 GiB or more nothing is added. `off` removes it again after the build.
+SWAPFILE=/var/tmp/waystone-build.swap
+build_memory() {
+  if [[ "$1" == "on" ]]; then
+    local kib
+    kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+    if ((kib < 7 * 1024 * 1024)) && [[ ! -f "${SWAPFILE}" ]]; then
+      log "$((kib / 1024)) MiB RAM: a temporary 4 GiB swap file for the frontend build"
+      if ! { fallocate -l 4G "${SWAPFILE}" && chmod 0600 "${SWAPFILE}" && mkswap "${SWAPFILE}" >/dev/null &&
+        swapon "${SWAPFILE}"; }; then
+        log "no swap file possible here; the build may run out of memory"
+      fi
+    fi
+  elif [[ -f "${SWAPFILE}" ]]; then
+    swapoff "${SWAPFILE}" 2>/dev/null || true
+    rm -f "${SWAPFILE}"
+  fi
+  return 0
+}
+
 # A checkout of `url` at `tag` in `dir`, refused unless HEAD is `commit`.
 pinned_checkout() {
   local url="$1" tag="$2" commit="$3" dir="$4"
@@ -171,13 +192,14 @@ build_explorer() {
   cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${mempool}/frontend/"
   cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${mempool}/frontend/src/resources/"
   toolchain_of "${mempool}/rust/gbt/rust-toolchain"
+  [[ -d "${EXPLORER_ROOT}" ]] || build_memory on
   if [[ ! -d "${mempool}/backend/dist" ]]; then
     (cd "${mempool}/backend" && npm ci --no-audit --no-fund && npm run build)
   fi
   if [[ ! -d "${EXPLORER_ROOT}" ]]; then
     (
       cd "${mempool}/frontend"
-      # The Angular build of 4 cores / 8 GiB RAM needs a larger heap than Node's default.
+      # The Angular build needs a larger heap than Node's default; build_memory gives a small VM the swap for it.
       export NODE_OPTIONS=--max-old-space-size=4096
       CYPRESS_INSTALL_BINARY=0 npm ci --no-audit --no-fund
       npm run generate-themes && npm run generate-config
@@ -185,6 +207,7 @@ build_explorer() {
       npm run copy-themes && rsync -a ./src/resources ./dist/mempool/browser
     )
   fi
+  build_memory off
   # The upstream asset sync (sync-assets.js) downloads from the upstream CDN; it is never run here.
   rm -rf "${EXPLORER_ROOT}/resources/favicons" "${EXPLORER_ROOT}/favicon.ico"
   find "${EXPLORER_ROOT}" -name index.html -print0 | xargs -0 env WAYSTONE_SITE_URL="${SITE_URL}" \
@@ -601,6 +624,7 @@ down() {
   sleep 3
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done
   firewall off
+  build_memory off
   rm -rf "${STATE}" "${SITE_STATE}"
   echo "== waystone.info stopped; ${STATE} and ${SITE_STATE} deleted (evidence stays in ${EVIDENCE})"
 }

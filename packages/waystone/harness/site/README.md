@@ -39,7 +39,8 @@ the producer), `WAYSTONE_CORE_DIR` (build cache: Core, electrs, Playwright), `WA
 site from a laptop: `ssh -L 127.0.0.1:4080:127.0.0.1:4080 <host>`.
 
 The first `up` builds the patched node (`../regtest-node/run.sh build`), electrs (Rust, toolchain of its
-`rust-toolchain`), the explorer backend and frontend (Node.js) and takes about an hour on 4 cores (8 GiB RAM; the scripts declare `agent-resources: cpus=4`); the builds of Core
+`rust-toolchain`), the explorer backend and frontend (Node.js) and takes about an hour on 4 cores and longer on 2 (the scripts declare the smallest size that works, `agent-resources:
+cpus=2`; on a VM below 7 GiB RAM the frontend build gets a temporary 4 GiB swap file, removed after it); the builds of Core
 and electrs are cached in `WAYSTONE_CORE_DIR`. The live harness can call `run-site.sh up` in place of
 `../explorer/run-explorer.sh up`; `run-explorer.sh` is a thin wrapper of `run-site.sh`.
 
