@@ -67,15 +67,18 @@ export async function main(args, env, io = console, started = exitOnTerm) {
         log: io.log,
       });
       const server = createProducerServer(producer);
-      io.log(`producer on 127.0.0.1:${await listenLoopback(server, port('PRODUCER_PORT', PORTS.producer))}`);
+      const listening = await listenLoopback(server, port('PRODUCER_PORT', PORTS.producer));
       producer.start();
+      // The handles (and the SIGTERM handler) before the announcement: whoever waits for it may stop the service.
       started({ server, producer });
+      io.log(`producer on 127.0.0.1:${listening}`);
       return 0;
     }
     case 'status': {
       const server = createStatusServer({ rpc: nodeRpc(env.STATUS_DIR, env), blockIntervalS: blockIntervalS(env) });
-      io.log(`status on 127.0.0.1:${await listenLoopback(server, port('STATUS_PORT', PORTS.status))}`);
+      const listening = await listenLoopback(server, port('STATUS_PORT', PORTS.status));
       started({ server });
+      io.log(`status on 127.0.0.1:${listening}`);
       return 0;
     }
     case 'render': {

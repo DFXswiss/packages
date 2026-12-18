@@ -444,6 +444,9 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
   must(relayed?.blockHash, 'no confirmed relay');
   const showing = async (what, path, needles) => {
     await page.goto(`${BASE}${path}`);
+    // Lists below the fold (the block's transactions) render only once they scroll into view.
+    await page.waitForTimeout(3000);
+    await page.mouse.wheel(0, 2000);
     await page
       .waitForFunction((n) => n.every((needle) => document.body.innerText.includes(needle)), needles, {
         timeout: 60_000,
@@ -465,13 +468,14 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
   const block = await shot('02b-explorer-block');
   return { tx, address, block, links };
 });
-await check('explorer search: regtest addresses (bcrt1p…, P2MR bcrt1z…), a txid and a block height', async () => {
+// A 64-hex search goes to the block route on regtest (upstream: every 64-hex string can be a regtest block hash), so a
+// txid is found through its address or block; the search covers addresses and heights.
+await check('explorer search: regtest addresses (bcrt1p…, P2MR bcrt1z…) and a block height', async () => {
   must(relayed?.blockHash, 'no confirmed relay');
   const found = {};
   for (const [what, query, expected] of [
     ['p2tr', owner.address, `/address/${owner.address}`],
     ['p2mr', relayed.address, `/address/${relayed.address}`],
-    ['txid', relayed.txid, `/tx/${relayed.txid}`],
     ['height', String(relayed.height), `/block/`],
   ]) {
     await page.goto(BASE);
