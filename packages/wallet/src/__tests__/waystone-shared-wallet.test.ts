@@ -8,8 +8,12 @@ import {
   type WalletWaystoneLivePrepareRequest,
   type WalletWaystoneLiveSubmit,
   type WalletWaystoneLiveSubmitRequest,
+  type WalletApi,
+  type WalletEmailTransactionConfirmation,
+  type WalletTransactionConfirmation,
   type WalletWaystoneWelcomeGrant,
 } from '@dfx.swiss/core';
+import { createHash, randomBytes } from 'crypto';
 import {
   checkWaystoneDemoInput,
   p2mrAddress,
@@ -23,12 +27,18 @@ import {
 // Through the package root, as the app imports them: a missing export fails these tests.
 import {
   KeyRing,
+  PasswordWallet,
+  RP_IDS,
+  WalletApiAuth,
   WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_SHARED_ENVS,
   WAYSTONE_SHARED_KEY_TYPE,
   WAYSTONE_SHARED_VERSION,
   WaystoneSharedWallet,
   mnemonicFromPrfV1,
+  type PasskeyCeremonies,
+  type TransactionConfirmer,
   type WalletEnv,
   type WaystoneSharedAddress,
   type WaystoneSharedApi,
@@ -40,13 +50,23 @@ import {
   type WaystoneSharedWalletOptions,
 } from '../index';
 import { rawTxid } from '../waystone/live-core';
-import { bytesToHex, hexToBytes } from '../util/bytes';
+import { base64UrlEncode, bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import fixture from './fixtures/waystone-shared-v1.json';
+import { FakeWalletServer } from './helpers/fake-wallet-server';
 
 const families = { bitcoin: true, spark: false, evm: false };
-// The tests set the switch themselves; no shipped value is pinned.
-const ON: WalletConfig = { families, features: { waystoneRegtest: true } };
+// The tests set the switches themselves; no shipped value is pinned.
+const ON: WalletConfig = { families, features: { waystoneRegtest: true, transactionPasskeyConfirmation: true } };
+const CONFIRMATION_OFF: WalletConfig = {
+  families,
+  features: { waystoneRegtest: true, transactionPasskeyConfirmation: false },
+};
+const PASSKEY: WalletTransactionConfirmation = {
+  challengeId: 'challenge-1',
+  response: { id: 'CQkJ', rawId: 'CQkJ', type: 'public-key', response: {}, clientExtensionResults: {} },
+} as unknown as WalletTransactionConfirmation;
+const EMAIL: WalletEmailTransactionConfirmation = { challengeId: 'challenge-2', signature: 'c2ln' };
 const [VECTOR, OTHER] = fixture.vectors;
 const DESTINATION = p2mrAddress(new Uint8Array(32).fill(9), 'regtest');
 const DESTINATION_SPK = bytesToHex(p2mrScriptPubKey(new Uint8Array(32).fill(9)));
@@ -72,6 +92,20 @@ function codeOf(run: () => unknown): string {
 }
 
 const ring = (mnemonic: string = VECTOR.mnemonic) => KeyRing.fromMnemonic(mnemonic, { bitcoinNetwork: 'testnet4' });
+
+/** The txid of a serialization without witnesses, computed with Node's own SHA-256, independent of the package. */
+function independentTxid(legacyHex: string): string {
+  const once = new Uint8Array(createHash('sha256').update(hexToBytes(legacyHex)).digest());
+  return bytesToHex(new Uint8Array(createHash('sha256').update(once).digest()).reverse());
+}
+
+/** The Bitcoin genesis coinbase transaction and its well-known txid. */
+const GENESIS_TX =
+  '01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65' +
+  '732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f72' +
+  '2062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6' +
+  'bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000';
+const GENESIS_TXID = '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
 
 /** wallet-api stand-in over the identity of `vector`, with real prepares; the submit answers the txid of what it got. */
 function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, vector = VECTOR) {
@@ -138,12 +172,13 @@ function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, vector = VECTOR
     waystoneLiveSubmit: jest.fn(
       async (request: WalletWaystoneLiveSubmitRequest): Promise<WalletWaystoneLiveSubmit> => ({
         paymentId: 'pay-1',
-        txid: submitTxid ? submitTxid(request.signedTx) : rawTxid(parseRawTx(hexToBytes(request.signedTx))),
+        // wallet-api's txid of the prepared transaction, computed independently of `rawTxid`.
+        txid: submitTxid ? submitTxid(request.signedTx) : independentTxid(prepared.unsignedTx),
         status: 'queued',
       }),
     ),
   } satisfies WaystoneSharedApi;
-  const confirmPayment = jest.fn<Promise<void>, [WaystoneSharedPayment]>(async () => undefined);
+  const confirmPayment = jest.fn<ReturnType<WaystoneSharedConfirmer>, [WaystoneSharedPayment]>(async () => PASSKEY);
   const wallet = new WaystoneSharedWallet({ api, keys, env: 'dev', config: ON, confirmPayment, ...extra });
   return {
     wallet,
@@ -185,8 +220,9 @@ describe('WaystoneSharedWallet: public surface', () => {
 
   it('keeps no key material on the object', () => {
     const { wallet } = setup();
-    // Everything of the object except the caller's own options and ring, which it was given.
-    const { options: _options, keys: _keys, ...own } = wallet as unknown as Record<string, unknown>;
+    // Everything of the object except the ring it was given (and the caller's api and gate).
+    const { keys: _keys, api: _api, confirmPayment: _gate, ...own } = wallet as unknown as Record<string, unknown>;
+    expect(Object.keys(wallet)).not.toContain('options');
     const text = JSON.stringify(own, (_key, value) => (value instanceof Uint8Array ? bytesToHex(value) : value));
     expect(text).toContain(VECTOR.publicKey);
     expect(text).not.toContain(VECTOR.secretKey);
@@ -288,15 +324,21 @@ describe('WaystoneSharedWallet: lock', () => {
 
   it('fails every call after dispose, and leaves the ring of the wallet intact', async () => {
     const { wallet, keys } = await registeredSetup();
+    expect(Object.values(wallet)).toContain(keys);
     wallet.dispose();
     expect(wallet.locked).toBe(true);
     expect(keys.wiped).toBe(false);
+    // Nothing on the disposed object refers to the ring any more.
+    expect(Object.values(wallet)).not.toContain(keys);
     expect((await failure(() => wallet.address())).code).toBe('waystone-shared-locked');
   });
 
   it('signs nothing when the wallet is locked while the user confirms', async () => {
     const parts = await registeredSetup();
-    parts.confirmPayment.mockImplementation(async () => parts.keys.wipe());
+    parts.confirmPayment.mockImplementation(async () => {
+      parts.keys.wipe();
+      return PASSKEY;
+    });
     expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-shared-locked');
     expect(parts.api.waystoneLiveSubmit).not.toHaveBeenCalled();
   });
@@ -399,24 +441,75 @@ describe('WaystoneSharedWallet: send', () => {
     prevouts[0].amount = 10_000n;
     prevouts[1].amount = 20_000n;
     signed.inputs.forEach((_, index) => expect(checkWaystoneDemoInput(signed, index, prevouts).valid).toBe(true));
-    const txid = rawTxid(signed);
+    // The txid the user confirmed is that of the prepared transaction, computed independently here.
+    const prepared = (await api.waystoneLivePrepare.mock.results[0].value) as WalletWaystoneLivePrepare;
+    const txid = independentTxid(prepared.unsignedTx);
+    // Signing adds witnesses only: the signed transaction without them is the prepared one.
+    expect(bytesToHex(serializeRawTx(signed, false))).toBe(prepared.unsignedTx);
 
     expect(confirmPayment).toHaveBeenCalledTimes(1);
     expect(confirmPayment).toHaveBeenCalledWith({
-      version: 'waystone-shared/v1',
+      blockchain: 'BitcoinRegtest',
       prepareId: 'prep-1',
       txid,
+      version: 'waystone-shared/v1',
       from: VECTOR.address,
       destination: DESTINATION,
       amountSats: 25_000,
       feeSats: 1_000,
       changeSats: 4_000,
     });
+    expect(WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN).toBe('BitcoinRegtest');
     expect(confirmPayment.mock.invocationCallOrder[0]).toBeLessThan(api.waystoneLiveSubmit.mock.invocationCallOrder[0]);
+    // The standard confirmation goes with the submit.
+    expect(api.waystoneLiveSubmit.mock.calls[0][0]).toEqual({
+      prepareId: 'prep-1',
+      signedTx: expect.any(String),
+      confirmation: PASSKEY,
+    });
     expect(result).toEqual({ paymentId: 'pay-1', txid, status: 'queued', confirmedTxid: txid });
   });
 
-  it('signs nothing when the user refuses', async () => {
+  it('sends the e-mail account confirmation the same way', async () => {
+    const { wallet, api, confirmPayment } = await registeredSetup();
+    confirmPayment.mockResolvedValueOnce(EMAIL);
+    await wallet.send(sendRequest());
+    expect(api.waystoneLiveSubmit.mock.calls[0][0].confirmation).toEqual(EMAIL);
+  });
+
+  it('submits without a confirmation only while transactionPasskeyConfirmation is off', async () => {
+    for (const config of [CONFIRMATION_OFF, { families, features: { waystoneRegtest: true } }]) {
+      const { wallet, api, confirmPayment } = await registeredSetup({ config });
+      confirmPayment.mockResolvedValueOnce(undefined);
+      await wallet.send(sendRequest());
+      expect(api.waystoneLiveSubmit.mock.calls[0][0]).not.toHaveProperty('confirmation');
+    }
+  });
+
+  it('signs nothing for no confirmation while the switch is on', async () => {
+    const { wallet, api, confirmPayment } = await registeredSetup();
+    confirmPayment.mockResolvedValueOnce(undefined);
+    const error = await failure(() => wallet.send(sendRequest()));
+    expect(error.code).toBe('waystone-shared-confirmation-refused');
+    expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown]>([
+    ['null', null],
+    ['a string', 'confirmed'],
+    ['no challengeId', { response: {} }],
+    ['an empty challengeId', { challengeId: '', response: {} }],
+    ['neither response nor signature', { challengeId: 'c' }],
+    ['a null response', { challengeId: 'c', response: null }],
+    ['an empty signature', { challengeId: 'c', signature: '' }],
+  ])('signs nothing for an answer with %s', async (_name, answer) => {
+    const { wallet, api, confirmPayment } = await registeredSetup();
+    confirmPayment.mockResolvedValueOnce(answer as WalletTransactionConfirmation);
+    expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-shared-confirmation-refused');
+    expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+  });
+
+  it('signs nothing when the user cancels the ceremony', async () => {
     const { wallet, api, confirmPayment } = await registeredSetup();
     const refusal = new Error('cancelled');
     confirmPayment.mockRejectedValueOnce(refusal);
@@ -424,6 +517,81 @@ describe('WaystoneSharedWallet: send', () => {
     expect(error.code).toBe('waystone-shared-confirmation-refused');
     expect(error.cause).toBe(refusal);
     expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each(['TransactionConfirmationRequired', 'TransactionConfirmationInvalid'])(
+    'reports a submit refused with %s as a rejected confirmation',
+    async (code) => {
+      const { wallet, api } = await registeredSetup();
+      const refusal = new ApiException(code === 'TransactionConfirmationRequired' ? 403 : 400, 'no', code);
+      api.waystoneLiveSubmit.mockRejectedValueOnce(refusal);
+      const error = await failure(() => wallet.send(sendRequest()));
+      expect(error.code).toBe('waystone-shared-confirmation-rejected');
+      expect(error.cause).toBe(refusal);
+    },
+  );
+
+  it('keeps a submit failure without a cause as a failed request', async () => {
+    const { wallet, api } = await registeredSetup();
+    api.waystoneLiveSubmit.mockRejectedValueOnce(undefined);
+    expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-request-failed');
+  });
+
+  it('takes the established passkey gate unchanged: confirm/begin of BitcoinRegtest bound to the device txid', async () => {
+    const parts = await registeredSetup();
+    const CREDENTIAL = new Uint8Array([9, 9, 9]);
+    let payment: { blockchain: string; prepareId: string; txid: string } | undefined;
+    const bitcoinConfirmBegin = jest.fn(async () => {
+      // wallet-api's challenge, built independently: 32 random bytes, then SHA-256 of the lines of the payment.
+      const text = ['dfx-wallet-transaction-confirmation:v1', 'BitcoinRegtest', 'prep-1', payment?.txid].join('\n');
+      const challenge = new Uint8Array(64);
+      challenge.set(new Uint8Array(randomBytes(32)), 0);
+      challenge.set(new Uint8Array(createHash('sha256').update(text, 'utf8').digest()), 32);
+      return {
+        challenge: base64UrlEncode(challenge),
+        challengeId: 'challenge-id',
+        rpId: RP_IDS.dev,
+        allowCredentials: [{ id: 'CQkJ', type: 'public-key' }],
+        prepareId: 'prep-1',
+        txid: payment?.txid,
+      };
+    });
+    const assertion = { id: 'CQkJ', rawId: 'CQkJ', type: 'public-key', response: {}, clientExtensionResults: {} };
+    const ceremonies = {
+      rpId: RP_IDS.dev,
+      assert: jest.fn(async () => ({
+        credentialId: CREDENTIAL,
+        assertion,
+        prfOutput: new Uint8Array(32),
+        prfSecond: new Uint8Array(32),
+      })),
+    };
+    const auth = new WalletApiAuth({
+      api: { bitcoinConfirmBegin } as unknown as WalletApi,
+      ceremonies: ceremonies as unknown as PasskeyCeremonies,
+      env: 'dev',
+    });
+    // The gate of BitcoinSend takes the Waystone payment as it is (a ConfirmableBitcoinPayment).
+    const gate: TransactionConfirmer = (p) => auth.transactionConfirmation('session', p, CREDENTIAL);
+    const confirmPayment: WaystoneSharedConfirmer = gate;
+    parts.confirmPayment.mockImplementationOnce(async (p) => {
+      payment = p;
+      return confirmPayment(p);
+    });
+
+    await parts.wallet.send(sendRequest());
+    expect(bitcoinConfirmBegin).toHaveBeenCalledWith('BitcoinRegtest', 'prep-1', 'session');
+    const submitted = parts.api.waystoneLiveSubmit.mock.calls[0][0];
+    expect(submitted.confirmation).toEqual({ challengeId: 'challenge-id', response: assertion });
+    const preparedHex = ((await parts.api.waystoneLivePrepare.mock.results[0].value) as WalletWaystoneLivePrepare)
+      .unsignedTx;
+    expect(payment?.txid).toBe(independentTxid(preparedHex));
+    expect(bytesToHex(serializeRawTx(parseRawTx(hexToBytes(submitted.signedTx)), false))).toBe(preparedHex);
+  });
+
+  it('computes the txid of a known transaction (rawTxid against the genesis coinbase)', () => {
+    expect(rawTxid(parseRawTx(hexToBytes(GENESIS_TX)))).toBe(GENESIS_TXID);
+    expect(independentTxid(GENESIS_TX)).toBe(GENESIS_TXID);
   });
 
   it('reports another txid of wallet-api as a mismatch, also a missing answer', async () => {
@@ -519,10 +687,37 @@ describe('WaystoneSharedWallet: send', () => {
     expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-submit-refused');
   });
 
-  it('runs the same for a password session: the ring of the stored seed is the same ring', async () => {
-    // A password wallet opens the stored 12 words into a KeyRing exactly as a PRF wallet derives them.
-    const password = new WaystoneSharedWallet({ ...baseOptions(), keys: ring(VECTOR.mnemonic) });
-    expect(password.ownAddress).toBe(setup().wallet.ownAddress);
+  it('runs the same for a password session: created, locked, unlocked on another device, and it pays', async () => {
+    const server = new FakeWalletServer();
+    // A fast stand-in for Argon2id, as in the password wallet's own tests.
+    const argon2id = async (password: Uint8Array, salt: Uint8Array) =>
+      new Uint8Array(createHash('sha256').update(password).update(salt).digest());
+    const passwordWallet = () =>
+      new PasswordWallet(
+        { api: server.api, bitcoinNetwork: 'testnet4', argon2id },
+        { token: 'wallet-token', walletAccountId: '00000000-0000-4000-8000-0000000000a1' },
+      );
+    const created = await passwordWallet().create('first password 1');
+    const createdAddress = new WaystoneSharedWallet({ ...baseOptions(), keys: created }).ownAddress;
+    created.wipe(); // the lock
+    const unlocked = await passwordWallet().unlock('first password 1'); // another device, or after a reload
+    const passwordShared = new WaystoneSharedWallet({ ...baseOptions(), keys: unlocked });
+    expect(passwordShared.ownAddress).toBe(createdAddress);
+    expect(passwordShared.ownAddress).not.toBe(VECTOR.address);
+
+    // The same ring pays like a PRF ring: the vector's words, opened as a password wallet stores them.
+    const parts = setup({ keys: ring(VECTOR.mnemonic) });
+    await parts.wallet.address();
+    const result = await parts.wallet.send(sendRequest());
+    expect(result.status).toBe('queued');
+    expect(parts.api.waystoneLiveSubmit.mock.calls[0][0].confirmation).toEqual(PASSKEY);
+  });
+
+  it('runs the same for a PRF session: the seed of the passkey output pays', async () => {
+    const prfRing = ring(mnemonicFromPrfV1(new Uint8Array(32).fill(7)));
+    const prf = new WaystoneSharedWallet({ ...baseOptions(), keys: prfRing });
+    expect(prf.ownAddress.startsWith('bcrt1z')).toBe(true);
+    expect(prf.ownAddress).not.toBe(VECTOR.address);
   });
 });
 
@@ -537,7 +732,7 @@ function baseOptions(): WaystoneSharedWalletOptions {
     keys: ring(),
     env: 'dev',
     config: ON,
-    confirmPayment: async () => undefined,
+    confirmPayment: async () => PASSKEY,
   };
 }
 

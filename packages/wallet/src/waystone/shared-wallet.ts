@@ -9,7 +9,9 @@ import {
   type WalletWaystoneLiveSubmit,
   type WalletWaystoneLiveSubmitRequest,
   type WalletWaystoneWelcomeGrant,
+  type WalletSubmitConfirmation,
 } from '@dfx.swiss/core';
+import type { ConfirmableBitcoinPayment } from '../session/bitcoin-send';
 import {
   p2mrAddress,
   p2mrScriptPubKey,
@@ -48,8 +50,9 @@ import type {
  *   (`waystone-shared-unavailable`), and so is an environment where regtest is not allowed (never PRD). The switch
  *   `waystoneRegtest` of wallet-api must be on (`waystone-feature-disabled`).
  * - A payment is checked as in the ephemeral mode (only own listed coins, exactly the destination and the own change,
- *   a fee of at most 1000 sats, own leaf, own key version, SIGHASH_ALL), then confirmed by the user through the app's
- *   `confirmPayment` gate (a rejection signs nothing), then signed, every witness checked on the device, and submitted.
+ *   a fee of at most 1000 sats, own leaf, own key version, SIGHASH_ALL), then confirmed with the established payment
+ *   confirmation (`confirmPayment`, target `BitcoinRegtest`, the device's txid; a refusal signs nothing), then signed,
+ *   every witness checked on the device, and submitted with that confirmation for wallet-api to check.
  * - There is no faucet call: wallet-api funds a new account once at the first registration of its address.
  *
  * It needs no key of the seed's secrets slot: a PRF session and a password session open the same `KeyRing` and use it
@@ -72,6 +75,8 @@ export type WaystoneSharedErrorCode =
   | 'waystone-shared-key-type'
   | 'waystone-shared-locked'
   | 'waystone-shared-confirmation-refused'
+  /** wallet-api refused the submit for its confirmation (403 `TransactionConfirmationRequired`, 400 `...Invalid`). */
+  | 'waystone-shared-confirmation-rejected'
   /** wallet-api answered the submit with another txid than the confirmed one; the payment may still be queued. */
   | 'waystone-shared-txid-mismatch';
 
@@ -83,12 +88,24 @@ export interface WaystoneSharedApi {
   waystoneLiveSubmit(request: WalletWaystoneLiveSubmitRequest): Promise<WalletWaystoneLiveSubmit>;
 }
 
-/** What the user confirms, computed by the device from the transaction it checked (not wallet-api's word). */
-export interface WaystoneSharedPayment {
-  version: typeof WAYSTONE_SHARED_VERSION;
+/**
+ * The confirmation target of a stable Waystone payment: the chain under the Waystone network, as the established
+ * payment confirmation names it (`confirm/begin` route and challenge digest).
+ */
+export const WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN = 'BitcoinRegtest' as const;
+
+/**
+ * The payment the user confirms, computed by the device from the transaction it checked (not wallet-api's word). It is
+ * a `ConfirmableBitcoinPayment` (`blockchain`, `prepareId`, `txid`), so the established gates take it unchanged:
+ * `WalletApiAuth.transactionConfirmation(token, payment, credentialId)` and `emailPasswordConfirmer(...)`. The other
+ * fields are for the app's review screen.
+ */
+export interface WaystoneSharedPayment extends ConfirmableBitcoinPayment {
+  blockchain: typeof WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN;
   prepareId: string;
   /** Lower-case hex txid of the transaction this device is about to sign. */
   txid: string;
+  version: typeof WAYSTONE_SHARED_VERSION;
   /** The own address the coins come from. */
   from: string;
   destination: string;
@@ -98,11 +115,14 @@ export interface WaystoneSharedPayment {
 }
 
 /**
- * The confirmation of one payment, after the device checked it and before anything is signed: the app's passkey
- * confirmation of the session (for an e-mail account its password). It resolves to confirm; a rejection stops the
- * payment (`waystone-shared-confirmation-refused`, the rejection as `cause`) and nothing is signed.
+ * The payment confirmation of one stable payment, after the device checked it and before anything is signed: the
+ * established gate of `BitcoinSend` (`TransactionConfirmer`), i.e. `WalletApiAuth.transactionConfirmation` (passkey) or
+ * `emailPasswordConfirmer` (e-mail account). It answers the standard confirmation, which goes with the submit, or
+ * `undefined` only while wallet-api's `transactionPasskeyConfirmation` is off. A rejection, a cancelled ceremony,
+ * `undefined` while the switch is on, or an answer that is no confirmation stops the payment before signing
+ * (`waystone-shared-confirmation-refused`, the cause attached).
  */
-export type WaystoneSharedConfirmer = (payment: WaystoneSharedPayment) => Promise<void>;
+export type WaystoneSharedConfirmer = (payment: WaystoneSharedPayment) => Promise<WalletSubmitConfirmation | undefined>;
 
 export interface WaystoneSharedWalletOptions {
   api: WaystoneSharedApi;
@@ -146,6 +166,10 @@ export class WaystoneSharedWallet {
   private readonly publicKey: Uint8Array;
   private readonly scriptPubKey: Uint8Array;
   private readonly leaf: P2mrLeaf;
+  // Only what the calls need; the options object (with its ring) is not kept, so `dispose()` really lets go of the ring.
+  private readonly api: WaystoneSharedApi;
+  private readonly config: WalletConfig | undefined;
+  private readonly confirmPayment: WaystoneSharedConfirmer;
   private keys?: KeyRing;
   private registered = false;
 
@@ -154,7 +178,7 @@ export class WaystoneSharedWallet {
    * `waystone-feature-disabled` while the switch is off, `waystone-shared-key-type` for another key type,
    * `waystone-shared-locked` for a wiped ring, `waystone-request-failed` without an api or a `confirmPayment` gate.
    */
-  constructor(private readonly options: WaystoneSharedWalletOptions) {
+  constructor(options: WaystoneSharedWalletOptions) {
     const env = options?.env;
     if (!isWalletEnv(env) || !WAYSTONE_SHARED_ENVS.includes(env) || !isRegtestAllowed(env, options.regtestEnvs)) {
       throw sharedError('waystone-shared-unavailable');
@@ -165,6 +189,9 @@ export class WaystoneSharedWallet {
     }
     if (!options.api || typeof options.confirmPayment !== 'function') throw sharedError('waystone-request-failed');
     if (!options.keys || options.keys.wiped) throw sharedError('waystone-shared-locked');
+    this.api = options.api;
+    this.config = options.config;
+    this.confirmPayment = options.confirmPayment;
     this.keys = options.keys;
     this.publicKey = withWaystoneSharedKey(options.keys, (secretKey) => p521DemoPublicKey(secretKey));
     const tree = p2mrTree(waystoneDemoLeaves(WAYSTONE_SHARED_KEY_TYPE, this.publicKey));
@@ -204,7 +231,7 @@ export class WaystoneSharedWallet {
       keyType: this.keyType,
     };
     const answer = await call(() =>
-      this.options.api.waystoneLiveAddress({
+      this.api.waystoneLiveAddress({
         keyType: own.keyType,
         publicKey: bytesToHex(this.publicKey),
         address: own.address,
@@ -222,7 +249,7 @@ export class WaystoneSharedWallet {
   /** wallet-api's account answer, unchanged; `waystone-live-address-mismatch` when it lists another address. */
   async account(): Promise<WaystoneLiveAccount> {
     this.unlocked();
-    const account = await call(() => this.options.api.waystoneLiveAccount());
+    const account = await call(() => this.api.waystoneLiveAccount());
     if (account.address !== null && account.address !== this.ownAddress) {
       throw sharedError('waystone-live-address-mismatch');
     }
@@ -239,27 +266,24 @@ export class WaystoneSharedWallet {
     const { destination, amountSats } = request;
     const destinationHex = bytesToHex(destinationScript(destination));
     checkAmount(amountSats);
-    const prepared = await call(() => this.options.api.waystoneLivePrepare({ destination, amountSats }));
-    const account = await call(() => this.options.api.waystoneLiveAccount());
+    const prepared = await call(() => this.api.waystoneLivePrepare({ destination, amountSats }));
+    const account = await call(() => this.api.waystoneLiveAccount());
     this.unlocked();
 
     const own = { address: this.ownAddress, scriptPubKey: this.scriptPubKey, leaf: this.leaf, flag: this.flag };
     const checked = checkPrepare(own, prepared, account, destinationHex, amountSats);
     const txid = rawTxid(checked.tx);
-    try {
-      await this.options.confirmPayment({
-        version: this.version,
-        prepareId: prepared.prepareId,
-        txid,
-        from: this.ownAddress,
-        destination,
-        amountSats,
-        feeSats: prepared.feeSats,
-        changeSats: prepared.changeSats,
-      });
-    } catch (cause) {
-      throw sharedError('waystone-shared-confirmation-refused', cause);
-    }
+    const confirmation = await this.confirm({
+      blockchain: WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
+      prepareId: prepared.prepareId,
+      txid,
+      version: this.version,
+      from: this.ownAddress,
+      destination,
+      amountSats,
+      feeSats: prepared.feeSats,
+      changeSats: prepared.changeSats,
+    });
     // The wallet may have been locked while the user confirmed.
     const keys = this.unlocked();
     const signedTx = withWaystoneSharedKey(keys, (secretKey) =>
@@ -269,11 +293,63 @@ export class WaystoneSharedWallet {
         secp521r1SecretKey: secretKey,
       }),
     );
-    const submitted = await call(() =>
-      this.options.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }),
-    );
+    let submitted: WalletWaystoneLiveSubmit;
+    try {
+      submitted = await call(() =>
+        this.api.waystoneLiveSubmit({
+          prepareId: prepared.prepareId,
+          signedTx,
+          ...(confirmation ? { confirmation } : {}),
+        }),
+      );
+    } catch (error) {
+      const code = ((error as WalletError).cause as { code?: unknown } | undefined)?.code;
+      if (CONFIRMATION_REFUSALS.has(code as string)) {
+        throw sharedError('waystone-shared-confirmation-rejected', (error as WalletError).cause);
+      }
+      throw error;
+    }
     // wallet-api queued a transaction under another txid than the one confirmed: never shown as the confirmed payment.
     if (submitted?.txid !== txid) throw sharedError('waystone-shared-txid-mismatch');
     return { ...submitted, confirmedTxid: txid };
   }
+
+  /**
+   * The gate: the standard confirmation, or `undefined` only while the caller's config reports
+   * `transactionPasskeyConfirmation` off (an absent switch counts as off, as for `BitcoinSend`; wallet-api's submit check
+   * stays the enforcement). Anything else refuses before signing.
+   */
+  private async confirm(payment: WaystoneSharedPayment): Promise<WalletSubmitConfirmation | undefined> {
+    let confirmation: WalletSubmitConfirmation | undefined;
+    try {
+      confirmation = await this.confirmPayment(payment);
+    } catch (cause) {
+      throw sharedError('waystone-shared-confirmation-refused', cause);
+    }
+    if (confirmation === undefined) {
+      if (isWalletFeatureEnabled(this.config, 'transactionPasskeyConfirmation')) {
+        throw sharedError('waystone-shared-confirmation-refused');
+      }
+      return undefined;
+    }
+    if (!isSubmitConfirmation(confirmation)) throw sharedError('waystone-shared-confirmation-refused');
+    return confirmation;
+  }
+}
+
+/** wallet-api's refusals of a submit for its confirmation; it queues nothing then. */
+const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
+  'TransactionConfirmationRequired',
+  'TransactionConfirmationInvalid',
+]);
+
+/** The shape of a passkey (`response`) or e-mail (`signature`) confirmation with its `challengeId`. */
+function isSubmitConfirmation(value: unknown): value is WalletSubmitConfirmation {
+  const candidate = value as { challengeId?: unknown; response?: unknown; signature?: unknown } | null;
+  if (typeof candidate !== 'object' || candidate === null) return false;
+  if (typeof candidate.challengeId !== 'string' || candidate.challengeId.length === 0) return false;
+  return (
+    (typeof candidate.response === 'object' && candidate.response !== null) ||
+    (typeof candidate.signature === 'string' && candidate.signature.length > 0)
+  );
 }

@@ -450,6 +450,7 @@ export type {
 // The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
 // from its seed; DEV only, switch `waystoneRegtest`).
 export {
+  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_SHARED_ENVS,
   WAYSTONE_SHARED_KEY_TYPE,
   WAYSTONE_SHARED_VERSION,

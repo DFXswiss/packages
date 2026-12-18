@@ -989,7 +989,7 @@ password wallet's seed in exactly the same envelope, and only the sign-in is new
 the app decides whether it offers the login.
 
 - The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
-  "dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+"dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
   wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
   salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
   them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
@@ -1004,7 +1004,7 @@ the app decides whether it offers the login.
   an unknown address, and any other stored value would tell that an account exists.
   - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
     an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
-    loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
     (`POST /v1/wallet/seed`).
     409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
     signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
@@ -1070,6 +1070,7 @@ the app decides whether it offers the login.
 
     A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
     private key are wiped once the signature is made.
+
   - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
     `ApiException` before it asks for the password, nothing is signed and the payment is released;
     `isConfirmationKeyMissing(error)` of `@dfx.swiss/core` tells the app to ask the user to sign in again, which sends

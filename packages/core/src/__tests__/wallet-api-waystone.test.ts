@@ -30,6 +30,8 @@ import {
   type WalletWaystoneVerifyRequest,
   type WalletWaystoneWelcomeGrant,
   type WalletWaystoneWelcomeGrantStatus,
+  type WalletSubmitConfirmation,
+  type WalletTransactionConfirmation,
 } from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
@@ -284,5 +286,27 @@ describe('WalletApi live Waystone regtest path', () => {
       data: request,
     });
     expect(WalletApiUrl.waystoneLiveSubmit).toBe('wallet/waystone/regtest/live/submit');
+  });
+
+  it('submits a stable payment with the standard confirmation (passkey or e-mail)', async () => {
+    const confirmations: WalletSubmitConfirmation[] = [
+      { challengeId: 'c1', response: { id: 'CQkJ' } as unknown as WalletTransactionConfirmation['response'] },
+      { challengeId: 'c2', signature: 'c2ln' },
+    ];
+    for (const confirmation of confirmations) {
+      const request: WalletWaystoneLiveSubmitRequest = { prepareId: 'prep-1', signedTx: '02', confirmation };
+      const submitted: WalletWaystoneLiveSubmit = { paymentId: 'p1', txid: 'cc'.repeat(32), status: 'queued' };
+      await expectSessionCall((api, token) => api.waystoneLiveSubmit(request, token), submitted, {
+        url: 'wallet/waystone/regtest/live/submit',
+        method: 'POST',
+        data: { prepareId: 'prep-1', signedTx: '02', confirmation },
+      });
+    }
+  });
+
+  it('begins the confirmation of a stable Waystone prepare on the existing BitcoinRegtest route', () => {
+    expect(WalletApiUrl.bitcoinConfirmBegin('BitcoinRegtest', 'prep-1')).toBe(
+      'wallet/bitcoin/BitcoinRegtest/prepare/prep-1/confirm/begin',
+    );
   });
 });
