@@ -136,12 +136,19 @@ describe('held leaf rule: a leaf the device signed away', () => {
     await lost.openSend([preparedSend(SEND_1, PACKAGE)], () => true);
     expect(await lost.claim(CLAIM, ['leaf-q'], NEXT)).toBe('signed');
     expect(await lost.claim(CLAIM, ['leaf-k'], NEXT)).toBe(REFUSED);
+
+    // A 410 after the signature is a lost answer as well: wallet-api may hold the package.
+    const expired = await holding();
+    expired.api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
+    await expired.openSend([preparedSend(SEND_1, PACKAGE)], () => true);
+    expect(await expired.claim(CLAIM, ['leaf-q'], NEXT)).toBe('signed');
+    expect(await expired.claim(CLAIM, ['leaf-k'], NEXT)).toBe(REFUSED);
     await harness.session.disconnect();
     await lost.session.disconnect();
+    await expired.session.disconnect();
   });
 
   it.each([
-    ['ran out on its way', apiError('SparkRequestExpired', 410)],
     ['was too large', apiError('SparkAnswerTooLarge', 413)],
     ['came without the passkey the account asks for', apiError('PaymentConfirmationRequired', 403)],
   ])('keeps the leaves of a package wallet-api did not take because it %s', async (_case, error) => {

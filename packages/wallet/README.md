@@ -91,11 +91,27 @@ these modules. See
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
-stay violations. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api, and the
-device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
+stay violations. Spark has no exception besides scan to pay (below): the Breez SDK runs in the sync service of
+wallet-api, and the device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
 imports the SDK module for its local signers (`defaultExternalSigners`), so `spark/loader.ts` stays listed; those
 signers only compute and open no connection, which `src/__tests__/spark/spark-real-sdk.test.ts` proves with the real
 SDK (every network path replaced by a failing spy).
+
+**Exception for scan to pay (owner decisions D1 and D2 of 2026-12-17).** Two requests of the device itself are
+allowed besides wallet-api, both only for a Lightning payment the user scanned and both through the `get` the app
+passes (`lnurlDirectCheck: { get }`); the package itself still calls no network global, so the check above is
+unchanged:
+
+- **D1, the direct check:** "after the user's yes the device fetches the invoice from the DFX API itself, host from
+  its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
+  `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
+- **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; only a public name
+  over https on the default port, the callback only on the origin of the pay request).
+
+Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
+package that pays exactly the invoice it checked. Details:
+[Scan to pay](#scan-to-pay) below.
 
 ## Installation
 
@@ -117,7 +133,8 @@ declarations; other files below `dist/` (source maps) are not exported. Deep imp
 The Breez SDK Spark does not run on the device. It runs in the sync service of wallet-api, one instance per wallet,
 with proxy signers (wallet-api `docs/spark-spike.md`). Every signer call of the SDK becomes a sign request in
 wallet-api's database; the device reads it through wallet-api, checks it, signs locally and writes the answer back.
-**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`). Its Spark network
+**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`), besides the two
+requests of scan to pay that the owner decided (D1 and D2, section [Wallet client rule](#wallet-client-rule-binding)). Its Spark network
 follows wallet-api (`sparkNetwork` of `GET /v1/wallet/config`, see [Spark network](#spark-network)): mainnet, or
 regtest outside production. The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
 own database, as it does for Bitcoin. This holds for Spark unchanged; the only seed that leaves the device is an imported
@@ -469,19 +486,19 @@ seed, and only as ciphertext (section "Imported seeds").
   (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs only after
   wallet-api took the assertion (stage `verifying`), see
   [Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send).
-- **Renewal:** a package that ran out before the signature (before or while the user decided, or on the way: 410
-  `SparkRequestExpired`), a send that expired unsigned, and an unsigned send that already holds the invoice (409
+- **Renewal:** a package that ran out before the signature (before or while the user decided, or when the confirmation
+  arrives: 410 `SparkRequestExpired`), a send that expired unsigned, and an unsigned send that already holds the invoice (409
   `SparkInvoiceSendOpen` with `sendId`) are renewed with `POST send/:id/renew` and go through prepare, check and
   confirm again, at most `SPARK_SEND_MAX_RENEWALS` times (`spark-send-expired` then). Rule, once the user has
   confirmed and the device has signed nothing yet: a renewed package with exactly the confirmed amount and fee is
   signed without a second question (while wallet-api asks for the passkey it is confirmed again, for its own
   passkey prompt); one with a higher fee is rejected (see "The confirmed fee is binding"); one with a lower fee or
   another amount is shown and confirmed again.
-- **One signed package per confirmation:** a yes of the user signs one package. When wallet-api did not take the
-  signed package because it ran out on the way (410 `SparkRequestExpired` after the signature), the yes is used up:
-  the renewed package is shown and confirmed again, also with exactly the same amount and fee (a higher fee is still
-  rejected without a question), and between the run-out and the new yes the send is unbound, so the device answers
-  no signing request of its job, also none for the leaves of the package that ran out. The device signs a package
+- **One signed package per confirmation:** a yes of the user signs one package, and a package that has left the
+  device is the only one of its `send()`. When wallet-api answers the posted signature with 410 `SparkRequestExpired`,
+  the device treats it like a lost answer: wallet-api may hold the package and may have collected the shares of its
+  refunds meanwhile, so nothing is renewed and nothing is signed again in that `send()`; the send is only followed
+  (a package that really ran out ends `expired`), and the signed mark of the payment holds. The device signs a package
   only while a yes for that send stands (`spark-send-unconfirmed` otherwise, for example for a send declined between
   the yes and the signature). What the user confirmed is kept in the memory of the session only: the app stores no
   wallet data on the device. The rule holds without storage, because a confirmation is never restored, only given:
@@ -489,7 +506,7 @@ seed, and only as ciphertext (section "Imported seeds").
   knows no send, answers no signing request of any send job, and signs a package only inside a `send()` call, which
   asks the user before every package it signs. A send signed before a reload is only followed.
 - **When nothing is renewed:** nothing is renewed once wallet-api holds a signature or may hold one
-  (the answer of the signature was lost): such a send is only followed. An invoice whose send is already signed
+  (the answer of the signature was lost, or it answered 410 after the signature): such a send is only followed. An invoice whose send is already signed
   throws `SparkSendOpenError` with its `sendId`.
 - **Following:** after the signature `send` reads the send (`GET send/:id`, every second, up to
   `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
@@ -1606,7 +1623,9 @@ Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wal
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). While the spark family is on, the Spark address is stored with
+proof of a family that is off is sent). An app with its own switch of the Spark family passes it as `spark`
+(default `true`): `spark: false` leaves Spark out of every sign-in and address registration as if wallet-api had the
+family off. While the spark family is on, the Spark address is stored with
 the proof of its identity (section [Spark device signer](#spark-device-signer), "Identity proof"): the key ring
 signs it, nothing of the Breez SDK is loaded for a sign-in, and
 `syncAddresses(token, keys, families, accountId)` needs the account id of the session for it. On login, every stored address wallet-api holds is checked
@@ -1958,9 +1977,13 @@ try {
 wallet-api's feature `transactionPasskeyConfirmation` (its only switch) confirms every transaction with the passkey: a
 Bitcoin or Ultra payment through `BitcoinSend`'s `confirmTransaction` (above), and a Spark or Lightning send through
 `SparkDeviceSession`'s `confirmTransaction`, built by `WalletApiAuth.sparkSendConfirmer` for the passkey of the session
-(the same ceremony for a PRF and a password session). wallet-api enforces it: while the feature is on it takes the
-user's confirmation of a prepared send (`POST spark/send/:id/confirm`) only with a fresh, user-verified assertion for
-exactly that send, and it stores no signature of a package whose amount and fee were not confirmed that way.
+(the same ceremony for a PRF and a password session). An e-mail account has no passkey: its session gets
+`EmailPasswordWallet.sparkSendConfirmer` (or `emailSparkSendConfirmer`), which confirms exactly like the e-mail
+confirmation of a Bitcoin payment: the begin of the send must be of `kind` `password` with the `keyParameters` of the
+account's Ed25519 key, the click asks the wallet password, which is checked on the device, and its key signs the
+challenge bound to the send (`{ challengeId, signature }`). wallet-api enforces it: while the feature is on it takes the
+user's confirmation of a prepared send (`POST spark/send/:id/confirm`) only with a fresh confirmation of the account's
+kind for exactly that send, and it stores no signature of a package whose amount and fee were not confirmed that way.
 
 ```typescript
 import { SparkDeviceSession } from '@dfx.swiss/wallet';

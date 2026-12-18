@@ -2,11 +2,19 @@ import type {
   WalletApi,
   WalletEmailConfirmationKeyParameters,
   WalletEmailTransactionConfirmation,
+  WalletSparkSendConfirmationBeginResponse,
 } from '@dfx.swiss/core';
+import { isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { Argon2idFunction } from '../encrypted-secret/passphrase';
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { checkConfirmationChallenge } from '../session/wallet-api-auth';
+import {
+  checkSparkSendConfirmationChallenge,
+  SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
+  type ConfirmableSparkSend,
+  type SparkTransactionConfirmer,
+} from '../spark/device/spark-send-confirmation';
 import { WalletError } from '../util/errors';
 import { EMAIL_CONFIRM_INFO, signEmailConfirmation } from './email-keys';
 
@@ -96,5 +104,61 @@ export function emailPasswordConfirmer(input: {
     const password = await checkedPassword(input.wallet, input.askPassword, payment);
     const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id: input.argon2id });
     return { challengeId: options.challengeId, signature };
+  };
+}
+
+/**
+ * The gate of `SparkDeviceSession` (`confirmTransaction`) for an e-mail session, in place of
+ * `WalletApiAuth.sparkSendConfirmer` (which needs a passkey), exactly like {@link emailPasswordConfirmer} for a Bitcoin
+ * payment:
+ *
+ * 1. before the user is asked, `POST spark/send/:id/confirm/begin` of the session (`token`); its answer must be bound to
+ *    exactly the send the device shows (`sendId` and the digest in the challenge; `confirmation-mismatch` otherwise),
+ *    of kind `password` (or without a kind) and carry `keyParameters` of an Ed25519 key with info
+ *    `dfx-wallet-email-confirm-v1`. 403 `WalletFeatureDisabled` answers `undefined` (nothing is asked; wallet-api
+ *    decides at the confirmation); 409 `ConfirmationKeyMissing` and every other refusal stand;
+ * 2. the click's `confirm()` asks the app's `askPassword(send)` and checks the password on the device (as
+ *    {@link confirmWithPassword}); a wrong or missing one rejects and signs nothing;
+ * 3. derives the confirmation key with the Argon2id parameters of `keyParameters` and signs the domain, a line feed and
+ *    the 64 challenge bytes (Ed25519),
+ *
+ * and answers `{ challengeId, signature }` for `POST spark/send/:id/confirm`. A challenge opens one confirmation
+ * (`passkey-challenge-used`) and runs out with the passkey's lifetime (`passkey-challenge-expired`).
+ */
+export function emailSparkSendConfirmer(input: {
+  api: WalletApi;
+  wallet: PasswordWallet;
+  token: string;
+  askPassword: EmailPasswordPrompt<ConfirmableSparkSend>;
+  argon2id?: Argon2idFunction;
+  now?: () => number;
+}): SparkTransactionConfirmer {
+  const now = input.now ?? Date.now;
+  return async (send) => {
+    const fetchedAt = now();
+    let options: WalletSparkSendConfirmationBeginResponse;
+    try {
+      options = await input.api.sparkConfirmSendBegin(send.id, input.token);
+    } catch (error) {
+      if (isWalletFeatureDisabled(error)) return undefined;
+      throw error;
+    }
+    const challenge = checkSparkSendConfirmationChallenge(options, send, 'password');
+    const { kdf } = emailKeyParameters(options);
+    const expiresAt = fetchedAt + SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS;
+    let used = false;
+    return {
+      expiresAt,
+      confirm: async (): Promise<WalletEmailTransactionConfirmation> => {
+        if (used) throw new WalletError('passkey-challenge-used', 'A challenge opens one confirmation');
+        used = true;
+        if (now() >= expiresAt) {
+          throw new WalletError('passkey-challenge-expired', 'The challenge of the confirmation has run out');
+        }
+        const password = await checkedPassword(input.wallet, input.askPassword, send);
+        const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id: input.argon2id });
+        return { challengeId: options.challengeId, signature };
+      },
+    };
   };
 }

@@ -1,4 +1,4 @@
-import type { WalletPaymentApproval, WalletTransactionConfirmation } from '@dfx.swiss/core';
+import type { WalletPaymentApproval, WalletSubmitConfirmation } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import { base64UrlDecode, equalBytes } from '../../util/bytes';
 import { WalletError } from '../../util/errors';
@@ -70,17 +70,23 @@ export function sparkSendConfirmationDigest(send: ConfirmableSparkSend): Uint8Ar
 }
 
 /**
- * Refuses a begin answer of another `kind` than `passkey` (absent counts as `passkey`), one for another send, and one
- * whose challenge is not 32 random bytes followed by {@link sparkSendConfirmationDigest} of `send`. Answers the 64
- * challenge bytes.
+ * Refuses a begin answer of another `kind` than `expectedKind` (absent counts as an older wallet-api), one for another
+ * send, and one whose challenge is not 32 random bytes followed by {@link sparkSendConfirmationDigest} of `send`.
+ * Answers the 64 challenge bytes. The passkey confirmation confirms only kind `passkey`, the e-mail confirmation only
+ * kind `password`, as for a Bitcoin payment (`checkConfirmationChallenge`).
  */
 export function checkSparkSendConfirmationChallenge(
   options: { challenge: string; sendId?: unknown; kind?: unknown },
   send: ConfirmableSparkSend,
+  expectedKind: 'passkey' | 'password' = 'passkey',
 ): Uint8Array {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
-  if (options.kind !== undefined && options.kind !== 'passkey') {
-    throw mismatch('The confirmation was begun for another kind than the passkey');
+  if (options.kind !== undefined && options.kind !== expectedKind) {
+    throw mismatch(
+      expectedKind === 'passkey'
+        ? 'The confirmation was begun for another kind than the passkey'
+        : 'The confirmation was begun for another kind than the password',
+    );
   }
   if (typeof options.sendId !== 'string' || options.sendId.toLowerCase() !== send.id.toLowerCase()) {
     throw mismatch('The confirmation was begun for another send');
@@ -107,14 +113,15 @@ export interface PreparedSparkConfirmation {
    * synchronously in the click handler, once. Rejects with {@link PasskeyDeclinedError} when the prompt gives no
    * assertion, and with `passkey-challenge-expired` or `passkey-challenge-used` without opening a prompt.
    */
-  confirm(): Promise<WalletTransactionConfirmation>;
+  confirm(): Promise<WalletSubmitConfirmation>;
 }
 
 /**
  * The gate of `SparkDeviceSession` (option `confirmTransaction`), the Spark counterpart of `BitcoinSend`'s
  * `TransactionConfirmer`: fetches and checks the challenge of one send before the user is asked, and answers the prompt
  * the click opens, or `undefined` while wallet-api has the feature off. `WalletApiAuth.sparkSendConfirmer` builds it
- * for the passkey of the session.
+ * for the passkey of the session (a PRF session and a password session alike); `emailSparkSendConfirmer`, or
+ * `EmailPasswordWallet.sparkSendConfirmer`, for an e-mail account, which confirms with its wallet password.
  */
 export type SparkTransactionConfirmer = (send: ConfirmableSparkSend) => Promise<PreparedSparkConfirmation | undefined>;
 
@@ -159,7 +166,7 @@ export interface SparkSendApprovalOptions {
  * once. After the user's yes the send awaits {@link confirmation} and hands it to wallet-api before anything is signed.
  */
 export class SparkSendApproval implements WalletPaymentApproval {
-  private pending?: Promise<WalletTransactionConfirmation>;
+  private pending?: Promise<WalletSubmitConfirmation>;
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
 
@@ -203,7 +210,7 @@ export class SparkSendApproval implements WalletPaymentApproval {
    * while no passkey is asked. Throws `passkey-not-started` when the passkey is required and `approve()` was not called
    * in the click, and what the prompt rejected with ({@link PasskeyDeclinedError}).
    */
-  async confirmation(): Promise<WalletTransactionConfirmation | undefined> {
+  async confirmation(): Promise<WalletSubmitConfirmation | undefined> {
     if (!this.prepared) return undefined;
     if (!this.pending) {
       throw new WalletError(

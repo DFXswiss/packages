@@ -465,27 +465,24 @@ describe('SparkDeviceSession.send: nothing is signed before wallet-api took the 
 });
 
 describe('SparkDeviceSession.send: every confirmation has its own assertion, started by its own click', () => {
-  it('confirms a renewed package again with a fresh challenge, although its sats are the same', async () => {
+  it('asks no second passkey when wallet-api answers the signature with 410: the send is only followed', async () => {
     const context = await start(true);
     const { api, gate, prompts } = context;
-    // The first signature arrives too late: wallet-api answers that the package ran out on the way.
+    // The signature arrives and wallet-api answers that the package ran out: it may hold the package all the same.
     api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
-    api.sparkRenewSend.mockResolvedValue(sendRow('prepared', {}, 't2'));
+    api.sparkSend.mockResolvedValue(sendRow('expired'));
 
-    const { confirm, shown, outcome } = send(context);
+    const { confirm, outcome } = send(context);
+    // The device follows the send: it reads it again after a second.
+    await jest.advanceTimersByTimeAsync(2_000);
 
-    expect((await outcome).result?.outcome).toBe('published');
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(shown.map((prepared) => [prepared.amountSat, prepared.feeSat, prepared.renewals])).toEqual([
-      [1000, 0, 0],
-      [1000, 0, 1],
-    ]);
-    expect(gate).toHaveBeenCalledTimes(2);
-    expect(prompts.map((prompt) => prompt.mock.calls.length)).toEqual([1, 1]);
-    expect(confirmations(api)).toEqual([
-      { confirmation: assertion('challenge-1') },
-      { confirmation: assertion('challenge-2') },
-    ]);
+    expect((await outcome).result?.outcome).toBe('expired');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(prompts.map((prompt) => prompt.mock.calls.length)).toEqual([1]);
+    expect(confirmations(api)).toEqual([{ confirmation: assertion('challenge-1') }]);
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(context.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
   });
 
   it('asks again for a package that ran out while the user decided, although its sats are the same', async () => {
@@ -523,17 +520,19 @@ describe('SparkDeviceSession.send: every confirmation has its own assertion, sta
     expect(confirmations(context.api)).toEqual([{ confirmation: assertion('challenge-2') }]);
   });
 
-  it('asks again for a package renewed after its signature ran out on the way, also while the feature is off', async () => {
+  it('asks nothing again for a send whose signature is answered with 410, also while the feature is off', async () => {
     const context = await start(false);
     context.api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
-    context.api.sparkRenewSend.mockResolvedValue(sendRow('prepared', {}, 't2'));
+    context.api.sparkSend.mockResolvedValue(sendRow('expired'));
 
     const { confirm, outcome } = send(context);
+    await jest.advanceTimersByTimeAsync(2_000);
 
-    // One signed package per confirmation: the yes went into the first signature, with the same sats or not.
-    expect((await outcome).result?.outcome).toBe('published');
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(confirmations(context.api)).toEqual([{}, {}]);
+    // One signed package per send(): the package left the device, so it is followed, never renewed.
+    expect((await outcome).result?.outcome).toBe('expired');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirmations(context.api)).toEqual([{}]);
+    expect(context.api.sparkRenewSend).not.toHaveBeenCalled();
   });
 
   it(`fetches a new challenge every ${SPARK_CONFIRMATION_REFRESH_MS / 1000} s while the user decides, and opens the newest`, async () => {

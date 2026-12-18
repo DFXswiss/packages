@@ -152,31 +152,29 @@ describe('one confirmation, one package', () => {
     preparedSend({ ...SEND_1, transferId: 't3' }, [transferLeaf('leaf-r')]),
   ];
 
-  it('signs no second package when the server says the first one ran out, until the user says yes again', async () => {
+  it('renews nothing and signs no second package when the server says the signed package ran out', async () => {
     const harness = await startSession();
     const { api, signers } = harness;
     // The server takes the signed package and answers that it ran out, again and again.
     api.sparkSignSend.mockRejectedValue(apiError('SparkRequestExpired', 410));
-    const { confirm } = await harness.openSend(rows(), (asked) =>
-      asked === 1 ? true : new Promise<boolean>(() => undefined),
-    );
-    expect(confirm).toHaveBeenCalledTimes(2);
+    const { confirm } = await harness.openSend(rows(), () => true);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    // And the yes that went into the first package answers no request of the job any more.
-    expect(await everySendRequest(harness)).toEqual(ALL_REFUSED);
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
+    // The send is followed like one whose answer was lost: no second transfer is ever prepared for it.
     expect(harness.signerCalls().map(([method]) => method)).toEqual(['prepareTransfer']);
     await harness.session.disconnect();
   });
 
-  it('signs as many packages as the user said yes, and no more', async () => {
+  it('signs one package for a send, whatever the server answers to its signature', async () => {
     const harness = await startSession();
     const { api, signers } = harness;
     api.sparkSignSend.mockRejectedValue(apiError('SparkRequestExpired', 410));
-    const { confirm } = await harness.openSend(rows(), (asked) =>
-      asked <= 2 ? true : new Promise<boolean>(() => undefined),
-    );
-    expect(confirm).toHaveBeenCalledTimes(3);
-    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(2);
+    const { confirm } = await harness.openSend(rows(), () => true);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
     await harness.session.disconnect();
   });
 

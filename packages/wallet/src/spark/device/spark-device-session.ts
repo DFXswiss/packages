@@ -26,7 +26,7 @@ import type {
   WalletSparkSendsQuery,
   WalletSparkSignRequest,
   WalletSparkState,
-  WalletTransactionConfirmation,
+  WalletSubmitConfirmation,
   SparkWalletLnurlInvoice,
 } from '@dfx.swiss/core';
 import { decodeWalletSparkRenewContext, sparkSendResume, WALLET_SPARK_SIGN_MAX_LEAVES } from '@dfx.swiss/core';
@@ -1563,7 +1563,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             showAgain = opened.passkeyRequired;
             if (!showAgain) opened.close();
           }
-          let assertion: WalletTransactionConfirmation | undefined;
+          let assertion: WalletSubmitConfirmation | undefined;
           if (showAgain) {
             const { decision, approval } = await ask(shown, opened);
             if (decision === 'renew') {
@@ -1636,18 +1636,10 @@ export class SparkDeviceSession implements SparkWalletSession {
         // The device signed this package: the hashes of its refunds, which the device built itself, are the ones it
         // gives FROST shares for in the job of this send.
         this.packageSighashes.expect('send', row.id, expected);
-        let runOut = false;
         try {
           row = await api.sparkSignSend(row.id, { signature }, token);
         } catch (error) {
-          if (codeOf(error) === 'SparkRequestExpired') {
-            // wallet-api did not take the signature: the package ran out on the way. Nothing is signed there, and
-            // nothing is signed for its leaves.
-            signedTransfer = false;
-            runOut = true;
-            // The yes went into that signature: the send is unbound until the user confirms the new package.
-            this.unconfirm(row.id);
-          } else if (isSparkAnswerTooLarge(error)) {
+          if (isSparkAnswerTooLarge(error)) {
             // wallet-api did not take the signature and never will: it is not posted again. The send is closed
             // (refused below) and ends with its own code.
             signedTransfer = false;
@@ -1659,15 +1651,13 @@ export class SparkDeviceSession implements SparkWalletSession {
             // confirmation first.
             signedTransfer = false;
             throw new SparkConfirmationRestartError(error);
-          } else if (!isLostAnswer(error)) {
+          } else if (codeOf(error) !== 'SparkRequestExpired' && !isLostAnswer(error)) {
             throw error;
           }
-          // A lost answer: wallet-api may hold the signature. The send is never renewed now, only followed.
-        }
-        if (runOut) {
-          // Nothing went out: the wallet still holds the leaves of the package.
-          row = await renew();
-          continue;
+          // A lost answer, or a 410 after the signed package left the device: wallet-api may hold the package (and may
+          // have collected the shares of its refunds meanwhile). The send is never renewed now and nothing is signed
+          // again in this send; it is only followed, and the signed mark holds. A package that really ran out ends
+          // `expired` there, and a new payment starts with a new scan.
         }
         // The signed package went out (or may have): its leaves are no longer the wallet's (README "Held leaf rule"),
         // so a leaf of it that comes back is claimed in this session.
@@ -1851,10 +1841,7 @@ export class SparkDeviceSession implements SparkWalletSession {
    * passkey and none came) ends the send with {@link SparkConfirmationRestartError}; every other refusal, as 400
    * `TransactionConfirmationInvalid`, is wallet-api's error. Nothing is signed after either.
    */
-  private async confirmSend(
-    id: string,
-    confirmation: WalletTransactionConfirmation | undefined,
-  ): Promise<WalletSparkSend> {
+  private async confirmSend(id: string, confirmation: WalletSubmitConfirmation | undefined): Promise<WalletSparkSend> {
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.options.api.sparkConfirmSend(id, confirmation ? { confirmation } : {}, this.options.token);

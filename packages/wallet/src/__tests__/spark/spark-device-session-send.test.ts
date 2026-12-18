@@ -873,37 +873,19 @@ describe('SparkDeviceSession.send: renewing a package', () => {
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
   });
 
-  it('renews when wallet-api answers that the package ran out on the way, and signs the new one after a second yes', async () => {
+  it('follows a send whose signature wallet-api answers with 410, and renews and signs nothing more', async () => {
     const context = await start();
     const { api, signers } = context;
     api.sparkCreateSend.mockResolvedValue(sendRow('prepared'));
-    api.sparkSignSend
-      .mockRejectedValueOnce(apiError('SparkRequestExpired', 410))
-      .mockResolvedValue(sendRow('published'));
-    api.sparkRenewSend.mockResolvedValue(sendRow('requested'));
-    api.sparkSend.mockImplementation(async () =>
-      sendRow(
-        'prepared',
-        {},
-        {
-          prepareTransfer: {
-            transferId: 't2',
-            receiverPublicKey: RECEIVER_KEY,
-            operatorRecipients: OPERATOR_RECIPIENTS,
-            threshold: 2,
-          },
-        },
-      ),
-    );
+    api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
+    api.sparkSend.mockImplementation(async () => sendRow('expired'));
     const { shown, outcome } = send(context);
     await tick();
 
-    expect((await outcome).result?.outcome).toBe('published');
-    // The yes went into the first signature: the renewed package, with the same amount and fee, is confirmed again.
-    expect(shown).toHaveLength(2);
-    expect(api.sparkRenewSend).toHaveBeenCalledTimes(1);
-    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(2);
-    expect(signers.sparkSigner.prepareTransfer).toHaveBeenLastCalledWith(expect.objectContaining({ transferId: 't2' }));
+    expect((await outcome).result?.outcome).toBe('expired');
+    expect(shown).toHaveLength(1);
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
   });
 
   it('renews a send that expired before any signature', async () => {

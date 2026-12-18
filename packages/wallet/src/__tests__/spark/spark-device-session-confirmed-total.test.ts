@@ -19,7 +19,6 @@ import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
 import { hexToBytes } from '../../util/bytes';
 import { BOLT11_250K, BOLT11_DONATION } from './bolt11-vectors';
 import {
-  apiError,
   FAKE_ACCOUNT_ID,
   fakeLoader,
   fakeModule,
@@ -464,22 +463,24 @@ describe('SparkDeviceSession.send: the fee the user confirmed is binding', () =>
     },
   );
 
-  it('rejects it as well when the confirmed package ran out on its way to wallet-api', async () => {
+  it('rejects it as well when the confirmed package ran out before it was signed', async () => {
     const context = await start();
     const { api } = context;
     api.sparkCreateSend.mockResolvedValue(priced(5, 'first'));
-    // wallet-api did not take the signature of the confirmed package: it ran out on the way. The new one costs more.
-    api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
+    // The confirmed package runs out before the device signs it; the new one costs more.
     api.sparkRenewSend.mockResolvedValue(sendRow('requested'));
     api.sparkSend.mockImplementation(async () => priced(6, 'second'));
-    const { shown, outcome } = send(context);
+    const { shown, outcome } = send(context, REQUEST, () => {
+      runOut();
+      return true;
+    });
     await tick();
 
     expect((await outcome).error).toBeInstanceOf(SparkFeeIncreasedError);
     expect(shown.map((prepared) => prepared.totalSat)).toEqual([1005]);
-    // Only the confirmed package was ever signed, and wallet-api did not take it; the dearer one never.
-    expect(signedTransfers(context)).toEqual(['first']);
-    expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
+    // Nothing was signed: neither the confirmed package nor the dearer one.
+    expect(signedTransfers(context)).toEqual([]);
+    expect(api.sparkSignSend).not.toHaveBeenCalled();
     expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'policy' }, 'tok');
   });
 
@@ -503,17 +504,16 @@ describe('SparkDeviceSession.send: the fee the user confirmed is binding', () =>
     api.sparkSend
       .mockImplementationOnce(async () => priced(4, 'second'))
       .mockImplementation(async () => priced(5, 'third'));
-    // The signature of the package confirmed at 4 sats runs out on the way; the next package costs 5 again.
-    api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
-    const { shown, outcome } = send(context, REQUEST, (_prepared, call) => {
-      if (call === 1) runOut();
+    // Both confirmed packages run out while the user decides; the package after the yes to 4 sats costs 5 again.
+    const { shown, outcome } = send(context, REQUEST, () => {
+      runOut();
       return true;
     });
     await tick(3);
 
     expect((await outcome).error).toMatchObject({ code: 'spark-fee-increased', confirmedFeeSat: 4, feeSat: 5 });
     expect(shown.map((prepared) => prepared.feeSat)).toEqual([5, 4]);
-    expect(signedTransfers(context)).toEqual(['second']);
+    expect(signedTransfers(context)).toEqual([]);
   });
 
   it('shows a package the user asked for with whatever it costs: nothing is confirmed before the yes', async () => {

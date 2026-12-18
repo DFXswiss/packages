@@ -149,7 +149,7 @@ const SPARK_WITH_PROOF = {
 const BITCOIN_ONLY: WalletFamilies = { bitcoin: true, spark: false, evm: false };
 const ALL: WalletFamilies = { bitcoin: true, spark: true, evm: true };
 
-function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = []) {
+function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = [], spark?: boolean) {
   const api = fakeApi(families, stored);
   const credentials = new FakeCredentials();
   const win = fakeWindow();
@@ -159,6 +159,7 @@ function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = []) {
     ceremonies: new PasskeyCeremonies('stg', credentials, win),
     env: 'stg',
     cache,
+    ...(spark === undefined ? {} : { spark }),
   });
   return { api, credentials, cache, flow, signalUnknown: win.signalUnknown };
 }
@@ -436,6 +437,31 @@ describe('WalletApiAuth.register', () => {
       { identityPublicKey: fixture.vectors[0].spark.identityPublicKey, purpose: 'address' },
       'register-token',
     );
+  });
+
+  // The app's own switch of the Spark family (option `spark`): off, Spark is left out of the sign-in although
+  // wallet-api has the family on, so no Spark address is stored, no identity proof is asked and no signer is loaded.
+  it('leaves Spark out of register and login while the app switches it off, whatever wallet-api says', async () => {
+    for (const spark of [false, true]) {
+      const { api, credentials, flow } = setup(ALL, [], spark);
+      credentials.nextCreate = fakeCredential(PRF);
+      credentials.nextGet = fakeCredential(PRF);
+      const registered = await flow.register();
+      credentials.nextGet = fakeCredential(PRF);
+      const loggedIn = await flow.login();
+      const chains = api.upsertAddress.mock.calls.map((call) => ((call as unknown[])[0] as { chain: string }).chain);
+      expect([spark, chains.includes('spark'), api.sparkIdentityChallenge.mock.calls.length > 0]).toEqual([
+        spark,
+        spark,
+        spark,
+      ]);
+      expect([registered.families.spark, loggedIn.families.spark, (await flow.families()).spark]).toEqual([
+        spark,
+        spark,
+        spark,
+      ]);
+      expect(chains.filter((chain) => chain !== 'spark')).toEqual(expect.arrayContaining(['bitcoin', 'ethereum']));
+    }
   });
 
   it('drops the new credential when register/finish rejects it', async () => {

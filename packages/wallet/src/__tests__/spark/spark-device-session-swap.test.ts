@@ -734,20 +734,17 @@ describe('a send that needs a leaf swap: the package after the swap', () => {
     await harness.session.disconnect();
   });
 
-  it('signs one package per confirmation: a package renewed after the signature ran out on its way is confirmed again', async () => {
+  it('signs one package per confirmation: a package whose signature is answered with 410 is followed, not renewed', async () => {
     const harness = await start();
     harness.api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
-    harness.api.sparkRenewSend.mockResolvedValueOnce(preparedSend(SEND_1, [transferLeaf('leaf-q')]));
-    const { confirm, shown } = await run(harness, swapSend(SEND_1, 1000), (prepared, approval, call) =>
+    const { confirm } = await run(harness, swapSend(SEND_1, 1000), (prepared, approval, call) =>
       call === 1 ? true : NEVER(prepared, approval, call),
     );
     harness.api.sparkSend.mockResolvedValueOnce(packageRow());
     await tick();
     expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(shown[1]).toMatchObject({ amountSat: 1005, feeSat: 0, swapSats: null });
-    // Between the run-out and the new yes nothing of the job is answered.
-    expect(await harness.claim(JOB, ['leaf-c'])).toBe(REFUSED);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
     await harness.session.disconnect();
   });
 

@@ -1,9 +1,10 @@
 /**
- * ONE SIGNED PACKAGE PER CONFIRMATION (README of this package, "Renewal"):
+ * ONE SIGNED PACKAGE PER CONFIRMATION (README of this package, "One signed package per confirmation"):
  *
- *   After the device has signed a package for a send, it signs no other package for that send without a new yes of
- *   the user. A package that ran out on its way to wallet-api (410) and is renewed after the signature is confirmed
- *   again, also with the same amount and fee, and until then the send is unbound.
+ *   A package that has left the device is the only one of its send(): when wallet-api answers the posted signature
+ *   with 410, the device treats it like a lost answer. It renews nothing, signs no second package in that send(), and
+ *   the signed mark of the payment holds, so a dishonest wallet-api that collected the shares of the refunds of the
+ *   first package cannot obtain a second complete package for the same payment.
  *
  * The tests run the real `SparkDeviceSession`; wallet-api and the SDK's signer are fakes.
  */
@@ -36,50 +37,54 @@ const rows = () => [
 ];
 
 describe('one signed package per confirmation', () => {
-  it('signs no second package when the user declines the one renewed after the signature', async () => {
+  it('renews nothing and signs no second package when wallet-api answers the signed package with 410', async () => {
     const harness = await startSession();
     const { api, signers } = harness;
     api.sparkSignSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
-    const { confirm, ended } = await harness.openSend(rows(), (asked) => asked === 1);
+    const { confirm } = await harness.openSend(rows(), () => true);
 
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: 't1' }));
     expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
-    expect(ended.error).toMatchObject({ code: 'spark-send-declined' });
-    expect(api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'user-declined' }, 'tok');
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(api.sparkRefuseSend).not.toHaveBeenCalled();
     await harness.session.disconnect();
   });
 
-  it('answers no signing request of the job between the run-out and the new yes, and signs the new package after it', async () => {
+  it('gives a dishonest wallet-api no second package: it holds the answer, collects the refund shares, then answers 410', async () => {
     const harness = await startSession();
-    const { api, signers } = harness;
-    api.sparkSignSend
-      .mockRejectedValueOnce(apiError('SparkRequestExpired', 410))
-      .mockReturnValue(new Promise(() => undefined));
-    let answer!: (decision: boolean) => void;
-    const { confirm } = await harness.openSend(rows(), (asked) =>
-      asked === 1 ? true : new Promise<boolean>((resolve) => (answer = resolve)),
-    );
-    expect(confirm).toHaveBeenCalledTimes(2);
+    const { api, signers, session } = harness;
+    let answer!: (error: unknown) => void;
+    api.sparkSignSend.mockReturnValueOnce(new Promise((_resolve, reject) => (answer = reject)));
+    // While the device follows the send, wallet-api shows it as signed: it keeps the package.
+    api.sparkSend.mockResolvedValue({ ...rows()[0], status: 'signed' });
+    const { confirm, ended } = await harness.openSend(rows(), () => true);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
 
-    // The yes went into the package that ran out. Nothing of the job is signed now: no leaf swap, no claim, no
-    // share for a leaf of the old package or of the new one.
-    expect(await harness.transfer(JOB, [transferLeaf('leaf-w')])).toBe(REFUSED);
-    expect(await harness.claim(JOB, ['leaf-c'])).toBe(REFUSED);
-    expect(await harness.frost(JOB, refund('leaf-p'))).toBe(REFUSED);
-    expect(await harness.frost(JOB, refund('leaf-q'))).toBe(REFUSED);
-    expect(harness.signerCalls().map(([method]) => method)).toEqual(['prepareTransfer']);
+    // wallet-api holds the answer of the signature and collects the shares of the refunds of the signed package.
+    expect(await harness.frost(JOB, refund('leaf-p'))).toBe('signed');
 
-    answer(true);
+    // Then it claims the package ran out, hoping for a renewal and a second complete package.
+    answer(apiError('SparkRequestExpired', 410));
     await flush();
-    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(2);
-    expect(signers.sparkSigner.prepareTransfer).toHaveBeenLastCalledWith(expect.objectContaining({ transferId: 't2' }));
-    expect(await harness.frost(JOB, refund('leaf-q'))).toBe('signed');
-    // The leaves of the package that ran out are no leaves of the send any more.
-    expect(await harness.frost(JOB, refund('leaf-p'))).toBe(REFUSED);
-    await harness.session.disconnect();
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(ended.error).toBeUndefined();
+    // No share for a leaf of another package of the send either.
+    expect(await harness.frost(JOB, refund('leaf-q'))).toBe(REFUSED);
+
+    // The signed mark holds: the same payment intent is never signed again in a new send().
+    api.sparkCreateSend.mockResolvedValueOnce(rows()[1]);
+    const again = await session
+      .send({ destination: RECEIVER.address, amountSats: 1005, clientRequestId: SEND_1.clientRequestId }, () => true)
+      .catch((error: unknown) => error);
+    expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(again).toMatchObject({ code: 'spark-send-signed' });
+    await session.disconnect();
   });
 
   it('signs no package for a send that was declined between the yes and the signature', async () => {

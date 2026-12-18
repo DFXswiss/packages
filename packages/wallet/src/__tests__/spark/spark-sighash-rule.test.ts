@@ -321,7 +321,7 @@ describe('FROST rule: the package of a send the user confirmed', () => {
     await harness.session.disconnect();
   });
 
-  it('keeps the hashes of a signed package when the session is announced again, and drops them when it ran out', async () => {
+  it('keeps the hashes of a signed package when the session is announced again, and after a 410 on its signature', async () => {
     const harness = await confirmedSend();
     await harness.failRound();
     // The user's confirmation stands; the hashes of the package came from it, not from a sign request.
@@ -330,11 +330,11 @@ describe('FROST rule: the package of a send the user confirmed', () => {
 
     const expired = await startSession();
     expired.api.sparkSignSend.mockRejectedValue(apiError('SparkRequestExpired', 410));
-    expired.api.sparkRenewSend.mockReturnValue(new Promise(() => undefined));
     await expired.openSend([preparedSend(SEND_1, [transferLeaf('leaf-p')])], () => true);
     expect(expired.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    expect(await expired.frost(JOB, packageRefund('leaf-p'))).toBe(REFUSED);
-    expect(signedHashes(expired)).toEqual([]);
+    // wallet-api may hold the package: it is followed like a lost answer, and its refunds are those the device built.
+    expect(expired.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(await expired.frost(JOB, packageRefund('leaf-p'))).toBe('signed');
     await expired.session.disconnect();
   });
 });
