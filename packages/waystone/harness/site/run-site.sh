@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=8
+# agent-resources: cpus=4
 #
 # EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
@@ -177,6 +177,8 @@ build_explorer() {
   if [[ ! -d "${EXPLORER_ROOT}" ]]; then
     (
       cd "${mempool}/frontend"
+      # The Angular build of 4 cores / 8 GiB RAM needs a larger heap than Node's default.
+      export NODE_OPTIONS=--max-old-space-size=4096
       CYPRESS_INSTALL_BINARY=0 npm ci --no-audit --no-fund
       npm run generate-themes && npm run generate-config
       npx ng build --configuration production

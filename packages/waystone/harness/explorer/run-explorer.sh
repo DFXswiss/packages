@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=8
+# agent-resources: cpus=4
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the explorer of waystone.info is now one part of the network site in ../site
 # (explorer, Esplora API, docs, faucet, block producer, status, P2P for compatible nodes). This script stays for the
