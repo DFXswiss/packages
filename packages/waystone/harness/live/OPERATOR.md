@@ -96,14 +96,23 @@ wallet-api and front-api run with the preload `lib/loopback-only.cjs`, which bin
 `127.0.0.1`. The site runs each process as its own system user, six in all: `waystone-explorer` (the node),
 `waystone-electrs`, `waystone-mempool` (explorer backend), `waystone-web` (nginx), `waystone-site` (status service) and
 `waystone-producer` (block producer); an iptables/ip6tables owner rule keeps their packets on the loopback interface.
-Only the node's user and root read the node's own cookie; the sync service reads the separate `walletsync` login
-(`/var/lib/waystone-site/walletsync/.cookie`, 0600 of root, new per `up`, whitelisted to wallet-api's RPC calls).
+Only the node's user and root read the node's own cookie (full rights; the harness's node controls and its smoke mining
+use it). wallet-api and the sync service never get it: at every start and restart they read the `walletsync` login, an
+rpcauth user limited by `rpcwhitelist` to exactly wallet-api's eight RPC methods (`getblockchaininfo`, `getblockcount`,
+`getblockhash`, `getblock`, `generatetoaddress`, `generateblock`, `scantxoutset`, `getrawtransaction`), new per `up`,
+0600 of root (the user the sync runs as). With the site it is the site's (`/var/lib/waystone-site/walletsync/.cookie`,
+named by the site's `node-target`; `up` fails without it); for `up --services-only` and for the vanilla node the harness
+creates the same login itself (`/var/lib/waystone-live/walletsync/.cookie`, `/var/lib/waystone-live/vanilla-login/.cookie`;
+only its hash goes into that node's `bitcoin.conf`). `check`, the start of `test` and every `vanilla on|off` prove it on
+the running node: an allowed method answers, `stop` and `sendtoaddress` are refused with `403`
+(`<evidence>/walletsync-login.txt`).
 
 ### Time limits and heartbeats
 
 Every long step runs with a time limit and prints `== <step>: still running after <n> s (limit <m> s)` every 60 s, so a
 stall shows in the log and ends: npm installs and builds 900 s each (packages, wallet-api, front-api, app, the app's
-production build, a Chromium download), the site (Core, electrs, explorer) and the node build 3600 s, the browser suite
+production build, a Chromium download), the site (Core, electrs, explorer) 10 800 s (3 h) and the services-only node build 7200 s (2 h), long enough
+for a cold build on the smallest size of 2 cores (with warm build caches both end within minutes), the browser suite
 2400 s (each case 15 min, each expectation 30 s). A step over its limit ends with `run-live.sh: <step> did not end
 within <m> s`.
 
@@ -115,7 +124,8 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh check    # ex
 ```
 
 `check` prints one `ok   127.0.0.1:<port>` line for each of 3000, 3001, 3100, 3101, 3104, 55432, 4080 and 18443 (and
-for every other listener of the harness's processes); any `FAIL` line, or a port nothing listens on, exits 1.
+for every other listener of the harness's processes), then the proof of the sync's least-privilege node login (section
+3); any `FAIL` line, or a port nothing listens on, exits 1.
 
 | Check                        | Command                                                                                                                                                         | Expected                                              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -149,7 +159,8 @@ two ways:
   the wallet and the account's registered live address. Without a session it answers `401` (directly and through
   front-api), without a registered address `409 WaystoneAddressMissing`, over its limits `429 WaystoneFaucetLimited`
   with `retryAfter`. Limits: 2 faucet payments per account per hour, 20 per hour over all accounts. A payment is one
-  coinbase: the sync service mines one block to the live address over the node's private loopback RPC and then 100
+  coinbase: the sync service mines one block to the live address over the node's private loopback RPC (with its
+  `walletsync` login, section 3) and then 100
   blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
 - **Harness-internal mining** for the tests only: the site's chain fill mines over the same private loopback RPC with
   the node's cookie, which only root and `waystone-explorer` on this machine can read; its block producer is off during

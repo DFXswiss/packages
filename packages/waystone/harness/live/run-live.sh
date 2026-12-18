@@ -278,9 +278,72 @@ site() {
     WAYSTONE_APP_URL="http://localhost:${APP_PORT}/" "$@"
 }
 
+# Time limits of the two longest steps, long enough for a cold build on the smallest size (2 cores): the site builds
+# Core, electrs and the explorer (about 15 min on 8 cores, four times that on 2), the services-only node builds Core
+# alone. With the build caches warm both end within minutes; the limit only ends a stall.
+SITE_UP_LIMIT_S=10800
+NODE_BUILD_LIMIT_S=7200
+
+# The login of wallet-api and its sync service at a node the harness starts itself (the services-only node, the vanilla
+# node): the same as the site's `walletsync` login, an rpcauth user limited by rpcwhitelist to exactly wallet-api's
+# allow-list (../site/lib/network.mjs RPC_WHITELIST.walletsync), its password in a cookie-form file (0600, root, the user
+# the sync runs as) and only its hash in the node's bitcoin.conf. The node's own cookie (full rights) keeps its rights
+# (rpcwhitelistdefault=0) for the harness's node controls and is never given to wallet-api or the sync.
+# walletsync_login <data directory> <login file>; before the node starts.
+walletsync_login() {
+  local datadir="$1" file="$2" methods rpcauth
+  methods="$(cd "${PACKAGE}/harness/site" &&
+    node --input-type=module -e "console.log((await import('./lib/network.mjs')).RPC_WHITELIST.walletsync.join(','))")"
+  [[ "${methods}" =~ ^[a-z,]+$ ]] || die "no walletsync allow-list of the site (${methods})"
+  install -d -m 0700 "$(dirname "${file}")"
+  rpcauth="$(cd "${PACKAGE}/harness/site" && node bin/site.mjs rpcauth walletsync "${file}" cookie)"
+  [[ "${rpcauth}" =~ ^walletsync:[0-9a-f]+\$[0-9a-f]{64}$ ]] || die "no walletsync login"
+  chmod 0600 "${file}"
+  mkdir -p "${datadir}"
+  {
+    echo "# Written by run-live.sh: the walletsync login of wallet-api and its sync (rpcauth hash only); the cookie"
+    echo "# (__cookie__) keeps full rights (rpcwhitelistdefault=0) for the harness's node controls."
+    echo "[regtest]"
+    echo "rpcwhitelistdefault=0"
+    echo "rpcauth=${rpcauth}"
+    echo "rpcwhitelist=walletsync:${methods}"
+  } >"${datadir}/bitcoin.conf"
+  chown -R "${EXPLORER_USER}" "${datadir}"
+  chmod 0600 "${datadir}/bitcoin.conf"
+}
+
+# Proves that the credential wallet-api and the sync use (RUN/node-target) is the walletsync login and nothing more: an
+# allowed method answers, `stop` and `sendtoaddress` are refused with 403. Calls without valid parameters change nothing;
+# the login goes to curl on stdin. Prints one line per call.
+sync_login_check() {
+  local port file login method code bad=0
+  read -r port file <"${RUN}/node-target"
+  login="$(cat "${file}" 2>/dev/null || true)"
+  if [[ "${login}" != walletsync:* ]]; then
+    echo "FAIL ${file}: not the walletsync login"
+    return 1
+  fi
+  for method in getblockcount stop sendtoaddress; do
+    code="$(curl -K - -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' <<<"user = \"${login}\"" \
+      --data "{\"jsonrpc\":\"1.0\",\"id\":\"w\",\"method\":\"${method}\",\"params\":[\"x\",\"y\",\"z\",\"w\"]}" \
+      "http://127.0.0.1:${port}/")"
+    case "${method}" in
+      getblockcount) [[ "${code}" == 200 || "${code}" == 500 ]] || bad=1 ;;
+      *) [[ "${code}" == 403 ]] || bad=1 ;;
+    esac
+    echo "sync login walletsync at 127.0.0.1:${port}: ${method} ${code}"
+  done
+  if [[ "${bad}" == 0 ]]; then
+    echo "ok   the sync's node login ${file} is walletsync (allowed method answers; stop, sendtoaddress 403)"
+  else
+    echo "FAIL the sync's node login ${file} has other rights than walletsync"
+  fi
+  return "${bad}"
+}
+
 explorer_up() {
   # The site builds Core, electrs and the explorer: the longest step of a cold start.
-  site bounded 3600 "site up" bash "${SITE_SCRIPT}" up
+  site bounded "${SITE_UP_LIMIT_S}" "site up" bash "${SITE_SCRIPT}" up
   [[ -s "${SITE_STATE}/node-target" ]] || die "the site wrote no node-target (${SITE_STATE}/node-target)"
   cp "${SITE_STATE}/node-target" "${RUN}/node-target.default"
   cp "${RUN}/node-target.default" "${RUN}/node-target"
@@ -322,11 +385,13 @@ site_smoke() {
 # (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
 # the node controls and ../site/run-site.sh down work on it unchanged.
 bare_node_up() {
+  local login="${STATE}/walletsync/.cookie"
   if [[ -x "${EXPLORER_STATE}/bin/bitcoin-cli" ]] && as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest \
     -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
     log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
+    [[ -s "${login}" ]] || die "the running node has no walletsync login of this harness (${login}); run down first"
   else
-    WAYSTONE_HARNESS=1 bounded 3600 "node build" bash "${PACKAGE}/harness/regtest-node/run.sh" build
+    WAYSTONE_HARNESS=1 bounded "${NODE_BUILD_LIMIT_S}" "node build" bash "${PACKAGE}/harness/regtest-node/run.sh" build
     id "${EXPLORER_USER}" >/dev/null 2>&1 ||
       useradd --system --home-dir "${EXPLORER_STATE}" --shell /usr/sbin/nologin "${EXPLORER_USER}"
     command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
@@ -337,11 +402,13 @@ bare_node_up() {
     mkdir -p "${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"
     install -m 0755 "${CORE_BUILD_BIN}/bitcoind" "${CORE_BUILD_BIN}/bitcoin-cli" "${EXPLORER_STATE}/bin/"
     chown -R "${EXPLORER_USER}" "${EXPLORER_STATE}"
+    walletsync_login "${EXPLORER_STATE}/node" "${login}"
     node_control start
   fi
-  # No site, so no separate login: the sync reads the node's cookie (root may), as the services-only node is the harness's.
-  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target.default"
+  # No site: the harness gives the node the walletsync login itself, never the node's cookie.
+  echo "${NODE_PORT} ${login}" >"${RUN}/node-target.default"
   cp "${RUN}/node-target.default" "${RUN}/node-target"
+  log "wallet-api sync node login: $(cat "${RUN}/node-target")"
 }
 
 database_up() {
@@ -471,6 +538,8 @@ check() {
   [[ "${mode}" != "services" ]] && ports+=",${FRONT_API_PORT},${APP_PORT},${BACKEND_STUB_PORT}"
   [[ "${mode}" == "full" ]] && ports+=",${EXPLORER_PORT}"
   ss -ltnpH | node "${HERE}/lib/listeners.mjs" "${ports}" "$(pids)"
+  log "the node login of wallet-api and the sync (least privilege)"
+  sync_login_check
 }
 
 commits_json() {
@@ -564,6 +633,10 @@ status() {
 
 run_test() {
   [[ -f "${RUN}/up.done" ]] || die "run 'up' first"
+  mkdir -p "${EVIDENCE}"
+  # The least-privilege node login of wallet-api and the sync, as evidence of this run (the vanilla case adds its own).
+  sync_login_check | tee "${EVIDENCE}/walletsync-login.txt" ||
+    die "the sync's node login is not the least-privilege walletsync login"
   # Fail fast: the contract between the packages and wallet-api first, the browser only when it holds.
   run_contract || die "the contract test failed; the browser suite was not started"
   local e2e="${SRC}/app/e2e-stack/waystone-live" result=0
@@ -646,15 +719,15 @@ vanilla_control() {
   secrets
   case "$1" in
     on)
-      mkdir -p "${dir}"
-      chown "${EXPLORER_USER}" "${dir}"
+      # The same least-privilege login as at the patched node: wallet-api and the sync never get a full-rights cookie.
+      walletsync_login "${dir}" "${STATE}/vanilla-login/.cookie"
       as_explorer "${EXPLORER_STATE}/bin/bitcoind" "${VANILLA_FLAGS[0]}" -datadir="${dir}" "${VANILLA_FLAGS[@]:1}" \
         -rpcport="${VANILLA_PORT}" -daemon >/dev/null
       for _ in $(seq 1 60); do
         as_explorer "${cli[@]}" getblockcount >/dev/null 2>&1 && break
         sleep 1
       done
-      echo "${VANILLA_PORT} ${dir}/regtest/.cookie" >"${RUN}/node-target"
+      echo "${VANILLA_PORT} ${STATE}/vanilla-login/.cookie" >"${RUN}/node-target"
       log "vanilla node (without the experimental rules) on 127.0.0.1:${VANILLA_PORT}; wallet-api relays to it"
       ;;
     off)
@@ -665,6 +738,10 @@ vanilla_control() {
     *) usage ;;
   esac
   restart_wallet
+  # Every restart of wallet-api and the sync: their node login is walletsync (evidence of the run).
+  mkdir -p "${EVIDENCE}"
+  sync_login_check | tee -a "${EVIDENCE}/walletsync-login.txt" ||
+    die "the sync's node login is not the least-privilege walletsync login"
 }
 
 vanilla_stop() {
@@ -676,7 +753,7 @@ vanilla_stop() {
       pgrep -u "${EXPLORER_USER}" -f "datadir=${dir}" >/dev/null || break
       sleep 1
     done
-    rm -rf "${dir}"
+    rm -rf "${dir}" "${STATE}/vanilla-login"
   fi
 }
 

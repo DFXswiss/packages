@@ -41,6 +41,8 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
 5. wallet-api (`ENVIRONMENT=loc`) with the switch `waystoneRegtest` turned on **in the harness copy of
    `src/config/environments/loc.ts` only** (never committed), its migrations, the API on `127.0.0.1:3100` and the sync
    service (health `127.0.0.1:3101`), both with `WAYSTONE_REGTEST_NODE_RPC_PORT`, `WAYSTONE_REGTEST_NODE_COOKIE_PATH`
+   (always the least-privilege `walletsync` login, never the node's cookie: the site's, or for `--services-only` and the
+   vanilla node one the harness creates the same way; `check` proves `403` for `stop` and `sendtoaddress`)
    and `WAYSTONE_REGTEST_EXPLORER_URL=http://127.0.0.1:4080/`; wallet-api listens on all interfaces by itself, so it
    and front-api run with the preload [`lib/loopback-only.cjs`](lib/loopback-only.cjs), which binds every TCP
    listener of the process to `127.0.0.1`;

@@ -94,6 +94,30 @@ test('the patched node restarts with exactly the flags of the site, the vanilla 
   );
 });
 
+test('wallet-api and the sync get only the walletsync login, never a node cookie', () => {
+  // Every write of node-target names the site's node-target, the harness's walletsync login or a copy of the default.
+  const writes = source.split('\n').filter((line) => /node-target(\.default)?"?$/.test(line) && /(>|cp )/.test(line));
+  assert.ok(writes.length >= 4);
+  for (const line of writes) {
+    assert.doesNotMatch(line, /regtest\/\.cookie/, line);
+    assert.match(line, /SITE_STATE\}\/node-target|\$\{login\}|vanilla-login\/\.cookie|node-target\.default"/, line);
+  }
+  assert.match(source, /rpcwhitelistdefault=0/);
+  assert.match(source, /RPC_WHITELIST\.walletsync/);
+  assert.match(source, /echo "rpcwhitelist=walletsync:\$\{methods\}"/);
+  // `check` and `test` prove it on the running stack: 403 for stop and sendtoaddress.
+  assert.match(source, /for method in getblockcount stop sendtoaddress; do/);
+  assert.match(/^check\(\) \{[\s\S]*?^\}/m.exec(source)[0], /sync_login_check/);
+});
+
+test('the long build steps have limits that cover a cold build on 2 cores', () => {
+  assert.match(source, /^SITE_UP_LIMIT_S=10800$/m);
+  assert.match(source, /^NODE_BUILD_LIMIT_S=7200$/m);
+  assert.match(source, /bounded "\$\{SITE_UP_LIMIT_S\}" "site up"/);
+  assert.match(source, /bounded "\$\{NODE_BUILD_LIMIT_S\}" "node build"/);
+  assert.doesNotMatch(source, /bounded 3600/);
+});
+
 test('every published port of Docker and every listener in the script names 127.0.0.1', () => {
   assert.match(source, /-p "127\.0\.0\.1:\$\{PG_PORT\}:5432"/);
   assert.match(source, /BIND=127\.0\.0\.1/);
