@@ -17,7 +17,11 @@ import {
 import { KeyRing } from '../../derivation/keyring';
 import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
 import { SparkSendMismatchError } from '../../spark/device/spark-send-check';
-import { lightningAddressOf } from '../../spark/lightning-address';
+import {
+  lightningAddressName,
+  lightningAddressOf,
+  lightningAddressRegisterMessage,
+} from '../../spark/lightning-address';
 import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
 import { SparkSdkUnavailableError } from '../../spark/loader';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '../../util/bytes';
@@ -1240,20 +1244,51 @@ describe('SparkDeviceSession: Lightning address', () => {
     ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
     ['a password session', () => KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
   ])('with %s', (_session, ring) => {
-    it('shows the address of its own identity and no other', async () => {
-      const keys = ring();
-      const identity = bytesToHex(keys.sparkIdentity().publicKey);
-      const own = lightningAddressOf('dfx.swiss', identity);
-      const signers = fakeSigners(identity);
-      const { api, session } = await start({ env: 'prd', loader: fakeLoader(fakeModule(signers)) }, false);
-      await session.connect(keys);
-      api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: own });
-      await expect(session.lightningAddress()).resolves.toEqual({ status: 'registered', address: own });
-      // The generator point: an identity no wallet of these tests has.
-      const other = lightningAddressOf('dfx.swiss', addressVectors.vectors[3].identityPublicKey);
-      api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: other });
-      await expect(session.lightningAddress()).resolves.toEqual({ status: 'failed', errorCode: 'address-mismatch' });
-      await session.disconnect();
+    describe.each([
+      ['prd' as const, 'dfx.swiss', 'dev.dfx.swiss'],
+      ['dev' as const, 'dev.dfx.swiss', 'dfx.swiss'],
+    ])('on %s', (env, domain, otherDomain) => {
+      async function connected() {
+        const keys = ring();
+        const identity = bytesToHex(keys.sparkIdentity().publicKey);
+        const signers = fakeSigners(identity);
+        const started = await start({ env, loader: fakeLoader(fakeModule(signers)) }, false);
+        await started.session.connect(keys);
+        return { ...started, signers, identity };
+      }
+
+      it('shows the address of its own identity on its domain and no other', async () => {
+        const { api, session, identity } = await connected();
+        const own = lightningAddressOf(domain, identity);
+        api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: own });
+        await expect(session.lightningAddress()).resolves.toEqual({ status: 'registered', address: own });
+        // The generator point: an identity no wallet of these tests has.
+        const other = lightningAddressOf(domain, addressVectors.vectors[3].identityPublicKey);
+        // The own name on the other environment's domain.
+        for (const address of [other, lightningAddressOf(otherDomain, identity)]) {
+          api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address });
+          await expect(session.lightningAddress()).resolves.toEqual({
+            status: 'failed',
+            errorCode: 'address-mismatch',
+          });
+        }
+        await session.disconnect();
+      });
+
+      it('signs the register of its own name on its domain and refuses it on the other domain', async () => {
+        const { api, session, poll, signers, identity } = await connected();
+        api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+        const registerOn = (on: string) =>
+          lightningAddressRegisterMessage({ domain: on, name: lightningAddressName(on, identity), timestamp: NOW_S });
+        const refused = addressRequest(registerOn(otherDomain));
+        const signed = addressRequest(registerOn(domain));
+        await poll.respond([refused, signed]);
+        expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(refused.id, { code: 'policy' }, 'tok');
+        expect(signers.sparkSigner.signMessage).toHaveBeenCalledTimes(1);
+        expect(signers.sparkSigner.signMessage).toHaveBeenCalledWith(utf8ToBytes(registerOn(domain)));
+        expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(signed.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+        await session.disconnect();
+      });
     });
   });
 });
