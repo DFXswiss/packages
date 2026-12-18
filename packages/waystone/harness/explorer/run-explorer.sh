@@ -2,7 +2,7 @@
 # agent-resources: cpus=2
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the explorer of waystone.info is now one part of the network site in ../site
-# (explorer, Esplora API, docs, faucet, block producer, status, P2P for compatible nodes). This script stays for the
+# (explorer, Esplora API, docs, block producer, status, P2P for compatible nodes; no public funding endpoint). This script stays for the
 # callers that know it and runs ../site/run-site.sh with the same command:
 #
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/explorer/run-explorer.sh up|status|down

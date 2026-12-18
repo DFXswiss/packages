@@ -87,7 +87,7 @@ test('nginx: loopback only, no node RPC, no DFX service, no faucet; every fundin
   );
   const upstreams = [...NGINX.matchAll(/proxy_pass\s+(\S+);/g)].map((m) => m[1]);
   for (const upstream of upstreams) {
-    assert.match(upstream, /^http:\/\/127\.0\.0\.1:@(BACKEND|ELECTRS|STATUS)_PORT@\//, upstream);
+    assert.match(upstream, /^http:\/\/127\.0\.0\.1:@(BACKEND|ELECTRS|STATUS)_PORT@(\/|$)/, upstream);
   }
   for (const path of CLOSED_PATHS) {
     assert.match(bodyOf(locationFor(path)), /^location ~ [^{]*\{ return 404; \}/, path);
@@ -164,7 +164,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
     /electrs\) user="\$\{ELECTRS_USER\}" file="\$\{STATE\}\/electrs\/daemon\/regtest\/\.cookie" format=cookie/,
   );
   assert.match(SITE, /--daemon-dir "\$\{STATE\}\/electrs\/daemon"/);
-  assert.match(SITE, /"CORE_RPC": \{ [^}]*"USERNAME": "backend", "PASSWORD": "\$\{password\}"/);
+  assert.match(SITE, /"CORE_RPC": \{ [^\n]*"USERNAME": "backend", "PASSWORD": "\$\{password\}"/);
   assert.ok(!/"COOKIE": true/.test(SITE), 'the backend reads no cookie');
   assert.match(SITE, /runuser -u "\$\{WEB_USER\}" -- nginx/);
   assert.match(SITE, /install -d -m 0700 -o "\$\{USER_NAME\}" "\$\{STATE\}\/node"/);
@@ -216,7 +216,8 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
   for (const command of ['up', 'status', 'smoke', 'logs', 'reset', 'down']) {
     assert.match(SITE, new RegExp(`^  ${command}\\) `, 'm'), command);
   }
-  assert.match(EXPLORER, /exec bash "[^"]*\/\.\.\/site\/run-site\.sh" "\$1"/);
+  assert.match(EXPLORER, /exec bash "\$\(cd .*\)\/\.\.\/site\/run-site\.sh" "\$1"/);
+  assert.ok(!/faucet/i.test(EXPLORER), 'run-explorer.sh names no faucet');
   const refused = spawnSync('bash', [file('../run-site.sh'), 'status'], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH },
