@@ -24,7 +24,7 @@ hash or height.
 
 ## Capture
 
-With waystone.info running (`../explorer/run-explorer.sh up`, or `../live/run-live.sh up` and `test`):
+With waystone.info running (`../site/run-site.sh up`, or `../live/run-live.sh up` and `test`):
 
 ```bash
 node packages/waystone/harness/explorer-snapshot/capture.mjs --evidence ~/waystone-live-evidence/live.json

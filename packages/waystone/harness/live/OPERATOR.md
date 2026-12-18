@@ -19,24 +19,24 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 | Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                                                                                                                                                                                                                                                            |
 | Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2)                                                                                                                                                                                                                                                                     |
 | git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                                                                                                                                                                                                                                                          |
-| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`)                                                                                                                                                                                                                                    |
+| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables clang` (by `../site/run-site.sh`)                                                                                                                                                                                                                                      |
 | Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing), installed without a browser download (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`); the browser is a Chromium already on the machine (`$PLAYWRIGHT_BROWSERS_PATH`, work VMs: `/opt/playwright-browsers`, Chrome for Testing 159 in the acceptance run), only without one `npx playwright install --no-shell chromium` (bounded to 900 s) |
 | Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                                                                                                                                                                                                                                                                |
 
 ## 2. Pinned versions and hashes
 
-| What                                 | Pin                                                                                                                                                               |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitcoin Core release tarball         | `bitcoin-31.3.tar.gz`, SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` (checked by `run.sh`)                                           |
-| Node patch                           | `waystone-experimental-v31.3.patch`, SHA-256 `f3495af1054b7187cddbaa6f21e6d3e2999a192fb8a786ff67c7d22491db0d93` (at `42c37bd`; `run.sh` rebuilds when it changes) |
-| mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-explorer.sh`)                                                                    |
-| Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `111b2072b59798e87e9b303bdaa36ac2edb87c867f388bd62194b682e6815131`                                                      |
-| Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18)                              |
-| rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` (checked by `up`)                                    |
-| Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root                                           |
-| c8 (coverage of the harness tooling) | `10.1.3`                                                                                                                                                          |
-| Branches                             | `feat/waystone-regtest-01a286a3` of DFXswiss/packages, wallet-api, front-api and app                                                                              |
-| Heads                                | cloned at their current head by every `up`; the commit of each is printed by `status` and stored in `live.json` (`commits`)                                       |
+| What                                 | Pin                                                                                                                                                                                                                                                                   |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitcoin Core release tarball         | `bitcoin-31.3.tar.gz`, SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` (checked by `run.sh`)                                                                                                                                               |
+| Node patch                           | `waystone-experimental-v31.3.patch`, SHA-256 `f3495af1054b7187cddbaa6f21e6d3e2999a192fb8a786ff67c7d22491db0d93` (at `42c37bd`; `run.sh` rebuilds when it changes)                                                                                                     |
+| mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-site.sh`)                                                                                                                                                                            |
+| Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `111b2072b59798e87e9b303bdaa36ac2edb87c867f388bd62194b682e6815131`                                                                                                                                                          |
+| Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18); on arm64 `postgres:16@sha256:7229cf5d4a92515ec73652a78deff3f5de4ee54d2b7f304c38a8805fb9b7f579` (linux/arm64/v8 of the same tag) |
+| rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13`; aarch64-unknown-linux-gnu, SHA-256 `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` (checked by `up`)                                 |
+| Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root                                                                                                                                               |
+| c8 (coverage of the harness tooling) | `10.1.3`                                                                                                                                                                                                                                                              |
+| Branches                             | `feat/waystone-regtest-01a286a3` of DFXswiss/packages, wallet-api, front-api and app                                                                                                                                                                                  |
+| Heads                                | cloned at their current head by every `up`; the commit of each is printed by `status` and stored in `live.json` (`commits`)                                                                                                                                           |
 
 Recompute a patch hash with `sha256sum packages/waystone/harness/regtest-node/waystone-experimental-v31.3.patch`.
 
@@ -53,8 +53,11 @@ the pinned toolchain), then builds and starts, in this order:
 1. `@dfx.swiss/core`, `react`, `wallet`, `waystone` of the checkout (`npm ci`, Lerna build) and their `npm pack`
    tarballs (never published);
 2. the patched node (Core build about 15 min on 8 cores, about twice that on 4 and four times on 2, cached in `~/.cache/dfx-waystone-core`) and waystone.info
-   (`../explorer/run-explorer.sh up`: the mempool backend and frontend, nginx), and the explorer scenario fills a fresh
-   chain;
+   (`../site/run-site.sh up`: electrs, the mempool backend and frontend, nginx, the status service and the block
+   producer, each as its own system user), and the site fills a fresh chain. `run-live.sh` runs the site with
+   `WAYSTONE_BLOCK_INTERVAL_S=0` (no block producer, so the tests see only their own blocks; set it to override) and
+   `WAYSTONE_SYNC_USER=root`. The site writes `/var/lib/waystone-site/node-target` (`18443 <path of the walletsync login>`); `run-live.sh` copies it, and the sync service reads the node through that login only, never the node's
+   cookie;
 3. clones of wallet-api, front-api and app at the branch in `/var/lib/waystone-live/src` (or copies of local checkouts
    named by `WAYSTONE_WALLET_API_DIR`, `WAYSTONE_FRONT_API_DIR`, `WAYSTONE_APP_DIR`);
 4. Postgres in Docker with wallet-api's group roles and per-run logins;
@@ -62,29 +65,39 @@ the pinned toolchain), then builds and starts, in this order:
    service;
 6. front-api with its own local backend stub;
 7. the app built against the packed packages, its static server, and Playwright's Chromium;
-8. `check` (listeners on loopback only), then `status`.
+8. the site's own smoke against the running front-api (`run-live.sh site-smoke`: `run-site.sh smoke` with
+   `WAYSTONE_REQUIRE_FRONT_API=1`, evidence in `<evidence>/site-smoke`);
+9. `check` (listeners on loopback only), then `status`.
 
 Override the state directory with `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`), the evidence directory with
 `WAYSTONE_EVIDENCE_DIR` (default `~/waystone-live-evidence`), the branch with `WAYSTONE_LIVE_BRANCH`.
 
 ### Ports (all `127.0.0.1`)
 
-| Port  | Service                                                                        | Runs as             |
-| ----- | ------------------------------------------------------------------------------ | ------------------- |
-| 3000  | front-api (`http://localhost:3000`, the app's API URL)                         | root                |
-| 3001  | the app (`http://localhost:3001`, passkey relying party `localhost`)           | root                |
-| 3100  | wallet-api                                                                     | root                |
-| 3101  | sync service health                                                            | root                |
-| 3104  | DFX API stand-in: front-api's local backend with CORS (`lib/dfx-api-stub.mjs`) | root                |
-| 55432 | Postgres (Docker, published on loopback only)                                  | Docker              |
-| 4080  | waystone.info (nginx)                                                          | `waystone-explorer` |
-| 8999  | explorer backend (plus a Unix socket)                                          | `waystone-explorer` |
-| 18443 | patched node RPC (cookie auth, no P2P socket, no peer)                         | `waystone-explorer` |
-| 18543 | vanilla node RPC, only during the `vanilla on` case                            | `waystone-explorer` |
+| Port              | Service                                                                        | Runs as             |
+| ----------------- | ------------------------------------------------------------------------------ | ------------------- |
+| 3000              | front-api (`http://localhost:3000`, the app's API URL)                         | root                |
+| 3001              | the app (`http://localhost:3001`, passkey relying party `localhost`)           | root                |
+| 3100              | wallet-api                                                                     | root                |
+| 3101              | sync service health                                                            | root                |
+| 3104              | DFX API stand-in: front-api's local backend with CORS (`lib/dfx-api-stub.mjs`) | root                |
+| 55432             | Postgres (Docker, published on loopback only)                                  | Docker              |
+| 4080              | waystone.info (nginx)                                                          | `waystone-web`      |
+| 8999              | explorer backend                                                               | `waystone-mempool`  |
+| 3003, 60401, 4224 | electrs: Esplora REST, Electrum RPC (not proxied), monitoring                  | `waystone-electrs`  |
+| 4082              | block producer health (stopped while `WAYSTONE_BLOCK_INTERVAL_S=0`)            | `waystone-producer` |
+| 4083              | site status service                                                            | `waystone-site`     |
+| 18443             | patched node RPC (one login per service; the sync's is `walletsync`)           | `waystone-explorer` |
+| 18444             | patched node P2P, bound to 127.0.0.1, no peer                                  | `waystone-explorer` |
+| 18543             | vanilla node RPC, only during the `vanilla on` case                            | `waystone-explorer` |
+| 18643             | the site smoke's second node, only while it runs                               | `waystone-explorer` |
 
 wallet-api and front-api run with the preload `lib/loopback-only.cjs`, which binds every TCP listener of the process to
-`127.0.0.1`. The explorer's processes run as `waystone-explorer`, whose packets an iptables/ip6tables owner rule keeps
-on the loopback interface.
+`127.0.0.1`. The site runs each process as its own system user, six in all: `waystone-explorer` (the node),
+`waystone-electrs`, `waystone-mempool` (explorer backend), `waystone-web` (nginx), `waystone-site` (status service) and
+`waystone-producer` (block producer); an iptables/ip6tables owner rule keeps their packets on the loopback interface.
+Only the node's user and root read the node's own cookie; the sync service reads the separate `walletsync` login
+(`/var/lib/waystone-site/walletsync/.cookie`, 0600 of root, new per `up`, whitelisted to wallet-api's RPC calls).
 
 ### Time limits and heartbeats
 
@@ -138,11 +151,13 @@ two ways:
   with `retryAfter`. Limits: 2 faucet payments per account per hour, 20 per hour over all accounts. A payment is one
   coinbase: the sync service mines one block to the live address over the node's private loopback RPC and then 100
   blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
-- **Harness-internal mining** for the tests only: the explorer scenario (`../regtest-node/scenario.mjs`) mines over the
-  same private loopback RPC with the node's cookie, which only root and `waystone-explorer` on this machine can read.
+- **Harness-internal mining** for the tests only: the site's chain fill mines over the same private loopback RPC with
+  the node's cookie, which only root and `waystone-explorer` on this machine can read; its block producer is off during
+  the harness's runs (`WAYSTONE_BLOCK_INTERVAL_S=0`), so while the site smoke runs, `run-live.sh` itself mines one
+  block every 10 s to the site's burn address, and the tests mine through the faucet and payment paths only.
   There is no route to it from outside the machine.
 
-Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The explorer scenario starts the chain at
+Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The site's chain fill starts the chain at
 a few hundred blocks and every faucet payment adds 101, so a faucet payment is worth less with every round and nothing
 at all from height 4950 on (33 halvings of 5 000 000 000 sats). When it pays too little, reset (section 10).
 
@@ -169,7 +184,7 @@ at all from height 4950 on (33 halvings of 5 000 000 000 sats). When it pays too
 CLI="runuser -u waystone-explorer -- /var/lib/waystone-explorer/bin/bitcoin-cli -regtest -datadir=/var/lib/waystone-explorer/node -rpcport=18443"
 $CLI getblockcount
 $CLI getblock "$($CLI getbestblockhash)" 2
-WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh node stop     # or start (same flags as run-explorer.sh)
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh node stop     # or start (same flags as run-site.sh)
 WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh sync stop     # or start
 WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh switch off    # or on; restarts wallet-api and sync
 WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh vanilla on    # or off; relay to an unpatched node
@@ -180,18 +195,20 @@ waystone.info: `http://127.0.0.1:4080/` (blocks, `/tx/<txid>`, `/block/<hash>`);
 
 ## 9. Logs
 
-| Source                  | Path                                                                                |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| wallet-api              | `/var/lib/waystone-live/logs/wallet-api.log`                                        |
-| sync service            | `/var/lib/waystone-live/logs/wallet-sync.log`                                       |
-| front-api and its stub  | `/var/lib/waystone-live/logs/front-api.log`                                         |
-| app static server       | `/var/lib/waystone-live/logs/app.log`                                               |
-| Postgres                | `docker logs waystone-live-db`                                                      |
-| patched node            | `/var/lib/waystone-explorer/node/regtest/debug.log`                                 |
-| explorer backend, nginx | `/var/lib/waystone-explorer/run/backend.log`, `nginx-access.log`, `nginx-error.log` |
-| explorer scenario       | `/var/lib/waystone-explorer/run/evidence.json`                                      |
+| Source                                                    | Path                                                                                        |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| wallet-api                                                | `/var/lib/waystone-live/logs/wallet-api.log`                                                |
+| sync service                                              | `/var/lib/waystone-live/logs/wallet-sync.log`                                               |
+| front-api and its stub                                    | `/var/lib/waystone-live/logs/front-api.log`                                                 |
+| app static server                                         | `/var/lib/waystone-live/logs/app.log`                                                       |
+| Postgres                                                  | `docker logs waystone-live-db`                                                              |
+| patched node                                              | `/var/lib/waystone-explorer/node/regtest/debug.log`                                         |
+| electrs, explorer backend, block producer, status service | `/var/lib/waystone-explorer/logs/` (one `.log` each; `run-site.sh logs` prints their tails) |
+| nginx                                                     | `/var/lib/waystone-explorer/web/`                                                           |
+| site smoke                                                | `<evidence>/site-smoke/`                                                                    |
 
-`test` copies the service logs and the scenario evidence into the evidence directory.
+`test` copies the harness's service logs, the site's logs (`<evidence>/site-logs/`) and the last 2000 lines of the
+node's `debug.log` (`site-logs/node-debug.log`) into the evidence directory.
 
 ## 10. Reset and teardown
 
@@ -201,13 +218,13 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up     # rese
 ```
 
 `down` stops the app, front-api, the sync service and wallet-api (process groups), stops and deletes the vanilla node,
-removes the Postgres container, runs `../explorer/run-explorer.sh down` (stops nginx, the explorer backend and the
-patched node, removes the iptables/ip6tables owner rule, deletes `/var/lib/waystone-explorer`), and deletes
+removes the Postgres container, runs `../site/run-site.sh down` (stops every site service and the
+patched node, removes the iptables/ip6tables owner rules, deletes `/var/lib/waystone-explorer` and `/var/lib/waystone-site`), and deletes
 `/var/lib/waystone-live` with the clones, the per-run credentials and the packed tarballs. It keeps the evidence
 directory, the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand to rebuild from the tarball) and a
 Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uninstall -y`) and a swap file `up` added
 (`swapoff /swapfile-waystone-live && rm /swapfile-waystone-live`). The
-system user `waystone-explorer` stays.
+six system users of the site stay.
 
 ## 11. Contract test and integration suite (`contract`, `test`)
 
@@ -257,32 +274,34 @@ labelled SNAPSHOT and EXPERIMENTAL.
 
 ## 13. Measurements
 
-To be filled from the real runs.
+From the acceptance run of 2026-12-18 (two starts on one work VM, the site through `../site/run-site.sh`, key type
+`secp521r1`, 100 000 sats). "not measured" marks what this run did not time on its own.
 
-| Measurement                                      | Value |
-| ------------------------------------------------ | ----- |
-| Machine (cores / RAM / disk)                     | _TBD_ |
-| `up` total duration (cold, Core not cached)      | _TBD_ |
-| `up` duration with Core cached                   | _TBD_ |
-| Core build duration                              | _TBD_ |
-| Explorer build duration                          | _TBD_ |
-| App build duration                               | _TBD_ |
-| `test` duration                                  | _TBD_ |
-| Chain height after `up` / after `test`           | _TBD_ |
-| Faucet: request to `Paid` (s)                    | _TBD_ |
-| Payment: submit to `Confirmed` (s)               | _TBD_ |
-| Tampered payment: submit to `Rejected` (s)       | _TBD_ |
-| Node outage: restart to `Confirmed` (s)          | _TBD_ |
-| Signature / witness size per key type (bytes)    | _TBD_ |
-| Heads run (packages, wallet-api, front-api, app) | _TBD_ |
-| Peak RAM, disk used                              | _TBD_ |
-| Tooling tests: cases, coverage                   | _TBD_ |
-| Integration suite: cases passed                  | _TBD_ |
+| Measurement                                      | Value                                                                                                             |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Machine (cores / RAM / disk)                     | 4 cores aarch64, 8 GiB RAM plus the 8 GiB swap file of `up`, 58 GB root disk (state and caches on a 42 GB volume) |
+| `up` total duration (first start of the VM)      | about 13 min to the site smoke (packages, Core, electrs, explorer, wallet-api, front-api, app)                    |
+| `up` duration with the build caches warm         | about 2 min (start 1, second attempt, and start 2), the site smoke included                                       |
+| Core, explorer and app build durations           | not measured separately                                                                                           |
+| `test` duration                                  | about 2.2 min: contract test, then the browser suite (1.6 min for 10 cases)                                       |
+| Chain height after `test`                        | 927 (payments confirmed at 824, 825 and 826; the faucet adds 101 blocks per payment)                              |
+| Faucet, payment, tampered payment, node outage   | per case in `live.json` (`at`); the whole suite of 10 cases took 94 s per start                                   |
+| Signature / witness size per key type (bytes)    | not measured                                                                                                      |
+| Heads run (packages, wallet-api, front-api, app) | this branch's harness checkout; wallet-api `77b9feb`, front-api `5a884b5`, app `f48f466`                          |
+| Peak RAM, disk used                              | not measured                                                                                                      |
+| Tooling tests: cases, coverage                   | `live/test`: 64 cases, 100 % (shellcheck included); `explorer-snapshot/test`: 25 cases, 100 %                     |
+| Integration suite: cases passed                  | per start: site smoke 37/37 and 6 site checks, contract test 23/23, browser suite 10/10                           |
 
 ## 14. Residual gaps
 
-- Node.js is taken as installed (only its major version is checked). The Postgres digest is the linux/amd64 image of
-  `postgres:16` (the harness targets x86_64 machines); Docker pulls it over the internet during `up`.
+- Node.js is taken as installed (only its major version is checked). The Postgres digests are pinned per architecture
+  (amd64, arm64); Docker pulls the image over the internet during `up`.
+- The site installs Ubuntu's nginx package, whose own default site listens on `0.0.0.0:80` until it is disabled; the
+  site's nginx (`waystone-web`) listens on `127.0.0.1:4080` only.
+- The browser is the Chromium already on the machine (Chrome for Testing 159 in the acceptance run), not the build that
+  the app's Playwright version names.
+- The site smoke needs new blocks; while the site's producer is off, `run-live.sh` mines one block every 10 s for the
+  duration of the smoke (section 6, harness-internal mining).
 - A `cargo` already on the `PATH` without rustup is used as it is (its version is not checked).
 - The harness clones the branch heads current at `up`; a run is reproducible only through the commits it records.
 - The sync service runs without electrs and without Bitcoin chains (`SYNC_BITCOIN_BLOCKCHAINS` empty): the wallet desk's

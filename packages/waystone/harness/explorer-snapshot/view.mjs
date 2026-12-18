@@ -43,7 +43,7 @@ export function spendInfo(vin) {
   const version = (parseInt(control.slice(0, 2), 16) & 0xfe).toString(16).padStart(2, '0');
   // The demo leaf is `<push of prefix || key> OP_CHECKSIG`: the prefix is the byte after the push opcode(s).
   const prefix = script.startsWith('4c') ? script.slice(4, 6) : script.slice(2, 4);
-  const keyType = version === 'c2' ? KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}` : 'secp256k1 (BIP-340)';
+  const keyType = version === 'c2' ? (KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}`) : 'secp256k1 (BIP-340)';
   const stack = witness.slice(0, -2);
   return {
     leafVersion: LEAF_VERSIONS[version] ?? `0x${version}`,

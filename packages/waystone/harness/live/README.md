@@ -30,8 +30,11 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
 
 1. `npm ci` and the build of `@dfx.swiss/core`, `react`, `wallet` and `waystone` of this checkout, then `npm pack` of
    the four into the state directory (never published);
-2. `../explorer/run-explorer.sh up` (patched node `-waystoneexperimental=1` on `127.0.0.1:18443`, waystone.info on
-   `127.0.0.1:4080`, both as the system user `waystone-explorer` behind its loopback-only firewall rule);
+2. `../site/run-site.sh up` with `WAYSTONE_BLOCK_INTERVAL_S=0` (no block producer during the tests) and
+   `WAYSTONE_SYNC_USER=root` (patched node `-waystoneexperimental=1` on `127.0.0.1:18443`, waystone.info on
+   `127.0.0.1:4080`, electrs, explorer backend, status service, each as its own system user behind the site's
+   loopback-only firewall rules); the site's `node-target` (`18443 <path of the walletsync login>`) becomes the sync
+   service's node login, never the node's own cookie;
 3. clones wallet-api, front-api and the app at the branch (or copies a local checkout named by `WAYSTONE_WALLET_API_DIR`,
    `WAYSTONE_FRONT_API_DIR`, `WAYSTONE_APP_DIR`) into the state directory; the commit of each is part of the evidence;
 4. Postgres 16 in Docker (pinned by digest), published on `127.0.0.1:55432` only, with wallet-api's two group roles and one login each;
@@ -47,12 +50,14 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
    e2e frontend image builds it (API `http://localhost:3000`, the tests' switch set), served by
    [`lib/static-server.mjs`](lib/static-server.mjs) on `127.0.0.1:3001` (the loc relying party `localhost` of the
    passkey wallet), and Playwright with Chromium of the app's `e2e-stack`;
-8. `check`: every listener of these ports and processes is on loopback (`ss -ltnpH` through
+8. the site's own smoke against the running front-api (`run-site.sh smoke` with `WAYSTONE_REQUIRE_FRONT_API=1`; again
+   with `run-live.sh site-smoke`), evidence in `site-smoke/` of the evidence directory;
+9. `check`: every listener of these ports and processes is on loopback (`ss -ltnpH` through
    [`lib/listeners.mjs`](lib/listeners.mjs)).
 
 The per-run database passwords and session secret are random, stay in `<state>/run/env` (mode 0600) and are never
 printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`). `down` stops every process, removes the
-database container, runs `../explorer/run-explorer.sh down` and deletes the state directory; the evidence directory
+database container, runs `../site/run-site.sh down` and deletes the state directory; the evidence directory
 stays. The build cache of the patched node (`WAYSTONE_CORE_DIR`, see `../regtest-node`) stays as well.
 
 ## Contract test
@@ -106,7 +111,7 @@ per account). The cases run in this order:
 
 Evidence goes to `WAYSTONE_EVIDENCE_DIR` (default `~/waystone-live-evidence`): `live.json` (rewritten after every
 case: txids, block hashes, heights, statuses, codes, reasons, commits), screenshots of each step, the Playwright report,
-the service logs and the explorer scenario's evidence; `test` prints a summary and exits non-zero unless every case
+the service logs, the site's logs and the tail of the node's `debug.log` (`site-logs/`); `test` prints a summary and exits non-zero unless every case
 passed. `WAYSTONE_LIVE_KEY_TYPE` (default `secp521r1`) and `WAYSTONE_LIVE_AMOUNT_SATS` (default `100000`) choose the
 payment.
 
@@ -133,4 +138,4 @@ bash packages/waystone/harness/live/test/run.sh
 exclusion. c8 measures every Node process of the run, so the CLI entry points count through the processes the tests
 start (the static server ends normally on SIGTERM for that). `run-live.sh` is checked by
 `shellcheck` and by `test/run-live.test.mjs` (opt-in, usage, ports against the contract, node flags against
-`run-explorer.sh`); its service commands run only in the harness itself, and the spec only against the running stack.
+`../site/run-site.sh`); its service commands run only in the harness itself, and the spec only against the running stack.

@@ -28,6 +28,8 @@ STATE="${WAYSTONE_LIVE_DIR:-/var/lib/waystone-live}"
 EVIDENCE="${WAYSTONE_EVIDENCE_DIR:-${HOME}/waystone-live-evidence}"
 BRANCH="${WAYSTONE_LIVE_BRANCH:-feat/waystone-regtest-01a286a3}"
 EXPLORER_STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
+SITE_STATE="${WAYSTONE_SITE_DIR:-/var/lib/waystone-site}"
+SITE_SCRIPT="${PACKAGE}/harness/site/run-site.sh"
 EXPLORER_USER=waystone-explorer
 RUN="${STATE}/run"
 LOGS="${STATE}/logs"
@@ -102,7 +104,7 @@ bounded() {
 }
 
 usage() {
-  echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
+  echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off|site-smoke" >&2
   exit 2
 }
 
@@ -266,19 +268,59 @@ build_packages() {
   ls "${STATE}/packs"
 }
 
+# The site (../site/run-site.sh, harness/site/README.md "Interface for the live harness"): explorer, node and its
+# services. The site's `up` is idempotent. Its block producer stays off during the live tests (every block halves the
+# regtest subsidy sooner) unless WAYSTONE_BLOCK_INTERVAL_S says otherwise. The wallet-api sync reads the site's own
+# login for it (`walletsync`, owned by the user the sync runs as, root here), named by the site's node-target, never the
+# node's cookie.
+site() {
+  WAYSTONE_HARNESS=1 WAYSTONE_SYNC_USER=root WAYSTONE_BLOCK_INTERVAL_S="${WAYSTONE_BLOCK_INTERVAL_S:-0}" \
+    WAYSTONE_APP_URL="http://localhost:${APP_PORT}/" "$@"
+}
+
 explorer_up() {
-  if curl -sf --max-time 2 "http://127.0.0.1:${EXPLORER_PORT}/api/blocks/tip/height" >/dev/null; then
-    log "waystone.info already runs on 127.0.0.1:${EXPLORER_PORT}"
-  else
-    # The site builds Core, electrs and the explorer: the longest step of a cold start.
-    WAYSTONE_HARNESS=1 bounded 3600 "site up" bash "${PACKAGE}/harness/explorer/run-explorer.sh" up
+  # The site builds Core, electrs and the explorer: the longest step of a cold start.
+  site bounded 3600 "site up" bash "${SITE_SCRIPT}" up
+  [[ -s "${SITE_STATE}/node-target" ]] || die "the site wrote no node-target (${SITE_STATE}/node-target)"
+  cp "${SITE_STATE}/node-target" "${RUN}/node-target.default"
+  cp "${RUN}/node-target.default" "${RUN}/node-target"
+  log "wallet-api sync node login: $(cat "${RUN}/node-target")"
+}
+
+# The site's own end-to-end check against the running live stack: with WAYSTONE_REQUIRE_FRONT_API=1 the wallet-api live
+# faucet must answer 401 without a session through front-api. Its evidence goes next to the run's. The smoke waits for
+# new blocks (a relayed transaction confirmed, a block on the WebSocket), which the site's producer mines; while the
+# producer is off (WAYSTONE_BLOCK_INTERVAL_S=0), the harness mines one block every 10 s to the site's burn address for
+# the duration of the smoke only (harness-internal mining over the node's private loopback RPC).
+site_smoke() {
+  local miner="" rc=0 burn
+  if [[ "${WAYSTONE_BLOCK_INTERVAL_S:-0}" == 0 ]]; then
+    burn="$(cd "${PACKAGE}/harness/site" &&
+      node --input-type=module -e "console.log((await import('./lib/network.mjs')).BURN_ADDRESS)")"
+    [[ "${burn}" =~ ^bcrt1q[0-9a-z]{58}$ ]] || die "no burn address of the site (${burn})"
+    log "site smoke: the harness mines one block every 10 s to ${burn} while the smoke runs"
+    (
+      while true; do
+        as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest -datadir="${EXPLORER_STATE}/node" \
+          -rpcport="${NODE_PORT}" generatetoaddress 1 "${burn}" >/dev/null 2>&1 || true
+        sleep 10
+      done
+    ) &
+    miner=$!
   fi
-  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+  WAYSTONE_REQUIRE_FRONT_API=1 WAYSTONE_FRONT_API_URL="http://127.0.0.1:${FRONT_API_PORT}" \
+    WAYSTONE_SITE_EVIDENCE_DIR="${EVIDENCE}/site-smoke" site bounded 1800 "site smoke" bash "${SITE_SCRIPT}" smoke ||
+    rc=$?
+  if [[ -n "${miner}" ]]; then
+    kill "${miner}" 2>/dev/null || true
+    wait "${miner}" 2>/dev/null || true
+  fi
+  return "${rc}"
 }
 
 # `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
 # (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
-# the node controls and ../explorer/run-explorer.sh down work on it unchanged.
+# the node controls and ../site/run-site.sh down work on it unchanged.
 bare_node_up() {
   if [[ -x "${EXPLORER_STATE}/bin/bitcoin-cli" ]] && as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest \
     -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
@@ -297,7 +339,9 @@ bare_node_up() {
     chown -R "${EXPLORER_USER}" "${EXPLORER_STATE}"
     node_control start
   fi
-  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+  # No site, so no separate login: the sync reads the node's cookie (root may), as the services-only node is the harness's.
+  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target.default"
+  cp "${RUN}/node-target.default" "${RUN}/node-target"
 }
 
 database_up() {
@@ -466,6 +510,10 @@ up() {
     front_api_up
     app_up
   fi
+  if [[ "${mode}" == "full" ]]; then
+    mkdir -p "${EVIDENCE}"
+    site_smoke
+  fi
   check
   touch "${RUN}/services.done"
   [[ "${mode}" != "services" ]] && touch "${RUN}/up.done"
@@ -535,6 +583,10 @@ run_test() {
     bounded 2400 "browser suite" npx playwright test -c waystone-live/playwright.config.ts) || result=$?
   [[ -f "${EXPLORER_STATE}/run/evidence.json" ]] && cp "${EXPLORER_STATE}/run/evidence.json" "${EVIDENCE}/explorer-scenario.json"
   cp "${LOGS}"/*.log "${EVIDENCE}/" 2>/dev/null || true
+  # The site's service logs (electrs, backend, producer, status) and the node's debug.log of this run.
+  mkdir -p "${EVIDENCE}/site-logs"
+  cp "${EXPLORER_STATE}"/logs/*.log "${EVIDENCE}/site-logs/" 2>/dev/null || true
+  tail -n 2000 "${EXPLORER_STATE}/node/regtest/debug.log" >"${EVIDENCE}/site-logs/node-debug.log" 2>/dev/null || true
   node "${HERE}/lib/evidence.mjs" summary "${EVIDENCE}/live.json" || result=1
   log "evidence in ${EVIDENCE}"
   return "${result}"
@@ -607,7 +659,7 @@ vanilla_control() {
       ;;
     off)
       vanilla_stop
-      echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+      cp "${RUN}/node-target.default" "${RUN}/node-target"
       log "wallet-api relays to the patched node again"
       ;;
     *) usage ;;
@@ -633,7 +685,7 @@ down() {
   vanilla_stop
   docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
   if [[ -d "${EXPLORER_STATE}" ]]; then
-    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/explorer/run-explorer.sh" down
+    site bash "${SITE_SCRIPT}" down
   fi
   rm -rf "${STATE}"
   log "live harness stopped; ${STATE} deleted (evidence kept in ${EVIDENCE})"
@@ -642,6 +694,7 @@ down() {
 case "${1:-}" in
   up) up "${2:-}" ;;
   contract) run_contract ;;
+  site-smoke) site_smoke ;;
   test) run_test ;;
   down) down ;;
   status) status ;;

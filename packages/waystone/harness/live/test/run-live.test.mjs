@@ -63,7 +63,9 @@ test('the ports of the script are the ports of the contract', () => {
 const flagsOf = (text) => text.replace(/\\\n/g, ' ').match(/-[a-z]+(=[^\s)"]+)?/g) ?? [];
 
 test('the patched node restarts with exactly the flags of the site, the vanilla node without the rules or P2P', () => {
-  // run-explorer.sh delegates to ../site/run-site.sh, whose start_node starts the node.
+  // run-live.sh starts and stops the site itself (../site/run-site.sh), whose start_node starts the node.
+  assert.match(source, /^SITE_SCRIPT="\$\{PACKAGE\}\/harness\/site\/run-site\.sh"$/m);
+  assert.doesNotMatch(source, /run-explorer\.sh" (up|down)/);
   assert.match(readFileSync(EXPLORER, 'utf8'), /site\/run-site\.sh/);
   const site = readFileSync(SITE, 'utf8');
   const start = /^start_node\(\) \{\n\s*as_user "\$\{CORE_BIN\}\/bitcoind" ([\s\S]*?)-rpcport=/m.exec(site);
