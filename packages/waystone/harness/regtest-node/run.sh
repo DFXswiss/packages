@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=8
+# agent-resources: cpus=4
 #
 # EXPERIMENTAL Waystone regtest harness (opt-in). Builds Bitcoin Core 31.3 from the pinned release tarball with
 # waystone-experimental-v31.3.patch, starts one isolated, ephemeral regtest node (no P2P listening, no outbound

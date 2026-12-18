@@ -39,7 +39,7 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/regtest-node/run.sh
 
 `run.sh` refuses to start without `WAYSTONE_HARNESS=1`. It downloads the release tarball, checks its SHA-256 against
 the value pinned in the script (from the release's `SHA256SUMS`), applies the patch and builds `bitcoind` and
-`bitcoin-cli` (about 15 minutes on 8 cores; `WAYSTONE_CORE_DIR` keeps the build). It then starts the node twice in a new
+`bitcoin-cli` (about 30 minutes on 4 cores, the size `run.sh` declares; `WAYSTONE_CORE_DIR` keeps the build). It then starts the node twice in a new
 temporary data directory each time:
 
 - regtest only, `-listen=0 -connect=0 -dnsseed=0 -fixedseeds=0`: no P2P socket and no peer;
