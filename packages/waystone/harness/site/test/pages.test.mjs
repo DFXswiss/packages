@@ -39,7 +39,6 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   const files = renderSite(values);
   assert.deepEqual(Object.keys(files).sort(), [
     'docs/index.html',
-    'faucet/index.html',
     'licenses/index.html',
     'network/index.html',
     'node/index.html',
@@ -79,23 +78,19 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   const node = files['node/index.html'];
   for (const flag of PEER_FLAGS) assert.ok(node.includes(esc(flag)), flag);
   assert.ok(node.includes(SOURCES.core.sha256) && node.includes('c'.repeat(64)));
-  assert.ok(files['faucet/index.html'].includes('100000'));
   assert.ok(files['network/index.html'].includes(`127.0.0.1:${PORTS.p2p}`));
-  assert.ok(files['site-assets/nav.js'].includes('"/faucet/"'));
+  assert.ok(files['site-assets/nav.js'].includes('"/docs/"'));
   assert.equal(EXPLORER_SNIPPET, '<script src="/site-assets/nav.js" defer></script>');
-  const custom = renderSite({
-    ...values,
-    faucet: {
-      defaultSats: 1,
-      minSats: 2,
-      maxSats: 3,
-      perIpPerHour: 4,
-      perAddressPerHour: 5,
-      globalPerHour: 6,
-      maxBodyBytes: 7,
-    },
-  });
-  assert.ok(custom['faucet/index.html'].includes('2 to 3 sats per claim (default 1)'));
+  assert.match(docs, /no public faucet and no endpoint that mines, generates or pays/);
+});
+
+test('no faucet anywhere on the site: no page, link, script, route or example', () => {
+  const files = renderSite(values);
+  for (const [path, content] of Object.entries(files)) {
+    assert.ok(!/href="\/faucet|\/faucet\/api|faucet-form|claim/i.test(content), `${path}: a faucet`);
+    assert.ok(!/generatetoaddress|sendtoaddress|\/mine\b|\/generate\b/.test(content), `${path}: a mining call`);
+  }
+  for (const example of examples(values.siteUrl)) assert.ok(!/faucet/i.test(example.code), example.id);
 });
 
 test('network facts: the main node listens on loopback only, the peer joins it', () => {

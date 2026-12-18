@@ -1,28 +1,41 @@
 // The end-to-end check of waystone.info (run by `run-site.sh smoke` against the running site, as root): every route,
-// the blocked routes, the docs examples verbatim, the faucet's success and each of its limits (clients from distinct
-// loopback addresses 127.0.0.x), a relayed transaction mined by the producer and visible in the API and the explorer UI
-// (Playwright screenshots), the mempool policy for P2MR spends, and no mainnet strings in API answers. The second node,
-// the listeners and the firewall counters are checked by run-site.sh. Evidence: $EVIDENCE/smoke.json, screenshots/.
+// the closed routes, the docs examples verbatim, that an anonymous client cannot obtain coins in any way (no faucet,
+// mining, RPC, wallet or admin path; POST /api/tx relays only what the sender signed), a relayed transaction mined by
+// the producer and visible in the API and the explorer UI (Playwright screenshots), the mempool policy for P2MR spends,
+// the DFX wallet-api faucet refusing a request without a session (when front-api runs), and no mainnet strings in API
+// answers. The smoke's own coins come only from the isolated setup: it mines to its own test address over the node's
+// private loopback RPC (cookie), which the site does not expose. The second node, the listeners and the firewall
+// counters are checked by run-site.sh. Evidence: $EVIDENCE/smoke.json, screenshots/.
 import { request as httpRequest } from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { schnorr } from '@noble/curves/secp256k1';
-import { encodeSegwitAddress, segwitScript } from '../lib/bech32.mjs';
-import { FAUCET_DEFAULTS } from '../lib/faucet.mjs';
-import { HRP } from '../lib/network.mjs';
+import { encodeSegwitAddress } from '../lib/bech32.mjs';
+import { BURN_ADDRESS, DFX_LIVE_FAUCET, FUNDING_PATHS, FUNDING_RPC_METHODS, HRP, PORTS } from '../lib/network.mjs';
 import { unesc } from '../lib/pages.mjs';
+import { createRpc } from '../lib/rpc.mjs';
 import { bytesToHex, keyPathSigHash, p2trKey, randomSecret, serializeTx, txidOf } from '../lib/tx.mjs';
 
-const { EVIDENCE, PLAYWRIGHT_DIR, WAYSTONE_PACKAGE } = process.env;
+const { EVIDENCE, PLAYWRIGHT_DIR, WAYSTONE_PACKAGE, NODE_COOKIE } = process.env;
 const SITE = new URL(process.env.WAYSTONE_SITE_URL ?? 'http://127.0.0.1:4080/');
 const BASE = SITE.href;
+const FRONT_API = process.env.WAYSTONE_FRONT_API_URL ?? 'http://127.0.0.1:3000';
+const REQUIRE_FRONT_API = process.env.WAYSTONE_REQUIRE_FRONT_API === '1';
 const w = createRequire(join(WAYSTONE_PACKAGE, 'package.json'))('./dist/index.js');
 const { chromium } = createRequire(join(PLAYWRIGHT_DIR, 'package.json'))('playwright');
 const shots = join(EVIDENCE, 'screenshots');
 mkdirSync(shots, { recursive: true });
+
+// The isolated setup's private RPC (loopback, cookie): only this harness uses it, never through the site.
+const [cookieUser, cookiePassword] = readFileSync(NODE_COOKIE, 'utf8').trim().split(':');
+const nodeRpc = createRpc({
+  url: `http://127.0.0.1:${process.env.NODE_RPC_PORT ?? PORTS.rpc}/`,
+  user: cookieUser,
+  password: cookiePassword,
+});
 
 const results = [];
 const facts = {};
@@ -32,8 +45,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function check(name, fn) {
   try {
     const detail = await fn();
-    results.push({ name, pass: true, detail });
-    console.log(`PASS ${name}`);
+    const skipped = detail?.skipped === true;
+    results.push({ name, pass: true, skipped, detail });
+    console.log(`${skipped ? 'SKIP' : 'PASS'} ${name}${skipped ? `: ${detail.reason}` : ''}`);
   } catch (error) {
     results.push({ name, pass: false, error: error.message });
     console.log(`FAIL ${name}: ${error.message}`);
@@ -43,18 +57,12 @@ function must(condition, what) {
   if (!condition) throw new Error(what);
 }
 
-/** One HTTP request to the site from `localAddress` (a loopback address: each is its own client for the limits). */
-function call(method, path, { body, headers = {}, localAddress = '127.0.0.1' } = {}) {
+/** One HTTP request to `origin` (default: the site). */
+function call(method, path, { body, headers = {}, origin = BASE } = {}) {
+  const target = new URL(path, origin);
   return new Promise((resolve, reject) => {
     const req = httpRequest(
-      {
-        host: SITE.hostname,
-        port: SITE.port || 80,
-        method,
-        path: new URL(path, BASE).pathname + new URL(path, BASE).search,
-        headers,
-        localAddress,
-      },
+      { host: target.hostname, port: target.port || 80, method, path: target.pathname + target.search, headers },
       (res) => {
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
@@ -64,6 +72,7 @@ function call(method, path, { body, headers = {}, localAddress = '127.0.0.1' } =
       },
     );
     req.on('error', reject);
+    req.setTimeout(30_000, () => req.destroy(new Error(`timeout ${method} ${target.href}`)));
     if (body !== undefined) req.write(body);
     req.end();
   });
@@ -76,13 +85,6 @@ async function api(path) {
 }
 const json = async (path) => JSON.parse(await api(path));
 const p2mrAddress = () => encodeSegwitAddress(HRP, 2, randomBytes(32));
-function claim(localAddress, address, amount) {
-  return call('POST', '/faucet/api/claim', {
-    localAddress,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(amount === undefined ? { address } : { address, amount }),
-  });
-}
 async function waitFor(what, fn, timeoutMs = 150_000) {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -92,9 +94,14 @@ async function waitFor(what, fn, timeoutMs = 150_000) {
     await sleep(2000);
   }
 }
+/** The coins of an address as the site's API counts them (chain and mempool). */
+async function received(address) {
+  const info = await json(`/api/address/${address}`);
+  return info.chain_stats.funded_txo_sum + info.mempool_stats.funded_txo_sum;
+}
 
 // 1. Routes.
-const PAGES = ['/', '/docs/', '/faucet/', '/network/', '/node/', '/status', '/licenses/', '/tx/0000'];
+const PAGES = ['/', '/docs/', '/network/', '/node/', '/status', '/licenses/', '/tx/0000'];
 for (const path of PAGES) {
   await check(`page ${path}`, async () => {
     const response = await call('GET', path);
@@ -104,20 +111,14 @@ for (const path of PAGES) {
       !/mempool\.space|mutinynet|fractal/i.test(response.text.replace(/Mempool Space K\.K\./g, '')),
       'third-party branding',
     );
+    must(!/href="\/faucet|faucet\/api/i.test(response.text), 'a faucet link or API on the page');
     return { bytes: response.text.length };
   });
 }
-for (const path of [
-  '/status.json',
-  '/api/blocks/tip/height',
-  '/api/blocks',
-  '/api/mempool',
-  '/api/v1/backend-info',
-  '/api/v1/fees/recommended',
-  '/faucet/api/info',
-]) {
+for (const path of ['/status.json', '/api/blocks/tip/height', '/api/blocks', '/api/mempool', '/api/v1/backend-info']) {
   await check(`route ${path}`, async () => ({ bytes: (await api(path)).length }));
 }
+await check('route /api/v1/fees/recommended', async () => ({ bytes: (await api('/api/v1/fees/recommended')).length }));
 for (const path of [
   '/node/waystone-experimental-v31.3.patch',
   '/licenses/waystone-branding-v3.3.2.patch',
@@ -129,27 +130,20 @@ for (const path of [
     return { bytes: response.text.length };
   });
 }
-await check(
-  'blocked routes: electrs internals, services API, huge histories, no node RPC behind the site',
-  async () => {
-    const internal = await call('GET', '/api/internal/blocks/tip/height');
-    const services = await call('GET', '/api/v1/services/accelerator/accelerations');
-    const many = await call('GET', `/api/address/${p2mrAddress()}/txs?max_txs=5000`);
-    const rpc = await call('POST', '/', {
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '1.0', id: 'x', method: 'getblockchaininfo', params: [] }),
-    });
-    must(internal.status === 404, `/api/internal: ${internal.status}`);
-    must(services.status === 404, `/api/v1/services: ${services.status}`);
-    must(many.status === 400, `max_txs=5000: ${many.status}`);
-    must(!/"result"\s*:/.test(rpc.text), 'a JSON-RPC answer behind /');
-    return { internal: internal.status, services: services.status, maxTxs: many.status, rpcPost: rpc.status };
-  },
-);
-await check('status.json: every service ok, Waystone network, experimental rules on', async () => {
+await check('closed routes: electrs internals, services API, huge histories', async () => {
+  const internal = await call('GET', '/api/internal/blocks/tip/height');
+  const services = await call('GET', '/api/v1/services/accelerator/accelerations');
+  const many = await call('GET', `/api/address/${p2mrAddress()}/txs?max_txs=5000`);
+  must(internal.status === 404, `/api/internal: ${internal.status}`);
+  must(services.status === 404, `/api/v1/services: ${services.status}`);
+  must(many.status === 400, `max_txs=5000: ${many.status}`);
+  return { internal: internal.status, services: services.status, maxTxs: many.status };
+});
+await check('status.json: every service ok, Waystone network, experimental rules on, no faucet', async () => {
   const status = await json('/status.json');
   must(status.ok === true, `not ok: ${JSON.stringify(status.services)}`);
   must(status.network.name === 'Waystone' && status.services.node.waystoneExperimental === true, 'network facts');
+  must(!('faucet' in status.services), 'a faucet service');
   facts.statusAtStart = status;
   return { tip: status.tip };
 });
@@ -166,6 +160,7 @@ await check('docs examples run verbatim', async () => {
   const ran = [];
   for (const [, id, lang, expect, code] of blocks) {
     const source = unesc(code);
+    must(!/faucet|generatetoaddress|sendtoaddress/i.test(source), `${id}: a funding call in the docs`);
     const run =
       lang === 'sh'
         ? spawnSync('bash', ['-c', source], { encoding: 'utf8', timeout: 180_000 })
@@ -183,73 +178,169 @@ await check('docs examples run verbatim', async () => {
   return ran.map((r) => r.id);
 });
 
-// 3. Faucet: success, then each limit.
-const smokeKey = p2trKey(randomSecret(), HRP);
-const addressA = p2mrAddress();
-let smokePayment;
-await check('faucet pays a P2MR address and the smoke key', async () => {
-  const a = await claim('127.0.0.2', addressA);
-  must(a.status === 200, `claim A: ${a.status} ${a.text}`);
-  const s = await claim('127.0.0.3', smokeKey.address, 200_000);
-  must(s.status === 200, `claim S: ${s.status} ${s.text}`);
-  smokePayment = JSON.parse(s.text);
-  return { a: JSON.parse(a.text), s: smokePayment };
-});
-await check('faucet limit per address: 429 with Retry-After', async () => {
-  const again = await claim('127.0.0.4', addressA);
-  must(again.status === 429 && JSON.parse(again.text).reason === 'address', `${again.status} ${again.text}`);
-  must(Number(again.headers['retry-after']) > 0, 'Retry-After');
-  return { retryAfter: again.headers['retry-after'] };
-});
-await check('faucet limit per client IP: 429 with Retry-After', async () => {
-  for (let i = 1; i < FAUCET_DEFAULTS.perIpPerHour; i++) {
-    const ok = await claim('127.0.0.2', p2mrAddress());
-    must(ok.status === 200, `claim ${i}: ${ok.status} ${ok.text}`);
-  }
-  const over = await claim('127.0.0.2', p2mrAddress());
-  must(over.status === 429 && JSON.parse(over.text).reason === 'ip', `${over.status} ${over.text}`);
-  must(Number(over.headers['retry-after']) > 0, 'Retry-After');
-  return { retryAfter: over.headers['retry-after'] };
-});
-await check('faucet refuses an amount above the maximum, a bad address and an oversized request', async () => {
-  const big = await claim('127.0.0.5', p2mrAddress(), FAUCET_DEFAULTS.maxSats + 1);
-  const bad = await claim('127.0.0.5', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4');
-  const huge = await call('POST', '/faucet/api/claim', {
-    localAddress: '127.0.0.5',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ address: p2mrAddress(), pad: 'x'.repeat(2048) }),
+// 3. An anonymous client cannot obtain coins.
+const attacker = p2trKey(randomSecret(), HRP);
+const rpcBody = (method) =>
+  JSON.stringify({
+    jsonrpc: '1.0',
+    id: 'anon',
+    method,
+    params: method === 'generatetoaddress' ? [101, attacker.address] : [attacker.address, 1],
   });
-  must(big.status === 400 && JSON.parse(big.text).error === 'invalid-amount', `max: ${big.status} ${big.text}`);
-  must(bad.status === 400 && JSON.parse(bad.text).error === 'invalid-address', `mainnet address: ${bad.status}`);
-  must(huge.status === 413, `size: ${huge.status}`);
-  return { max: big.status, mainnetAddress: bad.status, size: huge.status };
+await check('no faucet, mining, RPC, wallet or admin path: 404/405 for GET and POST', async () => {
+  const answers = {};
+  for (const path of FUNDING_PATHS) {
+    for (const method of ['GET', 'POST']) {
+      const response = await call(method, path, {
+        headers: { 'content-type': 'application/json' },
+        body: method === 'POST' ? JSON.stringify({ address: attacker.address, amount: 100_000 }) : undefined,
+      });
+      answers[`${method} ${path}`] = response.status;
+      must([404, 405].includes(response.status), `${method} ${path}: HTTP ${response.status}`);
+      must(!/"(result|txid)"\s*:/.test(response.text), `${method} ${path}: answered with a result`);
+    }
+  }
+  return answers;
+});
+await check('node RPC methods through any path of the site: no answer of the node', async () => {
+  const answers = {};
+  const paths = ['/', '/api/', '/api/v1/', '/api/tx', '/status.json', '/docs/', '/rpc', '/api/rpc', '/wallet/x'];
+  for (const path of paths) {
+    for (const method of FUNDING_RPC_METHODS) {
+      const response = await call('POST', path, {
+        headers: { 'content-type': 'application/json', authorization: 'Basic X19jb29raWVfXzp4' },
+        body: rpcBody(method),
+      });
+      answers[`${path} ${method}`] = response.status;
+      must(response.status !== 200, `${path} ${method}: HTTP 200 ${response.text.slice(0, 200)}`);
+      must(!/"result"\s*:/.test(response.text), `${path} ${method}: a JSON-RPC result`);
+    }
+  }
+  // An absolute-form request naming the node's RPC port is still answered by the site itself, not by the node.
+  const absolute = await new Promise((resolve) => {
+    const req = httpRequest(
+      {
+        host: SITE.hostname,
+        port: SITE.port || 80,
+        method: 'POST',
+        path: `http://127.0.0.1:${PORTS.rpc}/`,
+        headers: { 'content-type': 'application/json', host: `127.0.0.1:${PORTS.rpc}` },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => resolve({ status: res.statusCode, text }));
+      },
+    );
+    req.on('error', (error) => resolve({ status: 0, text: error.message }));
+    req.end(rpcBody('getblockchaininfo'));
+  });
+  must(!/"result"\s*:/.test(absolute.text), 'the node answered through the site');
+  return { requests: Object.keys(answers).length, absoluteForm: absolute.status };
 });
 
-// 4. Relay: spend the smoke key's coin to a P2MR address through POST /api/tx; the producer mines it.
+// The isolated setup's own test coins: mined to the smoke's test keys over the private loopback RPC.
+const owner = p2trKey(randomSecret(), HRP);
+const coinbaseOf = async (hash) => (await nodeRpc('getblock', [hash, 2])).tx[0];
+const [ownerBlock] = await nodeRpc('generatetoaddress', [1, owner.address]);
+const ownerCoinbase = await coinbaseOf(ownerBlock);
+await nodeRpc('generatetoaddress', [100, BURN_ADDRESS]);
+const ownerCoin = {
+  txid: ownerCoinbase.txid,
+  vout: 0,
+  amount: BigInt(Math.round(ownerCoinbase.vout[0].value * 1e8)),
+  script: owner.script,
+};
+facts.testFunding = { address: owner.address, coinbase: ownerCoin.txid, via: 'private loopback RPC of the harness' };
+
+function spendOf(coin, outputs, witness) {
+  return {
+    version: 2,
+    inputs: [{ txid: coin.txid, vout: coin.vout, sequence: 0xfffffffd, witness }],
+    outputs,
+    lockTime: 0,
+  };
+}
+async function relay(tx) {
+  return call('POST', '/api/tx', { body: bytesToHex(serializeTx(tx)) });
+}
+
+await check(
+  'POST /api/tx gains an anonymous client nothing: unsigned, foreign-signed, value-creating, no-input and anyone-can-spend-style transactions are refused',
+  async () => {
+    await waitFor('electrs to see the test coin', async () => (await received(owner.address)) > 0);
+    const toAttacker = [{ amount: ownerCoin.amount - 1_000n, script: attacker.script }];
+    const unsigned = spendOf(ownerCoin, toAttacker, []);
+    const foreign = spendOf(ownerCoin, toAttacker, []);
+    foreign.inputs[0].witness = [
+      attacker.sign(keyPathSigHash(foreign, 0, [{ amount: ownerCoin.amount, script: owner.script }])),
+    ];
+    const answers = {
+      unsigned: await relay(unsigned),
+      foreignSignature: await relay(foreign),
+      noInputs: await call('POST', '/api/tx', {
+        body: bytesToHex(serializeTx({ version: 2, inputs: [], outputs: toAttacker, lockTime: 0 })),
+      }),
+      notATransaction: await call('POST', '/api/tx', { body: JSON.stringify({ address: attacker.address }) }),
+    };
+    // The owner's own coin, correctly signed, but paying out more than it holds.
+    const inflating = spendOf(ownerCoin, [{ amount: ownerCoin.amount + 1n, script: attacker.script }], []);
+    inflating.inputs[0].witness = [
+      owner.sign(keyPathSigHash(inflating, 0, [{ amount: ownerCoin.amount, script: owner.script }])),
+    ];
+    answers.outputsAboveInputs = await relay(inflating);
+    // The scenario's P2MR coins under an OP_TRUE leaf are anyone-can-spend in consensus; the mempool refuses the spend
+    // (P2MR spends are non-standard), and the producer mines only what the mempool holds.
+    const opTrue = w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 });
+    const opTrueAddress = w.p2mrAddress(opTrue.merkleRoot, 'regtest');
+    const [loose] = await json(`/api/address/${opTrueAddress}/utxo`);
+    if (loose) {
+      const leaf = opTrue.leaves[0];
+      answers.anyoneCanSpendP2mr = await relay(
+        spendOf(
+          { txid: loose.txid, vout: loose.vout },
+          [{ amount: BigInt(loose.value) - 1_000n, script: attacker.script }],
+          [leaf.script, leaf.controlBlock],
+        ),
+      );
+    }
+    for (const [name, response] of Object.entries(answers)) {
+      must(response.status >= 400, `${name}: HTTP ${response.status} ${response.text.slice(0, 200)}`);
+    }
+    await sleep(2 * 1000);
+    must((await received(attacker.address)) === 0, 'the attacker address received coins');
+    return Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, `${v.status} ${v.text.slice(0, 120)}`]));
+  },
+);
+
+await check('the DFX wallet-api faucet answers 401 without a session (through front-api)', async () => {
+  const response = await call('POST', DFX_LIVE_FAUCET, {
+    origin: FRONT_API,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ address: attacker.address }),
+  }).catch((error) => ({ status: 0, text: error.message }));
+  if (response.status === 0 && !REQUIRE_FRONT_API) {
+    return { skipped: true, reason: `front-api does not run at ${FRONT_API} (run with the live harness)` };
+  }
+  must(response.status === 401, `HTTP ${response.status} ${response.text.slice(0, 200)}`);
+  return { status: response.status };
+});
+
+// 4. Relay: the owner spends its own coin to a P2MR address through POST /api/tx; the producer mines it.
 const leafKey = schnorr.utils.randomPrivateKey();
 const tree = w.p2mrTree({ script: w.checksigLeafScript(schnorr.getPublicKey(leafKey)), leafVersion: 0xc0 });
 const p2mr = { address: w.p2mrAddress(tree.merkleRoot, 'regtest'), script: w.p2mrScriptPubKey(tree.merkleRoot) };
 let relayed;
-await check('relay: POST /api/tx enters the mempool', async () => {
-  must(smokePayment, 'no faucet payment to spend');
-  const parent = await json(`/api/tx/${smokePayment.txid}`);
-  const vout = parent.vout.findIndex((o) => o.scriptpubkey === bytesToHex(smokeKey.script));
-  must(vout >= 0, 'the faucet output to the smoke key');
-  const amount = BigInt(parent.vout[vout].value);
-  const tx = {
-    version: 2,
-    inputs: [{ txid: smokePayment.txid, vout, sequence: 0xfffffffd, witness: [] }],
-    outputs: [{ amount: amount - 1_000n, script: p2mr.script }],
-    lockTime: 0,
-  };
-  tx.inputs[0].witness = [smokeKey.sign(keyPathSigHash(tx, 0, [{ amount, script: smokeKey.script }]))];
-  const response = await call('POST', '/api/tx', { body: bytesToHex(serializeTx(tx)) });
+await check('relay: POST /api/tx relays a transaction its sender signed', async () => {
+  const tx = spendOf(ownerCoin, [{ amount: ownerCoin.amount - 1_000n, script: p2mr.script }], []);
+  tx.inputs[0].witness = [owner.sign(keyPathSigHash(tx, 0, [{ amount: ownerCoin.amount, script: owner.script }]))];
+  const response = await relay(tx);
   must(
     response.status === 200 && response.text.trim() === txidOf(tx),
     `POST /api/tx: ${response.status} ${response.text}`,
   );
   const mempool = await json('/api/mempool/txids');
-  relayed = { txid: txidOf(tx), amount: amount - 1_000n, address: p2mr.address };
+  relayed = { txid: txidOf(tx), amount: ownerCoin.amount - 1_000n, address: p2mr.address };
   return { txid: relayed.txid, inMempoolList: mempool.includes(relayed.txid) };
 });
 await check('relay: the producer mines it; the API shows it in its block and in the address history', async () => {
@@ -287,7 +378,7 @@ await check('policy: a valid P2MR spend is refused by the mempool (non-standard)
         witness: [],
       },
     ],
-    outputs: [{ amount: relayed.amount - 1_000n, script: smokeKey.script }],
+    outputs: [{ amount: relayed.amount - 1_000n, script: owner.script }],
     lockTime: 0,
   };
   const prevouts = [{ amount: relayed.amount, script: p2mr.script }];
@@ -325,27 +416,18 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
     timeout: 60_000,
   });
   const address = await shot('02-explorer-address');
-  const links = await page.locator('#waystone-site-links a').count();
-  must(links >= 5, `the site's links on the explorer page: ${links}`);
+  const links = await page.locator('#waystone-site-links a').allTextContents();
+  must(links.length >= 4, `the site's links on the explorer page: ${links}`);
+  must(!links.some((l) => /faucet/i.test(l)), 'a faucet link');
   return { tx, address, links };
 });
-await check('faucet page: a claim through the form', async () => {
-  await page.goto(`${BASE}faucet/`);
-  await page.fill('input[name=address]', p2mrAddress());
-  await page.fill('input[name=amount]', '20000');
-  await page.click('button[type=submit]');
-  await page.waitForFunction(() => /Sent \d+ sats/.test(document.getElementById('faucet-result').innerText), null, {
-    timeout: 30_000,
-  });
-  return { screenshot: await shot('03-faucet') };
-});
 for (const [name, path, text] of [
-  ['04-status', 'status', 'Overall'],
-  ['05-network', 'network/', 'all services up'],
-  ['06-docs', 'docs/', 'Examples'],
-  ['07-node', 'node/', 'waystoneexperimental'],
-  ['08-licenses', 'licenses/', 'AGPL'],
-  ['09-explorer-home', '', 'waystone'],
+  ['03-status', 'status', 'Overall'],
+  ['04-network', 'network/', 'all services up'],
+  ['05-docs', 'docs/', 'Examples'],
+  ['06-node', 'node/', 'waystoneexperimental'],
+  ['07-licenses', 'licenses/', 'AGPL'],
+  ['08-explorer-home', '', 'waystone'],
 ]) {
   await check(`page in a browser: /${path}`, async () => {
     await page.goto(`${BASE}${path}`);
@@ -357,24 +439,7 @@ for (const [name, path, text] of [
 }
 await browser.close();
 
-// 6. Faucet: the global limit (fresh client addresses and receiving addresses until the window is full).
-await check('faucet global limit: 429 with Retry-After', async () => {
-  let paid = 0;
-  for (let i = 0; i <= FAUCET_DEFAULTS.globalPerHour; i++) {
-    const response = await claim(`127.0.1.${10 + i}`, p2mrAddress());
-    if (response.status === 200) {
-      paid += 1;
-      continue;
-    }
-    const body = JSON.parse(response.text);
-    must(response.status === 429 && body.reason === 'global', `${response.status} ${response.text}`);
-    must(Number(response.headers['retry-after']) > 0, 'Retry-After');
-    return { paidBeforeTheLimit: paid, retryAfter: response.headers['retry-after'] };
-  }
-  throw new Error('no global limit');
-});
-
-// 7. No mainnet strings in the API answers.
+// 6. No mainnet strings in the API answers.
 await check('no mainnet strings in API answers', async () => {
   const hits = apiBodies
     .filter(({ text }) => /mainnet|\bbc1[qpz][02-9ac-hj-np-z]{6,}/i.test(text))
@@ -388,5 +453,8 @@ writeFileSync(
   join(EVIDENCE, 'smoke.json'),
   JSON.stringify({ site: BASE, passed, results, facts }, (_, v) => (typeof v === 'bigint' ? v.toString() : v), 2),
 );
-console.log(`== smoke.mjs: ${results.filter((r) => r.pass).length}/${results.length} passed`);
+const skipped = results.filter((r) => r.skipped).length;
+console.log(
+  `== smoke.mjs: ${results.filter((r) => r.pass && !r.skipped).length}/${results.length} passed, ${skipped} skipped`,
+);
 process.exitCode = passed ? 0 : 1;

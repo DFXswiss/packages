@@ -1,6 +1,6 @@
-// The faucet's own key and transactions: one BIP-86 style P2TR key (key path only, no script tree), spent with
-// SIGHASH_DEFAULT. P2TR key path spends are standard, so the patched node's mempool takes them and the producer mines
-// them. The key is synthetic, created per run with a CSPRNG; nothing here prints or returns it.
+// The smoke test's own keys and transactions (no service of the site holds a key): BIP-86 style P2TR keys (key path
+// only, no script tree), spent with SIGHASH_DEFAULT. P2TR key path spends are standard, so the patched node's mempool
+// takes them and the producer mines them. The keys are synthetic, created per run with a CSPRNG.
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
@@ -8,7 +8,7 @@ import { encodeSegwitAddress, segwitScript } from './bech32.mjs';
 
 const N = secp256k1.CURVE.n;
 const G = secp256k1.ProjectivePoint.BASE;
-/** Standard dust limit of Core for the largest output type the faucet creates (P2PKH-sized, 546 sats). */
+/** Standard dust limit of Core for the largest output type a payment here creates (P2PKH-sized, 546 sats). */
 export const DUST_SATS = 546n;
 
 export { bytesToHex, hexToBytes };
@@ -74,7 +74,7 @@ export function p2trKey(secret, hrp) {
   const P = G.multiply(d);
   if (P.toAffine().y & 1n) d = N - d;
   const px = to32(P.toAffine().x);
-  // t >= n has a probability below 2^-127; the node would refuse such a key's spends, the faucet would only fail.
+  // t >= n has a probability below 2^-127; the node would refuse such a key's spends.
   const t = toBig(taggedHash('TapTweak', px)) % N;
   const Q = G.multiply(d).add(G.multiply(t));
   const q = Q.toAffine();

@@ -11,12 +11,10 @@ export const CHAIN = 'regtest';
 export const HRP = 'bcrt';
 /** P2P message start of regtest (pchMessageStart, hex as on the wire). */
 export const MAGIC = 'fabfb5da';
-export const COINBASE_MATURITY = 100;
-
-/** Every listener of the site: all on 127.0.0.1. */
+/** Every listener of the site: all on 127.0.0.1. The site has no faucet: test coins come only from the harness's
+ * private loopback RPC (mining to a test address) and from the authenticated DFX wallet-api live faucet. */
 export const PORTS = Object.freeze({
   site: 4080, // nginx, waystone.info
-  faucet: 4081, // faucet service (user waystone-faucet)
   producer: 4082, // block producer health (user waystone-producer)
   status: 4083, // status service (user waystone-site)
   electrs: 3003, // Esplora REST of electrs
@@ -97,10 +95,54 @@ export const PEER_FLAGS = Object.freeze([
 
 /** The RPC methods each service user may call (bitcoin.conf rpcwhitelist; the cookie keeps full rights). */
 export const RPC_WHITELIST = Object.freeze({
-  faucet: ['getblockcount', 'scantxoutset', 'sendrawtransaction'],
   producer: ['getblockcount', 'generatetoaddress'],
   status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
 });
+
+/**
+ * Paths through which an anonymous client might try to obtain coins or reach the node: the site answers each with 404
+ * or 405 (nginx.conf.in; the smoke test requests every one with GET and POST).
+ */
+export const FUNDING_PATHS = Object.freeze([
+  '/faucet',
+  '/faucet/',
+  '/faucet/api',
+  '/faucet/api/claim',
+  '/api/faucet',
+  '/api/v1/faucet',
+  '/mine',
+  '/generate',
+  '/api/generate',
+  '/api/v1/generate',
+  '/rpc',
+  '/api/rpc',
+  '/api/v1/rpc',
+  '/wallet',
+  '/api/wallet',
+  '/api/v1/wallet',
+  '/admin',
+  '/api/admin',
+  '/api/v1/admin',
+  '/api/v1/internal/',
+  '/api/internal/',
+  '/api/v1/services/',
+  '/v1/wallet/waystone/regtest/live/faucet',
+]);
+
+/** JSON-RPC methods a client might post to any path to fund itself or control the node. */
+export const FUNDING_RPC_METHODS = Object.freeze([
+  'generatetoaddress',
+  'generateblock',
+  'generate',
+  'sendtoaddress',
+  'submitblock',
+  'getblocktemplate',
+  'createwallet',
+  'stop',
+]);
+
+/** The authenticated faucet of the private DFX regtest workflow (wallet-api behind front-api, passkey session). */
+export const DFX_LIVE_FAUCET = '/v1/wallet/waystone/regtest/live/faucet';
 
 /** P2WSH of the script `OP_RETURN`: provably unspendable, the producer's coinbases go there. */
 export const BURN_ADDRESS = encodeSegwitAddress(HRP, 0, sha256(Uint8Array.of(0x6a)));

@@ -77,7 +77,6 @@ function fakeFetch(answers) {
 const healthy = {
   [`${PORTS.electrs}/blocks/tip/height`]: { body: 400 },
   [`${PORTS.backend}/api/v1/backend-info`]: { body: { backend: 'esplora', version: '3.3.2' } },
-  [`${PORTS.faucet}/faucet/api/info`]: { body: { balanceSats: '5', address: 'bcrt1p' } },
   [`${PORTS.producer}/health`]: { body: { ok: true, lastHeight: 400, lastAt: 9, intervalS: 30 } },
 };
 
@@ -117,13 +116,14 @@ test('status: every service ok; each failure makes it degraded', async () => {
     fetchImpl: fakeFetch({
       ...healthy,
       [`${PORTS.backend}/api/v1/backend-info`]: { status: 502 },
-      [`${PORTS.faucet}/faucet/api/info`]: new Error('connect ECONNREFUSED'),
+      [`${PORTS.electrs}/blocks/tip/height`]: new Error('connect ECONNREFUSED'),
       [`${PORTS.producer}/health`]: { body: { ok: false, lastError: 'node down' } },
     }),
     blockIntervalS: 30,
   });
   assert.match(broken.services.backend.error, /HTTP 502/);
-  assert.match(broken.services.faucet.error, /ECONNREFUSED/);
+  assert.match(broken.services.electrs.error, /ECONNREFUSED/);
+  assert.deepEqual(Object.keys(broken.services), ['node', 'electrs', 'backend', 'producer']);
   assert.equal(broken.services.producer.error, 'node down');
   const late = await collectStatus({
     rpc: nodeRpc(),

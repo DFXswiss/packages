@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { NODE_FLAGS, PEER_FLAGS, PORTS, RPC_WHITELIST, SOURCES } from '../lib/network.mjs';
+import { FUNDING_PATHS, NODE_FLAGS, PEER_FLAGS, PORTS, RPC_WHITELIST, SOURCES } from '../lib/network.mjs';
 
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SITE = readFileSync(file('../run-site.sh'), 'utf8');
@@ -22,7 +22,6 @@ const variable = (name) => new RegExp(`^${name}=(\\S+)$`, 'm').exec(SITE)?.[1];
 test('ports and pins of run-site.sh agree with lib/network.mjs', () => {
   const names = {
     PORT: 'site',
-    FAUCET_PORT: 'faucet',
     PRODUCER_PORT: 'producer',
     STATUS_PORT: 'status',
     ELECTRS_PORT: 'electrs',
@@ -56,25 +55,45 @@ test('the main node and the peer start with exactly the flags of lib/network.mjs
   assert.deepEqual(flagsOf(peer[1]).sort(), [...PEER_FLAGS].sort());
 });
 
-test('nginx: loopback only, no node RPC, no DFX service, internal routes closed, faucet with the client address', () => {
+/** The location of nginx.conf.in that serves `path` (exact, then regex in order, then the longest prefix). */
+function locationFor(path) {
+  const blocks = [...NGINX.matchAll(/location\s+(=|~|\^~)?\s*(\S+)\s*\{/g)].map((m) => ({
+    kind: m[1] ?? '',
+    arg: m[2],
+    at: m.index,
+  }));
+  const exact = blocks.find((b) => b.kind === '=' && b.arg === path);
+  if (exact) return exact;
+  const prefixes = blocks.filter((b) => (b.kind === '' || b.kind === '^~') && path.startsWith(b.arg));
+  const longest = prefixes.sort((a, b) => b.arg.length - a.arg.length)[0];
+  if (longest?.kind === '^~') return longest;
+  return blocks.find((b) => b.kind === '~' && new RegExp(b.arg).test(path)) ?? longest;
+}
+const bodyOf = (block) => NGINX.slice(block.at, NGINX.indexOf('\n    }', block.at) + 6);
+
+test('nginx: loopback only, no node RPC, no DFX service, no faucet; every funding path is 404', () => {
   assert.deepEqual(
     [...NGINX.matchAll(/^\s*listen\s+(\S+);/gm)].map((m) => m[1]),
     ['127.0.0.1:@PORT@'],
   );
   const upstreams = [...NGINX.matchAll(/proxy_pass\s+(\S+);/g)].map((m) => m[1]);
   for (const upstream of upstreams) {
-    assert.match(upstream, /^http:\/\/(unix:@SOCKET@:|127\.0\.0\.1:@(ELECTRS|FAUCET|STATUS)_PORT@)/, upstream);
+    assert.match(upstream, /^http:\/\/(unix:@SOCKET@:|127\.0\.0\.1:@(ELECTRS|STATUS)_PORT@)/, upstream);
   }
   for (const forbidden of ['18443', '3000', '3001', '3100', '3101', '3104', 'RPC_PORT', 'wallet', 'front-api']) {
     assert.ok(!upstreams.some((u) => u.includes(forbidden)), forbidden);
   }
-  for (const closed of ['/api/internal', '/api/v1/services', '/api/v1/internal']) {
-    assert.match(NGINX, new RegExp(`location \\^~ ${closed.replace(/\//g, '\\/')} \\{ return 404; \\}`), closed);
+  assert.ok(!/faucet/i.test(NGINX.replace(/^\s*#.*$/gm, '').replace(/\(faucet\|/g, '(')), 'a faucet route');
+  for (const path of FUNDING_PATHS) {
+    const block = locationFor(path);
+    assert.ok(block, path);
+    assert.match(bodyOf(block), /^location ~ [^{]*\{ return 404; \}/, `${path} -> ${block.arg}`);
   }
-  assert.match(
-    NGINX,
-    /location \^~ \/faucet\/api\/ \{[^}]*proxy_set_header X-Real-IP \$remote_addr;[^}]*client_max_body_size 1k;|location \^~ \/faucet\/api\/ \{[^}]*client_max_body_size 1k;[^}]*proxy_set_header X-Real-IP \$remote_addr;/,
-  );
+  assert.equal(locationFor('/api/tx').kind, '=');
+  assert.match(bodyOf(locationFor('/api/tx')), /if \(\$request_method != POST\) \{ return 405; \}/);
+  for (const path of ['/api/v1/fees', '/api/blocks', '/api/address/x/txs', '/status.json']) {
+    assert.match(bodyOf(locationFor(path)), /if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}/, path);
+  }
   assert.match(NGINX, /max_txs ~ "\^\[\+\]\?\[0-9\]\{4,\}\$"/);
   const placeholders = new Set([...NGINX.matchAll(/@([A-Z_]+)@/g)].map((m) => m[1]));
   const replaced = new Set([...SITE.matchAll(/s\|@([A-Z_]+)@\|/g)].map((m) => m[1]));
@@ -82,20 +101,24 @@ test('nginx: loopback only, no node RPC, no DFX service, internal routes closed,
 });
 
 test('each service has its own system user, firewall rule and RPC whitelist; the services get no cookie', () => {
-  for (const user of ['waystone-explorer', 'waystone-site', 'waystone-faucet', 'waystone-producer']) {
+  for (const user of ['waystone-explorer', 'waystone-site', 'waystone-producer']) {
     assert.ok(SITE.includes(`=${user}`), user);
   }
-  assert.match(SITE, /SERVICE_USERS=\("\$\{USER_NAME\}" "\$\{SITE_USER\}" "\$\{FAUCET_USER\}" "\$\{PRODUCER_USER\}"\)/);
+  assert.match(SITE, /SERVICE_USERS=\("\$\{USER_NAME\}" "\$\{SITE_USER\}" "\$\{PRODUCER_USER\}"\)/);
   assert.match(SITE, /-m owner --uid-owner "\$\{user\}" ! -o lo -j REJECT/);
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
-  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['faucet', 'producer', 'status']);
+  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['producer', 'status']);
+  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
+  assert.deepEqual(RPC_WHITELIST.producer, ['getblockcount', 'generatetoaddress']);
   for (const methods of Object.values(RPC_WHITELIST)) {
-    for (const forbidden of ['stop', 'dumpprivkey', 'setban', 'addnode', 'invalidateblock', 'submitblock']) {
+    for (const forbidden of ['stop', 'sendrawtransaction', 'sendtoaddress', 'setban', 'addnode', 'submitblock']) {
       assert.ok(!methods.includes(forbidden), forbidden);
     }
   }
-  assert.match(SITE, /start_service faucet "\$\{FAUCET_USER\}"/);
+  // The producer mines only to the burn address (lib/cli.mjs), never to an address a request names.
+  assert.match(readFileSync(file('../lib/cli.mjs'), 'utf8'), /address: BURN_ADDRESS,/);
+  assert.ok(!/faucet/i.test(SITE.replace(/^\s*#.*$/gm, '')), 'a faucet in run-site.sh');
   assert.match(SITE, /start_service producer "\$\{PRODUCER_USER\}"/);
   assert.match(SITE, /start_service status "\$\{SITE_USER\}"/);
 });

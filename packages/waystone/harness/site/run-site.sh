@@ -3,10 +3,13 @@
 #
 # EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork with the
-# waystone.info branding patch, backend in esplora mode), the faucet, the block producer, the status service, the
-# static pages (/docs/, /faucet/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080.
+# waystone.info branding patch, backend in esplora mode), the block producer, the status service, the static pages
+# (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public faucet
+# and no path that mines, pays or reaches the node's RPC: test coins exist only inside this isolated setup (the harness
+# mines to its own test address over the node's private loopback RPC, e.g. in `smoke`) and in the authenticated DFX
+# wallet-api live workflow (passkey session, limits).
 #
-#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh up       # build, start, fill and fund
+#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh up       # build, start, fill the chain
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh status   # health of every service
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh smoke    # the end-to-end check (README.md)
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh logs     # where the logs are, and their tails
@@ -14,10 +17,9 @@
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh down     # stop and delete everything
 #
 # Isolation: node, electrs, explorer backend and nginx run as waystone-explorer, the status service as waystone-site,
-# the faucet as waystone-faucet, the producer as waystone-producer. An iptables/ip6tables owner rule per user rejects
-# every packet that does not use the loopback interface; every listener is on 127.0.0.1. The node's RPC is never
-# proxied; each service has its own RPC login (rpcauth, per run) limited by rpcwhitelist; the faucet's key is created
-# per run by the faucet itself and never printed. No DNS, no public address, no secret of anyone.
+# the producer as waystone-producer. An iptables/ip6tables owner rule per user rejects every packet that does not use
+# the loopback interface; every listener is on 127.0.0.1. The node's RPC is never proxied; each service has its own RPC
+# login (rpcauth, per run) limited by rpcwhitelist. No DNS, no public address, no secret of anyone.
 # Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git, the root `npm ci` of the monorepo and
 # a built @dfx.swiss/waystone (`npx lerna run build --scope @dfx.swiss/waystone`).
 set -euo pipefail
@@ -35,13 +37,11 @@ CACHE="${WAYSTONE_CORE_DIR:-${HOME}/.cache/dfx-waystone-core}"
 EVIDENCE="${WAYSTONE_SITE_EVIDENCE_DIR:-${HOME}/waystone-site-evidence}"
 USER_NAME=waystone-explorer
 SITE_USER=waystone-site
-FAUCET_USER=waystone-faucet
 PRODUCER_USER=waystone-producer
-SERVICE_USERS=("${USER_NAME}" "${SITE_USER}" "${FAUCET_USER}" "${PRODUCER_USER}")
+SERVICE_USERS=("${USER_NAME}" "${SITE_USER}" "${PRODUCER_USER}")
 
 # The ports of lib/network.mjs (PORTS); test/run-site.test.mjs checks that both agree.
 PORT=4080
-FAUCET_PORT=4081
 PRODUCER_PORT=4082
 STATUS_PORT=4083
 ELECTRS_PORT=3003
@@ -200,7 +200,7 @@ build() {
   chown -R "${USER_NAME}" "${STATE}"
 }
 
-# Per-run node logins of the three services (rpcauth hash in bitcoin.conf, the password only in the service's own
+# Per-run node logins of the two services (rpcauth hash in bitcoin.conf, the password only in the service's own
 # directory), the RPC methods each may call, and the node's RPC capacity.
 node_config() {
   local conf="${STATE}/node/bitcoin.conf" name user
@@ -211,9 +211,8 @@ node_config() {
     echo "rpcthreads=16"
     echo "rpcworkqueue=256"
   } >"${conf}"
-  for name in faucet producer status; do
+  for name in producer status; do
     case "${name}" in
-      faucet) user="${FAUCET_USER}" ;;
       producer) user="${PRODUCER_USER}" ;;
       status) user="${SITE_USER}" ;;
     esac
@@ -234,21 +233,12 @@ start_node() {
   die "the node did not start"
 }
 
-fill_and_fund() {
+# A fresh chain gets the harness scenario: P2MR funding, valid spends of the three key types, rejected blocks. It runs
+# as root over the node's private loopback RPC (cookie); its coins stay with its own synthetic keys.
+fill_chain() {
   if [[ "$(node_cli getblockcount)" == "0" ]]; then
-    # Fill the chain with the harness scenario: P2MR funding, valid spends of the three key types, rejected blocks.
     RPC_PORT="${RPC_PORT}" DATADIR="${STATE}/node" PHASE=enforced EVIDENCE="${STATE}/run/evidence.json" \
       node "${PACKAGE}/harness/regtest-node/scenario.mjs" >/dev/null
-  fi
-  install -d -m 0700 -o "${FAUCET_USER}" "${SITE_STATE}/faucet"
-  local address burn
-  address="$(runuser -u "${FAUCET_USER}" -- node "${APP}/site/bin/site.mjs" faucet-init "${SITE_STATE}/faucet")"
-  burn="$(node --input-type=module -e "import { BURN_ADDRESS } from '${APP}/site/lib/network.mjs'; console.log(BURN_ADDRESS)")"
-  if [[ ! -f "${STATE}/run/faucet-funded" ]]; then
-    log "funding the faucet ${address}: 25 coinbases, then 100 blocks to the burn address ${burn}"
-    node_cli generatetoaddress 25 "${address}" >/dev/null
-    node_cli generatetoaddress 100 "${burn}" >/dev/null
-    echo "${address}" >"${STATE}/run/faucet-funded"
   fi
 }
 
@@ -322,7 +312,7 @@ start_nginx() {
   local host
   host="$(node -p "new URL(process.argv[1]).hostname" "${SITE_URL}")"
   sed -e "s|@RUN@|${STATE}/run|g" -e "s|@PORT@|${PORT}|g" -e "s|@HOST@|${host}|g" -e "s|@SOCKET@|${SOCKET}|g" \
-    -e "s|@ELECTRS_PORT@|${ELECTRS_PORT}|g" -e "s|@FAUCET_PORT@|${FAUCET_PORT}|g" -e "s|@STATUS_PORT@|${STATUS_PORT}|g" \
+    -e "s|@ELECTRS_PORT@|${ELECTRS_PORT}|g" -e "s|@STATUS_PORT@|${STATUS_PORT}|g" \
     -e "s|@WWW@|${WWW}|g" -e "s|@EXPLORER_ROOT@|${STATE}/mempool/frontend/dist/mempool/browser|g" \
     "${HERE}/nginx.conf.in" >"${STATE}/nginx/nginx.conf"
   grep -q '@[A-Z_]*@' "${STATE}/nginx/nginx.conf" && die "unreplaced placeholder in nginx.conf"
@@ -341,9 +331,8 @@ start_service() {
 
 start_services() {
   start_service status "${SITE_USER}" STATUS_DIR="${SITE_STATE}/status" STATUS_PORT="${STATUS_PORT}"
-  start_service faucet "${FAUCET_USER}" FAUCET_DIR="${SITE_STATE}/faucet" FAUCET_PORT="${FAUCET_PORT}"
   start_service producer "${PRODUCER_USER}" PRODUCER_DIR="${SITE_STATE}/producer" PRODUCER_PORT="${PRODUCER_PORT}"
-  for port in "${STATUS_PORT}" "${FAUCET_PORT}" "${PRODUCER_PORT}"; do
+  for port in "${STATUS_PORT}" "${PRODUCER_PORT}"; do
     for _ in $(seq 1 120); do curl -s -o /dev/null "http://127.0.0.1:${port}/" && break; sleep 0.5; done
   done
 }
@@ -358,7 +347,7 @@ up() {
   firewall on
   node_config
   start_node
-  fill_and_fund
+  fill_chain
   start_electrs
   start_backend
   render_site
@@ -370,9 +359,9 @@ up() {
 
 status() {
   echo "== waystone.info (EXPERIMENTAL, regtest-based Waystone network): ${SITE_URL}"
-  echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  faucet /faucet/  network /network/  node /node/  status /status"
+  echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
-  ss -H -ltn | awk '{print $4}' | grep -E "^127\.0\.0\.1:(${PORT}|${FAUCET_PORT}|${PRODUCER_PORT}|${STATUS_PORT}|${ELECTRS_PORT}|${BACKEND_PORT}|${RPC_PORT}|${P2P_PORT})$" |
+  ss -H -ltn | awk '{print $4}' | grep -E "^127\.0\.0\.1:(${PORT}|${PRODUCER_PORT}|${STATUS_PORT}|${ELECTRS_PORT}|${BACKEND_PORT}|${RPC_PORT}|${P2P_PORT})$" |
     sort | sed 's/^/   listening /' || true
   # shellcheck disable=SC2016 # JavaScript, not shell
   curl -sf "http://127.0.0.1:${PORT}/status.json" | node -e '
@@ -387,8 +376,7 @@ status() {
 logs() {
   local file
   for file in "${STATE}/node/regtest/debug.log" "${STATE}/run/electrs.log" "${STATE}/run/backend.log" \
-    "${STATE}/run/nginx-error.log" "${STATE}/run/nginx-access.log" "${LOGS}/status.log" "${LOGS}/faucet.log" \
-    "${LOGS}/producer.log"; do
+    "${STATE}/run/nginx-error.log" "${STATE}/run/nginx-access.log" "${LOGS}/status.log" "${LOGS}/producer.log"; do
     echo "== ${file}"
     tail -n "${WAYSTONE_LOG_LINES:-15}" "${file}" 2>/dev/null || echo "   (none)"
   done
@@ -463,8 +451,12 @@ smoke() {
       npx playwright install --with-deps chromium >/dev/null)
   fi
   local failed=0
+  # The smoke's own test coins come from the isolated setup only: smoke.mjs mines to its own test address over the
+  # node's private loopback RPC (cookie, root), never through the site.
   WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${CACHE}/site-tools" \
-    WAYSTONE_PACKAGE="${PACKAGE}" node "${HERE}/smoke/smoke.mjs" || failed=1
+    WAYSTONE_PACKAGE="${PACKAGE}" NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
+    WAYSTONE_FRONT_API_URL="${WAYSTONE_FRONT_API_URL:-http://127.0.0.1:3000}" \
+    WAYSTONE_REQUIRE_FRONT_API="${WAYSTONE_REQUIRE_FRONT_API:-0}" node "${HERE}/smoke/smoke.mjs" || failed=1
   if peer_check; then echo "PASS second patched node synced over P2P ($(cat "${EVIDENCE}/peer.json"))"; else
     echo "FAIL second patched node ($(cat "${EVIDENCE}/peer.json"))"
     failed=1
@@ -494,7 +486,7 @@ stop_pidfile() {
 
 down() {
   local name user
-  for name in producer faucet status; do stop_pidfile "${RUN}/${name}.pid"; done
+  for name in producer status; do stop_pidfile "${RUN}/${name}.pid"; done
   if [[ -f "${STATE}/run/nginx.pid" ]]; then
     as_user nginx -c "${STATE}/nginx/nginx.conf" -p "${STATE}/nginx" -s stop || true
   fi

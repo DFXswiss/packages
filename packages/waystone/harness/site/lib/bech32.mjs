@@ -1,4 +1,4 @@
-// Segwit addresses (BIP-173 bech32 for version 0, BIP-350 bech32m for versions 1 to 16), enough for the faucet to
+// Segwit addresses (BIP-173 bech32 for version 0, BIP-350 bech32m for versions 1 to 16), enough for the harness to
 // check an address and derive its output script. Version 2 with a 32-byte program is a P2MR (BIP-360) address.
 const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];

@@ -1,8 +1,8 @@
 // The static pages of waystone.info (everything but the explorer at /): rendered once by `run-site.sh up` into the
-// web root of nginx. The values come from the run (site URL, app URL, patch hashes, block interval, faucet limits).
-import { examples, DOCS_ADDRESS } from './examples.mjs';
+// web root of nginx. The values come from the run (site URL, app URL, patch hashes, block interval). The site has no
+// faucet and no funding endpoint of any kind.
+import { examples } from './examples.mjs';
 import { BURN_ADDRESS, CHAIN, HRP, MAGIC, NETWORK_NAME, PEER_FLAGS, PORTS, SITE_NAME, SOURCES } from './network.mjs';
-import { FAUCET_DEFAULTS } from './faucet.mjs';
 
 export function esc(value) {
   return String(value).replace(
@@ -22,7 +22,6 @@ export function unesc(value) {
 const NAV = [
   ['/', 'Explorer'],
   ['/docs/', 'API'],
-  ['/faucet/', 'Faucet'],
   ['/network/', 'Network'],
   ['/node/', 'Run a node'],
   ['/status', 'Status'],
@@ -75,13 +74,15 @@ function docs(v) {
     ['GET /api/block/:hash, …/txids, …/txs[/:start_index], …/status, …/raw', 'one block'],
     ['GET /api/block-height/:height', 'hash of the block at a height'],
     ['GET /api/tx/:txid, …/status, …/hex, …/raw, …/outspends', 'one transaction'],
-    ['POST /api/tx', 'relay a raw transaction (hex in the body) to the node’s mempool; answers the txid'],
+    [
+      'POST /api/tx',
+      'relay a raw transaction you signed yourself (hex in the body) to the node’s mempool; answers the txid. It only relays: it spends nothing but the inputs the transaction itself names and signs, and funds nobody',
+    ],
     ['GET /api/address/:address, …/txs, …/txs/chain[/:last_seen_txid], …/txs/mempool, …/utxo', 'one address'],
     ['GET /api/scripthash/:hash/…', 'the same by script hash'],
     ['GET /api/mempool, /api/mempool/txids, /api/mempool/recent', 'the mempool'],
     ['GET /api/v1/…', 'the explorer backend (fees, mempool blocks, difficulty, …)'],
     ['WebSocket /api/v1/ws', 'live data: send {"action":"want","data":["blocks"]}'],
-    ['POST /faucet/api/claim, GET /faucet/api/info', 'the faucet'],
     ['GET /status.json', 'health and tip of every service'],
   ];
   const list = examples(v.siteUrl)
@@ -97,7 +98,12 @@ function docs(v) {
     title: 'API',
     body: `<p>The public API of ${SITE_NAME} is the Esplora REST API of electrs under ${code('/api/')} and the API and
 WebSocket of the explorer backend under ${code('/api/v1/')}. Base URL: ${code(v.siteUrl)}. There is no node RPC, no
-mining and no administration endpoint, and no DFX service is behind this site.</p>
+mining, wallet or administration endpoint, no faucet, and no DFX service is behind this site.</p>
+<h2>Test coins</h2>
+<p>${SITE_NAME} gives no coins to anyone: there is no public faucet and no endpoint that mines, generates or pays.
+Coins of this network exist only inside the isolated test setup (its harness mines to its own test addresses over the
+node's private loopback RPC, which this site does not expose) and in the authenticated private regtest workflow of the
+DFX wallet (a separate DFX service: passkey session, per-account limits).</p>
 <h2>Routes</h2>
 ${table(routes.map(([route, what]) => [route, esc(what)]))}
 <p>Limits: 20 requests per second per client (burst 40), address histories at most 999 transactions per request
@@ -106,37 +112,6 @@ ${table(routes.map(([route, what]) => [route, esc(what)]))}
 <p>Each example runs as shown (shell: curl; JavaScript: Node.js 22 or later, as an ES module). The smoke test of the
 site runs exactly these.</p>
 ${list}`,
-  });
-}
-
-function faucet(v) {
-  const f = v.faucet;
-  return layout(v, {
-    path: '/faucet/',
-    page: 'faucet',
-    title: 'Faucet',
-    body: `<p>Regtest coins of the ${NETWORK_NAME} network, without value. Any segwit address of this network works
-(${code(`${HRP}1q…`)}, ${code(`${HRP}1p…`)}, P2MR ${code(`${HRP}1z…`)}). The payment enters the mempool at once and
-the next block (every ${esc(v.blockIntervalS)} s) confirms it.</p>
-<form id="faucet-form">
-<label>Address <input name="address" required autocomplete="off" spellcheck="false" placeholder="${esc(DOCS_ADDRESS)}"></label>
-<label>Amount (sats) <input name="amount" type="number" min="${f.minSats}" max="${f.maxSats}" value="${f.defaultSats}"></label>
-<button type="submit">Send coins</button>
-</form>
-<p id="faucet-result" role="status"></p>
-<h2>Limits</h2>
-${table([
-  ['Amount', `${f.minSats} to ${f.maxSats} sats per claim (default ${f.defaultSats})`],
-  ['Per client address', `${f.perIpPerHour} claims per hour`],
-  ['Per receiving address', `${f.perAddressPerHour} claim per hour`],
-  ['All clients together', `${f.globalPerHour} claims per hour`],
-  ['Request size', `at most ${f.maxBodyBytes} bytes`],
-])}
-<p>Above a limit the faucet answers ${code('429')} with ${code('Retry-After')} (seconds). API:
-${code('POST /faucet/api/claim')} with ${code('{"address": "…", "amount": 100000}')}; ${code('GET /faucet/api/info')}
-shows the faucet's address, balance and limits.</p>
-<p>This faucet is part of the network site. The test faucet of the DFX wallet is a separate DFX service with its own
-accounts and limits.</p>`,
   });
 }
 
@@ -157,6 +132,7 @@ version 2) with tapscript leaves (0xc0) and the Waystone demo leaf (0xc2, secp52
       ['P2P', `${code(`127.0.0.1:${PORTS.p2p}`)} (this machine only)`],
       ['Addresses', `${code(`${HRP}1…`)}; P2MR ${code(`${HRP}1z…`)}`],
       ['Block interval', `${esc(v.blockIntervalS)} s (a block producer mines to a burn address)`],
+      ['Test coins', 'none from this site: no faucet, no mining or wallet endpoint (see the API page)'],
       ['Burn address', code(BURN_ADDRESS)],
       ['Coinbase maturity / halving', '100 blocks / every 150 blocks (regtest)'],
       [
@@ -237,7 +213,7 @@ used; ${SITE_NAME} is not affiliated with or endorsed by Mempool Space K.K.</p>
 <p>Bitcoin Core ${esc(core.version)} from ${code(core.url)} (SHA-256 ${code(core.sha256)}) with
 <a href="/node/waystone-experimental-v${esc(core.version)}.patch">waystone-experimental-v${esc(core.version)}.patch</a>
 (${code(core.patch)}, SHA-256 ${code(v.corePatchSha256)}).</p>
-<h2>Site, faucet, block producer, status (MIT)</h2>
+<h2>Site, block producer, status (MIT)</h2>
 <p>${code(repository.path)} in <a href="${esc(repository.url)}">${esc(repository.name)}</a> (${code(v.sourceRef)}),
 MIT License, Copyright (c) DFX. They use @noble/curves and @noble/hashes (MIT). nginx (BSD-2-Clause) serves the
 site.</p>`,
@@ -261,26 +237,6 @@ const JS = `(() => {
   const page = document.body.dataset.page;
   const el = (id) => document.getElementById(id);
   const text = (node, value) => { node.textContent = value; return node; };
-  if (page === 'faucet') {
-    const out = el('faucet-result');
-    el('faucet-form').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const data = new FormData(event.target);
-      text(out, 'Sending…');
-      const response = await fetch('/faucet/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ address: data.get('address').trim(), amount: Number(data.get('amount')) }) });
-      const body = await response.json();
-      if (response.ok) {
-        out.replaceChildren(text(document.createElement('span'), 'Sent ' + body.amountSats + ' sats: '));
-        const link = text(document.createElement('a'), body.txid);
-        link.href = '/tx/' + body.txid;
-        out.append(link);
-      } else {
-        text(out, 'Refused: ' + body.error + (body.reason ? ' (' + body.reason + ')' : '') +
-          (body.retryAfter ? ', retry in ' + body.retryAfter + ' s' : ''));
-      }
-    });
-  }
   if (page === 'network' || page === 'status') {
     fetch('/status.json').then((r) => r.json()).then((status) => {
       if (page === 'network') {
@@ -326,13 +282,11 @@ const NAV_JS = `(() => {
 
 /**
  * Every file of the site's web root (path relative to the root, content), for `v`: `{ siteUrl, appUrl, blockIntervalS,
- * corePatchSha256, brandingPatchSha256, sourceRef, faucet }`.
+ * corePatchSha256, brandingPatchSha256, sourceRef }`.
  */
-export function renderSite(input) {
-  const v = { faucet: FAUCET_DEFAULTS, ...input };
+export function renderSite(v) {
   return {
     'docs/index.html': docs(v),
-    'faucet/index.html': faucet(v),
     'network/index.html': network(v),
     'node/index.html': node(v),
     'status/index.html': status(v),

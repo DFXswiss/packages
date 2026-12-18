@@ -4,7 +4,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { encodeSegwitAddress } from './bech32.mjs';
 import { BURN_ADDRESS, HRP } from './network.mjs';
 
-/** A P2MR (witness v2) address for the docs: a Merkle root nobody knows a leaf of, so its coins stay where they are. */
+/** A P2MR (witness v2) address for the docs: a Merkle root nobody knows a leaf of. */
 export const DOCS_ADDRESS = encodeSegwitAddress(HRP, 2, sha256(new TextEncoder().encode('waystone.info docs example')));
 
 export function examples(siteUrl) {
@@ -47,11 +47,11 @@ export function examples(siteUrl) {
       expect: 'sendrawtransaction RPC error|TX decode failed',
     },
     {
-      id: 'faucet-claim',
+      id: 'p2mr-address',
       lang: 'sh',
-      title: 'Claim coins from the faucet to a P2MR (witness v2) address',
-      code: `curl -fsS -X POST -H 'content-type: application/json' \\\n  -d '{"address":"${DOCS_ADDRESS}","amount":10000}' ${base}faucet/api/claim`,
-      expect: '"txid":"[0-9a-f]{64}"',
+      title: 'A P2MR (witness version 2) address: summary and history',
+      code: `curl -fsS ${base}api/address/${DOCS_ADDRESS}\ncurl -fsS "${base}api/address/${DOCS_ADDRESS}/txs"`,
+      expect: `"address":"${DOCS_ADDRESS}"`,
     },
     {
       id: 'status',

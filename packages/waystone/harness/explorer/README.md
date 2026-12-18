@@ -1,7 +1,7 @@
 # waystone.info local explorer (EXPERIMENTAL, localhost only)
 
 The explorer is one part of the waystone.info network site; [`../site`](../site/README.md) builds and runs it together
-with electrs, the faucet, the block producer, the status service and the static pages. `run-explorer.sh up|status|down`
+with electrs, the block producer, the status service and the static pages (no public faucet). `run-explorer.sh up|status|down`
 remains as a thin wrapper of `../site/run-site.sh`.
 
 It is a local, unofficial fork of [The Mempool Open Source Project](https://github.com/mempool/mempool) (GNU AGPL v3),

@@ -1,5 +1,4 @@
-// /status.json of waystone.info: the health and tip of the node, electrs, the explorer backend, the faucet and the
-// producer. Read-only: the node login may call only getblockchaininfo, getnetworkinfo and getmempoolinfo; the other
+// /status.json of waystone.info: the health and tip of the node, electrs, the explorer backend and the producer. Read-only: the node login may call only getblockchaininfo, getnetworkinfo and getmempoolinfo; the other
 // services are asked over their loopback health endpoints.
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
@@ -21,7 +20,7 @@ async function getJson(fetchImpl, url) {
 
 export async function collectStatus({ rpc, fetchImpl = fetch, blockIntervalS, now = Date.now }) {
   const local = (port, path) => `http://127.0.0.1:${port}${path}`;
-  const [node, electrs, backend, faucet, producer] = await Promise.all([
+  const [node, electrs, backend, producer] = await Promise.all([
     probe(async () => {
       const chain = await rpc('getblockchaininfo');
       const net = await rpc('getnetworkinfo');
@@ -46,10 +45,6 @@ export async function collectStatus({ rpc, fetchImpl = fetch, blockIntervalS, no
       return { backend: info.backend, version: info.version };
     }),
     probe(async () => {
-      const info = await getJson(fetchImpl, local(PORTS.faucet, '/faucet/api/info'));
-      return { balanceSats: info.balanceSats, address: info.address };
-    }),
-    probe(async () => {
       const health = await getJson(fetchImpl, local(PORTS.producer, '/health'));
       if (!health.ok) throw new Error(health.lastError ?? 'no block in three intervals');
       return { lastHeight: health.lastHeight, lastAt: health.lastAt, intervalS: health.intervalS };
@@ -58,7 +53,7 @@ export async function collectStatus({ rpc, fetchImpl = fetch, blockIntervalS, no
   if (electrs.ok && node.ok && Math.abs(electrs.height - node.height) > 1) {
     Object.assign(electrs, { ok: false, error: `electrs at ${electrs.height}, node at ${node.height}` });
   }
-  const services = { node, electrs, backend, faucet, producer };
+  const services = { node, electrs, backend, producer };
   return {
     ok: Object.values(services).every((service) => service.ok),
     network: { name: NETWORK_NAME, chain: CHAIN, magic: MAGIC, p2pPort: PORTS.p2p, blockIntervalS, experimental: true },

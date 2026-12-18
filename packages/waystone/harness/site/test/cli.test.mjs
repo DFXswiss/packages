@@ -6,11 +6,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { faucetConfig, intEnv, main, retry } from '../lib/cli.mjs';
-import { FAUCET_DEFAULTS } from '../lib/faucet.mjs';
+import { intEnv, main } from '../lib/cli.mjs';
 import { EXPLORER_SNIPPET } from '../lib/pages.mjs';
 import { listenLoopback } from '../lib/http.mjs';
-import { p2trKey, hexToBytes } from '../lib/tx.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/site.mjs', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-site-'));
@@ -19,44 +17,22 @@ const quiet = () => {
   return { lines, log: (m) => lines.push(String(m)), error: (m) => lines.push(`E ${m}`) };
 };
 
-test('intEnv, faucetConfig, retry', async () => {
+test('intEnv', () => {
   assert.equal(intEnv({}, 'X', 5, 0, 10), 5);
   assert.equal(intEnv({ X: '' }, 'X', 5, 0, 10), 5);
   assert.equal(intEnv({ X: '7' }, 'X', 5, 0, 10), 7);
   for (const bad of ['11', '-1', '1.5', 'abc']) assert.throws(() => intEnv({ X: bad }, 'X', 5, 0, 10), /X must be/);
-  assert.deepEqual(faucetConfig({}), FAUCET_DEFAULTS);
-  const custom = faucetConfig({ FAUCET_MAX_SATS: '50000', FAUCET_DEFAULT_SATS: '90000', FAUCET_GLOBAL_PER_HOUR: '2' });
-  assert.equal(custom.maxSats, 50_000);
-  assert.equal(custom.defaultSats, 50_000);
-  assert.equal(custom.globalPerHour, 2);
-  let n = 0;
-  const io = quiet();
-  assert.equal(await retry(async () => (++n < 3 ? Promise.reject(new Error(`no ${n}`)) : 'yes'), 5, 1, io.log), 'yes');
-  assert.deepEqual(io.lines, ['retry 1/5: no 1', 'retry 2/5: no 2']);
-  await assert.rejects(
-    retry(async () => Promise.reject(new Error('never')), 2, 1, io.log),
-    /never/,
-  );
 });
 
-test('rpcauth, faucet-init, render, inject, usage', async () => {
+test('rpcauth, render, inject, usage; there is no faucet command', async () => {
   const dir = tmp();
   const io = quiet();
-  assert.equal(await main(['rpcauth', 'faucet', join(dir, 'svc', 'rpc.json')], {}, io), 0);
+  assert.equal(await main(['rpcauth', 'producer', join(dir, 'svc', 'rpc.json')], {}, io), 0);
   const login = JSON.parse(readFileSync(join(dir, 'svc', 'rpc.json'), 'utf8'));
-  assert.equal(login.user, 'faucet');
+  assert.equal(login.user, 'producer');
   assert.equal(statSync(join(dir, 'svc', 'rpc.json')).mode & 0o777, 0o600);
-  assert.match(io.lines[0], /^faucet:[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  assert.match(io.lines[0], /^producer:[0-9a-f]{32}\$[0-9a-f]{64}$/);
   assert.ok(!io.lines[0].includes(login.password));
-
-  assert.equal(await main(['faucet-init', join(dir, 'f')], {}, io), 0);
-  const address = io.lines[1];
-  assert.match(address, /^bcrt1p/);
-  assert.equal(await main(['faucet-init', join(dir, 'f')], {}, io), 0);
-  assert.equal(io.lines[2], address); // the key stays
-  const secret = JSON.parse(readFileSync(join(dir, 'f', 'key.json'), 'utf8')).secret;
-  assert.ok(!io.lines.some((line) => line.includes(secret)));
-  assert.equal(p2trKey(hexToBytes(secret), 'bcrt').address, address);
 
   const www = join(dir, 'www');
   assert.equal(
@@ -66,6 +42,7 @@ test('rpcauth, faucet-init, render, inject, usage', async () => {
   assert.ok(
     readFileSync(join(www, 'docs', 'index.html'), 'utf8').includes('http://127.0.0.1:4080/api/blocks/tip/height'),
   );
+  assert.equal(existsSync(join(www, 'faucet')), false);
   await main(
     ['render', www],
     {
@@ -85,65 +62,49 @@ test('rpcauth, faucet-init, render, inject, usage', async () => {
   await main(['inject', html], {}, io);
   assert.equal(readFileSync(html, 'utf8'), `<html><body>x${EXPLORER_SNIPPET}</body></html>`);
 
-  assert.equal(await main(['nope'], {}, io), 2);
-  assert.match(io.lines.at(-1), /^E usage/);
+  for (const removed of ['faucet', 'faucet-init', 'nope']) {
+    assert.equal(await main([removed], {}, io), 2);
+    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|inject$/);
+  }
 });
 
-/** A fake node RPC on loopback that answers like the patched node for the three services. */
-async function fakeNode(key) {
+/** A fake node RPC on loopback that answers like the patched node for the two services. */
+async function fakeNode() {
   const calls = [];
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      const { method, params } = JSON.parse(body);
+      const { method } = JSON.parse(body);
       calls.push({ method, auth: req.headers.authorization });
       const result = {
-        scantxoutset: {
-          height: 300,
-          unspents: [{ txid: 'ab'.repeat(32), vout: 0, amount: 1, height: 10, coinbase: false }],
-        },
         getblockcount: 300,
-        sendrawtransaction: 'txid',
         generatetoaddress: ['blockhash'],
         getblockchaininfo: { chain: 'regtest', waystone_experimental: true, blocks: 300, bestblockhash: 'h', time: 1 },
         getnetworkinfo: { subversion: 's', connections: 0 },
         getmempoolinfo: { size: 0 },
       }[method];
-      res.end(JSON.stringify({ result, error: null, params }));
+      res.end(JSON.stringify({ result, error: null }));
     });
   });
   const port = await listenLoopback(server, 0);
-  return { server, port, calls, key };
+  return { server, port, calls };
 }
 
-test('faucet, producer and status services against a node RPC on loopback', async () => {
+test('producer and status services against a node RPC on loopback, each with its own login', async () => {
   const dir = tmp();
   const io = quiet();
-  await main(['faucet-init', join(dir, 'faucet')], {}, io);
-  for (const name of ['faucet', 'producer', 'status']) {
-    await main(['rpcauth', name, join(dir, name, 'rpc.json')], {}, io);
-  }
+  for (const name of ['producer', 'status']) await main(['rpcauth', name, join(dir, name, 'rpc.json')], {}, io);
   const node = await fakeNode();
   const base = { WAYSTONE_RPC_PORT: String(node.port), WAYSTONE_BLOCK_INTERVAL_S: '0' };
   const handles = [];
   const started = (h) => handles.push(h);
   assert.equal(
-    await main(
-      ['faucet'],
-      { ...base, FAUCET_DIR: join(dir, 'faucet'), FAUCET_PORT: '0', WAYSTONE_RETRIES: '2' },
-      io,
-      started,
-    ),
-    0,
-  );
-  assert.equal(
     await main(['producer'], { ...base, PRODUCER_DIR: join(dir, 'producer'), PRODUCER_PORT: '0' }, io, started),
     0,
   );
   assert.equal(await main(['status'], { ...base, STATUS_DIR: join(dir, 'status'), STATUS_PORT: '0' }, io, started), 0);
-  const [faucet, producer, status] = handles;
-  assert.equal(faucet.faucet.info().coins, 1);
+  const [producer, status] = handles;
   await producer.producer.tick();
   assert.equal(producer.producer.health().lastHash, 'blockhash');
   const login = JSON.parse(readFileSync(join(dir, 'producer', 'rpc.json'), 'utf8'));
@@ -153,29 +114,17 @@ test('faucet, producer and status services against a node RPC on loopback', asyn
   const json = await (await fetch(`http://127.0.0.1:${statusPort}/status.json`)).json();
   assert.equal(json.services.node.ok, true);
   for (const h of handles) h.server.close();
-  // The node does not answer: the faucet gives up after WAYSTONE_RETRIES.
   node.server.close();
-  await assert.rejects(
-    main(
-      ['faucet'],
-      { ...base, FAUCET_DIR: join(dir, 'faucet'), FAUCET_PORT: '0', WAYSTONE_RETRIES: '1' },
-      io,
-      started,
-    ),
-    /fetch failed|ECONNREFUSED/,
-  );
-  assert.ok(io.lines.some((line) => /^faucet on 127\.0\.0\.1:\d+$/.test(line)));
+  assert.ok(io.lines.some((line) => /^producer on 127\.0\.0\.1:\d+$/.test(line)));
 });
 
 test('bin/site.mjs: exit codes, and a service that ends cleanly on SIGTERM', async () => {
   const usage = spawnSync(process.execPath, [BIN], { encoding: 'utf8' });
   assert.equal(usage.status, 2);
   const dir = tmp();
-  const init = spawnSync(process.execPath, [BIN, 'faucet-init', dir], { encoding: 'utf8' });
-  assert.equal(init.status, 0);
-  assert.match(init.stdout, /^bcrt1p/);
-  assert.ok(existsSync(join(dir, 'key.json')));
-  spawnSync(process.execPath, [BIN, 'rpcauth', 'status', join(dir, 'rpc.json')]);
+  const auth = spawnSync(process.execPath, [BIN, 'rpcauth', 'status', join(dir, 'rpc.json')], { encoding: 'utf8' });
+  assert.equal(auth.status, 0);
+  assert.match(auth.stdout, /^status:/);
   const child = spawn(process.execPath, [BIN, 'status'], {
     env: { ...process.env, STATUS_DIR: dir, STATUS_PORT: '0', WAYSTONE_RPC_PORT: '1' },
   });
