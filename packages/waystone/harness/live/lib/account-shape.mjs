@@ -52,7 +52,8 @@ export function shapeProblems(value, shape, path = '') {
       else value[key].forEach((item, i) => problems.push(...shapeProblems(item, check[0], `${here}[${i}]`)));
     } else problems.push(...shapeProblems(value[key], check, here));
   }
-  for (const key of Object.keys(value)) if (!Object.hasOwn(shape, key)) problems.push(`${path ? `${path}.` : ''}${key}: not in the contract`);
+  for (const key of Object.keys(value))
+    if (!Object.hasOwn(shape, key)) problems.push(`${path ? `${path}.` : ''}${key}: not in the contract`);
   return problems;
 }
 

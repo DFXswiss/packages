@@ -41,7 +41,15 @@ const account = () => ({
 
 test('a contract v2 account has no problem; an empty one neither', () => {
   assert.deepEqual(accountProblems(account()), []);
-  const empty = { ...account(), address: null, keyType: null, balanceSats: 0, utxos: [], payments: [], explorerUrl: null };
+  const empty = {
+    ...account(),
+    address: null,
+    keyType: null,
+    balanceSats: 0,
+    utxos: [],
+    payments: [],
+    explorerUrl: null,
+  };
   empty.faucet = { remaining: 2, nextAt: null, requests: [] };
   empty.node = { status: 'unavailable', height: null };
   assert.deepEqual(accountProblems(empty), []);
@@ -93,7 +101,13 @@ test('the field checks', () => {
 });
 
 test('waitFor returns the first value that is done and times out with the name of what it waited for', async () => {
-  assert.equal(await waitFor(async () => 7, (v) => v === 7), 7);
+  assert.equal(
+    await waitFor(
+      async () => 7,
+      (v) => v === 7,
+    ),
+    7,
+  );
   let reads = 0;
   const slept = [];
   const value = await waitFor(
@@ -103,7 +117,21 @@ test('waitFor returns the first value that is done and times out with the name o
   );
   assert.equal(value, 3);
   assert.deepEqual(slept, [5, 5]);
-  await assert.rejects(waitFor(async () => 0, () => false, { what: 'never', timeoutMs: 0 }), /timed out after 0 ms waiting for never/);
+  await assert.rejects(
+    waitFor(
+      async () => 0,
+      () => false,
+      { what: 'never', timeoutMs: 0 },
+    ),
+    /timed out after 0 ms waiting for never/,
+  );
   let ticks = 0;
-  assert.equal(await waitFor(async () => ++ticks, (v) => v === 2, { intervalMs: 1 }), 2); // the real pause
+  assert.equal(
+    await waitFor(
+      async () => ++ticks,
+      (v) => v === 2,
+      { intervalMs: 1 },
+    ),
+    2,
+  ); // the real pause
 });

@@ -11,17 +11,17 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 
 ## 1. Prerequisites
 
-| Item           | Requirement                                                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Machine        | Ubuntu 24.04, disposable, root (for example a work VM); never a shared or production host                                                                               |
+| Item           | Requirement                                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Machine        | Ubuntu 24.04, disposable, root (for example a work VM); never a shared or production host                                                                                                                                                                                                                                                                   |
 | Size           | minimum 2 cores, 4 GiB RAM, 30 GiB disk (`agent-resources: cpus=2` in `run-live.sh`, the smallest size that works; the builds take much longer); 4 cores, 8 GiB, 60 GiB are faster, 8 cores, 16 GiB, 120 GiB recommended. The app's production build needs about 10 GB of memory: below 12 GiB RAM `up` adds an 8 GiB swap file (`/swapfile-waystone-live`) |
-| Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                               |
-| Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                         |
-| Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2) |
-| git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                       |
-| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`) |
-| Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing) with its Chromium, installed by `up` (`npx playwright install --with-deps chromium`)            |
-| Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                             |
+| Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                                                                                                                                                                                                                   |
+| Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                                                                                                                                                                                                             |
+| Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2)                                                                                                                                                                                                                      |
+| git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                                                                                                                                                                                                           |
+| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`)                                                                                                                                                                                     |
+| Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing) with its Chromium, installed by `up` (`npx playwright install --with-deps chromium`)                                                                                                                                                                                                |
+| Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                                                                                                                                                                                                                 |
 
 ## 2. Pinned versions and hashes
 
@@ -31,9 +31,9 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 | Node patch                           | `waystone-experimental-v31.3.patch`, SHA-256 `f3495af1054b7187cddbaa6f21e6d3e2999a192fb8a786ff67c7d22491db0d93` (at `42c37bd`; `run.sh` rebuilds when it changes) |
 | mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-explorer.sh`)                                                                    |
 | Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `111b2072b59798e87e9b303bdaa36ac2edb87c867f388bd62194b682e6815131`                                                      |
-| Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18) |
-| rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` (checked by `up`) |
-| Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root |
+| Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18)                              |
+| rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` (checked by `up`)                                    |
+| Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root                                           |
 | c8 (coverage of the harness tooling) | `10.1.3`                                                                                                                                                          |
 | Branches                             | `feat/waystone-regtest-01a286a3` of DFXswiss/packages, wallet-api, front-api and app                                                                              |
 | Heads                                | cloned at their current head by every `up`; the commit of each is printed by `status` and stored in `live.json` (`commits`)                                       |
@@ -137,6 +137,7 @@ two ways:
 Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The explorer scenario starts the chain at
 a few hundred blocks and every faucet payment adds 101, so a faucet payment is worth less with every round and nothing
 at all from height 4950 on (33 halvings of 5 000 000 000 sats). When it pays too little, reset (section 10).
+
 - Every payment is mined alone into one block (`generateblock`) to the burn address; the fee is 1000 sats.
 
 ## 7. Browser walkthrough

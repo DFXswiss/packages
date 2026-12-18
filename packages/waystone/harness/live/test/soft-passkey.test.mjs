@@ -3,7 +3,14 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { authenticatorData, b64url, coseEc2Key, encodeCbor, FLAGS, registrationResponse } from '../lib/soft-passkey.mjs';
+import {
+  authenticatorData,
+  b64url,
+  coseEc2Key,
+  encodeCbor,
+  FLAGS,
+  registrationResponse,
+} from '../lib/soft-passkey.mjs';
 
 const hex = (value) => encodeCbor(value).toString('hex');
 
@@ -73,7 +80,11 @@ test('authenticatorData lays out rpIdHash, flags, count, AAGUID, the credential 
 
 test('registrationResponse answers the creation options like a platform authenticator without PRF', () => {
   const options = { rp: { id: 'localhost', name: 'DFX' }, challenge: 'Y2hhbGxlbmdl', challengeId: 'c' };
-  const response = registrationResponse({ options, origin: 'http://localhost:3001', randomBytes: (n) => Buffer.alloc(n, 9) });
+  const response = registrationResponse({
+    options,
+    origin: 'http://localhost:3001',
+    randomBytes: (n) => Buffer.alloc(n, 9),
+  });
   assert.equal(response.id, b64url(Buffer.alloc(32, 9)));
   assert.equal(response.rawId, response.id);
   assert.equal(response.type, 'public-key');
@@ -98,5 +109,8 @@ test('registrationResponse takes rpId when rp is absent, uses the CSPRNG by defa
   const b = registrationResponse({ options: { rpId: 'localhost', challenge: 'x' }, origin: 'http://localhost:3001' });
   assert.notEqual(a.id, b.id);
   assert.throws(() => registrationResponse({ options: { challenge: 'x' }, origin: 'o' }), /no relying party/);
-  assert.throws(() => registrationResponse({ options: { rpId: 'localhost' }, origin: 'o' }), /no relying party or challenge/);
+  assert.throws(
+    () => registrationResponse({ options: { rpId: 'localhost' }, origin: 'o' }),
+    /no relying party or challenge/,
+  );
 });

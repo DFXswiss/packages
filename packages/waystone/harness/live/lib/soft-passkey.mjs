@@ -30,7 +30,10 @@ export function encodeCbor(value) {
   if (Array.isArray(value)) return Buffer.concat([head(4, value.length), ...value.map(encodeCbor)]);
   const entries = value instanceof Map ? [...value.entries()] : Object.entries(value ?? {});
   if (value === null || typeof value !== 'object') throw new Error(`cbor: cannot encode ${typeof value}`);
-  return Buffer.concat([head(5, entries.length), ...entries.flatMap(([key, item]) => [encodeCbor(key), encodeCbor(item)])]);
+  return Buffer.concat([
+    head(5, entries.length),
+    ...entries.flatMap(([key, item]) => [encodeCbor(key), encodeCbor(item)]),
+  ]);
 }
 
 /** The COSE_Key (RFC 9053) of a P-256 public key in JWK form: kty EC2, alg ES256, crv P-256, x, y. */
@@ -79,7 +82,13 @@ export function registrationResponse({ options, origin, randomBytes = cryptoRand
     'utf8',
   );
   const authData = authenticatorData({ rpId, credentialId, coseKey: coseEc2Key(publicKey.export({ format: 'jwk' })) });
-  const attestationObject = encodeCbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
+  const attestationObject = encodeCbor(
+    new Map([
+      ['fmt', 'none'],
+      ['attStmt', new Map()],
+      ['authData', authData],
+    ]),
+  );
   return {
     id: b64url(credentialId),
     rawId: b64url(credentialId),

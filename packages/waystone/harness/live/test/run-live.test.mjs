@@ -1,5 +1,5 @@
 // node:test of run-live.sh where it needs no machine: the opt-in, the usage, its ports against lib/contract.mjs, its
-// node flags against ../explorer/run-explorer.sh, and shellcheck. The commands that build and start services run only
+// node flags against the site's (../site/run-site.sh, which ../explorer/run-explorer.sh runs), and shellcheck. The commands that build and start services run only
 // in the harness itself (README.md, "Tests").
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +10,7 @@ import { PORTS } from '../lib/contract.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../run-live.sh', import.meta.url));
 const EXPLORER = fileURLToPath(new URL('../../explorer/run-explorer.sh', import.meta.url));
+const SITE = fileURLToPath(new URL('../../site/run-site.sh', import.meta.url));
 const source = readFileSync(SCRIPT, 'utf8');
 
 const run = (args, env = {}) =>
@@ -57,24 +58,34 @@ test('the ports of the script are the ports of the contract', () => {
 
 const flagsOf = (text) => text.replace(/\\\n/g, ' ').match(/-[a-z]+(=[^\s)"]+)?/g) ?? [];
 
-test('the patched node restarts with exactly the flags of run-explorer.sh, the vanilla node without the rules', () => {
-  const explorer = readFileSync(EXPLORER, 'utf8');
-  const start = /as_user "\$\{CORE_BIN\}\/bitcoind" ([\s\S]*?)-rpcport=/.exec(explorer);
-  assert.ok(start, 'the bitcoind start of run-explorer.sh');
-  const explorerFlags = flagsOf(start[1]).filter((flag) => !flag.startsWith('-datadir'));
+test('the patched node restarts with exactly the flags of the site, the vanilla node without the rules or P2P', () => {
+  // run-explorer.sh delegates to ../site/run-site.sh, whose start_node starts the node.
+  assert.match(readFileSync(EXPLORER, 'utf8'), /site\/run-site\.sh/);
+  const site = readFileSync(SITE, 'utf8');
+  const start = /^start_node\(\) \{\n\s*as_user "\$\{CORE_BIN\}\/bitcoind" ([\s\S]*?)-rpcport=/m.exec(site);
+  assert.ok(start, 'the bitcoind start of run-site.sh');
+  const siteFlags = flagsOf(start[1]).filter((flag) => !flag.startsWith('-datadir'));
   const nodeFlags = flagsOf(/^NODE_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
-  assert.deepEqual([...nodeFlags].sort(), [...explorerFlags].sort());
+  assert.deepEqual([...nodeFlags].sort(), [...siteFlags].sort());
+  for (const flag of ['-bind=127.0.0.1:18444', '-connect=0', '-dnsseed=0', '-rpcbind=127.0.0.1']) {
+    assert.ok(nodeFlags.includes(flag), flag);
+  }
   const vanilla = flagsOf(/^VANILLA_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
-  assert.deepEqual(
-    [...vanilla].sort(),
-    nodeFlags
-      .filter((flag) => flag !== '-txindex=1')
-      .map((flag) => (flag === '-waystoneexperimental=1' ? '-waystoneexperimental=0' : flag))
-      .sort(),
-  );
-  for (const flag of ['-listen=0', '-connect=0', '-dnsseed=0', '-rpcbind=127.0.0.1', '-rpcallowip=127.0.0.1']) {
+  for (const flag of [
+    '-regtest',
+    '-waystoneexperimental=0',
+    '-listen=0',
+    '-connect=0',
+    '-dnsseed=0',
+    '-fixedseeds=0',
+    '-rpcbind=127.0.0.1',
+    '-rpcallowip=127.0.0.1',
+  ]) {
     assert.ok(vanilla.includes(flag), flag);
   }
+  assert.ok(
+    !vanilla.some((flag) => flag.startsWith('-bind') || flag === '-listen=1' || flag === '-waystoneexperimental=1'),
+  );
 });
 
 test('every published port of Docker and every listener in the script names 127.0.0.1', () => {

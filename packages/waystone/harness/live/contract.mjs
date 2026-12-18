@@ -26,7 +26,13 @@ const waystone = load('@dfx.swiss/waystone');
 const WALLET_API = process.env.WAYSTONE_CONTRACT_WALLET_API ?? 'http://127.0.0.1:3100';
 const FRONT_API = process.env.WAYSTONE_CONTRACT_FRONT_API;
 const ORIGIN = process.env.WAYSTONE_CONTRACT_ORIGIN ?? 'http://localhost:3001';
-const LIVE_METHODS = ['waystoneLiveAddress', 'waystoneLiveFaucet', 'waystoneLiveAccount', 'waystoneLivePrepare', 'waystoneLiveSubmit'];
+const LIVE_METHODS = [
+  'waystoneLiveAddress',
+  'waystoneLiveFaucet',
+  'waystoneLiveAccount',
+  'waystoneLivePrepare',
+  'waystoneLiveSubmit',
+];
 const MAX_AMOUNT_SATS = 2_100_000_000_000_000;
 const CASE = { timeout: 10 * 60_000 };
 
@@ -76,34 +82,47 @@ async function refused(promise, status, code) {
 /** The WalletError code WaystoneLiveWallet makes of the real server's refusal `apiError`. */
 async function walletCodeOf(account, keyType, apiError) {
   const { api } = liveApi(account, { waystoneLiveAccount: () => Promise.reject(apiError) });
-  const error = await liveWallet(account, keyType, api).account().then(assert.fail, (e) => e);
+  const error = await liveWallet(account, keyType, api)
+    .account()
+    .then(assert.fail, (e) => e);
   assert.equal(error.cause, apiError);
   return error.code;
 }
 
 /** The WalletError code of `promise` (a WaystoneLiveWallet call). */
-const codeOf = (promise) => promise.then((v) => assert.fail(`expected a refusal, got ${JSON.stringify(v)}`), (e) => e.code);
+const codeOf = (promise) =>
+  promise.then(
+    (v) => assert.fail(`expected a refusal, got ${JSON.stringify(v)}`),
+    (e) => e.code,
+  );
 
 // No public faucet: funding needs a passkey session (401 without one), a registered address (409, per key type below)
 // and stays within its limits (429, per key type below).
-test('anonymous funding fails: the live faucet without a session is 401, directly and through front-api', CASE, async () => {
-  for (const base of [WALLET_API, FRONT_API].filter(Boolean)) {
-    // The packed WalletApi without a session token sends no Authorization header at all.
-    const error = await walletApi(base)
-      .waystoneLiveFaucet()
-      .then((value) => assert.fail(`${base}: anonymous faucet answered ${JSON.stringify(value)}`), (e) => e);
-    assert.ok(error instanceof core.ApiException, `an ApiException, not ${error}`);
-    assert.equal(error.statusCode, 401, `${base}: anonymous faucet`);
-    for (const authorization of ['Bearer not-a-wallet-session', 'Basic d2FsbGV0OndhbGxldA==']) {
-      const response = await fetch(`${base}/v1/wallet/waystone/regtest/live/faucet`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization },
-        body: '{}',
-      });
-      assert.equal(response.status, 401, `${base}: faucet with ${authorization.split(' ')[0]}`);
+test(
+  'anonymous funding fails: the live faucet without a session is 401, directly and through front-api',
+  CASE,
+  async () => {
+    for (const base of [WALLET_API, FRONT_API].filter(Boolean)) {
+      // The packed WalletApi without a session token sends no Authorization header at all.
+      const error = await walletApi(base)
+        .waystoneLiveFaucet()
+        .then(
+          (value) => assert.fail(`${base}: anonymous faucet answered ${JSON.stringify(value)}`),
+          (e) => e,
+        );
+      assert.ok(error instanceof core.ApiException, `an ApiException, not ${error}`);
+      assert.equal(error.statusCode, 401, `${base}: anonymous faucet`);
+      for (const authorization of ['Bearer not-a-wallet-session', 'Basic d2FsbGV0OndhbGxldA==']) {
+        const response = await fetch(`${base}/v1/wallet/waystone/regtest/live/faucet`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization },
+          body: '{}',
+        });
+        assert.equal(response.status, 401, `${base}: faucet with ${authorization.split(' ')[0]}`);
+      }
     }
-  }
-});
+  },
+);
 
 for (const keyType of KEY_TYPES) {
   describe(`live contract, key type ${keyType}`, { concurrency: false }, () => {
@@ -113,34 +132,42 @@ for (const keyType of KEY_TYPES) {
     let own;
     const other = () => liveWallet(acc, keyType).ownAddress; // a regtest P2MR address of another disposable key
 
-    test('a fresh account: faucet before address is WaystoneAddressMissing -> waystone-live-no-address', CASE, async () => {
-      acc = await newAccount();
-      assert.equal(acc.config.features.waystoneRegtest, true, 'wallet-api answers the switch on');
-      const error = await refused(acc.api.waystoneLiveFaucet(), 409, 'WaystoneAddressMissing');
-      assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-no-address');
-      recorder = liveApi(acc);
-      wallet = liveWallet(acc, keyType, recorder.api);
-      assert.equal(await codeOf(wallet.faucet()), 'waystone-live-no-address'); // the device refuses before the call
-      const empty = await wallet.account();
-      assert.deepEqual(accountProblems(empty), []);
-      assert.equal(empty.address, null);
-    });
+    test(
+      'a fresh account: faucet before address is WaystoneAddressMissing -> waystone-live-no-address',
+      CASE,
+      async () => {
+        acc = await newAccount();
+        assert.equal(acc.config.features.waystoneRegtest, true, 'wallet-api answers the switch on');
+        const error = await refused(acc.api.waystoneLiveFaucet(), 409, 'WaystoneAddressMissing');
+        assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-no-address');
+        recorder = liveApi(acc);
+        wallet = liveWallet(acc, keyType, recorder.api);
+        assert.equal(await codeOf(wallet.faucet()), 'waystone-live-no-address'); // the device refuses before the call
+        const empty = await wallet.account();
+        assert.deepEqual(accountProblems(empty), []);
+        assert.equal(empty.address, null);
+      },
+    );
 
-    test('address(): the server answers exactly the address, scriptPubKey and key type the client computed', CASE, async () => {
-      own = await wallet.address();
-      const decoded = waystone.decodeP2mrAddress(wallet.ownAddress);
-      const expected = {
-        address: wallet.ownAddress,
-        scriptPubKey: waystone.bytesToHex(waystone.p2mrScriptPubKey(decoded.merkleRoot)),
-        keyType,
-      };
-      assert.deepEqual(own, expected);
-      assert.deepEqual(recorder.last('waystoneLiveAddress').answer, expected, 'the raw answer of wallet-api');
-      assert.equal(recorder.last('waystoneLiveAddress').args[0].keyType, keyType);
-      const listed = await wallet.account();
-      assert.equal(listed.address, own.address);
-      assert.equal(listed.keyType, keyType);
-    });
+    test(
+      'address(): the server answers exactly the address, scriptPubKey and key type the client computed',
+      CASE,
+      async () => {
+        own = await wallet.address();
+        const decoded = waystone.decodeP2mrAddress(wallet.ownAddress);
+        const expected = {
+          address: wallet.ownAddress,
+          scriptPubKey: waystone.bytesToHex(waystone.p2mrScriptPubKey(decoded.merkleRoot)),
+          keyType,
+        };
+        assert.deepEqual(own, expected);
+        assert.deepEqual(recorder.last('waystoneLiveAddress').answer, expected, 'the raw answer of wallet-api');
+        assert.equal(recorder.last('waystoneLiveAddress').args[0].keyType, keyType);
+        const listed = await wallet.account();
+        assert.equal(listed.address, own.address);
+        assert.equal(listed.keyType, keyType);
+      },
+    );
 
     test('faucet -> paid, and the account answer has every contract v2 field and type', CASE, async () => {
       const queued = await wallet.faucet();
@@ -155,7 +182,10 @@ for (const keyType of KEY_TYPES) {
       const paid = funded.faucet.requests.find((r) => r.id === queued.requestId);
       assert.match(paid.txid, /^[0-9a-f]{64}$/);
       assert.match(paid.blockHash, /^[0-9a-f]{64}$/);
-      assert.ok(funded.utxos.every((u) => u.confirmations >= 100), 'the coinbase is mature');
+      assert.ok(
+        funded.utxos.every((u) => u.confirmations >= 100),
+        'the coinbase is mature',
+      );
       assert.equal(funded.node.status, 'ok');
       assert.equal(funded.faucet.remaining, 1);
     });
@@ -186,7 +216,11 @@ for (const keyType of KEY_TYPES) {
 
     test('unknown prepare: 404 WaystonePrepareNotFound -> waystone-live-prepare-expired', CASE, async () => {
       const { signedTx } = recorder.last('waystoneLiveSubmit').args[0];
-      const error = await refused(acc.api.waystoneLiveSubmit({ prepareId: randomUUID(), signedTx }), 404, 'WaystonePrepareNotFound');
+      const error = await refused(
+        acc.api.waystoneLiveSubmit({ prepareId: randomUUID(), signedTx }),
+        404,
+        'WaystonePrepareNotFound',
+      );
       assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-prepare-expired');
     });
 
@@ -197,31 +231,53 @@ for (const keyType of KEY_TYPES) {
         'WaystoneDestinationInvalid',
       );
       assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-destination-invalid');
-      assert.equal(await codeOf(wallet.send({ destination: 'bc1qnotregtest', amountSats: 5000 })), 'waystone-live-destination-invalid');
-    });
-
-    test('amount below 1000 and above the maximum: 400 WaystoneAmountInvalid -> waystone-live-amount-invalid', CASE, async () => {
-      const low = await refused(acc.api.waystoneLivePrepare({ destination: other(), amountSats: 999 }), 400, 'WaystoneAmountInvalid');
-      assert.equal(await walletCodeOf(acc, keyType, low), 'waystone-live-amount-invalid');
-      assert.equal(await codeOf(wallet.send({ destination: other(), amountSats: 999 })), 'waystone-live-amount-invalid');
-      // Above the maximum the device sends it, and the server's refusal reaches the caller through the wallet.
       assert.equal(
-        await codeOf(wallet.send({ destination: other(), amountSats: MAX_AMOUNT_SATS + 1 })),
-        'waystone-live-amount-invalid',
+        await codeOf(wallet.send({ destination: 'bc1qnotregtest', amountSats: 5000 })),
+        'waystone-live-destination-invalid',
       );
-      await refused(acc.api.waystoneLivePrepare({ destination: other(), amountSats: MAX_AMOUNT_SATS + 1 }), 400, 'WaystoneAmountInvalid');
     });
 
-    test('coins of a prepared payment are locked: 409 WaystoneUtxoLocked -> waystone-live-utxo-locked', CASE, async () => {
-      const before = await wallet.account();
-      await acc.api.waystoneLivePrepare({ destination: other(), amountSats: 1000 });
-      const error = await refused(
-        acc.api.waystoneLivePrepare({ destination: other(), amountSats: before.balanceSats - 1000 }),
-        409,
-        'WaystoneUtxoLocked',
-      );
-      assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-utxo-locked');
-    });
+    test(
+      'amount below 1000 and above the maximum: 400 WaystoneAmountInvalid -> waystone-live-amount-invalid',
+      CASE,
+      async () => {
+        const low = await refused(
+          acc.api.waystoneLivePrepare({ destination: other(), amountSats: 999 }),
+          400,
+          'WaystoneAmountInvalid',
+        );
+        assert.equal(await walletCodeOf(acc, keyType, low), 'waystone-live-amount-invalid');
+        assert.equal(
+          await codeOf(wallet.send({ destination: other(), amountSats: 999 })),
+          'waystone-live-amount-invalid',
+        );
+        // Above the maximum the device sends it, and the server's refusal reaches the caller through the wallet.
+        assert.equal(
+          await codeOf(wallet.send({ destination: other(), amountSats: MAX_AMOUNT_SATS + 1 })),
+          'waystone-live-amount-invalid',
+        );
+        await refused(
+          acc.api.waystoneLivePrepare({ destination: other(), amountSats: MAX_AMOUNT_SATS + 1 }),
+          400,
+          'WaystoneAmountInvalid',
+        );
+      },
+    );
+
+    test(
+      'coins of a prepared payment are locked: 409 WaystoneUtxoLocked -> waystone-live-utxo-locked',
+      CASE,
+      async () => {
+        const before = await wallet.account();
+        await acc.api.waystoneLivePrepare({ destination: other(), amountSats: 1000 });
+        const error = await refused(
+          acc.api.waystoneLivePrepare({ destination: other(), amountSats: before.balanceSats - 1000 }),
+          409,
+          'WaystoneUtxoLocked',
+        );
+        assert.equal(await walletCodeOf(acc, keyType, error), 'waystone-live-utxo-locked');
+      },
+    );
 
     test('faucet limit: the third request of the hour is 429 WaystoneFaucetLimited with retryAfter', CASE, async () => {
       await wallet.faucet(); // the second of two per account and hour
@@ -231,15 +287,23 @@ for (const keyType of KEY_TYPES) {
       assert.equal(await codeOf(wallet.faucet()), 'waystone-faucet-limited');
     });
 
-    test('through front-api: the same account answer on the proxy path', { ...CASE, skip: !FRONT_API && 'no front-api (up --services-only)' }, async () => {
-      const proxied = walletApi(FRONT_API);
-      proxied.setSessionToken(acc.token);
-      const direct = await wallet.account();
-      const viaProxy = await liveWallet(acc, keyType, proxied).account();
-      assert.deepEqual(accountProblems(viaProxy), []);
-      assert.equal(viaProxy.address, direct.address);
-      assert.equal(viaProxy.keyType, keyType);
-      await refused(proxied.waystoneLivePrepare({ destination: other(), amountSats: 999 }), 400, 'WaystoneAmountInvalid');
-    });
+    test(
+      'through front-api: the same account answer on the proxy path',
+      { ...CASE, skip: !FRONT_API && 'no front-api (up --services-only)' },
+      async () => {
+        const proxied = walletApi(FRONT_API);
+        proxied.setSessionToken(acc.token);
+        const direct = await wallet.account();
+        const viaProxy = await liveWallet(acc, keyType, proxied).account();
+        assert.deepEqual(accountProblems(viaProxy), []);
+        assert.equal(viaProxy.address, direct.address);
+        assert.equal(viaProxy.keyType, keyType);
+        await refused(
+          proxied.waystoneLivePrepare({ destination: other(), amountSats: 999 }),
+          400,
+          'WaystoneAmountInvalid',
+        );
+      },
+    );
   });
 }

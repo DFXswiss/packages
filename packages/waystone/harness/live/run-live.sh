@@ -55,10 +55,11 @@ EXPLORER_PORT=4080
 NODE_PORT=18443
 VANILLA_PORT=18543
 
-# The node of ../explorer/run-explorer.sh, with exactly its flags (test/run-live.test.mjs compares them).
-NODE_FLAGS=(-regtest -waystoneexperimental=1 -txindex=1 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1
-  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
-# The negative case "not a patched node": the same binary without the experimental rules, isolated the same way.
+# The node of the site (../site/run-site.sh start_node, which ../explorer/run-explorer.sh runs), with exactly its flags:
+# P2P only on 127.0.0.1:18444 for compatible local nodes, no outbound peer (test/run-live.test.mjs compares them).
+NODE_FLAGS=(-regtest -waystoneexperimental=1 -txindex=1 -listen=1 -bind=127.0.0.1:18444 -listenonion=0 -discover=0
+  -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
+# The negative case "not a patched node": the same binary without the experimental rules, without any P2P socket.
 VANILLA_FLAGS=(-regtest -waystoneexperimental=0 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1
   -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
 
@@ -147,14 +148,17 @@ preflight() {
 # gets a swap file so that it does not stop with an out-of-memory error. It stays until the machine is gone (`down`
 # keeps it).
 swap() {
-  local total
+  local total free size
   total="$(awk '/^MemTotal:/ {print int($2 / 1024 / 1024)}' /proc/meminfo)"
-  if ((total < 12)) && ! swapon --show=NAME --noheadings | grep -q .; then
-    fallocate -l 8G /swapfile-waystone-live
+  # At most 8 GiB, and never so much that the builds (about 12 GiB) lose their disk.
+  free="$(df --output=avail -BG / | tail -1 | tr -dc '0-9')"
+  size=$((free - 12 < 8 ? free - 12 : 8))
+  if ((total < 12 && size >= 2)) && ! swapon --show=NAME --noheadings | grep -q .; then
+    fallocate -l "${size}G" /swapfile-waystone-live
     chmod 600 /swapfile-waystone-live
     mkswap /swapfile-waystone-live >/dev/null
     swapon /swapfile-waystone-live
-    log "swap: 8 GiB at /swapfile-waystone-live (RAM ${total} GiB)"
+    log "swap: ${size} GiB at /swapfile-waystone-live (RAM ${total} GiB, ${free} GiB disk free)"
   fi
 }
 

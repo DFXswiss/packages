@@ -9,7 +9,12 @@ import {
   expect,
   request as playwrightRequest,
   test,
-  type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type Request,
+  type Route,
+} from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { installPrfAuthenticator, loginWallet, openWallet, registerWallet } from '../specs/fixtures/passkey-wallet';
@@ -74,7 +79,9 @@ async function capture(request: Request): Promise<void> {
   const headers = await request.allHeaders();
   if (headers.authorization) {
     auth = Object.fromEntries(
-      Object.entries(headers).filter(([name]) => name === 'authorization' || name === 'cookie' || name.startsWith('x-')),
+      Object.entries(headers).filter(
+        ([name]) => name === 'authorization' || name === 'cookie' || name.startsWith('x-'),
+      ),
     );
   }
   if (!path.startsWith(LIVE_BASE)) return;
@@ -225,7 +232,10 @@ test('no anonymous funding: the live faucet needs a session (401) and a register
         }
       }
       facts.anonymous = statuses;
-      expect(Object.values(statuses).every((status) => status === EXPECT.anonymous.status), JSON.stringify(statuses)).toBe(true);
+      expect(
+        Object.values(statuses).every((status) => status === EXPECT.anonymous.status),
+        JSON.stringify(statuses),
+      ).toBe(true);
     } finally {
       await anonymous.dispose();
     }
