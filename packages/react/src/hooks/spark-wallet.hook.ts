@@ -44,8 +44,9 @@ export interface SparkWalletInterface extends SparkWalletState {
   resetDestination: () => void;
   /**
    * Starts a payment: `sending` goes `checking`, `preparing`, `confirming` (show `prepared`, then `confirmSend`,
-   * `declineSend` or `renewSend`), `verifying` (the passkey prompt, only while "passkey before every payment" is on),
-   * `signing`, `following`, and ends `done` (with the final status) or `failed`.
+   * `declineSend` or `renewSend`), `verifying` (wallet-api checks the passkey confirmation, only while its
+   * `transactionPasskeyConfirmation` is on), `signing`, `following`, and ends `done` (with the final status) or
+   * `failed`.
    */
   send: SparkWalletStore['send'];
   /**
