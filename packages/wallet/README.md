@@ -284,6 +284,81 @@ plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account 
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
 `Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
 
+## Waystone / P2MR regtest experiment
+
+An experiment with the output type of the Waystone proposal
+([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
+BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
+wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
+environment that admits regtest; PRD is refused in code whatever the lists say.
+
+What it does (`WaystoneRegtestExperiment.run()`):
+
+1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
+   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
+   a PRF session run it alike.
+2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
+   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
+   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
+3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
+   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
+4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
+   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
+   it.
+
+`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
+demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
+consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
+reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
+in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
+makes no request.
+
+`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
+(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
+`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
+regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
+CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
+wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
+`/v1/wallet/waystone/regtest/live/*`):
+
+- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
+  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
+  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
+  `waystone-live-address-mismatch`;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
+  node's state; amounts in sats);
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
+  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
+  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
+  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
+  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
+  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
+  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
+`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
+`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
+also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
+`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
+`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
+The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
+`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
+`WaystoneLiveErrorCode` are exported from the package root.
+
+All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
+([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
+(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
+
+Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
+`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
+
 ## Passkey wallet on wallet-api
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).

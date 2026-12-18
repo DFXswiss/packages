@@ -395,3 +395,44 @@ export type {
   SdkTransferTarget,
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
+
+// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
+// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
+// are re-exported from it so an app needs only this package.
+export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
+export type {
+  WaystoneCheck,
+  WaystoneRegtestApi,
+  WaystoneRegtestExperimentDeps,
+  WaystoneRegtestReport,
+} from './waystone/regtest-experiment';
+export { runWaystoneOfflineDemo } from './waystone/offline-demo';
+export type { WaystoneDemoOptions } from './waystone/offline-demo';
+export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export type {
+  WaystoneLiveAccount,
+  WaystoneLiveAddress,
+  WaystoneLiveApi,
+  WaystoneLiveErrorCode,
+  WaystoneLiveFaucet,
+  WaystoneLiveFaucetEntry,
+  WaystoneLiveKeyType,
+  WaystoneLivePayment,
+  WaystoneLiveSendRequest,
+  WaystoneLiveSendResult,
+  WaystoneLiveUtxo,
+  WaystoneLiveWalletOptions,
+} from './waystone/live-wallet';
+export {
+  P2MR_SPEC,
+  WAYSTONE_DEMO_ASSUMPTIONS,
+  WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_UNSUPPORTED,
+} from '@dfx.swiss/waystone';
+export type {
+  WaystoneDemoKeyType,
+  WaystoneDemoReport,
+  WaystoneUnsupported,
+  WaystoneUnsupportedPart,
+} from '@dfx.swiss/waystone';

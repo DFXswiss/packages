@@ -206,8 +206,9 @@ describe('isWalletFeatureEnabled', () => {
       walletManagement: true,
       walletNames: true,
       walletSettings: true,
+      waystoneRegtest: true,
     };
-    expect(Object.keys(all)).toHaveLength(23);
+    expect(Object.keys(all)).toHaveLength(24);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },

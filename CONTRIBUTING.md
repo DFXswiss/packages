@@ -8,6 +8,9 @@ packages to npm:
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
 - `@dfx.swiss/wallet`
+- `@dfx.swiss/waystone` (BIP-360 P2MR and the experimental offline Waystone signing demo; depends on no other
+  package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
+  depends on it)
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
 `DFXswiss/app`), so breaking changes ripple downstream through those version
@@ -396,7 +399,7 @@ import `JSX` from `react` instead of the global namespace, and give `useRef` its
 
 ### Coverage gate
 
-`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
+`@dfx.swiss/core`, `@dfx.swiss/react`, `@dfx.swiss/wallet` and `@dfx.swiss/waystone` (no exemption list) require **100 % statements,
 branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
 CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
 when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
