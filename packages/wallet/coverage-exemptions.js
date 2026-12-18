@@ -15,7 +15,6 @@
 module.exports = [
   'src/derivation/bitcoin-keys.ts', // lines 62, 89, 96-97 and several branches uncovered
   'src/derivation/evm-keys.ts', // lines 18, 27 (error/fallback branches) uncovered
-  'src/derivation/keyring.ts', // line 255 and some branches uncovered
   'src/derivation/v1.ts', // one branch (line 67) uncovered
   'src/passkey/ceremony-gate.ts', // lines 38-39 and one function uncovered
   'src/passkey/credential-cache.ts', // lines 32, 104-107; about half of the branches uncovered
