@@ -18,6 +18,8 @@ export const PORTS = Object.freeze({
 export const API_ORIGIN = `http://localhost:${PORTS.frontApi}`;
 export const APP_ORIGIN = `http://localhost:${PORTS.app}`;
 export const EXPLORER_ORIGIN = `http://127.0.0.1:${PORTS.explorer}`;
+/** wallet-api itself, for the checks that a caller without a session gets nothing there either. */
+export const WALLET_API_ORIGIN = `http://127.0.0.1:${PORTS.walletApi}`;
 
 /** wallet-api's live routes below front-api (DFXswiss/wallet-api#210, src/waystone/live/live.controller.ts). */
 export const LIVE_BASE = '/v1/wallet/waystone/regtest/live';
@@ -64,6 +66,8 @@ export const UI = Object.freeze({
 
 /** The expected answers of the negative cases (status and wallet-api's `code`). */
 export const EXPECT = Object.freeze({
+  anonymous: { status: 401 },
+  addressMissing: { status: 409, code: 'WaystoneAddressMissing' },
   replay: { status: 409, code: 'WaystonePrepareUsed' },
   doubleSpend: { status: 409, code: 'WaystoneUtxoLocked' },
   faucetLimit: { status: 429, code: 'WaystoneFaucetLimited' },

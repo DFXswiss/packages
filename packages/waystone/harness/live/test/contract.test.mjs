@@ -15,6 +15,7 @@ import {
   satsOfBalance,
   TXID,
   UI,
+  WALLET_API_ORIGIN,
 } from '../lib/contract.mjs';
 
 const require = createRequire(import.meta.url);
@@ -38,7 +39,9 @@ test('the key types are the demo leaf types of @dfx.swiss/waystone', () => {
 });
 
 test('the expected answers name a status and a code', () => {
-  for (const name of ['replay', 'doubleSpend', 'faucetLimit', 'switchOff', 'notPatched']) {
+  assert.equal(EXPECT.anonymous.status, 401);
+  assert.equal(WALLET_API_ORIGIN, `http://127.0.0.1:${PORTS.walletApi}`);
+  for (const name of ['addressMissing', 'replay', 'doubleSpend', 'faucetLimit', 'switchOff', 'notPatched']) {
     assert.equal(typeof EXPECT[name].status, 'number', name);
     assert.match(EXPECT[name].code, /^[A-Z]\w+$/, name);
   }

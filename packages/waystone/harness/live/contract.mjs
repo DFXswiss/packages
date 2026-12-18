@@ -84,6 +84,27 @@ async function walletCodeOf(account, keyType, apiError) {
 /** The WalletError code of `promise` (a WaystoneLiveWallet call). */
 const codeOf = (promise) => promise.then((v) => assert.fail(`expected a refusal, got ${JSON.stringify(v)}`), (e) => e.code);
 
+// No public faucet: funding needs a passkey session (401 without one), a registered address (409, per key type below)
+// and stays within its limits (429, per key type below).
+test('anonymous funding fails: the live faucet without a session is 401, directly and through front-api', CASE, async () => {
+  for (const base of [WALLET_API, FRONT_API].filter(Boolean)) {
+    // The packed WalletApi without a session token sends no Authorization header at all.
+    const error = await walletApi(base)
+      .waystoneLiveFaucet()
+      .then((value) => assert.fail(`${base}: anonymous faucet answered ${JSON.stringify(value)}`), (e) => e);
+    assert.ok(error instanceof core.ApiException, `an ApiException, not ${error}`);
+    assert.equal(error.statusCode, 401, `${base}: anonymous faucet`);
+    for (const authorization of ['Bearer not-a-wallet-session', 'Basic d2FsbGV0OndhbGxldA==']) {
+      const response = await fetch(`${base}/v1/wallet/waystone/regtest/live/faucet`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization },
+        body: '{}',
+      });
+      assert.equal(response.status, 401, `${base}: faucet with ${authorization.split(' ')[0]}`);
+    }
+  }
+});
+
 for (const keyType of KEY_TYPES) {
   describe(`live contract, key type ${keyType}`, { concurrency: false }, () => {
     let acc;

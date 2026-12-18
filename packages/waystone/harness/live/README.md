@@ -65,7 +65,9 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh contract
 [`contract.mjs`](contract.mjs) (node:test) checks the request/response contract of the live path between the packed
 `@dfx.swiss/core` (`WalletApi`) and `@dfx.swiss/wallet` (`WaystoneLiveWallet`) of this branch and the real wallet-api of
 its branch (live routes, Postgres, the sync service, the patched node), without app or browser, so that a drift such as
-a missing field of an answer fails in minutes. Accounts are registered through wallet-api's real passkey ceremony with a
+a missing field of an answer fails in minutes. First, there is no anonymous funding: the live faucet answers `401`
+without a session (the packed `WalletApi` without a token) and with a forged bearer or basic credential, at wallet-api
+and, with the full stack, through front-api. Accounts are registered through wallet-api's real passkey ceremony with a
 software passkey ([`lib/soft-passkey.mjs`](lib/soft-passkey.mjs): P-256, attestation `none`, origin
 `http://localhost:3001`). For each key type: `address()` answers exactly the address, scriptPubKey and key type the
 client computed; faucet to `paid`; every field and type of the account answer ([`lib/account-shape.mjs`](lib/account-shape.mjs));
@@ -91,6 +93,7 @@ per account). The cases run in this order:
 
 | Case                 | What it proves                                                                                                                                                                                                                                                         |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `anonymous-funding-refused` | no public faucet: the live faucet without a session and with a forged bearer answers `401`, at wallet-api and through front-api; A's fresh passkey session without a registered address gets `409 WaystoneAddressMissing` |
 | `receive-and-faucet` | two new passkey wallets, the live section reached through Settings, the key type, P2MR receive addresses (`bcrt1z…`), A's faucet request `paid` and A's balance                                                                                                        |
 | `tampered-signature` | A's submit is intercepted in the browser and one signature byte flipped ([`lib/tamper.mjs`](lib/tamper.mjs)); wallet-api queues it, the node refuses the block and the payment row shows `rejected` with `block-script-verify-flag-failed (Invalid Schnorr signature)` |
 | `confirmed-payment`  | A pays B: the row is `confirmed`; txid, block hash and height from the UI equal the explorer API's (`/api/tx/:txid`, `/api/block/:hash`, `/txids`); the app's explorer links open the tx and block pages; B's balance shows the coins                                  |

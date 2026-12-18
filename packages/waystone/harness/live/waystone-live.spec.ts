@@ -5,7 +5,11 @@
 // Path under test: the app's passkey wallet -> /wallet/waystone, live section (wallet-api switch waystoneRegtest) ->
 // WaystoneLiveWallet (keys in the tab only) -> front-api -> wallet-api live routes -> sync service -> the patched node
 // (generateblock) -> waystone.info. Every case writes its evidence (JSON and screenshots) to WAYSTONE_EVIDENCE_DIR.
-import { expect, test, type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
+import {
+  expect,
+  request as playwrightRequest,
+  test,
+  type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { installPrfAuthenticator, loginWallet, openWallet, registerWallet } from '../specs/fixtures/passkey-wallet';
@@ -23,6 +27,7 @@ import {
   satsOfBalance,
   TXID,
   UI,
+  WALLET_API_ORIGIN,
 } from './lib/contract.mjs';
 import { createEvidence } from './lib/evidence.mjs';
 import { tamperSubmitBody } from './lib/tamper.mjs';
@@ -59,14 +64,20 @@ type Captured = { url: string; body: unknown };
 const captured: Partial<Record<keyof typeof ROUTES, Captured>> = {};
 let auth: Record<string, string> = {};
 
-/** Keeps the newest request of each live route of wallet A and the headers that carry its session. */
+/**
+ * Keeps the headers that carry wallet A's session (from any wallet-api request with a session) and the newest request
+ * of each live route.
+ */
 async function capture(request: Request): Promise<void> {
   const path = new URL(request.url()).pathname;
-  if (!path.startsWith(LIVE_BASE)) return;
+  if (!path.startsWith('/v1/wallet/')) return;
   const headers = await request.allHeaders();
-  auth = Object.fromEntries(
-    Object.entries(headers).filter(([name]) => name === 'authorization' || name === 'cookie' || name.startsWith('x-')),
-  );
+  if (headers.authorization) {
+    auth = Object.fromEntries(
+      Object.entries(headers).filter(([name]) => name === 'authorization' || name === 'cookie' || name.startsWith('x-')),
+    );
+  }
+  if (!path.startsWith(LIVE_BASE)) return;
   const route = (Object.keys(ROUTES) as (keyof typeof ROUTES)[]).find((name) => ROUTES[name] === path);
   if (route && request.method() === 'POST') captured[route] = { url: request.url(), body: request.postDataJSON() };
 }
@@ -112,10 +123,14 @@ async function balance(page: Page): Promise<number> {
   return satsOfBalance(await part(page, UI.balance).textContent()) ?? 0;
 }
 
-/** Opens the live section of /wallet/waystone through Settings, chooses the key type and returns the address. */
-async function openLiveWallet(page: Page, name: string): Promise<string> {
+/** Registers a new passkey wallet in the app; its desk is open. */
+async function newWallet(page: Page, name: string): Promise<void> {
   await openWallet(page);
   await registerWallet(page, name);
+}
+
+/** Opens the live section of /wallet/waystone through Settings, chooses the key type and returns the address. */
+async function openLiveWallet(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: UI.settingsEntry }).click();
   await expect(section(page)).toBeVisible({ timeout: 60_000 });
@@ -191,11 +206,45 @@ test.afterAll(async () => {
   await contextB?.close();
 });
 
+test('no anonymous funding: the live faucet needs a session (401) and a registered address (409)', async () => {
+  await evidenceCase('anonymous-funding-refused', async (facts) => {
+    // No session at all, and a forged one: directly at wallet-api and through front-api, from a context without cookies.
+    const anonymous = await playwrightRequest.newContext();
+    try {
+      const statuses: Record<string, number> = {};
+      for (const origin of [WALLET_API_ORIGIN, API_ORIGIN]) {
+        for (const [name, headers] of [
+          ['no session', {}],
+          ['forged bearer', { authorization: 'Bearer not-a-wallet-session' }],
+        ] as [string, Record<string, string>][]) {
+          const response = await anonymous.post(`${origin}${ROUTES.faucet}`, {
+            headers: { 'content-type': 'application/json', ...headers },
+            data: '{}',
+          });
+          statuses[`${origin} ${name}`] = response.status();
+        }
+      }
+      facts.anonymous = statuses;
+      expect(Object.values(statuses).every((status) => status === EXPECT.anonymous.status), JSON.stringify(statuses)).toBe(true);
+    } finally {
+      await anonymous.dispose();
+    }
+    // A passkey session, but no live address registered yet: 409.
+    await newWallet(a, 'Waystone live A');
+    await expect.poll(() => auth.authorization ?? '', { timeout: 60_000 }).toMatch(/^Bearer /);
+    const missing = await api(ROUTES.faucet);
+    Object.assign(facts, { status: missing.status, code: missing.body.code });
+    expect(missing.status).toBe(EXPECT.addressMissing.status);
+    expect(missing.body.code).toBe(EXPECT.addressMissing.code);
+  });
+});
+
 test('two passkey wallets, the live section, P2MR receive addresses, the faucet and a balance', async () => {
   await evidenceCase('receive-and-faucet', async (facts) => {
-    ownAddress = await openLiveWallet(a, 'Waystone live A');
+    ownAddress = await openLiveWallet(a);
     facts.screenshotAddress = await shot('01-receive-address');
-    secondAddress = await openLiveWallet(b, 'Waystone live B');
+    await newWallet(b, 'Waystone live B');
+    secondAddress = await openLiveWallet(b);
     expect(secondAddress).not.toBe(ownAddress);
     Object.assign(facts, { keyType: KEY_TYPE, address: ownAddress, secondAddress });
 

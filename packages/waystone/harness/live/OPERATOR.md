@@ -121,13 +121,22 @@ Both 3000 and 3001 are needed: the app calls its API at `http://localhost:3000`,
 
 ## 6. Test funding
 
-- The faucet pays one coinbase: the sync service mines one block to the live address and then 100 blocks to a burn
-  address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
-- Limits (wallet-api): 2 faucet payments per account per hour, 20 per hour over all accounts; a further request answers
-  `429 WaystoneFaucetLimited` with `retryAfter`.
-- Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The explorer scenario starts the chain
-  at a few hundred blocks and every faucet payment adds 101, so the faucet pays less with every round and nothing at
-  all from height 4950 on (33 halvings of 5 000 000 000 sats). When it pays too little, reset (section 10).
+There is no public faucet: waystone.info offers none, and nothing pays coins to an anonymous caller. Coins exist only in
+two ways:
+
+- **The authenticated live faucet of the DFX wallet-api**, through the app (section 7): it needs a passkey session of
+  the wallet and the account's registered live address. Without a session it answers `401` (directly and through
+  front-api), without a registered address `409 WaystoneAddressMissing`, over its limits `429 WaystoneFaucetLimited`
+  with `retryAfter`. Limits: 2 faucet payments per account per hour, 20 per hour over all accounts. A payment is one
+  coinbase: the sync service mines one block to the live address over the node's private loopback RPC and then 100
+  blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
+- **Harness-internal mining** for the tests only: the explorer scenario (`../regtest-node/scenario.mjs`) mines over the
+  same private loopback RPC with the node's cookie, which only root and `waystone-explorer` on this machine can read.
+  There is no route to it from outside the machine.
+
+Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The explorer scenario starts the chain at
+a few hundred blocks and every faucet payment adds 101, so a faucet payment is worth less with every round and nothing
+at all from height 4950 on (33 halvings of 5 000 000 000 sats). When it pays too little, reset (section 10).
 - Every payment is mined alone into one block (`generateblock`) to the burn address; the fee is 1000 sats.
 
 ## 7. Browser walkthrough
@@ -139,7 +148,7 @@ Both 3000 and 3001 are needed: the app calls its API at `http://localhost:3000`,
 3. Choose the key type (`secp521r1 only` or `Hybrid: secp256k1 and secp521r1`). Its keys exist only in this tab; another
    key type, another session or leaving the page wipes them and registers a new address.
 4. The test address (`bcrt1z…`, P2MR) appears once wallet-api registered it.
-5. **Get regtest coins from the faucet**: the faucet row turns `Paid in block …` and the balance shows the sats.
+5. **Get regtest coins from the faucet** (the wallet's authenticated live faucet, not a public one): the faucet row turns `Paid in block …` and the balance shows the sats.
 6. **Send regtest coins**: a `bcrt1z…` destination and at least 1000 sats. The payment row goes from `Queued` to
    `Confirmed in block <height>` (or `Rejected` with the node's reason) and shows the txid and block hash.
 7. **Transaction in the explorer** and **Block in the explorer** open the same tx and block on `http://127.0.0.1:4080/`.
@@ -203,7 +212,8 @@ service, Postgres and patched node, per key type (README.md, "Contract test"); i
 passkey and takes two faucet payments of each (four of the 20 per hour; the e2e suite takes two more). Its report is `contract.junit.xml` in the evidence directory. `test`
 stops when the contract test fails.
 
-Two passkey wallets in two browser contexts; the cases (README.md, "The spec"): `receive-and-faucet`,
+Two passkey wallets in two browser contexts; the cases (README.md, "The spec"): `anonymous-funding-refused`,
+`receive-and-faucet`,
 `tampered-signature`, `confirmed-payment`, `replay-submit`, `double-spend-lock`, `node-outage`, `vanilla-node-503`,
 `switch-off`, `faucet-limit`. The command prints one `PASS`/`FAIL` line per case and exits non-zero unless all passed.
 
