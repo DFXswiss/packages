@@ -42,6 +42,7 @@ There is no secret in either: chain data of a throwaway regtest chain only.
 bash packages/waystone/harness/explorer-snapshot/test/run.sh
 ```
 
-`node:test` with Node's coverage gate at 100 % lines, branches and functions over `capture.mjs` and `view.mjs` (the
+`node:test` with a coverage gate of 100 % statements, branches, functions and lines over `capture.mjs` and `view.mjs` (the
 view on a minimal DOM stand-in, the capture against a stand-in of the explorer API); the last case checks the committed
-`index.html` and `data.json`. The entry-point lines of `capture.mjs` are excluded (`node:coverage ignore`).
+`index.html` and `data.json`. The tests run under c8 (pinned), which also measures the `capture.mjs` processes they
+start; there is no coverage exclusion.

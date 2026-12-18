@@ -166,8 +166,7 @@ export async function main(argv, deps = {}) {
   return data;
 }
 
-// The entry point only; the tests call main() with a stand-in explorer.
-/* node:coverage ignore next 3 */
+// The entry point; the tests run it as a process against a stand-in explorer (test/capture.test.mjs), c8 measures it.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error.message);

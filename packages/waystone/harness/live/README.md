@@ -99,7 +99,8 @@ npx lerna run build --scope @dfx.swiss/waystone   # the tamper and contract test
 bash packages/waystone/harness/live/test/run.sh
 ```
 
-`node:test` with Node's coverage gate at 100 % lines, branches and functions over `lib/`; the entry-point lines of the
-CLIs are excluded (`node:coverage ignore`) and run as processes by the tests instead. `run-live.sh` is checked by
+`node:test` under c8 (pinned): 100 % statements, branches, functions and lines of every file of `lib/`, without any
+exclusion. c8 measures every Node process of the run, so the CLI entry points count through the processes the tests
+start (the static server ends normally on SIGTERM for that). `run-live.sh` is checked by
 `shellcheck` and by `test/run-live.test.mjs` (opt-in, usage, ports against the contract, node flags against
 `run-explorer.sh`); its service commands run only in the harness itself, and the spec only against the running stack.

@@ -1,7 +1,9 @@
 // node:test of capture.mjs against a stand-in of the explorer API: paging, sanitising, the evidence highlights, the
 // rendered page (inline data equal to data.json, hash-only CSP, no external reference) and the committed snapshot.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -210,6 +212,46 @@ test('main captures through fetch, writes data.json and index.html and refuses a
   const plain = await main(['--out', out], { fetchImpl, log: () => undefined });
   assert.deepEqual(plain.highlights, { txids: [], blocks: [] });
   assert.match(plain.capturedAt, /^\d{4}-/);
+});
+
+/** Runs capture.mjs as a process; resolves its exit code, stdout and stderr. */
+function runScript(args) {
+  const child = spawn(process.execPath, [join(HERE, 'capture.mjs'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (data) => (stdout += data));
+  child.stderr.on('data', (data) => (stderr += data));
+  return new Promise((resolve) => child.once('exit', (code) => resolve({ code, stdout, stderr })));
+}
+
+test('the script captures from a stand-in explorer on 127.0.0.1 and writes both files', async () => {
+  const api = explorerApi();
+  const server = createServer(async (req, res) => {
+    try {
+      const body = JSON.stringify(await api.getJson(req.url));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const out = mkdtempSync(join(tmpdir(), 'waystone-snapshot-cli-'));
+  try {
+    const result = await runScript(['--base', `http://127.0.0.1:${server.address().port}`, '--out', out]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'captured 3 blocks and 4 transactions (tip 2)');
+    const data = JSON.parse(readFileSync(join(out, 'data.json'), 'utf8'));
+    assert.match(data.source, /127\.0\.0\.1/);
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /SNAPSHOT/);
+  } finally {
+    server.close();
+  }
+});
+
+test('the script exits 1 with the reason for a remote base', async () => {
+  const result = await runScript(['--base', 'http://example.com']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /only from the local explorer/);
 });
 
 // The committed snapshot of a real run (README.md): present, labelled, self-contained and consistent.

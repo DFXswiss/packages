@@ -81,15 +81,18 @@ test('main refuses missing arguments', () => {
   assert.throws(() => main([root, 'http']), /usage/);
 });
 
-test('the script serves on 127.0.0.1', async () => {
+test('the script serves on 127.0.0.1 and ends normally on SIGTERM', async () => {
   const script = fileURLToPath(new URL('../lib/static-server.mjs', import.meta.url));
   const child = spawn(process.execPath, [script, root, '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
   try {
     const line = await new Promise((resolve) => child.stdout.once('data', (data) => resolve(String(data))));
     const match = /^app on (http:\/\/127\.0\.0\.1:\d+)\//.exec(line);
     assert.ok(match, line);
     assert.equal(await (await fetch(`${match[1]}/wallet`)).text(), 'WALLET');
   } finally {
-    child.kill();
+    child.kill('SIGTERM');
   }
+  // Exit code 0, not a death by signal: the process wrote its coverage.
+  assert.deepEqual(await exited, { code: 0, signal: null });
 });

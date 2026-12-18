@@ -57,8 +57,7 @@ export function main(argv, input, log = console.log) {
   return result.violations.length === 0 && result.missing.length === 0 ? 0 : 1;
 }
 
-// The entry point only; the tests run it as a process (test/listeners.test.mjs).
-/* node:coverage ignore next 3 */
+// The entry point; the tests run it as a process (test/listeners.test.mjs), c8 measures that process too.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   process.exitCode = main(process.argv.slice(2), readFileSync(0, 'utf8'));
 }

@@ -31,8 +31,7 @@ export function main(argv, io = { readFileSync, writeFileSync, log: console.log 
   return position;
 }
 
-// The entry point only; the tests run it as a process (test/switch.test.mjs).
-/* node:coverage ignore next 3 */
+// The entry point; the tests run it as a process (test/switch.test.mjs), c8 measures that process too.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2));
 }

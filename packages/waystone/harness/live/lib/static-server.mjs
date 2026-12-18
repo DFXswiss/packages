@@ -81,8 +81,14 @@ export function main(argv) {
   return new Promise((resolve) => server.listen(Number(port), '127.0.0.1', () => resolve(server)));
 }
 
-// The entry point only; the tests run it as a process (test/static-server.test.mjs).
-/* node:coverage ignore next 3 */
+// The entry point; the tests run it as a process (test/static-server.test.mjs), c8 measures that process too. SIGTERM
+// (run-live.sh stop_bg) closes the server and ends the process normally, so that its coverage is written.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).then((server) => console.log(`app on http://127.0.0.1:${server.address().port}/`));
+  main(process.argv.slice(2)).then((server) => {
+    process.once('SIGTERM', () => {
+      server.closeAllConnections();
+      server.close(() => process.exit(0));
+    });
+    console.log(`app on http://127.0.0.1:${server.address().port}/`);
+  });
 }
