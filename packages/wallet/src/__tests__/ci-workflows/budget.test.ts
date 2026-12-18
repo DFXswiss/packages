@@ -190,6 +190,10 @@ describe('the event rules of pr.yaml', () => {
       expect(conditionValue(job.if, c)).toBe(false);
       expect(render(job.name, c)).not.toBe('Lint, build and test');
     }
+    // GitHub does not evaluate the name of a skipped job and shows its expression (run 50345102459): that text is not
+    // the required name either.
+    expect(job.name).not.toBe('Lint, build and test');
+    expect(String(job.name).replace(/^\$\{\{\s*|\s*\}\}$/g, '')).not.toBe('Lint, build and test');
   });
 });
 

@@ -480,9 +480,9 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   also updates the open release pull request into `main`: `main-from-develop.yml` runs on it, and
   `pr.yaml` does not, because the push run above already tests the same commit.
 - Pull request event without a code change (an edit of title or text, a label other than
-  `ci:full`, ready for review): the `pr.yaml` run skips its job under the name
-  `Not repeated (no code change)`, in a concurrency group of its own, so it neither repeats nor
-  cancels the run of the head. The required check `Lint, build and test` stays the one of the
+  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
+  required check (GitHub shows the unevaluated name expression of a skipped job), in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
   head's code event (opened, synchronize, reopened, a change of the base, adding or removing
   `ci:full`), and the guard judges that run, since GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person

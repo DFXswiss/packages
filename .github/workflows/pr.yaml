@@ -47,7 +47,8 @@ env:
 jobs:
   build:
     # The required check `Lint, build and test` on a code event; on every other event the job is skipped under
-    # another name, so a skipped check never stands in for the result of the head (see concurrency above).
+    # another name (GitHub shows the unevaluated expression as the name of a skipped job), so a skipped check never
+    # stands in for the result of the head (see concurrency above).
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
