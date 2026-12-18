@@ -15,7 +15,7 @@
     "Daniel-DFX"
   ],
   "workflow_approval": {
-    "enabled": false,
+    "enabled": true,
     "workflows": [
       ".github/workflows/pr.yaml",
       ".github/workflows/main-from-develop.yml"
@@ -23,9 +23,9 @@
   },
   "lifecycle": {
     "enabled": true,
-    "auto_ready": false,
+    "auto_ready": true,
     "required_workflows": [".github/workflows/pr.yaml"],
-    "ignored_workflows": [],
+    "ignored_workflows": [".github/workflows/a38-guard.yml"],
     "required_checks": {
       ".github/workflows/pr.yaml": ["Lint, build and test"]
     }

@@ -16,11 +16,9 @@ import {
   Files,
   HEADER,
   NONE,
-  RETIRED,
   Sample,
   WORKFLOWS,
   checkEntry,
-  checkRetired,
   checkSamples,
   checkTable,
   conditionHolds,
@@ -78,6 +76,7 @@ describe('the real repository', () => {
   it('the measurements are the recorded samples: at most 20 per file, the newest first, counts as listed', () => {
     const counts = Object.fromEntries(Object.entries(MEASUREMENTS).map(([f, s]) => [f, s.length]));
     expect(counts).toEqual({
+      'a38-guard.yml': 20,
       'auto-release-pr.yaml': 20,
       'develop-head-ci.yml': 16,
       'main-from-develop.yml': 20,
@@ -92,30 +91,6 @@ describe('the real repository', () => {
     }
     expect(runtimeCell(MEASUREMENTS['pr.yaml'])).toBe('03:02');
     expect(runtimeCell(MEASUREMENTS['storybook.yml'])).toBe(NONE);
-  });
-
-  it('the retired A38 guard workflows are gone and no workflow_run waits for them', () => {
-    const files = repoFiles();
-    expect(RETIRED).toEqual({
-      files: ['a38-guard.yml', 'a38-pr-event.yml'],
-      names: ['dfx pr guard', 'a38 pr event'],
-    });
-    for (const file of RETIRED.files) {
-      expect([file, file in files, file in WORKFLOWS, file in MEASUREMENTS]).toEqual([file, false, false, false]);
-    }
-    for (const [file, doc] of Object.entries(files)) {
-      const listed: unknown[] = doc?.on?.workflow_run?.workflows ?? [];
-      for (const name of RETIRED.names) expect([file, listed.includes(name)]).toEqual([file, false]);
-    }
-    expect(checkRetired(files)).toEqual([]);
-    expect(NOT_STARTING).toEqual({});
-    const guard: Doc = { on: { schedule: [{ cron: '1 * * * *' }] }, jobs: { guard: {} } };
-    has(checkRetired({ ...files, 'a38-guard.yml': guard }), 'a38-guard.yml is retired');
-    has(checkRetired({ ...files, 'a38-pr-event.yml': guard }), 'a38-pr-event.yml is retired');
-    for (const name of RETIRED.names) {
-      const waits: Doc = { on: { workflow_run: { workflows: [name] } }, jobs: { a: {} } };
-      has(checkRetired({ 'x.yml': waits }), `x.yml: workflow_run lists the retired workflow "${name}"`);
-    }
   });
 });
 
@@ -412,21 +387,17 @@ describe('checkEntry and expectedLabels', () => {
   });
 
   it('drops an event that GitHub ends at startup (NOT_STARTING), and rejects a stale entry', () => {
-    const notStarting = { 'fail.yml': ['pull_request_target'] };
-    const fail: Doc = { on: { pull_request_target: null, push: null, schedule: null }, jobs: { g: {} } };
-    const files = { 'fail.yml': fail };
-    const failEntry = (cells: Partial<Entry>, f: Files = files) =>
-      checkEntry('fail.yml', f, { ...NO, ...cells, digest: digestOf(f['fail.yml']) } as Entry, notStarting);
-    expect(failEntry({ main: 'push', develop: 'push + schedule' })).toEqual([]);
-    const errors = failEntry({ main: 'push + PR', develop: 'push + PR + schedule' });
-    has(errors, 'fail.yml main: the YAML gives "push", the cell "push + PR"');
-    has(errors, 'fail.yml develop: the YAML gives "push + schedule"');
-    expect(expectedLabels('fail.yml', files, 'main', notStarting)).toEqual(['push']);
-    // The same workflow without an entry starts on its pull_request_target.
-    expect(expectedLabels('fail.yml', files, 'main')).toEqual(['push', 'PR']);
-    expect(expectedLabels('other.yml', { 'other.yml': fail }, 'main', notStarting)).toEqual(['push', 'PR']);
-    const stale = { 'fail.yml': { on: { push: null }, jobs: { g: {} } } };
-    has(failEntry({ main: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
+    expect(NOT_STARTING).toEqual({ 'a38-guard.yml': ['pull_request_target'] });
+    const guard: Doc = { on: { pull_request_target: null, push: null, schedule: null }, jobs: { g: {} } };
+    const files = { 'a38-guard.yml': guard };
+    expect(entry('a38-guard.yml', { main: 'push', develop: 'push + schedule' }, files)).toEqual([]);
+    const errors = entry('a38-guard.yml', { main: 'push + PR', develop: 'push + PR + schedule' }, files);
+    has(errors, 'a38-guard.yml main: the YAML gives "push", the cell "push + PR"');
+    has(errors, 'a38-guard.yml develop: the YAML gives "push + schedule"');
+    // The same workflow under another name starts on its pull_request_target.
+    expect(expectedLabels('other.yml', { 'other.yml': guard }, 'main')).toEqual(['push', 'PR']);
+    const stale = { 'a38-guard.yml': { on: { push: null }, jobs: { g: {} } } };
+    has(entry('a38-guard.yml', { main: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
     has(check(md(), FILES, MEAS, { ...OPTS, liveSettings: ['gone.yml'] }), 'names gone.yml, which is no workflow');
   });
 
