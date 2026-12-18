@@ -63,7 +63,13 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
   if (existsSync(file)) {
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     if (saved.version !== 1 || !Array.isArray(saved.entries)) throw new Error(`${file}: unknown format`);
-    entries = saved.entries.map((entry) => ({ triedFrom: null, uncertain: false, attempts: 0, lastError: null, ...entry }));
+    entries = saved.entries.map((entry) => ({
+      triedFrom: null,
+      uncertain: false,
+      attempts: 0,
+      lastError: null,
+      ...entry,
+    }));
   }
   const byTxid = new Map(entries.map((entry) => [entry.txid, entry]));
 

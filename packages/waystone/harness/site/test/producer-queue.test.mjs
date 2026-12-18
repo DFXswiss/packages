@@ -48,7 +48,10 @@ function fakeNode() {
       if (params[1].some((hex) => node.bad.has(hex))) {
         throw new RpcError('generateblock', { code: -25, message: `TestBlockValidity failed: ${BAD}` });
       }
-      hash = mine('burn', params[1].map((hex) => hex[0].repeat(64)));
+      hash = mine(
+        'burn',
+        params[1].map((hex) => hex[0].repeat(64)),
+      );
     }
     if (node.lose[method]) {
       node.lose[method] = false;
@@ -111,6 +114,11 @@ test('producer with the queue: one block per tick; batch, isolation, rejection, 
   // never retried
   await producer.tick();
   assert.deepEqual(node.calls.at(-1), ['generatetoaddress', [1, 'burn']]);
+  // the burn block alone fails: its error
+  node.failOn.generatetoaddress = new Error('burn failed');
+  await producer.tick();
+  assert.equal(producer.health().lastError, 'burn failed');
+  node.failOn = {};
   // the node down: nothing marked, no attempt counted
   queue.add(tx('e'));
   node.fail = new Error('connect ECONNREFUSED');
@@ -132,7 +140,13 @@ test('producer: a 64-hex entry (-5, taken as a txid) or any failure that keeps c
   const node = fakeNode();
   const queue = createQueue({ dir: tmp() });
   const logs = [];
-  const producer = createProducer({ rpc: node.rpc, address: 'burn', intervalMs: 30_000, queue, log: (m) => logs.push(m) });
+  const producer = createProducer({
+    rpc: node.rpc,
+    address: 'burn',
+    intervalMs: 30_000,
+    queue,
+    log: (m) => logs.push(m),
+  });
   // -5 is a refusal: the entry is rejected, the tick mines the burn block
   queue.add(tx('a'));
   const real = node.rpc;
@@ -190,7 +204,13 @@ test('producer: a lost generateblock answer is found in the chain, never resent 
   assert.deepEqual([a.status, a.uncertain, a.triedFrom, a.attempts], ['queued', true, 100, 1]);
   // after a restart the next tick finds both in block 101 before anything is sent again
   const again = createQueue({ dir });
-  const restarted = createProducer({ rpc: node.rpc, address: 'burn', intervalMs: 0, queue: again, log: (m) => logs.push(m) });
+  const restarted = createProducer({
+    rpc: node.rpc,
+    address: 'burn',
+    intervalMs: 0,
+    queue: again,
+    log: (m) => logs.push(m),
+  });
   await restarted.tick();
   for (const n of ['a', 'b']) {
     const entry = again.get(n.repeat(64));
@@ -303,7 +323,13 @@ test('producer: the operator funding request, one coinbase at the next tick, the
   node.lose.generatetoaddress = true;
   await producer.tick();
   assert.equal(readFundRequest(dir).attemptFrom, 103);
-  const restarted = createProducer({ rpc: node.rpc, address: 'burn', intervalMs: 0, fundDir: dir, log: (m) => logs.push(m) });
+  const restarted = createProducer({
+    rpc: node.rpc,
+    address: 'burn',
+    intervalMs: 0,
+    fundDir: dir,
+    log: (m) => logs.push(m),
+  });
   await restarted.tick();
   assert.equal(existsSync(join(dir, FUND_REQUEST_FILE)), false);
   assert.equal(lastFund(dir).height, 104);
