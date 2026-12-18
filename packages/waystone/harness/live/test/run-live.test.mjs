@@ -1,0 +1,91 @@
+// node:test of run-live.sh where it needs no machine: the opt-in, the usage, its ports against lib/contract.mjs, its
+// node flags against ../explorer/run-explorer.sh, and shellcheck. The commands that build and start services run only
+// in the harness itself (README.md, "Tests").
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { PORTS } from '../lib/contract.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../run-live.sh', import.meta.url));
+const EXPLORER = fileURLToPath(new URL('../../explorer/run-explorer.sh', import.meta.url));
+const source = readFileSync(SCRIPT, 'utf8');
+
+const run = (args, env = {}) =>
+  spawnSync('bash', [SCRIPT, ...args], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+  });
+
+test('refuses to run without WAYSTONE_HARNESS=1', () => {
+  for (const value of [undefined, '0', 'yes']) {
+    const result = run(['up'], value === undefined ? {} : { WAYSTONE_HARNESS: value });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Refusing to run: set WAYSTONE_HARNESS=1/);
+  }
+});
+
+test('prints the usage for an unknown or incomplete command', () => {
+  const incomplete = [[], ['start'], ['node'], ['node', 'restart'], ['sync', 'pause'], ['switch'], ['switch', 'maybe']];
+  for (const args of [...incomplete, ['vanilla', 'x']]) {
+    const result = run(args, { WAYSTONE_HARNESS: '1', WAYSTONE_LIVE_DIR: '/nonexistent-waystone-live' });
+    assert.equal(result.status, 2, args.join(' '));
+    assert.match(result.stderr, /^usage: run-live\.sh up\|test\|down/, args.join(' '));
+  }
+});
+
+test('the ports of the script are the ports of the contract', () => {
+  const names = {
+    FRONT_API_PORT: 'frontApi',
+    APP_PORT: 'app',
+    WALLET_API_PORT: 'walletApi',
+    SYNC_HEALTH_PORT: 'syncHealth',
+    BACKEND_STUB_PORT: 'backendStub',
+    PG_PORT: 'postgres',
+    EXPLORER_PORT: 'explorer',
+    NODE_PORT: 'node',
+    VANILLA_PORT: 'vanillaNode',
+  };
+  for (const [variable, key] of Object.entries(names)) {
+    const match = new RegExp(`^${variable}=(\\d+)$`, 'm').exec(source);
+    assert.ok(match, variable);
+    assert.equal(Number(match[1]), PORTS[key], variable);
+  }
+  assert.equal(Object.keys(names).length, Object.keys(PORTS).length);
+});
+
+const flagsOf = (text) => text.replace(/\\\n/g, ' ').match(/-[a-z]+(=[^\s)"]+)?/g) ?? [];
+
+test('the patched node restarts with exactly the flags of run-explorer.sh, the vanilla node without the rules', () => {
+  const explorer = readFileSync(EXPLORER, 'utf8');
+  const start = /as_user "\$\{CORE_BIN\}\/bitcoind" ([\s\S]*?)-rpcport=/.exec(explorer);
+  assert.ok(start, 'the bitcoind start of run-explorer.sh');
+  const explorerFlags = flagsOf(start[1]).filter((flag) => !flag.startsWith('-datadir'));
+  const nodeFlags = flagsOf(/^NODE_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
+  assert.deepEqual([...nodeFlags].sort(), [...explorerFlags].sort());
+  const vanilla = flagsOf(/^VANILLA_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
+  assert.deepEqual(
+    [...vanilla].sort(),
+    nodeFlags
+      .filter((flag) => flag !== '-txindex=1')
+      .map((flag) => (flag === '-waystoneexperimental=1' ? '-waystoneexperimental=0' : flag))
+      .sort(),
+  );
+  for (const flag of ['-listen=0', '-connect=0', '-dnsseed=0', '-rpcbind=127.0.0.1', '-rpcallowip=127.0.0.1']) {
+    assert.ok(vanilla.includes(flag), flag);
+  }
+});
+
+test('every published port of Docker and every listener in the script names 127.0.0.1', () => {
+  assert.match(source, /-p "127\.0\.0\.1:\$\{PG_PORT\}:5432"/);
+  assert.match(source, /BIND=127\.0\.0\.1/);
+  assert.match(source, /SYNC_HEALTH_HOST=127\.0\.0\.1/);
+  assert.doesNotMatch(source, /0\.0\.0\.0/);
+});
+
+const shellcheck = spawnSync('shellcheck', ['--version']);
+test('shellcheck is clean', { skip: shellcheck.error ? 'shellcheck is not installed' : false }, () => {
+  const result = spawnSync('shellcheck', ['-x', SCRIPT], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stdout);
+});

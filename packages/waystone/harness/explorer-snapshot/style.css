@@ -1,0 +1,26 @@
+
+:root { color-scheme: dark; --bg: #11131f; --panel: #1d2033; --text: #e8e9f0; --muted: #9a9cb0; --accent: #7aa2ff; --warn: #ffb547; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); }
+header, main, footer { max-width: 1100px; margin: 0 auto; padding: 16px 20px; }
+h1 { font-size: 24px; margin: 8px 0; }
+h2 { font-size: 19px; margin: 8px 0 12px; }
+h3 { font-size: 16px; margin: 20px 0 8px; color: var(--muted); }
+a { color: var(--accent); text-decoration: none; }
+a:hover, a:focus-visible { text-decoration: underline; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--muted); vertical-align: middle; }
+.badge.warn, .tag { color: #1a1300; background: var(--warn); border-color: var(--warn); }
+.tag { font-size: 11px; margin-left: 8px; padding: 1px 6px; border-radius: 4px; }
+.warning { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; color: var(--warn); }
+#meta, footer { color: var(--muted); font-size: 13px; }
+nav { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+form { display: flex; gap: 8px; align-items: center; }
+input { width: 32em; max-width: 60vw; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--muted); background: var(--panel); color: var(--text); }
+button { padding: 6px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #0b0d17; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #2b2f48; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; background: var(--panel); padding: 12px; border-radius: 8px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }

@@ -1,0 +1,464 @@
+#!/usr/bin/env bash
+# agent-resources: cpus=8
+#
+# EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
+# whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
+# and its sync service, front-api and the app, every one at the branch of the experiment, every listener on 127.0.0.1,
+# and drives it with Playwright in Chromium (waystone-live.spec.ts).
+#
+#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up      # build and start everything
+#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh test    # the spec; evidence and a summary
+#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # stop and delete everything
+#
+# Also: status, check (listeners on loopback only), and the controls the spec uses: node stop|start, sync stop|start,
+# switch on|off, vanilla on|off. Nothing is published or deployed, no mainnet, no shared service, no DNS name, no committed secret:
+# the database passwords and the session secret are made per run and stay in the state directory (mode 0600).
+# Needs root on a disposable Ubuntu machine (a work VM) with Node.js 24, git and internet access for the builds.
+set -euo pipefail
+
+if [[ "${WAYSTONE_HARNESS:-}" != "1" ]]; then
+  echo "Refusing to run: set WAYSTONE_HARNESS=1 to start the experimental live harness." >&2
+  exit 2
+fi
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PACKAGE="$(cd "${HERE}/../.." && pwd)"
+REPO="$(cd "${PACKAGE}/../.." && pwd)"
+STATE="${WAYSTONE_LIVE_DIR:-/var/lib/waystone-live}"
+EVIDENCE="${WAYSTONE_EVIDENCE_DIR:-${HOME}/waystone-live-evidence}"
+BRANCH="${WAYSTONE_LIVE_BRANCH:-feat/waystone-regtest-01a286a3}"
+EXPLORER_STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
+EXPLORER_USER=waystone-explorer
+RUN="${STATE}/run"
+LOGS="${STATE}/logs"
+SRC="${STATE}/src"
+PG_IMAGE=postgres:16
+PG_CONTAINER=waystone-live-db
+LOOPBACK_ONLY="${HERE}/lib/loopback-only.cjs"
+
+# The ports of lib/contract.mjs (PORTS); test/run-live.test.mjs checks that both agree.
+FRONT_API_PORT=3000
+APP_PORT=3001
+WALLET_API_PORT=3100
+SYNC_HEALTH_PORT=3101
+BACKEND_STUB_PORT=3104
+PG_PORT=55432
+EXPLORER_PORT=4080
+NODE_PORT=18443
+VANILLA_PORT=18543
+
+# The node of ../explorer/run-explorer.sh, with exactly its flags (test/run-live.test.mjs compares them).
+NODE_FLAGS=(-regtest -waystoneexperimental=1 -txindex=1 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1
+  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
+# The negative case "not a patched node": the same binary without the experimental rules, isolated the same way.
+VANILLA_FLAGS=(-regtest -waystoneexperimental=0 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1
+  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
+
+log() { echo "== $*"; }
+die() {
+  echo "run-live.sh: $*" >&2
+  exit 1
+}
+
+as_explorer() { runuser -u "${EXPLORER_USER}" -- "$@"; }
+
+usage() {
+  echo "usage: run-live.sh up|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
+  exit 2
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Processes: each in its own process group, its pid in RUN/<name>.pid, its output in LOGS/<name>.log.
+# ---------------------------------------------------------------------------------------------------------------------
+
+start_bg() {
+  local name="$1" dir="$2"
+  shift 2
+  stop_bg "${name}"
+  (cd "${dir}" && exec setsid "$@" >"${LOGS}/${name}.log" 2>&1) &
+  echo "$!" >"${RUN}/${name}.pid"
+}
+
+stop_bg() {
+  local name="$1" pid
+  [[ -f "${RUN}/${name}.pid" ]] || return 0
+  pid="$(cat "${RUN}/${name}.pid")"
+  if kill -0 "${pid}" 2>/dev/null; then
+    kill -TERM -- "-${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      kill -0 "${pid}" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -KILL -- "-${pid}" 2>/dev/null || true
+  fi
+  rm -f "${RUN}/${name}.pid"
+}
+
+# Waits until `url` answers (any HTTP status), or with `ok` until it answers 200.
+wait_http() {
+  local url="$1" seconds="$2" want="${3:-any}" code
+  for _ in $(seq 1 "${seconds}"); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "${url}" || true)"
+    if [[ "${code}" != "000" && ("${want}" != "ok" || "${code}" == "200") ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  die "${url} did not answer (${want}) within ${seconds} s (logs in ${LOGS})"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Preparation
+# ---------------------------------------------------------------------------------------------------------------------
+
+preflight() {
+  [[ "${EUID}" -eq 0 ]] || die "needs root (a disposable work VM): system user, firewall rule, packages, Docker"
+  command -v node >/dev/null || die "needs Node.js 24"
+  [[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]] || die "needs Node.js 24 or newer"
+  local missing=()
+  for tool in git rsync curl ss python3 runuser; do command -v "${tool}" >/dev/null || missing+=("${tool}"); done
+  if ((${#missing[@]})); then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git rsync curl iproute2 python3 util-linux >/dev/null
+  fi
+  if ! command -v docker >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    systemctl start docker 2>/dev/null || (nohup dockerd >/var/log/dockerd.log 2>&1 &)
+    for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+    docker info >/dev/null 2>&1 || die "Docker does not start"
+  fi
+  mkdir -p "${RUN}" "${LOGS}" "${SRC}"
+}
+
+# Per-run throwaway credentials, never committed and never printed.
+secrets() {
+  if [[ ! -f "${RUN}/env" ]]; then
+    (
+      umask 077
+      local token='import secrets; print(secrets.token_hex(32))'
+      {
+        echo "PG_OWNER_PW=$(python3 -c "${token}")"
+        echo "PG_API_PW=$(python3 -c "${token}")"
+        echo "PG_SYNC_PW=$(python3 -c "${token}")"
+        echo "WALLET_SESSION_SECRET=$(python3 -c "${token}")"
+      } >"${RUN}/env"
+    )
+  fi
+  # shellcheck source=/dev/null
+  source "${RUN}/env"
+}
+
+# The source of a repository at the branch of the experiment, or a copy of WAYSTONE_<NAME>_DIR (a local checkout).
+fetch_source() {
+  local name="$1" repo="$2" override="$3" dir="${SRC}/$1"
+  if [[ -n "${override}" ]]; then
+    mkdir -p "${dir}"
+    rsync -a --delete --exclude node_modules --exclude .git --exclude dist --exclude build "${override}/" "${dir}/"
+    echo "local copy of ${override}" >"${RUN}/${name}.commit"
+  else
+    if [[ -d "${dir}/.git" ]]; then
+      git -C "${dir}" fetch -q --depth 1 origin "${BRANCH}"
+      git -C "${dir}" checkout -q --force FETCH_HEAD
+    else
+      rm -rf "${dir}"
+      git clone -q --depth 1 --branch "${BRANCH}" "https://github.com/${repo}.git" "${dir}"
+    fi
+    git -C "${dir}" rev-parse HEAD >"${RUN}/${name}.commit"
+  fi
+  log "${repo}: $(cat "${RUN}/${name}.commit")"
+}
+
+build_packages() {
+  log "packages: build core, react, wallet, waystone and pack them (npm pack, nothing is published)"
+  git -C "${REPO}" rev-parse HEAD >"${RUN}/packages.commit" 2>/dev/null || echo "local checkout ${REPO}" >"${RUN}/packages.commit"
+  (cd "${REPO}" && npm ci --no-audit --no-fund &&
+    npx lerna run build --scope @dfx.swiss/core --scope @dfx.swiss/react --scope @dfx.swiss/wallet --scope @dfx.swiss/waystone)
+  rm -rf "${STATE}/packs"
+  mkdir -p "${STATE}/packs"
+  for pkg in core react wallet waystone; do
+    (cd "${REPO}/packages/${pkg}" && npm pack --silent --pack-destination "${STATE}/packs" >/dev/null)
+  done
+  ls "${STATE}/packs"
+}
+
+explorer_up() {
+  if curl -sf --max-time 2 "http://127.0.0.1:${EXPLORER_PORT}/api/blocks/tip/height" >/dev/null; then
+    log "waystone.info already runs on 127.0.0.1:${EXPLORER_PORT}"
+  else
+    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/explorer/run-explorer.sh" up
+  fi
+  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+}
+
+database_up() {
+  log "Postgres ${PG_IMAGE} on 127.0.0.1:${PG_PORT}"
+  mkdir -p "${STATE}/db-init"
+  # The two group roles of wallet-api (src/database/database-roles.ts) and one login each, as the app's e2e-stack does.
+  cat >"${STATE}/db-init/10-roles.sql" <<EOF
+CREATE ROLE wallet_api NOLOGIN;
+CREATE ROLE wallet_sync NOLOGIN;
+CREATE ROLE wallet_api_live LOGIN PASSWORD '${PG_API_PW}' IN ROLE wallet_api;
+CREATE ROLE wallet_sync_live LOGIN PASSWORD '${PG_SYNC_PW}' IN ROLE wallet_sync;
+EOF
+  chmod 0644 "${STATE}/db-init/10-roles.sql"
+  docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
+  docker run -d --name "${PG_CONTAINER}" -p "127.0.0.1:${PG_PORT}:5432" -e POSTGRES_USER=wallet \
+    -e POSTGRES_PASSWORD="${PG_OWNER_PW}" -e POSTGRES_DB=wallet -v "${STATE}/db-init:/docker-entrypoint-initdb.d:ro" \
+    "${PG_IMAGE}" >/dev/null
+  for _ in $(seq 1 90); do
+    docker exec "${PG_CONTAINER}" pg_isready -h 127.0.0.1 -U wallet -d wallet >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  die "Postgres did not start"
+}
+
+wallet_api_build() {
+  local dir="${SRC}/wallet-api"
+  # The switch is turned on in this harness copy only, never in a commit.
+  node "${HERE}/lib/switch.mjs" "${dir}/src/config/environments/loc.ts" on
+  (cd "${dir}" && npm ci --no-audit --no-fund && npm run build)
+  log "wallet-api: migrations as the schema owner"
+  (cd "${dir}" && DATABASE_URL="postgres://wallet:${PG_OWNER_PW}@127.0.0.1:${PG_PORT}/wallet" ENVIRONMENT=loc \
+    node ./node_modules/typeorm/cli.js migration:run -d dist/data-source.js)
+}
+
+node_target() {
+  read -r TARGET_PORT TARGET_COOKIE <"${RUN}/node-target"
+}
+
+start_wallet_api() {
+  node_target
+  start_bg wallet-api "${SRC}/wallet-api" env ENVIRONMENT=loc PORT="${WALLET_API_PORT}" \
+    DATABASE_URL="postgres://wallet_api_live:${PG_API_PW}@127.0.0.1:${PG_PORT}/wallet" \
+    WALLET_SESSION_SECRET="${WALLET_SESSION_SECRET}" PASSKEY_RP_ID=localhost PASSKEY_ORIGIN="http://localhost:${APP_PORT}" \
+    WAYSTONE_REGTEST_NODE_RPC_PORT="${TARGET_PORT}" WAYSTONE_REGTEST_NODE_COOKIE_PATH="${TARGET_COOKIE}" \
+    WAYSTONE_REGTEST_EXPLORER_URL="http://127.0.0.1:${EXPLORER_PORT}/" \
+    node -r "${LOOPBACK_ONLY}" dist/main.js
+  wait_http "http://127.0.0.1:${WALLET_API_PORT}/v1/wallet/config" 180 ok
+}
+
+start_wallet_sync() {
+  node_target
+  start_bg wallet-sync "${SRC}/wallet-api" env ENVIRONMENT=loc \
+    SYNC_DATABASE_URL="postgres://wallet_sync_live:${PG_SYNC_PW}@127.0.0.1:${PG_PORT}/wallet" \
+    SYNC_HEALTH_HOST=127.0.0.1 SYNC_HEALTH_PORT="${SYNC_HEALTH_PORT}" SYNC_BITCOIN_BLOCKCHAINS= \
+    WAYSTONE_REGTEST_NODE_RPC_PORT="${TARGET_PORT}" WAYSTONE_REGTEST_NODE_COOKIE_PATH="${TARGET_COOKIE}" \
+    WAYSTONE_REGTEST_EXPLORER_URL="http://127.0.0.1:${EXPLORER_PORT}/" \
+    node -r "${LOOPBACK_ONLY}" dist/sync/main.js
+  wait_http "http://127.0.0.1:${SYNC_HEALTH_PORT}/health" 180
+}
+
+restart_wallet() {
+  start_wallet_api
+  start_wallet_sync
+}
+
+front_api_up() {
+  (cd "${SRC}/front-api" && npm ci --omit=dev --no-audit --no-fund)
+  # BACKEND_URL empty: front-api starts its own local backend stub (scripts/local-backend.js) on loopback.
+  start_bg front-api "${SRC}/front-api" env PORT="${FRONT_API_PORT}" BIND=127.0.0.1 BACKEND_URL= \
+    LOCAL_BACKEND_PORT="${BACKEND_STUB_PORT}" WALLET_API_URL="http://127.0.0.1:${WALLET_API_PORT}" FEATURE_ENV=loc \
+    UPSTREAM_CHECK_INTERVAL_MS=1000 node -r "${LOOPBACK_ONLY}" scripts/start-local.js
+  wait_http "http://127.0.0.1:${FRONT_API_PORT}/v1/wallet/config" 120 ok
+}
+
+app_up() {
+  local dir="${SRC}/app"
+  log "app: the packed @dfx.swiss packages of this checkout instead of the published ones (harness copy only)"
+  (cd "${dir}" && npm ci --no-audit --no-fund --ignore-scripts &&
+    npm install --no-save --no-audit --no-fund --ignore-scripts "${STATE}"/packs/*.tgz)
+  # As e2e-stack/images/frontend/Dockerfile: the loc relying party on http://localhost:3001, the API through front-api
+  # on http://localhost:3000, the tests' switch set.
+  (cd "${dir}" && export REACT_APP_API_URL="http://localhost:${FRONT_API_PORT}" \
+    REACT_APP_PUBLIC_URL="http://localhost:${APP_PORT}" REACT_APP_BUILD_ID=waystone-live REACT_APP_FEATURE_ENV=test \
+    CI=false NODE_OPTIONS=--max-old-space-size=8192 &&
+    node scripts/generate-version.js && npx react-app-rewired build)
+  start_bg app "${dir}" node "${HERE}/lib/static-server.mjs" "${dir}/build" "${APP_PORT}"
+  wait_http "http://127.0.0.1:${APP_PORT}/wallet" 60 ok
+  log "app: Playwright and Chromium of the app's e2e-stack"
+  (cd "${dir}/e2e-stack" && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+}
+
+pids() {
+  cat "${RUN}"/*.pid 2>/dev/null | paste -sd, - || true
+}
+
+check() {
+  log "listeners (loopback only)"
+  local ports="${FRONT_API_PORT},${APP_PORT},${WALLET_API_PORT},${SYNC_HEALTH_PORT},${BACKEND_STUB_PORT},${PG_PORT}"
+  ports+=",${EXPLORER_PORT},${NODE_PORT}"
+  ss -ltnpH | node "${HERE}/lib/listeners.mjs" "${ports}" "$(pids)"
+}
+
+commits_json() {
+  node -e '
+    const fs = require("fs"); const out = {};
+    for (const name of ["packages", "wallet-api", "front-api", "app"]) {
+      try { out[name] = fs.readFileSync(`${process.argv[1]}/${name}.commit`, "utf8").trim(); } catch {}
+    }
+    console.log(JSON.stringify(out));' "${RUN}"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------------------------------------------------
+
+up() {
+  preflight
+  secrets
+  build_packages
+  explorer_up
+  fetch_source wallet-api DFXswiss/wallet-api "${WAYSTONE_WALLET_API_DIR:-}"
+  fetch_source front-api DFXswiss/front-api "${WAYSTONE_FRONT_API_DIR:-}"
+  fetch_source app DFXswiss/app "${WAYSTONE_APP_DIR:-}"
+  database_up
+  wallet_api_build
+  restart_wallet
+  front_api_up
+  app_up
+  check
+  touch "${RUN}/up.done"
+  status
+}
+
+status() {
+  log "EXPERIMENTAL Waystone live harness (regtest only, localhost only)"
+  echo "app        http://localhost:${APP_PORT}/wallet"
+  echo "front-api  http://localhost:${FRONT_API_PORT}  (wallet-api 127.0.0.1:${WALLET_API_PORT}, stub 127.0.0.1:${BACKEND_STUB_PORT})"
+  echo "explorer   http://127.0.0.1:${EXPLORER_PORT}/"
+  echo "node       127.0.0.1:$(cut -d' ' -f1 "${RUN}/node-target" 2>/dev/null || echo "${NODE_PORT}")"
+  echo "commits    $(commits_json)"
+  echo "evidence   ${EVIDENCE}"
+}
+
+run_test() {
+  [[ -f "${RUN}/up.done" ]] || die "run 'up' first"
+  local e2e="${SRC}/app/e2e-stack/waystone-live" result=0
+  rm -rf "${e2e}"
+  mkdir -p "${e2e}/lib" "${EVIDENCE}"
+  cp "${HERE}/waystone-live.spec.ts" "${HERE}/playwright.config.ts" "${e2e}/"
+  cp "${HERE}"/lib/*.mjs "${e2e}/lib/"
+  (cd "${SRC}/app/e2e-stack" && WAYSTONE_LIVE_CONTROL="${HERE}/run-live.sh" WAYSTONE_EVIDENCE_DIR="${EVIDENCE}" \
+    WAYSTONE_LIVE_DIR="${STATE}" WAYSTONE_DIST="${PACKAGE}/dist/index.js" WAYSTONE_LIVE_COMMITS="$(commits_json)" \
+    npx playwright test -c waystone-live/playwright.config.ts) || result=$?
+  [[ -f "${EXPLORER_STATE}/run/evidence.json" ]] && cp "${EXPLORER_STATE}/run/evidence.json" "${EVIDENCE}/explorer-scenario.json"
+  cp "${LOGS}"/*.log "${EVIDENCE}/" 2>/dev/null || true
+  node "${HERE}/lib/evidence.mjs" summary "${EVIDENCE}/live.json" || result=1
+  log "evidence in ${EVIDENCE}"
+  return "${result}"
+}
+
+node_control() {
+  local cli=("${EXPLORER_STATE}/bin/bitcoin-cli" -regtest -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}")
+  case "$1" in
+    stop)
+      as_explorer "${cli[@]}" stop >/dev/null || die "the patched node does not run"
+      # Until the process is gone: a new start needs the lock of the data directory.
+      for _ in $(seq 1 90); do
+        pgrep -u "${EXPLORER_USER}" -f -- "bitcoind .*-datadir=${EXPLORER_STATE}/node( |$)" >/dev/null || break
+        sleep 1
+      done
+      log "patched node stopped"
+      ;;
+    start)
+      as_explorer "${EXPLORER_STATE}/bin/bitcoind" "${NODE_FLAGS[0]}" -datadir="${EXPLORER_STATE}/node" \
+        "${NODE_FLAGS[@]:1}" -rpcport="${NODE_PORT}" -daemon >/dev/null
+      for _ in $(seq 1 60); do
+        as_explorer "${cli[@]}" getblockcount >/dev/null 2>&1 && break
+        sleep 1
+      done
+      log "patched node started, height $(as_explorer "${cli[@]}" getblockcount)"
+      ;;
+    *) usage ;;
+  esac
+}
+
+sync_control() {
+  case "$1" in
+    stop)
+      stop_bg wallet-sync
+      log "sync service stopped"
+      ;;
+    start)
+      secrets
+      start_wallet_sync
+      log "sync service started"
+      ;;
+    *) usage ;;
+  esac
+}
+
+switch_control() {
+  [[ "$1" == "on" || "$1" == "off" ]] || usage
+  secrets
+  node "${HERE}/lib/switch.mjs" "${SRC}/wallet-api/dist/config/environments/loc.js" "$1"
+  restart_wallet
+}
+
+vanilla_control() {
+  local dir="${STATE}/vanilla"
+  local cli=("${EXPLORER_STATE}/bin/bitcoin-cli" -regtest -datadir="${dir}" -rpcport="${VANILLA_PORT}")
+  [[ "$1" == "on" || "$1" == "off" ]] || usage
+  secrets
+  case "$1" in
+    on)
+      mkdir -p "${dir}"
+      chown "${EXPLORER_USER}" "${dir}"
+      as_explorer "${EXPLORER_STATE}/bin/bitcoind" "${VANILLA_FLAGS[0]}" -datadir="${dir}" "${VANILLA_FLAGS[@]:1}" \
+        -rpcport="${VANILLA_PORT}" -daemon >/dev/null
+      for _ in $(seq 1 60); do
+        as_explorer "${cli[@]}" getblockcount >/dev/null 2>&1 && break
+        sleep 1
+      done
+      echo "${VANILLA_PORT} ${dir}/regtest/.cookie" >"${RUN}/node-target"
+      log "vanilla node (without the experimental rules) on 127.0.0.1:${VANILLA_PORT}; wallet-api relays to it"
+      ;;
+    off)
+      vanilla_stop
+      echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+      log "wallet-api relays to the patched node again"
+      ;;
+    *) usage ;;
+  esac
+  restart_wallet
+}
+
+vanilla_stop() {
+  local dir="${STATE}/vanilla"
+  if [[ -d "${dir}" ]]; then
+    as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest -datadir="${dir}" -rpcport="${VANILLA_PORT}" stop \
+      >/dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+      pgrep -u "${EXPLORER_USER}" -f "datadir=${dir}" >/dev/null || break
+      sleep 1
+    done
+    rm -rf "${dir}"
+  fi
+}
+
+down() {
+  for name in app front-api wallet-sync wallet-api; do stop_bg "${name}"; done
+  vanilla_stop
+  docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
+  if [[ -d "${EXPLORER_STATE}" ]]; then
+    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/explorer/run-explorer.sh" down
+  fi
+  rm -rf "${STATE}"
+  log "live harness stopped; ${STATE} deleted (evidence kept in ${EVIDENCE})"
+}
+
+case "${1:-}" in
+  up) up ;;
+  test) run_test ;;
+  down) down ;;
+  status) status ;;
+  check) check ;;
+  node) node_control "${2:-}" ;;
+  sync) sync_control "${2:-}" ;;
+  switch) switch_control "${2:-}" ;;
+  vanilla) vanilla_control "${2:-}" ;;
+  *) usage ;;
+esac
