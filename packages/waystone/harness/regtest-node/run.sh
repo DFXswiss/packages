@@ -88,6 +88,11 @@ run_phase() {
 }
 
 build
+if [[ "${1:-}" == "build" ]]; then
+  # Only the build (used by ../explorer/run-explorer.sh); no node is started.
+  trap - EXIT
+  exit 0
+fi
 "${BIN}/bitcoind" -version | head -n 1
 echo "== patch sha256 ${PATCH_SHA256}"
 EVIDENCE_DIR="${WAYSTONE_EVIDENCE_DIR:-$(mktemp -d /tmp/dfx-waystone-evidence.XXXXXX)}"
