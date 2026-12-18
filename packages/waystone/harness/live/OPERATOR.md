@@ -17,7 +17,7 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 | Size           | 8 cores, 16 GiB RAM, 120 GiB disk (`agent-resources: cpus=8` in `run-live.sh`); the app's production build alone needs about 10 GB RAM                                  |
 | Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                               |
 | Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                         |
-| Rust           | `cargo` on the `PATH` for the explorer backend's `rust-gbt` (`curl https://sh.rustup.rs -sSf \| sh -s -- -y`); not installed by the scripts                             |
+| Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2) |
 | git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                       |
 | Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables` (by `../explorer/run-explorer.sh`) |
 | Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing) with its Chromium, installed by `up` (`npx playwright install --with-deps chromium`)            |
@@ -31,7 +31,9 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 | Node patch                           | `waystone-experimental-v31.3.patch`, SHA-256 `f3495af1054b7187cddbaa6f21e6d3e2999a192fb8a786ff67c7d22491db0d93` (at `42c37bd`; `run.sh` rebuilds when it changes) |
 | mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-explorer.sh`)                                                                    |
 | Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `111b2072b59798e87e9b303bdaa36ac2edb87c867f388bd62194b682e6815131`                                                      |
-| Postgres                             | image tag `postgres:16`, **not pinned by digest** (see Residual gaps)                                                                                             |
+| Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18) |
+| rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` (checked by `up`) |
+| Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root |
 | c8 (coverage of the harness tooling) | `10.1.3`                                                                                                                                                          |
 | Branches                             | `feat/waystone-regtest-01a286a3` of DFXswiss/packages, wallet-api, front-api and app                                                                              |
 | Heads                                | cloned at their current head by every `up`; the commit of each is printed by `status` and stored in `live.json` (`commits`)                                       |
@@ -45,7 +47,8 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up
 ```
 
 Run it as root from a checkout of DFXswiss/packages at the branch. Without `WAYSTONE_HARNESS=1` every command refuses to
-start (exit 2). `up` builds and starts, in this order:
+start (exit 2). `up` first installs what is missing (Ubuntu packages, Docker, and Rust from the pinned rustup-init with
+the pinned toolchain), then builds and starts, in this order:
 
 1. `@dfx.swiss/core`, `react`, `wallet`, `waystone` of the checkout (`npm ci`, Lerna build) and their `npm pack`
    tarballs (never published);
@@ -183,7 +186,8 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up     # rese
 removes the Postgres container, runs `../explorer/run-explorer.sh down` (stops nginx, the explorer backend and the
 patched node, removes the iptables/ip6tables owner rule, deletes `/var/lib/waystone-explorer`), and deletes
 `/var/lib/waystone-live` with the clones, the per-run credentials and the packed tarballs. It keeps the evidence
-directory and the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand to rebuild from the tarball). The
+directory, the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand to rebuild from the tarball) and a
+Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uninstall -y`). The
 system user `waystone-explorer` stays.
 
 ## 11. Integration suite (`test`)
@@ -250,10 +254,10 @@ To be filled from the real runs.
 
 ## 14. Residual gaps
 
-- Postgres runs from the tag `postgres:16`, not from a pinned digest; Node.js and Rust are taken as installed (major
-  version checked for Node only). Docker pulls the image over the internet during `up`.
+- Node.js is taken as installed (only its major version is checked). The Postgres digest is the linux/amd64 image of
+  `postgres:16` (the harness targets x86_64 machines); Docker pulls it over the internet during `up`.
+- A `cargo` already on the `PATH` without rustup is used as it is (its version is not checked).
 - The harness clones the branch heads current at `up`; a run is reproducible only through the commits it records.
-- Rust is a prerequisite the scripts do not install.
 - The sync service runs without electrs and without Bitcoin chains (`SYNC_BITCOIN_BLOCKCHAINS` empty): the wallet desk's
   ordinary Bitcoin balance is not synced; only the Waystone live path is.
 - front-api answers the DFX API paths from its local stub, so DFX account functions of the app are not exercised.

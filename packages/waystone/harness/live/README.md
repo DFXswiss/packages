@@ -34,7 +34,7 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
    `127.0.0.1:4080`, both as the system user `waystone-explorer` behind its loopback-only firewall rule);
 3. clones wallet-api, front-api and the app at the branch (or copies a local checkout named by `WAYSTONE_WALLET_API_DIR`,
    `WAYSTONE_FRONT_API_DIR`, `WAYSTONE_APP_DIR`) into the state directory; the commit of each is part of the evidence;
-4. Postgres 16 in Docker, published on `127.0.0.1:55432` only, with wallet-api's two group roles and one login each;
+4. Postgres 16 in Docker (pinned by digest), published on `127.0.0.1:55432` only, with wallet-api's two group roles and one login each;
 5. wallet-api (`ENVIRONMENT=loc`) with the switch `waystoneRegtest` turned on **in the harness copy of
    `src/config/environments/loc.ts` only** (never committed), its migrations, the API on `127.0.0.1:3100` and the sync
    service (health `127.0.0.1:3101`), both with `WAYSTONE_REGTEST_NODE_RPC_PORT`, `WAYSTONE_REGTEST_NODE_COOKIE_PATH`

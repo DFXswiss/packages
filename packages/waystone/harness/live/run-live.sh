@@ -32,7 +32,14 @@ EXPLORER_USER=waystone-explorer
 RUN="${STATE}/run"
 LOGS="${STATE}/logs"
 SRC="${STATE}/src"
-PG_IMAGE=postgres:16
+# postgres:16, linux/amd64 image manifest as Docker Hub served it on 2026-12-18 (registry API, manifest list of tag 16).
+PG_IMAGE=postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a
+# Rust for the explorer backend's rust-gbt: rustup-init 1.29.4 (x86_64-unknown-linux-gnu, SHA-256 as published in
+# static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init.sha256) and the toolchain that
+# mempool v3.3.2 names in rust/gbt/rust-toolchain.
+RUSTUP_VERSION=1.29.4
+RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+RUST_TOOLCHAIN=1.84
 PG_CONTAINER=waystone-live-db
 LOOPBACK_ONLY="${HERE}/lib/loopback-only.cjs"
 
@@ -130,7 +137,27 @@ preflight() {
     for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
     docker info >/dev/null 2>&1 || die "Docker does not start"
   fi
+  rust
   mkdir -p "${RUN}" "${LOGS}" "${SRC}"
+}
+
+# Rust for root when cargo is missing: the pinned rustup-init, checked against its SHA-256, and the pinned toolchain.
+rust() {
+  export PATH="${HOME}/.cargo/bin:${PATH}"
+  if command -v rustup >/dev/null; then
+    rustup toolchain list | grep -q "^${RUST_TOOLCHAIN}-" ||
+      rustup toolchain install "${RUST_TOOLCHAIN}" --profile minimal >/dev/null
+  elif ! command -v cargo >/dev/null; then
+    local init
+    init="$(mktemp)"
+    curl -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+      -o "${init}"
+    echo "${RUSTUP_SHA256}  ${init}" | sha256sum -c - >/dev/null || die "rustup-init does not match its pinned SHA-256"
+    chmod +x "${init}"
+    "${init}" -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" >/dev/null
+    rm -f "${init}"
+  fi
+  log "Rust: $(cargo --version)"
 }
 
 # Per-run throwaway credentials, never committed and never printed.
