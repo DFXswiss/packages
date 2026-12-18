@@ -1,0 +1,1296 @@
+{
+  "provenance": {
+    "source": "Breez SDK Spark, https://github.com/breez/spark-sdk",
+    "tag": "0.28.3",
+    "commit": "a273276885f94cdc52366b9c85993648cd1d7445",
+    "generator": "packages/wallet/scripts/kat/spark-refund-vectors.rs, a test module appended to crates/spark/src/utils/transactions.rs of that commit and run with `cargo test --lib device_vectors -- --nocapture` and `cargo test --lib print_sequence_vectors -- --nocapture` (rustc 1.95.0)",
+    "builders": "create_spark_tx, create_initial_timelock_node_txs, create_decremented_timelock_node_txs, create_zero_timelock_node_txs, create_refund_txs, create_initial_timelock_refund_txs (utils/transactions.rs); create_lightning_htlc_refund_txs (utils/htlc_transactions.rs); next_sequence, next_lightning_htlc_sequence, current_sequence, enforce_timelock (core/constants.rs); sighash_from_tx (bitcoin/service.rs)",
+    "keys": "verifyingKey, receiverKey and identityKey are the public keys of the secret keys 0x03, 0x07 and 0x09 repeated 32 times; the payment hash is SHA-256 of the text `device vectors preimage`; the parent transaction spends the outpoint 0101...01:0"
+  },
+  "sequences": [
+    {
+      "old": 0,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 1073741824,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 4194304,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 4294901760,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 1,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 1073741825,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 4194305,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 4294901761,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 49,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 1073741873,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 4194353,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 4294901809,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 50,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 1073741874,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 4194354,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 4294901810,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 99,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 1073741923,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 4194403,
+      "transfer": null,
+      "htlc": null,
+      "claim": [0, 50]
+    },
+    {
+      "old": 4294901859,
+      "transfer": null,
+      "htlc": null,
+      "claim": [1073741824, 1073741874]
+    },
+    {
+      "old": 100,
+      "transfer": [0, 50],
+      "htlc": [70, 85],
+      "claim": [100, 150]
+    },
+    {
+      "old": 1073741924,
+      "transfer": [1073741824, 1073741874],
+      "htlc": [1073741894, 1073741909],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 4194404,
+      "transfer": [0, 50],
+      "htlc": [70, 85],
+      "claim": [100, 150]
+    },
+    {
+      "old": 4294901860,
+      "transfer": [1073741824, 1073741874],
+      "htlc": [1073741894, 1073741909],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 101,
+      "transfer": [1, 51],
+      "htlc": [71, 86],
+      "claim": [100, 150]
+    },
+    {
+      "old": 1073741925,
+      "transfer": [1073741825, 1073741875],
+      "htlc": [1073741895, 1073741910],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 4194405,
+      "transfer": [1, 51],
+      "htlc": [71, 86],
+      "claim": [100, 150]
+    },
+    {
+      "old": 4294901861,
+      "transfer": [1073741825, 1073741875],
+      "htlc": [1073741895, 1073741910],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 150,
+      "transfer": [50, 100],
+      "htlc": [120, 135],
+      "claim": [100, 150]
+    },
+    {
+      "old": 1073741974,
+      "transfer": [1073741874, 1073741924],
+      "htlc": [1073741944, 1073741959],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 4194454,
+      "transfer": [50, 100],
+      "htlc": [120, 135],
+      "claim": [100, 150]
+    },
+    {
+      "old": 4294901910,
+      "transfer": [1073741874, 1073741924],
+      "htlc": [1073741944, 1073741959],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 199,
+      "transfer": [99, 149],
+      "htlc": [169, 184],
+      "claim": [100, 150]
+    },
+    {
+      "old": 1073742023,
+      "transfer": [1073741923, 1073741973],
+      "htlc": [1073741993, 1073742008],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 4194503,
+      "transfer": [99, 149],
+      "htlc": [169, 184],
+      "claim": [100, 150]
+    },
+    {
+      "old": 4294901959,
+      "transfer": [1073741923, 1073741973],
+      "htlc": [1073741993, 1073742008],
+      "claim": [1073741924, 1073741974]
+    },
+    {
+      "old": 200,
+      "transfer": [100, 150],
+      "htlc": [170, 185],
+      "claim": [200, 250]
+    },
+    {
+      "old": 1073742024,
+      "transfer": [1073741924, 1073741974],
+      "htlc": [1073741994, 1073742009],
+      "claim": [1073742024, 1073742074]
+    },
+    {
+      "old": 4194504,
+      "transfer": [100, 150],
+      "htlc": [170, 185],
+      "claim": [200, 250]
+    },
+    {
+      "old": 4294901960,
+      "transfer": [1073741924, 1073741974],
+      "htlc": [1073741994, 1073742009],
+      "claim": [1073742024, 1073742074]
+    },
+    {
+      "old": 1500,
+      "transfer": [1400, 1450],
+      "htlc": [1470, 1485],
+      "claim": [1500, 1550]
+    },
+    {
+      "old": 1073743324,
+      "transfer": [1073743224, 1073743274],
+      "htlc": [1073743294, 1073743309],
+      "claim": [1073743324, 1073743374]
+    },
+    {
+      "old": 4195804,
+      "transfer": [1400, 1450],
+      "htlc": [1470, 1485],
+      "claim": [1500, 1550]
+    },
+    {
+      "old": 4294903260,
+      "transfer": [1073743224, 1073743274],
+      "htlc": [1073743294, 1073743309],
+      "claim": [1073743324, 1073743374]
+    },
+    {
+      "old": 1987,
+      "transfer": [1887, 1937],
+      "htlc": [1957, 1972],
+      "claim": [1900, 1950]
+    },
+    {
+      "old": 1073743811,
+      "transfer": [1073743711, 1073743761],
+      "htlc": [1073743781, 1073743796],
+      "claim": [1073743724, 1073743774]
+    },
+    {
+      "old": 4196291,
+      "transfer": [1887, 1937],
+      "htlc": [1957, 1972],
+      "claim": [1900, 1950]
+    },
+    {
+      "old": 4294903747,
+      "transfer": [1073743711, 1073743761],
+      "htlc": [1073743781, 1073743796],
+      "claim": [1073743724, 1073743774]
+    },
+    {
+      "old": 1999,
+      "transfer": [1899, 1949],
+      "htlc": [1969, 1984],
+      "claim": [1900, 1950]
+    },
+    {
+      "old": 1073743823,
+      "transfer": [1073743723, 1073743773],
+      "htlc": [1073743793, 1073743808],
+      "claim": [1073743724, 1073743774]
+    },
+    {
+      "old": 4196303,
+      "transfer": [1899, 1949],
+      "htlc": [1969, 1984],
+      "claim": [1900, 1950]
+    },
+    {
+      "old": 4294903759,
+      "transfer": [1073743723, 1073743773],
+      "htlc": [1073743793, 1073743808],
+      "claim": [1073743724, 1073743774]
+    },
+    {
+      "old": 2000,
+      "transfer": [1900, 1950],
+      "htlc": [1970, 1985],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 1073743824,
+      "transfer": [1073743724, 1073743774],
+      "htlc": [1073743794, 1073743809],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 4196304,
+      "transfer": [1900, 1950],
+      "htlc": [1970, 1985],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 4294903760,
+      "transfer": [1073743724, 1073743774],
+      "htlc": [1073743794, 1073743809],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 2050,
+      "transfer": [1950, 2000],
+      "htlc": [2020, 2035],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 1073743874,
+      "transfer": [1073743774, 1073743824],
+      "htlc": [1073743844, 1073743859],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 4196354,
+      "transfer": [1950, 2000],
+      "htlc": [2020, 2035],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 4294903810,
+      "transfer": [1073743774, 1073743824],
+      "htlc": [1073743844, 1073743859],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 2051,
+      "transfer": [1951, 2001],
+      "htlc": [2021, 2036],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 1073743875,
+      "transfer": [1073743775, 1073743825],
+      "htlc": [1073743845, 1073743860],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 4196355,
+      "transfer": [1951, 2001],
+      "htlc": [2021, 2036],
+      "claim": [2000, 2050]
+    },
+    {
+      "old": 4294903811,
+      "transfer": [1073743775, 1073743825],
+      "htlc": [1073743845, 1073743860],
+      "claim": [1073743824, 1073743874]
+    },
+    {
+      "old": 2100,
+      "transfer": [2000, 2050],
+      "htlc": [2070, 2085],
+      "claim": [2100, 2150]
+    },
+    {
+      "old": 1073743924,
+      "transfer": [1073743824, 1073743874],
+      "htlc": [1073743894, 1073743909],
+      "claim": [1073743924, 1073743974]
+    },
+    {
+      "old": 4196404,
+      "transfer": [2000, 2050],
+      "htlc": [2070, 2085],
+      "claim": [2100, 2150]
+    },
+    {
+      "old": 4294903860,
+      "transfer": [1073743824, 1073743874],
+      "htlc": [1073743894, 1073743909],
+      "claim": [1073743924, 1073743974]
+    },
+    {
+      "old": 65435,
+      "transfer": [65335, 65385],
+      "htlc": [65405, 65420],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 1073807259,
+      "transfer": [1073807159, 1073807209],
+      "htlc": [1073807229, 1073807244],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 4259739,
+      "transfer": [65335, 65385],
+      "htlc": [65405, 65420],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 4294967195,
+      "transfer": [1073807159, 1073807209],
+      "htlc": [1073807229, 1073807244],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 65485,
+      "transfer": [65385, 65435],
+      "htlc": [65455, 65470],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 1073807309,
+      "transfer": [1073807209, 1073807259],
+      "htlc": [1073807279, 1073807294],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 4259789,
+      "transfer": [65385, 65435],
+      "htlc": [65455, 65470],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 4294967245,
+      "transfer": [1073807209, 1073807259],
+      "htlc": [1073807279, 1073807294],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 65486,
+      "transfer": [65386, 65436],
+      "htlc": [65456, 65471],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 1073807310,
+      "transfer": [1073807210, 1073807260],
+      "htlc": [1073807280, 1073807295],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 4259790,
+      "transfer": [65386, 65436],
+      "htlc": [65456, 65471],
+      "claim": [65400, 65450]
+    },
+    {
+      "old": 4294967246,
+      "transfer": [1073807210, 1073807260],
+      "htlc": [1073807280, 1073807295],
+      "claim": [1073807224, 1073807274]
+    },
+    {
+      "old": 65500,
+      "transfer": [65400, 65450],
+      "htlc": [65470, 65485],
+      "claim": null
+    },
+    {
+      "old": 1073807324,
+      "transfer": [1073807224, 1073807274],
+      "htlc": [1073807294, 1073807309],
+      "claim": null
+    },
+    {
+      "old": 4259804,
+      "transfer": [65400, 65450],
+      "htlc": [65470, 65485],
+      "claim": null
+    },
+    {
+      "old": 4294967260,
+      "transfer": [1073807224, 1073807274],
+      "htlc": [1073807294, 1073807309],
+      "claim": null
+    },
+    {
+      "old": 65535,
+      "transfer": [65435, 65485],
+      "htlc": [65505, 65520],
+      "claim": null
+    },
+    {
+      "old": 1073807359,
+      "transfer": [1073807259, 1073807309],
+      "htlc": [1073807329, 1073807344],
+      "claim": null
+    },
+    {
+      "old": 4259839,
+      "transfer": [65435, 65485],
+      "htlc": [65505, 65520],
+      "claim": null
+    },
+    {
+      "old": 4294967295,
+      "transfer": [1073807259, 1073807309],
+      "htlc": [1073807329, 1073807344],
+      "claim": null
+    }
+  ],
+  "vectors": [
+    {
+      "name": "plain, with direct tx",
+      "network": "mainnet",
+      "kind": "plain",
+      "value": 100000,
+      "oldSequence": 2000,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa0000000000d007000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000000208000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000006c07000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "7997c6f1558226cb34715b18e2112b3685f5fdde1e8451cbaf8abc7025520d6f"
+        },
+        "direct": {
+          "tx": "0300000001ecf08bcb67d42e0a8022bb16033f54ec127ff59773a34a3976b610772766282500000000009e070000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "96942ac249615d810317758a7ac2d412051002e8465a72b63ecc8034429f946b"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000009e07000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "71aa5b85365d1f33c03e2fafa36442d42c409e67b0cf77f791113712d9efa93a"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000006c07000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "3375f530e6d492a6f425a1348cf16345fd87da97f9ccc50d417c6db84816b363"
+        },
+        "direct": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000009e07000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "53834c747a495e803ab4ea99357cbcf78654c6ae8d25de802b172dd4c4f7fc31"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf0000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "62d16028f6b198cbe01e128d1d0d4a809cdfa252bd05b2712ce67e5d6bae9959"
+        },
+        "direct": {
+          "tx": "030000000145d5220aa0984a779ac1358b1a4f7fe369b33172368daec4c93b12a9c3d3a9c9000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c2d94164a6e9c19c09a295af40992564a41676db16f191e1041e52e52077b7e7"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf00000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "ef3205cc7b5f20806d628b8545fb7c7ed2523cc51ba69693f65f68bc7a988c73"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "517c1d652ef7e95154402f4e2eee00a487ad020c4152979bbf616930b6c2078e"
+        },
+        "direct": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000003200000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "18779cbf4eeeba17cfc7093761d28e7977f7be09f9c2ddf20e78e3bbf3d5d075"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de0740000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "d6dedffb982ebd886555b8e7dd2afc51c6c087f7294dee42f12582cdbe65b709"
+        },
+        "direct": {
+          "tx": "03000000013a90ad429df1eeca2346dd25ac234a0e9e417f5aef462776745305f755dc2ba7000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c0b5f8aa4b1fe34d8e552cbe1c5c2e5b0cd8d96cb2bc9c07f71d72f84236d1e7"
+        },
+        "directFromCpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de07400000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d05b8f76a537843d0d96be1a3bc0e23acd7ee36c521186d2658741f357f186a2"
+        }
+      }
+    },
+    {
+      "name": "plain, without direct tx",
+      "network": "mainnet",
+      "kind": "plain",
+      "value": 100000,
+      "oldSequence": 1900,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa0000000000d007000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": null,
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000000807000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "c18c9d2473b892e0b8d2644eb8460cb50f302e0ecc412c859eec8889d7d65e2e"
+        },
+        "direct": null,
+        "directFromCpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000003a07000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "1577faeb768c34b075bed3fe348e88afbc5221021749f1233a256c43a2243e71"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000006c07000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "3375f530e6d492a6f425a1348cf16345fd87da97f9ccc50d417c6db84816b363"
+        },
+        "direct": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000009e07000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "53834c747a495e803ab4ea99357cbcf78654c6ae8d25de802b172dd4c4f7fc31"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf0000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "62d16028f6b198cbe01e128d1d0d4a809cdfa252bd05b2712ce67e5d6bae9959"
+        },
+        "direct": {
+          "tx": "030000000145d5220aa0984a779ac1358b1a4f7fe369b33172368daec4c93b12a9c3d3a9c9000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c2d94164a6e9c19c09a295af40992564a41676db16f191e1041e52e52077b7e7"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf00000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "ef3205cc7b5f20806d628b8545fb7c7ed2523cc51ba69693f65f68bc7a988c73"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "517c1d652ef7e95154402f4e2eee00a487ad020c4152979bbf616930b6c2078e"
+        },
+        "direct": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000003200000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "18779cbf4eeeba17cfc7093761d28e7977f7be09f9c2ddf20e78e3bbf3d5d075"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de0740000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "d6dedffb982ebd886555b8e7dd2afc51c6c087f7294dee42f12582cdbe65b709"
+        },
+        "direct": {
+          "tx": "03000000013a90ad429df1eeca2346dd25ac234a0e9e417f5aef462776745305f755dc2ba7000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c0b5f8aa4b1fe34d8e552cbe1c5c2e5b0cd8d96cb2bc9c07f71d72f84236d1e7"
+        },
+        "directFromCpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de07400000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d05b8f76a537843d0d96be1a3bc0e23acd7ee36c521186d2658741f357f186a2"
+        }
+      }
+    },
+    {
+      "name": "plain, regtest, spark sequence flag",
+      "network": "regtest",
+      "kind": "plain",
+      "value": 54321,
+      "oldSequence": 1073743324,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "030000000101010101010101010101010101010101010101010101010101010101010101010000000000000000000231d4000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "03000000016509cb620f433aae6a0be7fb81e1038b622c0dff78f4f52a7121d9f2464f0d840000000000d00700000231d4000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "03000000016509cb620f433aae6a0be7fb81e1038b622c0dff78f4f52a7121d9f2464f0d840000000000020800000176d0000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001be29d18c75aa1a8306af3960b4aa0e90150f108f66981033d830f9c4674be0680000000000780500400231d4000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "febe10e714427dfe200269a4233a844a42eb6b99f50154147f5150fd8105c9eb"
+        },
+        "direct": {
+          "tx": "03000000014893d24f035444a60843afe70b2ea8559accb4f9cb8fc91968cacf1c5d34da350000000000aa05004001bbcc000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "7ff35a5528edabcd4ec892a253e8780f4608db77ba0796830c5d5e659285e9bd"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001be29d18c75aa1a8306af3960b4aa0e90150f108f66981033d830f9c4674be0680000000000aa0500400176d0000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "b871bd59a05fcb693dc8f3cddfef02223fe12ea872a99bd97f1c03f621627a40"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "03000000016509cb620f433aae6a0be7fb81e1038b622c0dff78f4f52a7121d9f2464f0d8400000000006c0700000231d4000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "62f518bafe268fcaafab9fa3a39c21d3594e1caf8898759ea4a9fe9122733e42"
+        },
+        "direct": {
+          "tx": "03000000016509cb620f433aae6a0be7fb81e1038b622c0dff78f4f52a7121d9f2464f0d8400000000009e0700000176d0000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "72807510611022198fb7c75ffb5b8ffabdbc5db6ff9508c2073706ea90eed4c5"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "03000000013e039bcaf80e436fff8ae48e266984abd181d764474d11d0edd201adbed720080000000000d00700000231d4000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "9514e2021f5f31953f3cea4c4eaecfe09ded835d1b051579404809e9b9cc0ac9"
+        },
+        "direct": {
+          "tx": "030000000160214786416ec2d66cb654007b3163be497c921737c6a96253e16f41792b356d00000000000208000001bbcc000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "9c37bc72dfac24d31872f62495cc09a2487068b336b727bc38cd312756d15e8b"
+        },
+        "directFromCpfp": {
+          "tx": "03000000013e039bcaf80e436fff8ae48e266984abd181d764474d11d0edd201adbed720080000000000020800000176d0000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "4f9a92be1488d041c7eec145bdcc37950e2d37812798000b053ab270072986e4"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001be29d18c75aa1a8306af3960b4aa0e90150f108f66981033d830f9c4674be0680000000000000000000231d4000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "841e910cad4e1107eac9ba184ac0bcca71c79bd4d653eec7cbf97717f285a1e7"
+        },
+        "direct": {
+          "tx": "0300000001be29d18c75aa1a8306af3960b4aa0e90150f108f66981033d830f9c4674be0680000000000320000000176d0000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "7b61768ba21d5590bd2298d2b07cb41f4c58471dbdeb9471a7a46e6c7844dca2"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "0300000001a4ac454478309e9a4ac1c3dd32651d6ef1089aa81e7380ac76d18a7b6ebccaf00000000000d00700000231d4000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "6489dc2113e5df6e0b3b2500d2fd222a01e8026ae2173d3446c43188e46600b6"
+        },
+        "direct": {
+          "tx": "0300000001e0a919d0f5941ae88ffd7faed4f762954d7a2794b9a9c5c0ea093b59e3ffdc7600000000000208000001bbcc000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "06fbe8530c75aa935abcf162a600aa9b70ad814438935ca2ceda0144eccac422"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001a4ac454478309e9a4ac1c3dd32651d6ef1089aa81e7380ac76d18a7b6ebccaf00000000000020800000176d0000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "51143ea582fb89551dbe901c61ae73a201900c829979178255487dbe46ed1b33"
+        }
+      }
+    },
+    {
+      "name": "plain, value at the fee",
+      "network": "mainnet",
+      "kind": "plain",
+      "value": 955,
+      "oldSequence": 2000,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000160421d6672e43b1c394180b56e78f11c00e3a16557fbb10b2c4eba1ded89cdf40000000000d007000002bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "030000000160421d6672e43b1c394180b56e78f11c00e3a16557fbb10b2c4eba1ded89cdf400000000000208000001bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001eee49e7aeb43dade76a22ff2180c0fddbbcca72e0d03dc1d41584ae9924a283f00000000006c07000002bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "ebf769c3e93aeef0ffdd299de0e8ad89c0423e3f85dd24dd86b9035af8370ed8"
+        },
+        "direct": {
+          "tx": "03000000019e909588cd4d6c7002214c0a3f2a62f0f122dedf97251ab3efeec7e9e0351ecd00000000009e07000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "48e48235bd9f292cbf1edfb00d0b967003cae8fa25ae64e66d42909fde9afe9f"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001eee49e7aeb43dade76a22ff2180c0fddbbcca72e0d03dc1d41584ae9924a283f00000000009e07000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "fa3eeb73c37a050ba92b268376ca2a64e77b1312de4b4d00442a4b46fab74de0"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000160421d6672e43b1c394180b56e78f11c00e3a16557fbb10b2c4eba1ded89cdf400000000006c07000002bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "5d7b6ff245e730d0d8b043dd1db50fc4f9236ce47c70f111fe5fcf426751a302"
+        },
+        "direct": {
+          "tx": "030000000160421d6672e43b1c394180b56e78f11c00e3a16557fbb10b2c4eba1ded89cdf400000000009e07000001bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "e001b45fa7a13c39904e9107cb3f57fc0e28e9c58547dca3f62c9041d517ef46"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001d8b6d4ac6f501f67d6aa32b03de8ded3bfbaa208f4fe0ccd230d0f808e1b47bc0000000000d007000002bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "4b7437215798ae4a14451d70d9a499e23ca713b2c950aeca5810f2fa5ea27308"
+        },
+        "direct": {
+          "tx": "030000000199f5026cce1e8f7d58c6e1d4d09e6b5c9ce1876ddf263d1686fedfab589c098c00000000000208000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d472c3e0a5c98594a26d207370b0483a174c7a0adc113cba2d9b919869f32b86"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001d8b6d4ac6f501f67d6aa32b03de8ded3bfbaa208f4fe0ccd230d0f808e1b47bc00000000000208000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "bbcc5ce6df4bd3521ce3f062e77ee0e32feee3ec1681b4385509514108bf205f"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001eee49e7aeb43dade76a22ff2180c0fddbbcca72e0d03dc1d41584ae9924a283f00000000000000000002bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "224337a2980060d238257a99a3bb353b504f36552f0f2b09fd0f52820d8d6895"
+        },
+        "direct": {
+          "tx": "0300000001eee49e7aeb43dade76a22ff2180c0fddbbcca72e0d03dc1d41584ae9924a283f00000000003200000001bb03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "3b06ba664ea4aa5e9b897580b1e3a26a30a44276850c9be98e237c9d1e7eef87"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "0300000001785ebec8e91f4ee157a7ac3c445bba6dfcdf41dde66e6fdcfe235cc9cbcbe9570000000000d007000002bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "32ce6dc376d9a28b2d50a1acdae47561bab3e9d83cfb9ea7b7bd363a5ff076f7"
+        },
+        "direct": {
+          "tx": "03000000014ceb23073339290f7c2173b0d465b2daf0ad92fd31423271788a9d9a88db3f2d00000000000208000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "e064ea0c9c48395f71856c374195bc7aa0d72367f3d1c8a38467b76c85107b9d"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001785ebec8e91f4ee157a7ac3c445bba6dfcdf41dde66e6fdcfe235cc9cbcbe95700000000000208000001bb03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "23f11eac7d53fcf4f41b34bdeeca0dceb6bdb95317b10989ec23feccc0ea677a"
+        }
+      }
+    },
+    {
+      "name": "plain, value one above the fee",
+      "network": "mainnet",
+      "kind": "plain",
+      "value": 956,
+      "oldSequence": 2000,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002bc03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "0300000001d6dd9bb72793c067e406f5d9d1bdc62cade865cdde091282ee8af2dadf6d64900000000000d007000002bc03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "0300000001d6dd9bb72793c067e406f5d9d1bdc62cade865cdde091282ee8af2dadf6d6490000000000002080000010100000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001b9d74b5d7578a837f8c4b0ff10e611dd643be471cc5c5ef5866fd2a81b0f92d800000000006c07000002bc03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "63a2fc7558398ad2ae800c1bd92bef2b6cfac54b8f5ff81babd51c8b86188eda"
+        },
+        "direct": {
+          "tx": "0300000001916e1663bd644e1920363ce77e1c6d93b462a455a35dce86b47029982420320e00000000009e070000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "02f6eb071f73020c38dd904e77212c7a544e2ceec2cfb7ab3e629306f84843bb"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001b9d74b5d7578a837f8c4b0ff10e611dd643be471cc5c5ef5866fd2a81b0f92d800000000009e070000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "52ad6b6357ae86453234171f52116fccc341a2633a6416c5e214e25ec87f1801"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "0300000001d6dd9bb72793c067e406f5d9d1bdc62cade865cdde091282ee8af2dadf6d649000000000006c07000002bc03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "0be8e1f9f9f9c4e0a20a62b4639b09bff34f8de3c93c4994e755f01f5816fc5a"
+        },
+        "direct": {
+          "tx": "0300000001d6dd9bb72793c067e406f5d9d1bdc62cade865cdde091282ee8af2dadf6d649000000000009e070000010100000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "5b17ac2b88b1f987caa8458153d733607b70127439e6a7152a689e6aa3ea506c"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "03000000011b98efeba804b7d8d86d3511adffe85e41e34dc3beee98e56789e1780d846a8d0000000000d007000002bc03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "0aace0f997be6f835ca6d1afd40ea0f3e42e5c87a3f430119742f23bfe78598e"
+        },
+        "direct": {
+          "tx": "0300000001b6fb2f0ab41de3c917f78c187cc418d6be39e07ed1d1d9f4d9628725455ba950000000000002080000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "996c50441a57181ae3ede867287a6c4c2a2bf517296390311008c92d6d8c438d"
+        },
+        "directFromCpfp": {
+          "tx": "03000000011b98efeba804b7d8d86d3511adffe85e41e34dc3beee98e56789e1780d846a8d000000000002080000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "206689c4f3f0798e9f4e4c0bf9d5abefdb3a24caa783fb186aa8f592ddebd9cf"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001b9d74b5d7578a837f8c4b0ff10e611dd643be471cc5c5ef5866fd2a81b0f92d800000000000000000002bc03000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "e8de69dc68c74432b5a62c473b0c9f793f54e87adcbccb60e6e3d18f0333192c"
+        },
+        "direct": {
+          "tx": "0300000001b9d74b5d7578a837f8c4b0ff10e611dd643be471cc5c5ef5866fd2a81b0f92d8000000000032000000010100000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "11bbbcb2f25d00056a28fd201636c1523c8ba10e5355551f200835b05c17ac5b"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "030000000186a9d8708af13beb19c8b060901c074416fa4ae7b2e360bb8dab402204690dd20000000000d007000002bc03000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "1ff0a881ed898388366cb65fc418e369e832cdc0b5951cd792caec15b14214de"
+        },
+        "direct": {
+          "tx": "0300000001d865f4ebbea0c42ea73e70a21cf26c97a600611667a607efd8c7b991189a136c000000000002080000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "6d2655f45c24c5d73fa20af364cb43702340de2c6574a3531a8ca89b379d2959"
+        },
+        "directFromCpfp": {
+          "tx": "030000000186a9d8708af13beb19c8b060901c074416fa4ae7b2e360bb8dab402204690dd2000000000002080000010100000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "5afe39546733e439af073d3e7594a598064e85461da7f6a98c05dc9058c37653"
+        }
+      }
+    },
+    {
+      "name": "plain, last step of the timelock",
+      "network": "mainnet",
+      "kind": "plain",
+      "value": 8,
+      "oldSequence": 100,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": null,
+      "parentTx": "03000000010101010101010101010101010101010101010101010101010101010101010101000000000000000000020800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "03000000012df14c1f6eed9e7957927170443e845c91524028adc38645175fe302933dcf790000000000d0070000020800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "03000000012df14c1f6eed9e7957927170443e845c91524028adc38645175fe302933dcf79000000000002080000010800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001980e6d07111ef3beadc97a91e4d6692cd01d433150a8273fae77775b6e8788e0000000000000000000020800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "d269073e072cbdaf22c09753a478e7341f07f9c4fb1392681c0e65483c25f3a5"
+        },
+        "direct": {
+          "tx": "03000000011ff6a81f2baa9571c4b0ff3038100a9ba15cfdc37f67bf9a51afe846a94e0179000000000032000000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "82bfb3d0aea89c13bc7ddd09bece12bc94305c99521208caf4b3598c0927c414"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001980e6d07111ef3beadc97a91e4d6692cd01d433150a8273fae77775b6e8788e0000000000032000000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "e82d2e8d5133d3d2ab4b824bd6dfd5a899a913e0c963fa6dd8c3f1b115ad79e0"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "03000000012df14c1f6eed9e7957927170443e845c91524028adc38645175fe302933dcf7900000000006c070000020800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "b035712b2f0d712e329dcf0989642988744355e729714a99153b25ce51ba4e33"
+        },
+        "direct": {
+          "tx": "03000000012df14c1f6eed9e7957927170443e845c91524028adc38645175fe302933dcf7900000000009e070000010800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "6bcc6366d3699c8e63d4ba527df7c03f450929bb52e571ed8ef6b7958d2b30eb"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001a64211b59db8cf5dc76d40708b26d1a547da9b80e048a3ad33f1b5e060e3df3e0000000000d0070000020800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "5ee716f63436d7413ea520ae5b0cfaccfb51c8cb73b1f6a3cfeebb2d03660252"
+        },
+        "direct": {
+          "tx": "030000000109d732834ff1063fbcb68ab5b43310571e8442eb05a3ce8674131d239a9b8402000000000002080000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "4050c0d505dfc1d2a3b1e9e07babb8ff1f4537c24a92e418e5f88a7179808ef9"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001a64211b59db8cf5dc76d40708b26d1a547da9b80e048a3ad33f1b5e060e3df3e000000000002080000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "4bea02b33edd4e48d500620c2509acc49a2657ea7abe47553b51fa89d311d82d"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001980e6d07111ef3beadc97a91e4d6692cd01d433150a8273fae77775b6e8788e0000000000000000000020800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "7db469a3a3f022f4b9be9f1637eec2791db63de4e00ef1a086ae78dc8e91f8ed"
+        },
+        "direct": {
+          "tx": "0300000001980e6d07111ef3beadc97a91e4d6692cd01d433150a8273fae77775b6e8788e0000000000032000000010800000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "afde46a2196a9569a7ccd6467ef491683372fb94cfd6522ce630e9f5f648ba04"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "030000000166ba17dd39d09e5179b2a1dd17ad5415cd58b27212410507a9f2fac2643f733a0000000000d0070000020800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "40abd9f2ac4bdd55350344ccd61333ef4be32308f4b7d7f48f037b576f46a9fc"
+        },
+        "direct": {
+          "tx": "0300000001958a2cb35bccd611f3d2b6c2f809d6066220d46993afd2fd5b05b42271ace899000000000002080000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "a146a364a686882525c769559e0bdcce07e625bfdcc0213c3eeaa86b8afecab2"
+        },
+        "directFromCpfp": {
+          "tx": "030000000166ba17dd39d09e5179b2a1dd17ad5415cd58b27212410507a9f2fac2643f733a000000000002080000010800000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "a01d31b14bf58029188459f53865a23a29a6de4c9782d8e123435f750e062c5f"
+        }
+      }
+    },
+    {
+      "name": "htlc, with direct tx",
+      "network": "mainnet",
+      "kind": "htlc",
+      "value": 100000,
+      "oldSequence": 2000,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": "055dbaef30aef0941b68390c9bb577a261e39982aa22581ddcf60d6fcb6dd466",
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa0000000000d007000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000000208000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d40000000000b207000002a0860100000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000000000000451024e7300000000",
+          "sighash": "59af505a53b8b51b1ce280bfddd82a648eb12268e0ce03d965f256a2e3dd6a1b"
+        },
+        "direct": {
+          "tx": "0300000001ecf08bcb67d42e0a8022bb16033f54ec127ff59773a34a3976b61077276628250000000000c1070000012a7f0100000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "9e1f6fe0938afe8e2552356b4e933131e00ffc7fe7cf2e85ae0153710b3cc437"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d40000000000c107000001e5820100000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "1408df0b76feabfa7bfc06ca1c77dbed735efb9e97c31ff851c296b85e7a0fc2"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000006c07000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "3375f530e6d492a6f425a1348cf16345fd87da97f9ccc50d417c6db84816b363"
+        },
+        "direct": {
+          "tx": "030000000169f2084bb3014ed8bc3a1433a43e07842e2f0a3dbc8fc96668b59f70ba92f5fa00000000009e07000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "53834c747a495e803ab4ea99357cbcf78654c6ae8d25de802b172dd4c4f7fc31"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf0000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "62d16028f6b198cbe01e128d1d0d4a809cdfa252bd05b2712ce67e5d6bae9959"
+        },
+        "direct": {
+          "tx": "030000000145d5220aa0984a779ac1358b1a4f7fe369b33172368daec4c93b12a9c3d3a9c9000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c2d94164a6e9c19c09a295af40992564a41676db16f191e1041e52e52077b7e7"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001df401fa06eab0c2c983add20cb254a308a979dbd024ff21959ae805a8783ecbf00000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "ef3205cc7b5f20806d628b8545fb7c7ed2523cc51ba69693f65f68bc7a988c73"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000000000000002a086010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "517c1d652ef7e95154402f4e2eee00a487ad020c4152979bbf616930b6c2078e"
+        },
+        "direct": {
+          "tx": "0300000001cef57f15bd069c6ab1c9aa45483ef03a8b2513bc10d84a2e9eae20fa826ff5d400000000003200000001e582010000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "18779cbf4eeeba17cfc7093761d28e7977f7be09f9c2ddf20e78e3bbf3d5d075"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de0740000000000d007000002a086010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "d6dedffb982ebd886555b8e7dd2afc51c6c087f7294dee42f12582cdbe65b709"
+        },
+        "direct": {
+          "tx": "03000000013a90ad429df1eeca2346dd25ac234a0e9e417f5aef462776745305f755dc2ba7000000000002080000012a7f010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "c0b5f8aa4b1fe34d8e552cbe1c5c2e5b0cd8d96cb2bc9c07f71d72f84236d1e7"
+        },
+        "directFromCpfp": {
+          "tx": "03000000017209962ea50ccdf2239819656f154af3639395cd98caeddaf47f2ebb852de07400000000000208000001e582010000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d05b8f76a537843d0d96be1a3bc0e23acd7ee36c521186d2658741f357f186a2"
+        }
+      }
+    },
+    {
+      "name": "htlc, without direct tx",
+      "network": "mainnet",
+      "kind": "htlc",
+      "value": 2048,
+      "oldSequence": 1700,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": "055dbaef30aef0941b68390c9bb577a261e39982aa22581ddcf60d6fcb6dd466",
+      "parentTx": "03000000010101010101010101010101010101010101010101010101010101010101010101000000000000000000020008000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000131a28fc1fb7759aac485e1de68bfab07522a7e44c31a620431541d91265b975c0000000000d0070000020008000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": null,
+      "refunds": {
+        "cpfp": {
+          "tx": "030000000179e511c04e449c8ed87c07c31314999f1e41d93c6f11c69d964d468efc8cf50f0000000000860600000200080000000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000000000000451024e7300000000",
+          "sighash": "fb8351146ab83c24852b03f2220339974e1a9e47465de7293c24062f334a5d76"
+        },
+        "direct": null,
+        "directFromCpfp": {
+          "tx": "030000000179e511c04e449c8ed87c07c31314999f1e41d93c6f11c69d964d468efc8cf50f0000000000950600000145040000000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "818bac602d02774e8f5fce129b0f0886cc6170324d46eb00ef4a4f0a4783f6f8"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000131a28fc1fb7759aac485e1de68bfab07522a7e44c31a620431541d91265b975c00000000006c070000020008000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "1380d6081e9a1d075e90e586e6c01b8c403b3fbab0b425c18b26db093b4b255e"
+        },
+        "direct": {
+          "tx": "030000000131a28fc1fb7759aac485e1de68bfab07522a7e44c31a620431541d91265b975c00000000009e070000014504000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "c2e018eb7e680204c8e105bbda142863b1299f89d2ec0cfe76bfb105ced8d704"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001145e04f65b002ae206edc41be91e1086b2885bc0d5ac4b5415a39bd5d6e2ffa30000000000d0070000020008000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "b20422f17ec0be83a3310f8b42c96133d1f704f2808691cac86c4b833f1af8b3"
+        },
+        "direct": {
+          "tx": "030000000151c8b0c2e9022744377ae00347b168496583aba309b525dc59f07aebd6a25dca000000000002080000018a00000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "5e537a0d4bd49bd9438e66edde4d3e9c147f46ff71d3058399b68074fa504b67"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001145e04f65b002ae206edc41be91e1086b2885bc0d5ac4b5415a39bd5d6e2ffa3000000000002080000014504000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "5b6f23ffbe6d39f0323314d076d58ea4df23f37f161746125f484f6690c1d949"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "030000000179e511c04e449c8ed87c07c31314999f1e41d93c6f11c69d964d468efc8cf50f000000000000000000020008000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "011edb3896c8d29416ce7ccb96933bae84b1d4c0a926ea2bcccd334d5d5d4328"
+        },
+        "direct": {
+          "tx": "030000000179e511c04e449c8ed87c07c31314999f1e41d93c6f11c69d964d468efc8cf50f000000000032000000014504000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "760538457f42f06b3f9b56176ee1b3947319005701cc621632c603df2bc6a840"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "0300000001cf7f36df43a142b530ae01f917e3da2069607871dfe3dcaa87827ebf12fce0cb0000000000d0070000020008000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "9851812704a24409a3d7664fd1d8166321166573d0e8a7ed899fe8b549ea380f"
+        },
+        "direct": {
+          "tx": "0300000001f54648cfcbb9a8ad299827e0eb14b235c87854ae5a0412a762016657b9242a85000000000002080000018a00000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d73d7c8ed12d867e89d13c5cf835a6183a86dea58383a4f8c9eae797adadc4e3"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001cf7f36df43a142b530ae01f917e3da2069607871dfe3dcaa87827ebf12fce0cb000000000002080000014504000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "ff4f4042f2098068170ee6c317da6d2c9e86684933563ffd936dc23ea3070414"
+        }
+      }
+    },
+    {
+      "name": "htlc, regtest, spark sequence flag",
+      "network": "regtest",
+      "kind": "htlc",
+      "value": 1000000,
+      "oldSequence": 1073742124,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": "055dbaef30aef0941b68390c9bb577a261e39982aa22581ddcf60d6fcb6dd466",
+      "parentTx": "030000000101010101010101010101010101010101010101010101010101010101010101010000000000000000000240420f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "030000000164f648b18b37d5e07e7edafcbcb2b8940823ec01263c60eccdc211eb1f05d3010000000000d00700000240420f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "030000000164f648b18b37d5e07e7edafcbcb2b8940823ec01263c60eccdc211eb1f05d30100000000000208000001853e0f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "03000000010587bfb738dbfff5f6ec90de3dae5dc5efdd877a43ca6eb711d35b46f6240bd800000000000e0100400240420f00000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000000000000451024e7300000000",
+          "sighash": "f3334c9399a7204f0b93a827bb58809a54b0583eb7d039dd02448e487b8c0f65"
+        },
+        "direct": {
+          "tx": "0300000001e25fe3213e01532dede36349827a9251e8d05611b70de3c94f34ecd2a24eb2b700000000001d01004001ca3a0f00000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "a05fcd2580110651fb3674466be563a98703820f919500a38bab07bf4bcd973e"
+        },
+        "directFromCpfp": {
+          "tx": "03000000010587bfb738dbfff5f6ec90de3dae5dc5efdd877a43ca6eb711d35b46f6240bd800000000001d01004001853e0f00000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "f19a866408f5bc9e18ab48f5198282353ac67aa6aff2253f7d11c32e74993c21"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "030000000164f648b18b37d5e07e7edafcbcb2b8940823ec01263c60eccdc211eb1f05d30100000000006c0700000240420f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "dfcf7cbb1b89890ab2f0516a9fd71c49ac3fa6366e838ed23a41b7adb2f1592a"
+        },
+        "direct": {
+          "tx": "030000000164f648b18b37d5e07e7edafcbcb2b8940823ec01263c60eccdc211eb1f05d30100000000009e07000001853e0f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "df4ca7a99cc92f9fe0dc24ad288c5cdfd30ca64039078a7b39546e29d8cec0d4"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "0300000001f78d141435bcc5b36e58babdd68e3f7ff162a30e7c37191cf130e9488727085d0000000000d00700000240420f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "a662c185fc78007c2e21f312b72b87317e7bf1da64ce758e86c52480e2ba5637"
+        },
+        "direct": {
+          "tx": "03000000015dbffa5a03cb9667fb0cd1a35062f13f57c5d593c9126e95e9c9053b1f6d7bfd00000000000208000001ca3a0f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d56519503b73eaec490c7e56aa9f75b61fd2573b267fcabc49d5768492df22a6"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001f78d141435bcc5b36e58babdd68e3f7ff162a30e7c37191cf130e9488727085d00000000000208000001853e0f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "d4395cf6c712e9463b721fba2b196aeb603371c2b75c8f1d12bf2ac010151877"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "03000000010587bfb738dbfff5f6ec90de3dae5dc5efdd877a43ca6eb711d35b46f6240bd80000000000000000000240420f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "48a28661dd5f8db58924e1bbb59ff82f2f3f446baf903e8c3ab934b9685aebaa"
+        },
+        "direct": {
+          "tx": "03000000010587bfb738dbfff5f6ec90de3dae5dc5efdd877a43ca6eb711d35b46f6240bd800000000003200000001853e0f0000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "7ea5390fd9d01d90723d74417aec3e40a5ad955e379a2d03bc6660239908550b"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "03000000015c93a9c39f534c31d91b72eddb3fbbde71b7da114dfff000daf7fbed7e6b16f30000000000d00700000240420f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "8f16326700aa7eec2531a3e2134b2c2834b92c8e99a0537892bf6c9888f252e1"
+        },
+        "direct": {
+          "tx": "0300000001331898249f4945e9d24053695cec72add7a2b6040f0dce76adf846b7cbc4f01400000000000208000001ca3a0f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "259a577d1bdc423d68da04fcc85974f27384d8d8e6b8c1249316483eae66161c"
+        },
+        "directFromCpfp": {
+          "tx": "03000000015c93a9c39f534c31d91b72eddb3fbbde71b7da114dfff000daf7fbed7e6b16f300000000000208000001853e0f0000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "27aa7467064def91deb106793f1b41ea68356eb0089cb6109fcd49a19729995c"
+        }
+      }
+    },
+    {
+      "name": "htlc, value below the fee",
+      "network": "mainnet",
+      "kind": "htlc",
+      "value": 500,
+      "oldSequence": 2000,
+      "verifyingKey": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+      "receiverKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "identityKey": "0256b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+      "paymentHash": "055dbaef30aef0941b68390c9bb577a261e39982aa22581ddcf60d6fcb6dd466",
+      "parentTx": "0300000001010101010101010101010101010101010101010101010101010101010101010100000000000000000002f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "nodeTx": "0300000001a096fb68f6756c659629dd978dc38dc3872c954675173fa8f11891210e4573970000000000d007000002f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+      "directTx": "0300000001a096fb68f6756c659629dd978dc38dc3872c954675173fa8f11891210e45739700000000000208000001f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+      "refunds": {
+        "cpfp": {
+          "tx": "030000000175b0f1e24c5d1a3c19a42cfa044fd0235def57f060277536cdc4cd0d87b56a230000000000b207000002f4010000000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000000000000451024e7300000000",
+          "sighash": "9c8b495d1b0ba78066430c577bdad8384f3151d369d82ce6afeab435c28e6547"
+        },
+        "direct": {
+          "tx": "0300000001202889c867d42df5ce74d440625b290568e8dd62f5010a946450262580e8feb20000000000c107000001f4010000000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "5c7535089c15c73242c2e7b4690094a42c9088bc94251730d979bc9c42c5c19e"
+        },
+        "directFromCpfp": {
+          "tx": "030000000175b0f1e24c5d1a3c19a42cfa044fd0235def57f060277536cdc4cd0d87b56a230000000000c107000001f4010000000000002251203bc2c4b71708a553cc890c93520d15ec17f4ecfc0ff0d2d161718312d49fb6e200000000",
+          "sighash": "554d333cf800363a20b2068da296aff086e15eacbbf63cc5f21f009d60575ebf"
+        }
+      },
+      "renewedNode": {
+        "cpfp": {
+          "tx": "0300000001a096fb68f6756c659629dd978dc38dc3872c954675173fa8f11891210e45739700000000006c07000002f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "4bd86eb5ce15bacf98778db0b6b8d52c4cd5ce37d2d9bd9190c348961054696e"
+        },
+        "direct": {
+          "tx": "0300000001a096fb68f6756c659629dd978dc38dc3872c954675173fa8f11891210e45739700000000009e07000001f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "27d860b5c2b34b0855e4f8cc662ab003e1b51a7770a7d1512ed1854e7511dffc"
+        }
+      },
+      "renewedRefunds": {
+        "cpfp": {
+          "tx": "030000000189f385ed6c464556ee9339f113355e7182a2fe3f8e465f24d2f048a30a5e7e7f0000000000d007000002f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "7c96b566704161fc71e9ab773e2c830525b8b1a697928cd22c37af6e27ac0893"
+        },
+        "direct": {
+          "tx": "03000000019ee1e2af845cdddae0d517c0961f3eae3cd4cd91e2521c8d50b922d47ae9bf1200000000000208000001f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "251f3f7118c19ecd213f653ff34bef7cd82117fe749034568dd3956ad78d202c"
+        },
+        "directFromCpfp": {
+          "tx": "030000000189f385ed6c464556ee9339f113355e7182a2fe3f8e465f24d2f048a30a5e7e7f00000000000208000001f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "2da5d16af34418002a0bbedca9e4723abe6b5e2ec90778221128cf3987b3612d"
+        }
+      },
+      "zeroNode": {
+        "cpfp": {
+          "tx": "030000000175b0f1e24c5d1a3c19a42cfa044fd0235def57f060277536cdc4cd0d87b56a2300000000000000000002f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000000000000451024e7300000000",
+          "sighash": "57f7109292b62f6027b7124f73a0a535106d8425b5db533c4e6cffe4eb0f15a0"
+        },
+        "direct": {
+          "tx": "030000000175b0f1e24c5d1a3c19a42cfa044fd0235def57f060277536cdc4cd0d87b56a2300000000003200000001f401000000000000225120d3a0d82bbfae272329e54e3b3410efc98646eaf06b7b6bf7cadceee05ba1447e00000000",
+          "sighash": "f26e48a56b8f4a2f32e232a3e4dc2502d9da28192138c4d07d18683e0f15cc6d"
+        }
+      },
+      "zeroRefunds": {
+        "cpfp": {
+          "tx": "0300000001524b0a4c33b18d44abcd47f4f7848c3a4d36160a80cf8b4ad6eab42cfd7f56a20000000000d007000002f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000000000000451024e7300000000",
+          "sighash": "bdda1fdd64fdc9fe6698641a50d3c723afc1f7498757836fd4c7eb250e60dcce"
+        },
+        "direct": {
+          "tx": "03000000014b96614de03860f4eb653036d096d1d54633ed9202083337bba81fc28aae28eb00000000000208000001f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "333e27e011aec845bdd7bef7174d755b057fabe247309bef0c4360b8b6ba43ec"
+        },
+        "directFromCpfp": {
+          "tx": "0300000001524b0a4c33b18d44abcd47f4f7848c3a4d36160a80cf8b4ad6eab42cfd7f56a200000000000208000001f401000000000000225120752325a3227b93a2cdfa4e2e17e176a9f4a789b0c4c723df373e9c4b04bb629e00000000",
+          "sighash": "07c466c859db92a61d013076cccfc53d6f7f768393e63066b4cfbfded4ee6fe3"
+        }
+      }
+    }
+  ]
+}

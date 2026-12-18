@@ -18,6 +18,7 @@ import {
   KAT_MNEMONIC,
   katKeys,
   OTHER_IDENTITY,
+  OPERATOR_RECIPIENTS,
 } from './fake-signers';
 
 // The real package is never loaded here; the shared loader's default import resolves to this mock.
@@ -122,7 +123,13 @@ describe('SparkDeviceSigner', () => {
       await expect(signer.call('breez', method, ["m/138'/0"])).resolves.toEqual({ bytes: [4] });
       expect(signers.breezSigner[method]).toHaveBeenCalledWith("m/138'/0");
     }
-    const request = { transferId: 't', receiverPublicKey: [2], leaves: [], operatorRecipients: [], threshold: 2 };
+    const request = {
+      transferId: 't',
+      receiverPublicKey: [2],
+      leaves: [],
+      operatorRecipients: OPERATOR_RECIPIENTS,
+      threshold: 2,
+    };
     await signer.prepareTransfer(request);
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenLastCalledWith(request);
     // `this` is the SDK handle, as the WebAssembly bindings need it.
@@ -188,7 +195,7 @@ describe('SparkDeviceSigner', () => {
 describe('Spark identity known-answer vectors', () => {
   it('pins the Breez SDK version the vectors were generated with', () => {
     const generatedWith = (fixture.provenance.libraries as Record<string, string>)[SDK];
-    expect(generatedWith).toBe('0.27.2');
+    expect(generatedWith).toBe('0.28.3');
     expect((walletPackage.dependencies as Record<string, string>)[SDK]).toBe(generatedWith);
   });
 

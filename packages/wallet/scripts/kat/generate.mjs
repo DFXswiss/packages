@@ -138,8 +138,8 @@ function withChecksum(descriptor) {
   return `${descriptor}#${suffix}`;
 }
 
-function sparkAddressViaBech32(publicKey) {
-  return bech32m.encode('spark', bech32m.toWords(Buffer.concat([Buffer.from([0x0a, 0x21]), publicKey])), 1024);
+function sparkAddressViaBech32(publicKey, hrp = 'spark') {
+  return bech32m.encode(hrp, bech32m.toWords(Buffer.concat([Buffer.from([0x0a, 0x21]), publicKey])), 1024);
 }
 
 function d31Digest(message) {
@@ -175,8 +175,10 @@ function bip137Sign(message, privateKey, address) {
 // ---------------------------------------------------------------------------------------------------------------
 // Vector computation
 
-async function sparkIdentityFromBreez(mnemonic) {
-  const signers = defaultExternalSigners(mnemonic, null, 'mainnet', SPARK_ACCOUNT);
+const SPARK_REGTEST_HRP = 'sparkrt';
+
+async function sparkIdentityFromBreez(mnemonic, network = 'mainnet') {
+  const signers = defaultExternalSigners(mnemonic, null, network, SPARK_ACCOUNT);
   try {
     return Buffer.from((await signers.sparkSigner.getIdentityPublicKey()).bytes);
   } finally {
@@ -238,6 +240,21 @@ async function vector({ name, prfOutput }) {
   assertEqual(sparkAddressViaBech32(identity), sparkAddress, `${name}: spark1 via bech32`);
   assertEqual(decodeSparkAddress(sparkAddress, 'MAINNET').identityPublicKey, hex(identity), `${name}: spark1 decode`);
 
+  // Regtest: the same identity key (account 1), another address prefix.
+  assertEqual(
+    hex(await sparkIdentityFromBreez(mnemonic, 'regtest')),
+    hex(identity),
+    `${name}: Breez account 1 identity on regtest`,
+  );
+  const sparkRegtestAddress = encodeSparkAddress({ identityPublicKey: hex(identity), network: 'REGTEST' });
+  assertEqual(sparkAddressViaBech32(identity, SPARK_REGTEST_HRP), sparkRegtestAddress, `${name}: sparkrt1 via bech32`);
+  assertEqual(
+    decodeSparkAddress(sparkRegtestAddress, 'REGTEST').identityPublicKey,
+    hex(identity),
+    `${name}: sparkrt1 decode`,
+  );
+  assertEqual(sparkRegtestAddress.length, 70, `${name}: sparkrt1 length`);
+
   const login = {};
   for (const [env, prefix] of Object.entries(LOGIN_PREFIXES)) {
     const btcNetwork = env === 'prd' ? 'mainnet' : 'testnet4';
@@ -273,6 +290,7 @@ async function vector({ name, prfOutput }) {
       identityPublicKey: hex(identity),
       payload: `0a21${hex(identity)}`,
       address: sparkAddress,
+      regtest: { address: sparkRegtestAddress },
     },
     login,
   };
@@ -467,6 +485,8 @@ const fixture = {
       evm: 'ethers HDNodeWallet',
       spark:
         "Breez SDK Spark defaultExternalSigners(mnemonic, null, \"mainnet\", 1) = bip32 m/8797555'/1'/0'; address by Spark SDK encodeSparkAddress, cross-checked with bech32",
+      sparkRegtest:
+        'Breez SDK Spark defaultExternalSigners(mnemonic, null, "regtest", 1) gives the same identity; address by Spark SDK encodeSparkAddress with network REGTEST, cross-checked with bech32 (HRP sparkrt)',
       signatures: 'ethers signMessage (EVM), bitcoinjs-message (BIP-137), ethers keccak256 + tiny-secp256k1 sign (D31)',
     },
   },

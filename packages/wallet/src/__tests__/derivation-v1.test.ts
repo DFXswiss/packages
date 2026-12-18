@@ -19,7 +19,7 @@ import { WalletError } from '../util/errors';
  * SHA-256 of the canonical fixture (sorted keys, no whitespace), as printed by `scripts/kat/generate.mjs`.
  * Pinned on purpose: changing the fixture requires regenerating it AND updating this constant.
  */
-const FIXTURE_SHA256 = '7f96779e31100861e1c2b325089ebf120182a3106ae5150a07cc82fa3f0ecd80';
+const FIXTURE_SHA256 = '76dcf5e1c8592e3d388123f829ecf08a92be3e766e36e0919412e972c1d88cf1';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
