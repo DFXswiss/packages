@@ -55,6 +55,30 @@ printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`). `down` s
 database container, runs `../explorer/run-explorer.sh down` and deletes the state directory; the evidence directory
 stays. The build cache of the patched node (`WAYSTONE_CORE_DIR`, see `../regtest-node`) stays as well.
 
+## Contract test
+
+```bash
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up --services-only   # node, Postgres, wallet-api, sync
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh contract
+```
+
+[`contract.mjs`](contract.mjs) (node:test) checks the request/response contract of the live path between the packed
+`@dfx.swiss/core` (`WalletApi`) and `@dfx.swiss/wallet` (`WaystoneLiveWallet`) of this branch and the real wallet-api of
+its branch (live routes, Postgres, the sync service, the patched node), without app or browser, so that a drift such as
+a missing field of an answer fails in minutes. Accounts are registered through wallet-api's real passkey ceremony with a
+software passkey ([`lib/soft-passkey.mjs`](lib/soft-passkey.mjs): P-256, attestation `none`, origin
+`http://localhost:3001`). For each key type: `address()` answers exactly the address, scriptPubKey and key type the
+client computed; faucet to `paid`; every field and type of the account answer ([`lib/account-shape.mjs`](lib/account-shape.mjs));
+a payment to `confirmed` with txid and block hash; and the mapping of the real server's refusals by `WaystoneLiveWallet`:
+`WaystoneAddressMissing` (faucet before the address) → `waystone-live-no-address`, `WaystoneDestinationInvalid` →
+`waystone-live-destination-invalid`, `WaystoneAmountInvalid` below 1000 and above the maximum →
+`waystone-live-amount-invalid`, `WaystonePrepareNotFound` → `waystone-live-prepare-expired`, a replayed submit `409
+WaystonePrepareUsed` → `waystone-live-prepare-used`, `409 WaystoneUtxoLocked` → `waystone-live-utxo-locked`, the third
+faucet request `429 WaystoneFaucetLimited` with `retryAfter` → `waystone-faucet-limited`. With the full stack (`up`) one
+case runs through front-api. `up --services-only` skips front-api, the app and the explorer: it starts the patched node
+alone, as the explorer would (same user, firewall rule, data directory and flags). `test` runs the contract test first
+and starts the browser suite only when it passed. Its report: `contract.junit.xml` in the evidence directory.
+
 ## The spec
 
 `test` copies [`waystone-live.spec.ts`](waystone-live.spec.ts), its configuration and `lib/` into the harness copy of

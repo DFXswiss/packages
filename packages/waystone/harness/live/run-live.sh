@@ -42,6 +42,7 @@ RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 RUST_TOOLCHAIN=1.84
 PG_CONTAINER=waystone-live-db
 LOOPBACK_ONLY="${HERE}/lib/loopback-only.cjs"
+CORE_BUILD_BIN="${WAYSTONE_CORE_DIR:-${HOME}/.cache/dfx-waystone-core}/bitcoin-31.3/build/bin"
 
 # The ports of lib/contract.mjs (PORTS); test/run-live.test.mjs checks that both agree.
 FRONT_API_PORT=3000
@@ -70,7 +71,7 @@ die() {
 as_explorer() { runuser -u "${EXPLORER_USER}" -- "$@"; }
 
 usage() {
-  echo "usage: run-live.sh up|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
+  echo "usage: run-live.sh up [--services-only]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off" >&2
   exit 2
 }
 
@@ -220,6 +221,30 @@ explorer_up() {
   echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
 }
 
+# `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
+# (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
+# the node controls and ../explorer/run-explorer.sh down work on it unchanged.
+bare_node_up() {
+  if [[ -x "${EXPLORER_STATE}/bin/bitcoin-cli" ]] && as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest \
+    -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
+    log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
+  else
+    WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/regtest-node/run.sh" build
+    id "${EXPLORER_USER}" >/dev/null 2>&1 ||
+      useradd --system --home-dir "${EXPLORER_STATE}" --shell /usr/sbin/nologin "${EXPLORER_USER}"
+    command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
+    for tool in iptables ip6tables; do
+      "${tool}" -C OUTPUT -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT 2>/dev/null ||
+        "${tool}" -I OUTPUT 1 -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT
+    done
+    mkdir -p "${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"
+    install -m 0755 "${CORE_BUILD_BIN}/bitcoind" "${CORE_BUILD_BIN}/bitcoin-cli" "${EXPLORER_STATE}/bin/"
+    chown -R "${EXPLORER_USER}" "${EXPLORER_STATE}"
+    node_control start
+  fi
+  echo "${NODE_PORT} ${EXPLORER_STATE}/node/regtest/.cookie" >"${RUN}/node-target"
+}
+
 database_up() {
   log "Postgres ${PG_IMAGE} on 127.0.0.1:${PG_PORT}"
   mkdir -p "${STATE}/db-init"
@@ -315,8 +340,10 @@ pids() {
 
 check() {
   log "listeners (loopback only)"
-  local ports="${FRONT_API_PORT},${APP_PORT},${WALLET_API_PORT},${SYNC_HEALTH_PORT},${BACKEND_STUB_PORT},${PG_PORT}"
-  ports+=",${EXPLORER_PORT},${NODE_PORT}"
+  local ports="${WALLET_API_PORT},${SYNC_HEALTH_PORT},${PG_PORT},${NODE_PORT}"
+  if [[ "$(cat "${RUN}/mode" 2>/dev/null)" != "services" ]]; then
+    ports+=",${FRONT_API_PORT},${APP_PORT},${BACKEND_STUB_PORT},${EXPLORER_PORT}"
+  fi
   ss -ltnpH | node "${HERE}/lib/listeners.mjs" "${ports}" "$(pids)"
 }
 
@@ -335,21 +362,52 @@ commits_json() {
 # ---------------------------------------------------------------------------------------------------------------------
 
 up() {
+  local mode=full
+  case "${1:-}" in
+    "") ;;
+    --services-only) mode=services ;;
+    *) usage ;;
+  esac
   preflight
   secrets
+  echo "${mode}" >"${RUN}/mode"
   build_packages
-  explorer_up
+  if [[ "${mode}" == "services" ]]; then bare_node_up; else explorer_up; fi
   fetch_source wallet-api DFXswiss/wallet-api "${WAYSTONE_WALLET_API_DIR:-}"
-  fetch_source front-api DFXswiss/front-api "${WAYSTONE_FRONT_API_DIR:-}"
-  fetch_source app DFXswiss/app "${WAYSTONE_APP_DIR:-}"
   database_up
   wallet_api_build
   restart_wallet
-  front_api_up
-  app_up
+  if [[ "${mode}" == "full" ]]; then
+    fetch_source front-api DFXswiss/front-api "${WAYSTONE_FRONT_API_DIR:-}"
+    fetch_source app DFXswiss/app "${WAYSTONE_APP_DIR:-}"
+    front_api_up
+    app_up
+  fi
   check
-  touch "${RUN}/up.done"
+  touch "${RUN}/services.done"
+  [[ "${mode}" == "full" ]] && touch "${RUN}/up.done"
   status
+}
+
+# The contract test (contract.mjs): the packed core, wallet and waystone against wallet-api, its sync service, Postgres
+# and the patched node; with the full stack one case also through front-api.
+run_contract() {
+  [[ -f "${RUN}/services.done" ]] || die "run 'up' or 'up --services-only' first"
+  local deps="${STATE}/contract-deps" front="" result=0
+  if [[ ! -d "${deps}/node_modules/@dfx.swiss/wallet" ]]; then
+    mkdir -p "${deps}"
+    echo '{ "private": true }' >"${deps}/package.json"
+    (cd "${deps}" && npm install --no-audit --no-fund --no-package-lock "${STATE}"/packs/dfx.swiss-core-*.tgz \
+      "${STATE}"/packs/dfx.swiss-wallet-*.tgz "${STATE}"/packs/dfx.swiss-waystone-*.tgz >/dev/null)
+  fi
+  [[ "$(cat "${RUN}/mode")" == "full" ]] && front="http://127.0.0.1:${FRONT_API_PORT}"
+  mkdir -p "${EVIDENCE}"
+  log "contract test (packages ${BRANCH} packs <-> wallet-api $(cat "${RUN}/wallet-api.commit"))"
+  WAYSTONE_CONTRACT_DEPS="${deps}" WAYSTONE_CONTRACT_WALLET_API="http://127.0.0.1:${WALLET_API_PORT}" \
+    WAYSTONE_CONTRACT_FRONT_API="${front}" WAYSTONE_CONTRACT_ORIGIN="http://localhost:${APP_PORT}" \
+    node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit \
+    --test-reporter-destination="${EVIDENCE}/contract.junit.xml" "${HERE}/contract.mjs" || result=$?
+  return "${result}"
 }
 
 status() {
@@ -364,6 +422,8 @@ status() {
 
 run_test() {
   [[ -f "${RUN}/up.done" ]] || die "run 'up' first"
+  # Fail fast: the contract between the packages and wallet-api first, the browser only when it holds.
+  run_contract || die "the contract test failed; the browser suite was not started"
   local e2e="${SRC}/app/e2e-stack/waystone-live" result=0
   rm -rf "${e2e}"
   mkdir -p "${e2e}/lib" "${EVIDENCE}"
@@ -479,7 +539,8 @@ down() {
 }
 
 case "${1:-}" in
-  up) up ;;
+  up) up "${2:-}" ;;
+  contract) run_contract ;;
   test) run_test ;;
   down) down ;;
   status) status ;;

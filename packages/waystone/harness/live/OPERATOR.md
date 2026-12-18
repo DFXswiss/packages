@@ -190,11 +190,18 @@ directory, the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand
 Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uninstall -y`). The
 system user `waystone-explorer` stays.
 
-## 11. Integration suite (`test`)
+## 11. Contract test and integration suite (`contract`, `test`)
 
 ```bash
-WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh test
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up --services-only   # lighter: no explorer, front-api, app
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh contract            # minutes, no browser
+WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh test                # contract first, then the browser
 ```
+
+`contract` runs `contract.mjs`: the packed `@dfx.swiss/core` and `@dfx.swiss/wallet` against the real wallet-api, sync
+service, Postgres and patched node, per key type (README.md, "Contract test"); it registers two accounts with a software
+passkey and takes two faucet payments of each (four of the 20 per hour; the e2e suite takes two more). Its report is `contract.junit.xml` in the evidence directory. `test`
+stops when the contract test fails.
 
 Two passkey wallets in two browser contexts; the cases (README.md, "The spec"): `receive-and-faucet`,
 `tampered-signature`, `confirmed-payment`, `replay-submit`, `double-spend-lock`, `node-outage`, `vanilla-node-503`,
