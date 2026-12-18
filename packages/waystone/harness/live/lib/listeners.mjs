@@ -68,6 +68,12 @@ export const GUARDED = Object.freeze([
 ]);
 
 /**
+ * A process name of a GUARDED program: the name itself or the name of one of its threads, `<name>-<thread>` (Node.js
+ * names its main thread `node-MainThread`, which `ss` shows for every Node.js service).
+ */
+export const isGuarded = (name) => GUARDED.some((guarded) => name === guarded || name.startsWith(`${guarded}-`));
+
+/**
  * Every TCP listener and every unconnected UDP socket of `ss -tulnpH` output (IPv4 and IPv6): protocol, host, port and
  * the names and pids of its processes (none for a socket without a process column).
  */
@@ -80,7 +86,12 @@ export function parseMachine(text) {
     if (!((protocol === 'tcp' && state === 'LISTEN') || (protocol === 'udp' && state === 'UNCONN'))) continue;
     const address = parseAddress(columns[4]);
     if (!address) continue;
-    const processes = [...columns.slice(6).join(' ').matchAll(/\("([^"]+)",pid=(\d+)/g)];
+    const processes = [
+      ...columns
+        .slice(6)
+        .join(' ')
+        .matchAll(/\("([^"]+)",pid=(\d+)/g),
+    ];
     sockets.push({
       protocol,
       ...address,
@@ -97,7 +108,7 @@ export function parseMachine(text) {
  */
 export function checkMachine(text) {
   const sockets = parseMachine(text);
-  const guarded = (s) => s.names.some((name) => GUARDED.includes(name));
+  const guarded = (s) => s.names.some(isGuarded);
   return {
     guarded: sockets.filter(guarded),
     violations: sockets.filter((s) => guarded(s) && !isLoopback(s.host)),
