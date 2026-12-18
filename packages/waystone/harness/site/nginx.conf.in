@@ -33,9 +33,11 @@ http {
     add_header X-Content-Type-Options nosniff always;
 
     # No faucet, mining, RPC, wallet or administration path exists: each of them (and the backend's and electrs'
-    # internal routes) is 404 for every method. Regular expressions, checked before the API prefixes below.
-    location ~ ^/(faucet|mine|generate|rpc|wallet|admin|v1)(/|$) { return 404; }
-    location ~ ^/api/(v1/)?(faucet|mine|generate|rpc|wallet|admin|internal|services)(/|$) { return 404; }
+    # internal routes) is 404 for every method. Regular expressions, checked before the API prefixes below. The
+    # producer's private submission queue (127.0.0.1:4084, reached only through the operator's tunnel) is never proxied:
+    # /v1/submit is closed by the first line, /submit and /api/(v1/)submit by both.
+    location ~ ^/(faucet|mine|generate|rpc|wallet|admin|submit|v1)(/|$) { return 404; }
+    location ~ ^/api/(v1/)?(faucet|mine|generate|rpc|wallet|admin|internal|services|submit)(/|$) { return 404; }
     # Backend routes that proxy to the upstream's external data server (about page), and the mining, statistics,
     # lightning and acceleration routes (closed as on Mutinynet).
     location ~ ^/api/v1/(donations|contributors|translators|mining|statistics|lightning|accelerations)(/|$) { return 404; }

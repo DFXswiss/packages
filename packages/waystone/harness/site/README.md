@@ -15,7 +15,9 @@ signed. Test coins exist only
    loopback RPC (cookie, root), which nginx does not expose (the regtest-node scenario during `up`, `smoke` for its own
    relay test), and
 2. in the authenticated private regtest workflow of the DFX wallet: the wallet-api live faucet behind a passkey session
-   with per-account limits (a separate DFX service, see [`../live`](../live/README.md)).
+   with per-account limits (a separate DFX service, see [`../live`](../live/README.md)), and
+3. for the operator of a DEV install: one producer coinbase to one disposable test address, requested as root on the
+   machine (`site.mjs fund`, see "Private submission queue"); there is no HTTP route for it.
 
 ## Run
 
@@ -96,12 +98,12 @@ is refused with 403, and no service user of the site can read it.
 | `/node/`                       | build and connect a compatible node; the patch file                                                                                                                                             | static                           |
 | `/status`, `/status.json`      | health and tip of node, electrs, backend, producer                                                                                                                                              | status service `127.0.0.1:4083`  |
 | `/licenses/`                   | sources, licenses, AGPL source offer, both patch files                                                                                                                                          | static                           |
-| 404 for every method           | `/faucet…`, `/mine`, `/generate`, `/rpc`, `/wallet`, `/admin`, `/v1/…`, `/api/(v1/)?(faucet\|mine\|generate\|rpc\|wallet\|admin\|internal\|services)…`                                          | nginx                            |
+| 404 for every method           | `/faucet…`, `/mine`, `/generate`, `/rpc`, `/wallet`, `/admin`, `/submit`, `/v1/…` (also `/v1/submit…`), `/api/(v1/)?(faucet\|mine\|generate\|rpc\|wallet\|admin\|internal\|services\|submit)…`  | nginx                            |
 | 405                            | any method but GET/HEAD on `/api/…`, `/api/v1/…`, `/status.json` and the static pages; any method but POST on `/api/tx`                                                                         | nginx                            |
 | 404 for every method           | `/api/v1/(donations\|contributors\|translators)…` (they proxy to the upstream's external data server), `/api/v1/(mining\|statistics\|lightning\|accelerations)…` (as Mutinynet), `/favicon.ico` | nginx                            |
 | 400                            | `max_txs` of 1000 or more on address histories                                                                                                                                                  | nginx                            |
 
-There is no route to the node's RPC (port 18443 is never proxied), to mining or to an administration endpoint, and none
+There is no route to the node's RPC (port 18443 is never proxied), to mining, to the producer's submission queue (port 4084) or to an administration endpoint, and none
 to a DFX service: wallet-api, front-api and the app stay DFX services with their own authentication; the site only
 links the app (labelled as a separate DFX service). Rate limits (as Mutinynet's nginx): 20 requests/s per client for the
 APIs, 10/s for address histories, 2/s for relays, 10 WebSocket connections per client.
@@ -116,6 +118,7 @@ APIs, 10/s for address histories, 2/s for relays, 10 WebSocket connections per c
 | 3003, 60401, 4224 | electrs: Esplora REST, Electrum RPC (not proxied), monitoring                     | `waystone-electrs`  |
 | 8999              | explorer backend                                                                  | `waystone-mempool`  |
 | 4082              | block producer health                                                             | `waystone-producer` |
+| 4084              | private submission queue of the producer (off unless configured, never proxied)   | `waystone-producer` |
 | 4083              | status service                                                                    | `waystone-site`     |
 | 18643             | the second node of `smoke` (only while it runs)                                   | `waystone-explorer` |
 
@@ -127,7 +130,9 @@ by `rpcwhitelist` (`RPC_WHITELIST`, taken from the RPC calls of the pinned sourc
 - electrs (`waystone-electrs`, login in the cookie-file form in its own daemon directory): the read calls of
   mempool/electrs v3.3.0 plus `sendrawtransaction` and `testmempoolaccept` for `POST /api/tx`;
 - the explorer backend (`waystone-mempool`, user name and password in its own 0600 configuration): read calls only;
-- the producer: `getblockchaininfo`, `generatetoaddress` (it mines only to the burn address, a constant of its code);
+- the producer: `getblockchaininfo`, `getblockhash`, `getblock`, `generatetoaddress`, `generateblock`,
+  `decoderawtransaction` (its coinbases go to the burn address, a constant of its code, except the one coinbase of an
+  operator funding request; see "Private submission queue");
 - the status service: `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`;
 - nginx (`waystone-web`): no login; it reads only the world-readable web roots.
 
@@ -142,12 +147,57 @@ cover the viewer's browser: there only configuration and code keep the pages fro
   blocks. `up` fills a fresh chain with the regtest-node scenario (P2MR funding, valid spends of the three key types,
   rejected blocks); its coins stay with the scenario's synthetic keys.
 - Block production: the producer mines one block every `WAYSTONE_BLOCK_INTERVAL_S` seconds to the burn address (P2WSH
-  of `OP_RETURN`, provably unspendable), so relayed transactions confirm. It takes no address from anyone.
+  of `OP_RETURN`, provably unspendable), so relayed transactions confirm. It takes no address from anyone over the
+  network. In a shared install it is the only process that mines (a shared wallet-api sync login has no mining method;
+  only this isolated harness's own `walletsync` login and `smoke` mine besides it); with the private submission queue
+  configured it also mines the queued transactions (below).
 - Relay: `POST /api/tx` goes through electrs to the node's mempool. The patch leaves Core's mempool policy unchanged:
   payments to P2MR addresses are standard; spends of P2MR outputs are non-standard, so the mempool refuses them (`smoke`
   asserts both, including that the scenario's anyone-can-spend-style P2MR coins cannot be taken through the relay).
 - P2P: the main node listens on `127.0.0.1:18444`, makes no outbound connection itself and has no DNS seed; a compatible
   node connects with `-addnode=127.0.0.1:18444` and the flags on `/node/`.
+
+## Private submission queue (DEV only, off by default)
+
+Spends of P2MR outputs are non-standard on the patched node, so the mempool (and `POST /api/tx`) refuses them; the
+mempool policy stays unchanged (no `-acceptnonstdtxn`). For the DEV passkey wallet, the producer can take signed
+transactions over a private, authenticated listener and mine them itself, at its cadence. wallet-api only submits and
+asks for the state; it never mines. `run-site.sh` and the live harness never configure it.
+
+| What        | Value                                                                                                                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Switch      | `WAYSTONE_SUBMIT_TOKEN_FILE` set: the producer opens the listener (else none)                                                                                                                                                                                                                                                  |
+| Listener    | `127.0.0.1:${WAYSTONE_SUBMIT_PORT:-4084}` only; nginx never proxies it (404 pins in `nginx.conf.in`, `FUNDING_PATHS`); the operator exposes it to the DEV wallet-api only through an authenticated private tunnel                                                                                                              |
+| Token       | `Authorization: Bearer <64 hex>`, from the 0600 file `site.mjs submit-token <file>` writes (32 random bytes, generated per install, never printed); compared in constant time                                                                                                                                                  |
+| Submit      | `POST /v1/submit` `{"hex":"<signed raw tx>"}` → `202 {txid, wtxid, status:"queued", submittedAt}`; the same txid again (also with another witness) → `200` with its record, never a second entry                                                                                                                               |
+| State       | `GET /v1/submit/<txid>` → `200 {txid, wtxid, status: queued\|mined\|rejected, blockhash, height, reason, submittedAt, updatedAt}`, `404` unknown, `400` not 64 hex                                                                                                                                                             |
+| Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction` fails, exactly 64 hex characters, which `generateblock` would take as a txid, or no input), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` node down |
+| Bounds      | `WAYSTONE_SUBMIT_QUEUE_MAX` (100 waiting, at most 1000: `queue.json` is rewritten whole on every change), `WAYSTONE_SUBMIT_RATE_PER_S` / `WAYSTONE_SUBMIT_BURST` (1/s, burst 10, POST, per token; GET 10/s, burst 50), `WAYSTONE_SUBMIT_BLOCK_MAX_TXS` (25 per block, 400 kB)                                                  |
+| Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept                                                                                                                                                                                             |
+
+Each tick mines exactly one block: `generateblock(<burn address>, [queued raw txs, oldest first])` while transactions
+wait, else the burn block. When the node refuses that block, the tick mines the burn block instead (the cadence holds)
+and the batch is isolated: the next ticks mine one of its transactions per block, oldest first. A transaction the node
+refuses alone is `rejected` with the node's reason (for example `TestBlockValidity failed:
+block-script-verify-flag-failed (Invalid Schnorr signature)` or `bad-txns-premature-spend-of-coinbase`) and never
+retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
+(timeout, connection) is never taken for a refusal: the next tick first looks for the transactions (or the funding
+coinbase) in the blocks since the attempt (`getblockhash`, `getblock`, at most the newest 1000) before anything is sent
+again, also after a restart, and a transaction the node refuses alone because it is already in the chain is `mined`.
+A batch that fails without a refusal while the node answers (the burn block of the same tick succeeds) is refused after
+3 such ticks, so no content can stop the producer; a node that does not answer counts no attempt. `/health` adds
+counters only (`queue`, `fundingPending`) to the burn address.
+
+**Operator funding** (no faucet: root on the machine, one request at a time): `PRODUCER_DIR=<producer dir> node
+bin/site.mjs fund <bcrt1… address>` writes `fund-request.json` (owned by the producer's user); a second request is
+refused while it is pending. The next tick mines `generatetoaddress(1, <address>)` instead of any other block: exactly
+one coinbase. The result is in `${PRODUCER_DIR}/fund-last.json` (`blockhash`, `height`, `matureAtHeight`). The coinbase
+is spendable after 100 confirmations, about 50 minutes at 30 s per block; a spend submitted earlier is rejected
+(`bad-txns-premature-spend-of-coinbase`).
+
+The proof on a real patched node: `WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/smoke/queue-proof.sh` (its
+own node and producer at 1 s per block; funding, maturity, the refused `sendrawtransaction`, isolation with a tampered
+spend, idempotence, bounds, restart; evidence `/tmp/waystone-queue-proof.json`).
 
 ## Smoke test
 
