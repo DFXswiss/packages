@@ -227,6 +227,31 @@ test('explorer: branding by configuration, a minimal patch, no statistics, no up
   assert.match(SITE, /node "\$\{APP\}\/site\/bin\/site\.mjs" brand/);
 });
 
+test('memory-safe builds: sequential, cached, one Angular worker, a RAM-sized heap, few cargo jobs, swap on small VMs', () => {
+  const build = /^build\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  const order = [
+    'build_memory on',
+    'regtest-node/run.sh" build',
+    'build_electrs',
+    'build_explorer',
+    'build_memory off',
+  ];
+  const at = order.map((step) => build.indexOf(step));
+  assert.ok(at.every((i) => i >= 0) && at.every((i, n) => n === 0 || i > at[n - 1]), `order ${at}`);
+  assert.ok(!/ &\s*$/m.test(build), 'nothing of the build runs in the background');
+  assert.match(SITE, /export NODE_OPTIONS="--max-old-space-size=\$\{NODE_HEAP_MIB\}" NG_BUILD_MAX_WORKERS=1/);
+  assert.match(SITE, /^NODE_HEAP_MIB=\$\(\(MEM_MIB - 1536\)\)$/m);
+  assert.match(SITE, /^CARGO_JOBS=\$\(\(CORES <= 2 \? 1 : CORES - 1\)\)$/m);
+  assert.match(SITE, /cargo build --release --locked --bin electrs -j "\$\{CARGO_JOBS\}"/);
+  assert.match(SITE, /export CARGO_BUILD_JOBS="\$\{CARGO_JOBS\}"/);
+  assert.match(SITE, /if \(\(MEM_MIB < 7 \* 1024\)\)/);
+  assert.match(SITE, /if \[\[ ! -x "\$\{bin\}" \]\]; then/);
+  assert.match(
+    SITE,
+    /if \[\[ ! -d "\$\{build\}\/frontend\/dist\/mempool\/browser" \|\| ! -d "\$\{build\}\/backend\/dist" \]\]; then/,
+  );
+});
+
 test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
   for (const script of [SITE, EXPLORER]) assert.match(script, /if \[\[ "\$\{WAYSTONE_HARNESS:-\}" != "1" \]\]; then/);
   for (const command of ['up', 'status', 'smoke', 'logs', 'reset', 'down']) {

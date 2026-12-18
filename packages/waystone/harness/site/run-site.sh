@@ -154,18 +154,33 @@ toolchain_of() {
   rustup toolchain list | grep -q "^${name}-" || rustup toolchain install "${name}" --profile minimal >/dev/null
 }
 
-# The smallest work VM (2 cores, 4 GiB RAM) is enough when the explorer's frontend build gets a temporary 4 GiB swap
-# file; on a VM with 7 GiB or more nothing is added. `off` removes it again after the build.
+# Memory-safe builds (a 2-core / 4 GiB work VM once stopped answering during the Angular build with a 4 GiB heap):
+# the components build strictly one after another (Core, electrs, mempool backend, frontend), each only when its cached
+# output is missing; cargo and Angular use one job on small machines; the Node heap follows the RAM; a VM below 7 GiB
+# gets a swap file (at most 4 GiB, leaving 3 GiB of disk) for the whole build, removed after it.
 SWAPFILE=/var/tmp/waystone-build.swap
+MEM_MIB="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)"
+CORES="$(nproc)"
+# Node heap for the Angular build: RAM minus 1.5 GiB for the system, at least 1.5 GiB, at most 4 GiB.
+NODE_HEAP_MIB=$((MEM_MIB - 1536))
+((NODE_HEAP_MIB < 1536)) && NODE_HEAP_MIB=1536
+((NODE_HEAP_MIB > 4096)) && NODE_HEAP_MIB=4096
+# cargo jobs: one on two cores or fewer (rocksdb's C++ units need about 1 GiB each), else the cores minus one.
+CARGO_JOBS=$((CORES <= 2 ? 1 : CORES - 1))
 build_memory() {
   if [[ "$1" == "on" ]]; then
-    local kib
-    kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
-    if ((kib < 7 * 1024 * 1024)) && [[ ! -f "${SWAPFILE}" ]]; then
-      log "$((kib / 1024)) MiB RAM: a temporary 4 GiB swap file for the frontend build"
-      if ! { fallocate -l 4G "${SWAPFILE}" && chmod 0600 "${SWAPFILE}" && mkswap "${SWAPFILE}" >/dev/null &&
-        swapon "${SWAPFILE}"; }; then
-        log "no swap file possible here; the build may run out of memory"
+    if ((MEM_MIB < 7 * 1024)) && [[ ! -f "${SWAPFILE}" ]] && ! swapon --show | grep -q .; then
+      local free_mib size_mib
+      free_mib="$(df -m --output=avail /var/tmp | tail -n 1 | tr -d ' ')"
+      size_mib=$((free_mib - 3072 < 4096 ? free_mib - 3072 : 4096))
+      if ((size_mib >= 1024)); then
+        log "${MEM_MIB} MiB RAM: a temporary ${size_mib} MiB swap file for the build"
+        if ! { fallocate -l "${size_mib}M" "${SWAPFILE}" && chmod 0600 "${SWAPFILE}" && mkswap "${SWAPFILE}" >/dev/null &&
+          swapon "${SWAPFILE}"; }; then
+          log "no swap file possible here; the build may run out of memory"
+        fi
+      else
+        log "too little disk for a swap file; the build may run out of memory"
       fi
     fi
   elif [[ -f "${SWAPFILE}" ]]; then
@@ -182,15 +197,19 @@ pinned_checkout() {
   [[ "$(git -c "safe.directory=${dir}" -C "${dir}" rev-parse HEAD)" == "${commit}" ]] || die "unexpected commit in ${dir}"
 }
 
+# electrs: built once per pinned commit; only the binary stays in the cache (the build tree of several GiB is removed).
 build_electrs() {
-  local src="${CACHE}/electrs-${ELECTRS_COMMIT}"
-  if [[ ! -x "${src}/target/release/electrs" ]]; then
+  local src="${CACHE}/electrs-${ELECTRS_COMMIT}" bin="${CACHE}/electrs-${ELECTRS_COMMIT}.bin"
+  if [[ ! -x "${bin}" ]]; then
     command -v clang >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang cmake >/dev/null
     pinned_checkout https://github.com/mempool/electrs.git "${ELECTRS_TAG}" "${ELECTRS_COMMIT}" "${src}"
     toolchain_of "${src}/rust-toolchain"
-    (cd "${src}" && cargo build --release --locked --bin electrs)
+    log "electrs: cargo with ${CARGO_JOBS} job(s)"
+    (cd "${src}" && cargo build --release --locked --bin electrs -j "${CARGO_JOBS}")
+    install -m 0755 "${src}/target/release/electrs" "${bin}"
+    rm -rf "${src}"
   fi
-  install -m 0755 "${src}/target/release/electrs" "${STATE}/bin/electrs"
+  install -m 0755 "${bin}" "${STATE}/bin/electrs"
 }
 
 # The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice), and
@@ -199,33 +218,43 @@ build_electrs() {
 # logo, and the built index.html files rewritten by `site.mjs brand` (title, descriptions, no upstream meta or icons,
 # canonical link, the site's links). The upstream favicons are removed from the build.
 build_explorer() {
-  local mempool="${STATE}/mempool"
-  pinned_checkout https://github.com/mempool/mempool.git "${MEMPOOL_TAG}" "${MEMPOOL_COMMIT}" "${mempool}"
-  local repo=(git -c "safe.directory=${mempool}" -C "${mempool}")
-  "${repo[@]}" apply --reverse --check "${BRANDING_PATCH}" 2>/dev/null || "${repo[@]}" apply "${BRANDING_PATCH}"
-  cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${mempool}/frontend/"
-  cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${mempool}/frontend/src/resources/"
-  # generate-config.js takes src/index.<BASE_MODULE>.<enterprise>.html for a customized build: ours is the upstream
-  # index.mempool.html with the site's identity (the same rewrite as for the built files below).
-  cp "${mempool}/frontend/src/index.mempool.html" "${mempool}/frontend/src/index.mempool.waystone.html"
-  WAYSTONE_SITE_URL="${SITE_URL}" node "${APP}/site/bin/site.mjs" brand "${mempool}/frontend/src/index.mempool.waystone.html"
-  toolchain_of "${mempool}/rust/gbt/rust-toolchain"
-  [[ -d "${EXPLORER_ROOT}" ]] || build_memory on
-  if [[ ! -d "${mempool}/backend/dist" ]]; then
-    (cd "${mempool}/backend" && npm ci --no-audit --no-fund && npm run build)
+  local mempool="${STATE}/mempool" key build
+  # The build is cached per input (pinned commit, patch, configuration, assets, site URL): `reset`, `down` and `up`
+  # copy it instead of building again. The frontend's node_modules are removed once its dist exists.
+  key="$(cat "${BRANDING_PATCH}" "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" \
+    "${EXPLORER_DIR}"/assets/* "${HERE}/lib/pages.mjs" <(echo "${SITE_URL}") | sha256sum | cut -c1-16)"
+  build="${CACHE}/mempool-${MEMPOOL_COMMIT:0:12}-${key}"
+  if [[ ! -d "${build}/frontend/dist/mempool/browser" || ! -d "${build}/backend/dist" ]]; then
+    pinned_checkout https://github.com/mempool/mempool.git "${MEMPOOL_TAG}" "${MEMPOOL_COMMIT}" "${build}"
+    local repo=(git -c "safe.directory=${build}" -C "${build}")
+    "${repo[@]}" apply --reverse --check "${BRANDING_PATCH}" 2>/dev/null || "${repo[@]}" apply "${BRANDING_PATCH}"
+    cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${build}/frontend/"
+    cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${build}/frontend/src/resources/"
+    # generate-config.js takes src/index.<BASE_MODULE>.<enterprise>.html for a customized build: ours is the upstream
+    # index.mempool.html with the site's identity (the same rewrite as for the built files below).
+    cp "${build}/frontend/src/index.mempool.html" "${build}/frontend/src/index.mempool.waystone.html"
+    WAYSTONE_SITE_URL="${SITE_URL}" node "${APP}/site/bin/site.mjs" brand "${build}/frontend/src/index.mempool.waystone.html"
+    toolchain_of "${build}/rust/gbt/rust-toolchain"
+    if [[ ! -d "${build}/backend/dist" ]]; then
+      log "explorer backend (rust-gbt with ${CARGO_JOBS} cargo job(s))"
+      (cd "${build}/backend" && export CARGO_BUILD_JOBS="${CARGO_JOBS}" && npm ci --no-audit --no-fund && npm run build)
+    fi
+    if [[ ! -d "${build}/frontend/dist/mempool/browser" ]]; then
+      log "explorer frontend (one Angular worker, Node heap ${NODE_HEAP_MIB} MiB of ${MEM_MIB} MiB RAM)"
+      (
+        cd "${build}/frontend"
+        export NODE_OPTIONS="--max-old-space-size=${NODE_HEAP_MIB}" NG_BUILD_MAX_WORKERS=1
+        CYPRESS_INSTALL_BINARY=0 npm ci --no-audit --no-fund
+        npm run generate-themes && npm run generate-config
+        npx ng build --configuration production
+        npm run copy-themes && rsync -a ./src/resources ./dist/mempool/browser
+      )
+      rm -rf "${build}/frontend/node_modules"
+    fi
   fi
-  if [[ ! -d "${EXPLORER_ROOT}" ]]; then
-    (
-      cd "${mempool}/frontend"
-      # The Angular build needs a larger heap than Node's default; build_memory gives a small VM the swap for it.
-      export NODE_OPTIONS=--max-old-space-size=4096
-      CYPRESS_INSTALL_BINARY=0 npm ci --no-audit --no-fund
-      npm run generate-themes && npm run generate-config
-      npx ng build --configuration production
-      npm run copy-themes && rsync -a ./src/resources ./dist/mempool/browser
-    )
-  fi
-  build_memory off
+  log "explorer build ${build##*/} -> ${mempool}"
+  rm -rf "${mempool}"
+  rsync -a --exclude .git --exclude frontend/node_modules "${build}/" "${mempool}/"
   # The upstream asset sync (sync-assets.js) downloads from the upstream CDN; it is never run here.
   rm -rf "${EXPLORER_ROOT}/resources/favicons" "${EXPLORER_ROOT}/favicon.ico"
   find "${EXPLORER_ROOT}" -name index.html -print0 | xargs -0 env WAYSTONE_SITE_URL="${SITE_URL}" \
@@ -262,6 +291,8 @@ layout() {
 }
 
 build() {
+  build_memory on
+  # Strictly one after another: Core (../regtest-node/run.sh, cached by its patch hash), electrs, the explorer.
   WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/regtest-node/run.sh" build
   for user in "${SERVICE_USERS[@]}"; do
     id "${user}" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "${user}"
@@ -277,6 +308,7 @@ build() {
   build_electrs
   build_explorer
   install -m 0755 "${CORE_DIR_BIN}/bitcoind" "${CORE_DIR_BIN}/bitcoin-cli" "${STATE}/bin/"
+  build_memory off
 }
 
 # Per-run node logins (rpcauth hash in bitcoin.conf; the password only in the service's own 0700 directory), the RPC

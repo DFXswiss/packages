@@ -184,6 +184,16 @@ flags against `lib/network.mjs`; no RPC, DFX or faucet upstream in nginx; every 
 resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; the explorer's customization,
 patch and assets; shellcheck).
 
+## Build resources
+
+The builds run strictly one after another (Core, electrs, explorer backend, explorer frontend), each only when its
+cached output in `WAYSTONE_CORE_DIR` is missing: Core per patch hash, the electrs binary per commit (its build tree is
+removed), the explorer build per input (commit, patch, configuration, assets, site URL), so `reset`, `down` and `up`
+rebuild nothing. On two cores or fewer cargo runs one job; the Angular build runs with one worker
+(`NG_BUILD_MAX_WORKERS=1`) and a Node heap of the RAM minus 1.5 GiB (1.5 to 4 GiB); a VM below 7 GiB RAM gets a swap
+file (up to 4 GiB, leaving 3 GiB of disk) for the build. Recommended: 4 cores / 8 GiB; 2 cores / 4 GiB with swap works
+but is slow (a 2-core VM once stopped answering in an Angular build with a fixed 4 GiB heap, before these limits).
+
 ## Explorer identity
 
 Branding is configuration of the pinned mempool build, not patch hunks: `../explorer/mempool-frontend-config.json`
