@@ -25,7 +25,7 @@
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [".github/workflows/pr.yaml"],
-    "ignored_workflows": [".github/workflows/a38-guard.yml"],
+    "ignored_workflows": [],
     "required_checks": {
       ".github/workflows/pr.yaml": ["Lint, build and test"]
     }

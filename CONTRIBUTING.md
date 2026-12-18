@@ -436,21 +436,20 @@ origin/develop`). Each entry must name an existing file with runtime
 
 This repository requires A38 according to the canonical A38 standard in
 [DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
-at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The guard takes its AI attribution patterns from the Actions
-variable `A38_ATTRIBUTION_PATTERNS` (input `attribution_patterns`); without it every assessed pull request fails
-([attribution patterns](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#attribution-patterns)). Repo job selection:
-`.github/a38.json`. Target-branch applicability and fork workflow approval:
-`.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
-there but no longer filters: after a fresh enforce pass the guard approves
-every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The Hub of agent.dfx.swiss judges A38, not a workflow of this
+repository: its check run `agent/approval` turns green only when every A38 rule holds on the current head, and the
+Hub moves a pull request between Draft and Ready
+([ADR-871](https://github.com/DFXswiss/agent/blob/c048c1e6491d39f8014e64a710b0dc295666914a/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 7, phase 3). This repository runs no A38 guard workflow. A change below `.github/workflows/` is never
+approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
+review rule, auto-merge and fork workflow approval: `.github/pr-guard.json`, which the Hub reads from the default
+branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
-request needs no author local-CI report: the guard records the reason `public
-repository`, and the required GitHub check of `lifecycle.required_checks` is the
-Ready gate. The reviews, the required check and a pull request without conflict
+request needs no author local-CI report, and the required GitHub check of
+`lifecycle.required_checks` is the Ready gate. The reviews, the required check and a pull request without conflict
 stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
@@ -467,28 +466,23 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s), then
-  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
-  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
-  request cancels the older `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
-  2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no workflow
+  follows it via `workflow_run`: 5 minutes. A new event of the same pull request cancels the older
+  `pr.yaml` run, so it never waits.
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
   run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
   `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
   and run end within 4 + 4 = 8 minutes.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
-- Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
-  run of the same pull request number: 3 + 3 = 6 minutes.
-- Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
-  approval; it is not part of the chain of the comment or event that led to the approval. From the
-  approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
-  minutes.
+- Comment: no workflow runs on a comment.
+- Approved fork run: a held fork run that is approved starts at its approval; it is not part of
+  the chain of the comment or event that led to the approval. From the approval, `pr.yaml` ends
+  within 5 minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
-- Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
-  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
-  dispatches).
+- Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
+  run it dispatches).
 
 The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
 pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
@@ -501,24 +495,17 @@ until a person or an App pushes to `develop` or a person closes and reopens the 
 request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
-read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
-(below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
+read-only and their checkout keeps no credentials. Every workflow sets a read-only token at the top and gives write
+scopes only to the job that needs them. Nothing is deployed or published from a pull
 request (npm beta on a push to `develop`, npm stable only by a `workflow_dispatch` on `main`, Storybook
-on a push to `develop`, or by `workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
-pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
-`issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
-statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
-checks out or runs pull request code; it reads the base manifest and the head workflow files
-through the API as data only. Every action from outside this repository is pinned to a full
-commit SHA.
+on a push to `develop`, or by `workflow_dispatch`). No workflow runs on `pull_request_target` or `issue_comment`, so
+no run started by a fork pull request holds a write token. Every action from outside this repository is pinned to a
+full commit SHA.
 
 Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
-external contributors as `action_required`. Ready does not start CI. After a
-fresh A38 enforce pass on the current head, `dfx pr guard` approves those
-waiting initial runs, then sets Ready when the review rule below is met,
-required GitHub jobs are green, and the PR is mergeable.
-A draft that a person sets stays draft until a person marks the pull request
-Ready or a first-run review comment posted after that draft names the current head.
+external contributors as `action_required`. Ready does not start CI. The Hub of
+agent.dfx.swiss sets Ready when the review rule below is met, required GitHub
+jobs are green, and the PR is mergeable.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -531,8 +518,7 @@ returns a Ready pull request to draft when its `blocks_merge` is true and it
 counts at least one defect; a newer well-formed second review with
 `blocks_merge` false clears that. The merger does not click Approve and run
 workflows. Do not ask a maintainer to approve workflow runs. Post the review
-comments on the current head instead: with them the review rule is met, and the
-guard approves held fork runs without an author report (see above).
+comments on the current head instead: with them the review rule is met.
 
 #### Default CI budget
 
