@@ -858,6 +858,25 @@ describe('SparkWalletStore: send', () => {
     store.dispose();
   });
 
+  it('starts a send closed for want of the passkey confirmation again as a new intent, without its request id', async () => {
+    const fake = setup();
+    const { store, session } = fake;
+    store.start();
+    const driven = drivenSend(fake);
+    const first = store.send(REQUEST);
+    driven.progress('creating');
+    driven.fail({ code: 'transaction-confirmation-restart' });
+    await first;
+    expect(store.getSnapshot().sending).toMatchObject({ stage: 'failed', code: 'transaction-confirmation-restart' });
+
+    session.send.mockResolvedValue(PUBLISHED);
+    await store.retrySend();
+    const [request] = session.send.mock.calls[session.send.mock.calls.length - 1];
+    expect(request).toEqual(expect.not.objectContaining({ clientRequestId: REQUEST_ID }));
+    expect(store.getSnapshot().sending).toMatchObject({ stage: 'done' });
+    store.dispose();
+  });
+
   it('repeats a send that failed before it had a request id as it was, and keeps an id the caller gave', async () => {
     const fake = setup();
     const { store, session } = fake;

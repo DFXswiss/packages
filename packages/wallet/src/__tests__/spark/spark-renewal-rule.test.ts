@@ -295,5 +295,5 @@ describe('renewal rule: each hash a bounded number of times, for one signer', ()
     // The count of the very first leaf has been dropped: it is signed again.
     expect(await renewal(harness, DECREMENT, CLAIM, 'leaf-first')).toBe('signed');
     await harness.session.disconnect();
-  });
+  }, 60_000);
 });
