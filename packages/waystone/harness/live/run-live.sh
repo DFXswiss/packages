@@ -53,6 +53,8 @@ case "$(uname -m)" in
 esac
 PG_IMAGE="postgres:16@${PG_DIGEST}"
 RUSTUP_VERSION=1.29.4
+# The bundler of the contract test (the esbuild version of the app's toolchain).
+ESBUILD_VERSION=0.25.9
 RUST_TOOLCHAIN=1.84
 PG_CONTAINER=waystone-live-db
 LOOPBACK_ONLY="${HERE}/lib/loopback-only.cjs"
@@ -436,6 +438,17 @@ run_contract() {
     echo '{ "private": true }' >"${deps}/package.json"
     (cd "${deps}" && npm install --no-audit --no-fund --no-package-lock "${STATE}"/packs/dfx.swiss-core-*.tgz \
       "${STATE}"/packs/dfx.swiss-wallet-*.tgz "${STATE}"/packs/dfx.swiss-waystone-*.tgz >/dev/null)
+  fi
+  # The dist of @dfx.swiss/core is made for bundlers (directory imports), as the app consumes it; the test bundles the
+  # three packed packages once with esbuild, the bundler the app's toolchain uses, into one module for Node.
+  if [[ ! -f "${deps}/bundle.cjs" ]]; then
+    cat >"${deps}/entry.mjs" <<'EOF'
+export * as core from '@dfx.swiss/core';
+export * as wallet from '@dfx.swiss/wallet';
+export * as waystone from '@dfx.swiss/waystone';
+EOF
+    (cd "${deps}" && npx --yes "esbuild@${ESBUILD_VERSION}" entry.mjs --bundle --platform=node --format=cjs \
+      --log-level=warning --outfile=bundle.cjs)
   fi
   [[ "$(cat "${RUN}/mode")" == "full" ]] && front="http://127.0.0.1:${FRONT_API_PORT}"
   mkdir -p "${EVIDENCE}"

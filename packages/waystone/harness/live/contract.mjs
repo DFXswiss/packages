@@ -18,10 +18,9 @@ import { registrationResponse } from './lib/soft-passkey.mjs';
 
 const DEPS = process.env.WAYSTONE_CONTRACT_DEPS;
 if (!DEPS) throw new Error('run the contract test through run-live.sh contract (WAYSTONE_CONTRACT_DEPS)');
-const load = createRequire(join(DEPS, 'package.json'));
-const core = load('@dfx.swiss/core');
-const { WaystoneLiveWallet } = load('@dfx.swiss/wallet');
-const waystone = load('@dfx.swiss/waystone');
+// The packed core, wallet and waystone, bundled by run-live.sh (bundle.cjs): core's dist is made for bundlers.
+const { core, wallet, waystone } = createRequire(import.meta.url)(join(DEPS, 'bundle.cjs'));
+const { WaystoneLiveWallet } = wallet;
 
 const WALLET_API = process.env.WAYSTONE_CONTRACT_WALLET_API ?? 'http://127.0.0.1:3100';
 const FRONT_API = process.env.WAYSTONE_CONTRACT_FRONT_API;
