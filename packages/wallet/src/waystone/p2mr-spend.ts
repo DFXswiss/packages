@@ -33,7 +33,9 @@ export type P2mrSpendError =
   | 'unsupported-script'
   | 'missing-signature'
   | 'invalid-hash-type'
-  | 'invalid-signature';
+  | 'invalid-signature'
+  // Offline Waystone demo only: a key-type flag the demo does not know.
+  | 'unknown-key-flag';
 
 export type P2mrSpendCheck =
   | { valid: true; leafVersion: number; merkleRoot: Uint8Array }
@@ -56,13 +58,23 @@ export interface P2mrSigMsgInput {
   /** The tapleaf hash of the executed leaf. */
   leafHash: Uint8Array;
   annex?: Uint8Array;
+  /** `key_version` of the BIP-342 extension: 0 for BIP-342; the offline Waystone demo puts its assumed flag here. */
+  keyVersion?: number;
 }
 
 /**
  * `0x00 || SigMsg(hash_type, ext_flag = 1) || ext` (the input of `hash_TapSighash`). Throws `p2mr-invalid-hash-type` for
  * an undefined hash type and for SIGHASH_SINGLE without an output at the input's index, as BIP-341 fails both.
  */
-export function p2mrSigMsg({ tx, inputIndex, prevouts, hashType, leafHash, annex }: P2mrSigMsgInput): Uint8Array {
+export function p2mrSigMsg({
+  tx,
+  inputIndex,
+  prevouts,
+  hashType,
+  leafHash,
+  annex,
+  keyVersion = 0x00,
+}: P2mrSigMsgInput): Uint8Array {
   if (!VALID_HASH_TYPES.includes(hashType)) throw new WalletError('p2mr-invalid-hash-type');
   if (prevouts.length !== tx.inputs.length) throw new WalletError('p2mr-invalid-prevouts');
   if (!Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex >= tx.inputs.length) {
@@ -99,7 +111,7 @@ export function p2mrSigMsg({ tx, inputIndex, prevouts, hashType, leafHash, annex
     const output = tx.outputs[inputIndex];
     parts.push(sha256(concatBytes(u64le(output.amount), varBytes(output.script))));
   }
-  parts.push(leafHash, Uint8Array.of(0x00), u32le(0xffffffff));
+  parts.push(leafHash, Uint8Array.of(keyVersion), u32le(0xffffffff));
   return concatBytes(...parts);
 }
 
@@ -124,11 +136,56 @@ function fail(error: P2mrSpendError, leafVersion?: number, merkleRoot?: Uint8Arr
   return { valid: false, error, leafVersion, merkleRoot };
 }
 
+/** What a leaf executor gets once the BIP-360 checks of the witness structure and the Merkle path passed. */
+export interface P2mrLeafExecution {
+  leafVersion: number;
+  script: Uint8Array;
+  /** The initial stack: the witness without script, control block and annex. */
+  stack: Uint8Array[];
+  /** The signature hash of this input for a hash type and key version; undefined where BIP-341 fails it. */
+  sigHash(hashType: number, keyVersion: number): Uint8Array | undefined;
+}
+
+/** Executes the revealed leaf; answers undefined on success, else the first rule broken. */
+export type P2mrLeafExecutor = (execution: P2mrLeafExecution) => P2mrSpendError | undefined;
+
+/** The one leaf `checkP2mrInput` executes: `<x-only key> OP_CHECKSIG` under BIP-342 (leaf version 0xc0). */
+export const executeTapscriptChecksig: P2mrLeafExecutor = ({ leafVersion, script, stack, sigHash }) => {
+  if (leafVersion !== TAPSCRIPT_LEAF_VERSION) return 'unsupported-leaf-version';
+  const key = checksigLeafKey(script);
+  if (!key) return 'unsupported-script';
+  // `<key> OP_CHECKSIG` consumes one stack element and BIP-342 requires exactly one element at the end.
+  if (stack.length > 1) return 'unsupported-script';
+  const signature = stack[0];
+  if (!signature || signature.length === 0) return 'missing-signature';
+  if (signature.length !== 64 && signature.length !== 65) return 'invalid-signature';
+  const hashType = signature.length === 65 ? signature[64] : 0x00;
+  if (signature.length === 65 && (hashType === 0x00 || !VALID_HASH_TYPES.includes(hashType))) {
+    return 'invalid-hash-type';
+  }
+  const message = sigHash(hashType, 0x00);
+  if (!message) return 'invalid-hash-type';
+  return schnorr.verify(signature.subarray(0, 64), message, key) ? undefined : 'invalid-signature';
+};
+
 /**
  * Checks the witness of input `inputIndex` of `tx` against its prevout by BIP-360 "Script Validation" (see the module
  * comment for the scripts it executes). It never throws for a malformed witness; it answers the first rule broken.
  */
 export function checkP2mrInput(tx: RawTx, inputIndex: number, prevouts: readonly P2mrPrevout[]): P2mrSpendCheck {
+  return checkP2mrWitness(tx, inputIndex, prevouts, executeTapscriptChecksig);
+}
+
+/**
+ * The BIP-360 checks of a P2MR witness (structure, annex, control block, Merkle path), then `execute` for the revealed
+ * leaf. `checkP2mrInput` passes the BIP-342 CHECKSIG executor; the offline Waystone demo passes its own.
+ */
+export function checkP2mrWitness(
+  tx: RawTx,
+  inputIndex: number,
+  prevouts: readonly P2mrPrevout[],
+  execute: P2mrLeafExecutor,
+): P2mrSpendCheck {
   if (prevouts.length !== tx.inputs.length) throw new WalletError('p2mr-invalid-prevouts');
   if (!Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex >= tx.inputs.length) {
     throw new WalletError('p2mr-invalid-input-index');
@@ -151,28 +208,17 @@ export function checkP2mrInput(tx: RawTx, inputIndex: number, prevouts: readonly
   const leafVersion = controlBlock[0] & 0xfe;
   if ((controlBlock[0] & 1) !== 1) return fail('invalid-control-byte', leafVersion, merkleRoot);
   if (!equalBytes(merkleRoot, program)) return fail('witness-program-mismatch', leafVersion, merkleRoot);
-  if (leafVersion !== TAPSCRIPT_LEAF_VERSION) return fail('unsupported-leaf-version', leafVersion, merkleRoot);
 
-  const key = checksigLeafKey(script);
-  if (!key) return fail('unsupported-script', leafVersion, merkleRoot);
-  // `<key> OP_CHECKSIG` consumes one stack element and BIP-342 requires exactly one element at the end.
-  if (stack.length > 1) return fail('unsupported-script', leafVersion, merkleRoot);
-  const signature = stack[0];
-  if (!signature || signature.length === 0) return fail('missing-signature', leafVersion, merkleRoot);
-  if (signature.length !== 64 && signature.length !== 65) return fail('invalid-signature', leafVersion, merkleRoot);
-  const hashType = signature.length === 65 ? signature[64] : 0x00;
-  if (signature.length === 65 && (hashType === 0x00 || !VALID_HASH_TYPES.includes(hashType))) {
-    return fail('invalid-hash-type', leafVersion, merkleRoot);
-  }
-  let sigHash: Uint8Array;
-  try {
-    sigHash = p2mrSigHash({ tx, inputIndex, prevouts, hashType, leafHash: p2mrLeafHash(leafVersion, script), annex });
-  } catch {
-    return fail('invalid-hash-type', leafVersion, merkleRoot);
-  }
-  if (!schnorr.verify(signature.subarray(0, 64), sigHash, key))
-    return fail('invalid-signature', leafVersion, merkleRoot);
-  return { valid: true, leafVersion, merkleRoot };
+  const leafHash = p2mrLeafHash(leafVersion, script);
+  const sigHash = (hashType: number, keyVersion: number): Uint8Array | undefined => {
+    try {
+      return p2mrSigHash({ tx, inputIndex, prevouts, hashType, leafHash, annex, keyVersion });
+    } catch {
+      return undefined;
+    }
+  };
+  const error = execute({ leafVersion, script, stack, sigHash });
+  return error ? fail(error, leafVersion, merkleRoot) : { valid: true, leafVersion, merkleRoot };
 }
 
 /**

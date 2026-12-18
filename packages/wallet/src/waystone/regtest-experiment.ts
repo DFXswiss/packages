@@ -9,7 +9,14 @@ import { sha256 } from '@noble/hashes/sha2';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
 import { bytesToHex, concatBytes, utf8ToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
-import { p2mrAddress, p2mrScriptPubKey, p2mrTree, TAPSCRIPT_LEAF_VERSION, type P2mrTree } from './p2mr';
+import {
+  p2mrAddress,
+  p2mrScriptPubKey,
+  p2mrTree,
+  TAPSCRIPT_LEAF_VERSION,
+  type P2mrLeafInput,
+  type P2mrTree,
+} from './p2mr';
 import { checkP2mrInput, checksigLeafScript, p2mrSigHash, type P2mrPrevout } from './p2mr-spend';
 import { P2MR_SPEC, WAYSTONE_UNSUPPORTED, type WaystoneUnsupported } from './sources';
 import { serializeRawTx, type RawTx } from './transaction';
@@ -89,10 +96,29 @@ export interface WaystoneRegtestSpend {
  */
 export function waystoneRegtestSpend(xOnlyKey: Uint8Array): WaystoneRegtestSpend {
   const checksig = checksigLeafScript(xOnlyKey);
-  const tree = p2mrTree([
-    { script: checksig, leafVersion: TAPSCRIPT_LEAF_VERSION },
-    { script: concatBytes(Uint8Array.of(0x02, 0x90, 0x00, 0xb2, 0x75), checksig), leafVersion: TAPSCRIPT_LEAF_VERSION },
-  ]);
+  return syntheticRegtestSpend(
+    [
+      { script: checksig, leafVersion: TAPSCRIPT_LEAF_VERSION },
+      { script: concatBytes(CSV_144_DROP, checksig), leafVersion: TAPSCRIPT_LEAF_VERSION },
+    ],
+    0x00,
+    0x00,
+  );
+}
+
+/** `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, the prefix of the second leaf. */
+export const CSV_144_DROP = Uint8Array.of(0x02, 0x90, 0x00, 0xb2, 0x75);
+
+/**
+ * The output of `leaves` and the synthetic spend of leaf 0 (see {@link waystoneRegtestSpend}) with its signature hash
+ * for `hashType` and `keyVersion`.
+ */
+export function syntheticRegtestSpend(
+  leaves: readonly [P2mrLeafInput, P2mrLeafInput],
+  hashType: number,
+  keyVersion: number,
+): WaystoneRegtestSpend {
+  const tree = p2mrTree(leaves);
   const scriptPubKey = p2mrScriptPubKey(tree.merkleRoot);
   const marker = utf8ToBytes(MARKER);
   const tx: RawTx = {
@@ -113,7 +139,14 @@ export function waystoneRegtestSpend(xOnlyKey: Uint8Array): WaystoneRegtestSpend
     lockTime: 0,
   };
   const prevouts = [{ amount: WAYSTONE_REGTEST_PREVOUT_SATS, script: scriptPubKey }];
-  const sigHash = p2mrSigHash({ tx, inputIndex: 0, prevouts, hashType: 0, leafHash: tree.leaves[SPENT_LEAF].leafHash });
+  const sigHash = p2mrSigHash({
+    tx,
+    inputIndex: 0,
+    prevouts,
+    hashType,
+    keyVersion,
+    leafHash: tree.leaves[SPENT_LEAF].leafHash,
+  });
   return { tree, scriptPubKey, address: p2mrAddress(tree.merkleRoot, 'regtest'), tx, prevouts, sigHash };
 }
 

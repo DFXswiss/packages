@@ -417,6 +417,30 @@ export type { P2mrPrevout, P2mrSpendCheck, P2mrSpendError, P2mrSigMsgInput } fro
 export { parseRawTx, serializeRawTx } from './waystone/transaction';
 export type { RawTx, RawTxInput, RawTxOutput } from './waystone/transaction';
 export { WaystoneRegtestExperiment, waystoneRegtestSpend } from './waystone/regtest-experiment';
+// EXPERIMENTAL offline Waystone signing demo: assumed leaf version, flags and secp521r1 scheme; no interoperability.
+export {
+  WAYSTONE_DEMO_ASSUMPTIONS,
+  WAYSTONE_DEMO_HASH_TYPE,
+  WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_DEMO_LEAF_VERSION,
+  checkWaystoneDemoInput,
+  parseWaystoneDemoLeaf,
+  runWaystoneOfflineDemo,
+  waystoneDemoLeafScript,
+} from './waystone/demo/offline-demo';
+export type {
+  WaystoneDemoKeyType,
+  WaystoneDemoKeyTypeInfo,
+  WaystoneDemoOptions,
+  WaystoneDemoReport,
+} from './waystone/demo/offline-demo';
+export {
+  P521_DEMO_PUBLIC_KEY_BYTES,
+  P521_DEMO_SIGNATURE_BYTES,
+  p521DemoPublicKey,
+  p521DemoSign,
+  p521DemoVerify,
+} from './waystone/demo/p521-schnorr';
 export type {
   WaystoneCheck,
   WaystoneRegtestApi,

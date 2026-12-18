@@ -33,7 +33,8 @@ export const WAYSTONE_UNSUPPORTED: readonly WaystoneUnsupported[] = Object.freez
     part: 'waystoneLeafType' as const,
     reason:
       'The proposal names one new leaf type with a key-type prefix byte, but no leaf version number, no prefix values ' +
-      'and no test vectors. The CHECKSIGMUX draft it cites (pqc-workgroup/CHECKSIGMUX@81bcdb21) defines no scheme flag.',
+      'and no test vectors. The CHECKSIGMUX draft it cites (pqc-workgroup/CHECKSIGMUX@81bcdb21) defines no scheme flag. ' +
+      'Only the experimental offline demo shows such a leaf, with assumed values.',
   }),
   Object.freeze({
     part: 'secp521r1Schnorr' as const,

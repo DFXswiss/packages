@@ -310,9 +310,22 @@ What it does (`WaystoneRegtestExperiment.run()`):
 other leaf version and script is refused (`unsupported-leaf-version`, `unsupported-script`) instead of judged. The
 signature message is the one of BIP-341 with the BIP-342 extension, as BIP-360 prescribes.
 
-Not implemented, on purpose (`WAYSTONE_UNSUPPORTED`): the Waystone leaf type and its key-type prefix bytes, secp521r1
+Not part of the specified path (`WAYSTONE_UNSUPPORTED`): the Waystone leaf type and its key-type prefix bytes, secp521r1
 Schnorr, SHRINCS, hybrid keys, and anything that would claim consensus support. The proposal does not specify them
-with test vectors yet; the experiment refuses them instead of guessing.
+with test vectors yet; `checkP2mrInput` and wallet-api refuse them. Only the offline demo below shows them, under
+stated assumptions.
+
+### Experimental offline signing demo
+
+`runWaystoneOfflineDemo({ env, keyType })` shows the shape of a Waystone spend where the proposal has no rules yet. It is
+labelled `experimental-offline-demo` and reports `interoperable: false` and `consensus: false`: it agrees only with
+itself. It makes no request, runs only where regtest is admitted (never on PRD), and uses fresh CSPRNG keys that are
+zeroed after the run. Key types: `secp521r1` and `secp256k1+secp521r1`; SHRINCS is not part of it. Its assumptions are
+listed in `WAYSTONE_DEMO_ASSUMPTIONS`: leaf version 0xc2 (CHECKSIGMUX draft), placeholder prefix bytes 0xa1 and 0xa3, a
+BIP-340-shaped Schnorr over P-521 with SHAKE256 tagged hashes and 131-byte signatures (`p521DemoSign`,
+`p521DemoVerify`; no standard), hybrid signatures as the BIP-340 signature followed by the P-521 one over the same
+signature hash, and `key_version` set to the prefix byte. Each run checks its witness and a set of changed witnesses
+(tampered signatures, another hash type, a truncated signature, a tampered Merkle path), which must all be refused.
 
 Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
 `waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`.
