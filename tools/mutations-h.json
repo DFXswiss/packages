@@ -1,0 +1,86 @@
+[
+  {
+    "id": "H01",
+    "rule": "a leaf the device signed away leaves the held set (never removed)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.leaves.delete(id);",
+    "replace": "void [request, transferNodeIds, sparkTransferLeafIds];"
+  },
+  {
+    "id": "H02",
+    "rule": "only the leaves of the signed transfer leave the set (every leaf removed)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.leaves.delete(id);",
+    "replace": "if ([...transferNodeIds(request), ...sparkTransferLeafIds(request)].length > 0) this.leaves.clear();"
+  },
+  {
+    "id": "H03",
+    "rule": "a leaf leaves the set by its node id too (only by the key id)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.leaves.delete(id);",
+    "replace": "for (const id of sparkTransferLeafIds(request)) this.leaves.delete(id);"
+  },
+  {
+    "id": "H04",
+    "rule": "a leaf leaves the set by the id of its key too (only by the node id)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.leaves.delete(id);",
+    "replace": "for (const id of transferNodeIds(request)) this.leaves.delete(id);"
+  },
+  {
+    "id": "H05",
+    "rule": "a signed-away leaf is still refused (the old rule: kept as given away)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.leaves.delete(id);",
+    "replace": "for (const id of [...transferNodeIds(request), ...sparkTransferLeafIds(request)]) this.keep(id, 'given');"
+  },
+  {
+    "id": "H06",
+    "rule": "the package's leaves leave the set when it went out, not when it was created (removed before the signer signs)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "        const signature = {\n          type: 'transfer' as const,",
+    "replace": "        this.held.givenAway(transfer);\n        const signature = {\n          type: 'transfer' as const,"
+  },
+  {
+    "id": "H07",
+    "rule": "the package's leaves leave the set only when wallet-api took the signature (removed right after signing)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "        signedTransfer = true;\n",
+    "replace": "        signedTransfer = true;\n        this.held.givenAway(transfer);\n"
+  },
+  {
+    "id": "H08",
+    "rule": "a package that ran out keeps its leaves held (removed before the renewal)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "          // Nothing went out: the wallet still holds the leaves of the package.\n",
+    "replace": "          this.held.givenAway(transfer);\n"
+  },
+  {
+    "id": "H09",
+    "rule": "the leaves of a package that went out leave the set (never removed in a send)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "        this.held.givenAway(transfer);\n        return await this.follow(",
+    "replace": "        return await this.follow("
+  },
+  {
+    "id": "H10",
+    "rule": "the leaves of a signed leaf swap leave the set (never removed for a sign request)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (request.method === 'prepareTransfer') this.held.givenAway((args as unknown[])[0]);",
+    "replace": ""
+  },
+  {
+    "id": "H11",
+    "rule": "the leaves of a leaf swap leave the set once the signer signed it (removed before the signer is called)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);",
+    "replace": "      if (request.method === 'prepareTransfer') this.held.givenAway((args as unknown[])[0]);\n      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);"
+  },
+  {
+    "id": "H12",
+    "rule": "a returned leaf with another claim than the one it is held with is refused (held claim not compared)",
+    "file": "packages/wallet/src/spark/device/spark-held-leaf-rule.ts",
+    "find": "      if ((this.leaves.get(id) ?? claim) !== claim) return false;",
+    "replace": ""
+  }
+]

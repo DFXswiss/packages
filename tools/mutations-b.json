@@ -1,0 +1,478 @@
+[
+  {
+    "id": "B01",
+    "rule": "leaf script is the verifying key's",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "leafScript = bytesToHex(sparkKeyScript(hexToBytes(leaf.verifyingKey)));",
+    "replace": "leafScript = bytesToHex(sparkKeyScript(ownKey));"
+  },
+  {
+    "id": "B02",
+    "rule": "refunds pay the own key",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "script = sparkKeyScript(ownKey);",
+    "replace": "script = sparkKeyScript(hexToBytes(leaf.verifyingKey));"
+  },
+  {
+    "id": "B03",
+    "rule": "leaf tx has one input",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (parsed.inputs.length !== 1 || parsed.outputs.length === 0)",
+    "replace": "if (parsed.inputs.length === 0 || parsed.outputs.length === 0)"
+  },
+  {
+    "id": "B04",
+    "rule": "output 0 pays the leaf script",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (bytesToHex(parsed.outputs[0].script) !== script)",
+    "replace": "if (!parsed.outputs.some((output) => bytesToHex(output.script) === script))"
+  },
+  {
+    "id": "B05",
+    "rule": "direct tx of the leaf is checked",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    leafTx(directTx, leafScript);\n    checkSparkDirectTx(nodeTx, directTx);",
+    "replace": "    checkSparkDirectTx(nodeTx, directTx);"
+  },
+  {
+    "id": "B06",
+    "rule": "timelocks must be Spark sequences",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (timelock === undefined) throw new SparkSighashError('sequence');\n  return timelock;",
+    "replace": "return timelock ?? sequence & 0xffff;"
+  },
+  {
+    "id": "B07",
+    "rule": "decrement only above 300 (off by one)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (refundTimelock <= SPARK_DECREMENT_MIN_TIMELOCK)",
+    "replace": "if (refundTimelock < SPARK_DECREMENT_MIN_TIMELOCK)"
+  },
+  {
+    "id": "B08",
+    "rule": "decrement threshold reads the refund, not the node",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (refundTimelock <= SPARK_DECREMENT_MIN_TIMELOCK)",
+    "replace": "if (nodeTimelock <= SPARK_DECREMENT_MIN_TIMELOCK)"
+  },
+  {
+    "id": "B09",
+    "rule": "decrement rounds to the step",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const sequences = sparkClaimSequences(next.cpfp) as SparkRefundSequences;",
+    "replace": "const sequences = next;"
+  },
+  {
+    "id": "B10",
+    "rule": "decrement is no HTLC step",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "sparkTransferSequences(leaf.refundSequence, false)",
+    "replace": "sparkTransferSequences(leaf.refundSequence, true)"
+  },
+  {
+    "id": "B11",
+    "rule": "decrement keeps the direct refund",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "buildSparkRefunds({ nodeTx, directTx, sequences, script })",
+    "replace": "buildSparkRefunds({ nodeTx, sequences, script })"
+  },
+  {
+    "id": "B12",
+    "rule": "decrement goes one step down",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const next = sparkTransferSequences(leaf.refundSequence, false) as SparkRefundSequences;",
+    "replace": "const next = { cpfp: leaf.refundSequence, direct: leaf.refundSequence };"
+  },
+  {
+    "id": "B13",
+    "rule": "zero only for timelock 0",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (nodeTimelock !== 0) throw",
+    "replace": "if (nodeTimelock > SPARK_NODE_RENEWAL_TIMELOCK) throw"
+  },
+  {
+    "id": "B14",
+    "rule": "zero nodes at 0 and 50",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const nodes = buildSparkNodeTxs(nodeTx, SPARK_ZERO_SEQUENCES);",
+    "replace": "const nodes = buildSparkNodeTxs(nodeTx, SPARK_INITIAL_SEQUENCES);"
+  },
+  {
+    "id": "B15",
+    "rule": "zero refunds at the initial timelock",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_INITIAL_SEQUENCES, script })",
+    "replace": "buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_ZERO_SEQUENCES, script })"
+  },
+  {
+    "id": "B16",
+    "rule": "zero signs no direct refund",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_INITIAL_SEQUENCES, script })",
+    "replace": "buildSparkRefunds({ nodeTx: nodes.cpfp.tx, directTx: nodes.direct.tx, sequences: SPARK_INITIAL_SEQUENCES, script })"
+  },
+  {
+    "id": "B17",
+    "rule": "zero builds on the node tx",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const nodes = buildSparkNodeTxs(nodeTx, SPARK_ZERO_SEQUENCES);",
+    "replace": "const nodes = buildSparkNodeTxs(directTx ?? nodeTx, SPARK_ZERO_SEQUENCES);"
+  },
+  {
+    "id": "B18",
+    "rule": "parent output pays the leaf script",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const parent = leafTx(parentNodeTx, leafScript);",
+    "replace": "const parent = parseSparkTx(parentNodeTx);"
+  },
+  {
+    "id": "B19",
+    "rule": "leaf spends the parent (txid)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (bytesToHex(spent.txid) !== bytesToHex(parent.txid) || spent.vout !== 0)",
+    "replace": "if (spent.vout !== 0)"
+  },
+  {
+    "id": "B20",
+    "rule": "leaf spends output 0 of the parent",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (bytesToHex(spent.txid) !== bytesToHex(parent.txid) || spent.vout !== 0)",
+    "replace": "if (bytesToHex(spent.txid) !== bytesToHex(parent.txid))"
+  },
+  {
+    "id": "B21",
+    "rule": "renewed leaf keeps its value (only lower refused)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (parent.outputs[0].value !== node.outputs[0].value)",
+    "replace": "if (parent.outputs[0].value < node.outputs[0].value)"
+  },
+  {
+    "id": "B22",
+    "rule": "renewed leaf keeps its value (only higher refused)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (parent.outputs[0].value !== node.outputs[0].value)",
+    "replace": "if (parent.outputs[0].value > node.outputs[0].value)"
+  },
+  {
+    "id": "B23",
+    "rule": "node kind not for timelock 0",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (nodeTimelock === 0 || nodeTimelock > SPARK_NODE_RENEWAL_TIMELOCK)",
+    "replace": "if (nodeTimelock > SPARK_NODE_RENEWAL_TIMELOCK)"
+  },
+  {
+    "id": "B24",
+    "rule": "node kind up to 100 inclusive",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (nodeTimelock === 0 || nodeTimelock > SPARK_NODE_RENEWAL_TIMELOCK)",
+    "replace": "if (nodeTimelock === 0 || nodeTimelock >= SPARK_NODE_RENEWAL_TIMELOCK)"
+  },
+  {
+    "id": "B25",
+    "rule": "split node at 0 and 50",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const split = buildSparkNodeTxs(parentNodeTx, SPARK_ZERO_SEQUENCES);",
+    "replace": "const split = buildSparkNodeTxs(parentNodeTx, SPARK_INITIAL_SEQUENCES);"
+  },
+  {
+    "id": "B26",
+    "rule": "node on the cpfp split",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "base = split.cpfp.tx;",
+    "replace": "base = split.direct.tx;"
+  },
+  {
+    "id": "B27",
+    "rule": "node on split at the initial timelock",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    sequences = SPARK_INITIAL_SEQUENCES;\n  } else {",
+    "replace": "    sequences = SPARK_ZERO_SEQUENCES;\n  } else {"
+  },
+  {
+    "id": "B28",
+    "rule": "refund kind only above 100 (off by one)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "if (nodeTimelock <= SPARK_NODE_RENEWAL_TIMELOCK) throw",
+    "replace": "if (nodeTimelock < SPARK_NODE_RENEWAL_TIMELOCK) throw"
+  },
+  {
+    "id": "B29",
+    "rule": "refund kind steps the node down",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "sequences = sparkTransferSequences(node.inputs[0].sequence, false) as SparkRefundSequences;",
+    "replace": "sequences = sparkClaimSequences(node.inputs[0].sequence) as SparkRefundSequences;"
+  },
+  {
+    "id": "B30",
+    "rule": "refund kind is no HTLC step",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "sparkTransferSequences(node.inputs[0].sequence, false)",
+    "replace": "sparkTransferSequences(node.inputs[0].sequence, true)"
+  },
+  {
+    "id": "B31",
+    "rule": "refunds on the new direct node",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    directTx: nodes.direct.tx,\n    sequences: SPARK_INITIAL_SEQUENCES,",
+    "replace": "    sequences: SPARK_INITIAL_SEQUENCES,"
+  },
+  {
+    "id": "B32",
+    "rule": "refunds at the initial timelock",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    sequences: SPARK_INITIAL_SEQUENCES,\n    script,",
+    "replace": "    sequences,\n    script,"
+  },
+  {
+    "id": "B33",
+    "rule": "refunds on the new node, not the base",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    nodeTx: nodes.cpfp.tx,\n    directTx: nodes.direct.tx,",
+    "replace": "    nodeTx: base,\n    directTx: nodes.direct.tx,"
+  },
+  {
+    "id": "B34",
+    "rule": "no adaptor",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "adaptor: false,",
+    "replace": "adaptor: true,"
+  },
+  {
+    "id": "B35",
+    "rule": "expected verifying key is the leaf's",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "verifyingKey: leaf.verifyingKey,",
+    "replace": "verifyingKey: bytesToHex(request.ownKey(leaf)),"
+  },
+  {
+    "id": "B36",
+    "rule": "context is decoded strictly",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "const context = decodeWalletSparkRenewContext(request.context);",
+    "replace": "const context = request.context as ReturnType<typeof decodeWalletSparkRenewContext>;"
+  },
+  {
+    "id": "B37",
+    "rule": "hash bound to its leaf id",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "      leafId: leaf.leafId,\n      sighash",
+    "replace": "      leafId: context.leaves[0].leafId,\n      sighash"
+  },
+  {
+    "id": "B38",
+    "rule": "initial sequences 2000/2050",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "Object.freeze({ cpfp: 2000, direct: 2050 })",
+    "replace": "Object.freeze({ cpfp: 2000, direct: 2100 })"
+  },
+  {
+    "id": "B39",
+    "rule": "zero sequences 0/50",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "Object.freeze({ cpfp: 0, direct: 50 })",
+    "replace": "Object.freeze({ cpfp: 0, direct: 100 })"
+  },
+  {
+    "id": "B40",
+    "rule": "timelock: no other bits",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "return (checked & ~(TIMELOCK_MASK | SPARK_SEQUENCE_FLAG)) === 0 ? checked & TIMELOCK_MASK : undefined;",
+    "replace": "return checked & TIMELOCK_MASK;"
+  },
+  {
+    "id": "B41",
+    "rule": "timelock: disable flag refused",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "~(TIMELOCK_MASK | SPARK_SEQUENCE_FLAG)) === 0",
+    "replace": "~(TIMELOCK_MASK | SPARK_SEQUENCE_FLAG | 0x80000000)) === 0"
+  },
+  {
+    "id": "B42",
+    "rule": "direct node pays value less fee",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "direct: buildSparkTx(parent, sequences.direct, { value: sparkDirectValue(value), script }, false),",
+    "replace": "direct: buildSparkTx(parent, sequences.direct, { value, script }, false),"
+  },
+  {
+    "id": "B43",
+    "rule": "cpfp node carries the anchor",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "cpfp: buildSparkTx(parent, sequences.cpfp, { value, script }, true),",
+    "replace": "cpfp: buildSparkTx(parent, sequences.cpfp, { value, script }, false),"
+  },
+  {
+    "id": "B44",
+    "rule": "direct node has no anchor",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "direct: buildSparkTx(parent, sequences.direct, { value: sparkDirectValue(value), script }, false),",
+    "replace": "direct: buildSparkTx(parent, sequences.direct, { value: sparkDirectValue(value), script }, true),"
+  },
+  {
+    "id": "B45",
+    "rule": "fee only above 955",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "return value > SPARK_DIRECT_FEE_SATS ?",
+    "replace": "return value >= SPARK_DIRECT_FEE_SATS ?"
+  },
+  {
+    "id": "B46",
+    "rule": "cpfp node has the cpfp sequence",
+    "file": "packages/wallet/src/spark/device/spark-refund-tx.ts",
+    "find": "cpfp: buildSparkTx(parent, sequences.cpfp, { value, script }, true),",
+    "replace": "cpfp: buildSparkTx(parent, sequences.direct, { value, script }, true),"
+  },
+  {
+    "id": "B47",
+    "rule": "decoder: parent only for refund/node",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "if (hasParent !== WALLET_SPARK_RENEW_PARENT_KINDS.includes(known)) return undefined;",
+    "replace": "if (!hasParent && WALLET_SPARK_RENEW_PARENT_KINDS.includes(known)) return undefined;"
+  },
+  {
+    "id": "B48",
+    "rule": "decoder: parent required for refund/node",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "if (hasParent !== WALLET_SPARK_RENEW_PARENT_KINDS.includes(known)) return undefined;",
+    "replace": "if (hasParent && !WALLET_SPARK_RENEW_PARENT_KINDS.includes(known)) return undefined;"
+  },
+  {
+    "id": "B49",
+    "rule": "decoder: parent is tx hex",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "if (hasParent && !isTxHex(parentNodeTx)) return undefined;",
+    "replace": "if (hasParent && typeof parentNodeTx !== 'string') return undefined;"
+  },
+  {
+    "id": "B50",
+    "rule": "decoder: kind read exactly",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "const known = WALLET_SPARK_RENEW_KINDS.find((item) => item === kind);",
+    "replace": "const known = WALLET_SPARK_RENEW_KINDS.find((item) => item === String(kind).toLowerCase());"
+  },
+  {
+    "id": "B51",
+    "rule": "decoder: leaf id once",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "    const leaf = decodeRenewLeaf(item);\n    if (!leaf || decoded.some((other) => other.leafId === leaf.leafId)) return undefined;",
+    "replace": "    const leaf = decodeRenewLeaf(item);\n    if (!leaf) return undefined;"
+  },
+  {
+    "id": "B52",
+    "rule": "decoder: at most 48 leaves",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "if (!Array.isArray(leaves) || leaves.length === 0 || leaves.length > WALLET_SPARK_SIGN_MAX_LEAVES) return undefined;\n  const decoded: WalletSparkRenewLeaf[]",
+    "replace": "if (!Array.isArray(leaves) || leaves.length === 0 || leaves.length > WALLET_SPARK_SIGN_MAX_LEAVES + 1) return undefined;\n  const decoded: WalletSparkRenewLeaf[]"
+  },
+  {
+    "id": "B53",
+    "rule": "decoder: purpose renew only",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "if (purpose !== 'renew') return undefined;",
+    "replace": "if (purpose !== 'renew' && purpose !== 'claim') return undefined;"
+  },
+  {
+    "id": "B54",
+    "rule": "decoder: exactly purpose and leaves",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "  if (!isRecord(value) || !hasKeys(value, CONTEXT_KEYS)) return undefined;\n  const { purpose, leaves } = value;\n  if (purpose !== 'renew')",
+    "replace": "  if (!isRecord(value)) return undefined;\n  const { purpose, leaves } = value;\n  if (purpose !== 'renew')"
+  },
+  {
+    "id": "B55",
+    "rule": "plain decoder refuses renew",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "= ['send', 'swap', 'claim'];",
+    "replace": "= ['send', 'swap', 'claim', 'renew' as WalletSparkSignPurpose];"
+  },
+  {
+    "id": "B56",
+    "rule": "decoder: answer is a copy",
+    "file": "packages/core/src/definitions/spark-sign-context.ts",
+    "find": "return { ...leaf, kind: known, ...(isTxHex(parentNodeTx) ? { parentNodeTx } : {}) };",
+    "replace": "return Object.assign(value, leaf, { kind: known }) as WalletSparkRenewLeaf;"
+  },
+  {
+    "id": "B57",
+    "rule": "session: renewal = signFrost with context",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "const renewal = request.method === 'signFrost' && envelope.context !== undefined;",
+    "replace": "const renewal = envelope.context !== undefined && request.method !== 'prepareClaim';"
+  },
+  {
+    "id": "B58",
+    "rule": "session: renewal passes the payment hash gate only as renewal",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "renewal || this.sighashes.allows(job, jobRef, jobs)",
+    "replace": "this.sighashes.allows(job, jobRef, jobs)"
+  },
+  {
+    "id": "B59",
+    "rule": "session: renewal only in claim or confirmed send",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "if (!SPARK_CLAIM_JOBS.includes(request.job)) throw new SparkSighashError('renew-job');",
+    "replace": ""
+  },
+  {
+    "id": "B60",
+    "rule": "session: own key per leaf",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "'getPublicKeyForLeaf', [{ id: leafId }], budget",
+    "replace": "'getPublicKeyForLeaf', [{ id: leaves[0].leafId }], budget"
+  },
+  {
+    "id": "B61",
+    "rule": "session: no own key, no renewal",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "keys.set(leafId, hexToBytes(byteArrayHex(key?.bytes) ?? ''));",
+    "replace": "keys.set(leafId, hexToBytes(byteArrayHex(key?.bytes) ?? leaves[0].verifyingKey));"
+  },
+  {
+    "id": "B62",
+    "rule": "session: every job matches",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "if (!signed) throw new SparkSighashError('renew-hash');",
+    "replace": "if (!signed) return [];"
+  },
+  {
+    "id": "B63",
+    "rule": "session: no replay",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "if (signed.some((entry) => (this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES)) {",
+    "replace": "if (signed.every((entry) => (this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES)) {"
+  },
+  {
+    "id": "B64",
+    "rule": "session: remembered before the signer is called",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      for (const hash of renewed) {\n        rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);\n      }\n      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);\n",
+    "replace": "      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);\n      for (const hash of renewed) {\n        rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);\n      }\n"
+  },
+  {
+    "id": "B65",
+    "rule": "session: release forgets renewed hashes",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "    this.packageSighashes = new SparkSighashRule();\n    this.renewed = new Map();",
+    "replace": "    this.packageSighashes = new SparkSighashRule();"
+  },
+  {
+    "id": "B66",
+    "rule": "session: memory of 4096",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);",
+    "replace": "remember(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1);"
+  },
+  {
+    "id": "B67",
+    "rule": "session: errors of the renewal check refuse",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "if (renewal) renewed = await this.renewalHashes(request, args as unknown[], envelope.context, signer, budget);",
+    "replace": "if (renewal) renewed = await this.renewalHashes(request, args as unknown[], envelope.context, signer, budget).catch(() => []);"
+  },
+  {
+    "id": "B68",
+    "rule": "session: renewal judged against no payment hash",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (renewal) renewed = await this.renewalHashes(",
+    "replace": "      if (renewal && !this.sighashes.allows(request.job, request.jobRef, (args as unknown[])[0] as unknown[])) renewed = await this.renewalHashes("
+  }
+]

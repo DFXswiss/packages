@@ -1,0 +1,108 @@
+[
+  {
+    "id": "T01",
+    "rule": "a send to a Spark address has no fee (the fee checked for Lightning instead)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "return destination.kind !== 'spark' || feeSat === 0;",
+    "replace": "return destination.kind !== 'bolt11' || feeSat === 0;"
+  },
+  {
+    "id": "T02",
+    "rule": "a send to a Spark address has no fee (a fee of one sat allowed)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "return destination.kind !== 'spark' || feeSat === 0;",
+    "replace": "return destination.kind !== 'spark' || feeSat <= 1;"
+  },
+  {
+    "id": "T03",
+    "rule": "a send to a Spark address has no fee (any fee allowed)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "return destination.kind !== 'spark' || feeSat === 0;",
+    "replace": "return destination.kind !== 'spark' || feeSat >= 0;"
+  },
+  {
+    "id": "T04",
+    "rule": "the fee rule holds for the package of a send (checked only before a leaf swap)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "  if (!targetMatches(target, confirmation.destination)) throw new SparkSendMismatchError('target');\n  if (!feeAllowed(confirmation.destination, feeSat)) throw new SparkSendMismatchError('fee');\n",
+    "replace": "  if (!targetMatches(target, confirmation.destination)) throw new SparkSendMismatchError('target');\n"
+  },
+  {
+    "id": "T05",
+    "rule": "the fee rule holds before a leaf swap is shown (checked only for the package)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "  if (!isSats(swapSats) || swapSats === 0) throw new SparkSendMismatchError('swap');\n  if (!feeAllowed(confirmation.destination, feeSat)) throw new SparkSendMismatchError('fee');\n",
+    "replace": "  if (!isSats(swapSats) || swapSats === 0) throw new SparkSendMismatchError('swap');\n"
+  },
+  {
+    "id": "T06",
+    "rule": "the fee rule is named before the maximum (a fee above the maximum reported as total)",
+    "file": "packages/wallet/src/spark/device/spark-send-check.ts",
+    "find": "  if (!feeAllowed(confirmation.destination, feeSat)) throw new SparkSendMismatchError('fee');\n\n  // The target is the invoice",
+    "replace": "  if (!feeAllowed(confirmation.destination, feeSat) && amountSat + feeSat <= confirmation.maxTotalSats) {\n    throw new SparkSendMismatchError('fee');\n  }\n\n  // The target is the invoice"
+  },
+  {
+    "id": "T07",
+    "rule": "a leaf of a transfer is held under the key of its own node id (never compared)",
+    "file": "packages/wallet/src/spark/device/spark-leaf-rule.ts",
+    "find": "return derivedFrom !== undefined && idOf(item?.nodeId) === derivedFrom;",
+    "replace": "return derivedFrom !== undefined || idOf(item?.nodeId) !== derivedFrom;"
+  },
+  {
+    "id": "T08",
+    "rule": "a leaf of a transfer is held under the key of its own node id (compared with the id of the new leaf)",
+    "file": "packages/wallet/src/spark/device/spark-leaf-rule.ts",
+    "find": "return derivedFrom !== undefined && idOf(item?.nodeId) === derivedFrom;",
+    "replace": "return derivedFrom !== undefined && idOf((item as { newLeafId?: unknown } | null)?.newLeafId) !== derivedFrom;"
+  },
+  {
+    "id": "T09",
+    "rule": "a leaf of a transfer is held under the key of its own node id (the key id compared with itself)",
+    "file": "packages/wallet/src/spark/device/spark-leaf-rule.ts",
+    "find": "return derivedFrom !== undefined && idOf(item?.nodeId) === derivedFrom;",
+    "replace": "return derivedFrom !== undefined && idOf(item?.signingKey?.derivedFrom) === derivedFrom;"
+  },
+  {
+    "id": "T10",
+    "rule": "every leaf of a transfer is bound (one bound leaf is enough)",
+    "file": "packages/wallet/src/spark/device/spark-leaf-rule.ts",
+    "find": "return leavesOf(request).every((leaf) => {",
+    "replace": "return leavesOf(request).length === 0 || leavesOf(request).some((leaf) => {"
+  },
+  {
+    "id": "T11",
+    "rule": "a leaf without a key or a node is not bound (two missing ids taken as the same id)",
+    "file": "packages/wallet/src/spark/device/spark-leaf-rule.ts",
+    "find": "return derivedFrom !== undefined && idOf(item?.nodeId) === derivedFrom;",
+    "replace": "return idOf(item?.nodeId) === derivedFrom;"
+  },
+  {
+    "id": "T12",
+    "rule": "the binding holds for the package of a send (checked only in a leaf swap)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "    if (!sparkTransferLeafKeysBound(transfer)) throw new SparkSighashError('leaf-key');\n    const refunds",
+    "replace": "    const refunds"
+  },
+  {
+    "id": "T13",
+    "rule": "the binding holds for a leaf swap (checked only in the package of a send)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (!sparkTransferLeafKeysBound(transfer)) throw new SparkSighashError('leaf-key');\n      const script",
+    "replace": "      const script"
+  },
+  {
+    "id": "T14",
+    "rule": "a leaf swap refused for its binding uses the confirmation not up (checked after the swap is counted)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "      if (!sparkTransferLeafKeysBound(transfer)) throw new SparkSighashError('leaf-key');\n      const script",
+        "replace": "      const script"
+      },
+      {
+        "find": "      bound.swapped = true;\n      return refunds.expected;",
+        "replace": "      bound.swapped = true;\n      if (!sparkTransferLeafKeysBound(transfer)) throw new SparkSighashError('leaf-key');\n      return refunds.expected;"
+      }
+    ]
+  }
+]
