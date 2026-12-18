@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.2.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.1...@dfx.swiss/core@1.2.0-beta.2) (2026-12-18)
+
+### Bug Fixes
+
+- **core,react:** only send x-kyc-code to the configured API origin ([#368](https://github.com/DFXswiss/packages/issues/368)) ([b6117eb](https://github.com/DFXswiss/packages/commit/b6117ebd574d120c96ffe003bc29766f939cbe47))
+
+### Features
+
+- **core,react:** add the customer recommendation client ([#367](https://github.com/DFXswiss/packages/issues/367)) ([a224fc8](https://github.com/DFXswiss/packages/commit/a224fc8071f4faae6aa51e2336fc43223d737365))
+
 # [1.2.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.0...@dfx.swiss/core@1.2.0-beta.1) (2026-12-18)
 
 ### Features
