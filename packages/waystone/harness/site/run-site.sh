@@ -72,11 +72,12 @@ ELECTRS_COMMIT=141215c349d5cfbabf8f2b925f3dcea59fed0510
 CORE_VERSION=31.3
 BRANDING_PATCH="${EXPLORER_DIR}/waystone-branding-${MEMPOOL_TAG}.patch"
 CORE_PATCH="${PACKAGE}/harness/regtest-node/waystone-experimental-v${CORE_VERSION}.patch"
-# Rust: rustup-init 1.29.4 (x86_64-unknown-linux-gnu, SHA-256 as published in
-# static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init.sha256); the toolchains come from the
+# Rust: rustup-init 1.29.4 for the machine's architecture (SHA-256 as published in
+# static.rust-lang.org/rustup/archive/1.29.4/<arch>-unknown-linux-gnu/rustup-init.sha256); the toolchains come from the
 # pinned sources' own rust-toolchain files (mempool rust/gbt: 1.84, electrs: 1.87).
 RUSTUP_VERSION=1.29.4
-RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
 PLAYWRIGHT_VERSION=1.56.1
 
 CORE_DIR_BIN="${CACHE}/bitcoin-${CORE_VERSION}/build/bin"
@@ -122,14 +123,21 @@ firewall() {
 rust() {
   export PATH="${HOME}/.cargo/bin:${PATH}"
   if ! command -v rustup >/dev/null; then
-    local init
-    init="$(mktemp)"
-    curl -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    local init arch sha
+    arch="$(uname -m)"
+    case "${arch}" in
+      x86_64) sha="${RUSTUP_SHA256_X86_64}" ;;
+      aarch64) sha="${RUSTUP_SHA256_AARCH64}" ;;
+      *) die "no pinned rustup-init for ${arch}" ;;
+    esac
+    # rustup-init acts on the name it is called by, so the file keeps that name.
+    init="$(mktemp -d)/rustup-init"
+    curl -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
       -o "${init}"
-    echo "${RUSTUP_SHA256}  ${init}" | sha256sum -c - >/dev/null || die "rustup-init does not match its pinned SHA-256"
+    echo "${sha}  ${init}" | sha256sum -c - >/dev/null || die "rustup-init does not match its pinned SHA-256"
     chmod +x "${init}"
     "${init}" -y --no-modify-path --profile minimal --default-toolchain none >/dev/null
-    rm -f "${init}"
+    rm -rf "$(dirname "${init}")"
   fi
 }
 
@@ -191,6 +199,10 @@ build_explorer() {
   "${repo[@]}" apply --reverse --check "${BRANDING_PATCH}" 2>/dev/null || "${repo[@]}" apply "${BRANDING_PATCH}"
   cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${mempool}/frontend/"
   cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${mempool}/frontend/src/resources/"
+  # generate-config.js takes src/index.<BASE_MODULE>.<enterprise>.html for a customized build: ours is the upstream
+  # index.mempool.html with the site's identity (the same rewrite as for the built files below).
+  cp "${mempool}/frontend/src/index.mempool.html" "${mempool}/frontend/src/index.mempool.waystone.html"
+  WAYSTONE_SITE_URL="${SITE_URL}" node "${APP}/site/bin/site.mjs" brand "${mempool}/frontend/src/index.mempool.waystone.html"
   toolchain_of "${mempool}/rust/gbt/rust-toolchain"
   [[ -d "${EXPLORER_ROOT}" ]] || build_memory on
   if [[ ! -d "${mempool}/backend/dist" ]]; then
@@ -446,6 +458,7 @@ status() {
   # shellcheck disable=SC2016 # JavaScript, not shell
   curl -sf "http://127.0.0.1:${PORT}/status.json" | node -e '
     let text = ""; process.stdin.on("data", (c) => (text += c)).on("end", () => {
+      if (!text) { process.exitCode = 1; return; }
       const s = JSON.parse(text);
       console.log(`   overall ${s.ok ? "ok" : "DEGRADED"}, tip ${s.tip ? s.tip.height + " " + s.tip.hash : "unknown"}`);
       for (const [name, svc] of Object.entries(s.services)) console.log(`   ${svc.ok ? "ok  " : "DOWN"} ${name} ${svc.ok ? "" : svc.error}`);
@@ -555,28 +568,43 @@ secrets_check() {
 smoke() {
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
-  if [[ ! -d "${CACHE}/site-tools/node_modules/playwright" ]]; then
-    (cd "${CACHE}/site-tools" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" >/dev/null &&
-      npx playwright install --with-deps chromium >/dev/null)
+  # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.
+  local playwright
+  playwright="$(npm root -g)/playwright"
+  if [[ ! -f "${playwright}/package.json" ]]; then
+    playwright="${CACHE}/site-tools/node_modules/playwright"
+    if [[ ! -d "${playwright}" ]]; then
+      (cd "${CACHE}/site-tools" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" >/dev/null &&
+        npx playwright install --with-deps chromium >/dev/null)
+    fi
   fi
-  local failed=0 dns_pid dns_packets
+  log "Playwright $(node -p "require('${playwright}/package.json').version")"
+  local failed=0 dns_pid
   # Every DNS packet on any interface while smoke.mjs runs (it and the browser it drives use only 127.0.0.1).
   tcpdump -Z root -i any -n -U -w "${EVIDENCE}/dns.pcap" 'port 53' >/dev/null 2>&1 &
   dns_pid=$!
   sleep 1
   # The smoke's own test coins come from the isolated setup only: smoke.mjs mines to its own test address over the
   # node's private loopback RPC (cookie, root), never through the site.
-  WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${CACHE}/site-tools" \
+  WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${playwright}" \
     WAYSTONE_PACKAGE="${PACKAGE}" NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
     WAYSTONE_FRONT_API_URL="${WAYSTONE_FRONT_API_URL:-http://127.0.0.1:3000}" \
     WAYSTONE_REQUIRE_FRONT_API="${WAYSTONE_REQUIRE_FRONT_API:-0}" node "${HERE}/smoke/smoke.mjs" || failed=1
   sleep 1
   kill "${dns_pid}" 2>/dev/null || true
   wait "${dns_pid}" 2>/dev/null || true
-  dns_packets="$(tcpdump -n -r "${EVIDENCE}/dns.pcap" 2>/dev/null | wc -l)"
-  if [[ "${dns_packets}" == 0 ]]; then echo "PASS no DNS packet on any interface during smoke.mjs"; else
-    echo "FAIL ${dns_packets} DNS packets during smoke.mjs (${EVIDENCE}/dns.pcap):"
-    tcpdump -n -r "${EVIDENCE}/dns.pcap" 2>/dev/null | head -n 20
+  # Every query on any interface counts, except lookups of the machine's own host name: the work VM's job runner makes
+  # those on every command it runs (reproduced on an idle site); they are reported, not hidden.
+  local self queries others
+  self="$(hostname)"
+  queries="$(tcpdump -n -r "${EVIDENCE}/dns.pcap" 2>/dev/null | grep -E ' (A|AAAA|[A-Z]+)\? ' || true)"
+  others="$(grep -vE "\? ${self//./\\.}(\.localdomain)?\. " <<<"${queries}" | grep -c . || true)"
+  echo "${queries}" >"${EVIDENCE}/dns-queries.txt"
+  if [[ "${others}" == 0 ]]; then
+    echo "PASS no DNS query during smoke.mjs ($(grep -c . <<<"${queries}" || true) lookups of the host's own name ${self} by the VM's job runner, listed in dns-queries.txt)"
+  else
+    echo "FAIL ${others} DNS queries during smoke.mjs (${EVIDENCE}/dns.pcap):"
+    grep -vE "\? ${self//./\\.}(\.localdomain)?\. " <<<"${queries}" | sed -n '1,20p'
     failed=1
   fi
   if peer_check; then echo "PASS second patched node synced over P2P ($(cat "${EVIDENCE}/peer.json"))"; else

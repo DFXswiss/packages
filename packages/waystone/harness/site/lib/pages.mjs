@@ -311,6 +311,7 @@ const BRANDED = '<!-- waystone.info -->';
  */
 export function brandExplorerIndex(html, siteUrl) {
   if (html.includes(BRANDED)) return html;
+  const base = siteUrl.endsWith('/') ? siteUrl : `${siteUrl}/`;
   const description = (attr, name) => new RegExp(`(<meta ${attr}="${name}" content=")[^"]*(")`, 'g');
   return html
     .replace(/<title>[^<]*<\/title>/, '<title>waystone.info - EXPERIMENTAL regtest explorer</title>')
@@ -322,7 +323,9 @@ export function brandExplorerIndex(html, siteUrl) {
     .replace(/[ \t]*<link [^>]*\/favicons\/[^>]*>\n?/g, '')
     .replace(
       /<link id="canonical" rel="canonical" href="[^"]*">/,
-      `<link id="canonical" rel="canonical" href="${esc(siteUrl)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg">`,
+      // The explorer's OpenGraphService takes the template's og:image as its default image and falls back to an
+      // upstream URL without one, so the template keeps an og:image: the site's own logo.
+      `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg">`,
     )
     .replace('</body>', `${EXPLORER_SNIPPET}${BRANDED}</body>`);
 }

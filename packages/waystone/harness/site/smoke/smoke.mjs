@@ -442,22 +442,26 @@ const shot = async (name) => {
 };
 await check('explorer UI: the relayed transaction and its P2MR address', async () => {
   must(relayed?.blockHash, 'no confirmed relay');
-  await page.goto(`${BASE}tx/${relayed.txid}`);
-  await page.waitForFunction((txid) => document.body.innerText.includes(txid), relayed.txid, { timeout: 60_000 });
+  const showing = async (what, path, needles) => {
+    await page.goto(`${BASE}${path}`);
+    await page
+      .waitForFunction((n) => n.every((needle) => document.body.innerText.includes(needle)), needles, {
+        timeout: 60_000,
+      })
+      .catch(() => {
+        throw new Error(`the ${what} page does not show ${needles.join(', ')}`);
+      });
+  };
+  await showing('tx', `tx/${relayed.txid}`, [relayed.txid]);
   await page.waitForFunction(() => /confirm/i.test(document.body.innerText), null, { timeout: 60_000 });
   const tx = await shot('01-explorer-tx');
-  await page.goto(`${BASE}address/${relayed.address}`);
-  await page.waitForFunction((a) => document.body.innerText.includes(a.slice(0, 16)), relayed.address, {
-    timeout: 60_000,
-  });
+  await showing('address', `address/${relayed.address}`, [relayed.address, relayed.txid]);
   const address = await shot('02-explorer-address');
   const links = await page.locator('#waystone-site-links a').allTextContents();
   must(links.length >= 4, `the site's links on the explorer page: ${links}`);
   must(!links.some((l) => /faucet/i.test(l)), 'a faucet link');
-  await page.goto(`${BASE}block/${relayed.blockHash}`);
-  await page.waitForFunction((h) => document.body.innerText.includes(h.slice(-16)), relayed.blockHash, {
-    timeout: 60_000,
-  });
+  // The block page shortens the block hash; its transaction list shows the relayed txid.
+  await showing('block', `block/${relayed.blockHash}`, [relayed.txid.slice(0, 16)]);
   const block = await shot('02b-explorer-block');
   return { tx, address, block, links };
 });
