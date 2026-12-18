@@ -7,7 +7,7 @@
 // private loopback RPC (cookie), which the site does not expose. The second node, the listeners and the firewall
 // counters are checked by run-site.sh. Evidence: $EVIDENCE/smoke.json, screenshots/.
 import { request as httpRequest } from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -47,6 +47,8 @@ const nodeRpc = createRpc({
 
 const results = [];
 const facts = {};
+/** Whether the site's producer is off (status.json); then the smoke mines the blocks it waits for itself. */
+let producerOff = false;
 const apiBodies = [];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -158,8 +160,46 @@ await check('status.json: every service ok, Waystone network, experimental rules
   must(status.network.name === 'Waystone' && status.services.node.waystoneExperimental === true, 'network facts');
   must(!('faucet' in status.services), 'a faucet service');
   facts.statusAtStart = status;
-  return { tip: status.tip };
+  producerOff = status.services.producer.intervalS === 0;
+  return { tip: status.tip, producerIntervalS: status.services.producer.intervalS };
 });
+
+/**
+ * Runs `fn` while new blocks come: from the site's producer, or, when it is off (WAYSTONE_BLOCK_INTERVAL_S=0, as the
+ * live harness runs it), from the smoke itself: one block every 5 s to the burn address over the node's private
+ * loopback RPC (the isolated setup's test path, never a public route), only for the duration of `fn`.
+ */
+async function withBlocks(fn) {
+  if (!producerOff) return fn();
+  const mine = () =>
+    nodeRpc('generatetoaddress', [1, BURN_ADDRESS]).then(
+      () => (facts.smokeMinedBlocks += 1),
+      () => {},
+    );
+  facts.smokeMinedBlocks ??= 0;
+  const timer = setInterval(mine, 5000);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** One docs example as a child process: its exit code and output, at most 180 s. */
+function runExample(command, args) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 180_000);
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
 
 // 2. The docs examples, verbatim from the served page.
 await check('docs examples run verbatim', async () => {
@@ -174,10 +214,12 @@ await check('docs examples run verbatim', async () => {
   for (const [, id, lang, expect, code] of blocks) {
     const source = unesc(code);
     must(!/faucet|generatetoaddress|sendtoaddress/i.test(source), `${id}: a funding call in the docs`);
-    const run =
+    // Asynchronous, so the smoke's own block timer (withBlocks) keeps mining while an example waits for a block.
+    const run = await withBlocks(() =>
       lang === 'sh'
-        ? spawnSync('bash', ['-c', source], { encoding: 'utf8', timeout: 180_000 })
-        : spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8', timeout: 180_000 });
+        ? runExample('bash', ['-c', source])
+        : runExample(process.execPath, ['--input-type=module', '-e', source]),
+    );
     const output = `${run.stdout}${run.stderr}`;
     apiBodies.push({ path: `docs:${id}`, text: run.stdout });
     must(run.status === 0, `${id}: exit ${run.status}: ${output.slice(0, 300)}`);
@@ -358,10 +400,12 @@ await check('relay: POST /api/tx relays a transaction its sender signed', async 
 });
 await check('relay: the producer mines it; the API shows it in its block and in the address history', async () => {
   must(relayed, 'nothing relayed');
-  const status = await waitFor('the confirmation', async () => {
-    const s = JSON.parse((await call('GET', `/api/tx/${relayed.txid}/status`)).text);
-    return s.confirmed ? s : undefined;
-  });
+  const status = await withBlocks(() =>
+    waitFor('the confirmation', async () => {
+      const s = JSON.parse((await call('GET', `/api/tx/${relayed.txid}/status`)).text);
+      return s.confirmed ? s : undefined;
+    }),
+  );
   const txids = await json(`/api/block/${status.block_hash}/txids`);
   const history = await json(`/api/address/${relayed.address}/txs`);
   const utxo = await json(`/api/address/${relayed.address}/utxo`);

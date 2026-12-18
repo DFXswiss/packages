@@ -252,6 +252,31 @@ test('memory-safe builds: sequential, cached, one Angular worker, a RAM-sized he
   );
 });
 
+test('no distro nginx: installed without starting, stopped and disabled, default site removed; status and smoke check every listener', () => {
+  const install = /^install_nginx\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(install, /printf '#!\/bin\/sh\\nexit 101\\n' >"\$\{POLICY_RC\}"/);
+  assert.ok(install.indexOf('POLICY_RC') < install.indexOf('apt-get install'), 'policy-rc.d before the install');
+  assert.match(install, /distro_nginx_off\s*$/);
+  assert.match(SITE, /^POLICY_RC=\/usr\/sbin\/policy-rc\.d$/m);
+  const off = /^distro_nginx_off\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(off, /systemctl disable --now nginx/);
+  assert.match(off, /rm -f \/etc\/nginx\/sites-enabled\/default/);
+  assert.match(off, /pgrep -f 'nginx: master process'/);
+  const build = /^build\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(build, /^\s*install_nginx$/m);
+  assert.ok(!/apt-get install[^\n]*nginx/.test(build), 'nginx only through install_nginx');
+  const down = /^down\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(down, /distro_nginx_off/);
+  assert.match(down, /if pgrep -x nginx >\/dev\/null; then die "an nginx still runs after down"; fi/);
+  const status = /^status\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(status, /node "\$\{HERE\}\/bin\/site\.mjs" listeners/);
+  assert.match(status, /return 1/);
+  assert.match(
+    SITE,
+    /^listeners_check\(\) \{\n {2}node "\$\{HERE\}\/bin\/site\.mjs" listeners >"\$\{EVIDENCE\}\/listeners\.txt" 2>&1\n\}/m,
+  );
+});
+
 test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
   for (const script of [SITE, EXPLORER]) assert.match(script, /if \[\[ "\$\{WAYSTONE_HARNESS:-\}" != "1" \]\]; then/);
   for (const command of ['up', 'status', 'smoke', 'logs', 'reset', 'down']) {

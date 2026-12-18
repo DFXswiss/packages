@@ -72,7 +72,7 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
 
   for (const removed of ['faucet', 'faucet-init', 'inject', 'nope']) {
     assert.equal(await main([removed], {}, io), 2);
-    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|brand$/);
+    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|brand\|listeners$/);
   }
 });
 

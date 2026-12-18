@@ -265,6 +265,37 @@ build_explorer() {
   chmod -R a+rX,go-w "${mempool}"
 }
 
+# nginx only as the site's own program: the Ubuntu package would start the distro service with its default site on
+# 0.0.0.0:80 and [::]:80. The package installs with a policy-rc.d that refuses every service start; the distro service
+# is stopped and disabled and its default site removed (also when nginx was already installed).
+POLICY_RC=/usr/sbin/policy-rc.d
+install_nginx() {
+  if ! command -v nginx >/dev/null; then
+    local own_policy=0
+    if [[ ! -e "${POLICY_RC}" ]]; then
+      printf '#!/bin/sh\nexit 101\n' >"${POLICY_RC}"
+      chmod 0755 "${POLICY_RC}"
+      own_policy=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx-light >/dev/null 2>&1 ||
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx >/dev/null
+    [[ "${own_policy}" == 0 ]] || rm -f "${POLICY_RC}"
+  fi
+  distro_nginx_off
+}
+
+# The distro's nginx service stays off: stopped, disabled, no default site; a master started from the distro
+# configuration (not the site's ${STATE}/web/nginx.conf) is stopped.
+distro_nginx_off() {
+  if command -v systemctl >/dev/null; then systemctl disable --now nginx >/dev/null 2>&1 || true; fi
+  rm -f /etc/nginx/sites-enabled/default
+  local pid
+  for pid in $(pgrep -f 'nginx: master process' || true); do
+    grep -q -- "${STATE}/web/nginx.conf" "/proc/${pid}/cmdline" 2>/dev/null || kill "${pid}" 2>/dev/null || true
+  done
+  return 0
+}
+
 # The site's own code for the service users: lib, bin and the two @noble packages, root-owned and read-only.
 install_app() {
   local curves hashes
@@ -297,8 +328,7 @@ build() {
   for user in "${SERVICE_USERS[@]}"; do
     id "${user}" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "${user}"
   done
-  command -v nginx >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx-light >/dev/null ||
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx >/dev/null
+  install_nginx
   for tool in iptables rsync tcpdump; do
     command -v "${tool}" >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${tool}" >/dev/null
   done
@@ -497,8 +527,14 @@ status() {
   echo "== waystone.info (EXPERIMENTAL, regtest-based Waystone network): ${SITE_URL}"
   echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
-  ss -H -ltn | awk '{print $4}' | grep -E "^127\.0\.0\.1:(${PORT}|${PRODUCER_PORT}|${STATUS_PORT}|${ELECTRS_PORT}|${BACKEND_PORT}|${RPC_PORT}|${P2P_PORT})$" |
-    sort | sed 's/^/   listening /' || true
+  echo "   node RPC 127.0.0.1:${RPC_PORT} (private), P2P 127.0.0.1:${P2P_PORT} (compatible nodes on this machine)"
+  # Every listener of the site's programs and users, IPv4 and IPv6: status fails when one is not on loopback.
+  local loopback=0
+  node "${HERE}/bin/site.mjs" listeners | sed 's/^/   /' || loopback=1
+  if [[ "${loopback}" == 1 ]]; then
+    echo "   NOT LOOPBACK-ONLY: a listener of the site is bound to a non-loopback address (OUT above)"
+    return 1
+  fi
   # shellcheck disable=SC2016 # JavaScript, not shell
   curl -sf "http://127.0.0.1:${PORT}/status.json" | node -e '
     let text = ""; process.stdin.on("data", (c) => (text += c)).on("end", () => {
@@ -554,19 +590,10 @@ peer_check() {
   [[ "${result}" == 0 && "${invalid}" == 0 && "${peers}" -ge 1 ]]
 }
 
-# Every TCP/UDP listener of a service user is on 127.0.0.1.
+# Every TCP/UDP listener on the machine (IPv4 and IPv6) of the site's programs (nginx, bitcoind, electrs: also a distro
+# nginx) or of its service users is bound to a loopback address (lib/listeners.mjs on `ss -H -lntup`).
 listeners_check() {
-  local bad=0 line pid owner
-  : >"${EVIDENCE}/listeners.txt"
-  while read -r line; do
-    pid="$(grep -oE 'pid=[0-9]+' <<<"${line}" | head -n 1 | cut -d= -f2)"
-    [[ -n "${pid}" ]] || continue
-    owner="$(ps -o user= -p "${pid}" 2>/dev/null | tr -d ' ')"
-    [[ " ${SERVICE_USERS[*]} " == *" ${owner} "* ]] || continue
-    echo "${owner} ${line}" >>"${EVIDENCE}/listeners.txt"
-    awk '{print $5}' <<<"${line}" | grep -qE '^127\.0\.0\.1:[0-9]+$' || bad=1
-  done < <(ss -H -lntup)
-  [[ -s "${EVIDENCE}/listeners.txt" && "${bad}" == 0 ]]
+  node "${HERE}/bin/site.mjs" listeners >"${EVIDENCE}/listeners.txt" 2>&1
 }
 
 # The owner rules have rejected nothing: no service user sent a packet off the loopback interface or a DNS query.
@@ -680,8 +707,10 @@ smoke() {
     echo "FAIL second patched node ($(cat "${EVIDENCE}/peer.json"))"
     failed=1
   fi
-  if listeners_check; then echo "PASS every listener of the service users is on 127.0.0.1"; else
-    echo "FAIL a listener outside 127.0.0.1:"
+  if listeners_check; then
+    echo "PASS every listener of the site's programs and users (IPv4, IPv6, also a distro nginx) is on loopback"
+  else
+    echo "FAIL a listener of the site is not on loopback:"
     cat "${EVIDENCE}/listeners.txt"
     failed=1
   fi
@@ -725,9 +754,13 @@ down() {
   if [[ -x "${CORE_BIN}/bitcoin-cli" ]]; then node_cli stop 2>/dev/null || true; fi
   sleep 3
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done
+  # No distro nginx either (an Ubuntu package install would have started it on 0.0.0.0:80).
+  distro_nginx_off
   firewall off
   build_memory off
   rm -rf "${STATE}" "${SITE_STATE}"
+  sleep 1
+  if pgrep -x nginx >/dev/null; then die "an nginx still runs after down"; fi
   echo "== waystone.info stopped; ${STATE} and ${SITE_STATE} deleted (evidence stays in ${EVIDENCE})"
 }
 

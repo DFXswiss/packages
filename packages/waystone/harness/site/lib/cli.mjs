@@ -8,6 +8,7 @@ import { createProducer, createProducerServer } from './producer.mjs';
 import { createRpc, newRpcLogin } from './rpc.mjs';
 import { createStatusServer } from './status.mjs';
 import { listenLoopback } from './http.mjs';
+import { isLoopbackAddress, listenersReport } from './listeners.mjs';
 
 /** An integer of `env[name]` within [min, max], else `fallback` when unset; anything else throws. */
 export function intEnv(env, name, fallback, min, max) {
@@ -42,7 +43,7 @@ const exitOnTerm = () => process.once('SIGTERM', () => process.exit(0));
  * Runs one command; answers its exit code. A service keeps running after the answer (its server is open); `started`
  * receives its handles (the tests close them).
  */
-export async function main(args, env, io = console, started = exitOnTerm) {
+export async function main(args, env, io = console, started = exitOnTerm, deps = {}) {
   const [command, ...rest] = args;
   const port = (name, fallback) => intEnv(env, name, fallback, 0, 65535);
   switch (command) {
@@ -101,8 +102,18 @@ export async function main(args, env, io = console, started = exitOnTerm) {
       for (const file of rest) writeFileSync(file, brandExplorerIndex(readFileSync(file, 'utf8'), siteUrl(env)));
       return 0;
     }
+    case 'listeners': {
+      const report = (deps.listeners ?? listenersReport)();
+      for (const l of report.site) {
+        io.log(
+          `${isLoopbackAddress(l.address) ? 'ok  ' : 'OUT '} ${l.proto} ${l.address}:${l.port} ${l.program} ${l.user}`,
+        );
+      }
+      if (report.site.length === 0) io.error('no listener of the site');
+      return report.ok ? 0 : 1;
+    }
     default:
-      io.error('usage: site.mjs rpcauth|producer|status|render|brand');
+      io.error('usage: site.mjs rpcauth|producer|status|render|brand|listeners');
       return 2;
   }
 }

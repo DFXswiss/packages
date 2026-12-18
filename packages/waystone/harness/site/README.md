@@ -66,6 +66,16 @@ status.
 | Logs                         | `${WAYSTONE_EXPLORER_DIR}/logs/` (electrs, backend, producer, status), `${WAYSTONE_EXPLORER_DIR}/web/` (nginx); node `node/regtest/debug.log`                                                                                                                                                                                                                                                              |
 | Users                        | `waystone-explorer` (node), `waystone-electrs`, `waystone-mempool`, `waystone-web`, `waystone-site`, `waystone-producer`                                                                                                                                                                                                                                                                                   |
 
+With the producer off (`WAYSTONE_BLOCK_INTERVAL_S=0`), `smoke` mines the blocks it waits for itself (relay
+confirmation, the WebSocket example): one block every 5 s to the burn address over the node's private loopback RPC, only
+while such a check runs; the live harness needs no mining loop of its own.
+
+nginx runs only as the site's own program: `up` installs the Ubuntu package with a `policy-rc.d` that refuses service
+starts, then stops and disables the distro `nginx` service and removes its default site (also when nginx was installed
+before); `down` leaves no nginx running. `status` and `smoke` fail when any listener of the site's programs (nginx,
+bitcoind, electrs, whoever runs them) or of its service users is bound to a non-loopback address, IPv4 or IPv6
+(`site.mjs listeners` on `ss -H -lntup`).
+
 The wallet-api sync must not use the node's cookie: it reads the `walletsync` login (or, as the second option the owner
 allows, a cookie readable only by the sync service user, which this layout does not need). `smoke` checks the login:
 every method of the allow-list is accepted, any other (`sendtoaddress`, `stop`, `getnetworkinfo`, `invalidateblock`)
