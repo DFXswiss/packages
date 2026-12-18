@@ -2,11 +2,16 @@ import {
   isWalletFeatureEnabled,
   type WalletConfig,
   type WalletWaystoneLiveAccount,
+  type WalletWaystoneLiveAddress,
   type WalletWaystoneLiveAddressRequest,
+  type WalletWaystoneLiveFaucet,
+  type WalletWaystoneLiveFaucetEntry,
+  type WalletWaystoneLivePayment,
   type WalletWaystoneLivePrepare,
   type WalletWaystoneLivePrepareRequest,
   type WalletWaystoneLiveSubmit,
   type WalletWaystoneLiveSubmitRequest,
+  type WalletWaystoneLiveUtxo,
 } from '@dfx.swiss/core';
 import {
   checkWaystoneDemoInput,
@@ -30,7 +35,6 @@ import {
 } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
-import { bitcoinOutputScript } from '../signing/bitcoin-psbt';
 import { bytesToHex, hexToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
@@ -50,10 +54,47 @@ import { WalletError } from '../util/errors';
  * alike.
  */
 
+/** The key types of the live path (the demo's). */
+export type WaystoneLiveKeyType = WaystoneDemoKeyType;
+/** `account()`: wallet-api's account answer, unchanged (amounts are numbers in sats). */
+export type WaystoneLiveAccount = WalletWaystoneLiveAccount;
+export type WaystoneLiveUtxo = WalletWaystoneLiveUtxo;
+export type WaystoneLiveFaucetEntry = WalletWaystoneLiveFaucetEntry;
+export type WaystoneLivePayment = WalletWaystoneLivePayment;
+/** `address()`: the registered address, its scriptPubKey (hex) and key type. */
+export interface WaystoneLiveAddress {
+  address: string;
+  scriptPubKey: string;
+  keyType: WaystoneLiveKeyType;
+}
+/** `faucet()`: the queued faucet request. */
+export type WaystoneLiveFaucet = WalletWaystoneLiveFaucet;
+/** `send()`: the queued payment. */
+export type WaystoneLiveSendResult = WalletWaystoneLiveSubmit;
+
+/** Every `WalletError.code` of `WaystoneLiveWallet`. */
+export type WaystoneLiveErrorCode =
+  | 'waystone-feature-disabled'
+  | 'waystone-regtest-unavailable'
+  | 'waystone-node-unavailable'
+  | 'waystone-faucet-limited'
+  | 'waystone-live-address-mismatch'
+  | 'waystone-live-no-address'
+  | 'waystone-live-destination-invalid'
+  | 'waystone-live-amount-invalid'
+  | 'waystone-live-insufficient-funds'
+  | 'waystone-live-utxo-locked'
+  | 'waystone-live-prepare-expired'
+  | 'waystone-live-prepare-used'
+  | 'waystone-live-submit-refused'
+  | 'waystone-live-prepare-mismatch'
+  | 'waystone-live-disposed'
+  | 'waystone-request-failed';
+
 /** The live routes of wallet-api (`WalletApi` of `@dfx.swiss/core` has them). */
 export interface WaystoneLiveApi {
-  waystoneLiveAddress(request: WalletWaystoneLiveAddressRequest): Promise<WalletWaystoneLiveAccount>;
-  waystoneLiveFaucet(): Promise<WalletWaystoneLiveAccount>;
+  waystoneLiveAddress(request: WalletWaystoneLiveAddressRequest): Promise<WalletWaystoneLiveAddress>;
+  waystoneLiveFaucet(): Promise<WalletWaystoneLiveFaucet>;
   waystoneLiveAccount(): Promise<WalletWaystoneLiveAccount>;
   waystoneLivePrepare(request: WalletWaystoneLivePrepareRequest): Promise<WalletWaystoneLivePrepare>;
   waystoneLiveSubmit(request: WalletWaystoneLiveSubmitRequest): Promise<WalletWaystoneLiveSubmit>;
@@ -66,15 +107,16 @@ export interface WaystoneLiveWalletOptions {
   regtestEnvs?: readonly WalletEnv[];
   /** `GET /v1/wallet/config` as the caller loaded it; the path runs only while `features.waystoneRegtest` is true. */
   config: WalletConfig | undefined;
-  keyType: WaystoneDemoKeyType;
+  keyType: WaystoneLiveKeyType;
   /** Sources of the disposable keys; tests only. Default: the CSPRNG. */
   randomSecp256k1Key?: () => Uint8Array;
   randomSecp521r1Key?: () => Uint8Array;
 }
 
 export interface WaystoneLiveSendRequest {
-  /** A regtest address (`bcrt1...`). */
+  /** A regtest P2MR address (`bcrt1z...`). */
   destination: string;
+  /** Whole sats, at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS`. */
   amountSats: number;
   /**
    * INTEGRATION TESTS ONLY; an app must never offer it. Flips one byte of the first signature AFTER the device's own
@@ -85,22 +127,29 @@ export interface WaystoneLiveSendRequest {
 
 /** The most a prepared payment may pay as fee. */
 export const WAYSTONE_LIVE_MAX_FEE_SATS = 1000;
+/** The smallest amount `send` accepts. */
+export const WAYSTONE_LIVE_MIN_AMOUNT_SATS = 1000;
 
-const API_ERRORS: ReadonlyMap<string, string> = new Map([
+const API_ERRORS: ReadonlyMap<string, WaystoneLiveErrorCode> = new Map([
   ['WalletFeatureDisabled', 'waystone-feature-disabled'],
   ['WaystoneRegtestUnavailable', 'waystone-regtest-unavailable'],
   ['WaystoneNodeUnavailable', 'waystone-node-unavailable'],
-  ['WaystoneAddressMismatch', 'waystone-address-mismatch'],
   ['WaystoneFaucetLimited', 'waystone-faucet-limited'],
-  ['WaystoneDestinationInvalid', 'waystone-destination-invalid'],
-  ['WaystoneUtxoLocked', 'waystone-utxo-locked'],
-  ['WaystoneInsufficientFunds', 'waystone-insufficient-funds'],
-  ['WaystonePrepareExpired', 'waystone-prepare-expired'],
-  ['WaystonePrepareUsed', 'waystone-prepare-used'],
-  ['WaystoneTransactionMismatch', 'waystone-transaction-mismatch'],
-  ['WaystoneWitnessInvalid', 'waystone-witness-invalid'],
-]);
+  ['WaystoneAddressMismatch', 'waystone-live-address-mismatch'],
+  ['WaystoneDestinationInvalid', 'waystone-live-destination-invalid'],
+  ['WaystoneInsufficientFunds', 'waystone-live-insufficient-funds'],
+  ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
+  ['WaystonePrepareExpired', 'waystone-live-prepare-expired'],
+  ['WaystonePrepareUsed', 'waystone-live-prepare-used'],
+  ['WaystoneTransactionMismatch', 'waystone-live-submit-refused'],
+  ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
+] as [string, WaystoneLiveErrorCode][]);
 
+function liveError(code: WaystoneLiveErrorCode, cause?: unknown): WalletError {
+  return new WalletError(code, undefined, cause === undefined ? undefined : { cause });
+}
+
+/** Calls wallet-api; a refusal becomes a `WalletError` whose `cause` is the original error (an `ApiException`). */
 async function call<T>(request: () => Promise<T>): Promise<T> {
   try {
     return await request();
@@ -110,25 +159,22 @@ async function call<T>(request: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The output script of a regtest address: P2MR (`bcrt1z`) here, every other kind as the Bitcoin send does. */
+/** The scriptPubKey of a regtest P2MR address; `waystone-live-destination-invalid` for anything else. */
 function destinationScript(destination: string): Uint8Array {
+  let decoded: ReturnType<typeof decodeP2mrAddress>;
   try {
-    const decoded = decodeP2mrAddress(destination);
-    if (decoded.network === 'regtest') return p2mrScriptPubKey(decoded.merkleRoot);
-  } catch {
-    // Not a P2MR address; the regular decoder below decides.
-  }
-  try {
-    return bitcoinOutputScript(destination, 'regtest');
+    decoded = decodeP2mrAddress(destination);
   } catch (cause) {
-    throw new WalletError('waystone-destination-invalid', undefined, { cause });
+    throw liveError('waystone-live-destination-invalid', cause);
   }
+  if (decoded.network !== 'regtest') throw liveError('waystone-live-destination-invalid');
+  return p2mrScriptPubKey(decoded.merkleRoot);
 }
 
 const outputKey = (script: string, amount: bigint) => `${script}:${amount}`;
 
 export class WaystoneLiveWallet {
-  readonly keyType: WaystoneDemoKeyType;
+  readonly keyType: WaystoneLiveKeyType;
   /** The regtest P2MR address of the disposable key (leaf 0 the demo leaf, leaf 1 the same after a CSV of 144). */
   readonly ownAddress: string;
   private readonly flag: number;
@@ -136,14 +182,18 @@ export class WaystoneLiveWallet {
   private readonly publicKey: Uint8Array;
   private readonly scriptPubKey: Uint8Array;
   private readonly leaf: P2mrLeaf;
+  private registered = false;
   private disposed = false;
 
-  /** Refuses before it makes a key: `waystone-feature-disabled`, `waystone-regtest-unavailable`. */
+  /**
+   * Refuses before it makes a key: `waystone-feature-disabled` while the switch is off, `waystone-regtest-unavailable`
+   * where regtest is not allowed (always on PRD).
+   */
   constructor(private readonly options: WaystoneLiveWalletOptions) {
-    if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw new WalletError('waystone-feature-disabled');
-    if (!isRegtestAllowed(options.env, options.regtestEnvs)) throw new WalletError('waystone-regtest-unavailable');
+    if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw liveError('waystone-feature-disabled');
+    if (!isRegtestAllowed(options.env, options.regtestEnvs)) throw liveError('waystone-regtest-unavailable');
     const info = WAYSTONE_DEMO_KEY_TYPES[options.keyType];
-    if (!info) throw new WalletError('waystone-demo-invalid-key-type');
+    if (!info) throw liveError('waystone-request-failed');
     this.keyType = info.keyType;
     this.flag = info.flag;
     // The secp521r1 key type has no secp256k1 key; the empty array keeps the shape of `WaystoneDemoKeys`.
@@ -161,7 +211,7 @@ export class WaystoneLiveWallet {
       this.ownAddress = p2mrAddress(tree.merkleRoot, 'regtest');
     } catch (cause) {
       this.dispose();
-      throw new WalletError('waystone-live-invalid-key', undefined, { cause });
+      throw liveError('waystone-request-failed', cause);
     }
   }
 
@@ -172,33 +222,59 @@ export class WaystoneLiveWallet {
   }
 
   private alive(): void {
-    if (this.disposed) throw new WalletError('waystone-live-disposed');
+    if (this.disposed) throw liveError('waystone-live-disposed');
   }
 
-  /** Registers the own address (key type, public key, address) at wallet-api; answers the account. */
-  async address(): Promise<WalletWaystoneLiveAccount> {
+  private withAddress(): void {
     this.alive();
-    const request = { keyType: this.keyType, publicKey: bytesToHex(this.publicKey), address: this.ownAddress };
-    return call(() => this.options.api.waystoneLiveAddress(request));
+    if (!this.registered) throw liveError('waystone-live-no-address');
   }
 
-  /** Asks wallet-api's faucet for regtest coins to the registered address; answers the account. */
-  async faucet(): Promise<WalletWaystoneLiveAccount> {
+  /**
+   * Registers the own address (key type, public key, address) at wallet-api. `waystone-live-address-mismatch` when
+   * wallet-api computes another address or answers another one.
+   */
+  async address(): Promise<WaystoneLiveAddress> {
     this.alive();
+    const own: WaystoneLiveAddress = {
+      address: this.ownAddress,
+      scriptPubKey: bytesToHex(this.scriptPubKey),
+      keyType: this.keyType,
+    };
+    const answer = await call(() =>
+      this.options.api.waystoneLiveAddress({
+        keyType: own.keyType,
+        publicKey: bytesToHex(this.publicKey),
+        address: own.address,
+      }),
+    );
+    if (answer?.address !== own.address || answer.scriptPubKey !== own.scriptPubKey || answer.keyType !== own.keyType) {
+      throw liveError('waystone-live-address-mismatch');
+    }
+    this.registered = true;
+    return own;
+  }
+
+  /** Asks wallet-api's faucet for regtest coins to the registered address. */
+  async faucet(): Promise<WaystoneLiveFaucet> {
+    this.withAddress();
     return call(() => this.options.api.waystoneLiveFaucet());
   }
 
-  async account(): Promise<WalletWaystoneLiveAccount> {
+  /** wallet-api's account answer, unchanged. */
+  async account(): Promise<WaystoneLiveAccount> {
     this.alive();
     return call(() => this.options.api.waystoneLiveAccount());
   }
 
   /** Prepares, checks, signs, checks the witnesses and submits a payment from the own address. */
-  async send(request: WaystoneLiveSendRequest): Promise<WalletWaystoneLiveSubmit> {
-    this.alive();
+  async send(request: WaystoneLiveSendRequest): Promise<WaystoneLiveSendResult> {
+    this.withAddress();
     const { destination, amountSats } = request;
-    if (!Number.isSafeInteger(amountSats) || amountSats <= 0) throw new WalletError('waystone-amount-invalid');
     const destinationHex = bytesToHex(destinationScript(destination));
+    if (!Number.isSafeInteger(amountSats) || amountSats < WAYSTONE_LIVE_MIN_AMOUNT_SATS) {
+      throw liveError('waystone-live-amount-invalid');
+    }
     const prepared = await call(() => this.options.api.waystoneLivePrepare({ destination, amountSats }));
     const account = await call(() => this.options.api.waystoneLiveAccount());
     this.alive();
@@ -207,9 +283,9 @@ export class WaystoneLiveWallet {
     try {
       checked = this.checkPrepare(prepared, account, destinationHex, amountSats);
     } catch (cause) {
-      throw new WalletError('waystone-live-prepare-mismatch', undefined, { cause });
+      throw liveError('waystone-live-prepare-mismatch', cause);
     }
-    if (!checked) throw new WalletError('waystone-live-prepare-mismatch');
+    if (!checked) throw liveError('waystone-live-prepare-mismatch');
     const { tx, prevouts } = checked;
 
     const { script, controlBlock } = this.leaf;
@@ -217,8 +293,9 @@ export class WaystoneLiveWallet {
       const signature = signWaystoneDemoInput({ tx, inputIndex, prevouts, script, keys: this.keys });
       input.witness = [signature, script, controlBlock];
     });
+    // The device's own check of every witness; a refusal means nothing is submitted.
     if (!tx.inputs.every((_, index) => checkWaystoneDemoInput(tx, index, prevouts).valid)) {
-      throw new WalletError('waystone-live-signing-failed');
+      throw liveError('waystone-live-prepare-mismatch');
     }
     if (request.tamperSignature === true) {
       const signature = tx.inputs[0].witness[0];

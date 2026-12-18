@@ -809,12 +809,28 @@ export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1';
 /**
  * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address of a disposable demo key
  * (`publicKey`, lower-case hex of the key data without prefix byte) for the account. wallet-api recomputes the address
- * from key type and key and answers 400 `WaystoneAddressMismatch` when it differs. Answers the account.
+ * from key type and key and answers 400 `WaystoneAddressMismatch` when it differs.
  */
 export interface WalletWaystoneLiveAddressRequest {
   keyType: WalletWaystoneKeyType;
   publicKey: string;
   address: string;
+}
+
+/** Answer of `POST /wallet/waystone/regtest/live/address`: the registered address and its scriptPubKey (hex). */
+export interface WalletWaystoneLiveAddress {
+  address: string;
+  scriptPubKey: string;
+  keyType: WalletWaystoneKeyType;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/live/faucet` (bearer, no body): the faucet request, queued until wallet-api's
+ * node paid and mined it. 409 without a registered address, 429 `WaystoneFaucetLimited` (with `Retry-After`).
+ */
+export interface WalletWaystoneLiveFaucet {
+  requestId: string;
+  status: 'queued';
 }
 
 /** One unspent output of the registered address on wallet-api's regtest node. */
@@ -829,7 +845,7 @@ export interface WalletWaystoneLiveUtxo {
 /** One faucet request: queued until wallet-api's node paid and mined it. */
 export interface WalletWaystoneLiveFaucetEntry {
   id: string;
-  status: string;
+  status: 'queued' | 'paid' | 'failed';
   txid: string | null;
   blockHash: string | null;
   height: number | null;
@@ -852,8 +868,7 @@ export interface WalletWaystoneLivePayment {
 }
 
 /**
- * `GET /wallet/waystone/regtest/live/account` (bearer), also the answer of `address` and `faucet`: the registered
- * address (null before `address`), its coins on wallet-api's regtest node, the faucet budget and the payments. `node`
+ * `GET /wallet/waystone/regtest/live/account` (bearer): the registered address (null before `address`), its coins on wallet-api's regtest node, the faucet budget and the payments. `node`
  * is `unavailable` while the node does not answer; never cached.
  */
 export interface WalletWaystoneLiveAccount {
@@ -875,7 +890,7 @@ export interface WalletWaystoneLiveAccount {
 
 /**
  * `POST /wallet/waystone/regtest/live/prepare` (bearer): a payment from the registered address. 400
- * `WaystoneDestinationInvalid` (not a regtest address), 409 `WaystoneUtxoLocked` and `WaystoneInsufficientFunds`.
+ * `WaystoneDestinationInvalid` (not a regtest P2MR address), 409 `WaystoneUtxoLocked`, 422 `WaystoneInsufficientFunds`.
  */
 export interface WalletWaystoneLivePrepareRequest {
   destination: string;

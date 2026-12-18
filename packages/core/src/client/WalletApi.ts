@@ -104,7 +104,9 @@ import {
   WalletSparkState,
   WalletUpsertAddressRequest,
   WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
   WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
   WalletWaystoneLivePrepare,
   WalletWaystoneLivePrepareRequest,
   WalletWaystoneLiveSubmit,
@@ -611,16 +613,16 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
   }
 
-  /** Registers the device's P2MR address of a disposable demo key on the live regtest path; answers the account. */
+  /** Registers the device's P2MR address of a disposable demo key on the live regtest path. */
   async waystoneLiveAddress(
     request: WalletWaystoneLiveAddressRequest,
     token?: string,
-  ): Promise<WalletWaystoneLiveAccount> {
+  ): Promise<WalletWaystoneLiveAddress> {
     return this.sessionCall({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }, token);
   }
 
-  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the account. */
-  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveAccount> {
+  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the queued request. */
+  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveFaucet> {
     return this.sessionCall({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }, token);
   }
 

@@ -1,12 +1,12 @@
 import {
+  ApiException,
   WalletApi,
   type DfxHttpClient,
   type WalletConfig,
-  type WalletWaystoneLiveAccount,
+  type WalletWaystoneLiveAddress,
   type WalletWaystoneLiveAddressRequest,
   type WalletWaystoneLivePrepare,
   type WalletWaystoneLivePrepareRequest,
-  type WalletWaystoneLiveSubmit,
   type WalletWaystoneLiveSubmitRequest,
 } from '@dfx.swiss/core';
 import {
@@ -22,22 +22,31 @@ import {
   type RawTx,
 } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
+// Through the package root, as the app imports them: a missing export fails these tests.
 import {
   WAYSTONE_DEMO_KEY_TYPES,
   WAYSTONE_LIVE_MAX_FEE_SATS,
+  WAYSTONE_LIVE_MIN_AMOUNT_SATS,
   WaystoneLiveWallet,
-  type WaystoneDemoKeyType,
+  type WaystoneLiveAccount,
+  type WaystoneLiveAddress,
   type WaystoneLiveApi,
+  type WaystoneLiveErrorCode,
+  type WaystoneLiveFaucet,
+  type WaystoneLiveFaucetEntry,
+  type WaystoneLiveKeyType,
+  type WaystoneLivePayment,
+  type WaystoneLiveSendResult,
+  type WaystoneLiveUtxo,
   type WaystoneLiveWalletOptions,
 } from '../index';
-import { bitcoinOutputScript } from '../signing/bitcoin-psbt';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
 const families = { bitcoin: true, spark: false, evm: false };
 // The tests set the switch themselves; no shipped value is pinned.
 const ON: WalletConfig = { families, features: { waystoneRegtest: true } };
-const KEY_TYPES = Object.keys(WAYSTONE_DEMO_KEY_TYPES) as WaystoneDemoKeyType[];
+const KEY_TYPES = Object.keys(WAYSTONE_DEMO_KEY_TYPES) as WaystoneLiveKeyType[];
 
 async function failure(run: () => unknown): Promise<WalletError> {
   try {
@@ -51,20 +60,20 @@ async function failure(run: () => unknown): Promise<WalletError> {
 
 const DESTINATION = p2mrAddress(new Uint8Array(32).fill(9), 'regtest');
 const DESTINATION_SPK = bytesToHex(p2mrScriptPubKey(new Uint8Array(32).fill(9)));
-const UTXOS = [
+const UTXOS: WaystoneLiveUtxo[] = [
   { txid: '11'.repeat(32), vout: 0, amountSats: 30_000, height: 101, confirmations: 5 },
   { txid: '22'.repeat(32), vout: 1, amountSats: 20_000, height: 102, confirmations: 4 },
 ];
 
 interface PrepareParts {
-  utxos: typeof UTXOS;
+  utxos: WaystoneLiveUtxo[];
   outputs: { script: string; amount: number }[];
   changeSats: number;
   feeSats: number;
 }
 
 /** A disposable key pair of the test, the wallet over it and a wallet-api stand-in with real prepares. */
-function setup(keyType: WaystoneDemoKeyType, extra: Partial<WaystoneLiveWalletOptions> = {}) {
+function setup(keyType: WaystoneLiveKeyType, extra: Partial<WaystoneLiveWalletOptions> = {}) {
   const k1 = schnorr.utils.randomPrivateKey();
   const p521 = p521DemoRandomSecretKey();
   const keys = {
@@ -77,13 +86,31 @@ function setup(keyType: WaystoneDemoKeyType, extra: Partial<WaystoneLiveWalletOp
   const spk = bytesToHex(p2mrScriptPubKey(tree.merkleRoot));
   const address = p2mrAddress(tree.merkleRoot, 'regtest');
   const flag = WAYSTONE_DEMO_KEY_TYPES[keyType].flag;
-  const account: WalletWaystoneLiveAccount = {
+  const faucetEntry: WaystoneLiveFaucetEntry = {
+    id: 'f1',
+    status: 'paid',
+    txid: '11'.repeat(32),
+    blockHash: 'bb'.repeat(32),
+    height: 101,
+    reason: null,
+    createdAt: '2026-12-18T00:00:00.000Z',
+  };
+  const payment: WaystoneLivePayment = {
+    id: 'p0',
+    txid: 'dd'.repeat(32),
+    status: 'confirmed',
+    blockHash: 'ee'.repeat(32),
+    height: 103,
+    reason: null,
+    createdAt: '2026-12-18T00:01:00.000Z',
+  };
+  const account: WaystoneLiveAccount = {
     address,
     keyType,
     balanceSats: 50_000,
     utxos: UTXOS.map((utxo) => ({ ...utxo })),
-    faucet: { remaining: 2, nextAt: null, requests: [] },
-    payments: [],
+    faucet: { remaining: 2, nextAt: null, requests: [faucetEntry] },
+    payments: [payment],
     node: { status: 'ok', height: 106 },
     explorerUrl: null,
   };
@@ -129,10 +156,12 @@ function setup(keyType: WaystoneDemoKeyType, extra: Partial<WaystoneLiveWalletOp
   };
 
   let prepared = build(parts()).prepared;
-  const submitted: WalletWaystoneLiveSubmit = { paymentId: 'pay-1', txid: 'cc'.repeat(32), status: 'queued' };
+  const registered: WalletWaystoneLiveAddress = { address, scriptPubKey: spk, keyType };
+  const queued: WaystoneLiveFaucet = { requestId: 'f2', status: 'queued' };
+  const submitted: WaystoneLiveSendResult = { paymentId: 'pay-1', txid: 'cc'.repeat(32), status: 'queued' };
   const api = {
-    waystoneLiveAddress: jest.fn(async (_request: WalletWaystoneLiveAddressRequest) => account),
-    waystoneLiveFaucet: jest.fn(async () => account),
+    waystoneLiveAddress: jest.fn(async (_request: WalletWaystoneLiveAddressRequest) => registered),
+    waystoneLiveFaucet: jest.fn(async () => queued),
     waystoneLiveAccount: jest.fn(async () => account),
     waystoneLivePrepare: jest.fn(async (_request: WalletWaystoneLivePrepareRequest) => prepared),
     waystoneLiveSubmit: jest.fn(async (_request: WalletWaystoneLiveSubmitRequest) => submitted),
@@ -156,7 +185,8 @@ function setup(keyType: WaystoneDemoKeyType, extra: Partial<WaystoneLiveWalletOp
     tree,
     spk,
     address,
-    flag,
+    registered,
+    queued,
     parts,
     build,
     submitted,
@@ -167,13 +197,21 @@ function setup(keyType: WaystoneDemoKeyType, extra: Partial<WaystoneLiveWalletOp
   };
 }
 
+/** `setup` with the address registered, as every faucet and send needs it. */
+async function ready(keyType: WaystoneLiveKeyType) {
+  const s = setup(keyType);
+  await s.wallet.address();
+  return s;
+}
+
 describe('WaystoneLiveWallet', () => {
-  it.each(KEY_TYPES)('registers its own address for %s', async (keyType) => {
+  it.each(KEY_TYPES)('registers its own address for %s and answers address, scriptPubKey, keyType', async (keyType) => {
     const s = setup(keyType);
     expect(s.wallet.ownAddress).toBe(s.address);
     expect(s.wallet.ownAddress.startsWith('bcrt1z')).toBe(true);
     expect(s.wallet.keyType).toBe(keyType);
-    await expect(s.wallet.address()).resolves.toBe(s.account);
+    const answer: WaystoneLiveAddress = await s.wallet.address();
+    expect(answer).toEqual({ address: s.address, scriptPubKey: s.spk, keyType });
     expect(s.api.waystoneLiveAddress).toHaveBeenCalledWith({
       keyType,
       publicKey: bytesToHex(s.publicKey),
@@ -184,17 +222,43 @@ describe('WaystoneLiveWallet', () => {
     expect(bytesToHex(s.tree.leaves[1].script)).toBe(`029000b275${bytesToHex(s.tree.leaves[0].script)}`);
   });
 
-  it('asks the faucet and reads the account', async () => {
+  it.each([
+    ['another address', (a: WalletWaystoneLiveAddress) => ({ ...a, address: DESTINATION })],
+    ['another scriptPubKey', (a: WalletWaystoneLiveAddress) => ({ ...a, scriptPubKey: DESTINATION_SPK })],
+    ['another key type', (a: WalletWaystoneLiveAddress) => ({ ...a, keyType: 'secp256k1+secp521r1' as const })],
+    ['no answer', () => undefined as unknown as WalletWaystoneLiveAddress],
+  ])('refuses an address answer with %s and stays unregistered', async (_name, change) => {
     const s = setup('secp521r1');
-    await expect(s.wallet.faucet()).resolves.toBe(s.account);
+    s.api.waystoneLiveAddress.mockResolvedValueOnce(change(s.registered));
+    expect((await failure(() => s.wallet.address())).code).toBe('waystone-live-address-mismatch');
+    expect((await failure(() => s.wallet.faucet())).code).toBe('waystone-live-no-address');
+  });
+
+  it('refuses faucet and send before address(), without a request', async () => {
+    const s = setup('secp521r1');
+    expect((await failure(() => s.wallet.faucet())).code).toBe('waystone-live-no-address');
+    expect((await failure(() => s.wallet.send({ destination: DESTINATION, amountSats: 40_000 }))).code).toBe(
+      'waystone-live-no-address',
+    );
+    expect(s.api.waystoneLiveFaucet).not.toHaveBeenCalled();
+    expect(s.api.waystoneLivePrepare).not.toHaveBeenCalled();
+  });
+
+  it('asks the faucet and passes the account through unchanged', async () => {
+    const s = await ready('secp521r1');
+    await expect(s.wallet.faucet()).resolves.toEqual({ requestId: 'f2', status: 'queued' });
     await expect(s.wallet.account()).resolves.toBe(s.account);
     expect(s.api.waystoneLiveFaucet).toHaveBeenCalledWith();
     expect(s.api.waystoneLiveAccount).toHaveBeenCalledWith();
   });
 
   it.each(KEY_TYPES)('signs a checked payment with %s, every witness valid, and submits it', async (keyType) => {
-    const s = setup(keyType);
-    await expect(s.wallet.send({ destination: DESTINATION, amountSats: 40_000 })).resolves.toBe(s.submitted);
+    const s = await ready(keyType);
+    await expect(s.wallet.send({ destination: DESTINATION, amountSats: 40_000 })).resolves.toEqual({
+      paymentId: 'pay-1',
+      txid: 'cc'.repeat(32),
+      status: 'queued',
+    });
     expect(s.api.waystoneLivePrepare).toHaveBeenCalledWith({ destination: DESTINATION, amountSats: 40_000 });
     const [request] = s.api.waystoneLiveSubmit.mock.calls[0];
     expect(request.prepareId).toBe('prep-1');
@@ -202,8 +266,7 @@ describe('WaystoneLiveWallet', () => {
     const prevouts = UTXOS.map((utxo) => ({ amount: BigInt(utxo.amountSats), script: hexToBytes(s.spk) }));
     expect(tx.inputs).toHaveLength(2);
     tx.inputs.forEach((input, index) => {
-      expect(input.witness.map(bytesToHex)).toEqual([
-        bytesToHex(input.witness[0]),
+      expect(input.witness.slice(1).map(bytesToHex)).toEqual([
         bytesToHex(s.tree.leaves[0].script),
         bytesToHex(s.tree.leaves[0].controlBlock),
       ]);
@@ -213,31 +276,30 @@ describe('WaystoneLiveWallet', () => {
     });
   });
 
-  it('pays without change when the prepare has none', async () => {
-    const s = setup('secp521r1');
+  it('pays the smallest amount without change when the prepare has none', async () => {
+    const s = await ready('secp521r1');
     const p = s.parts();
-    p.outputs = [{ script: DESTINATION_SPK, amount: 49_000 }];
+    p.utxos = [{ ...UTXOS[0], amountSats: 2_000 }];
+    s.account.utxos = p.utxos;
+    p.outputs = [{ script: DESTINATION_SPK, amount: WAYSTONE_LIVE_MIN_AMOUNT_SATS }];
     p.changeSats = 0;
     s.setPrepared(s.build(p).prepared);
-    await expect(s.wallet.send({ destination: DESTINATION, amountSats: 49_000 })).resolves.toBe(s.submitted);
+    await expect(s.wallet.send({ destination: DESTINATION, amountSats: WAYSTONE_LIVE_MIN_AMOUNT_SATS })).resolves.toBe(
+      s.submitted,
+    );
     expect(s.signedTx().outputs).toHaveLength(1);
   });
 
-  it('accepts the outputs in any order and other kinds of regtest destinations', async () => {
-    const s = setup('secp521r1');
-    const destination = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080';
-    const script = bytesToHex(bitcoinOutputScript(destination, 'regtest'));
+  it('accepts the outputs in any order', async () => {
+    const s = await ready('secp521r1');
     const p = s.parts();
-    p.outputs = [
-      { script: s.spk, amount: 9_000 },
-      { script, amount: 40_000 },
-    ];
+    p.outputs.reverse();
     s.setPrepared(s.build(p).prepared);
-    await expect(s.wallet.send({ destination, amountSats: 40_000 })).resolves.toBe(s.submitted);
+    await expect(s.wallet.send({ destination: DESTINATION, amountSats: 40_000 })).resolves.toBe(s.submitted);
   });
 
   it('tamperSignature (integration tests only) flips a signature byte after the local check', async () => {
-    const s = setup('secp256k1+secp521r1');
+    const s = await ready('secp256k1+secp521r1');
     await s.wallet.send({ destination: DESTINATION, amountSats: 40_000, tamperSignature: true });
     const tx = s.signedTx();
     const prevouts = UTXOS.map((utxo) => ({ amount: BigInt(utxo.amountSats), script: hexToBytes(s.spk) }));
@@ -246,20 +308,19 @@ describe('WaystoneLiveWallet', () => {
   });
 
   describe('signs nothing unless the prepare is exactly the payment (waystone-live-prepare-mismatch)', () => {
-    type Change = (s: ReturnType<typeof setup>) => void;
-    const withParts =
-      (edit: (p: PrepareParts, s: ReturnType<typeof setup>) => void) => (s: ReturnType<typeof setup>) => {
-        const p = s.parts();
-        edit(p, s);
-        s.setPrepared(s.build(p).prepared);
-      };
-    const withPrepared =
-      (edit: (x: WalletWaystoneLivePrepare, s: ReturnType<typeof setup>) => void) => (s: ReturnType<typeof setup>) => {
-        const { prepared } = s.build(s.parts());
-        edit(prepared, s);
-        s.setPrepared(prepared);
-      };
-    const withTx = (edit: (tx: RawTx) => void) => (s: ReturnType<typeof setup>) => {
+    type Setup = ReturnType<typeof setup>;
+    type Change = (s: Setup) => void;
+    const withParts = (edit: (p: PrepareParts, s: Setup) => void) => (s: Setup) => {
+      const p = s.parts();
+      edit(p, s);
+      s.setPrepared(s.build(p).prepared);
+    };
+    const withPrepared = (edit: (x: WalletWaystoneLivePrepare, s: Setup) => void) => (s: Setup) => {
+      const { prepared } = s.build(s.parts());
+      edit(prepared, s);
+      s.setPrepared(prepared);
+    };
+    const withTx = (edit: (tx: RawTx) => void) => (s: Setup) => {
       const { prepared, tx } = s.build(s.parts());
       edit(tx);
       prepared.unsignedTx = bytesToHex(serializeRawTx(tx));
@@ -339,7 +400,7 @@ describe('WaystoneLiveWallet', () => {
     ];
 
     it.each(cases)('%s', async (_name, change) => {
-      const s = setup('secp256k1+secp521r1');
+      const s = await ready('secp256k1+secp521r1');
       change(s);
       const error = await failure(() => s.wallet.send({ destination: DESTINATION, amountSats: 40_000 }));
       expect(error.code).toBe('waystone-live-prepare-mismatch');
@@ -348,20 +409,20 @@ describe('WaystoneLiveWallet', () => {
     });
   });
 
-  it('refuses an invalid destination or amount before any request', async () => {
-    const s = setup('secp521r1');
+  it('refuses a destination that is no regtest P2MR address and an amount below 1000 sats, before any request', async () => {
+    const s = await ready('secp521r1');
     for (const destination of [
-      'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+      'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080',
       p2mrAddress(new Uint8Array(32), 'mainnet'),
+      p2mrAddress(new Uint8Array(32), 'testnet4'),
       'not an address',
     ]) {
-      expect((await failure(() => s.wallet.send({ destination, amountSats: 1_000 }))).code).toBe(
-        'waystone-destination-invalid',
-      );
+      const error = await failure(() => s.wallet.send({ destination, amountSats: 1_000 }));
+      expect(error.code).toBe('waystone-live-destination-invalid');
     }
-    for (const amountSats of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    for (const amountSats of [999, 0, -1, 1_000.5, Number.MAX_SAFE_INTEGER + 1]) {
       expect((await failure(() => s.wallet.send({ destination: DESTINATION, amountSats }))).code).toBe(
-        'waystone-amount-invalid',
+        'waystone-live-amount-invalid',
       );
     }
     expect(s.api.waystoneLivePrepare).not.toHaveBeenCalled();
@@ -371,19 +432,19 @@ describe('WaystoneLiveWallet', () => {
     ['WalletFeatureDisabled', 'waystone-feature-disabled'],
     ['WaystoneRegtestUnavailable', 'waystone-regtest-unavailable'],
     ['WaystoneNodeUnavailable', 'waystone-node-unavailable'],
-    ['WaystoneAddressMismatch', 'waystone-address-mismatch'],
     ['WaystoneFaucetLimited', 'waystone-faucet-limited'],
-    ['WaystoneDestinationInvalid', 'waystone-destination-invalid'],
-    ['WaystoneUtxoLocked', 'waystone-utxo-locked'],
-    ['WaystoneInsufficientFunds', 'waystone-insufficient-funds'],
-    ['WaystonePrepareExpired', 'waystone-prepare-expired'],
-    ['WaystonePrepareUsed', 'waystone-prepare-used'],
-    ['WaystoneTransactionMismatch', 'waystone-transaction-mismatch'],
-    ['WaystoneWitnessInvalid', 'waystone-witness-invalid'],
+    ['WaystoneAddressMismatch', 'waystone-live-address-mismatch'],
+    ['WaystoneDestinationInvalid', 'waystone-live-destination-invalid'],
+    ['WaystoneInsufficientFunds', 'waystone-live-insufficient-funds'],
+    ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
+    ['WaystonePrepareExpired', 'waystone-live-prepare-expired'],
+    ['WaystonePrepareUsed', 'waystone-live-prepare-used'],
+    ['WaystoneTransactionMismatch', 'waystone-live-submit-refused'],
+    ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
     ['SessionInvalid', 'waystone-request-failed'],
     [42, 'waystone-request-failed'],
-  ])('maps the wallet-api error %s to %s', async (apiCode, walletCode) => {
-    const s = setup('secp521r1');
+  ] as [unknown, WaystoneLiveErrorCode][])('maps the wallet-api error %s to %s', async (apiCode, walletCode) => {
+    const s = await ready('secp521r1');
     const refusal = Object.assign(new Error('refused'), { code: apiCode });
     for (const method of [
       'waystoneLiveAddress',
@@ -407,14 +468,37 @@ describe('WaystoneLiveWallet', () => {
     }
   });
 
+  it('keeps the ApiException with retryAfter as the cause of waystone-faucet-limited', async () => {
+    const s = await ready('secp521r1');
+    const none = undefined;
+    const limited = new ApiException(
+      429,
+      'Too many',
+      'WaystoneFaucetLimited',
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      600,
+    );
+    s.api.waystoneLiveFaucet.mockRejectedValueOnce(limited);
+    const error = await failure(() => s.wallet.faucet());
+    expect(error.code).toBe('waystone-faucet-limited');
+    expect(error.cause).toBe(limited);
+    expect((error.cause as ApiException).retryAfter).toBe(600);
+  });
+
   it('maps a refusal without a body to waystone-request-failed', async () => {
     const s = setup('secp521r1');
     s.api.waystoneLiveAccount.mockRejectedValueOnce(undefined);
     expect((await failure(() => s.wallet.account())).code).toBe('waystone-request-failed');
   });
 
-  it('maps the errors of the real WalletApi client', async () => {
-    const request = jest.fn().mockRejectedValue(Object.assign(new Error('403'), { code: 'WalletFeatureDisabled' }));
+  it('calls the real WalletApi client and maps its errors', async () => {
+    const request = jest.fn().mockRejectedValue(new ApiException(403, 'Off', 'WalletFeatureDisabled'));
     const api = new WalletApi({ request } as unknown as DfxHttpClient);
     const wallet = new WaystoneLiveWallet({ api, env: 'stg', config: ON, keyType: 'secp521r1' });
     expect((await failure(() => wallet.address())).code).toBe('waystone-feature-disabled');
@@ -424,7 +508,7 @@ describe('WaystoneLiveWallet', () => {
 
   describe('disposable keys', () => {
     it.each(KEY_TYPES)('dispose() zeroes the %s keys and every later call fails', async (keyType) => {
-      const s = setup(keyType);
+      const s = await ready(keyType);
       s.wallet.dispose();
       expect(s.p521.every((byte) => byte === 0)).toBe(true);
       if (keyType !== 'secp521r1') expect(s.k1.every((byte) => byte === 0)).toBe(true);
@@ -436,11 +520,11 @@ describe('WaystoneLiveWallet', () => {
       ]) {
         expect((await failure(run)).code).toBe('waystone-live-disposed');
       }
-      expect(s.api.waystoneLiveAddress).not.toHaveBeenCalled();
+      expect(s.api.waystoneLiveAddress).toHaveBeenCalledTimes(1);
     });
 
     it('signs nothing when it is disposed while the prepare is on its way', async () => {
-      const s = setup('secp521r1');
+      const s = await ready('secp521r1');
       s.api.waystoneLiveAccount.mockImplementationOnce(async () => {
         s.wallet.dispose();
         return s.account;
@@ -481,7 +565,8 @@ describe('WaystoneLiveWallet', () => {
         throw new Error('expected a refusal');
       })();
       expect(error).toBeInstanceOf(WalletError);
-      expect(error.code).toBe('waystone-live-invalid-key');
+      expect(error.code).toBe('waystone-request-failed');
+      expect(error.cause).toBeDefined();
       expect(p521.every((byte) => byte === 0)).toBe(true);
     });
   });
@@ -531,10 +616,10 @@ describe('WaystoneLiveWallet', () => {
           api: {} as WaystoneLiveApi,
           env: 'dev',
           config: ON,
-          keyType: 'shrincs' as WaystoneDemoKeyType,
+          keyType: 'shrincs' as WaystoneLiveKeyType,
           randomSecp521r1Key: random,
         }),
-      ).toBe('waystone-demo-invalid-key-type');
+      ).toBe('waystone-request-failed');
       expect(random).not.toHaveBeenCalled();
     });
   });

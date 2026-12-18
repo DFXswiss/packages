@@ -11,7 +11,9 @@ import {
   type WalletWaystoneKeyType,
   type WalletWaystoneLeaf,
   type WalletWaystoneLiveAccount,
+  type WalletWaystoneLiveAddress,
   type WalletWaystoneLiveAddressRequest,
+  type WalletWaystoneLiveFaucet,
   type WalletWaystoneLiveFaucetEntry,
   type WalletWaystoneLiveInput,
   type WalletWaystoneLivePayment,
@@ -135,7 +137,7 @@ describe('WalletApi live Waystone regtest path', () => {
   };
   const faucetEntry: WalletWaystoneLiveFaucetEntry = {
     id: 'f1',
-    status: 'confirmed',
+    status: 'paid',
     txid: 'aa'.repeat(32),
     blockHash: 'bb'.repeat(32),
     height: 101,
@@ -180,7 +182,8 @@ describe('WalletApi live Waystone regtest path', () => {
 
   it('registers the address', async () => {
     const request: WalletWaystoneLiveAddressRequest = { keyType, publicKey: 'ab'.repeat(66), address: 'bcrt1z' };
-    await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), account, {
+    const registered: WalletWaystoneLiveAddress = { address: 'bcrt1z', scriptPubKey: '5220', keyType };
+    await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), registered, {
       url: 'wallet/waystone/regtest/live/address',
       method: 'POST',
       data: request,
@@ -189,7 +192,8 @@ describe('WalletApi live Waystone regtest path', () => {
   });
 
   it('asks the faucet without a body', async () => {
-    await expectSessionCall((api, token) => api.waystoneLiveFaucet(token), account, {
+    const queued: WalletWaystoneLiveFaucet = { requestId: 'f2', status: 'queued' };
+    await expectSessionCall((api, token) => api.waystoneLiveFaucet(token), queued, {
       url: 'wallet/waystone/regtest/live/faucet',
       method: 'POST',
     });

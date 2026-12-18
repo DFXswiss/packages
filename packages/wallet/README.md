@@ -322,23 +322,35 @@ wallet, so a password session and a PRF session use it alike. All requests go to
 `/v1/wallet/waystone/regtest/live/*`):
 
 - `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
-  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key;
-- `faucet()` asks wallet-api's faucet for regtest coins; `account()` reads coins, faucet budget, payments and the
-  node's state;
-- `send({ destination, amountSats })` has wallet-api prepare the payment and checks it before it signs anything: it
-  spends only coins of the own address that the account lists, pays exactly the destination and the change to the own
-  address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS` (1000), and every input reveals the own leaf 0 with its
-  control block under the own key version and SIGHASH_ALL; otherwise `waystone-live-prepare-mismatch` and nothing is
-  signed. It signs each input with `signWaystoneDemoInput` of `@dfx.swiss/waystone`, checks every witness with
-  `checkWaystoneDemoInput` and submits. `tamperSignature: true` is for integration tests only (an app never offers it):
-  it changes one signature byte after that check, so a test can show that the node refuses the spend.
+  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
+  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
+  `waystone-live-address-mismatch`;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
+  node's state; amounts in sats);
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
+  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
+  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
+  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
+  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
+  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
+  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+  `tamperSignature: true` is for integration tests only (an app never offers it): it changes one signature byte after
+  that check, so a test can show that the node refuses the spend.
 
-Its errors: the refusals above, `waystone-demo-invalid-key-type`, `waystone-live-invalid-key`, `waystone-live-disposed`,
-`waystone-amount-invalid`, `waystone-destination-invalid`, `waystone-live-prepare-mismatch`,
-`waystone-live-signing-failed`, and wallet-api's refusals as `waystone-node-unavailable`, `waystone-address-mismatch`,
-`waystone-faucet-limited`, `waystone-destination-invalid`, `waystone-utxo-locked`, `waystone-insufficient-funds`,
-`waystone-prepare-expired`, `waystone-prepare-used`, `waystone-transaction-mismatch`, `waystone-witness-invalid`
-(any other refusal `waystone-request-failed`).
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
+`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
+`waystone-live-address-mismatch`, `waystone-live-no-address`, `waystone-live-destination-invalid`,
+`waystone-live-amount-invalid`, `waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409),
+`waystone-live-prepare-expired` (410), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
+`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
+`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
+The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
+`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
+`WaystoneLiveErrorCode` are exported from the package root.
 
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows

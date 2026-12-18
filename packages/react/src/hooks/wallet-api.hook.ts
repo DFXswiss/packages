@@ -25,7 +25,9 @@ import {
   WalletSettings,
   WalletSettingsRequest,
   WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
   WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
   WalletWaystoneLivePrepare,
   WalletWaystoneLivePrepareRequest,
   WalletWaystoneLiveSubmit,
@@ -245,10 +247,10 @@ export interface WalletApiInterface {
   waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
   /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
   waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
-  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path; answers the account. */
-  waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAccount>;
-  /** Asks wallet-api's regtest faucet for coins to the registered address; answers the account. */
-  waystoneLiveFaucet: () => Promise<WalletWaystoneLiveAccount>;
+  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path. */
+  waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAddress>;
+  /** Asks wallet-api's regtest faucet for coins to the registered address; answers the queued request. */
+  waystoneLiveFaucet: () => Promise<WalletWaystoneLiveFaucet>;
   /** The live Waystone regtest account: address, coins, faucet budget, payments, node state. */
   waystoneLiveAccount: () => Promise<WalletWaystoneLiveAccount>;
   /** Prepares a live Waystone regtest payment; the device checks and signs it. */
@@ -634,12 +636,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   const waystoneLiveAddress = useCallback(
     (request: WalletWaystoneLiveAddressRequest) =>
-      sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }),
+      sessionCall<WalletWaystoneLiveAddress>({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }),
     [sessionCall],
   );
 
   const waystoneLiveFaucet = useCallback(
-    () => sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }),
+    () => sessionCall<WalletWaystoneLiveFaucet>({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }),
     [sessionCall],
   );
 

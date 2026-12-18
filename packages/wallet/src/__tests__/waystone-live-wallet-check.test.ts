@@ -46,6 +46,11 @@ it('submits nothing when its own witness check refuses a signature', async () =>
     expiresAt: '2026-12-18T00:05:00.000Z',
   };
   const api = {
+    waystoneLiveAddress: jest.fn(async () => ({
+      address: account.address,
+      scriptPubKey: bytesToHex(spk),
+      keyType: 'secp521r1',
+    })),
     waystoneLiveAccount: jest.fn(async () => account),
     waystoneLivePrepare: jest.fn(async () => prepared),
     waystoneLiveSubmit: jest.fn(),
@@ -57,11 +62,12 @@ it('submits nothing when its own witness check refuses a signature', async () =>
     keyType: 'secp521r1',
     randomSecp521r1Key: () => p521,
   });
+  await wallet.address();
   const error = await wallet
     .send({ destination: waystone.p2mrAddress(new Uint8Array(32).fill(9), 'regtest'), amountSats: 9_000 })
     .catch((caught: unknown) => caught);
   expect(error).toBeInstanceOf(WalletError);
-  expect((error as WalletError).code).toBe('waystone-live-signing-failed');
+  expect((error as WalletError).code).toBe('waystone-live-prepare-mismatch');
   expect(waystone.checkWaystoneDemoInput).toHaveBeenCalled();
   expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
 });

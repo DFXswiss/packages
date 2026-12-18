@@ -528,10 +528,17 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
       publicKey: 'ab'.repeat(98),
       address: 'bcrt1z',
     };
-    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => liveAccount });
-    await expect(api.waystoneLiveAddress(addressRequest)).resolves.toEqual(liveAccount);
+    const registered: import('../index').WalletWaystoneLiveAddress = {
+      address: 'bcrt1z',
+      scriptPubKey: '5220',
+      keyType,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => registered });
+    await expect(api.waystoneLiveAddress(addressRequest)).resolves.toEqual(registered);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/address$/, 'POST', 'Bearer wallet-session', addressRequest);
-    await api.waystoneLiveFaucet();
+    const queued: import('../index').WalletWaystoneLiveFaucet = { requestId: 'f1', status: 'queued' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => queued });
+    await expect(api.waystoneLiveFaucet()).resolves.toEqual(queued);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/faucet$/, 'POST', 'Bearer wallet-session');
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => liveAccount });
     await expect(api.waystoneLiveAccount()).resolves.toEqual(liveAccount);
