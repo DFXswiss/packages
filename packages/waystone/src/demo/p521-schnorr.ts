@@ -80,6 +80,16 @@ export function packP521DemoSignature(r: bigint, s: bigint): Uint8Array {
   return numberToBytesBE((r << 521n) | s, P521_DEMO_SIGNATURE_BYTES);
 }
 
+/**
+ * The nonce scalar of a nonce hash: the hash reduced modulo n, refused (`p521-demo-nonce`) when that is zero, as BIP-340
+ * fails a zero nonce. Internal to the package (not exported from its root); `p521DemoSign` calls it.
+ */
+export function p521DemoNonceScalar(nonceHash: bigint): bigint {
+  const k = nonceHash % N;
+  if (k === 0n) throw new WaystoneError('p521-demo-nonce');
+  return k;
+}
+
 /** Signs a 32-byte message; `auxRand` defaults to fresh randomness. */
 export function p521DemoSign(message: Uint8Array, secretKey: Uint8Array, auxRand?: Uint8Array): Uint8Array {
   if (message.length !== 32) throw new WaystoneError('p521-demo-invalid-message');
@@ -90,9 +100,7 @@ export function p521DemoSign(message: Uint8Array, secretKey: Uint8Array, auxRand
   const d = hasEvenY(publicPoint) ? dPrime : N - dPrime;
   const px = bytes66(publicPoint.toAffine().x);
   const t = bytes66(d ^ (taggedShake('WaystoneDemo/P521/aux', aux) & MASK_521));
-  const kPrime = taggedShake('WaystoneDemo/P521/nonce', t, px, message) % N;
-  /* istanbul ignore next -- a zero nonce needs a SHAKE256 output that is a multiple of n */
-  if (kPrime === 0n) throw new WaystoneError('p521-demo-nonce');
+  const kPrime = p521DemoNonceScalar(taggedShake('WaystoneDemo/P521/nonce', t, px, message));
   const noncePoint = Point.BASE.multiply(kPrime);
   const k = hasEvenY(noncePoint) ? kPrime : N - kPrime;
   const r = noncePoint.toAffine().x;

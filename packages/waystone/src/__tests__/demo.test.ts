@@ -16,7 +16,8 @@ import {
   waystoneDemoLeafScript,
   type WaystoneDemoKeyType,
 } from '../index';
-import { packP521DemoSignature, p521DemoRandomSecretKey } from '../demo/p521-schnorr';
+import * as Index from '../index';
+import { packP521DemoSignature, p521DemoNonceScalar, p521DemoRandomSecretKey } from '../demo/p521-schnorr';
 import { syntheticRegtestSpend } from '../regtest-spend';
 import type { P2mrLeafInput } from '../p2mr';
 import { bytesToHex, concatBytes, utf8ToBytes } from '../bytes';
@@ -63,6 +64,17 @@ describe('secp521r1 Schnorr of the demo (assumed scheme)', () => {
     const a = p521DemoSign(msg, secret, new Uint8Array(32));
     expect(bytesToHex(p521DemoSign(msg, secret, new Uint8Array(32)))).toBe(bytesToHex(a));
     expect(bytesToHex(p521DemoSign(msg, secret))).not.toBe(bytesToHex(a));
+  });
+
+  it('refuses a zero nonce (k = 0) as BIP-340 does, and reduces every other nonce hash modulo n', () => {
+    for (const zero of [0n, N, 7n * N]) {
+      expect(code(() => p521DemoNonceScalar(zero))).toBe('p521-demo-nonce');
+    }
+    expect(p521DemoNonceScalar(1n)).toBe(1n);
+    expect(p521DemoNonceScalar(N + 5n)).toBe(5n);
+    expect(p521DemoNonceScalar((1n << 784n) - 1n)).toBe(((1n << 784n) - 1n) % N);
+    // Not part of the package root: only the signer uses it.
+    expect((Index as Record<string, unknown>).p521DemoNonceScalar).toBeUndefined();
   });
 
   it('refuses every changed input', () => {
