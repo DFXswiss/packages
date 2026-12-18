@@ -209,7 +209,12 @@ describe('isWalletFeatureEnabled', () => {
       walletSettings: true,
       waystoneRegtest: true,
     };
-    expect(Object.keys(all)).toHaveLength(24);
+    // The count follows the record, never a literal (issue #384): the Record type above keeps the record exactly equal
+    // to the union, so a new switch is added there once and the count follows.
+    const names = Object.keys(all) as WalletFeatureName[];
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((name) => all[name])).toHaveLength(names.length);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },
