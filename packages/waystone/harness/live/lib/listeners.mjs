@@ -1,5 +1,6 @@
 // EXPERIMENTAL Waystone live harness: checks that every listener of the harness is bound to loopback. Input is the
-// output of `ss -ltnpH` (TCP listeners with their processes, no header).
+// output of `ss -ltnpH` (TCP listeners with their processes, no header), or with --machine of `ss -tulnpH` (TCP and UDP
+// of the whole machine: no nginx, node, electrs, Node.js, Postgres or browser socket outside loopback, whoever runs it).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -48,8 +49,75 @@ export function checkListeners(text, { ports = [], pids = [] } = {}) {
   };
 }
 
-/** CLI: `ss -ltnpH | node listeners.mjs <ports,comma> [pids,comma]`; exit 1 on a violation or a missing port. */
+/**
+ * The programs whose sockets must never be reachable from outside the machine, whoever runs them: the web server, the
+ * nodes, electrs, Node.js services, Postgres (and Docker's proxy that publishes it) and the browser. Names as `ss`
+ * shows them (the process name, at most 15 characters).
+ */
+export const GUARDED = Object.freeze([
+  'nginx',
+  'bitcoind',
+  'electrs',
+  'node',
+  'postgres',
+  'docker-proxy',
+  'chrome',
+  'chromium',
+  'chromium-browse',
+  'headless_shell',
+]);
+
+/**
+ * Every TCP listener and every unconnected UDP socket of `ss -tulnpH` output (IPv4 and IPv6): protocol, host, port and
+ * the names and pids of its processes (none for a socket without a process column).
+ */
+export function parseMachine(text) {
+  const sockets = [];
+  for (const line of text.split('\n')) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length < 6) continue;
+    const [protocol, state] = columns;
+    if (!((protocol === 'tcp' && state === 'LISTEN') || (protocol === 'udp' && state === 'UNCONN'))) continue;
+    const address = parseAddress(columns[4]);
+    if (!address) continue;
+    const processes = [...columns.slice(6).join(' ').matchAll(/\("([^"]+)",pid=(\d+)/g)];
+    sockets.push({
+      protocol,
+      ...address,
+      names: [...new Set(processes.map((m) => m[1]))],
+      pids: processes.map((m) => Number(m[2])),
+    });
+  }
+  return sockets;
+}
+
+/**
+ * The whole machine: every socket of a GUARDED program must be on loopback (`violations`), whatever user runs it; the
+ * sockets of other programs (the platform's guest agent, sshd, the resolver) are listed as `info`.
+ */
+export function checkMachine(text) {
+  const sockets = parseMachine(text);
+  const guarded = (s) => s.names.some((name) => GUARDED.includes(name));
+  return {
+    guarded: sockets.filter(guarded),
+    violations: sockets.filter((s) => guarded(s) && !isLoopback(s.host)),
+    info: sockets.filter((s) => !guarded(s)),
+  };
+}
+
+const describe = (s) => `${s.protocol} ${s.host}:${s.port ?? '*'} ${s.names.join(',') || '(no process)'}`;
+
+/**
+ * CLI: `ss -ltnpH | node listeners.mjs <ports,comma> [pids,comma]` (the harness's own listeners) or
+ * `ss -tulnpH | node listeners.mjs --machine` (every listener of the machine); exit 1 on a violation or a missing port.
+ */
 export function main(argv, input, log = console.log) {
+  if (argv[0] === '--machine') {
+    const result = checkMachine(input);
+    for (const s of result.guarded) log(`${isLoopback(s.host) ? 'ok  ' : 'FAIL'} ${describe(s)}`);
+    for (const s of result.info) log(`info ${describe(s)}`);
+    return result.violations.length === 0 ? 0 : 1;
+  }
   const list = (value) => (value ?? '').split(',').filter(Boolean).map(Number);
   const result = checkListeners(input, { ports: list(argv[0]), pids: list(argv[1]) });
   for (const l of result.listeners) log(`${isLoopback(l.host) ? 'ok  ' : 'FAIL'} ${l.host}:${l.port}`);

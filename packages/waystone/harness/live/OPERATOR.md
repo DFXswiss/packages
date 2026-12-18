@@ -96,8 +96,8 @@ wallet-api and front-api run with the preload `lib/loopback-only.cjs`, which bin
 `127.0.0.1`. The site runs each process as its own system user, six in all: `waystone-explorer` (the node),
 `waystone-electrs`, `waystone-mempool` (explorer backend), `waystone-web` (nginx), `waystone-site` (status service) and
 `waystone-producer` (block producer); an iptables/ip6tables owner rule keeps their packets on the loopback interface.
-Only the node's user and root read the node's own cookie (full rights; the harness's node controls and its smoke mining
-use it). wallet-api and the sync service never get it: at every start and restart they read the `walletsync` login, an
+Only the node's user and root read the node's own cookie (full rights; the node controls of the harness and the site use
+it). wallet-api and the sync service never get it: at every start and restart they read the `walletsync` login, an
 rpcauth user limited by `rpcwhitelist` to exactly wallet-api's eight RPC methods (`getblockchaininfo`, `getblockcount`,
 `getblockhash`, `getblock`, `generatetoaddress`, `generateblock`, `scantxoutset`, `getrawtransaction`), new per `up`,
 0600 of root (the user the sync runs as). With the site it is the site's (`/var/lib/waystone-site/walletsync/.cookie`,
@@ -124,8 +124,11 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh check    # ex
 ```
 
 `check` prints one `ok   127.0.0.1:<port>` line for each of 3000, 3001, 3100, 3101, 3104, 55432, 4080 and 18443 (and
-for every other listener of the harness's processes), then the proof of the sync's least-privilege node login (section
-3); any `FAIL` line, or a port nothing listens on, exits 1.
+for every other listener of the harness's processes), then every TCP listener and UDP socket of the whole machine
+(`ss -tulnpH`, IPv4 and IPv6): `ok`/`FAIL` for each socket of nginx, bitcoind, electrs, node, postgres (and
+docker-proxy) and Chromium, whoever runs it (so also a distro service such as nginx's default site on `0.0.0.0:80`),
+`info` for everything else (sshd, the platform's guest agent, the resolver); then the proof of the sync's
+least-privilege node login (section 3). Any `FAIL` line, or a port nothing listens on, exits 1.
 
 | Check                        | Command                                                                                                                                                         | Expected                                              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -164,8 +167,8 @@ two ways:
   blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
 - **Harness-internal mining** for the tests only: the site's chain fill mines over the same private loopback RPC with
   the node's cookie, which only root and `waystone-explorer` on this machine can read; its block producer is off during
-  the harness's runs (`WAYSTONE_BLOCK_INTERVAL_S=0`), so while the site smoke runs, `run-live.sh` itself mines one
-  block every 10 s to the site's burn address, and the tests mine through the faucet and payment paths only.
+  the harness's runs (`WAYSTONE_BLOCK_INTERVAL_S=0`), so the site smoke mines the blocks its checks wait for itself,
+  and the tests mine through the faucet and payment paths only.
   There is no route to it from outside the machine.
 
 Regtest halves the block subsidy every 150 blocks (50 BTC >> ⌊height / 150⌋). The site's chain fill starts the chain at
@@ -307,12 +310,8 @@ From the acceptance run of 2026-12-18 (two starts on one work VM, the site throu
 
 - Node.js is taken as installed (only its major version is checked). The Postgres digests are pinned per architecture
   (amd64, arm64); Docker pulls the image over the internet during `up`.
-- The site installs Ubuntu's nginx package, whose own default site listens on `0.0.0.0:80` until it is disabled; the
-  site's nginx (`waystone-web`) listens on `127.0.0.1:4080` only.
 - The browser is the Chromium already on the machine (Chrome for Testing 159 in the acceptance run), not the build that
   the app's Playwright version names.
-- The site smoke needs new blocks; while the site's producer is off, `run-live.sh` mines one block every 10 s for the
-  duration of the smoke (section 6, harness-internal mining).
 - A `cargo` already on the `PATH` without rustup is used as it is (its version is not checked).
 - The harness clones the branch heads current at `up`; a run is reproducible only through the commits it records.
 - The sync service runs without electrs and without Bitcoin chains (`SYNC_BITCOIN_BLOCKCHAINS` empty): the wallet desk's

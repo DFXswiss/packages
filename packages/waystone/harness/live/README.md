@@ -55,7 +55,9 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
 8. the site's own smoke against the running front-api (`run-site.sh smoke` with `WAYSTONE_REQUIRE_FRONT_API=1`; again
    with `run-live.sh site-smoke`), evidence in `site-smoke/` of the evidence directory;
 9. `check`: every listener of these ports and processes is on loopback (`ss -ltnpH` through
-   [`lib/listeners.mjs`](lib/listeners.mjs)).
+   [`lib/listeners.mjs`](lib/listeners.mjs)), and no TCP or UDP socket of nginx, bitcoind, electrs, node, postgres or
+   Chromium on the whole machine is outside loopback, whoever runs it (`ss -tulnpH`, `--machine`; other programs are
+   listed as info).
 
 The per-run database passwords and session secret are random, stay in `<state>/run/env` (mode 0600) and are never
 printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`). `down` stops every process, removes the

@@ -351,34 +351,11 @@ explorer_up() {
 }
 
 # The site's own end-to-end check against the running live stack: with WAYSTONE_REQUIRE_FRONT_API=1 the wallet-api live
-# faucet must answer 401 without a session through front-api. Its evidence goes next to the run's. The smoke waits for
-# new blocks (a relayed transaction confirmed, a block on the WebSocket), which the site's producer mines; while the
-# producer is off (WAYSTONE_BLOCK_INTERVAL_S=0), the harness mines one block every 10 s to the site's burn address for
-# the duration of the smoke only (harness-internal mining over the node's private loopback RPC).
+# faucet must answer 401 without a session through front-api. Its evidence goes next to the run's. With the producer
+# off (WAYSTONE_BLOCK_INTERVAL_S=0) the smoke mines the blocks its checks wait for itself.
 site_smoke() {
-  local miner="" rc=0 burn
-  if [[ "${WAYSTONE_BLOCK_INTERVAL_S:-0}" == 0 ]]; then
-    burn="$(cd "${PACKAGE}/harness/site" &&
-      node --input-type=module -e "console.log((await import('./lib/network.mjs')).BURN_ADDRESS)")"
-    [[ "${burn}" =~ ^bcrt1q[0-9a-z]{58}$ ]] || die "no burn address of the site (${burn})"
-    log "site smoke: the harness mines one block every 10 s to ${burn} while the smoke runs"
-    (
-      while true; do
-        as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest -datadir="${EXPLORER_STATE}/node" \
-          -rpcport="${NODE_PORT}" generatetoaddress 1 "${burn}" >/dev/null 2>&1 || true
-        sleep 10
-      done
-    ) &
-    miner=$!
-  fi
   WAYSTONE_REQUIRE_FRONT_API=1 WAYSTONE_FRONT_API_URL="http://127.0.0.1:${FRONT_API_PORT}" \
-    WAYSTONE_SITE_EVIDENCE_DIR="${EVIDENCE}/site-smoke" site bounded 1800 "site smoke" bash "${SITE_SCRIPT}" smoke ||
-    rc=$?
-  if [[ -n "${miner}" ]]; then
-    kill "${miner}" 2>/dev/null || true
-    wait "${miner}" 2>/dev/null || true
-  fi
-  return "${rc}"
+    WAYSTONE_SITE_EVIDENCE_DIR="${EVIDENCE}/site-smoke" site bounded 1800 "site smoke" bash "${SITE_SCRIPT}" smoke
 }
 
 # `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
@@ -538,6 +515,10 @@ check() {
   [[ "${mode}" != "services" ]] && ports+=",${FRONT_API_PORT},${APP_PORT},${BACKEND_STUB_PORT}"
   [[ "${mode}" == "full" ]] && ports+=",${EXPLORER_PORT}"
   ss -ltnpH | node "${HERE}/lib/listeners.mjs" "${ports}" "$(pids)"
+  # The whole machine, TCP and UDP, IPv4 and IPv6: no socket of nginx, a node, electrs, Node.js, Postgres or a browser
+  # outside loopback, whoever runs it (also a distro service such as nginx's default site); other programs as info.
+  log "every listener of the machine (nginx, bitcoind, electrs, node, postgres, chromium: loopback only)"
+  ss -tulnpH | node "${HERE}/lib/listeners.mjs" --machine
   log "the node login of wallet-api and the sync (least privilege)"
   sync_login_check
 }
