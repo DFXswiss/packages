@@ -32,13 +32,27 @@ EXPLORER_USER=waystone-explorer
 RUN="${STATE}/run"
 LOGS="${STATE}/logs"
 SRC="${STATE}/src"
-# postgres:16, linux/amd64 image manifest as Docker Hub served it on 2026-12-18 (registry API, manifest list of tag 16).
-PG_IMAGE=postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a
-# Rust for the explorer backend's rust-gbt: rustup-init 1.29.4 (x86_64-unknown-linux-gnu, SHA-256 as published in
-# static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init.sha256) and the toolchain that
-# mempool v3.3.2 names in rust/gbt/rust-toolchain.
+# Per machine architecture (work VMs are x86_64 or arm64):
+# - postgres:16, the image manifest of the architecture as Docker Hub served it on 2026-12-18 (registry API, manifest
+#   list of tag 16);
+# - rustup-init 1.29.4 for the explorer backend's rust-gbt, SHA-256 as published in
+#   static.rust-lang.org/rustup/archive/1.29.4/<triple>/rustup-init.sha256; the toolchain is the one mempool v3.3.2
+#   names in rust/gbt/rust-toolchain.
+case "$(uname -m)" in
+  x86_64)
+    PG_DIGEST=sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a
+    RUST_TRIPLE=x86_64-unknown-linux-gnu
+    RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+    ;;
+  aarch64)
+    PG_DIGEST=sha256:7229cf5d4a92515ec73652a78deff3f5de4ee54d2b7f304c38a8805fb9b7f579
+    RUST_TRIPLE=aarch64-unknown-linux-gnu
+    RUSTUP_SHA256=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+    ;;
+  *) PG_DIGEST="" RUST_TRIPLE="" RUSTUP_SHA256="" ;;
+esac
+PG_IMAGE="postgres:16@${PG_DIGEST}"
 RUSTUP_VERSION=1.29.4
-RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 RUST_TOOLCHAIN=1.84
 PG_CONTAINER=waystone-live-db
 LOOPBACK_ONLY="${HERE}/lib/loopback-only.cjs"
@@ -122,6 +136,7 @@ wait_http() {
 
 preflight() {
   [[ "${EUID}" -eq 0 ]] || die "needs root (a disposable work VM): system user, firewall rule, packages, Docker"
+  [[ -n "${RUST_TRIPLE}" ]] || die "no pinned Postgres image and rustup-init for the architecture $(uname -m)"
   command -v node >/dev/null || die "needs Node.js 24"
   [[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]] || die "needs Node.js 24 or newer"
   local missing=()
@@ -169,14 +184,16 @@ rust() {
     rustup toolchain list | grep -q "^${RUST_TOOLCHAIN}-" ||
       rustup toolchain install "${RUST_TOOLCHAIN}" --profile minimal >/dev/null
   elif ! command -v cargo >/dev/null; then
-    local init
-    init="$(mktemp)"
-    curl -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    # rustup-init chooses its mode by its file name, so the download keeps the name rustup-init.
+    local dir init
+    dir="$(mktemp -d)"
+    init="${dir}/rustup-init"
+    curl -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUST_TRIPLE}/rustup-init" \
       -o "${init}"
     echo "${RUSTUP_SHA256}  ${init}" | sha256sum -c - >/dev/null || die "rustup-init does not match its pinned SHA-256"
     chmod +x "${init}"
     "${init}" -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" >/dev/null
-    rm -f "${init}"
+    rm -rf "${dir}"
   fi
   log "Rust: $(cargo --version)"
 }
