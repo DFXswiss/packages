@@ -28,6 +28,8 @@ import {
   type WalletWaystoneUnsupported,
   type WalletWaystoneVerify,
   type WalletWaystoneVerifyRequest,
+  type WalletWaystoneWelcomeGrant,
+  type WalletWaystoneWelcomeGrantStatus,
 } from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
@@ -192,6 +194,46 @@ describe('WalletApi live Waystone regtest path', () => {
       data: request,
     });
     expect(WalletApiUrl.waystoneLiveAddress).toBe('wallet/waystone/regtest/live/address');
+  });
+
+  it('registers a stable address with stableAddress true and reads its welcome grant', async () => {
+    const request: WalletWaystoneLiveAddressRequest = {
+      keyType: 'secp521r1',
+      publicKey: 'ab'.repeat(66),
+      address: 'bcrt1z',
+      stableAddress: true,
+    };
+    const statuses: WalletWaystoneWelcomeGrantStatus[] = ['pending', 'queued', 'confirmed', 'failed'];
+    for (const status of statuses) {
+      const welcomeGrant: WalletWaystoneWelcomeGrant = {
+        status,
+        amountSats: 10_000,
+        address: 'bcrt1z',
+        txid: status === 'pending' ? null : 'aa'.repeat(32),
+        height: status === 'confirmed' ? 120 : null,
+        confirmations: status === 'confirmed' ? 1 : null,
+        reason: status === 'failed' ? 'refused' : null,
+      };
+      const registered: WalletWaystoneLiveAddress = {
+        address: 'bcrt1z',
+        scriptPubKey: '5220',
+        keyType: 'secp521r1',
+        welcomeGrant,
+      };
+      await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), registered, {
+        url: 'wallet/waystone/regtest/live/address',
+        method: 'POST',
+        data: { keyType: 'secp521r1', publicKey: 'ab'.repeat(66), address: 'bcrt1z', stableAddress: true },
+      });
+    }
+  });
+
+  it('reads an account with a welcome grant of null', async () => {
+    const withGrant: WalletWaystoneLiveAccount = { ...account, welcomeGrant: null };
+    await expectSessionCall((api, token) => api.waystoneLiveAccount(token), withGrant, {
+      url: 'wallet/waystone/regtest/live/account',
+      method: 'GET',
+    });
   });
 
   it('asks the faucet without a body', async () => {

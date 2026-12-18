@@ -824,6 +824,33 @@ export interface WalletWaystoneLiveAddressRequest {
   keyType: WalletWaystoneKeyType;
   publicKey: string;
   address: string;
+  /**
+   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneSharedWallet` of
+   * `@dfx.swiss/wallet`); absent or `false` registers as before and never creates a welcome grant. With `true`
+   * wallet-api may create the account's once-only welcome grant (`welcomeGrant`); a failing condition of the grant
+   * never fails the registration.
+   */
+  stableAddress?: boolean;
+}
+
+/** The states of the once-only welcome grant of the shared DEV network. */
+export type WalletWaystoneWelcomeGrantStatus = 'pending' | 'queued' | 'confirmed' | 'failed';
+
+/**
+ * The account's once-only welcome grant of the shared DEV network (wallet-api switch `waystoneWelcomeGrant`): created
+ * at the first `stableAddress: true` registration of a new account, paid on-chain by wallet-api's sync service. No
+ * client action claims it.
+ */
+export interface WalletWaystoneWelcomeGrant {
+  status: WalletWaystoneWelcomeGrantStatus;
+  amountSats: number;
+  /** The P2MR address it pays (moves with a new stable registration only while `pending`). */
+  address: string;
+  txid: string | null;
+  height: number | null;
+  confirmations: number | null;
+  /** Why it `failed`, or why it waits. */
+  reason: string | null;
 }
 
 /** Answer of `POST /wallet/waystone/regtest/live/address`: the registered address and its scriptPubKey (hex). */
@@ -831,6 +858,8 @@ export interface WalletWaystoneLiveAddress {
   address: string;
   scriptPubKey: string;
   keyType: WalletWaystoneKeyType;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
 }
 
 /**
@@ -895,6 +924,8 @@ export interface WalletWaystoneLiveAccount {
   node: { status: 'ok' | 'unavailable'; height: number | null };
   /** The address page of the regtest explorer, where one is configured. */
   explorerUrl: string | null;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
 }
 
 /**
