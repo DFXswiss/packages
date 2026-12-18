@@ -1,7 +1,7 @@
 # BIP-360 test vectors
 
 Copied unchanged from `bitcoin/bips` at commit `01b72c1d9261c9c8fef2708387824180c217ee4f`, directory
-`bip-0360/ref-impl/common/tests/data/` (BIP-360 version 0.13.0). `waystone-bip360.test.ts` checks these SHA-256 sums, so
+`bip-0360/ref-impl/common/tests/data/` (BIP-360 version 0.13.0). `bip360.test.ts` checks these SHA-256 sums, so
 an edited file fails the tests:
 
 | File                         | SHA-256                                                            |

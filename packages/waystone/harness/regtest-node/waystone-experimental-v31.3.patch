@@ -1,0 +1,360 @@
+diff -ruN pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.txt
+--- a/CMakeLists.txt	2026-11-17 17:06:35.000000000 +0100
++++ b/CMakeLists.txt	2026-12-18 02:42:08.205532356 +0100
+@@ -619,6 +619,9 @@
+ add_subdirectory(test)
+ add_subdirectory(doc)
+ 
++# EXPERIMENTAL Waystone demo (regtest harness build only): OpenSSL provides secp521r1 and SHAKE256.
++find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
++link_libraries(OpenSSL::Crypto)
+ add_subdirectory(src)
+ 
+ include(Maintenance)
+diff -ruN pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/chainparams.cpp
+--- a/src/chainparams.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/chainparams.cpp	2026-12-18 02:42:08.205532356 +0100
+@@ -45,6 +45,7 @@
+ {
+     if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
+     if (HasTestOption(args, "bip94")) options.enforce_bip94 = true;
++    if (auto value = args.GetBoolArg("-waystoneexperimental")) options.waystone_experimental = *value;
+ 
+     for (const std::string& arg : args.GetArgs("-testactivationheight")) {
+         const auto found{arg.find('@')};
+diff -ruN pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src/chainparamsbase.cpp
+--- a/src/chainparamsbase.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/chainparamsbase.cpp	2026-12-18 02:42:08.205532356 +0100
+@@ -17,6 +17,7 @@
+     argsman.AddArg("-regtest", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
+                  "This is intended for regression testing tools and app development. Equivalent to -chain=regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-testactivationheight=name@height.", "Set the activation height of 'name' (segwit, bip34, dersig, cltv, csv). (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-waystoneexperimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: enforce the DFX Waystone demo rules for witness v2 (BIP 360 P2MR, demo leaf 0xc2 with assumed secp521r1 Schnorr). (regtest-only, default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
+diff -ruN pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/consensus/params.h
+--- a/src/consensus/params.h	2026-11-17 17:06:35.000000000 +0100
++++ b/src/consensus/params.h	2026-12-18 02:42:08.204532299 +0100
+@@ -83,6 +83,8 @@
+  */
+ struct Params {
+     uint256 hashGenesisBlock;
++    /** EXPERIMENTAL, regtest only: enforce the DFX Waystone demo rules (SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL). */
++    bool waystone_experimental{false};
+     int nSubsidyHalvingInterval;
+     /**
+      * Hashes of blocks that
+diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/src/kernel/chainparams.cpp
+--- a/src/kernel/chainparams.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/kernel/chainparams.cpp	2026-12-18 02:42:08.205532356 +0100
+@@ -561,6 +561,7 @@
+     explicit CRegTestParams(const RegTestOptions& opts)
+     {
+         m_chain_type = ChainType::REGTEST;
++        consensus.waystone_experimental = opts.waystone_experimental;
+         consensus.signet_blocks = false;
+         consensus.signet_challenge.clear();
+         consensus.nSubsidyHalvingInterval = 150;
+diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/src/kernel/chainparams.h
+--- a/src/kernel/chainparams.h	2026-11-17 17:06:35.000000000 +0100
++++ b/src/kernel/chainparams.h	2026-12-18 02:42:08.205532356 +0100
+@@ -152,6 +152,7 @@
+         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
+         bool fastprune{false};
+         bool enforce_bip94{false};
++        bool waystone_experimental{false};
+     };
+ 
+     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
+diff -ruN pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/src/script/interpreter.cpp
+--- a/src/script/interpreter.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/script/interpreter.cpp	2026-12-18 02:42:08.204532299 +0100
+@@ -5,6 +5,11 @@
+ 
+ #include <script/interpreter.h>
+ 
++#include <openssl/bn.h>
++#include <openssl/ec.h>
++#include <openssl/evp.h>
++#include <openssl/obj_mac.h>
++
+ #include <crypto/ripemd160.h>
+ #include <crypto/sha1.h>
+ #include <crypto/sha256.h>
+@@ -1416,7 +1421,8 @@
+     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
+         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
+             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
+-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
++                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
++                // OP_2: EXPERIMENTAL P2MR (BIP 360) uses the BIP 341 signature message as well.
+                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
+                 // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
+                 // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
+@@ -1494,7 +1500,8 @@
+         // 32-byte public keys in the tapscript signature opcode execution.
+         // An upgradable public key version (with a size not 32-byte) may
+         // request a different key_version with a new sigversion.
+-        key_version = 0;
++        // EXPERIMENTAL Waystone demo (regtest only): the demo leaf sets the key's prefix byte here; 0 otherwise.
++        key_version = execdata.m_key_version;
+         break;
+     default:
+         assert(false);
+@@ -1741,6 +1748,92 @@
+     return true;
+ }
+ 
++namespace {
++/**
++ * EXPERIMENTAL, NOT A STANDARD: the secp521r1 Schnorr verification of the DFX Waystone demo (@dfx.swiss/waystone,
++ * p521DemoVerify): x-only 66-byte keys with even y, r || s packed big-endian into 131 bytes, challenge
++ * SHAKE256(SHA256(tag) || SHA256(tag) || r || P.x || m) with 98 bytes reduced modulo n, tag
++ * "WaystoneDemo/P521/challenge", accept iff R = s*G - e*P is finite, has even y and x(R) = r.
++ */
++bool WaystoneDemoP521Verify(std::span<const unsigned char> sig, const uint256& msg, std::span<const unsigned char> key)
++{
++    if (sig.size() != 131 || key.size() != 66) return false;
++    using BnPtr = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
++    using PointPtr = std::unique_ptr<EC_POINT, decltype(&EC_POINT_free)>;
++    std::unique_ptr<BN_CTX, decltype(&BN_CTX_free)> ctx{BN_CTX_new(), BN_CTX_free};
++    std::unique_ptr<EC_GROUP, decltype(&EC_GROUP_free)> group{EC_GROUP_new_by_curve_name(NID_secp521r1), EC_GROUP_free};
++    BnPtr packed{BN_bin2bn(sig.data(), sig.size(), nullptr), BN_free};
++    BnPtr r{BN_new(), BN_free}, s{BN_new(), BN_free}, p{BN_new(), BN_free}, px{BN_bin2bn(key.data(), key.size(), nullptr), BN_free};
++    BnPtr e{BN_new(), BN_free}, ne{BN_new(), BN_free}, x{BN_new(), BN_free}, y{BN_new(), BN_free};
++    if (!ctx || !group || !packed || !r || !s || !p || !px || !e || !ne || !x || !y) return false;
++    if (BN_num_bits(packed.get()) > 1042) return false;
++    if (!BN_rshift(r.get(), packed.get(), 521) || !BN_copy(s.get(), packed.get()) || !BN_mask_bits(s.get(), 521)) return false;
++    const BIGNUM* n = EC_GROUP_get0_order(group.get());
++    if (!EC_GROUP_get_curve(group.get(), p.get(), nullptr, nullptr, ctx.get())) return false;
++    if (BN_cmp(px.get(), p.get()) >= 0 || BN_cmp(r.get(), p.get()) >= 0 || BN_cmp(s.get(), n) >= 0) return false;
++    PointPtr P{EC_POINT_new(group.get()), EC_POINT_free}, R{EC_POINT_new(group.get()), EC_POINT_free};
++    if (!P || !R) return false;
++    if (!EC_POINT_set_compressed_coordinates(group.get(), P.get(), px.get(), 0, ctx.get())) return false;
++
++    unsigned char tag[32];
++    static const std::string TAG{"WaystoneDemo/P521/challenge"};
++    CSHA256().Write(reinterpret_cast<const unsigned char*>(TAG.data()), TAG.size()).Finalize(tag);
++    unsigned char r66[66];
++    if (BN_bn2binpad(r.get(), r66, sizeof(r66)) != 66) return false;
++    unsigned char digest[98];
++    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> md{EVP_MD_CTX_new(), EVP_MD_CTX_free};
++    if (!md || !EVP_DigestInit_ex(md.get(), EVP_shake256(), nullptr) || !EVP_DigestUpdate(md.get(), tag, 32) ||
++        !EVP_DigestUpdate(md.get(), tag, 32) || !EVP_DigestUpdate(md.get(), r66, 66) ||
++        !EVP_DigestUpdate(md.get(), key.data(), key.size()) || !EVP_DigestUpdate(md.get(), msg.begin(), 32) ||
++        !EVP_DigestFinalXOF(md.get(), digest, sizeof(digest))) {
++        return false;
++    }
++    if (!BN_bin2bn(digest, sizeof(digest), e.get()) || !BN_nnmod(e.get(), e.get(), n, ctx.get())) return false;
++    if (!BN_sub(ne.get(), n, e.get()) || !BN_nnmod(ne.get(), ne.get(), n, ctx.get())) return false;
++    // R = s*G + (n - e)*P
++    if (!EC_POINT_mul(group.get(), R.get(), s.get(), P.get(), ne.get(), ctx.get())) return false;
++    if (EC_POINT_is_at_infinity(group.get(), R.get())) return false;
++    if (!EC_POINT_get_affine_coordinates(group.get(), R.get(), x.get(), y.get(), ctx.get())) return false;
++    return !BN_is_odd(y.get()) && BN_cmp(x.get(), r.get()) == 0;
++}
++} // namespace
++
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
++{
++    // EXPERIMENTAL Waystone demo (regtest only), the rules of @dfx.swiss/waystone executeWaystoneDemoLeaf.
++    if (flagged_pubkey.empty()) return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
++    const uint8_t flag = flagged_pubkey[0];
++    const auto key = flagged_pubkey.subspan(1);
++    size_t sig_data_size;
++    if (flag == WAYSTONE_DEMO_FLAG_P521 && key.size() == 66) {
++        sig_data_size = 131;
++    } else if (flag == WAYSTONE_DEMO_FLAG_K1_P521 && key.size() == 32 + 66) {
++        sig_data_size = 64 + 131;
++    } else {
++        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
++    }
++    if (sig.size() != sig_data_size + 1) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_SIZE);
++    const uint8_t hashtype = sig.back();
++    if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
++    execdata.m_key_version = flag;
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
++        return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
++    }
++    const auto data = sig.first(sig_data_size);
++    bool valid;
++    if (flag == WAYSTONE_DEMO_FLAG_P521) {
++        valid = WaystoneDemoP521Verify(data, sighash, key);
++    } else {
++        valid = XOnlyPubKey{key.first(32)}.VerifySchnorr(sighash, data.first(64)) &&
++                WaystoneDemoP521Verify(data.subspan(64), sighash, key.subspan(32));
++    }
++    if (!valid) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1987,6 +2080,65 @@
+             }
+             return set_success(serror);
+         }
++    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh && (flags & SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL)) {
++        // EXPERIMENTAL, regtest only (-waystoneexperimental): BIP 360 P2MR "Script Validation", then leaf 0xc0 as
++        // BIP 342 tapscript, leaf 0xc2 as the DFX Waystone demo leaf `<prefix || key> OP_CHECKSIG`; every other leaf
++        // version is refused (BIP 360 would leave it unencumbered; the experiment does not).
++        if (stack.size() == 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
++        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        if (!stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            if (stack.size() == 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++            const valtype& annex = SpanPopBack(stack);
++            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
++            execdata.m_annex_present = true;
++        } else {
++            execdata.m_annex_present = false;
++        }
++        execdata.m_annex_init = true;
++        const valtype& control = SpanPopBack(stack);
++        const valtype& script = SpanPopBack(stack);
++        if (control.empty() || control.size() > P2MR_CONTROL_MAX_SIZE || (control.size() - 1) % TAPROOT_CONTROL_NODE_SIZE != 0) {
++            return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
++        }
++        // BIP 360: the low bit of the control byte is unused and must be 1.
++        if ((control[0] & 1) != 1) return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
++        const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
++        execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, script);
++        uint256 k = execdata.m_tapleaf_hash;
++        for (size_t i = 1; i < control.size(); i += TAPROOT_CONTROL_NODE_SIZE) {
++            k = ComputeTapbranchHash(std::span<const unsigned char>{k.begin(), k.end()}, std::span{control}.subspan(i, TAPROOT_CONTROL_NODE_SIZE));
++        }
++        if (memcmp(k.begin(), program.data(), WITNESS_V2_P2MR_SIZE) != 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        execdata.m_tapleaf_hash_init = true;
++        if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
++            exec_script = CScript(script.begin(), script.end());
++            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
++            execdata.m_validation_weight_left_init = true;
++            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::TAPSCRIPT, checker, execdata, serror);
++        }
++        if (leaf_version == WAYSTONE_DEMO_LEAF_VERSION) {
++            // The one demo template: a single push of prefix || key (direct push or OP_PUSHDATA1), then OP_CHECKSIG.
++            size_t offset, length;
++            if (script.size() > 1 && script[0] >= 1 && script[0] <= 75) {
++                offset = 1;
++                length = script[0];
++            } else if (script.size() > 2 && script[0] == OP_PUSHDATA1) {
++                offset = 2;
++                length = script[1];
++            } else {
++                return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++            }
++            if (script.size() != offset + length + 1 || script.back() != OP_CHECKSIG) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++            if (stack.size() != 1) return set_error(serror, SCRIPT_ERR_CLEANSTACK);
++            if (stack.front().empty()) return set_error(serror, SCRIPT_ERR_EVAL_FALSE);
++            execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
++            execdata.m_codeseparator_pos_init = true;
++            if (!checker.CheckWaystoneDemoSignature(stack.front(), std::span{script}.subspan(offset, length), execdata, serror)) {
++                return false; // serror is set
++            }
++            return set_success(serror);
++        }
++        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
+     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
+         return true;
+     } else {
+@@ -2190,6 +2342,7 @@
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
+         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
++        FLAG_NAME(WAYSTONE_EXPERIMENTAL),
+     };
+ #undef FLAG_NAME
+     return g_names_to_enum;
+diff -ruN pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/src/script/interpreter.h
+--- a/src/script/interpreter.h	2026-11-17 17:06:35.000000000 +0100
++++ b/src/script/interpreter.h	2026-12-18 02:42:08.204532299 +0100
+@@ -145,6 +145,10 @@
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // EXPERIMENTAL, regtest only (-waystoneexperimental): BIP-360 P2MR outputs (witness v2) with the DFX Waystone
++    // demo leaf 0xc2. Not a Bitcoin consensus rule; never set outside a regtest chain that asked for it.
++    SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -231,6 +235,10 @@
+ 
+     //! The hash of the corresponding output
+     std::optional<uint256> m_output_hash;
++
++    //! key_version of the BIP 342 signature message extension (0 for BIP 342; the prefix byte of an EXPERIMENTAL
++    //! Waystone demo key).
++    uint8_t m_key_version = 0;
+ };
+ 
+ /** Signature hash sizes */
+@@ -245,6 +253,14 @@
+ static constexpr size_t TAPROOT_CONTROL_MAX_NODE_COUNT = 128;
+ static constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
+ 
++// EXPERIMENTAL Waystone demo (regtest only): P2MR (BIP 360) program size, control block bounds, the assumed demo leaf
++// version and the assumed key-type prefix bytes of @dfx.swiss/waystone (WAYSTONE_DEMO_ASSUMPTIONS).
++static constexpr size_t WITNESS_V2_P2MR_SIZE = 32;
++static constexpr size_t P2MR_CONTROL_MAX_SIZE = 1 + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
++static constexpr uint8_t WAYSTONE_DEMO_LEAF_VERSION = 0xc2;
++static constexpr uint8_t WAYSTONE_DEMO_FLAG_P521 = 0xa1;
++static constexpr uint8_t WAYSTONE_DEMO_FLAG_K1_P521 = 0xa3;
++
+ extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
+ extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
+ extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
+@@ -284,6 +300,13 @@
+         return false;
+     }
+ 
++    //! EXPERIMENTAL Waystone demo signature (regtest only): `sig` is sig_data || hash_type, `flagged_pubkey` the prefix
++    //! byte followed by the key data.
++    virtual bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -329,6 +352,7 @@
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -354,6 +378,11 @@
+         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+     }
+ 
++    bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
++    {
++        return m_checker.CheckWaystoneDemoSignature(sig, flagged_pubkey, execdata, serror);
++    }
++
+     bool CheckLockTime(const CScriptNum& nLockTime) const override
+     {
+         return m_checker.CheckLockTime(nLockTime);
+diff -ruN pristine/bitcoin-31.3/src/validation.cpp patched/bitcoin-31.3/src/validation.cpp
+--- a/src/validation.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/validation.cpp	2026-12-18 02:42:08.205532356 +0100
+@@ -2289,6 +2289,11 @@
+         flags |= SCRIPT_VERIFY_NULLDUMMY;
+     }
+ 
++    // EXPERIMENTAL Waystone demo rules: only a regtest chain started with -waystoneexperimental sets this parameter.
++    if (consensusparams.waystone_experimental) {
++        flags |= SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL;
++    }
++
+     return flags;
+ }
+ 

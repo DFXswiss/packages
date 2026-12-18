@@ -1,3 +1,4 @@
+import { isWalletFeatureEnabled, type WalletConfig } from '@dfx.swiss/core';
 import {
   p521DemoRandomSecretKey,
   signWaystoneDemo,
@@ -11,12 +12,15 @@ import { WalletError } from '../util/errors';
 
 /**
  * The wallet's entry to the EXPERIMENTAL offline Waystone signing demo of `@dfx.swiss/waystone` (`signWaystoneDemo`):
- * it admits only environments with regtest (never PRD), makes fresh synthetic keys from the CSPRNG for each run (never
- * from the wallet seed), and zeroes them afterwards. The demo makes no request; it needs no key of the wallet, so every
- * kind of session runs it alike.
+ * it runs only while wallet-api's switch `waystoneRegtest` is on in the config the caller loaded (an absent switch or
+ * config counts as off), only in environments with regtest (never PRD), makes fresh synthetic keys from the CSPRNG for
+ * each run (never from the wallet seed), and zeroes them afterwards. The demo itself makes no request; it needs no key
+ * of the wallet, so every kind of session runs it alike.
  */
 
 export interface WaystoneDemoOptions {
+  /** `GET /v1/wallet/config` as the caller loaded it; the demo runs only while `features.waystoneRegtest` is true. */
+  config: WalletConfig | undefined;
   env: WalletEnv;
   regtestEnvs?: readonly WalletEnv[];
   keyType: WaystoneDemoKeyType;
@@ -27,6 +31,7 @@ export interface WaystoneDemoOptions {
 
 /** Runs the offline demo once with fresh synthetic keys. */
 export function runWaystoneOfflineDemo(options: WaystoneDemoOptions): WaystoneDemoReport {
+  if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw new WalletError('waystone-feature-disabled');
   if (!isRegtestAllowed(options.env, options.regtestEnvs)) throw new WalletError('waystone-regtest-unavailable');
   const secp256k1SecretKey = (options.randomSecp256k1Key ?? schnorr.utils.randomPrivateKey)();
   const secp521r1SecretKey = (options.randomSecp521r1Key ?? p521DemoRandomSecretKey)();

@@ -46,6 +46,14 @@ part of it. The assumptions are listed in `WAYSTONE_DEMO_ASSUMPTIONS`:
 Each run checks its own witness and changed witnesses (tampered signatures, another hash type, a truncated signature, a
 tampered Merkle path), which must all be refused.
 
+## Experimental regtest node (opt-in)
+
+[`harness/regtest-node/`](harness/regtest-node/README.md) builds Bitcoin Core 31.3 with a patch that makes one isolated,
+ephemeral regtest node enforce exactly these rules (BIP-360 P2MR with leaf 0xc0, the demo leaf 0xc2), and proves on it
+that a valid spend of each key type is mined and the same block with a tampered signature is rejected by block
+validation, while vanilla rules would accept it. Experimental rules, not Bitcoin consensus; not part of `npm test` and
+not published (`files` holds only `dist`).
+
 ## Tests and vectors
 
 ```bash

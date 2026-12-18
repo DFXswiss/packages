@@ -306,10 +306,12 @@ What it does (`WaystoneRegtestExperiment.run()`):
    has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
    it.
 
-`runWaystoneOfflineDemo({ env, keyType })` is the wallet's entry to the experimental offline Waystone signing demo
-(`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or consensus
-claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it admits only environments with regtest, makes fresh synthetic keys
-from the CSPRNG for each run and zeroes them afterwards; it makes no request.
+`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
+demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
+consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
+reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
+in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
+makes no request.
 
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
