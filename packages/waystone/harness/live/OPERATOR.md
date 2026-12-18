@@ -14,7 +14,7 @@ experiment's branches. [`README.md`](README.md) describes the design; this guide
 | Item           | Requirement                                                                                                                                                             |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Machine        | Ubuntu 24.04, disposable, root (for example a work VM); never a shared or production host                                                                               |
-| Size           | 8 cores, 16 GiB RAM, 120 GiB disk (`agent-resources: cpus=8` in `run-live.sh`); the app's production build alone needs about 10 GB RAM                                  |
+| Size           | minimum 4 cores, 8 GiB RAM, 60 GiB disk (`agent-resources: cpus=4` in `run-live.sh`); recommended 8 cores, 16 GiB RAM, 120 GiB disk. The app's production build needs about 10 GB of memory: below 12 GiB RAM `up` adds an 8 GiB swap file (`/swapfile-waystone-live`) |
 | Node.js        | 24 or newer (`run-live.sh` refuses older)                                                                                                                               |
 | Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                         |
 | Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2) |
@@ -52,7 +52,7 @@ the pinned toolchain), then builds and starts, in this order:
 
 1. `@dfx.swiss/core`, `react`, `wallet`, `waystone` of the checkout (`npm ci`, Lerna build) and their `npm pack`
    tarballs (never published);
-2. the patched node (Core build about 15 min on 8 cores, cached in `~/.cache/dfx-waystone-core`) and waystone.info
+2. the patched node (Core build about 15 min on 8 cores, about twice that on 4, cached in `~/.cache/dfx-waystone-core`) and waystone.info
    (`../explorer/run-explorer.sh up`: the mempool backend and frontend, nginx), and the explorer scenario fills a fresh
    chain;
 3. clones of wallet-api, front-api and app at the branch in `/var/lib/waystone-live/src` (or copies of local checkouts
@@ -196,7 +196,8 @@ removes the Postgres container, runs `../explorer/run-explorer.sh down` (stops n
 patched node, removes the iptables/ip6tables owner rule, deletes `/var/lib/waystone-explorer`), and deletes
 `/var/lib/waystone-live` with the clones, the per-run credentials and the packed tarballs. It keeps the evidence
 directory, the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand to rebuild from the tarball) and a
-Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uninstall -y`). The
+Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uninstall -y`) and a swap file `up` added
+(`swapoff /swapfile-waystone-live && rm /swapfile-waystone-live`). The
 system user `waystone-explorer` stays.
 
 ## 11. Contract test and integration suite (`contract`, `test`)

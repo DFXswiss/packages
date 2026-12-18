@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=8
+# agent-resources: cpus=4
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
 # whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
@@ -139,7 +139,22 @@ preflight() {
     docker info >/dev/null 2>&1 || die "Docker does not start"
   fi
   rust
+  swap
   mkdir -p "${RUN}" "${LOGS}" "${SRC}"
+}
+
+# The app's production build needs about 10 GB of memory; a machine with less RAM (4 cores, 8 GiB) gets a swap file so
+# that it does not stop with an out-of-memory error. It stays until the machine is gone (`down` keeps it).
+swap() {
+  local total
+  total="$(awk '/^MemTotal:/ {print int($2 / 1024 / 1024)}' /proc/meminfo)"
+  if ((total < 12)) && ! swapon --show=NAME --noheadings | grep -q .; then
+    fallocate -l 8G /swapfile-waystone-live
+    chmod 600 /swapfile-waystone-live
+    mkswap /swapfile-waystone-live >/dev/null
+    swapon /swapfile-waystone-live
+    log "swap: 8 GiB at /swapfile-waystone-live (RAM ${total} GiB)"
+  fi
 }
 
 # Rust for root when cargo is missing: the pinned rustup-init, checked against its SHA-256, and the pinned toolchain.
