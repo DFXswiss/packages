@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { intEnv, main } from '../lib/cli.mjs';
 import { EXPLORER_SNIPPET } from '../lib/pages.mjs';
 import { listenLoopback } from '../lib/http.mjs';
+import { BURN_ADDRESS } from '../lib/network.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/site.mjs', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-site-'));
@@ -72,7 +73,10 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
 
   for (const removed of ['faucet', 'faucet-init', 'inject', 'nope']) {
     assert.equal(await main([removed], {}, io), 2);
-    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|brand\|listeners$/);
+    assert.match(
+      io.lines.at(-1),
+      /^E usage: site\.mjs rpcauth\|producer\|submit-token\|fund\|status\|render\|brand\|listeners$/,
+    );
   }
 });
 
@@ -83,11 +87,13 @@ async function fakeNode() {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      const { method } = JSON.parse(body);
-      calls.push({ method, auth: req.headers.authorization });
+      const { method, params } = JSON.parse(body);
+      calls.push({ method, params, auth: req.headers.authorization });
       const result = {
         getblockcount: 300,
         generatetoaddress: ['blockhash'],
+        generateblock: { hash: 'blockhash2' },
+        decoderawtransaction: { txid: 't'.repeat(64), hash: 'w'.repeat(64) },
         getblockchaininfo: { chain: 'regtest', waystone_experimental: true, blocks: 300, bestblockhash: 'h', time: 1 },
         getnetworkinfo: { subversion: 's', connections: 0 },
         getmempoolinfo: { size: 0 },
@@ -124,6 +130,73 @@ test('producer and status services against a node RPC on loopback, each with its
   for (const h of handles) h.server.close();
   node.server.close();
   assert.ok(io.lines.some((line) => /^producer on 127\.0\.0\.1:\d+$/.test(line)));
+});
+
+test('submit-token (0600, never printed), fund (one pending request), producer with the submission queue', async () => {
+  const dir = tmp();
+  const io = quiet();
+  const tokenFile = join(dir, 'submit.token');
+  assert.equal(await main(['submit-token', tokenFile], {}, io), 0);
+  const token = readFileSync(tokenFile, 'utf8').trim();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
+  assert.ok(!io.lines.join('\n').includes(token));
+
+  const producerDir = join(dir, 'producer');
+  await main(['rpcauth', 'producer', join(producerDir, 'rpc.json')], {}, io);
+  assert.equal(await main(['fund', 'nope'], { PRODUCER_DIR: producerDir }, io), 1);
+  assert.match(io.lines.at(-1), /^E fund: not a bcrt1… address: nope$/);
+  assert.equal(await main(['fund', BURN_ADDRESS], { PRODUCER_DIR: producerDir }, io), 0);
+  assert.match(io.lines.at(-1), /spendable after 100 confirmations \(about 50 min at 30 s per block\)/);
+  assert.equal(await main(['fund', BURN_ADDRESS], { PRODUCER_DIR: producerDir }, io), 1);
+  assert.match(io.lines.at(-1), /already pending/);
+  assert.equal(await main(['fund', BURN_ADDRESS], {}, io), 1);
+
+  const node = await fakeNode();
+  const handles = [];
+  const env = {
+    WAYSTONE_RPC_PORT: String(node.port),
+    WAYSTONE_BLOCK_INTERVAL_S: '0',
+    PRODUCER_DIR: producerDir,
+    PRODUCER_PORT: '0',
+    WAYSTONE_SUBMIT_TOKEN_FILE: tokenFile,
+    WAYSTONE_SUBMIT_PORT: '0',
+    WAYSTONE_SUBMIT_QUEUE_MAX: '5',
+    WAYSTONE_SUBMIT_BLOCK_MAX_TXS: '3',
+  };
+  assert.equal(await main(['producer'], env, io, (h) => handles.push(h)), 0);
+  assert.ok(io.lines.some((line) => /^producer submission queue on 127\.0\.0\.1:\d+$/.test(line)));
+  const [{ server, producer, submitServer }] = handles;
+  const submitPort = submitServer.address().port;
+  const posted = await fetch(`http://127.0.0.1:${submitPort}/v1/submit`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ hex: 'abcd' }),
+  });
+  assert.equal(posted.status, 202);
+  assert.equal((await posted.json()).txid, 't'.repeat(64));
+  await producer.tick(); // the funding request first
+  assert.equal(node.calls.at(-2).method, 'generatetoaddress');
+  assert.deepEqual(node.calls.at(-2).params, [1, BURN_ADDRESS]);
+  await producer.tick(); // then the queued tx
+  assert.deepEqual(node.calls.at(-2), {
+    method: 'generateblock',
+    params: [BURN_ADDRESS, ['abcd']],
+    auth: node.calls.at(-1).auth,
+  });
+  assert.equal(producer.health().queue.mined, 1);
+  // the producer's file of state is 0600 in its directory
+  assert.equal(statSync(join(producerDir, 'queue.json')).mode & 0o777, 0o600);
+  server.close();
+  submitServer.close();
+  node.server.close();
+  // without the token file there is no submission listener
+  const plain = [];
+  await main(['producer'], { ...env, WAYSTONE_SUBMIT_TOKEN_FILE: '', PRODUCER_PORT: '0' }, quiet(), (h) =>
+    plain.push(h),
+  );
+  assert.equal(plain[0].submitServer, undefined);
+  plain[0].server.close();
 });
 
 test('bin/site.mjs: exit codes, and a service that ends cleanly on SIGTERM', async () => {

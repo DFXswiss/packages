@@ -16,6 +16,9 @@ export const MAGIC = 'fabfb5da';
 export const PORTS = Object.freeze({
   site: 4080, // nginx, waystone.info
   producer: 4082, // block producer health (user waystone-producer)
+  // The producer's private submission queue (DEV only; off unless WAYSTONE_SUBMIT_TOKEN_FILE is set, never proxied by
+  // nginx; the operator reaches it only through an authenticated private tunnel). run-site.sh never starts it.
+  submit: 4084,
   status: 4083, // status service (user waystone-site)
   electrs: 3003, // Esplora REST of electrs
   electrum: 60401, // Electrum RPC of electrs (not proxied)
@@ -152,7 +155,9 @@ export const RPC_WHITELIST = Object.freeze({
     'validateaddress',
     'testmempoolaccept',
   ],
-  producer: ['getblockchaininfo', 'generatetoaddress'],
+  // generateblock mines the private submission queue's transactions (the burn address takes the coinbase),
+  // decoderawtransaction checks a submission; generatetoaddress mines the burn block and the operator's one funding block.
+  producer: ['getblockchaininfo', 'generatetoaddress', 'generateblock', 'decoderawtransaction'],
   status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
   // The sync service of the live harness (DFX wallet-api, private regtest workflow behind a passkey session): exactly
   // wallet-api's allow-list. Its login is readable only by WAYSTONE_SYNC_USER (default root); the site never uses it.
@@ -196,6 +201,13 @@ export const FUNDING_PATHS = Object.freeze([
   '/api/internal/',
   '/api/v1/services/',
   '/v1/wallet/waystone/regtest/live/faucet',
+  // The producer's private submission queue (port 4084) is never reachable through the site.
+  '/v1/submit',
+  '/v1/submit/0000000000000000000000000000000000000000000000000000000000000000',
+  '/submit',
+  '/api/submit',
+  '/api/v1/submit',
+  '/api/v1/submit/0000000000000000000000000000000000000000000000000000000000000000',
 ]);
 
 /**
