@@ -299,3 +299,30 @@ export function renderSite(v) {
 
 /** The snippet run-site.sh puts before </body> of the explorer's index.html files. */
 export const EXPLORER_SNIPPET = '<script src="/site-assets/nav.js" defer></script>';
+
+const EXPLORER_DESCRIPTION =
+  'Local EXPERIMENTAL Waystone regtest explorer (unofficial fork of The Mempool Open Source Project, AGPL-3.0).';
+const BRANDED = '<!-- waystone.info -->';
+
+/**
+ * The built index.html of the explorer with the identity of waystone.info, as configuration of the build (no patch
+ * hunk): title, descriptions, no meta tag or icon of the upstream site (og/twitter images, twitter accounts, domain,
+ * favicons), the canonical link to `siteUrl`, the site's icon and the links to the site's pages. Idempotent.
+ */
+export function brandExplorerIndex(html, siteUrl) {
+  if (html.includes(BRANDED)) return html;
+  const description = (attr, name) => new RegExp(`(<meta ${attr}="${name}" content=")[^"]*(")`, 'g');
+  return html
+    .replace(/<title>[^<]*<\/title>/, '<title>waystone.info - EXPERIMENTAL regtest explorer</title>')
+    .replace(description('name', 'description'), `$1${EXPLORER_DESCRIPTION}$2`)
+    .replace(description('property', 'og:description'), `$1${EXPLORER_DESCRIPTION}$2`)
+    .replace(description('name', 'twitter:description'), `$1${EXPLORER_DESCRIPTION}$2`)
+    .replace(description('name', 'twitter:title'), '$1waystone.info$2')
+    .replace(/[ \t]*<meta [^>]*(mempool\.space|"@mempool"|\/favicons\/|og:image)[^>]*>\n?/g, '')
+    .replace(/[ \t]*<link [^>]*\/favicons\/[^>]*>\n?/g, '')
+    .replace(
+      /<link id="canonical" rel="canonical" href="[^"]*">/,
+      `<link id="canonical" rel="canonical" href="${esc(siteUrl)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg">`,
+    )
+    .replace('</body>', `${EXPLORER_SNIPPET}${BRANDED}</body>`);
+}

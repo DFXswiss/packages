@@ -3,7 +3,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BURN_ADDRESS, PORTS } from './network.mjs';
-import { EXPLORER_SNIPPET, renderSite } from './pages.mjs';
+import { brandExplorerIndex, renderSite } from './pages.mjs';
 import { createProducer, createProducerServer } from './producer.mjs';
 import { createRpc, newRpcLogin } from './rpc.mjs';
 import { createStatusServer } from './status.mjs';
@@ -20,6 +20,7 @@ export function intEnv(env, name, fallback, min, max) {
   return value;
 }
 
+const siteUrl = (env) => env.WAYSTONE_SITE_URL || `http://127.0.0.1:${PORTS.site}/`;
 const blockIntervalS = (env) => intEnv(env, 'WAYSTONE_BLOCK_INTERVAL_S', 30, 0, 3600);
 
 function writePrivate(file, text) {
@@ -46,9 +47,15 @@ export async function main(args, env, io = console, started = exitOnTerm) {
   const port = (name, fallback) => intEnv(env, name, fallback, 0, 65535);
   switch (command) {
     case 'rpcauth': {
-      const [user, file] = rest;
+      // `cookie` writes `user:password` (the cookie-file form electrs reads), else JSON.
+      const [user, file, format] = rest;
       const login = newRpcLogin(user);
-      writePrivate(file, JSON.stringify({ user: login.user, password: login.password }));
+      writePrivate(
+        file,
+        format === 'cookie'
+          ? `${login.user}:${login.password}`
+          : JSON.stringify({ user: login.user, password: login.password }),
+      );
       io.log(login.rpcauth);
       return 0;
     }
@@ -73,7 +80,7 @@ export async function main(args, env, io = console, started = exitOnTerm) {
     }
     case 'render': {
       const files = renderSite({
-        siteUrl: env.WAYSTONE_SITE_URL || `http://127.0.0.1:${PORTS.site}/`,
+        siteUrl: siteUrl(env),
         appUrl: env.WAYSTONE_APP_URL || 'http://localhost:3001/',
         blockIntervalS: blockIntervalS(env),
         corePatchSha256: env.CORE_PATCH_SHA256,
@@ -87,16 +94,12 @@ export async function main(args, env, io = console, started = exitOnTerm) {
       io.log(`rendered ${Object.keys(files).length} files into ${rest[0]}`);
       return 0;
     }
-    case 'inject': {
-      for (const file of rest) {
-        const html = readFileSync(file, 'utf8');
-        if (!html.includes(EXPLORER_SNIPPET))
-          writeFileSync(file, html.replace('</body>', `${EXPLORER_SNIPPET}</body>`));
-      }
+    case 'brand': {
+      for (const file of rest) writeFileSync(file, brandExplorerIndex(readFileSync(file, 'utf8'), siteUrl(env)));
       return 0;
     }
     default:
-      io.error('usage: site.mjs rpcauth|producer|status|render|inject');
+      io.error('usage: site.mjs rpcauth|producer|status|render|brand');
       return 2;
   }
 }

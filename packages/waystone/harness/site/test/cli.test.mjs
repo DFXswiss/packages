@@ -24,7 +24,7 @@ test('intEnv', () => {
   for (const bad of ['11', '-1', '1.5', 'abc']) assert.throws(() => intEnv({ X: bad }, 'X', 5, 0, 10), /X must be/);
 });
 
-test('rpcauth, render, inject, usage; there is no faucet command', async () => {
+test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet command', async () => {
   const dir = tmp();
   const io = quiet();
   assert.equal(await main(['rpcauth', 'producer', join(dir, 'svc', 'rpc.json')], {}, io), 0);
@@ -57,14 +57,22 @@ test('rpcauth, render, inject, usage; there is no faucet command', async () => {
   assert.ok(readFileSync(join(www, 'licenses', 'index.html'), 'utf8').includes('r1'));
 
   const html = join(dir, 'index.html');
-  writeFileSync(html, '<html><body>x</body></html>');
-  assert.equal(await main(['inject', html], {}, io), 0);
-  await main(['inject', html], {}, io);
-  assert.equal(readFileSync(html, 'utf8'), `<html><body>x${EXPLORER_SNIPPET}</body></html>`);
+  writeFileSync(html, '<html><head><link id="canonical" rel="canonical" href="https://x"></head><body>x</body></html>');
+  assert.equal(await main(['brand', html], {}, io), 0);
+  await main(['brand', html], { WAYSTONE_SITE_URL: 'http://other/' }, io);
+  const branded = readFileSync(html, 'utf8');
+  assert.ok(branded.includes(`x${EXPLORER_SNIPPET}`));
+  assert.ok(branded.includes('href="http://127.0.0.1:4080/"'));
+  assert.equal(branded.split(EXPLORER_SNIPPET).length, 2);
 
-  for (const removed of ['faucet', 'faucet-init', 'nope']) {
+  const cookie = join(dir, 'electrs', '.cookie');
+  assert.equal(await main(['rpcauth', 'electrs', cookie, 'cookie'], {}, io), 0);
+  assert.match(readFileSync(cookie, 'utf8'), /^electrs:[0-9a-f]{64}$/);
+  assert.equal(statSync(cookie).mode & 0o777, 0o600);
+
+  for (const removed of ['faucet', 'faucet-init', 'inject', 'nope']) {
     assert.equal(await main([removed], {}, io), 2);
-    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|inject$/);
+    assert.match(io.lines.at(-1), /^E usage: site\.mjs rpcauth\|producer\|status\|render\|brand$/);
   }
 });
 

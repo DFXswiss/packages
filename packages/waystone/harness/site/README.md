@@ -45,20 +45,21 @@ and electrs are cached in `WAYSTONE_CORE_DIR`. The live harness can call `run-si
 
 ## Route map (one nginx on 127.0.0.1:4080)
 
-| Route                          | What                                                                                                                                                   | Served by                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
-| `/`                            | the explorer (blocks, transactions, addresses with history)                                                                                            | mempool frontend build (static) |
-| `/api/` (GET)                  | Esplora REST: blocks, tx, address history and UTXOs, mempool                                                                                           | electrs `127.0.0.1:3003`        |
-| `POST /api/tx`                 | relay of a transaction its sender signed (the only write of the site)                                                                                  | electrs → node mempool          |
-| `/api/v1/` (GET), `/api/v1/ws` | explorer backend API and WebSocket                                                                                                                     | mempool backend (Unix socket)   |
-| `/docs/`                       | API docs; every example is run verbatim by `smoke`                                                                                                     | static                          |
-| `/network/`                    | network facts and the live tip                                                                                                                         | static + `/status.json`         |
-| `/node/`                       | build and connect a compatible node; the patch file                                                                                                    | static                          |
-| `/status`, `/status.json`      | health and tip of node, electrs, backend, producer                                                                                                     | status service `127.0.0.1:4083` |
-| `/licenses/`                   | sources, licenses, AGPL source offer, both patch files                                                                                                 | static                          |
-| 404 for every method           | `/faucet…`, `/mine`, `/generate`, `/rpc`, `/wallet`, `/admin`, `/v1/…`, `/api/(v1/)?(faucet\|mine\|generate\|rpc\|wallet\|admin\|internal\|services)…` | nginx                           |
-| 405                            | any method but GET/HEAD on `/api/…`, `/api/v1/…`, `/status.json` and the static pages; any method but POST on `/api/tx`                                | nginx                           |
-| 400                            | `max_txs` of 1000 or more on address histories                                                                                                         | nginx                           |
+| Route                          | What                                                                                                                                                                                            | Served by                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `/`                            | the explorer (blocks, transactions, addresses with history)                                                                                                                                     | mempool frontend build (static)  |
+| `/api/` (GET)                  | Esplora REST: blocks, tx, address history and UTXOs, mempool                                                                                                                                    | electrs `127.0.0.1:3003`         |
+| `POST /api/tx`                 | relay of a transaction its sender signed (the only write of the site)                                                                                                                           | electrs → node mempool           |
+| `/api/v1/` (GET), `/api/v1/ws` | explorer backend API and WebSocket                                                                                                                                                              | mempool backend `127.0.0.1:8999` |
+| `/docs/`                       | API docs; every example is run verbatim by `smoke`                                                                                                                                              | static                           |
+| `/network/`                    | network facts and the live tip                                                                                                                                                                  | static + `/status.json`          |
+| `/node/`                       | build and connect a compatible node; the patch file                                                                                                                                             | static                           |
+| `/status`, `/status.json`      | health and tip of node, electrs, backend, producer                                                                                                                                              | status service `127.0.0.1:4083`  |
+| `/licenses/`                   | sources, licenses, AGPL source offer, both patch files                                                                                                                                          | static                           |
+| 404 for every method           | `/faucet…`, `/mine`, `/generate`, `/rpc`, `/wallet`, `/admin`, `/v1/…`, `/api/(v1/)?(faucet\|mine\|generate\|rpc\|wallet\|admin\|internal\|services)…`                                          | nginx                            |
+| 405                            | any method but GET/HEAD on `/api/…`, `/api/v1/…`, `/status.json` and the static pages; any method but POST on `/api/tx`                                                                         | nginx                            |
+| 404 for every method           | `/api/v1/(donations\|contributors\|translators)…` (they proxy to the upstream's external data server), `/api/v1/(mining\|statistics\|lightning\|accelerations)…` (as Mutinynet), `/favicon.ico` | nginx                            |
+| 400                            | `max_txs` of 1000 or more on address histories                                                                                                                                                  | nginx                            |
 
 There is no route to the node's RPC (port 18443 is never proxied), to mining or to an administration endpoint, and none
 to a DFX service: wallet-api, front-api and the app stay DFX services with their own authentication; the site only
@@ -67,22 +68,33 @@ APIs, 10/s for address histories, 2/s for relays, 10 WebSocket connections per c
 
 ## Ports and users
 
-| Port (127.0.0.1)  | Service                                                                            | System user         |
-| ----------------- | ---------------------------------------------------------------------------------- | ------------------- |
-| 4080              | nginx, waystone.info                                                               | `waystone-explorer` |
-| 18443             | node RPC, private (cookie for the explorer and the harness; one login per service) | `waystone-explorer` |
-| 18444             | node P2P, for compatible nodes on this machine                                     | `waystone-explorer` |
-| 3003, 60401, 4224 | electrs: Esplora REST, Electrum RPC (not proxied), monitoring                      | `waystone-explorer` |
-| 8999 + socket     | explorer backend                                                                   | `waystone-explorer` |
-| 4082              | block producer health                                                              | `waystone-producer` |
-| 4083              | status service                                                                     | `waystone-site`     |
-| 18643             | the second node of `smoke` (only while it runs)                                    | `waystone-explorer` |
+| Port (127.0.0.1)  | Service                                                                           | System user         |
+| ----------------- | --------------------------------------------------------------------------------- | ------------------- |
+| 4080              | nginx, waystone.info                                                              | `waystone-web`      |
+| 18443             | node RPC, private (cookie: node user and the harness only; one login per service) | `waystone-explorer` |
+| 18444             | node P2P, for compatible nodes on this machine                                    | `waystone-explorer` |
+| 3003, 60401, 4224 | electrs: Esplora REST, Electrum RPC (not proxied), monitoring                     | `waystone-electrs`  |
+| 8999              | explorer backend                                                                  | `waystone-mempool`  |
+| 4082              | block producer health                                                             | `waystone-producer` |
+| 4083              | status service                                                                    | `waystone-site`     |
+| 18643             | the second node of `smoke` (only while it runs)                                   | `waystone-explorer` |
 
-Every service user has an iptables and an ip6tables owner rule that rejects every packet that does not leave over `lo`.
-The producer and the status service each have their own node login (`rpcauth`, new per run, the password only in the
-service's own 0700 directory) limited by `rpcwhitelist`: the producer may call `getblockcount` and `generatetoaddress`
-(and mines only to the burn address, a constant of its code); the status service `getblockchaininfo`,
-`getnetworkinfo`, `getmempoolinfo`. The cookie keeps full rights for the explorer's processes and the harness.
+One system user per process (`lib/network.mjs` `SERVICE_USERS`). Only the node's user (`waystone-explorer`, the name
+the live harness knows) can read the node's 0700 directory and its cookie; the harness itself uses the cookie as root.
+Each other service has its own node login (`rpcauth`, new per run, the password only in its own 0700 directory) limited
+by `rpcwhitelist` (`RPC_WHITELIST`, taken from the RPC calls of the pinned sources):
+
+- electrs (`waystone-electrs`, login in the cookie-file form in its own daemon directory): the read calls of
+  mempool/electrs v3.3.0 plus `sendrawtransaction` and `testmempoolaccept` for `POST /api/tx`;
+- the explorer backend (`waystone-mempool`, user name and password in its own 0600 configuration): read calls only;
+- the producer: `getblockchaininfo`, `generatetoaddress` (it mines only to the burn address, a constant of its code);
+- the status service: `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`;
+- nginx (`waystone-web`): no login; it reads only the world-readable web roots.
+
+Per service user and address family, owner rules reject every packet that does not leave over `lo` and every DNS
+packet (port 53, also to the local resolver over `lo`); `smoke` asserts their counters stay 0. The firewall does not
+cover the viewer's browser: there only configuration and code keep the pages from loading anything elsewhere, which
+`smoke` checks with Playwright.
 
 ## Network
 
@@ -112,29 +124,48 @@ service's own 0700 directory) limited by `rpcwhitelist`: the producer may call `
   address receives nothing; the DFX wallet-api faucet answers `401` without a session through front-api (skipped when
   front-api does not run, unless `WAYSTONE_REQUIRE_FRONT_API=1`);
 - a transaction the smoke signed with its own key (its coin mined over the private RPC of the isolated setup) relayed
-  with `POST /api/tx`, mined by the producer and shown by the API and the explorer UI (Playwright screenshots of the tx
-  and address pages and of the site's pages); a valid P2MR spend refused by the mempool; no mainnet strings in API
-  answers;
+  with `POST /api/tx`, mined by the producer and shown by the API and the explorer UI (Playwright screenshots of the tx,
+  address and block pages and of the site's pages); the explorer's search finds `bcrt1p…` and P2MR `bcrt1z…`
+  addresses, a txid and a height (the enterprise customization switches the explorer's subnetworks off; the root
+  network stays regtest); the explorer shows its own title, logo and icon and no upstream meta or statistics script; a
+  valid P2MR spend refused by the mempool; no mainnet strings in API answers;
+- **the viewer's browser**: every request and WebSocket of the pages above (/, block, tx, address, search, site pages)
+  goes to the site's own origin, nothing else;
+- **no DNS**: `tcpdump` sees no packet on port 53 on any interface while `smoke.mjs` runs, and the DNS owner rules of
+  the service users count 0;
 - a second patched node that syncs over P2P without an invalid block, every listener of the service users on
-  `127.0.0.1` (`ss`), and zero packets in the firewall counters.
+  `127.0.0.1` (`ss`), zero packets in the firewall counters, and that only the node's user can read the cookie and
+  each login only its own service.
 
-Evidence: `smoke.json`, `peer.json`, `listeners.txt`, `firewall.txt`, `screenshots/`.
+Evidence: `smoke.json`, `dns.pcap`, `peer.json`, `listeners.txt`, `firewall.txt`, `secrets.txt`, `screenshots/`.
 
 ## Operations
 
-| Task     | How                                                                                                                                                                                            |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health   | `run-site.sh status`, `curl -s http://127.0.0.1:4080/status.json`, the page `/status`                                                                                                          |
-| Logs     | `run-site.sh logs`; node `/var/lib/waystone-explorer/node/regtest/debug.log`; electrs, backend, nginx in `/var/lib/waystone-explorer/run/`; producer, status in `/var/lib/waystone-site/logs/` |
-| Reset    | `run-site.sh reset` (a fresh chain, new logins)                                                                                                                                                |
-| Teardown | `run-site.sh down`: stops every process, removes the firewall rules, deletes both state directories; the build cache and the evidence stay                                                     |
+| Task     | How                                                                                                                                                                                                |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health   | `run-site.sh status`, `curl -s http://127.0.0.1:4080/status.json`, the page `/status`                                                                                                              |
+| Logs     | `run-site.sh logs`; node `/var/lib/waystone-explorer/node/regtest/debug.log`; electrs, backend, producer, status in `/var/lib/waystone-explorer/logs/`; nginx in `/var/lib/waystone-explorer/web/` |
+| Reset    | `run-site.sh reset` (a fresh chain, new logins)                                                                                                                                                    |
+| Teardown | `run-site.sh down`: stops every process, removes the firewall rules, deletes both state directories; the build cache and the evidence stay                                                         |
 
 ## Tests of the code
 
 `bash packages/waystone/harness/site/test/run.sh`: node:test with c8 at 100 % (statements, branches, functions, lines)
 of `lib/` and `bin/`, and static checks of `run-site.sh`, `nginx.conf.in` and `run-explorer.sh` (ports, pins and node
 flags against `lib/network.mjs`; no RPC, DFX or faucet upstream in nginx; every funding path of `lib/network.mjs`
-resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; shellcheck).
+resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; the explorer's customization,
+patch and assets; shellcheck).
+
+## Explorer identity
+
+Branding is configuration of the pinned mempool build, not patch hunks: `../explorer/mempool-frontend-config.json`
+names `CUSTOMIZATION` `waystone-customize.json` (mempool's enterprise customization: own title, header and footer logo,
+a dashboard of fees, difficulty, blocks, transactions, incoming, replacements and goggles; never `site_id`, which would
+load statistics from the upstream; `branding` is always set, else the explorer would look up enterprise info upstream),
+`SERVICES_API` `/api/v1/services` (closed by nginx), the icon and logo in `../explorer/assets/`, and `site.mjs brand`
+rewrites the built `index.html` files (title, descriptions, no upstream meta tags or icons, canonical link, the site's
+links). The patch keeps only the backend's listener on 127.0.0.1 and the footer's AGPL source notice in place of the
+upstream's social links.
 
 ## Licensing
 

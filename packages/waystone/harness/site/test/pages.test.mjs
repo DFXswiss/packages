@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCS_ADDRESS, examples } from '../lib/examples.mjs';
-import { EXPLORER_SNIPPET, esc, renderSite, unesc } from '../lib/pages.mjs';
+import { EXPLORER_SNIPPET, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
 import { decodeSegwitAddress } from '../lib/bech32.mjs';
 import { BURN_ADDRESS, NODE_FLAGS, PEER_FLAGS, PORTS, SOURCES } from '../lib/network.mjs';
 
@@ -91,6 +91,37 @@ test('no faucet anywhere on the site: no page, link, script, route or example', 
     assert.ok(!/generatetoaddress|sendtoaddress|\/mine\b|\/generate\b/.test(content), `${path}: a mining call`);
   }
   for (const example of examples(values.siteUrl)) assert.ok(!/faucet/i.test(example.code), example.id);
+});
+
+test('brandExplorerIndex: own title and descriptions, no upstream meta or icons, canonical, icon, links; idempotent', () => {
+  // The head of mempool v3.3.2 frontend/src/index.mempool.html (lines 6-45), as the build emits it.
+  const upstream = `<html><head>
+  <title>mempool - Bitcoin Explorer</title>
+  <meta name="description" content="Explore the full Bitcoin ecosystem with The Mempool Open Source Project®." />
+  <meta property="og:image" content="https://mempool.space/resources/previews/mempool-space-preview.jpg" />
+  <meta property="og:image:width" content="2000" />
+  <meta property="og:description" content="Explore the full Bitcoin ecosystem." />
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@mempool">
+  <meta name="twitter:creator" content="@mempool">
+  <meta name="twitter:title" content="The Mempool Open Source Project®">
+  <meta name="twitter:description" content="Explore the full Bitcoin ecosystem." />
+  <meta name="twitter:image" content="https://mempool.space/resources/previews/mempool-space-preview.jpg" />
+  <meta name="twitter:domain" content="mempool.space">
+  <link rel="apple-touch-icon" sizes="180x180" href="/resources/favicons/apple-touch-icon.png">
+  <link rel="shortcut icon" href="/resources/favicons/favicon.ico">
+  <link id="canonical" rel="canonical" href="https://mempool.space">
+  <meta name="msapplication-config" content="/resources/favicons/browserconfig.xml">
+</head><body><app-root></app-root></body></html>`;
+  const branded = brandExplorerIndex(upstream, 'http://127.0.0.1:4080/');
+  assert.match(branded, /<title>waystone\.info - EXPERIMENTAL regtest explorer<\/title>/);
+  assert.ok(!/mempool\.space|@mempool|favicons|og:image|Mempool Open Source Project®/.test(branded), branded);
+  assert.match(branded, /<meta name="description" content="Local EXPERIMENTAL Waystone/);
+  assert.match(branded, /<meta name="twitter:title" content="waystone\.info">/);
+  assert.match(branded, /<link id="canonical" rel="canonical" href="http:\/\/127\.0\.0\.1:4080\/">/);
+  assert.match(branded, /<link rel="icon" type="image\/svg\+xml" href="\/resources\/waystone-icon\.svg">/);
+  assert.ok(branded.includes(`${EXPLORER_SNIPPET}<!-- waystone.info --></body>`));
+  assert.equal(brandExplorerIndex(branded, 'http://other/'), branded);
 });
 
 test('network facts: the main node listens on loopback only, the peer joins it', () => {

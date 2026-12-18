@@ -1,5 +1,5 @@
 // The block producer of the Waystone network: one block every `intervalMs` to the burn address, so transactions relayed
-// through POST /api/tx confirm (as Mutinynet's 30-second blocks). Its login may call only getblockcount and
+// through POST /api/tx confirm (as Mutinynet's 30-second blocks). Its login may call only getblockchaininfo and
 // generatetoaddress. Health on 127.0.0.1 for the status service.
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
@@ -11,7 +11,7 @@ export function createProducer({ rpc, address, intervalMs, log = () => {}, now =
   async function tick() {
     try {
       const [hash] = await rpc('generatetoaddress', [1, address]);
-      state.lastHeight = await rpc('getblockcount');
+      state.lastHeight = (await rpc('getblockchaininfo')).blocks;
       state.lastHash = hash;
       state.lastAt = now();
       state.blocks += 1;

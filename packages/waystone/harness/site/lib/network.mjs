@@ -20,7 +20,7 @@ export const PORTS = Object.freeze({
   electrs: 3003, // Esplora REST of electrs
   electrum: 60401, // Electrum RPC of electrs (not proxied)
   electrsMonitoring: 4224, // Prometheus endpoint of electrs (not proxied)
-  backend: 8999, // mempool backend (and a Unix socket)
+  backend: 8999, // mempool backend (TCP only: nginx runs as another user)
   rpc: 18443, // node RPC (never proxied)
   p2p: 18444, // node P2P, for compatible patched nodes on this machine
   peerRpc: 18643, // RPC of the second node the smoke test starts
@@ -93,9 +93,66 @@ export const PEER_FLAGS = Object.freeze([
   '-rpcallowip=127.0.0.1',
 ]);
 
-/** The RPC methods each service user may call (bitcoin.conf rpcwhitelist; the cookie keeps full rights). */
+/**
+ * The system user of each process. Only the node's user can read the node's directory and its cookie; every other
+ * process has its own node login (rpcauth) limited by RPC_WHITELIST, and nginx has none.
+ */
+export const SERVICE_USERS = Object.freeze({
+  node: 'waystone-explorer', // bitcoind (the name the live harness knows)
+  electrs: 'waystone-electrs',
+  backend: 'waystone-mempool',
+  web: 'waystone-web', // nginx
+  status: 'waystone-site',
+  producer: 'waystone-producer',
+});
+
+/**
+ * The RPC methods each login may call (bitcoin.conf rpcwhitelist, rpcwhitelistdefault=0: the cookie of the node's user
+ * and of the harness keeps full rights). Taken from the pinned sources: mempool/electrs v3.3.0 src/daemon.rs (plus
+ * sendrawtransaction and testmempoolaccept for POST /api/tx; not submitpackage) and the RPC calls of the mempool backend
+ * v3.3.2 in esplora mode (read only: no sendrawtransaction, no submitpackage).
+ */
 export const RPC_WHITELIST = Object.freeze({
-  producer: ['getblockcount', 'generatetoaddress'],
+  electrs: [
+    'getblockchaininfo',
+    'getnetworkinfo',
+    'getbestblockhash',
+    'getblockhash',
+    'getblock',
+    'getblockheader',
+    'getrawtransaction',
+    'getrawmempool',
+    'getmempoolinfo',
+    'estimatesmartfee',
+    'sendrawtransaction',
+    'testmempoolaccept',
+  ],
+  backend: [
+    'getblockchaininfo',
+    'getnetworkinfo',
+    'getmempoolinfo',
+    'getrawmempool',
+    'getmempoolentry',
+    'getmempoolancestors',
+    'getrawtransaction',
+    'decoderawtransaction',
+    'getbestblockhash',
+    'getblock',
+    'getblockhash',
+    'getblockheader',
+    'getblockcount',
+    'getblockstats',
+    'getchaintips',
+    'getdifficulty',
+    'getnetworkhashps',
+    'getindexinfo',
+    'estimatesmartfee',
+    'gettxout',
+    'gettxoutsetinfo',
+    'validateaddress',
+    'testmempoolaccept',
+  ],
+  producer: ['getblockchaininfo', 'generatetoaddress'],
   status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
 });
 
@@ -127,6 +184,27 @@ export const FUNDING_PATHS = Object.freeze([
   '/api/internal/',
   '/api/v1/services/',
   '/v1/wallet/waystone/regtest/live/faucet',
+]);
+
+/**
+ * Backend routes that are closed (404) although they fund nobody: routes that proxy to the upstream's external data
+ * server (about page: donations, contributors, translators), the services API and the mining, statistics, lightning and
+ * acceleration routes (as Mutinynet closes them).
+ */
+export const CLOSED_PATHS = Object.freeze([
+  '/api/v1/donations',
+  '/api/v1/donations/images/x',
+  '/api/v1/contributors',
+  '/api/v1/contributors/images/x',
+  '/api/v1/translators',
+  '/api/v1/translators/images/x',
+  '/api/v1/services',
+  '/api/v1/services/enterprise/info/waystone',
+  '/api/v1/mining/pools/1w',
+  '/api/v1/statistics/2h',
+  '/api/v1/lightning/statistics/latest',
+  '/api/v1/accelerations',
+  '/api/internal/blocks/tip/height',
 ]);
 
 /** JSON-RPC methods a client might post to any path to fund itself or control the node. */

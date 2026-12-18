@@ -12,7 +12,7 @@ test('producer: a block per tick to the burn address, health, failures, timer', 
   const rpc = async (method, params) => {
     calls.push([method, params]);
     if (fail) throw new Error('node down');
-    return method === 'generatetoaddress' ? ['hash1'] : 101;
+    return method === 'generatetoaddress' ? ['hash1'] : { blocks: 101 };
   };
   const logs = [];
   const producer = createProducer({
@@ -27,6 +27,7 @@ test('producer: a block per tick to the burn address, health, failures, timer', 
   assert.equal(producer.health().ok, false); // late: no block in three intervals
   await producer.tick();
   assert.deepEqual(calls[0], ['generatetoaddress', [1, 'burn']]);
+  assert.deepEqual(calls[1], ['getblockchaininfo', undefined]);
   assert.deepEqual(
     (({ ok, blocks, lastHash, lastHeight, intervalS }) => ({ ok, blocks, lastHash, lastHeight, intervalS }))(
       producer.health(),

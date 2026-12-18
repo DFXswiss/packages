@@ -2,12 +2,12 @@
 # agent-resources: cpus=8
 #
 # EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
-# the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork with the
-# waystone.info branding patch, backend in esplora mode), the block producer, the status service, the static pages
-# (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public faucet
-# and no path that mines, pays or reaches the node's RPC: test coins exist only inside this isolated setup (the harness
-# mines to its own test address over the node's private loopback RPC, e.g. in `smoke`) and in the authenticated DFX
-# wallet-api live workflow (passkey session, limits).
+# the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
+# configuration plus a minimal patch, backend in esplora mode), the block producer, the status service, the static
+# pages (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
+# faucet and no path that mines, pays or reaches the node's RPC: test coins exist only inside this isolated setup (the
+# harness mines to its own test address over the node's private loopback RPC, e.g. in `smoke`) and in the
+# authenticated DFX wallet-api live workflow (passkey session, limits).
 #
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh up       # build, start, fill the chain
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh status   # health of every service
@@ -16,10 +16,13 @@
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh reset    # down, then up (a fresh chain)
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/site/run-site.sh down     # stop and delete everything
 #
-# Isolation: node, electrs, explorer backend and nginx run as waystone-explorer, the status service as waystone-site,
-# the producer as waystone-producer. An iptables/ip6tables owner rule per user rejects every packet that does not use
-# the loopback interface; every listener is on 127.0.0.1. The node's RPC is never proxied; each service has its own RPC
-# login (rpcauth, per run) limited by rpcwhitelist. No DNS, no public address, no secret of anyone.
+# Isolation: one system user per process (lib/network.mjs SERVICE_USERS): the node as waystone-explorer (only it can
+# read the node's directory and cookie), electrs as waystone-electrs, the explorer backend as waystone-mempool, nginx
+# as waystone-web, the status service as waystone-site, the producer as waystone-producer. electrs, the backend, the
+# status service and the producer each have their own node login (rpcauth, new per run) limited by rpcwhitelist; nginx
+# has none. Per user and address family an owner rule rejects every packet that does not use the loopback interface
+# and one rejects DNS (port 53, also over lo); `smoke` asserts that their counters stay 0. Every listener is on
+# 127.0.0.1. No DNS name, no public address, no secret of anyone.
 # Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git, the root `npm ci` of the monorepo and
 # a built @dfx.swiss/waystone (`npx lerna run build --scope @dfx.swiss/waystone`).
 set -euo pipefail
@@ -31,14 +34,19 @@ fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE="$(cd "${HERE}/../.." && pwd)"
+EXPLORER_DIR="${PACKAGE}/harness/explorer"
 STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
 SITE_STATE="${WAYSTONE_SITE_DIR:-/var/lib/waystone-site}"
 CACHE="${WAYSTONE_CORE_DIR:-${HOME}/.cache/dfx-waystone-core}"
 EVIDENCE="${WAYSTONE_SITE_EVIDENCE_DIR:-${HOME}/waystone-site-evidence}"
+# The users of lib/network.mjs (SERVICE_USERS); test/run-site.test.mjs checks that both agree.
 USER_NAME=waystone-explorer
+ELECTRS_USER=waystone-electrs
+BACKEND_USER=waystone-mempool
+WEB_USER=waystone-web
 SITE_USER=waystone-site
 PRODUCER_USER=waystone-producer
-SERVICE_USERS=("${USER_NAME}" "${SITE_USER}" "${PRODUCER_USER}")
+SERVICE_USERS=("${USER_NAME}" "${ELECTRS_USER}" "${BACKEND_USER}" "${WEB_USER}" "${SITE_USER}" "${PRODUCER_USER}")
 
 # The ports of lib/network.mjs (PORTS); test/run-site.test.mjs checks that both agree.
 PORT=4080
@@ -62,7 +70,7 @@ MEMPOOL_COMMIT=9b75f724f8002fdb78d6e6e5ba004cc75b06bf51
 ELECTRS_TAG=v3.3.0
 ELECTRS_COMMIT=141215c349d5cfbabf8f2b925f3dcea59fed0510
 CORE_VERSION=31.3
-BRANDING_PATCH="${PACKAGE}/harness/explorer/waystone-branding-${MEMPOOL_TAG}.patch"
+BRANDING_PATCH="${EXPLORER_DIR}/waystone-branding-${MEMPOOL_TAG}.patch"
 CORE_PATCH="${PACKAGE}/harness/regtest-node/waystone-experimental-v${CORE_VERSION}.patch"
 # Rust: rustup-init 1.29.4 (x86_64-unknown-linux-gnu, SHA-256 as published in
 # static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init.sha256); the toolchains come from the
@@ -72,12 +80,12 @@ RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 PLAYWRIGHT_VERSION=1.56.1
 
 CORE_DIR_BIN="${CACHE}/bitcoin-${CORE_VERSION}/build/bin"
-CORE_BIN="${STATE}/bin" # copies the explorer user may execute
-SOCKET="${STATE}/run/backend.sock"
+CORE_BIN="${STATE}/bin" # root-owned copies every service user may execute
+EXPLORER_ROOT="${STATE}/mempool/frontend/dist/mempool/browser"
 WWW="${SITE_STATE}/www"
 APP="${SITE_STATE}/app"
 RUN="${SITE_STATE}/run"
-LOGS="${SITE_STATE}/logs"
+LOGS="${STATE}/logs"
 CLI=("${CORE_BIN}/bitcoin-cli" -regtest -datadir="${STATE}/node" -rpcport="${RPC_PORT}")
 
 log() { echo "== $*"; }
@@ -87,18 +95,25 @@ die() {
 }
 as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
+site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
 
-# One owner rule per service user and address family: every packet that does not leave over lo is rejected (and
-# counted; `smoke` asserts that the counters stay 0).
+# Per service user and address family: one rule rejects every packet that does not leave over lo, one rejects DNS
+# (port 53 over any interface, so also the local resolver on 127.0.0.53). `smoke` asserts that both stay at 0.
+FIREWALL_RULES=("! -o lo -j REJECT" "-p udp --dport 53 -j REJECT" "-p tcp --dport 53 -j REJECT")
 firewall() {
-  local action="$1" tool user
+  local action="$1" tool user rule
   for tool in iptables ip6tables; do
     for user in "${SERVICE_USERS[@]}"; do
       id "${user}" >/dev/null 2>&1 || continue
-      while "${tool}" -C OUTPUT -m owner --uid-owner "${user}" ! -o lo -j REJECT 2>/dev/null; do
-        "${tool}" -D OUTPUT -m owner --uid-owner "${user}" ! -o lo -j REJECT
+      for rule in "${FIREWALL_RULES[@]}"; do
+        # shellcheck disable=SC2086 # the rule is a list of words
+        while "${tool}" -C OUTPUT -m owner --uid-owner "${user}" ${rule} 2>/dev/null; do
+          # shellcheck disable=SC2086
+          "${tool}" -D OUTPUT -m owner --uid-owner "${user}" ${rule}
+        done
+        # shellcheck disable=SC2086
+        [[ "${action}" == "on" ]] && "${tool}" -I OUTPUT 1 -m owner --uid-owner "${user}" ${rule}
       done
-      [[ "${action}" == "on" ]] && "${tool}" -I OUTPUT 1 -m owner --uid-owner "${user}" ! -o lo -j REJECT
     done
   done
   return 0
@@ -143,18 +158,25 @@ build_electrs() {
   install -m 0755 "${src}/target/release/electrs" "${STATE}/bin/electrs"
 }
 
+# The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice), and
+# everything else as configuration: mempool-frontend-config.json with CUSTOMIZATION waystone-customize.json (enterprise
+# branding: own title, header and footer logo, dashboard widgets; no site_id, so no statistics), the site's icon and
+# logo, and the built index.html files rewritten by `site.mjs brand` (title, descriptions, no upstream meta or icons,
+# canonical link, the site's links). The upstream favicons are removed from the build.
 build_explorer() {
-  pinned_checkout https://github.com/mempool/mempool.git "${MEMPOOL_TAG}" "${MEMPOOL_COMMIT}" "${STATE}/mempool"
-  local repo=(git -c "safe.directory=${STATE}/mempool" -C "${STATE}/mempool")
+  local mempool="${STATE}/mempool"
+  pinned_checkout https://github.com/mempool/mempool.git "${MEMPOOL_TAG}" "${MEMPOOL_COMMIT}" "${mempool}"
+  local repo=(git -c "safe.directory=${mempool}" -C "${mempool}")
   "${repo[@]}" apply --reverse --check "${BRANDING_PATCH}" 2>/dev/null || "${repo[@]}" apply "${BRANDING_PATCH}"
-  cp "${PACKAGE}/harness/explorer/mempool-frontend-config.json" "${STATE}/mempool/frontend/mempool-frontend-config.json"
-  toolchain_of "${STATE}/mempool/rust/gbt/rust-toolchain"
-  if [[ ! -d "${STATE}/mempool/backend/dist" ]]; then
-    (cd "${STATE}/mempool/backend" && npm ci --no-audit --no-fund && npm run build)
+  cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${mempool}/frontend/"
+  cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${mempool}/frontend/src/resources/"
+  toolchain_of "${mempool}/rust/gbt/rust-toolchain"
+  if [[ ! -d "${mempool}/backend/dist" ]]; then
+    (cd "${mempool}/backend" && npm ci --no-audit --no-fund && npm run build)
   fi
-  if [[ ! -d "${STATE}/mempool/frontend/dist/mempool/browser" ]]; then
+  if [[ ! -d "${EXPLORER_ROOT}" ]]; then
     (
-      cd "${STATE}/mempool/frontend"
+      cd "${mempool}/frontend"
       CYPRESS_INSTALL_BINARY=0 npm ci --no-audit --no-fund
       npm run generate-themes && npm run generate-config
       npx ng build --configuration production
@@ -162,9 +184,13 @@ build_explorer() {
     )
   fi
   # The upstream asset sync (sync-assets.js) downloads from the upstream CDN; it is never run here.
-  # The site's links on the explorer pages: one script tag before </body> (config, not a patch hunk).
-  find "${STATE}/mempool/frontend/dist/mempool/browser" -name index.html -print0 |
-    xargs -0 node "${APP}/site/bin/site.mjs" inject
+  rm -rf "${EXPLORER_ROOT}/resources/favicons" "${EXPLORER_ROOT}/favicon.ico"
+  find "${EXPLORER_ROOT}" -name index.html -print0 | xargs -0 env WAYSTONE_SITE_URL="${SITE_URL}" \
+    node "${APP}/site/bin/site.mjs" brand
+  grep -q '"enterprise": "waystone"' "${EXPLORER_ROOT}/resources/customize.js" ||
+    die "the build has no waystone customization"
+  if grep -q '"site_id"' "${EXPLORER_ROOT}/resources/customize.js"; then die "site_id must never be set"; fi
+  chmod -R a+rX,go-w "${mempool}"
 }
 
 # The site's own code for the service users: lib, bin and the two @noble packages, root-owned and read-only.
@@ -180,6 +206,18 @@ install_app() {
   chmod -R a+rX,go-w "${APP}"
 }
 
+# Directories: STATE and its bin, mempool and logs are root's and readable; every service writes only its own 0700
+# directory (node, electrs, backend, web).
+layout() {
+  install -d -m 0755 -o root "${STATE}" "${STATE}/bin" "${STATE}/run" "${LOGS}" "${SITE_STATE}" "${RUN}"
+  install -d -m 0700 -o "${USER_NAME}" "${STATE}/node"
+  install -d -m 0700 -o "${ELECTRS_USER}" "${STATE}/electrs" "${STATE}/electrs/daemon" "${STATE}/electrs/daemon/regtest"
+  install -d -m 0700 -o "${ELECTRS_USER}" "${STATE}/electrs/db" "${STATE}/electrs/daemon/regtest/blocks"
+  install -d -m 0700 -o "${BACKEND_USER}" "${STATE}/backend" "${STATE}/backend/cache"
+  install -d -m 0700 -o "${WEB_USER}" "${STATE}/web"
+  mkdir -p "${EVIDENCE}"
+}
+
 build() {
   WAYSTONE_HARNESS=1 bash "${PACKAGE}/harness/regtest-node/run.sh" build
   for user in "${SERVICE_USERS[@]}"; do
@@ -187,23 +225,21 @@ build() {
   done
   command -v nginx >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx-light >/dev/null ||
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx >/dev/null
-  command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
-  command -v rsync >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync >/dev/null
+  for tool in iptables rsync tcpdump; do
+    command -v "${tool}" >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${tool}" >/dev/null
+  done
   rust
-  mkdir -p "${STATE}/bin" "${STATE}/node" "${STATE}/run" "${STATE}/nginx" "${STATE}/electrs-db" \
-    "${SITE_STATE}" "${RUN}" "${LOGS}" "${EVIDENCE}"
-  chmod 0755 "${SITE_STATE}"
+  layout
   install_app
   build_electrs
   build_explorer
   install -m 0755 "${CORE_DIR_BIN}/bitcoind" "${CORE_DIR_BIN}/bitcoin-cli" "${STATE}/bin/"
-  chown -R "${USER_NAME}" "${STATE}"
 }
 
-# Per-run node logins of the two services (rpcauth hash in bitcoin.conf, the password only in the service's own
-# directory), the RPC methods each may call, and the node's RPC capacity.
+# Per-run node logins (rpcauth hash in bitcoin.conf; the password only in the service's own 0700 directory), the RPC
+# methods each may call (lib/network.mjs RPC_WHITELIST), and the node's RPC capacity.
 node_config() {
-  local conf="${STATE}/node/bitcoin.conf" name user
+  local conf="${STATE}/node/bitcoin.conf" name user file format
   {
     echo "# Written by run-site.sh for this run. The cookie (__cookie__) keeps full rights (rpcwhitelistdefault=0)."
     echo "[regtest]"
@@ -211,14 +247,17 @@ node_config() {
     echo "rpcthreads=16"
     echo "rpcworkqueue=256"
   } >"${conf}"
-  for name in producer status; do
+  for name in electrs backend producer status; do
+    format=json
     case "${name}" in
-      producer) user="${PRODUCER_USER}" ;;
-      status) user="${SITE_USER}" ;;
+      electrs) user="${ELECTRS_USER}" file="${STATE}/electrs/daemon/regtest/.cookie" format=cookie ;;
+      backend) user="${BACKEND_USER}" file="${STATE}/backend/rpc.json" ;;
+      producer) user="${PRODUCER_USER}" file="${SITE_STATE}/producer/rpc.json" ;;
+      status) user="${SITE_USER}" file="${SITE_STATE}/status/rpc.json" ;;
     esac
-    install -d -m 0700 -o "${user}" "${SITE_STATE}/${name}"
-    echo "rpcauth=$(node "${APP}/site/bin/site.mjs" rpcauth "${name}" "${SITE_STATE}/${name}/rpc.json")" >>"${conf}"
-    chown "${user}" "${SITE_STATE}/${name}/rpc.json"
+    install -d -m 0700 -o "${user}" "$(dirname "${file}")"
+    echo "rpcauth=$(site_cmd rpcauth "${name}" "${file}" "${format}")" >>"${conf}"
+    chown "${user}" "${file}"
     echo "rpcwhitelist=${name}:$(node --input-type=module -e "import { RPC_WHITELIST } from '${APP}/site/lib/network.mjs'; console.log(RPC_WHITELIST['${name}'].join(','))")" >>"${conf}"
   done
   chown "${USER_NAME}" "${conf}"
@@ -242,35 +281,44 @@ fill_chain() {
   fi
 }
 
+# electrs with its own login: the cookie-file form `electrs:<password>` in its own daemon directory, never the node's.
 start_electrs() {
-  as_user nohup "${STATE}/bin/electrs" -vv --timestamp --network regtest --daemon-dir "${STATE}/node" \
-    --db-dir "${STATE}/electrs-db" --daemon-rpc-addr "127.0.0.1:${RPC_PORT}" --jsonrpc-import --address-search \
-    --cors '*' --http-addr "127.0.0.1:${ELECTRS_PORT}" --electrum-rpc-addr "127.0.0.1:${ELECTRUM_PORT}" \
-    --monitoring-addr "127.0.0.1:${ELECTRS_MONITORING_PORT}" >"${STATE}/run/electrs.log" 2>&1 &
+  (cd "${STATE}/electrs" && runuser -u "${ELECTRS_USER}" -- nohup "${STATE}/bin/electrs" -vv --timestamp \
+    --network regtest --daemon-dir "${STATE}/electrs/daemon" --db-dir "${STATE}/electrs/db" \
+    --daemon-rpc-addr "127.0.0.1:${RPC_PORT}" --jsonrpc-import --address-search --cors '*' \
+    --http-addr "127.0.0.1:${ELECTRS_PORT}" --electrum-rpc-addr "127.0.0.1:${ELECTRUM_PORT}" \
+    --monitoring-addr "127.0.0.1:${ELECTRS_MONITORING_PORT}" >"${LOGS}/electrs.log" 2>&1 &)
   local height
   height="$(node_cli getblockcount)"
   for _ in $(seq 1 240); do
     [[ "$(curl -sf "http://127.0.0.1:${ELECTRS_PORT}/blocks/tip/height" || true)" -ge "${height}" ]] 2>/dev/null && return 0
     sleep 1
   done
-  die "electrs did not index the chain (see ${STATE}/run/electrs.log)"
+  die "electrs did not index the chain (see ${LOGS}/electrs.log)"
 }
 
+# The explorer backend's configuration in its own 0700 directory, with its own login (no cookie), TCP on 127.0.0.1
+# only (nginx is another user), no price feed (the price update rate keeps its default; 0 divides by zero in the
+# Expires header), no pool list download.
 backend_config() {
-  cat >"${STATE}/mempool/backend/mempool-config.json" <<EOF
+  local file="${STATE}/backend/mempool-config.json" password
+  password="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).password" "${STATE}/backend/rpc.json")"
+  (
+    umask 077
+    cat >"${file}" <<EOF
 {
   "MEMPOOL": {
     "OFFICIAL": false, "NETWORK": "regtest", "BACKEND": "esplora", "ENABLED": true, "HTTP_PORT": ${BACKEND_PORT},
-    "UNIX_SOCKET_PATH": "${SOCKET}", "SPAWN_CLUSTER_PROCS": 0, "API_URL_PREFIX": "/api/v1/", "POLL_RATE_MS": 2000,
-    "CACHE_DIR": "${STATE}/run/cache", "CACHE_ENABLED": false, "INDEXING_BLOCKS_AMOUNT": 0, "EXTERNAL_ASSETS": [],
+    "UNIX_SOCKET_PATH": "", "SPAWN_CLUSTER_PROCS": 0, "API_URL_PREFIX": "/api/v1/", "POLL_RATE_MS": 2000,
+    "CACHE_DIR": "${STATE}/backend/cache", "CACHE_ENABLED": false, "INDEXING_BLOCKS_AMOUNT": 0, "EXTERNAL_ASSETS": [],
     "AUTOMATIC_POOLS_UPDATE": false, "POOLS_JSON_URL": "", "POOLS_JSON_TREE_URL": "", "AUDIT": false, "RUST_GBT": true,
-    "PRICE_UPDATES_PER_HOUR": 0, "STDOUT_LOG_MIN_PRIORITY": "info", "USER_AGENT": "waystone.info-local"
+    "STDOUT_LOG_MIN_PRIORITY": "info", "USER_AGENT": "waystone.info-local"
   },
   "ESPLORA": {
     "REST_API_URL": "http://127.0.0.1:${ELECTRS_PORT}", "UNIX_SOCKET_PATH": "", "BATCH_QUERY_BASE_SIZE": 1000,
     "RETRY_UNIX_SOCKET_AFTER": 30000, "REQUEST_TIMEOUT": 10000, "FALLBACK_TIMEOUT": 5000, "FALLBACK": [], "MAX_BEHIND_TIP": 2
   },
-  "CORE_RPC": { "HOST": "127.0.0.1", "PORT": ${RPC_PORT}, "COOKIE": true, "COOKIE_PATH": "${STATE}/node/regtest/.cookie", "TIMEOUT": 60000 },
+  "CORE_RPC": { "HOST": "127.0.0.1", "PORT": ${RPC_PORT}, "USERNAME": "backend", "PASSWORD": "${password}", "TIMEOUT": 60000 },
   "DATABASE": { "ENABLED": false },
   "SYSLOG": { "ENABLED": false },
   "STATISTICS": { "ENABLED": false },
@@ -284,15 +332,20 @@ backend_config() {
   "EXTERNAL_DATA_SERVER": { "MEMPOOL_API": "", "MEMPOOL_ONION": "", "LIQUID_API": "", "LIQUID_ONION": "" }
 }
 EOF
-  chown "${USER_NAME}" "${STATE}/mempool/backend/mempool-config.json"
+  )
+  chown "${BACKEND_USER}" "${file}"
 }
 
 start_backend() {
   backend_config
-  rm -f "${SOCKET}"
-  (cd "${STATE}/mempool/backend" && as_user nohup node --max-old-space-size=2048 dist/index.js >"${STATE}/run/backend.log" 2>&1 &)
-  for _ in $(seq 1 120); do [[ -S "${SOCKET}" ]] && return 0; sleep 0.5; done
-  die "the explorer backend did not start (see ${STATE}/run/backend.log)"
+  (cd "${STATE}/mempool/backend" && runuser -u "${BACKEND_USER}" -- env HOME="${STATE}/backend" \
+    MEMPOOL_CONFIG_FILE="${STATE}/backend/mempool-config.json" nohup node --max-old-space-size=2048 dist/index.js \
+    >"${LOGS}/backend.log" 2>&1 &)
+  for _ in $(seq 1 120); do
+    curl -sf -o /dev/null "http://127.0.0.1:${BACKEND_PORT}/api/v1/backend-info" && return 0
+    sleep 0.5
+  done
+  die "the explorer backend did not start (see ${LOGS}/backend.log)"
 }
 
 render_site() {
@@ -301,23 +354,25 @@ render_site() {
   WAYSTONE_SITE_URL="${SITE_URL}" WAYSTONE_APP_URL="${APP_URL}" WAYSTONE_BLOCK_INTERVAL_S="${BLOCK_INTERVAL_S}" \
     CORE_PATCH_SHA256="$(sha256sum "${CORE_PATCH}" | cut -d' ' -f1)" \
     BRANDING_PATCH_SHA256="$(sha256sum "${BRANDING_PATCH}" | cut -d' ' -f1)" \
-    node "${APP}/site/bin/site.mjs" render "${WWW}" >/dev/null
+    site_cmd render "${WWW}" >/dev/null
   cp "${CORE_PATCH}" "${WWW}/node/"
   cp "${BRANDING_PATCH}" "${WWW}/licenses/"
   cp "${HERE}/LICENSES.md" "${WWW}/licenses/LICENSES.md"
   chmod -R a+rX,go-w "${WWW}"
 }
 
+# nginx as waystone-web: its configuration, pid, logs and temporary files in its own directory; it reads only the
+# web roots (world-readable) and cannot read the node's directory or any login.
 start_nginx() {
-  local host
+  local host web="${STATE}/web"
   host="$(node -p "new URL(process.argv[1]).hostname" "${SITE_URL}")"
-  sed -e "s|@RUN@|${STATE}/run|g" -e "s|@PORT@|${PORT}|g" -e "s|@HOST@|${host}|g" -e "s|@SOCKET@|${SOCKET}|g" \
+  sed -e "s|@RUN@|${web}|g" -e "s|@PORT@|${PORT}|g" -e "s|@HOST@|${host}|g" -e "s|@BACKEND_PORT@|${BACKEND_PORT}|g" \
     -e "s|@ELECTRS_PORT@|${ELECTRS_PORT}|g" -e "s|@STATUS_PORT@|${STATUS_PORT}|g" \
-    -e "s|@WWW@|${WWW}|g" -e "s|@EXPLORER_ROOT@|${STATE}/mempool/frontend/dist/mempool/browser|g" \
-    "${HERE}/nginx.conf.in" >"${STATE}/nginx/nginx.conf"
-  grep -q '@[A-Z_]*@' "${STATE}/nginx/nginx.conf" && die "unreplaced placeholder in nginx.conf"
-  chown -R "${USER_NAME}" "${STATE}/nginx"
-  as_user nginx -c "${STATE}/nginx/nginx.conf" -p "${STATE}/nginx"
+    -e "s|@WWW@|${WWW}|g" -e "s|@EXPLORER_ROOT@|${EXPLORER_ROOT}|g" \
+    "${HERE}/nginx.conf.in" >"${web}/nginx.conf"
+  grep -q '@[A-Z_]*@' "${web}/nginx.conf" && die "unreplaced placeholder in nginx.conf"
+  chown -R "${WEB_USER}" "${web}"
+  runuser -u "${WEB_USER}" -- nginx -e "${web}/nginx-error.log" -c "${web}/nginx.conf" -p "${web}"
 }
 
 # A service of the site as its own user, its pid in RUN, its output in LOGS.
@@ -370,25 +425,27 @@ status() {
       console.log(`   overall ${s.ok ? "ok" : "DEGRADED"}, tip ${s.tip ? s.tip.height + " " + s.tip.hash : "unknown"}`);
       for (const [name, svc] of Object.entries(s.services)) console.log(`   ${svc.ok ? "ok  " : "DOWN"} ${name} ${svc.ok ? "" : svc.error}`);
       process.exitCode = s.ok ? 0 : 1;
-    });' || { echo "   status.json not available or degraded"; return 1; }
+    });' || {
+    echo "   status.json not available or degraded"
+    return 1
+  }
 }
 
 logs() {
   local file
-  for file in "${STATE}/node/regtest/debug.log" "${STATE}/run/electrs.log" "${STATE}/run/backend.log" \
-    "${STATE}/run/nginx-error.log" "${STATE}/run/nginx-access.log" "${LOGS}/status.log" "${LOGS}/producer.log"; do
+  for file in "${STATE}/node/regtest/debug.log" "${LOGS}/electrs.log" "${LOGS}/backend.log" \
+    "${STATE}/web/nginx-error.log" "${STATE}/web/nginx-access.log" "${LOGS}/status.log" "${LOGS}/producer.log"; do
     echo "== ${file}"
     tail -n "${WAYSTONE_LOG_LINES:-15}" "${file}" 2>/dev/null || echo "   (none)"
   done
 }
 
 # The second patched node of the smoke test: joins over P2P (addnode 127.0.0.1:18444), must reach the same tip and
-# must not mark any block of the network invalid. Runs as waystone-explorer behind the same firewall rule.
+# must not mark any block of the network invalid. Runs as waystone-explorer behind the same firewall rules.
 peer_check() {
   local dir="${STATE}/peer" cli main_hash peer_hash invalid peers
   rm -rf "${dir}"
-  mkdir -p "${dir}"
-  chown "${USER_NAME}" "${dir}"
+  install -d -m 0700 -o "${USER_NAME}" "${dir}"
   cli=("${CORE_BIN}/bitcoin-cli" -regtest -datadir="${dir}" -rpcport="${PEER_RPC_PORT}")
   as_user "${CORE_BIN}/bitcoind" -regtest -waystoneexperimental=1 -addnode=127.0.0.1:18444 -listen=0 -listenonion=0 \
     -discover=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 \
@@ -397,7 +454,10 @@ peer_check() {
   for _ in $(seq 1 180); do
     main_hash="$(node_cli getbestblockhash)"
     peer_hash="$(as_user "${cli[@]}" getbestblockhash 2>/dev/null || true)"
-    [[ -n "${peer_hash}" && "${peer_hash}" == "${main_hash}" ]] && { result=0; break; }
+    [[ -n "${peer_hash}" && "${peer_hash}" == "${main_hash}" ]] && {
+      result=0
+      break
+    }
     sleep 1
   done
   peers="$(as_user "${cli[@]}" getconnectioncount 2>/dev/null || echo 0)"
@@ -427,20 +487,44 @@ listeners_check() {
   [[ -s "${EVIDENCE}/listeners.txt" && "${bad}" == 0 ]]
 }
 
-# The owner rules have rejected nothing: no service user tried to send a packet off the loopback interface.
+# The owner rules have rejected nothing: no service user sent a packet off the loopback interface or a DNS query.
 firewall_check() {
-  local tool user uid total=0 packets
+  local tool user uid total=0 packets rule
   : >"${EVIDENCE}/firewall.txt"
   for tool in iptables ip6tables; do
     for user in "${SERVICE_USERS[@]}"; do
       uid="$(id -u "${user}")"
       packets="$("${tool}" -L OUTPUT -v -n -x | awk -v uid="${uid}" '$0 ~ "owner UID match " uid "( |$)" && /REJECT/ {s += $1} END {print s + 0}')"
-      "${tool}" -C OUTPUT -m owner --uid-owner "${user}" ! -o lo -j REJECT 2>/dev/null || packets=missing
+      for rule in "${FIREWALL_RULES[@]}"; do
+        # shellcheck disable=SC2086
+        "${tool}" -C OUTPUT -m owner --uid-owner "${user}" ${rule} 2>/dev/null || packets=missing
+      done
       echo "${tool} ${user} rejected=${packets}" >>"${EVIDENCE}/firewall.txt"
       [[ "${packets}" == 0 ]] || total=1
     done
   done
   [[ "${total}" == 0 ]]
+}
+
+# Only the node's user can read the node's directory (and its cookie); no other service user can read another's login.
+secrets_check() {
+  local bad=0 user file
+  : >"${EVIDENCE}/secrets.txt"
+  for user in "${SERVICE_USERS[@]}"; do
+    for file in "${STATE}/node/regtest/.cookie" "${STATE}/electrs/daemon/regtest/.cookie" "${STATE}/backend/rpc.json" \
+      "${STATE}/backend/mempool-config.json" "${SITE_STATE}/producer/rpc.json" "${SITE_STATE}/status/rpc.json"; do
+      if runuser -u "${user}" -- test -r "${file}"; then
+        echo "${user} can read ${file}" >>"${EVIDENCE}/secrets.txt"
+        case "${user}:${file}" in
+          "${USER_NAME}:${STATE}/node/regtest/.cookie" | "${ELECTRS_USER}:${STATE}/electrs/"* | \
+            "${BACKEND_USER}:${STATE}/backend/"* | "${PRODUCER_USER}:${SITE_STATE}/producer/"* | \
+            "${SITE_USER}:${SITE_STATE}/status/"*) ;;
+          *) bad=1 ;;
+        esac
+      fi
+    done
+  done
+  [[ "${bad}" == 0 ]]
 }
 
 smoke() {
@@ -450,13 +534,26 @@ smoke() {
     (cd "${CACHE}/site-tools" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" >/dev/null &&
       npx playwright install --with-deps chromium >/dev/null)
   fi
-  local failed=0
+  local failed=0 dns_pid dns_packets
+  # Every DNS packet on any interface while smoke.mjs runs (it and the browser it drives use only 127.0.0.1).
+  tcpdump -Z root -i any -n -U -w "${EVIDENCE}/dns.pcap" 'port 53' >/dev/null 2>&1 &
+  dns_pid=$!
+  sleep 1
   # The smoke's own test coins come from the isolated setup only: smoke.mjs mines to its own test address over the
   # node's private loopback RPC (cookie, root), never through the site.
   WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${CACHE}/site-tools" \
     WAYSTONE_PACKAGE="${PACKAGE}" NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
     WAYSTONE_FRONT_API_URL="${WAYSTONE_FRONT_API_URL:-http://127.0.0.1:3000}" \
     WAYSTONE_REQUIRE_FRONT_API="${WAYSTONE_REQUIRE_FRONT_API:-0}" node "${HERE}/smoke/smoke.mjs" || failed=1
+  sleep 1
+  kill "${dns_pid}" 2>/dev/null || true
+  wait "${dns_pid}" 2>/dev/null || true
+  dns_packets="$(tcpdump -n -r "${EVIDENCE}/dns.pcap" 2>/dev/null | wc -l)"
+  if [[ "${dns_packets}" == 0 ]]; then echo "PASS no DNS packet on any interface during smoke.mjs"; else
+    echo "FAIL ${dns_packets} DNS packets during smoke.mjs (${EVIDENCE}/dns.pcap):"
+    tcpdump -n -r "${EVIDENCE}/dns.pcap" 2>/dev/null | head -n 20
+    failed=1
+  fi
   if peer_check; then echo "PASS second patched node synced over P2P ($(cat "${EVIDENCE}/peer.json"))"; else
     echo "FAIL second patched node ($(cat "${EVIDENCE}/peer.json"))"
     failed=1
@@ -466,9 +563,14 @@ smoke() {
     cat "${EVIDENCE}/listeners.txt"
     failed=1
   fi
-  if firewall_check; then echo "PASS no packet of a service user left the loopback interface"; else
+  if firewall_check; then echo "PASS no packet of a service user left lo, no DNS query of a service user"; else
     echo "FAIL firewall counters:"
     cat "${EVIDENCE}/firewall.txt"
+    failed=1
+  fi
+  if secrets_check; then echo "PASS only the node's user reads the cookie; each login only by its own service"; else
+    echo "FAIL a service user reads another's secret:"
+    cat "${EVIDENCE}/secrets.txt"
     failed=1
   fi
   echo "== evidence in ${EVIDENCE}"
@@ -487,11 +589,12 @@ stop_pidfile() {
 down() {
   local name user
   for name in producer status; do stop_pidfile "${RUN}/${name}.pid"; done
-  if [[ -f "${STATE}/run/nginx.pid" ]]; then
-    as_user nginx -c "${STATE}/nginx/nginx.conf" -p "${STATE}/nginx" -s stop || true
+  if [[ -f "${STATE}/web/nginx.pid" ]]; then
+    runuser -u "${WEB_USER}" -- nginx -e "${STATE}/web/nginx-error.log" -c "${STATE}/web/nginx.conf" \
+      -p "${STATE}/web" -s stop || true
   fi
-  pkill -u "${USER_NAME}" -f "dist/index.js" || true
-  pkill -u "${USER_NAME}" -x electrs || true
+  pkill -u "${BACKEND_USER}" -f "dist/index.js" 2>/dev/null || true
+  pkill -u "${ELECTRS_USER}" -x electrs 2>/dev/null || true
   if [[ -x "${CORE_BIN}/bitcoin-cli" ]]; then node_cli stop 2>/dev/null || true; fi
   sleep 3
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done

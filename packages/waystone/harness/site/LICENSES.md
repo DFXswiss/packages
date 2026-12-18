@@ -16,9 +16,9 @@ site serves this list at `/licenses/`, together with both patch files.
 
 The explorer is a modified version of The Mempool Open Source Project. Its complete corresponding source is the upstream
 repository at the tag and commit above, the patch `packages/waystone/harness/explorer/waystone-branding-v3.3.2.patch`
-and the build configuration in `packages/waystone/harness/explorer/mempool-frontend-config.json` and
-`packages/waystone/harness/site/run-site.sh` (backend configuration, one script tag added to the built `index.html`
-files) of https://github.com/DFXswiss/packages. Every page of the explorer names this source in its footer; the site
+and the build configuration in `packages/waystone/harness/explorer/` (`mempool-frontend-config.json`,
+`waystone-customize.json`, `assets/`) and `packages/waystone/harness/site/` (`run-site.sh`: backend configuration;
+`lib/pages.mjs`: the rewrite of the built `index.html` files) of https://github.com/DFXswiss/packages. Every page of the explorer names this source in its footer; the site
 links it from every page and serves the patch at `/licenses/waystone-branding-v3.3.2.patch`.
 
 ## Names and marks

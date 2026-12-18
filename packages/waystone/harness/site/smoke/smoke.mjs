@@ -14,7 +14,15 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { schnorr } from '@noble/curves/secp256k1';
 import { encodeSegwitAddress } from '../lib/bech32.mjs';
-import { BURN_ADDRESS, DFX_LIVE_FAUCET, FUNDING_PATHS, FUNDING_RPC_METHODS, HRP, PORTS } from '../lib/network.mjs';
+import {
+  BURN_ADDRESS,
+  CLOSED_PATHS,
+  DFX_LIVE_FAUCET,
+  FUNDING_PATHS,
+  FUNDING_RPC_METHODS,
+  HRP,
+  PORTS,
+} from '../lib/network.mjs';
 import { unesc } from '../lib/pages.mjs';
 import { createRpc } from '../lib/rpc.mjs';
 import { bytesToHex, keyPathSigHash, p2trKey, randomSecret, serializeTx, txidOf } from '../lib/tx.mjs';
@@ -130,15 +138,20 @@ for (const path of [
     return { bytes: response.text.length };
   });
 }
-await check('closed routes: electrs internals, services API, huge histories', async () => {
-  const internal = await call('GET', '/api/internal/blocks/tip/height');
-  const services = await call('GET', '/api/v1/services/accelerator/accelerations');
-  const many = await call('GET', `/api/address/${p2mrAddress()}/txs?max_txs=5000`);
-  must(internal.status === 404, `/api/internal: ${internal.status}`);
-  must(services.status === 404, `/api/v1/services: ${services.status}`);
-  must(many.status === 400, `max_txs=5000: ${many.status}`);
-  return { internal: internal.status, services: services.status, maxTxs: many.status };
-});
+await check(
+  'closed routes: external-data, services, mining, statistics, lightning, accelerations, internals; huge histories',
+  async () => {
+    const answers = {};
+    for (const path of CLOSED_PATHS) {
+      const response = await call('GET', path);
+      answers[path] = response.status;
+      must(response.status === 404, `${path}: HTTP ${response.status}`);
+    }
+    const many = await call('GET', `/api/address/${p2mrAddress()}/txs?max_txs=5000`);
+    must(many.status === 400, `max_txs=5000: ${many.status}`);
+    return { ...answers, maxTxs: many.status };
+  },
+);
 await check('status.json: every service ok, Waystone network, experimental rules on, no faucet', async () => {
   const status = await json('/status.json');
   must(status.ok === true, `not ok: ${JSON.stringify(status.services)}`);
@@ -397,9 +410,31 @@ await check('policy: a valid P2MR spend is refused by the mempool (non-standard)
   return { status: response.status, answer: response.text.slice(0, 300) };
 });
 
-// 5. Explorer UI and the site's pages in a browser (Playwright, Chromium).
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+// 5. Explorer UI and the site's pages in a browser (Playwright, Chromium). Every request and WebSocket the pages open
+// is recorded: the viewer's browser must load nothing from any origin but the site's (the firewall cannot see it).
+const browser = await chromium.launch({
+  args: [
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-domain-reliability',
+    '--disable-sync',
+    '--no-pings',
+    '--metrics-recording-only',
+  ],
+});
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const loads = [];
+context.on('request', (request) => loads.push(request.url()));
+const page = await context.newPage();
+page.on('websocket', (socket) => loads.push(socket.url()));
+const sameOrigin = (url) => {
+  const u = new URL(url);
+  if (u.protocol === 'data:' || u.protocol === 'blob:') return true;
+  const secure = SITE.protocol === 'https:';
+  return (
+    u.host === SITE.host && u.protocol === (u.protocol.startsWith('ws') ? (secure ? 'wss:' : 'ws:') : SITE.protocol)
+  );
+};
 const shot = async (name) => {
   const file = join(shots, `${name}.png`);
   await page.screenshot({ path: file, fullPage: true });
@@ -419,7 +454,31 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
   const links = await page.locator('#waystone-site-links a').allTextContents();
   must(links.length >= 4, `the site's links on the explorer page: ${links}`);
   must(!links.some((l) => /faucet/i.test(l)), 'a faucet link');
-  return { tx, address, links };
+  await page.goto(`${BASE}block/${relayed.blockHash}`);
+  await page.waitForFunction((h) => document.body.innerText.includes(h.slice(-16)), relayed.blockHash, {
+    timeout: 60_000,
+  });
+  const block = await shot('02b-explorer-block');
+  return { tx, address, block, links };
+});
+await check('explorer search: regtest addresses (bcrt1p…, P2MR bcrt1z…), a txid and a block height', async () => {
+  must(relayed?.blockHash, 'no confirmed relay');
+  const found = {};
+  for (const [what, query, expected] of [
+    ['p2tr', owner.address, `/address/${owner.address}`],
+    ['p2mr', relayed.address, `/address/${relayed.address}`],
+    ['txid', relayed.txid, `/tx/${relayed.txid}`],
+    ['height', String(relayed.height), `/block/`],
+  ]) {
+    await page.goto(BASE);
+    const input = page.locator('app-search-form input').first();
+    await input.waitFor({ timeout: 60_000 });
+    await input.fill(query);
+    await input.press('Enter');
+    await page.waitForURL((url) => url.pathname.startsWith(expected), { timeout: 30_000 });
+    found[what] = new URL(page.url()).pathname;
+  }
+  return found;
 });
 for (const [name, path, text] of [
   ['03-status', 'status', 'Overall'],
@@ -437,6 +496,25 @@ for (const [name, path, text] of [
     return { screenshot: await shot(name) };
   });
 }
+await check(
+  'the viewer’s browser loaded nothing from another origin (/, block, tx, address, search, site pages)',
+  async () => {
+    const foreign = loads.filter((url) => !sameOrigin(url));
+    facts.browserLoads = { total: loads.length, foreign };
+    must(loads.length > 20, `only ${loads.length} requests recorded`);
+    must(foreign.length === 0, `requests to other origins: ${[...new Set(foreign)].slice(0, 10).join(', ')}`);
+    return { requests: loads.length, websockets: loads.filter((u) => u.startsWith('ws')).length };
+  },
+);
+await check('explorer branding: own title, logo and icon; no upstream logo, meta or statistics script', async () => {
+  await page.goto(BASE);
+  await page.waitForSelector('img[src="/resources/waystone-logo.svg"]', { timeout: 60_000 });
+  const html = await page.content();
+  must(/<title>[^<]*waystone\.info/i.test(html), 'title');
+  must(!/mempool\.space|stats\.mempool|matomo|twitter:site/i.test(html), 'upstream meta or statistics in the page');
+  must(html.includes('/resources/waystone-icon.svg'), 'icon');
+  return { title: await page.title() };
+});
 await browser.close();
 
 // 6. No mainnet strings in the API answers.

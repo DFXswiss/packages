@@ -5,7 +5,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { FUNDING_PATHS, NODE_FLAGS, PEER_FLAGS, PORTS, RPC_WHITELIST, SOURCES } from '../lib/network.mjs';
+import {
+  CLOSED_PATHS,
+  FUNDING_PATHS,
+  NODE_FLAGS,
+  PEER_FLAGS,
+  PORTS,
+  RPC_WHITELIST,
+  SERVICE_USERS,
+  SOURCES,
+} from '../lib/network.mjs';
 
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SITE = readFileSync(file('../run-site.sh'), 'utf8');
@@ -78,8 +87,12 @@ test('nginx: loopback only, no node RPC, no DFX service, no faucet; every fundin
   );
   const upstreams = [...NGINX.matchAll(/proxy_pass\s+(\S+);/g)].map((m) => m[1]);
   for (const upstream of upstreams) {
-    assert.match(upstream, /^http:\/\/(unix:@SOCKET@:|127\.0\.0\.1:@(ELECTRS|STATUS)_PORT@)/, upstream);
+    assert.match(upstream, /^http:\/\/127\.0\.0\.1:@(BACKEND|ELECTRS|STATUS)_PORT@\//, upstream);
   }
+  for (const path of CLOSED_PATHS) {
+    assert.match(bodyOf(locationFor(path)), /^location ~ [^{]*\{ return 404; \}/, path);
+  }
+  assert.match(bodyOf(locationFor('/favicon.ico')), /\{ return 404; \}/);
   for (const forbidden of ['18443', '3000', '3001', '3100', '3101', '3104', 'RPC_PORT', 'wallet', 'front-api']) {
     assert.ok(!upstreams.some((u) => u.includes(forbidden)), forbidden);
   }
@@ -100,27 +113,102 @@ test('nginx: loopback only, no node RPC, no DFX service, no faucet; every fundin
   assert.deepEqual([...placeholders].sort(), [...replaced].sort());
 });
 
-test('each service has its own system user, firewall rule and RPC whitelist; the services get no cookie', () => {
-  for (const user of ['waystone-explorer', 'waystone-site', 'waystone-producer']) {
-    assert.ok(SITE.includes(`=${user}`), user);
+test('one system user per process, firewall rules, RPC whitelists; only the node user has the cookie', () => {
+  const shellUsers = {
+    node: 'USER_NAME',
+    electrs: 'ELECTRS_USER',
+    backend: 'BACKEND_USER',
+    web: 'WEB_USER',
+    status: 'SITE_USER',
+    producer: 'PRODUCER_USER',
+  };
+  for (const [role, variable] of Object.entries(shellUsers)) {
+    assert.match(SITE, new RegExp(`^${variable}=${SERVICE_USERS[role]}$`, 'm'), role);
+    assert.ok(new RegExp(`SERVICE_USERS=\\([^)]*"\\$\\{${variable}\\}"`).test(SITE), `${variable} in SERVICE_USERS`);
   }
-  assert.match(SITE, /SERVICE_USERS=\("\$\{USER_NAME\}" "\$\{SITE_USER\}" "\$\{PRODUCER_USER\}"\)/);
-  assert.match(SITE, /-m owner --uid-owner "\$\{user\}" ! -o lo -j REJECT/);
+  assert.equal(new Set(Object.values(SERVICE_USERS)).size, 6);
+  assert.match(
+    SITE,
+    /FIREWALL_RULES=\("! -o lo -j REJECT" "-p udp --dport 53 -j REJECT" "-p tcp --dport 53 -j REJECT"\)/,
+  );
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
-  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['producer', 'status']);
+  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status']);
   assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
-  assert.deepEqual(RPC_WHITELIST.producer, ['getblockcount', 'generatetoaddress']);
-  for (const methods of Object.values(RPC_WHITELIST)) {
-    for (const forbidden of ['stop', 'sendrawtransaction', 'sendtoaddress', 'setban', 'addnode', 'submitblock']) {
-      assert.ok(!methods.includes(forbidden), forbidden);
+  assert.deepEqual(RPC_WHITELIST.producer, ['getblockchaininfo', 'generatetoaddress']);
+  const writes = [
+    'sendtoaddress',
+    'generatetoaddress',
+    'generateblock',
+    'submitblock',
+    'submitpackage',
+    'stop',
+    'setban',
+    'addnode',
+    'createwallet',
+    'invalidateblock',
+  ];
+  for (const [name, methods] of Object.entries(RPC_WHITELIST)) {
+    for (const forbidden of writes) {
+      if (name === 'producer' && forbidden === 'generatetoaddress') continue;
+      assert.ok(!methods.includes(forbidden), `${name}: ${forbidden}`);
     }
   }
+  // Only electrs relays (POST /api/tx); the backend is read only.
+  assert.ok(RPC_WHITELIST.electrs.includes('sendrawtransaction'));
+  assert.ok(!RPC_WHITELIST.backend.includes('sendrawtransaction'));
+  // No process but the node and the harness uses the cookie: electrs has its own cookie-form login, the backend a
+  // username and password, nginx none.
+  assert.match(
+    SITE,
+    /electrs\) user="\$\{ELECTRS_USER\}" file="\$\{STATE\}\/electrs\/daemon\/regtest\/\.cookie" format=cookie/,
+  );
+  assert.match(SITE, /--daemon-dir "\$\{STATE\}\/electrs\/daemon"/);
+  assert.match(SITE, /"CORE_RPC": \{ [^}]*"USERNAME": "backend", "PASSWORD": "\$\{password\}"/);
+  assert.ok(!/"COOKIE": true/.test(SITE), 'the backend reads no cookie');
+  assert.match(SITE, /runuser -u "\$\{WEB_USER\}" -- nginx/);
+  assert.match(SITE, /install -d -m 0700 -o "\$\{USER_NAME\}" "\$\{STATE\}\/node"/);
+  assert.ok(!/PRICE_UPDATES_PER_HOUR/.test(SITE), 'no PRICE_UPDATES_PER_HOUR (division by zero)');
   // The producer mines only to the burn address (lib/cli.mjs), never to an address a request names.
   assert.match(readFileSync(file('../lib/cli.mjs'), 'utf8'), /address: BURN_ADDRESS,/);
   assert.ok(!/faucet/i.test(SITE.replace(/^\s*#.*$/gm, '')), 'a faucet in run-site.sh');
   assert.match(SITE, /start_service producer "\$\{PRODUCER_USER\}"/);
   assert.match(SITE, /start_service status "\$\{SITE_USER\}"/);
+});
+
+test('explorer: branding by configuration, a minimal patch, no statistics, no upstream services', () => {
+  const explorer = (name) => readFileSync(file(`../../explorer/${name}`), 'utf8');
+  const config = JSON.parse(explorer('mempool-frontend-config.json'));
+  assert.equal(config.CUSTOMIZATION, 'waystone-customize.json');
+  assert.equal(config.SERVICES_API, '/api/v1/services');
+  assert.equal(config.ROOT_NETWORK, 'regtest');
+  for (const key of ['MAINNET_ENABLED', 'MINING_DASHBOARD', 'ACCELERATOR', 'LIGHTNING', 'HISTORICAL_PRICE']) {
+    assert.equal(config[key], false, key);
+  }
+  const customize = JSON.parse(explorer('waystone-customize.json'));
+  assert.equal(customize.enterprise, 'waystone');
+  assert.equal(customize.branding.site_id, undefined, 'site_id would load statistics from the upstream');
+  assert.equal(customize.branding.title, 'waystone.info');
+  assert.equal(customize.branding.header_img, '/resources/waystone-logo.svg');
+  assert.equal(customize.branding.footer_img, '/resources/waystone-logo.svg');
+  const safe = ['fees', 'difficulty', 'blocks', 'transactions', 'incoming', 'replacements', 'goggles'];
+  for (const widget of customize.dashboard.widgets) assert.ok(safe.includes(widget.component), widget.component);
+  const patch = explorer('waystone-branding-v3.3.2.patch');
+  assert.deepEqual(
+    [...patch.matchAll(/^\+\+\+ b\/(\S+)/gm)].map((m) => m[1]),
+    ['backend/src/index.ts', 'frontend/src/app/shared/components/global-footer/global-footer.component.html'],
+  );
+  assert.match(patch, /^\+ {4}this\.server\.listen\(config\.MEMPOOL\.HTTP_PORT, '127\.0\.0\.1'/m);
+  assert.match(patch, /GNU AGPL v3[\s\S]*9b75f724f8002fdb78d6e6e5ba004cc75b06bf51/);
+  for (const asset of ['waystone-icon.svg', 'waystone-logo.svg']) {
+    assert.match(explorer(`assets/${asset}`), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  }
+  assert.match(
+    SITE,
+    /cp "\$\{EXPLORER_DIR\}\/assets\/waystone-icon\.svg" "\$\{EXPLORER_DIR\}\/assets\/waystone-logo\.svg"/,
+  );
+  assert.match(SITE, /rm -rf "\$\{EXPLORER_ROOT\}\/resources\/favicons"/);
+  assert.match(SITE, /node "\$\{APP\}\/site\/bin\/site\.mjs" brand/);
 });
 
 test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {

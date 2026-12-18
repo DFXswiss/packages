@@ -24,5 +24,6 @@
   "ACCELERATOR_BUTTON": false,
   "PUBLIC_ACCELERATIONS": false,
   "STRATUM_ENABLED": false,
-  "SERVICES_API": ""
+  "SERVICES_API": "/api/v1/services",
+  "CUSTOMIZATION": "waystone-customize.json"
 }
