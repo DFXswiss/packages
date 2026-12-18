@@ -264,6 +264,8 @@ describe('WaystoneLiveWallet', () => {
     expect(s.api.waystoneLivePrepare).toHaveBeenCalledWith({ destination: DESTINATION, amountSats: 40_000 });
     const [request] = s.api.waystoneLiveSubmit.mock.calls[0];
     expect(request.prepareId).toBe('prep-1');
+    // The ephemeral submit carries no payment confirmation (only the stable wallet sends one).
+    expect(Object.keys(request).sort()).toEqual(['prepareId', 'signedTx']);
     const tx = s.signedTx();
     const prevouts = UTXOS.map((utxo) => ({ amount: BigInt(utxo.amountSats), script: hexToBytes(s.spk) }));
     expect(tx.inputs).toHaveLength(2);

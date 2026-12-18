@@ -19,6 +19,7 @@ import {
   p2mrAddress,
   p2mrScriptPubKey,
   p2mrTree,
+  p521DemoPublicKey,
   parseRawTx,
   serializeRawTx,
   waystoneDemoLeaves,
@@ -50,6 +51,7 @@ import {
   type WaystoneSharedWalletOptions,
 } from '../index';
 import { rawTxid } from '../waystone/live-core';
+import { withWaystoneSharedKey } from '../derivation/keyring';
 import { base64UrlEncode, bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import fixture from './fixtures/waystone-shared-v1.json';
@@ -107,9 +109,24 @@ const GENESIS_TX =
   'bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000';
 const GENESIS_TXID = '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
 
-/** wallet-api stand-in over the identity of `vector`, with real prepares; the submit answers the txid of what it got. */
-function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, vector = VECTOR) {
-  const keys = ring(vector.mnemonic);
+/** The public identity of a ring, computed here from its key (package-internal access, as a deep import). */
+function identityOf(keys: KeyRing): { publicKey: string; scriptPubKey: string; address: string } {
+  const publicKey = withWaystoneSharedKey(keys, (secretKey) => p521DemoPublicKey(secretKey));
+  const tree = p2mrTree(waystoneDemoLeaves('secp521r1', publicKey));
+  return {
+    publicKey: bytesToHex(publicKey),
+    scriptPubKey: bytesToHex(p2mrScriptPubKey(tree.merkleRoot)),
+    address: p2mrAddress(tree.merkleRoot, 'regtest'),
+  };
+}
+
+/**
+ * wallet-api stand-in over the identity of `vector` (or of `extra.keys`, a ring opened elsewhere), with real prepares;
+ * the submit answers the txid of what it got.
+ */
+function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, fixtureVector = VECTOR) {
+  const keys = extra.keys ?? ring(fixtureVector.mnemonic);
+  const vector = extra.keys ? identityOf(extra.keys) : fixtureVector;
   const spk = vector.scriptPubKey;
   const tree = p2mrTree(waystoneDemoLeaves('secp521r1', hexToBytes(vector.publicKey)));
   const utxos = [
@@ -705,21 +722,40 @@ describe('WaystoneSharedWallet: send', () => {
     expect(passwordShared.ownAddress).toBe(createdAddress);
     expect(passwordShared.ownAddress).not.toBe(VECTOR.address);
 
-    // The same ring pays like a PRF ring: the vector's words, opened as a password wallet stores them.
-    const parts = setup({ keys: ring(VECTOR.mnemonic) });
-    await parts.wallet.address();
-    const result = await parts.wallet.send(sendRequest());
-    expect(result.status).toBe('queued');
-    expect(parts.api.waystoneLiveSubmit.mock.calls[0][0].confirmation).toEqual(PASSKEY);
+    // The ring the password unlocked pays, with the same passkey confirmation as a PRF session.
+    const parts = setup({ keys: unlocked });
+    expect(parts.wallet.ownAddress).toBe(createdAddress);
+    await expectPays(parts);
   });
 
-  it('runs the same for a PRF session: the seed of the passkey output pays', async () => {
+  it('runs the same for a PRF session: the ring of the passkey output pays', async () => {
     const prfRing = ring(mnemonicFromPrfV1(new Uint8Array(32).fill(7)));
-    const prf = new WaystoneSharedWallet({ ...baseOptions(), keys: prfRing });
-    expect(prf.ownAddress.startsWith('bcrt1z')).toBe(true);
-    expect(prf.ownAddress).not.toBe(VECTOR.address);
+    const parts = setup({ keys: prfRing });
+    expect(parts.wallet.ownAddress).not.toBe(VECTOR.address);
+    await expectPays(parts);
   });
 });
+
+/** Registers, sends and checks that every witness of the submitted payment is valid under the wallet's own key. */
+async function expectPays(parts: ReturnType<typeof setup>): Promise<void> {
+  await parts.wallet.address();
+  expect(parts.api.waystoneLiveAddress.mock.calls[0][0]).toMatchObject({
+    address: parts.wallet.ownAddress,
+    stableAddress: true,
+  });
+  const result = await parts.wallet.send(sendRequest());
+  const submitted = parts.api.waystoneLiveSubmit.mock.calls[0][0];
+  expect(submitted.confirmation).toEqual(PASSKEY);
+  const signed = parseRawTx(hexToBytes(submitted.signedTx));
+  const script = hexToBytes(parts.spk);
+  const prevouts = [
+    { amount: 10_000n, script },
+    { amount: 20_000n, script },
+  ];
+  signed.inputs.forEach((_, index) => expect(checkWaystoneDemoInput(signed, index, prevouts).valid).toBe(true));
+  expect(result.status).toBe('queued');
+  expect(result.txid).toBe(result.confirmedTxid);
+}
 
 function baseOptions(): WaystoneSharedWalletOptions {
   return {
