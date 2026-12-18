@@ -93,7 +93,7 @@ async function fakeNode() {
         getblockcount: 300,
         generatetoaddress: ['blockhash'],
         generateblock: { hash: 'blockhash2' },
-        decoderawtransaction: { txid: 't'.repeat(64), hash: 'w'.repeat(64) },
+        decoderawtransaction: { txid: 't'.repeat(64), hash: 'w'.repeat(64), vin: [{}] },
         getblockchaininfo: { chain: 'regtest', waystone_experimental: true, blocks: 300, bestblockhash: 'h', time: 1 },
         getnetworkinfo: { subversion: 's', connections: 0 },
         getmempoolinfo: { size: 0 },
@@ -176,13 +176,13 @@ test('submit-token (0600, never printed), fund (one pending request), producer w
   assert.equal(posted.status, 202);
   assert.equal((await posted.json()).txid, 't'.repeat(64));
   await producer.tick(); // the funding request first
-  assert.equal(node.calls.at(-2).method, 'generatetoaddress');
-  assert.deepEqual(node.calls.at(-2).params, [1, BURN_ADDRESS]);
+  assert.equal(node.calls.at(-1).method, 'generatetoaddress');
+  assert.deepEqual(node.calls.at(-1).params, [1, BURN_ADDRESS]);
   await producer.tick(); // then the queued tx
-  assert.deepEqual(node.calls.at(-2), {
+  assert.deepEqual(node.calls.at(-1), {
     method: 'generateblock',
     params: [BURN_ADDRESS, ['abcd']],
-    auth: node.calls.at(-1).auth,
+    auth: node.calls.at(-2).auth,
   });
   assert.equal(producer.health().queue.mined, 1);
   // the producer's file of state is 0600 in its directory
@@ -197,6 +197,8 @@ test('submit-token (0600, never printed), fund (one pending request), producer w
   );
   assert.equal(plain[0].submitServer, undefined);
   plain[0].server.close();
+  // the queue bound is at most 1000 (queue.json is rewritten whole on every change)
+  await assert.rejects(main(['producer'], { ...env, WAYSTONE_SUBMIT_QUEUE_MAX: '1001' }, quiet()), /from 1 to 1000/);
 });
 
 test('bin/site.mjs: exit codes, and a service that ends cleanly on SIGTERM', async () => {

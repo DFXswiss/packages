@@ -149,6 +149,8 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
   assert.deepEqual(RPC_WHITELIST.producer, [
     'getblockchaininfo',
+    'getblockhash',
+    'getblock',
     'generatetoaddress',
     'generateblock',
     'decoderawtransaction',

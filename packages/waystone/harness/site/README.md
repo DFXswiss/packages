@@ -130,9 +130,9 @@ by `rpcwhitelist` (`RPC_WHITELIST`, taken from the RPC calls of the pinned sourc
 - electrs (`waystone-electrs`, login in the cookie-file form in its own daemon directory): the read calls of
   mempool/electrs v3.3.0 plus `sendrawtransaction` and `testmempoolaccept` for `POST /api/tx`;
 - the explorer backend (`waystone-mempool`, user name and password in its own 0600 configuration): read calls only;
-- the producer: `getblockchaininfo`, `generatetoaddress`, `generateblock`, `decoderawtransaction` (its coinbases go to
-  the burn address, a constant of its code, except the one coinbase of an operator funding request; see "Private
-  submission queue");
+- the producer: `getblockchaininfo`, `getblockhash`, `getblock`, `generatetoaddress`, `generateblock`,
+  `decoderawtransaction` (its coinbases go to the burn address, a constant of its code, except the one coinbase of an
+  operator funding request; see "Private submission queue");
 - the status service: `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`;
 - nginx (`waystone-web`): no login; it reads only the world-readable web roots.
 
@@ -148,8 +148,9 @@ cover the viewer's browser: there only configuration and code keep the pages fro
   rejected blocks); its coins stay with the scenario's synthetic keys.
 - Block production: the producer mines one block every `WAYSTONE_BLOCK_INTERVAL_S` seconds to the burn address (P2WSH
   of `OP_RETURN`, provably unspendable), so relayed transactions confirm. It takes no address from anyone over the
-  network. It is the only process that mines; with the private submission queue configured it also mines the queued
-  transactions (below).
+  network. In a shared install it is the only process that mines (a shared wallet-api sync login has no mining method;
+  only this isolated harness's own `walletsync` login and `smoke` mine besides it); with the private submission queue
+  configured it also mines the queued transactions (below).
 - Relay: `POST /api/tx` goes through electrs to the node's mempool. The patch leaves Core's mempool policy unchanged:
   payments to P2MR addresses are standard; spends of P2MR outputs are non-standard, so the mempool refuses them (`smoke`
   asserts both, including that the scenario's anyone-can-spend-style P2MR coins cannot be taken through the relay).
@@ -160,8 +161,8 @@ cover the viewer's browser: there only configuration and code keep the pages fro
 
 Spends of P2MR outputs are non-standard on the patched node, so the mempool (and `POST /api/tx`) refuses them; the
 mempool policy stays unchanged (no `-acceptnonstdtxn`). For the DEV passkey wallet, the producer can take signed
-transactions over a private, authenticated listener and mine them itself, at its cadence. Nobody else mines: wallet-api
-only submits and asks for the state. `run-site.sh` and the live harness never configure it.
+transactions over a private, authenticated listener and mine them itself, at its cadence. wallet-api only submits and
+asks for the state; it never mines. `run-site.sh` and the live harness never configure it.
 
 | What        | Value                                                                                                                                                                                                                                |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -170,8 +171,8 @@ only submits and asks for the state. `run-site.sh` and the live harness never co
 | Token       | `Authorization: Bearer <64 hex>`, from the 0600 file `site.mjs submit-token <file>` writes (32 random bytes, generated per install, never printed); compared in constant time                                                        |
 | Submit      | `POST /v1/submit` `{"hex":"<signed raw tx>"}` → `202 {txid, wtxid, status:"queued", submittedAt}`; the same txid again (also with another witness) → `200` with its record, never a second entry                                     |
 | State       | `GET /v1/submit/<txid>` → `200 {txid, wtxid, status: queued\|mined\|rejected, blockhash, height, reason, submittedAt, updatedAt}`, `404` unknown, `400` not 64 hex                                                                   |
-| Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction`), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` node down |
-| Bounds      | `WAYSTONE_SUBMIT_QUEUE_MAX` (100 waiting), `WAYSTONE_SUBMIT_RATE_PER_S` / `WAYSTONE_SUBMIT_BURST` (1/s, burst 10, POST, per token; GET 10/s, burst 50), `WAYSTONE_SUBMIT_BLOCK_MAX_TXS` (25 per block, 400 kB)                       |
+| Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction` fails, exactly 64 hex characters, which `generateblock` would take as a txid, or no input), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` node down |
+| Bounds      | `WAYSTONE_SUBMIT_QUEUE_MAX` (100 waiting, at most 1000: `queue.json` is rewritten whole on every change), `WAYSTONE_SUBMIT_RATE_PER_S` / `WAYSTONE_SUBMIT_BURST` (1/s, burst 10, POST, per token; GET 10/s, burst 50), `WAYSTONE_SUBMIT_BLOCK_MAX_TXS` (25 per block, 400 kB)                       |
 | Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept                                                                                                   |
 
 Each tick mines exactly one block: `generateblock(<burn address>, [queued raw txs, oldest first])` while transactions
@@ -179,7 +180,13 @@ wait, else the burn block. When the node refuses that block, the tick mines the 
 and the batch is isolated: the next ticks mine one of its transactions per block, oldest first. A transaction the node
 refuses alone is `rejected` with the node's reason (for example `TestBlockValidity failed:
 block-script-verify-flag-failed (Invalid Schnorr signature)` or `bad-txns-premature-spend-of-coinbase`) and never
-retried. A node that does not answer changes no state. `/health` adds counters only (`queue`, `fundingPending`).
+retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
+(timeout, connection) is never taken for a refusal: the next tick first looks for the transactions (or the funding
+coinbase) in the blocks since the attempt (`getblockhash`, `getblock`, at most the newest 1000) before anything is sent
+again, also after a restart, and a transaction the node refuses alone because it is already in the chain is `mined`.
+A batch that fails without a refusal while the node answers (the burn block of the same tick succeeds) is refused after
+3 such ticks, so no content can stop the producer; a node that does not answer counts no attempt. `/health` adds
+counters only (`queue`, `fundingPending`) to the burn address.
 
 **Operator funding** (no faucet: root on the machine, one request at a time): `PRODUCER_DIR=<producer dir> node
 bin/site.mjs fund <bcrt1… address>` writes `fund-request.json` (owned by the producer's user); a second request is

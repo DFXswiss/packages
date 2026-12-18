@@ -156,8 +156,16 @@ export const RPC_WHITELIST = Object.freeze({
     'testmempoolaccept',
   ],
   // generateblock mines the private submission queue's transactions (the burn address takes the coinbase),
-  // decoderawtransaction checks a submission; generatetoaddress mines the burn block and the operator's one funding block.
-  producer: ['getblockchaininfo', 'generatetoaddress', 'generateblock', 'decoderawtransaction'],
+  // decoderawtransaction checks a submission; generatetoaddress mines the burn block and the operator's one funding block;
+  // getblockhash and getblock look for a block whose answer was lost before anything is mined again.
+  producer: [
+    'getblockchaininfo',
+    'getblockhash',
+    'getblock',
+    'generatetoaddress',
+    'generateblock',
+    'decoderawtransaction',
+  ],
   status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
   // The sync service of the live harness (DFX wallet-api, private regtest workflow behind a passkey session): exactly
   // wallet-api's allow-list. Its login is readable only by WAYSTONE_SYNC_USER (default root); the site never uses it.

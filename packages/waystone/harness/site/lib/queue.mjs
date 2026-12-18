@@ -15,7 +15,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { decodeSegwitAddress } from './bech32.mjs';
+import { decodeSegwitAddress, segwitScript } from './bech32.mjs';
 import { HRP } from './network.mjs';
 
 export const QUEUE_FILE = 'queue.json';
@@ -63,7 +63,7 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
   if (existsSync(file)) {
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     if (saved.version !== 1 || !Array.isArray(saved.entries)) throw new Error(`${file}: unknown format`);
-    entries = saved.entries;
+    entries = saved.entries.map((entry) => ({ triedFrom: null, uncertain: false, attempts: 0, lastError: null, ...entry }));
   }
   const byTxid = new Map(entries.map((entry) => [entry.txid, entry]));
 
@@ -77,7 +77,13 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
   const waiting = () => entries.filter((entry) => entry.status === 'queued');
 
   function finish(entry, fields) {
-    Object.assign(entry, fields, { updatedAt: now(), isolate: false, hex: null });
+    Object.assign(entry, fields, { updatedAt: now(), isolate: false, uncertain: false, hex: null });
+  }
+
+  /** Applies `change` to each of `entries` and persists once. */
+  function update(entries, change) {
+    for (const entry of entries) change(entry);
+    persist();
   }
 
   return {
@@ -92,6 +98,12 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
         hex,
         status: 'queued',
         isolate: false,
+        // The tip before the first block that carried it (where a search for it in the chain starts), whether the
+        // answer of the last attempt was lost (it may be mined), and the failed attempts with the node up.
+        triedFrom: null,
+        uncertain: false,
+        attempts: 0,
+        lastError: null,
         blockhash: null,
         height: null,
         reason: null,
@@ -123,17 +135,40 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
       return { isolate: false, entries: batch };
     },
     markMined(batch, blockhash, height) {
-      for (const entry of batch) finish(entry, { status: 'mined', blockhash, height });
-      persist();
+      update(batch, (entry) => finish(entry, { status: 'mined', blockhash, height }));
     },
     /**
      * The node refused the block of `batch`: a single transaction is rejected for good with the node's `reason`; the
-     * transactions of a larger batch are each tried alone in the next ticks.
+     * transactions of a larger batch are each tried alone in the next ticks (their attempts count anew).
      */
     markRefused(batch, reason) {
-      if (batch.length === 1) finish(batch[0], { status: 'rejected', reason });
-      else for (const entry of batch) entry.isolate = true;
-      persist();
+      if (batch.length === 1) update(batch, (entry) => finish(entry, { status: 'rejected', reason }));
+      else
+        update(batch, (entry) => {
+          entry.isolate = true;
+          entry.attempts = 0;
+        });
+    },
+    /** Before a block carries `batch`: the tip it is searched from after a lost answer. */
+    markTried(batch, tip) {
+      update(batch, (entry) => {
+        entry.triedFrom ??= tip;
+      });
+    },
+    /** The block of `batch` failed without a refusal: it may be mined (lost answer); `counted` when the node was up. */
+    markFailed(batch, reason, counted) {
+      update(batch, (entry) => {
+        entry.uncertain = true;
+        entry.lastError = reason;
+        if (counted) entry.attempts += 1;
+      });
+    },
+    /** The waiting entries whose last block answer was lost. */
+    uncertain: () => waiting().filter((entry) => entry.uncertain),
+    clearUncertain(batch) {
+      update(batch, (entry) => {
+        entry.uncertain = false;
+      });
     },
     counts() {
       const count = (test) => entries.filter(test).length;
@@ -175,17 +210,33 @@ export function writeFundRequest(dir, address, now = Date.now) {
   return file;
 }
 
-/** The pending funding request of `dir`: `{ address }`, null when none, `{ error }` when it is unusable. */
+/** The output script of a chain address as hex. */
+export function scriptHexOf(address) {
+  const { version, program } = decodeSegwitAddress(address, HRP);
+  return Buffer.from(segwitScript(version, program)).toString('hex');
+}
+
+/**
+ * The pending funding request of `dir`: `{ address, attemptFrom }` (attemptFrom: the tip before a coinbase was asked
+ * for, null before the first attempt), null when none, `{ error }` when it is unusable.
+ */
 export function readFundRequest(dir) {
   const file = join(dir, FUND_REQUEST_FILE);
   if (!existsSync(file)) return null;
   try {
-    const { address } = JSON.parse(readFileSync(file, 'utf8'));
-    if (!isChainAddress(address)) throw new Error(`not a ${HRP}1… address`);
-    return { address };
+    const request = JSON.parse(readFileSync(file, 'utf8'));
+    if (!isChainAddress(request.address)) throw new Error(`not a ${HRP}1… address`);
+    const attemptFrom = request.attemptFrom ?? null;
+    if (attemptFrom !== null && !Number.isSafeInteger(attemptFrom)) throw new Error('attemptFrom is no height');
+    return { ...request, attemptFrom };
   } catch (error) {
     return { error: `funding request refused: ${error.message}` };
   }
+}
+
+/** Records in the request, before the coinbase is asked for, the tip it is searched from after a lost answer. */
+export function markFundAttempt(dir, request, tip) {
+  writeAtomic(join(dir, FUND_REQUEST_FILE), JSON.stringify({ ...request, attemptFrom: tip }));
 }
 
 /** Removes the pending request and, after a coinbase was mined, records it in fund-last.json. */

@@ -11,7 +11,9 @@ import {
   createQueue,
   finishFundRequest,
   isChainAddress,
+  markFundAttempt,
   publicRecord,
+  scriptHexOf,
   readFundRequest,
   writeAtomic,
   writeFundRequest,
@@ -121,6 +123,42 @@ test('queue: finished records are bounded (oldest dropped); an unknown file form
   assert.throws(() => createQueue({ dir }), /unknown format/);
 });
 
+test('queue: attempts, lost answers, and state files of the first version', () => {
+  const dir = tmp();
+  const queue = createQueue({ dir });
+  const a = queue.add(tx('a'));
+  queue.markTried([a], 7);
+  queue.markTried([a], 9); // the first tip stays
+  queue.markFailed([a], 'node gone', false);
+  assert.deepEqual([a.triedFrom, a.uncertain, a.attempts, a.lastError], [7, true, 0, 'node gone']);
+  queue.markFailed([a], 'unexpected', true);
+  assert.equal(a.attempts, 1);
+  assert.deepEqual(queue.uncertain(), [a]);
+  queue.clearUncertain([a]);
+  assert.deepEqual(queue.uncertain(), []);
+  assert.equal(createQueue({ dir }).get(a.txid).attempts, 1);
+  // an entry written before these fields existed gets their defaults
+  const old = tmp();
+  writeFileSync(
+    join(old, QUEUE_FILE),
+    JSON.stringify({ version: 1, entries: [{ txid: 'b'.repeat(64), status: 'queued', isolate: false, hex: 'bb' }] }),
+  );
+  const loaded = createQueue({ dir: old }).get('b'.repeat(64));
+  assert.deepEqual([loaded.triedFrom, loaded.uncertain, loaded.attempts, loaded.lastError], [null, false, 0, null]);
+});
+
+test('funding request: the attempt is recorded in the request; the script of an address', () => {
+  const dir = tmp();
+  assert.match(scriptHexOf(BURN_ADDRESS), /^0020[0-9a-f]{64}$/);
+  writeFundRequest(dir, BURN_ADDRESS, () => 5);
+  const request = readFundRequest(dir);
+  assert.deepEqual(request, { address: BURN_ADDRESS, requestedAt: 5, attemptFrom: null });
+  markFundAttempt(dir, request, 41);
+  assert.equal(readFundRequest(dir).attemptFrom, 41);
+  writeFileSync(join(dir, FUND_REQUEST_FILE), JSON.stringify({ address: BURN_ADDRESS, attemptFrom: 'x' }));
+  assert.match(readFundRequest(dir).error, /attemptFrom is no height/);
+});
+
 test('funding request: one at a time, a chain address only, read, finished and recorded', () => {
   const dir = tmp();
   assert.equal(isChainAddress(BURN_ADDRESS), true);
@@ -132,7 +170,7 @@ test('funding request: one at a time, a chain address only, read, finished and r
   assert.equal(statSync(file).uid, statSync(dir).uid);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { address: BURN_ADDRESS, requestedAt: 5 });
   assert.throws(() => writeFundRequest(dir, BURN_ADDRESS), /already pending/);
-  assert.deepEqual(readFundRequest(dir), { address: BURN_ADDRESS });
+  assert.deepEqual(readFundRequest(dir), { address: BURN_ADDRESS, requestedAt: 5, attemptFrom: null });
   finishFundRequest(dir, { address: BURN_ADDRESS, height: 1 });
   assert.equal(existsSync(join(dir, FUND_REQUEST_FILE)), false);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, FUND_LAST_FILE), 'utf8')), { address: BURN_ADDRESS, height: 1 });

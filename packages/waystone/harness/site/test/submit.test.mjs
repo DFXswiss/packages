@@ -27,7 +27,8 @@ function fakeRpc(state = {}) {
     assert.equal(method, 'decoderawtransaction');
     if (state.down) throw Object.assign(new Error('decoderawtransaction: HTTP 500'), { code: 500 });
     if (hex.startsWith('00')) throw Object.assign(new Error('decoderawtransaction: TX decode failed'), { code: -22 });
-    return { txid: txidOf(hex), hash: createHash('sha256').update(hex).digest('hex') };
+    const vin = hex.startsWith('ee') ? [] : [{ txid: '0'.repeat(64) }];
+    return { txid: txidOf(hex), hash: createHash('sha256').update(hex).digest('hex'), ...(hex.startsWith('dd') ? {} : { vin }) };
   };
 }
 
@@ -151,6 +152,20 @@ test('POST: queued once per txid (also with another witness), validation, bounds
   const notTx = await call('POST', '/v1/submit', { body: '{"hex":"0011"}' });
   assert.deepEqual([notTx.status, notTx.json.error], [400, 'not-a-transaction']);
   assert.match(notTx.json.reason, /TX decode failed/);
+  // 64 hex characters: generateblock would take it as a mempool txid; refused before the node sees it
+  const zeroInputs = '01000000000100000000000000000d6a0b68656c6c6f20776f726c6400000000';
+  assert.equal(zeroInputs.length, 64);
+  const ambiguous = await call('POST', '/v1/submit', { body: JSON.stringify({ hex: zeroInputs }) });
+  assert.deepEqual([ambiguous.status, ambiguous.json], [
+    400,
+    { error: 'not-a-transaction', reason: 'a 32-byte transaction is not accepted' },
+  ]);
+  // no inputs (or no vin at all): refused
+  for (const hex of ['ee11', 'dd11']) {
+    const none = await call('POST', '/v1/submit', { body: JSON.stringify({ hex }) });
+    assert.deepEqual([none.status, none.json.reason], [400, 'a transaction without inputs is not accepted'], hex);
+  }
+  assert.equal(queue.get(txidOf('ee11')), undefined);
   state.down = true;
   const down = await call('POST', '/v1/submit', { body: '{"hex":"1122"}' });
   assert.deepEqual([down.status, down.json], [503, { error: 'node-unavailable' }]);

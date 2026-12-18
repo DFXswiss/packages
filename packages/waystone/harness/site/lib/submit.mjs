@@ -124,12 +124,22 @@ export function createSubmitServer({
       sendJson(res, 400, { error: parsed.error });
       return;
     }
+    // generateblock takes a 64-hex string as a mempool txid, never as a transaction (and such a transaction has no
+    // input): refused before the node sees it.
+    if (parsed.hex.length === 64) {
+      sendJson(res, 400, { error: 'not-a-transaction', reason: 'a 32-byte transaction is not accepted' });
+      return;
+    }
     let decoded;
     try {
       decoded = await rpc('decoderawtransaction', [parsed.hex]);
     } catch (error) {
       if (error.code === -22) sendJson(res, 400, { error: 'not-a-transaction', reason: error.message });
       else sendJson(res, 503, { error: 'node-unavailable' });
+      return;
+    }
+    if (!Array.isArray(decoded.vin) || decoded.vin.length === 0) {
+      sendJson(res, 400, { error: 'not-a-transaction', reason: 'a transaction without inputs is not accepted' });
       return;
     }
     const known = queue.get(decoded.txid);

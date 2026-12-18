@@ -70,7 +70,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
       const tokenFile = env.WAYSTONE_SUBMIT_TOKEN_FILE;
       const token = tokenFile ? readSubmitToken(tokenFile) : null;
       const queue = token
-        ? createQueue({ dir: env.PRODUCER_DIR, max: intEnv(env, 'WAYSTONE_SUBMIT_QUEUE_MAX', 100, 1, 10_000) })
+        ? createQueue({ dir: env.PRODUCER_DIR, max: intEnv(env, 'WAYSTONE_SUBMIT_QUEUE_MAX', 100, 1, 1000) })
         : null;
       const producer = createProducer({
         rpc,
