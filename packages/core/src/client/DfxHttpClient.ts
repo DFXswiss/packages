@@ -21,6 +21,7 @@ export interface RequestConfig {
   responseType?: ResponseType;
   token?: string | false;
   headers?: Record<string, string>;
+  redirect?: RequestRedirect;
   specialHandling?: SpecialHandling;
 }
 
@@ -79,7 +80,7 @@ export class DfxHttpClient {
     try {
       response = await this.fetchFn(
         config.url,
-        this.buildInit(config.method, token, config.data, config.noJson, config.headers),
+        this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
       );
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
@@ -136,9 +137,11 @@ export class DfxHttpClient {
     data?: any,
     noJson?: boolean,
     extraHeaders?: Record<string, string>,
+    redirect?: RequestRedirect,
   ): RequestInit {
     return {
       method,
+      ...(redirect ? { redirect } : {}),
       headers: {
         ...(noJson ? undefined : { 'Content-Type': 'application/json' }),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
