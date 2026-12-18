@@ -43,6 +43,17 @@ test('tamperRawTx makes a valid P2MR spend invalid by one signature byte', () =>
   assert.equal(verdict.error, 'invalid-signature');
 });
 
+test('tamperRawTx tampers only the first script-path input', () => {
+  const { hex, prevouts } = signedSpend();
+  const one = w.parseRawTx(w.hexToBytes(hex));
+  // Input 0 without a witness, input 1 the signed script-path spend.
+  const two = { ...one, inputs: [{ ...one.inputs[0], vout: 1, witness: [] }, one.inputs[0]] };
+  const tampered = w.parseRawTx(w.hexToBytes(tamperRawTx(w.bytesToHex(w.serializeRawTx(two)), w)));
+  assert.deepEqual(tampered.inputs[0], two.inputs[0]);
+  assert.equal(differingBytes(one.inputs[0].witness[0], tampered.inputs[1].witness[0]), 1);
+  assert.equal(prevouts.length, 1);
+});
+
 test('tamperRawTx leaves everything else alone', () => {
   assert.equal(tamperRawTx('not hex', w), undefined);
   assert.equal(tamperRawTx('abc', w), undefined); // odd length

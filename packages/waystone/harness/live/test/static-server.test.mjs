@@ -79,6 +79,7 @@ test('fallbackFor', () => {
 test('main refuses missing arguments', () => {
   assert.throws(() => main([]), /usage/);
   assert.throws(() => main([root, 'http']), /usage/);
+  assert.throws(() => main([root]), /usage/);
 });
 
 test('the script serves on 127.0.0.1 and ends normally on SIGTERM', async () => {

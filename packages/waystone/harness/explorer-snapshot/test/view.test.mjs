@@ -97,6 +97,9 @@ test('searchRoute', () => {
   assert.equal(searchRoute(data, ids.demo.toUpperCase()), `#/tx/${ids.demo}`);
   assert.equal(searchRoute(data, ids.b1), `#/block/${ids.b1}`);
   assert.equal(searchRoute(data, '<b>'), '#/notfound/%3Cb%3E');
+  // A hash of digits only is a hash, not a height: in the snapshot it leads to its block, else to not found.
+  assert.equal(searchRoute(data, ids.b1), `#/block/${ids.b1}`);
+  assert.equal(searchRoute(data, '9'.repeat(64)), `#/notfound/${'9'.repeat(64)}`);
 });
 
 test('el sets attributes and text without parsing HTML', () => {

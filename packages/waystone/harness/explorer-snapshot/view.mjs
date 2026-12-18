@@ -64,9 +64,10 @@ export function parseRoute(hash) {
 /** The hash a search leads to: a txid, a block hash or a height of the snapshot. */
 export function searchRoute(data, query) {
   const q = query.trim().toLowerCase();
-  if (/^\d+$/.test(q)) return `#/height/${q}`;
+  // A txid or block hash first: a hash may consist of digits only.
   if (data.txs[q]) return `#/tx/${q}`;
   if (data.blocks.some((block) => block.id === q)) return `#/block/${q}`;
+  if (/^\d{1,10}$/.test(q)) return `#/height/${q}`;
   return `#/notfound/${encodeURIComponent(q)}`;
 }
 
