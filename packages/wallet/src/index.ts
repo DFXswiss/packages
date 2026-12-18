@@ -408,6 +408,8 @@ export type {
 } from './waystone/regtest-experiment';
 export { runWaystoneOfflineDemo } from './waystone/offline-demo';
 export type { WaystoneDemoOptions } from './waystone/offline-demo';
+export { WAYSTONE_LIVE_MAX_FEE_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export type { WaystoneLiveApi, WaystoneLiveSendRequest, WaystoneLiveWalletOptions } from './waystone/live-wallet';
 export {
   P2MR_SPEC,
   WAYSTONE_DEMO_ASSUMPTIONS,

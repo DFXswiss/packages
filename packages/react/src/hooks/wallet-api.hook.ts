@@ -24,6 +24,12 @@ import {
   WalletSeedState,
   WalletSettings,
   WalletSettingsRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
   WalletWaystonePrepare,
   WalletWaystonePrepareRequest,
   WalletWaystoneVerify,
@@ -239,6 +245,16 @@ export interface WalletApiInterface {
   waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
   /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
   waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
+  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path; answers the account. */
+  waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAccount>;
+  /** Asks wallet-api's regtest faucet for coins to the registered address; answers the account. */
+  waystoneLiveFaucet: () => Promise<WalletWaystoneLiveAccount>;
+  /** The live Waystone regtest account: address, coins, faucet budget, payments, node state. */
+  waystoneLiveAccount: () => Promise<WalletWaystoneLiveAccount>;
+  /** Prepares a live Waystone regtest payment; the device checks and signs it. */
+  waystoneLivePrepare: (request: WalletWaystoneLivePrepareRequest) => Promise<WalletWaystoneLivePrepare>;
+  /** Submits the signed transaction of a live Waystone regtest prepare. */
+  waystoneLiveSubmit: (request: WalletWaystoneLiveSubmitRequest) => Promise<WalletWaystoneLiveSubmit>;
   /** The link of the DFX account for the merged history (switch `dfxHistory`). */
   getDfxLink: () => Promise<WalletDfxLink>;
   /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
@@ -616,6 +632,34 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const waystoneLiveAddress = useCallback(
+    (request: WalletWaystoneLiveAddressRequest) =>
+      sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneLiveFaucet = useCallback(
+    () => sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const waystoneLiveAccount = useCallback(
+    () => sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const waystoneLivePrepare = useCallback(
+    (request: WalletWaystoneLivePrepareRequest) =>
+      sessionCall<WalletWaystoneLivePrepare>({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneLiveSubmit = useCallback(
+    (request: WalletWaystoneLiveSubmitRequest) =>
+      sessionCall<WalletWaystoneLiveSubmit>({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getDfxLink = useCallback(
     () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
     [sessionCall],
@@ -720,6 +764,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       saveWalletSettings,
       waystoneRegtestPrepare,
       waystoneRegtestVerify,
+      waystoneLiveAddress,
+      waystoneLiveFaucet,
+      waystoneLiveAccount,
+      waystoneLivePrepare,
+      waystoneLiveSubmit,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -783,6 +832,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       saveWalletSettings,
       waystoneRegtestPrepare,
       waystoneRegtestVerify,
+      waystoneLiveAddress,
+      waystoneLiveFaucet,
+      waystoneLiveAccount,
+      waystoneLivePrepare,
+      waystoneLiveSubmit,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,

@@ -313,6 +313,33 @@ reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is 
 in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
 makes no request.
 
+`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
+(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
+`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
+regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
+CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
+wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
+`/v1/wallet/waystone/regtest/live/*`):
+
+- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
+  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key;
+- `faucet()` asks wallet-api's faucet for regtest coins; `account()` reads coins, faucet budget, payments and the
+  node's state;
+- `send({ destination, amountSats })` has wallet-api prepare the payment and checks it before it signs anything: it
+  spends only coins of the own address that the account lists, pays exactly the destination and the change to the own
+  address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS` (1000), and every input reveals the own leaf 0 with its
+  control block under the own key version and SIGHASH_ALL; otherwise `waystone-live-prepare-mismatch` and nothing is
+  signed. It signs each input with `signWaystoneDemoInput` of `@dfx.swiss/waystone`, checks every witness with
+  `checkWaystoneDemoInput` and submits. `tamperSignature: true` is for integration tests only (an app never offers it):
+  it changes one signature byte after that check, so a test can show that the node refuses the spend.
+
+Its errors: the refusals above, `waystone-demo-invalid-key-type`, `waystone-live-invalid-key`, `waystone-live-disposed`,
+`waystone-amount-invalid`, `waystone-destination-invalid`, `waystone-live-prepare-mismatch`,
+`waystone-live-signing-failed`, and wallet-api's refusals as `waystone-node-unavailable`, `waystone-address-mismatch`,
+`waystone-faucet-limited`, `waystone-destination-invalid`, `waystone-utxo-locked`, `waystone-insufficient-funds`,
+`waystone-prepare-expired`, `waystone-prepare-used`, `waystone-transaction-mismatch`, `waystone-witness-invalid`
+(any other refusal `waystone-request-failed`).
+
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
 (`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).

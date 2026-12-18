@@ -8,7 +8,18 @@ import {
   type WalletApiErrorCode,
   type WalletConfig,
   type WalletFeatureName,
+  type WalletWaystoneKeyType,
   type WalletWaystoneLeaf,
+  type WalletWaystoneLiveAccount,
+  type WalletWaystoneLiveAddressRequest,
+  type WalletWaystoneLiveFaucetEntry,
+  type WalletWaystoneLiveInput,
+  type WalletWaystoneLivePayment,
+  type WalletWaystoneLivePrepare,
+  type WalletWaystoneLivePrepareRequest,
+  type WalletWaystoneLiveSubmit,
+  type WalletWaystoneLiveSubmitRequest,
+  type WalletWaystoneLiveUtxo,
   type WalletWaystonePrepare,
   type WalletWaystonePrepareRequest,
   type WalletWaystonePrevout,
@@ -92,13 +103,137 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystoneRequestInvalid',
       'WaystoneRateLimited',
       'WaystoneRegtestUnavailable',
+      'WaystoneNodeUnavailable',
+      'WaystoneAddressMismatch',
+      'WaystoneFaucetLimited',
+      'WaystoneDestinationInvalid',
+      'WaystoneUtxoLocked',
+      'WaystoneInsufficientFunds',
+      'WaystonePrepareExpired',
+      'WaystonePrepareUsed',
+      'WaystoneTransactionMismatch',
+      'WaystoneWitnessInvalid',
     ];
-    expect(codes).toHaveLength(4);
+    expect(codes).toHaveLength(14);
     const config: WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { [feature]: true },
     };
     expect(isWalletFeatureEnabled(config, feature)).toBe(true);
     expect(isWalletFeatureEnabled({ ...config, features: {} }, feature)).toBe(false);
+  });
+});
+
+describe('WalletApi live Waystone regtest path', () => {
+  const keyType: WalletWaystoneKeyType = 'secp521r1';
+  const utxo: WalletWaystoneLiveUtxo = {
+    txid: 'aa'.repeat(32),
+    vout: 0,
+    amountSats: 50000,
+    height: 101,
+    confirmations: 1,
+  };
+  const faucetEntry: WalletWaystoneLiveFaucetEntry = {
+    id: 'f1',
+    status: 'confirmed',
+    txid: 'aa'.repeat(32),
+    blockHash: 'bb'.repeat(32),
+    height: 101,
+    reason: null,
+    createdAt: '2026-12-18T00:00:00.000Z',
+  };
+  const payment: WalletWaystoneLivePayment = {
+    id: 'p1',
+    txid: 'cc'.repeat(32),
+    status: 'rejected',
+    blockHash: null,
+    height: null,
+    reason: 'block-script-verify-flag-failed (Invalid Schnorr signature)',
+    createdAt: '2026-12-18T00:00:00.000Z',
+  };
+  const account: WalletWaystoneLiveAccount = {
+    address: 'bcrt1z',
+    keyType,
+    balanceSats: 50000,
+    utxos: [utxo],
+    faucet: { remaining: 2, nextAt: null, requests: [faucetEntry] },
+    payments: [payment],
+    node: { status: 'ok', height: 101 },
+    explorerUrl: null,
+  };
+
+  async function expectSessionCall(
+    call: (api: WalletApi, token?: string) => Promise<unknown>,
+    answer: unknown,
+    expected: { url: string; method: string; data?: unknown },
+  ) {
+    const mock = createMockHttpClient(answer);
+    const api = new WalletApi(mock);
+    await expect(call(api)).resolves.toBe(answer);
+    expect(lastCall(mock)).toEqual({ ...expected, token: false });
+    api.setSessionToken('wallet-token');
+    await call(api);
+    expect(lastCall(mock).token).toBe('wallet-token');
+    await call(api, 'other');
+    expect(lastCall(mock).token).toBe('other');
+  }
+
+  it('registers the address', async () => {
+    const request: WalletWaystoneLiveAddressRequest = { keyType, publicKey: 'ab'.repeat(66), address: 'bcrt1z' };
+    await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), account, {
+      url: 'wallet/waystone/regtest/live/address',
+      method: 'POST',
+      data: request,
+    });
+    expect(WalletApiUrl.waystoneLiveAddress).toBe('wallet/waystone/regtest/live/address');
+  });
+
+  it('asks the faucet without a body', async () => {
+    await expectSessionCall((api, token) => api.waystoneLiveFaucet(token), account, {
+      url: 'wallet/waystone/regtest/live/faucet',
+      method: 'POST',
+    });
+    expect(WalletApiUrl.waystoneLiveFaucet).toBe('wallet/waystone/regtest/live/faucet');
+  });
+
+  it('reads the account', async () => {
+    await expectSessionCall((api, token) => api.waystoneLiveAccount(token), account, {
+      url: 'wallet/waystone/regtest/live/account',
+      method: 'GET',
+    });
+    expect(WalletApiUrl.waystoneLiveAccount).toBe('wallet/waystone/regtest/live/account');
+  });
+
+  it('prepares a payment', async () => {
+    const request: WalletWaystoneLivePrepareRequest = { destination: 'bcrt1q', amountSats: 10000 };
+    const input: WalletWaystoneLiveInput = { index: 0, leafScript: '4c43a1', controlBlock: 'c3' };
+    const prepared: WalletWaystoneLivePrepare = {
+      prepareId: 'prep-1',
+      unsignedTx: '02',
+      prevouts: [{ amountSats: 50000, scriptPubKey: '5220' }],
+      inputs: [input],
+      hashType: 1,
+      keyVersion: 0xa1,
+      feeSats: 1000,
+      changeSats: 39000,
+      expiresAt: '2026-12-18T00:05:00.000Z',
+    };
+    await expectSessionCall((api, token) => api.waystoneLivePrepare(request, token), prepared, {
+      url: 'wallet/waystone/regtest/live/prepare',
+      method: 'POST',
+      data: request,
+    });
+    expect(WalletApiUrl.waystoneLivePrepare).toBe('wallet/waystone/regtest/live/prepare');
+  });
+
+  it('submits a signed transaction', async () => {
+    const request: WalletWaystoneLiveSubmitRequest = { prepareId: 'prep-1', signedTx: '02' };
+    const submitted: WalletWaystoneLiveSubmit = { paymentId: 'p1', txid: 'cc'.repeat(32), status: 'queued' };
+    await expectSessionCall((api, token) => api.waystoneLiveSubmit(request, token), submitted, {
+      url: 'wallet/waystone/regtest/live/submit',
+      method: 'POST',
+      data: request,
+    });
+    expect(WalletApiUrl.waystoneLiveSubmit).toBe('wallet/waystone/regtest/live/submit');
   });
 });

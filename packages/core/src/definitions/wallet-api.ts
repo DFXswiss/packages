@@ -147,6 +147,12 @@ export const WalletApiUrl = {
   // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
   waystoneRegtestPrepare: 'wallet/waystone/regtest/prepare',
   waystoneRegtestVerify: 'wallet/waystone/regtest/verify',
+  // The live Waystone regtest path (`waystoneRegtest`): disposable demo keys, coins of wallet-api's isolated regtest node.
+  waystoneLiveAddress: 'wallet/waystone/regtest/live/address',
+  waystoneLiveFaucet: 'wallet/waystone/regtest/live/faucet',
+  waystoneLiveAccount: 'wallet/waystone/regtest/live/account',
+  waystoneLivePrepare: 'wallet/waystone/regtest/live/prepare',
+  waystoneLiveSubmit: 'wallet/waystone/regtest/live/submit',
   // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
   dfxLink: 'wallet/dfx-link',
   dfxLinkDelete: 'wallet/dfx-link/delete',
@@ -347,6 +353,17 @@ export type WalletApiErrorCode =
   | 'WaystoneRequestInvalid'
   | 'WaystoneRateLimited'
   | 'WaystoneRegtestUnavailable'
+  // The live Waystone regtest path (`waystoneRegtest`, `/wallet/waystone/regtest/live/*`).
+  | 'WaystoneNodeUnavailable'
+  | 'WaystoneAddressMismatch'
+  | 'WaystoneFaucetLimited'
+  | 'WaystoneDestinationInvalid'
+  | 'WaystoneUtxoLocked'
+  | 'WaystoneInsufficientFunds'
+  | 'WaystonePrepareExpired'
+  | 'WaystonePrepareUsed'
+  | 'WaystoneTransactionMismatch'
+  | 'WaystoneWitnessInvalid'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'
   | 'DfxLinkActive'
@@ -782,6 +799,128 @@ export interface WalletWaystoneVerify {
   error?: string;
   leafVersion?: number;
   merkleRoot?: string;
+}
+
+// --- Live Waystone regtest path (switch `waystoneRegtest`) -------------------------------------------------------
+
+/** The key types of the experimental Waystone demo leaf (leaf version 0xc2; prefix bytes 0xa1 and 0xa3). */
+export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1';
+
+/**
+ * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address of a disposable demo key
+ * (`publicKey`, lower-case hex of the key data without prefix byte) for the account. wallet-api recomputes the address
+ * from key type and key and answers 400 `WaystoneAddressMismatch` when it differs. Answers the account.
+ */
+export interface WalletWaystoneLiveAddressRequest {
+  keyType: WalletWaystoneKeyType;
+  publicKey: string;
+  address: string;
+}
+
+/** One unspent output of the registered address on wallet-api's regtest node. */
+export interface WalletWaystoneLiveUtxo {
+  txid: string;
+  vout: number;
+  amountSats: number;
+  height: number;
+  confirmations: number;
+}
+
+/** One faucet request: queued until wallet-api's node paid and mined it. */
+export interface WalletWaystoneLiveFaucetEntry {
+  id: string;
+  status: string;
+  txid: string | null;
+  blockHash: string | null;
+  height: number | null;
+  reason: string | null;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/** One submitted payment and what wallet-api's node did with it. */
+export interface WalletWaystoneLivePayment {
+  id: string;
+  txid: string;
+  status: 'queued' | 'confirmed' | 'rejected';
+  blockHash: string | null;
+  height: number | null;
+  /** The node's rejection text for `rejected`. */
+  reason: string | null;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/**
+ * `GET /wallet/waystone/regtest/live/account` (bearer), also the answer of `address` and `faucet`: the registered
+ * address (null before `address`), its coins on wallet-api's regtest node, the faucet budget and the payments. `node`
+ * is `unavailable` while the node does not answer; never cached.
+ */
+export interface WalletWaystoneLiveAccount {
+  address: string | null;
+  keyType: WalletWaystoneKeyType | null;
+  balanceSats: number;
+  utxos: WalletWaystoneLiveUtxo[];
+  faucet: {
+    remaining: number;
+    /** ISO 8601; null while a request is possible. */
+    nextAt: string | null;
+    requests: WalletWaystoneLiveFaucetEntry[];
+  };
+  payments: WalletWaystoneLivePayment[];
+  node: { status: 'ok' | 'unavailable'; height: number | null };
+  /** The address page of the regtest explorer, where one is configured. */
+  explorerUrl: string | null;
+}
+
+/**
+ * `POST /wallet/waystone/regtest/live/prepare` (bearer): a payment from the registered address. 400
+ * `WaystoneDestinationInvalid` (not a regtest address), 409 `WaystoneUtxoLocked` and `WaystoneInsufficientFunds`.
+ */
+export interface WalletWaystoneLivePrepareRequest {
+  destination: string;
+  amountSats: number;
+}
+
+/** The control data of one input of a prepared payment: the revealed leaf and its control block (hex). */
+export interface WalletWaystoneLiveInput {
+  index: number;
+  leafScript: string;
+  controlBlock: string;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
+ * each input reveals, hash type 1 (SIGHASH_ALL) and `keyVersion` (the key type's prefix byte) of the signature message,
+ * a fee of 1000 sats and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ */
+export interface WalletWaystoneLivePrepare {
+  prepareId: string;
+  unsignedTx: string;
+  prevouts: WalletWaystonePrevout[];
+  inputs: WalletWaystoneLiveInput[];
+  hashType: 1;
+  keyVersion: number;
+  feeSats: 1000;
+  changeSats: number;
+  expiresAt: string;
+}
+
+/**
+ * `POST /wallet/waystone/regtest/live/submit` (bearer): the signed transaction (hex) of a prepare. 410
+ * `WaystonePrepareExpired`, 409 `WaystonePrepareUsed`, 400 `WaystoneTransactionMismatch` (not the prepared
+ * transaction) and `WaystoneWitnessInvalid` (wallet-api's own check refused a witness), 503 `WaystoneNodeUnavailable`.
+ */
+export interface WalletWaystoneLiveSubmitRequest {
+  prepareId: string;
+  signedTx: string;
+}
+
+/** Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node. */
+export interface WalletWaystoneLiveSubmit {
+  paymentId: string;
+  txid: string;
+  status: 'queued';
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------

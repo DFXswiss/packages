@@ -103,6 +103,12 @@ import {
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
   WalletWaystonePrepare,
   WalletWaystonePrepareRequest,
   WalletWaystoneVerify,
@@ -603,6 +609,40 @@ export class WalletApi {
   /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
   async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
+  }
+
+  /** Registers the device's P2MR address of a disposable demo key on the live regtest path; answers the account. */
+  async waystoneLiveAddress(
+    request: WalletWaystoneLiveAddressRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }, token);
+  }
+
+  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the account. */
+  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }, token);
+  }
+
+  /** The registered address, its coins on the regtest node, the faucet budget and the payments. */
+  async waystoneLiveAccount(token?: string): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }, token);
+  }
+
+  /** Prepares a payment from the registered address; the device checks and signs it. */
+  async waystoneLivePrepare(
+    request: WalletWaystoneLivePrepareRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLivePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }, token);
+  }
+
+  /** Submits the signed transaction of a prepare to wallet-api's regtest node. */
+  async waystoneLiveSubmit(
+    request: WalletWaystoneLiveSubmitRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveSubmit> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------
