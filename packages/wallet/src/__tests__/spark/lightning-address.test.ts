@@ -26,6 +26,8 @@ const NOW_MS = NOW_S * 1000;
 const OWN = vectors.vectors[0];
 const OTHER = vectors.vectors[1];
 const OTHER_DOMAIN = vectors.vectors[4];
+/** The identity of `OWN` on the DEV domain. */
+const DEV_OWN = vectors.vectors[8];
 const DOMAIN = OWN.domain;
 const NAME = OWN.name;
 const IDENTITY = OWN.identityPublicKey;
@@ -49,6 +51,8 @@ describe('Lightning address: name derivation v1 (section 5)', () => {
   it('gives one identity a different name on every domain', () => {
     expect(OWN.identityPublicKey).toBe(OTHER_DOMAIN.identityPublicKey);
     expect(OWN.name).not.toBe(OTHER_DOMAIN.name);
+    expect(DEV_OWN).toMatchObject({ domain: 'dev.dfx.swiss', identityPublicKey: OWN.identityPublicKey });
+    expect(DEV_OWN.name).not.toBe(OWN.name);
   });
 
   it('reads the domain and the identity in lower case', () => {
@@ -83,8 +87,17 @@ describe('Lightning address: name derivation v1 (section 5)', () => {
   });
 
   it('pins the address domain per environment in the client', () => {
-    expect(LIGHTNING_ADDRESS_DOMAINS).toEqual({ prd: 'dfx.swiss', dev: null, stg: null, loc: null });
+    expect(LIGHTNING_ADDRESS_DOMAINS).toEqual({ prd: 'dfx.swiss', dev: 'dev.dfx.swiss', stg: null, loc: null });
     expect(Object.isFrozen(LIGHTNING_ADDRESS_DOMAINS)).toBe(true);
+  });
+
+  it('has known-answer vectors for every identity on every pinned domain', () => {
+    const identities = new Set(vectors.vectors.map((vector) => vector.identityPublicKey));
+    for (const domain of Object.values(LIGHTNING_ADDRESS_DOMAINS)) {
+      if (domain === null) continue;
+      const onDomain = vectors.vectors.filter((vector) => vector.domain === domain);
+      expect(new Set(onDomain.map((vector) => vector.identityPublicKey))).toEqual(identities);
+    }
   });
 });
 
@@ -138,6 +151,22 @@ describe('Lightning address: the register message (section 4)', () => {
     ['an empty timestamp', fields({ 5: '' }), 'message-timestamp'],
   ])('refuses a register with %s', (_label, text, reason) => {
     expect(check(text)).toBe(reason);
+  });
+
+  it('accepts the register only for the pinned domain of its environment', () => {
+    const prd = { domain: LIGHTNING_ADDRESS_DOMAINS.prd as string, name: OWN.name };
+    const dev = { domain: LIGHTNING_ADDRESS_DOMAINS.dev as string, name: DEV_OWN.name };
+    expect(prd.domain).toBe('dfx.swiss');
+    expect(dev.domain).toBe('dev.dfx.swiss');
+    const registerOf = (own: typeof prd) => bytes(lightningAddressRegisterMessage({ ...own, timestamp: NOW_S }));
+    for (const [own, other] of [
+      [prd, dev],
+      [dev, prd],
+    ]) {
+      expect(checkLightningAddressRegister(registerOf(own), own, NOW_MS)).toBeUndefined();
+      // The register of the other environment, with its own name and description, is refused for its domain.
+      expect(checkLightningAddressRegister(registerOf(other), own, NOW_MS)).toBe('message-domain');
+    }
   });
 
   it('refuses every timestamp against a clock that is no finite number', () => {

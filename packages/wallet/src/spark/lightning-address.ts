@@ -16,7 +16,7 @@ import type { WalletEnv } from '../config/environment';
  */
 export const LIGHTNING_ADDRESS_DOMAINS: Readonly<Record<WalletEnv, string | null>> = Object.freeze({
   prd: 'dfx.swiss',
-  dev: null,
+  dev: 'dev.dfx.swiss',
   stg: null,
   loc: null,
 });
