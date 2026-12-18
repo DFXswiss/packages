@@ -1,5 +1,6 @@
 // EXPERIMENTAL Waystone regtest harness: the scenario (see README.md). It talks only to the local node that run.sh
 // started (127.0.0.1, cookie auth) and refuses any chain other than regtest. Keys are synthetic CSPRNG keys of this run.
+// Every expectation is asserted: the process exits non-zero as soon as one does not hold.
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -7,6 +8,7 @@ import { createHash } from 'node:crypto';
 const require = createRequire(import.meta.url);
 const w = require('../../dist/index.js'); // @dfx.swiss/waystone, built by run.sh
 const { schnorr } = require('@noble/curves/secp256k1');
+const { p521 } = require('@noble/curves/p521');
 
 const { RPC_PORT, DATADIR, EVIDENCE, PHASE } = process.env;
 const cookie = readFileSync(`${DATADIR}/regtest/.cookie`, 'utf8').trim();
@@ -26,6 +28,10 @@ async function rpc(method, params = []) {
   return body.result;
 }
 
+function must(condition, what) {
+  if (!condition) throw new Error(`harness expectation failed: ${what}`);
+}
+
 const hex = w.bytesToHex;
 const unhex = w.hexToBytes;
 const sha256d = (bytes) => createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest();
@@ -36,6 +42,25 @@ const u32 = (n) => {
   b.writeUInt32LE(n >>> 0);
   return b;
 };
+const bytes66 = (n) => Uint8Array.from(Buffer.from(n.toString(16).padStart(132, '0'), 'hex'));
+const toBig = (bytes) => BigInt(`0x${hex(bytes) || '0'}`);
+
+/** The node's rejection text of a script error (Core's ScriptErrorString). */
+const REASON = {
+  empty: 'Witness program was passed an empty witness',
+  mismatch: 'Witness program hash mismatch',
+  controlSize: 'Invalid Taproot control block size',
+  badOpcode: 'Opcode missing or not understood',
+  cleanStack: 'Stack size must be exactly one after execution',
+  evalFalse: 'Script evaluated without error but finished with a false/empty top stack element',
+  pubkeyVersion: 'Public key version reserved for soft-fork upgrades',
+  pubkeyType: 'Public key is neither compressed or uncompressed',
+  sigSize: 'Invalid Schnorr signature size',
+  sigHashType: 'Invalid Schnorr signature hash type',
+  sig: 'Invalid Schnorr signature',
+  leafVersion: 'Taproot version reserved for soft-fork upgrades',
+};
+const blockReason = (reason) => `block-script-verify-flag-failed (${reason})`;
 
 function merkle(hashes) {
   let level = hashes;
@@ -63,12 +88,14 @@ function scriptNum(n) {
 /**
  * A block on the current tip with exactly `txs` after a coinbase we build: BIP34 height, witness commitment over the
  * wtxids, merkle root over the txids, proof of work against the regtest target. The same construction serves the
- * valid and the invalid spend, so a rejection can only come from the spend itself.
+ * valid and the invalid spends, so a rejection can only come from the spend itself.
  */
 async function buildBlock(txs, minerScript, fees) {
   const gbt = await rpc('getblocktemplate', [{ rules: ['segwit'] }]);
   const marker = new TextEncoder().encode('dfx-waystone-harness');
-  const coinbaseNoWitness = {
+  const wtxids = [new Uint8Array(32), ...txs.map((tx) => sha256d(w.serializeRawTx(tx)))];
+  const commitment = sha256d(concat(merkle(wtxids), new Uint8Array(32)));
+  const coinbase = {
     version: 2,
     inputs: [
       {
@@ -76,21 +103,14 @@ async function buildBlock(txs, minerScript, fees) {
         vout: 0xffffffff,
         scriptSig: concat(scriptNum(gbt.height), [marker.length], marker),
         sequence: 0xffffffff,
-        witness: [],
+        witness: [new Uint8Array(32)],
       },
     ],
-    outputs: [],
+    outputs: [
+      { amount: BigInt(gbt.coinbasevalue) + fees, script: minerScript },
+      { amount: 0n, script: concat([0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed], commitment) },
+    ],
     lockTime: 0,
-  };
-  const wtxids = [new Uint8Array(32), ...txs.map((tx) => sha256d(w.serializeRawTx(tx)))];
-  const commitment = sha256d(concat(merkle(wtxids), new Uint8Array(32)));
-  coinbaseNoWitness.outputs = [
-    { amount: BigInt(gbt.coinbasevalue) + fees, script: minerScript },
-    { amount: 0n, script: concat([0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed], commitment) },
-  ];
-  const coinbase = {
-    ...coinbaseNoWitness,
-    inputs: [{ ...coinbaseNoWitness.inputs[0], witness: [new Uint8Array(32)] }],
   };
   const txids = [coinbase, ...txs].map((tx) => sha256d(w.serializeRawTx(tx, false)));
   const target = BigInt(`0x${gbt.target}`);
@@ -110,10 +130,61 @@ async function buildBlock(txs, minerScript, fees) {
   }
 }
 
+async function fund(spk) {
+  const block = await buildBlock([], spk, 0n);
+  const result = await rpc('submitblock', [block.hex]);
+  must(result === null, `funding block accepted (got ${result})`);
+  const coinbase = (await rpc('getblock', [block.hash, 2])).tx[0];
+  return {
+    txid: coinbase.txid,
+    vout: 0,
+    amount: BigInt(Math.round(coinbase.vout[0].value * 1e8)),
+    height: block.height,
+    spk,
+  };
+}
+
+/** A transaction spending `coins` (in order) to one output; witnesses are set by the caller. */
+function txOf(coins, outputScript) {
+  const total = coins.reduce((sum, coin) => sum + coin.amount, 0n);
+  return {
+    version: 2,
+    inputs: coins.map((coin) => ({
+      txid: reverse(unhex(coin.txid)),
+      vout: coin.vout,
+      scriptSig: new Uint8Array(0),
+      sequence: 0xfffffffd,
+      witness: [],
+    })),
+    outputs: [{ amount: total - 10_000n, script: outputScript }],
+    lockTime: 0,
+  };
+}
+const prevoutsOf = (coins) => coins.map((coin) => ({ amount: coin.amount, script: coin.spk }));
+const withWitness = (tx, index, witness) => ({
+  ...tx,
+  inputs: tx.inputs.map((input, i) => (i === index ? { ...input, witness } : input)),
+});
+
+/** Submits a block with `tx`; returns the node's verdict and checks that a rejected block did not become the tip. */
+async function submit(tx, minerScript) {
+  const block = await buildBlock([tx], minerScript, 10_000n);
+  const result = await rpc('submitblock', [block.hex]);
+  const tip = await rpc('getbestblockhash');
+  const tips = await rpc('getchaintips');
+  const status = tips.find((t) => t.hash === block.hash)?.status ?? null;
+  if (result !== null)
+    must(tip !== block.hash && status === 'invalid', `rejected block ${block.hash} is no tip and marked invalid`);
+  else must(tip === block.hash, `accepted block ${block.hash} is the tip`);
+  return { blockHash: block.hash, height: block.height, submitblock: result, chainTipStatus: status };
+}
+
+const summary = ({ valid, error, leafVersion }) => ({ valid, error, leafVersion });
+
 /** The three key types the node enforces: the BIP-360 leaf and the two EXPERIMENTAL demo leaves. */
 function makeCase(kind) {
   const k1 = schnorr.utils.randomPrivateKey();
-  const p521 = w.p521DemoRandomSecretKey();
+  const p521Secret = w.p521DemoRandomSecretKey();
   let script, leafVersion, hashType, keyVersion, sign, check;
   if (kind === 'bip360-secp256k1') {
     script = w.checksigLeafScript(schnorr.getPublicKey(k1));
@@ -125,13 +196,15 @@ function makeCase(kind) {
   } else {
     const info = w.WAYSTONE_DEMO_KEY_TYPES[kind];
     const pub =
-      kind === 'secp521r1' ? w.p521DemoPublicKey(p521) : concat(schnorr.getPublicKey(k1), w.p521DemoPublicKey(p521));
+      kind === 'secp521r1'
+        ? w.p521DemoPublicKey(p521Secret)
+        : concat(schnorr.getPublicKey(k1), w.p521DemoPublicKey(p521Secret));
     script = w.waystoneDemoLeafScript(kind, pub);
     leafVersion = w.WAYSTONE_DEMO_LEAF_VERSION;
     hashType = w.WAYSTONE_DEMO_HASH_TYPE;
     keyVersion = info.flag;
     sign = (sighash) => {
-      const p = w.p521DemoSign(sighash, p521);
+      const p = w.p521DemoSign(sighash, p521Secret);
       return concat(kind === 'secp521r1' ? p : concat(schnorr.sign(sighash, k1), p), [hashType]);
     };
     check = w.checkWaystoneDemoInput;
@@ -152,82 +225,312 @@ function makeCase(kind) {
   };
 }
 
-function spendOf(c, funding) {
-  const tx = {
-    version: 2,
-    inputs: [
-      {
-        txid: reverse(unhex(funding.txid)),
-        vout: funding.vout,
-        scriptSig: new Uint8Array(0),
-        sequence: 0xfffffffd,
-        witness: [],
-      },
-    ],
-    outputs: [{ amount: funding.amount - 10_000n, script: c.spk }],
-    lockTime: 0,
+/** Phase "enforced", part 1: per key type a valid spend is mined and tampered signatures are rejected by consensus. */
+async function keyTypeCases(minerSpk) {
+  const cases = ['bip360-secp256k1', 'secp521r1', 'secp256k1+secp521r1'].map(makeCase);
+  const funded = [];
+  for (const c of cases) funded.push(await fund(c.spk));
+  await rpc('generatetoaddress', [
+    100,
+    w.p2mrAddress(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot, 'regtest'),
+  ]);
+  const records = [];
+  for (const [index, c] of cases.entries()) {
+    const coin = funded[index];
+    const tx = txOf([coin], c.spk);
+    const prevouts = prevoutsOf([coin]);
+    const leaf = c.tree.leaves[0];
+    const sighash = w.p2mrSigHash({
+      tx,
+      inputIndex: 0,
+      prevouts,
+      hashType: c.hashType,
+      keyVersion: c.keyVersion,
+      leafHash: leaf.leafHash,
+    });
+    const signature = c.sign(sighash);
+    const flip = (i) => {
+      const copy = signature.slice();
+      copy[i] ^= 0x01;
+      return copy;
+    };
+    const valid = withWitness(tx, 0, [signature, leaf.script, leaf.controlBlock]);
+    const tampered = withWitness(tx, 0, [
+      flip(c.hashType === 0 ? signature.length - 1 : signature.length - 2),
+      leaf.script,
+      leaf.controlBlock,
+    ]);
+    const record = {
+      kind: c.kind,
+      address: c.address,
+      funding: { ...coin, amount: String(coin.amount), spk: undefined },
+    };
+    record.local = { valid: summary(c.check(valid, 0, prevouts)), tampered: summary(c.check(tampered, 0, prevouts)) };
+    must(record.local.valid.valid === true && record.local.tampered.valid === false, `${c.kind}: package verdicts`);
+    record.mempoolPolicyValid = (await rpc('testmempoolaccept', [[hex(w.serializeRawTx(valid))]]))[0];
+    try {
+      await rpc('generateblock', [
+        w.p2mrAddress(c.tree.merkleRoot, 'regtest'),
+        [hex(w.serializeRawTx(tampered))],
+        false,
+      ]);
+      record.generateblockTampered = 'ACCEPTED';
+    } catch (error) {
+      record.generateblockTampered = error.rpc?.message ?? String(error);
+    }
+    must(
+      record.generateblockTampered.includes(blockReason(REASON.sig)),
+      `${c.kind}: generateblock refuses the tampered spend`,
+    );
+    record.tamperedBlock = await submit(tampered, minerSpk);
+    must(record.tamperedBlock.submitblock === blockReason(REASON.sig), `${c.kind}: tampered block rejected`);
+    if (c.kind === 'secp256k1+secp521r1') {
+      record.tamperedK1Block = await submit(withWitness(tx, 0, [flip(0), leaf.script, leaf.controlBlock]), minerSpk);
+      must(
+        record.tamperedK1Block.submitblock === blockReason(REASON.sig),
+        `${c.kind}: secp256k1 half tampered rejected`,
+      );
+    }
+    record.validBlock = await submit(valid, minerSpk);
+    must(record.validBlock.submitblock === null, `${c.kind}: valid block accepted`);
+    const mined = await rpc('getblock', [record.validBlock.blockHash, 2]);
+    const spendTxid = hex(reverse(sha256d(w.serializeRawTx(valid, false))));
+    record.validBlock.spendTxid = spendTxid;
+    record.validBlock.confirmations = mined.confirmations;
+    record.validBlock.inBlock = mined.tx.some((t) => t.txid === spendTxid);
+    record.validBlock.spentOutputGone = (await rpc('gettxout', [coin.txid, 0])) === null;
+    record.validBlock.newOutputValue = (await rpc('gettxout', [spendTxid, 0]))?.value ?? null;
+    must(record.validBlock.inBlock && record.validBlock.confirmations >= 1, `${c.kind}: spend confirmed`);
+    must(record.validBlock.spentOutputGone && record.validBlock.newOutputValue !== null, `${c.kind}: UTXO set updated`);
+    records.push(record);
+  }
+  return records;
+}
+
+/**
+ * Phase "enforced", part 2: one tree whose leaves reach every rejection branch of the patch. For each case the node's
+ * verdict is compared with the package's (`checkWaystoneDemoInput` for 0xc2 and the structure, `checkP2mrInput` for
+ * 0xc0). The one expected difference is a 0xc0 leaf other than `<key> OP_CHECKSIG`: the node runs it as BIP-342
+ * tapscript, the package refuses to judge it.
+ */
+async function branchCases(minerSpk) {
+  const k1 = schnorr.utils.randomPrivateKey();
+  const secret = w.p521DemoRandomSecretKey();
+  const P = w.p521DemoPublicKey(secret);
+  const n = p521.CURVE.n;
+  const G = p521.ProjectivePoint.BASE;
+  const dPrime = toBig(secret);
+  const d = (G.multiply(dPrime).toAffine().y & 1n) === 0n ? dPrime : n - dPrime;
+  let notOnCurve = 1n;
+  for (; ; notOnCurve++) {
+    try {
+      p521.ProjectivePoint.fromHex(concat([0x02], bytes66(notOnCurve)));
+    } catch {
+      break;
+    }
+  }
+  const push = (data) => (data.length <= 75 ? concat([data.length], data) : concat([0x4c, data.length], data));
+  const leafSet = {
+    good: { script: w.waystoneDemoLeafScript('secp521r1', P), leafVersion: 0xc2 },
+    noTemplate: { script: Uint8Array.of(0x51), leafVersion: 0xc2 },
+    unknownFlag: { script: concat(push(concat([0xa5], P)), [0xac]), leafVersion: 0xc2 },
+    shortKey: { script: concat(push(concat([0xa1], new Uint8Array(32).fill(7))), [0xac]), leafVersion: 0xc2 },
+    keyNotOnCurve: { script: concat(push(concat([0xa1], bytes66(notOnCurve))), [0xac]), leafVersion: 0xc2 },
+    leafC4: { script: Uint8Array.of(0x51), leafVersion: 0xc4 },
+    tapscriptTrue: { script: Uint8Array.of(0x51), leafVersion: 0xc0 },
+    checksig: { script: w.checksigLeafScript(schnorr.getPublicKey(k1)), leafVersion: 0xc0 },
+    extraByte: { script: concat(push(concat([0xa1], P)), [0xac, 0xac]), leafVersion: 0xc2 },
+    emptyKey: { script: Uint8Array.of(0x4c, 0x00, 0xac), leafVersion: 0xc2 },
+    keyTooLarge: { script: concat(push(concat([0xa1], new Uint8Array(66).fill(0xff))), [0xac]), leafVersion: 0xc2 },
   };
-  const prevouts = [{ amount: funding.amount, script: c.spk }];
-  const leaf = c.tree.leaves[0];
-  const sighash = w.p2mrSigHash({
+  const L = leafSet;
+  const tree = w.p2mrTree([
+    [
+      [L.good, L.noTemplate],
+      [L.unknownFlag, L.shortKey],
+    ],
+    [
+      [
+        [L.keyNotOnCurve, L.leafC4],
+        [L.tapscriptTrue, L.checksig],
+      ],
+      [[L.extraByte, L.emptyKey], L.keyTooLarge],
+    ],
+  ]);
+  const leafOf = (input) =>
+    tree.leaves.find(
+      (leaf) => w.bytesToHex(leaf.script) === w.bytesToHex(input.script) && leaf.leafVersion === input.leafVersion,
+    );
+  const spk = w.p2mrScriptPubKey(tree.merkleRoot);
+  const coins = [];
+  for (let i = 0; i < 3; i++) coins.push(await fund(spk));
+  await rpc('generatetoaddress', [
+    100,
+    w.p2mrAddress(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot, 'regtest'),
+  ]);
+
+  // Spends of coin 0 (never spent): every rejection branch.
+  const tx = txOf([coins[0]], spk);
+  const prevouts = prevoutsOf([coins[0]]);
+  const good = leafOf(L.good);
+  const sighashA1 = w.p2mrSigHash({
     tx,
     inputIndex: 0,
     prevouts,
-    hashType: c.hashType,
-    keyVersion: c.keyVersion,
-    leafHash: leaf.leafHash,
+    hashType: 0x01,
+    keyVersion: 0xa1,
+    leafHash: good.leafHash,
   });
-  const signature = c.sign(sighash);
-  const withWitness = (sig) => ({
-    ...tx,
-    inputs: [{ ...tx.inputs[0], witness: [sig, leaf.script, leaf.controlBlock] }],
-  });
-  const flip = (index) => {
-    const copy = signature.slice();
-    copy[index] ^= 0x01;
+  const sigData = w.p521DemoSign(sighashA1, secret);
+  const sig = concat(sigData, [0x01]);
+  const r = toBig(sigData) >> 521n;
+  const s = toBig(sigData) & ((1n << 521n) - 1n);
+  const challenge = (rValue) => {
+    const tag = createHash('sha256').update('WaystoneDemo/P521/challenge').digest();
+    const digest = createHash('shake256', { outputLength: 98 })
+      .update(concat(tag, tag, bytes66(rValue), P, sighashA1))
+      .digest();
+    return toBig(digest) % n;
+  };
+  const rInf = G.multiply(5n).toAffine().x;
+  let k = 7n;
+  while ((G.multiply(k).toAffine().y & 1n) === 0n) k++;
+  const rOdd = G.multiply(k).toAffine().x;
+  // r || s packed into 131 bytes as p521DemoSign does, followed by SIGHASH_ALL.
+  const packed = (rValue, sValue) =>
+    concat(Buffer.from(((rValue << 521n) | sValue).toString(16).padStart(262, '0'), 'hex'), [0x01]);
+  const cb = good.controlBlock;
+  const flipped = (bytes, i, mask = 0x01) => {
+    const copy = bytes.slice();
+    copy[i] ^= mask;
     return copy;
   };
-  // The last secp521r1 signature byte sits right before the hash type; for the plain BIP-340 case it is the last byte.
-  const tamperedIndex = c.hashType === 0x00 ? signature.length - 1 : signature.length - 2;
-  return {
-    valid: withWitness(signature),
-    tampered: withWitness(flip(tamperedIndex)),
-    tamperedK1: c.kind === 'secp256k1+secp521r1' ? withWitness(flip(0)) : undefined,
-    prevouts,
-  };
-}
+  const W = (leaf, stack) => [...stack, leafOf(leaf).script, leafOf(leaf).controlBlock];
+  const matrix = [
+    ['empty witness', [], REASON.empty],
+    ['one witness element', [cb], REASON.mismatch],
+    ['two elements ending in an annex', [good.script, Uint8Array.of(0x50, 0x01)], REASON.mismatch],
+    ['control block of 34 bytes', [sig, good.script, concat(cb, [0x00])], REASON.controlSize],
+    ['control byte with the low bit 0', [sig, good.script, flipped(cb, 0)], REASON.controlSize],
+    ['tampered Merkle path', [sig, good.script, flipped(cb, 1)], REASON.mismatch],
+    ['0xc2 script without the template', W(L.noTemplate, [sig]), REASON.badOpcode],
+    ['0xc2 template with a trailing byte', W(L.extraByte, [sig]), REASON.badOpcode],
+    ['two stack elements', W(L.good, [sig, sig]), REASON.cleanStack],
+    ['empty signature', W(L.good, [new Uint8Array(0)]), REASON.evalFalse],
+    ['unknown prefix byte 0xa5', W(L.unknownFlag, [sig]), REASON.pubkeyVersion],
+    ['key of the wrong length for 0xa1', W(L.shortKey, [sig]), REASON.pubkeyVersion],
+    ['empty prefixed key (OP_PUSHDATA1 0)', W(L.emptyKey, [sig]), REASON.pubkeyType],
+    ['signature one byte short', W(L.good, [concat(sigData.subarray(1), [0x01])]), REASON.sigSize],
+    ['SIGHASH_DEFAULT byte', W(L.good, [concat(sigData, [0x00])]), REASON.sigHashType],
+    ['undefined hash type 0x04', W(L.good, [concat(sigData, [0x04])]), REASON.sigHashType],
+    ['tampered secp521r1 signature', W(L.good, [flipped(sig, 129)]), REASON.sig],
+    ['packed signature above 1042 bits', W(L.good, [flipped(sig, 0, 0x80)]), REASON.sig],
+    ['r not below p', W(L.good, [packed(p521.CURVE.Fp.ORDER, s)]), REASON.sig],
+    ['s not below n', W(L.good, [packed(r, n)]), REASON.sig],
+    ['R at infinity', W(L.good, [packed(rInf, (challenge(rInf) * d) % n)]), REASON.sig],
+    ['R with odd y', W(L.good, [packed(rOdd, (k + challenge(rOdd) * d) % n)]), REASON.sig],
+    ['key x not on the curve', W(L.keyNotOnCurve, [sig]), REASON.sig],
+    ['key x not below p', W(L.keyTooLarge, [sig]), REASON.sig],
+    ['leaf version 0xc4', W(L.leafC4, []), REASON.leafVersion],
+  ];
+  const results = [];
+  for (const [name, witness, reason] of matrix) {
+    const spend = withWitness(tx, 0, witness);
+    const pkg = summary(w.checkWaystoneDemoInput(spend, 0, prevouts));
+    const node = await submit(spend, minerSpk);
+    must(node.submitblock === blockReason(reason), `${name}: node reason ${node.submitblock}, expected ${reason}`);
+    must(pkg.valid === false, `${name}: the package refuses it too (${JSON.stringify(pkg)})`);
+    results.push({ name, node: node.submitblock, chainTipStatus: node.chainTipStatus, package: pkg });
+  }
 
-async function fund(c, minerScript) {
-  const block = await buildBlock([], c.spk, 0n);
-  const result = await rpc('submitblock', [block.hex]);
-  if (result !== null) throw new Error(`funding block refused: ${result}`);
-  const coinbase = (await rpc('getblock', [block.hash, 2])).tx[0];
-  return {
-    txid: coinbase.txid,
-    vout: 0,
-    amount: BigInt(Math.round(coinbase.vout[0].value * 1e8)),
-    height: block.height,
-  };
-}
+  // Coins 1 and 2: SIGHASH_SINGLE without an output at the input's index (input 1 of 2, one output).
+  const two = txOf([coins[1], coins[2]], spk);
+  const twoPrevouts = prevoutsOf([coins[1], coins[2]]);
+  const twoSighash = w.p2mrSigHash({
+    tx: two,
+    inputIndex: 0,
+    prevouts: twoPrevouts,
+    hashType: 0x01,
+    keyVersion: 0xa1,
+    leafHash: good.leafHash,
+  });
+  const single = withWitness(
+    withWitness(two, 0, W(L.good, [concat(w.p521DemoSign(twoSighash, secret), [0x01])])),
+    1,
+    W(L.good, [concat(w.p521DemoSign(twoSighash, secret), [0x03])]),
+  );
+  const singlePkg = summary(w.checkWaystoneDemoInput(single, 1, twoPrevouts));
+  const singleNode = await submit(single, minerSpk);
+  must(
+    singleNode.submitblock === blockReason(REASON.sigHashType),
+    `SIGHASH_SINGLE without output: ${singleNode.submitblock}`,
+  );
+  must(singlePkg.valid === false && singlePkg.error === 'invalid-hash-type', 'SIGHASH_SINGLE without output: package');
+  results.push({
+    name: 'SIGHASH_SINGLE without an output (input 1 of 2)',
+    node: singleNode.submitblock,
+    chainTipStatus: singleNode.chainTipStatus,
+    package: singlePkg,
+  });
 
-async function rejection(tx, minerScript, fees) {
-  const block = await buildBlock([tx], minerScript, fees);
-  const result = await rpc('submitblock', [block.hex]);
-  const tip = await rpc('getbestblockhash');
-  const tips = await rpc('getchaintips');
-  return {
-    blockHash: block.hash,
-    submitblock: result,
-    tipUnchanged: tip !== block.hash,
-    chainTip: tips.find((t) => t.hash === block.hash) ?? null,
-  };
+  // Coin 1: a 0xc0 leaf that is not `<key> OP_CHECKSIG` (OP_TRUE). Valid BIP-342 tapscript, so the node mines it; the
+  // package refuses to judge it (expected difference).
+  const trueSpend = withWitness(txOf([coins[1]], spk), 0, W(L.tapscriptTrue, []));
+  const truePkg = summary(w.checkP2mrInput(trueSpend, 0, prevoutsOf([coins[1]])));
+  const trueNode = await submit(trueSpend, minerSpk);
+  must(trueNode.submitblock === null, '0xc0 OP_TRUE leaf mined (BIP-342)');
+  must(
+    truePkg.valid === false && truePkg.error === 'unsupported-script',
+    '0xc0 OP_TRUE leaf: package refuses to judge it',
+  );
+  results.push({
+    name: '0xc0 OP_TRUE leaf (expected difference)',
+    node: 'accepted',
+    height: trueNode.height,
+    package: truePkg,
+  });
+
+  // Coin 2: a valid BIP-340 spend with an annex (covered by the signature).
+  const annex = Uint8Array.of(0x50, 0xd5, 0xf0);
+  const annexTx = txOf([coins[2]], spk);
+  const annexPrevouts = prevoutsOf([coins[2]]);
+  const checksigLeaf = leafOf(L.checksig);
+  const annexSighash = w.p2mrSigHash({
+    tx: annexTx,
+    inputIndex: 0,
+    prevouts: annexPrevouts,
+    hashType: 0x00,
+    keyVersion: 0x00,
+    leafHash: checksigLeaf.leafHash,
+    annex,
+  });
+  const annexSpend = withWitness(annexTx, 0, [
+    schnorr.sign(annexSighash, k1),
+    checksigLeaf.script,
+    checksigLeaf.controlBlock,
+    annex,
+  ]);
+  const annexPkg = summary(w.checkP2mrInput(annexSpend, 0, annexPrevouts));
+  const annexNode = await submit(annexSpend, minerSpk);
+  must(
+    annexNode.submitblock === null && annexPkg.valid === true,
+    'valid spend with an annex: node and package accept it',
+  );
+  results.push({
+    name: 'valid BIP-340 spend with an annex',
+    node: 'accepted',
+    height: annexNode.height,
+    package: annexPkg,
+  });
+  return results;
 }
 
 async function main() {
   const chain = await rpc('getblockchaininfo');
-  if (chain.chain !== 'regtest') throw new Error(`refusing chain ${chain.chain}`);
+  must(chain.chain === 'regtest', `chain is regtest (got ${chain.chain})`);
   const network = await rpc('getnetworkinfo');
-  const minerCase = makeCase('bip360-secp256k1');
+  must(network.connections === 0, 'the node has no peer');
+  const minerSpk = w.p2mrScriptPubKey(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot);
   const evidence = {
     label: 'EXPERIMENTAL Waystone demo rules on an isolated regtest node; not Bitcoin consensus, not interoperable',
     phase: PHASE,
@@ -236,69 +539,34 @@ async function main() {
       version: network.version,
       chain: chain.chain,
       connections: network.connections,
-      localservices: network.localservicesnames,
     },
-    cases: [],
   };
-
   if (PHASE === 'enforced') {
-    const cases = ['bip360-secp256k1', 'secp521r1', 'secp256k1+secp521r1'].map(makeCase);
-    const funded = [];
-    for (const c of cases) funded.push(await fund(c, minerCase.spk));
-    await rpc('generatetoaddress', [100, minerCase.address]); // coinbase maturity
-    for (const [index, c] of cases.entries()) {
-      const s = spendOf(c, funded[index]);
-      const summary = ({ valid, error, leafVersion }) => ({ valid, error, leafVersion });
-      const local = {
-        valid: summary(c.check(s.valid, 0, s.prevouts)),
-        tampered: summary(c.check(s.tampered, 0, s.prevouts)),
-      };
-      const record = {
-        kind: c.kind,
-        address: c.address,
-        funding: { ...funded[index], amount: String(funded[index].amount) },
-        local,
-      };
-      record.mempoolPolicyValid = (await rpc('testmempoolaccept', [[hex(w.serializeRawTx(s.valid))]]))[0];
-      // generateblock validates the block with TestBlockValidity (consensus) without the mempool.
-      try {
-        await rpc('generateblock', [minerCase.address, [hex(w.serializeRawTx(s.tampered))], false]);
-        record.generateblockTampered = 'ACCEPTED (unexpected)';
-      } catch (error) {
-        record.generateblockTampered = error.rpc?.message ?? String(error);
-      }
-      record.tamperedBlock = await rejection(s.tampered, minerCase.spk, 10_000n);
-      if (s.tamperedK1) record.tamperedK1Block = await rejection(s.tamperedK1, minerCase.spk, 10_000n);
-      const block = await buildBlock([s.valid], minerCase.spk, 10_000n);
-      record.validBlock = {
-        blockHash: block.hash,
-        height: block.height,
-        submitblock: await rpc('submitblock', [block.hex]),
-      };
-      const mined = await rpc('getblock', [block.hash, 2]);
-      const spendTxid = hex(reverse(sha256d(w.serializeRawTx(s.valid, false))));
-      record.validBlock.confirmations = mined.confirmations;
-      record.validBlock.spendTxid = spendTxid;
-      record.validBlock.inBlock = mined.tx.some((tx) => tx.txid === spendTxid);
-      record.validBlock.spentOutputGone = (await rpc('gettxout', [funded[index].txid, 0])) === null;
-      record.validBlock.newOutput = await rpc('gettxout', [spendTxid, 0]);
-      evidence.cases.push(record);
-    }
+    evidence.keyTypes = await keyTypeCases(minerSpk);
+    evidence.branches = await branchCases(minerSpk);
   } else {
     // Contrast: the same binary WITHOUT -waystoneexperimental treats witness v2 as anyone-can-spend (vanilla rule).
     const c = makeCase('secp521r1');
-    const funding = await fund(c, minerCase.spk);
-    await rpc('generatetoaddress', [100, minerCase.address]);
-    const s = spendOf(c, funding);
-    const block = await buildBlock([s.tampered], minerCase.spk, 10_000n);
-    evidence.cases.push({
-      kind: c.kind,
-      note: 'tampered signature submitted to the node WITHOUT the experimental rules',
-      submitblock: await rpc('submitblock', [block.hex]),
-      acceptedAsTip: (await rpc('getbestblockhash')) === block.hash,
+    const coin = await fund(c.spk);
+    await rpc('generatetoaddress', [100, w.p2mrAddress(c.tree.merkleRoot, 'regtest')]);
+    const tx = txOf([coin], c.spk);
+    const leaf = c.tree.leaves[0];
+    const sighash = w.p2mrSigHash({
+      tx,
+      inputIndex: 0,
+      prevouts: prevoutsOf([coin]),
+      hashType: c.hashType,
+      keyVersion: c.keyVersion,
+      leafHash: leaf.leafHash,
     });
+    const signature = c.sign(sighash);
+    signature[signature.length - 2] ^= 0x01;
+    const result = await submit(withWitness(tx, 0, [signature, leaf.script, leaf.controlBlock]), minerSpk);
+    must(result.submitblock === null, 'vanilla rules accept the tampered witness v2 spend (anyone-can-spend)');
+    evidence.vanilla = { kind: c.kind, note: 'tampered signature, node WITHOUT the experimental rules', ...result };
   }
   evidence.height = await rpc('getblockcount');
+  evidence.passed = true;
   writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2));
   console.log(JSON.stringify(evidence, null, 2));
 }
