@@ -93,7 +93,19 @@ test('nginx: loopback only, no node RPC, no DFX service, no faucet; every fundin
     assert.match(bodyOf(locationFor(path)), /^location ~ [^{]*\{ return 404; \}/, path);
   }
   assert.match(bodyOf(locationFor('/favicon.ico')), /\{ return 404; \}/);
-  for (const forbidden of ['18443', '3000', '3001', '3100', '3101', '3104', 'RPC_PORT', 'wallet', 'front-api']) {
+  for (const forbidden of [
+    '18443',
+    '3000',
+    '3001',
+    '3100',
+    '3101',
+    '3104',
+    String(PORTS.submit),
+    'RPC_PORT',
+    'SUBMIT',
+    'wallet',
+    'front-api',
+  ]) {
     assert.ok(!upstreams.some((u) => u.includes(forbidden)), forbidden);
   }
   assert.ok(!/faucet/i.test(NGINX.replace(/^\s*#.*$/gm, '').replace(/\(faucet\|/g, '(')), 'a faucet route');
@@ -135,7 +147,16 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /rpcwhitelistdefault=0/);
   assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status', 'walletsync']);
   assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
-  assert.deepEqual(RPC_WHITELIST.producer, ['getblockchaininfo', 'generatetoaddress']);
+  assert.deepEqual(RPC_WHITELIST.producer, [
+    'getblockchaininfo',
+    'getblockhash',
+    'getblock',
+    'generatetoaddress',
+    'generateblock',
+    'decoderawtransaction',
+  ]);
+  // The submission queue is never started by run-site.sh (off by default): no token file, no submission port.
+  assert.ok(!/WAYSTONE_SUBMIT|4084/.test(SITE), 'run-site.sh starts no submission queue');
   // The live harness's wallet-api sync: exactly wallet-api's allow-list, its login readable only by the sync user.
   assert.deepEqual([...RPC_WHITELIST.walletsync].sort(), [
     'generateblock',
@@ -165,7 +186,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   ];
   for (const [name, methods] of Object.entries(RPC_WHITELIST)) {
     for (const forbidden of writes) {
-      if (name === 'producer' && forbidden === 'generatetoaddress') continue;
+      if (name === 'producer' && ['generatetoaddress', 'generateblock'].includes(forbidden)) continue;
       if (name === 'walletsync' && ['generatetoaddress', 'generateblock'].includes(forbidden)) continue;
       assert.ok(!methods.includes(forbidden), `${name}: ${forbidden}`);
     }
