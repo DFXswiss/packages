@@ -61,6 +61,14 @@ validation, while vanilla rules would accept it. Its `getblockchaininfo` answers
 the rules are on). Experimental rules, not Bitcoin consensus; not part of `npm test` and
 not published (`files` holds only `dist`).
 
+## Live end-to-end harness and explorer snapshot (opt-in)
+
+[`harness/live/`](harness/live/README.md) runs the whole passkey wallet path on one disposable machine, every listener
+on 127.0.0.1: the patched node and the local explorer, wallet-api and its sync service, front-api and the app, driven
+by Playwright in Chromium; its [operator guide](harness/live/OPERATOR.md) covers setup, health checks, use, reset and
+teardown. [`harness/explorer-snapshot/`](harness/explorer-snapshot/README.md) is a static, offline copy of the blocks
+and transactions of one run. Experimental rules, regtest only; neither is part of `npm test` or published.
+
 ## Tests and vectors
 
 ```bash

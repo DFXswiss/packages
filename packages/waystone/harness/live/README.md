@@ -4,6 +4,9 @@
 with a real browser on one disposable machine, and records what it proves. Synthetic keys and regtest coins only;
 nothing is published, deployed or exposed beyond `127.0.0.1`.
 
+Operators: see [`OPERATOR.md`](OPERATOR.md) for prerequisites, pinned versions, health checks, the browser walkthrough,
+logs, reset and teardown.
+
 ## Path under test
 
 The app's passkey wallet → `/wallet/waystone`, its live section (only while wallet-api's switch `waystoneRegtest` is on)
