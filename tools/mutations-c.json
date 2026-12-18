@@ -1,0 +1,128 @@
+[
+  {
+    "id": "C01",
+    "rule": "confirmation before the signature (a package signed without the confirmation at wallet-api)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "            await this.confirmSend(row.id, assertion);\n",
+    "replace": ""
+  },
+  {
+    "id": "C02",
+    "rule": "confirmation before the signature (the assertion left out of the confirmation)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "this.options.api.sparkConfirmSend(id, confirmation ? { confirmation } : {}, this.options.token)",
+    "replace": "this.options.api.sparkConfirmSend(id, {}, this.options.token)"
+  },
+  {
+    "id": "C03",
+    "rule": "restart (403 TransactionConfirmationRequired of the confirmation read as any refusal)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "        if (isTransactionConfirmationRequired(error)) throw new SparkConfirmationRestartError(error);\n",
+    "replace": ""
+  },
+  {
+    "id": "C04",
+    "rule": "one assertion per confirmation (a renewed package with the same sats not shown again while the passkey is asked)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "            showAgain = opened.passkeyRequired;",
+    "replace": "            showAgain = false;"
+  },
+  {
+    "id": "C05",
+    "rule": "digest (the fee left out of the bound send)",
+    "file": "packages/wallet/src/spark/device/spark-send-confirmation.ts",
+    "find": "    whole(send.feeSat, 'fee'),\n",
+    "replace": ""
+  },
+  {
+    "id": "C06",
+    "rule": "digest (the swap left out of the bound send)",
+    "file": "packages/wallet/src/spark/device/spark-send-confirmation.ts",
+    "find": "    send.swapSats === null ? '' : whole(send.swapSats, 'swap'),\n",
+    "replace": ""
+  },
+  {
+    "id": "C07",
+    "rule": "challenge check (a challenge not bound to the shown send taken)",
+    "file": "packages/wallet/src/spark/device/spark-send-confirmation.ts",
+    "find": "  if (!equalBytes(challenge.subarray(-32), sparkSendConfirmationDigest(send))) {",
+    "replace": "  if (false && !equalBytes(challenge.subarray(-32), sparkSendConfirmationDigest(send))) {"
+  },
+  {
+    "id": "C08",
+    "rule": "challenge check (a begin for another send taken)",
+    "file": "packages/wallet/src/spark/device/spark-send-confirmation.ts",
+    "find": "  if (typeof options.sendId !== 'string' || options.sendId.toLowerCase() !== send.id.toLowerCase()) {",
+    "replace": "  if (typeof options.sendId !== 'string') {"
+  },
+  {
+    "id": "C09",
+    "rule": "click (a yes without approve() taken as a yes without the passkey)",
+    "file": "packages/wallet/src/spark/device/spark-send-confirmation.ts",
+    "find": "    if (!this.pending) {\n      throw new WalletError(",
+    "replace": "    if (!this.pending) {\n      return undefined;\n      throw new WalletError("
+  },
+  {
+    "id": "C10",
+    "rule": "click (the prompt opened without the check of the user activation)",
+    "file": "packages/wallet/src/session/wallet-api-auth.ts",
+    "find": "ceremony = this.deps.ceremonies.assert({ challenge, credentialId: pinned, withoutPrf: true });",
+    "replace": "ceremony = this.deps.ceremonies.assert({ challenge, credentialId: pinned, withoutPrf: true, continueCeremony: true });"
+  },
+  {
+    "id": "C11",
+    "rule": "pinned passkey (an assertion of another passkey taken)",
+    "file": "packages/wallet/src/session/wallet-api-auth.ts",
+    "find": "              if (!equalBytes(assertion.credentialId, pinned)) {",
+    "replace": "              if (false && !equalBytes(assertion.credentialId, pinned)) {"
+  },
+  {
+    "id": "C12",
+    "rule": "feature off (403 WalletFeatureDisabled of the begin read as a failure, not as no passkey)",
+    "file": "packages/wallet/src/session/wallet-api-auth.ts",
+    "find": "        if (isWalletFeatureDisabled(error)) return undefined;\n        throw error;\n      }\n      if (options.rpId",
+    "replace": "        throw error;\n      }\n      if (options.rpId"
+  },
+  {
+    "id": "C13",
+    "rule": "one package per send() (a 410 after the signature ends the send with an error instead of following it)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "} else if (codeOf(error) !== 'SparkRequestExpired' && !isLostAnswer(error)) {",
+    "replace": "} else if (!isLostAnswer(error)) {"
+  },
+  {
+    "id": "C14",
+    "rule": "one package per send() (a 410 after the signature renews the send and signs a second package)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "        } catch (error) {\n          if (isSparkAnswerTooLarge(error)) {",
+    "replace": "        } catch (error) {\n          if (codeOf(error) === 'SparkRequestExpired') {\n            signedTransfer = false;\n            this.unconfirm(row.id);\n            row = await renew();\n            continue;\n          }\n          if (isSparkAnswerTooLarge(error)) {"
+  },
+  {
+    "id": "C15",
+    "rule": "e-mail confirmation (a begin of kind passkey taken)",
+    "file": "packages/wallet/src/email-wallet/email-confirmation.ts",
+    "find": "checkSparkSendConfirmationChallenge(options, send, 'password')",
+    "replace": "checkSparkSendConfirmationChallenge(options, send)"
+  },
+  {
+    "id": "C16",
+    "rule": "e-mail confirmation (the password not checked on the device before it signs)",
+    "file": "packages/wallet/src/email-wallet/email-confirmation.ts",
+    "find": "        const password = await checkedPassword(input.wallet, input.askPassword, send);",
+    "replace": "        const password = (await input.askPassword(send)) as string;"
+  },
+  {
+    "id": "C17",
+    "rule": "e-mail confirmation (a challenge confirms more than once)",
+    "file": "packages/wallet/src/email-wallet/email-confirmation.ts",
+    "find": "        if (used) throw new WalletError('passkey-challenge-used', 'A challenge opens one confirmation');",
+    "replace": "        if (used && false) throw new WalletError('passkey-challenge-used', 'A challenge opens one confirmation');"
+  },
+  {
+    "id": "C18",
+    "rule": "e-mail confirmation (the keyParameters of the begin not checked)",
+    "file": "packages/wallet/src/email-wallet/email-confirmation.ts",
+    "find": "    const { kdf } = emailKeyParameters(options);\n    const expiresAt",
+    "replace": "    const { kdf } = options.keyParameters as WalletEmailConfirmationKeyParameters;\n    const expiresAt"
+  }
+]
