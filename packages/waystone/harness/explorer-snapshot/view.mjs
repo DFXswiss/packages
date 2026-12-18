@@ -36,13 +36,14 @@ export function spendInfo(vin) {
   if (!isP2mr(vin.prevout?.scriptpubkey)) return undefined;
   const witness = [...(vin.witness ?? [])];
   if (witness.length >= 3 && witness[witness.length - 1].startsWith('50')) witness.pop();
-  if (witness.length < 2) return { leafVersion: 'no script path', keyType: '—', signatureBytes: 0, controlBlockBytes: 0 };
+  if (witness.length < 2)
+    return { leafVersion: 'no script path', keyType: '—', signatureBytes: 0, controlBlockBytes: 0 };
   const control = witness[witness.length - 1];
   const script = witness[witness.length - 2];
   const version = (parseInt(control.slice(0, 2), 16) & 0xfe).toString(16).padStart(2, '0');
   // The demo leaf is `<push of prefix || key> OP_CHECKSIG`: the prefix is the byte after the push opcode(s).
   const prefix = script.startsWith('4c') ? script.slice(4, 6) : script.slice(2, 4);
-  const keyType = version === 'c2' ? (KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}`) : 'secp256k1 (BIP-340)';
+  const keyType = version === 'c2' ? KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}` : 'secp256k1 (BIP-340)';
   const stack = witness.slice(0, -2);
   return {
     leafVersion: LEAF_VERSIONS[version] ?? `0x${version}`,
@@ -83,8 +84,27 @@ const link = (doc, href, text, className = 'mono') => el(doc, 'a', { href, class
 
 function table(doc, head, rows) {
   return el(doc, 'table', {}, [
-    el(doc, 'thead', {}, [el(doc, 'tr', {}, head.map((cell) => el(doc, 'th', {}, [cell])))]),
-    el(doc, 'tbody', {}, rows.map((row) => el(doc, 'tr', {}, row.map((cell) => el(doc, 'td', {}, [cell]))))),
+    el(doc, 'thead', {}, [
+      el(
+        doc,
+        'tr',
+        {},
+        head.map((cell) => el(doc, 'th', {}, [cell])),
+      ),
+    ]),
+    el(
+      doc,
+      'tbody',
+      {},
+      rows.map((row) =>
+        el(
+          doc,
+          'tr',
+          {},
+          row.map((cell) => el(doc, 'td', {}, [cell])),
+        ),
+      ),
+    ),
   ]);
 }
 
@@ -143,7 +163,10 @@ export function renderBlock(doc, data, hash) {
     el(doc, 'h2', { id: 'block-title' }, [`Block ${block.height}`]),
     facts(doc, [
       ['Hash', el(doc, 'span', { class: 'mono' }, [block.id])],
-      ['Previous', block.previousblockhash ? link(doc, `#/block/${block.previousblockhash}`, block.previousblockhash) : '—'],
+      [
+        'Previous',
+        block.previousblockhash ? link(doc, `#/block/${block.previousblockhash}`, block.previousblockhash) : '—',
+      ],
       ['Time (UTC)', formatTime(block.timestamp)],
       ['Merkle root', el(doc, 'span', { class: 'mono' }, [block.merkle_root])],
       ['Transactions', String(block.tx_count)],
@@ -165,7 +188,9 @@ export function renderTx(doc, data, txid) {
       String(index),
       vin.is_coinbase ? 'coinbase' : link(doc, `#/tx/${vin.txid}`, `${shortHash(vin.txid)}:${vin.vout}`),
       vin.prevout ? formatSats(vin.prevout.value) : '—',
-      info ? `${info.leafVersion}, ${info.keyType}, signature ${info.signatureBytes} B` : `${(vin.witness ?? []).length} witness items`,
+      info
+        ? `${info.leafVersion}, ${info.keyType}, signature ${info.signatureBytes} B`
+        : `${(vin.witness ?? []).length} witness items`,
     ];
   });
   const outputs = tx.vout.map((vout, index) => [
@@ -226,7 +251,9 @@ export function start(doc, win) {
   const app = doc.getElementById('app');
   const meta = doc.getElementById('meta');
   meta.replaceChildren(
-    doc.createTextNode(`Captured ${data.capturedAt} from ${data.source}; ${data.blocks.length} blocks, tip ${data.tip}.`),
+    doc.createTextNode(
+      `Captured ${data.capturedAt} from ${data.source}; ${data.blocks.length} blocks, tip ${data.tip}.`,
+    ),
   );
   const show = () => app.replaceChildren(renderRoute(doc, data, win.location.hash));
   win.addEventListener('hashchange', show);

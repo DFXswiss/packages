@@ -69,7 +69,12 @@ export const ids = {
   lone: h('f'),
 };
 
-const p2mrPrevout = { scriptpubkey: P2MR_SPK, scriptpubkey_type: 'unknown', scriptpubkey_address: 'bcrt1zfake', value: 5_000_000_000 };
+const p2mrPrevout = {
+  scriptpubkey: P2MR_SPK,
+  scriptpubkey_type: 'unknown',
+  scriptpubkey_address: 'bcrt1zfake',
+  value: 5_000_000_000,
+};
 const coinbase = (txid, height, hash) => ({
   txid,
   version: 2,
@@ -77,8 +82,21 @@ const coinbase = (txid, height, hash) => ({
   size: 100,
   weight: 400,
   fee: 0,
-  vin: [{ txid: h('0'), vout: 4294967295, is_coinbase: true, sequence: 4294967295, scriptsig: '51', witness: [h('0')], prevout: null, extra: 'dropped' }],
-  vout: [{ scriptpubkey: P2MR_SPK, scriptpubkey_type: 'unknown', scriptpubkey_address: 'bcrt1zfake', value: 5_000_000_000 }],
+  vin: [
+    {
+      txid: h('0'),
+      vout: 4294967295,
+      is_coinbase: true,
+      sequence: 4294967295,
+      scriptsig: '51',
+      witness: [h('0')],
+      prevout: null,
+      extra: 'dropped',
+    },
+  ],
+  vout: [
+    { scriptpubkey: P2MR_SPK, scriptpubkey_type: 'unknown', scriptpubkey_address: 'bcrt1zfake', value: 5_000_000_000 },
+  ],
   status: { confirmed: true, block_height: height, block_hash: hash, block_time: 1_700_000_000 + height },
 });
 
@@ -92,13 +110,54 @@ const demoSpend = {
   weight: 1500,
   fee: 10_000,
   vin: [
-    { txid: ids.cb0, vout: 0, is_coinbase: false, sequence: 4294967293, witness: ['aa'.repeat(132), `43a1${'00'.repeat(66)}ac`, `c3${'11'.repeat(32)}`], prevout: p2mrPrevout },
-    { txid: ids.cb1, vout: 0, is_coinbase: false, sequence: 4294967293, witness: ['bb'.repeat(196), `4c63a3${'00'.repeat(98)}ac`, `c2${'11'.repeat(32)}`], prevout: p2mrPrevout },
-    { txid: ids.cb1, vout: 1, is_coinbase: false, sequence: 4294967293, witness: ['cc'.repeat(64), `20${'22'.repeat(32)}ac`, `c1${'11'.repeat(32)}`, '50d5f0'], prevout: p2mrPrevout },
+    {
+      txid: ids.cb0,
+      vout: 0,
+      is_coinbase: false,
+      sequence: 4294967293,
+      witness: ['aa'.repeat(132), `43a1${'00'.repeat(66)}ac`, `c3${'11'.repeat(32)}`],
+      prevout: p2mrPrevout,
+    },
+    {
+      txid: ids.cb1,
+      vout: 0,
+      is_coinbase: false,
+      sequence: 4294967293,
+      witness: ['bb'.repeat(196), `4c63a3${'00'.repeat(98)}ac`, `c2${'11'.repeat(32)}`],
+      prevout: p2mrPrevout,
+    },
+    {
+      txid: ids.cb1,
+      vout: 1,
+      is_coinbase: false,
+      sequence: 4294967293,
+      witness: ['cc'.repeat(64), `20${'22'.repeat(32)}ac`, `c1${'11'.repeat(32)}`, '50d5f0'],
+      prevout: p2mrPrevout,
+    },
     { txid: ids.cb1, vout: 2, is_coinbase: false, sequence: 4294967293, witness: ['dd'], prevout: p2mrPrevout },
-    { txid: ids.cb1, vout: 3, is_coinbase: false, sequence: 4294967293, prevout: { scriptpubkey: `0014${'33'.repeat(20)}`, scriptpubkey_type: 'v0_p2wpkh', value: 1 } },
-    { txid: ids.cb1, vout: 4, is_coinbase: false, sequence: 4294967293, witness: [`c6${'11'.repeat(32)}`, `43a5${'00'.repeat(66)}ac`, `c6${'11'.repeat(32)}`], prevout: p2mrPrevout },
-    { txid: ids.cb1, vout: 5, is_coinbase: false, sequence: 4294967293, witness: [`43a5${'00'.repeat(66)}ac`, `c2${'11'.repeat(32)}`], prevout: p2mrPrevout },
+    {
+      txid: ids.cb1,
+      vout: 3,
+      is_coinbase: false,
+      sequence: 4294967293,
+      prevout: { scriptpubkey: `0014${'33'.repeat(20)}`, scriptpubkey_type: 'v0_p2wpkh', value: 1 },
+    },
+    {
+      txid: ids.cb1,
+      vout: 4,
+      is_coinbase: false,
+      sequence: 4294967293,
+      witness: [`c6${'11'.repeat(32)}`, `43a5${'00'.repeat(66)}ac`, `c6${'11'.repeat(32)}`],
+      prevout: p2mrPrevout,
+    },
+    {
+      txid: ids.cb1,
+      vout: 5,
+      is_coinbase: false,
+      sequence: 4294967293,
+      witness: [`43a5${'00'.repeat(66)}ac`, `c2${'11'.repeat(32)}`],
+      prevout: p2mrPrevout,
+    },
     { txid: ids.cb1, vout: 6, is_coinbase: false, sequence: 4294967293, prevout: p2mrPrevout },
   ],
   vout: [

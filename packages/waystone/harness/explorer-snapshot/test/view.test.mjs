@@ -136,7 +136,10 @@ test('a block page shows its facts and transactions', () => {
   assert.match(textOf(missing), /\(0 of 1\)/);
   // A block whose only transaction neither pays nor spends P2MR.
   const plainTxs = { ...txs, [ids.cb1]: { ...txs[ids.cb1], vout: [{ scriptpubkey: '51', value: 1 }] } };
-  assert.doesNotMatch(textOf(render(`#/block/${ids.b1}`, { ...data, txs: plainTxs, highlights: undefined })), /P2MR|live run/);
+  assert.doesNotMatch(
+    textOf(render(`#/block/${ids.b1}`, { ...data, txs: plainTxs, highlights: undefined })),
+    /P2MR|live run/,
+  );
 });
 
 test('a transaction page shows status, inputs with their spend details and outputs', () => {

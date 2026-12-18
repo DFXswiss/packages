@@ -25,10 +25,23 @@ export function checkBase(base) {
   return url.origin;
 }
 
-const pick = (object, keys) => Object.fromEntries(keys.filter((key) => object[key] !== undefined).map((key) => [key, object[key]]));
+const pick = (object, keys) =>
+  Object.fromEntries(keys.filter((key) => object[key] !== undefined).map((key) => [key, object[key]]));
 
-const BLOCK_KEYS = ['id', 'height', 'version', 'timestamp', 'tx_count', 'size', 'weight', 'merkle_root',
-  'previousblockhash', 'nonce', 'bits', 'difficulty'];
+const BLOCK_KEYS = [
+  'id',
+  'height',
+  'version',
+  'timestamp',
+  'tx_count',
+  'size',
+  'weight',
+  'merkle_root',
+  'previousblockhash',
+  'nonce',
+  'bits',
+  'difficulty',
+];
 const OUT_KEYS = ['scriptpubkey', 'scriptpubkey_type', 'scriptpubkey_address', 'value'];
 
 export const sanitizeBlock = (block) => pick(block, BLOCK_KEYS);

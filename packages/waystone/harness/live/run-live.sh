@@ -294,6 +294,7 @@ check() {
 }
 
 commits_json() {
+  # shellcheck disable=SC2016 # JavaScript, not shell: the ${...} belong to its template string.
   node -e '
     const fs = require("fs"); const out = {};
     for (const name of ["packages", "wallet-api", "front-api", "app"]) {

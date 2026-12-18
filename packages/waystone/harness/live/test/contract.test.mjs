@@ -42,7 +42,10 @@ test('the expected answers name a status and a code', () => {
     assert.equal(typeof EXPECT[name].status, 'number', name);
     assert.match(EXPECT[name].code, /^[A-Z]\w+$/, name);
   }
-  assert.match('TestBlockValidity failed: block-script-verify-flag-failed (Invalid Schnorr signature)', EXPECT.consensusReason);
+  assert.match(
+    'TestBlockValidity failed: block-script-verify-flag-failed (Invalid Schnorr signature)',
+    EXPECT.consensusReason,
+  );
 });
 
 test('satsOfBalance and heightOfStatus read the texts of the live section', () => {

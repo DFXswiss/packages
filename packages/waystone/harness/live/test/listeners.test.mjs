@@ -54,12 +54,21 @@ test('checkListeners finds a listener on all interfaces by port or by pid, and a
 
 test('main reports and sets the exit code', () => {
   const lines = [];
-  assert.equal(main(['3001,18443'], SS, (line) => lines.push(line)), 0);
+  assert.equal(
+    main(['3001,18443'], SS, (line) => lines.push(line)),
+    0,
+  );
   assert.deepEqual(lines, ['ok   127.0.0.1:3001', 'ok   ::1:18443']);
   lines.length = 0;
-  assert.equal(main(['3001,4242', '105'], SS, (line) => lines.push(line)), 1);
+  assert.equal(
+    main(['3001,4242', '105'], SS, (line) => lines.push(line)),
+    1,
+  );
   assert.deepEqual(lines, ['ok   127.0.0.1:3001', 'FAIL 0.0.0.0:22', 'FAIL nothing listens on port 4242']);
-  assert.equal(main([], SS, () => undefined), 0);
+  assert.equal(
+    main([], SS, () => undefined),
+    0,
+  );
 });
 
 test('the script reads ss output on stdin', () => {

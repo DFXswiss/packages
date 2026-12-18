@@ -21,7 +21,12 @@ export function parseSs(text) {
     if (columns.length < 5 || columns[0] !== 'LISTEN') continue;
     const address = parseAddress(columns[3]);
     if (!address) continue;
-    const pids = [...columns.slice(5).join(' ').matchAll(/pid=(\d+)/g)].map((m) => Number(m[1]));
+    const pids = [
+      ...columns
+        .slice(5)
+        .join(' ')
+        .matchAll(/pid=(\d+)/g),
+    ].map((m) => Number(m[1]));
     listeners.push({ ...address, pids });
   }
   return listeners;

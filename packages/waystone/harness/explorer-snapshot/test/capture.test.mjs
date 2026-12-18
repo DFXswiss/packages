@@ -37,7 +37,13 @@ function explorerApi(api = chain, perPage = 2) {
     const txs = /^\/api\/block\/([0-9a-f]{64})\/txs(?:\/(\d+))?$/.exec(path);
     if (txs) return api.blockTxs[txs[1]].slice(Number(txs[2] ?? 0), Number(txs[2] ?? 0) + 25);
     const tx = /^\/api\/tx\/([0-9a-f]{64})$/.exec(path);
-    if (tx) return api.extra[tx[1]] ?? Object.values(api.blockTxs).flat().find((t) => t.txid === tx[1]);
+    if (tx)
+      return (
+        api.extra[tx[1]] ??
+        Object.values(api.blockTxs)
+          .flat()
+          .find((t) => t.txid === tx[1])
+      );
     throw new Error(`unexpected ${path}`);
   };
   return { calls, getJson: async (path) => structuredClone(answer(path)) };
@@ -115,7 +121,12 @@ test('capture reads the transactions of a large block page by page', async () =>
     ...chain.blockTxs[ids.b0][0],
     txid: i.toString(16).padStart(64, '0'),
   }));
-  const api = explorerApi({ ...chain, tip: 0, blocks: [{ ...chain.blocks[2], tx_count: 30 }], blockTxs: { [ids.b0]: many } });
+  const api = explorerApi({
+    ...chain,
+    tip: 0,
+    blocks: [{ ...chain.blocks[2], tx_count: 30 }],
+    blockTxs: { [ids.b0]: many },
+  });
   const data = await capture({ getJson: api.getJson, source: 's', now: () => 'NOW' });
   assert.equal(data.blockTxids[ids.b0].length, 30);
   assert.ok(api.calls.includes(`/api/block/${ids.b0}/txs`));
@@ -151,13 +162,21 @@ test('renderIndex inlines data, style and view under a CSP that allows exactly t
 });
 
 test('parseArgs', () => {
-  assert.deepEqual(parseArgs([]), { base: DEFAULT_BASE, out: HERE.replace(/\/$/, ''), evidence: undefined, maxBlocks: 5000 });
-  assert.deepEqual(parseArgs(['--base', 'http://localhost:1', '--out', '/o', '--evidence', 'e.json', '--max-blocks', '9']), {
-    base: 'http://localhost:1',
-    out: '/o',
-    evidence: 'e.json',
-    maxBlocks: 9,
+  assert.deepEqual(parseArgs([]), {
+    base: DEFAULT_BASE,
+    out: HERE.replace(/\/$/, ''),
+    evidence: undefined,
+    maxBlocks: 5000,
   });
+  assert.deepEqual(
+    parseArgs(['--base', 'http://localhost:1', '--out', '/o', '--evidence', 'e.json', '--max-blocks', '9']),
+    {
+      base: 'http://localhost:1',
+      out: '/o',
+      evidence: 'e.json',
+      maxBlocks: 9,
+    },
+  );
   assert.throws(() => parseArgs(['--base']), /needs a value/);
   assert.throws(() => parseArgs(['--max-blocks', 'many']), /unknown option/);
   assert.throws(() => parseArgs(['--port', '1']), /unknown option/);
@@ -174,7 +193,11 @@ test('main captures through fetch, writes data.json and index.html and refuses a
     return { ok: true, json: () => api.getJson(new URL(url).pathname) };
   };
   const lines = [];
-  const data = await main(['--out', out, '--evidence', evidence], { fetchImpl, now: () => 'NOW', log: (l) => lines.push(l) });
+  const data = await main(['--out', out, '--evidence', evidence], {
+    fetchImpl,
+    now: () => 'NOW',
+    log: (l) => lines.push(l),
+  });
   assert.deepEqual(data.highlights, { txids: [ids.demo], blocks: [ids.b2] });
   assert.ok(requested.every(([url, redirect]) => url.startsWith('http://127.0.0.1:4080/api/') && redirect === 'error'));
   assert.deepEqual(lines, ['captured 3 blocks and 4 transactions (tip 2)']);
@@ -191,20 +214,24 @@ test('main captures through fetch, writes data.json and index.html and refuses a
 
 // The committed snapshot of a real run (README.md): present, labelled, self-contained and consistent.
 const committed = join(HERE, 'data.json');
-test('the committed snapshot is self-contained and consistent', { skip: !existsSync(committed) && 'no capture committed yet' }, () => {
-  const data = JSON.parse(readFileSync(committed, 'utf8'));
-  const html = readFileSync(join(HERE, 'index.html'), 'utf8');
-  const parts = partsOf(html);
-  assert.deepEqual(JSON.parse(parts.data), data);
-  assert.equal(data.label, LABEL);
-  assert.match(html, /SNAPSHOT/);
-  assert.match(html, /EXPERIMENTAL/);
-  assert.equal(parts.script, `${readFileSync(join(HERE, 'view.mjs'), 'utf8')}\nstart(document, window);\n`);
-  assert.equal(parts.style, readFileSync(join(HERE, 'style.css'), 'utf8'));
-  // No reference to anything outside the page: no src or href with a scheme, no fetch, no import of a URL.
-  assert.doesNotMatch(html.replace(parts.data, ''), /(src|href)="(https?:)?\/\//);
-  assert.doesNotMatch(parts.script, /fetch\(|XMLHttpRequest|import\(|WebSocket/);
-  assert.match(data.source, /127\.0\.0\.1/);
-  for (const block of data.blocks) for (const txid of data.blockTxids[block.id]) assert.ok(data.txs[txid], txid);
-  for (const txid of data.highlights.txids) assert.ok(data.txs[txid], txid);
-});
+test(
+  'the committed snapshot is self-contained and consistent',
+  { skip: !existsSync(committed) && 'no capture committed yet' },
+  () => {
+    const data = JSON.parse(readFileSync(committed, 'utf8'));
+    const html = readFileSync(join(HERE, 'index.html'), 'utf8');
+    const parts = partsOf(html);
+    assert.deepEqual(JSON.parse(parts.data), data);
+    assert.equal(data.label, LABEL);
+    assert.match(html, /SNAPSHOT/);
+    assert.match(html, /EXPERIMENTAL/);
+    assert.equal(parts.script, `${readFileSync(join(HERE, 'view.mjs'), 'utf8')}\nstart(document, window);\n`);
+    assert.equal(parts.style, readFileSync(join(HERE, 'style.css'), 'utf8'));
+    // No reference to anything outside the page: no src or href with a scheme, no fetch, no import of a URL.
+    assert.doesNotMatch(html.replace(parts.data, ''), /(src|href)="(https?:)?\/\//);
+    assert.doesNotMatch(parts.script, /fetch\(|XMLHttpRequest|import\(|WebSocket/);
+    assert.match(data.source, /127\.0\.0\.1/);
+    for (const block of data.blocks) for (const txid of data.blockTxids[block.id]) assert.ok(data.txs[txid], txid);
+    for (const txid of data.highlights.txids) assert.ok(data.txs[txid], txid);
+  },
+);

@@ -83,7 +83,11 @@ async function shot(name: string, target: Page = a): Promise<string> {
 }
 
 /** One API call with the session of wallet A, as the app sends it, straight to front-api. */
-async function api(route: string, body?: unknown, method = 'POST'): Promise<Answer & { headers: Record<string, string> }> {
+async function api(
+  route: string,
+  body?: unknown,
+  method = 'POST',
+): Promise<Answer & { headers: Record<string, string> }> {
   const response = await a.request.fetch(`${API_ORIGIN}${route}`, {
     method,
     headers: { ...auth, 'content-type': 'application/json' },
@@ -121,8 +125,13 @@ async function openLiveWallet(page: Page, name: string): Promise<string> {
 }
 
 /** Sends from wallet A in the UI and returns the answer of its submit (paymentId, txid, status). */
-async function send(destination: string, amountSats = AMOUNT_SATS): Promise<{ status: number; body: Record<string, string> }> {
-  const answer = a.waitForResponse((response) => new URL(response.url()).pathname === ROUTES.submit, { timeout: 120_000 });
+async function send(
+  destination: string,
+  amountSats = AMOUNT_SATS,
+): Promise<{ status: number; body: Record<string, string> }> {
+  const answer = a.waitForResponse((response) => new URL(response.url()).pathname === ROUTES.submit, {
+    timeout: 120_000,
+  });
   await part(a, UI.destination).fill(destination);
   await part(a, UI.amount).fill(String(amountSats));
   await part(a, UI.send).click();
@@ -215,7 +224,11 @@ test('tampered signature: the patched node rejects the block by consensus', asyn
       { times: 1 },
     );
     const submitted = await send(secondAddress);
-    Object.assign(facts, { submitStatus: submitted.status, paymentId: submitted.body.paymentId, txid: submitted.body.txid });
+    Object.assign(facts, {
+      submitStatus: submitted.status,
+      paymentId: submitted.body.paymentId,
+      txid: submitted.body.txid,
+    });
     expect(submitted.status).toBe(200);
     const row = await waitPayment(submitted.body.paymentId, 'rejected', 180_000);
     const reason = ((await row.getByTestId(UI.paymentReason).textContent()) ?? '').trim();
@@ -234,7 +247,12 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
     const row = await waitPayment(submitted.body.paymentId, 'confirmed', 240_000);
     const payment = await confirmedPayment(row);
     expect(payment.txid).toBe(submitted.body.txid);
-    Object.assign(facts, payment, { status: 'confirmed', from: ownAddress, to: secondAddress, paymentId: submitted.body.paymentId });
+    Object.assign(facts, payment, {
+      status: 'confirmed',
+      from: ownAddress,
+      to: secondAddress,
+      paymentId: submitted.body.paymentId,
+    });
     facts.screenshotWallet = await shot('04-confirmed');
     facts.validSubmit = captured.submit?.body;
 
@@ -248,7 +266,9 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
       const tx = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/tx/${payment.txid}`)).json();
       expect(tx.txid).toBe(payment.txid);
       expect(tx.status).toMatchObject({ confirmed: true, block_hash: payment.blockHash, block_height: payment.height });
-      expect(tx.vout.some((out: { scriptpubkey_address?: string }) => out.scriptpubkey_address === secondAddress)).toBe(true);
+      expect(tx.vout.some((out: { scriptpubkey_address?: string }) => out.scriptpubkey_address === secondAddress)).toBe(
+        true,
+      );
       await explorer.goto(txLink as string);
       await expect(explorer.locator('body')).toContainText(payment.txid, { timeout: 60_000 });
       await expect(explorer.locator('body')).toContainText(/confirmation/i);
@@ -256,7 +276,9 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
 
       const block = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}`)).json();
       expect(block).toMatchObject({ id: payment.blockHash, height: payment.height });
-      const txids = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}/txids`)).json();
+      const txids = await (
+        await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}/txids`)
+      ).json();
       expect(txids).toContain(payment.txid);
       const tip = Number(await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/blocks/tip/height`)).text());
       facts.explorer = { confirmations: tip - payment.height + 1, blockTxCount: block.tx_count, tip };
@@ -352,7 +374,10 @@ test('not a patched node: wallet-api answers 503 while the sync service relays t
     control('vanilla', 'on');
     try {
       await expect
-        .poll(async () => (await api(ROUTES.address, captured.address?.body)).status, { timeout: 180_000, intervals: [5_000] })
+        .poll(async () => (await api(ROUTES.address, captured.address?.body)).status, {
+          timeout: 180_000,
+          intervals: [5_000],
+        })
         .toBe(EXPECT.notPatched.status);
       const answer = await api(ROUTES.address, captured.address?.body);
       Object.assign(facts, { status: answer.status, code: answer.body.code });
@@ -365,7 +390,10 @@ test('not a patched node: wallet-api answers 503 while the sync service relays t
       control('vanilla', 'off');
     }
     await expect
-      .poll(async () => (await api(ROUTES.address, captured.address?.body)).status, { timeout: 180_000, intervals: [5_000] })
+      .poll(async () => (await api(ROUTES.address, captured.address?.body)).status, {
+        timeout: 180_000,
+        intervals: [5_000],
+      })
       .toBe(200);
   });
 });
@@ -375,7 +403,10 @@ test('switch off: the live routes answer 403 and the section is gone', async () 
     control('switch', 'off');
     try {
       await expect
-        .poll(async () => (await api(ROUTES.account, undefined, 'GET')).status, { timeout: 180_000, intervals: [5_000] })
+        .poll(async () => (await api(ROUTES.account, undefined, 'GET')).status, {
+          timeout: 180_000,
+          intervals: [5_000],
+        })
         .toBe(EXPECT.switchOff.status);
       const answer = await api(ROUTES.address, captured.address?.body);
       Object.assign(facts, { status: answer.status, code: answer.body.code });
@@ -411,7 +442,12 @@ test('faucet limit: further faucet calls of the account end with 429', async () 
       last = await api(ROUTES.faucet);
       statuses.push(last.status);
     }
-    Object.assign(facts, { status: last.status, code: last.body.code, calls: statuses, retryAfter: last.body.retryAfter });
+    Object.assign(facts, {
+      status: last.status,
+      code: last.body.code,
+      calls: statuses,
+      retryAfter: last.body.retryAfter,
+    });
     expect(last.status).toBe(EXPECT.faucetLimit.status);
     expect(last.body.code).toBe(EXPECT.faucetLimit.code);
   });
