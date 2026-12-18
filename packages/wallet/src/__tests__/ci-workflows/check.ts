@@ -78,7 +78,7 @@ export const WORKFLOWS: Record<string, Entry> = {
   'auto-release-pr.yaml': { ...cells(NONE, NONE, 'push'), digest: 'a26eddee81b7a363' },
   'develop-head-ci.yml': { ...cells(NONE, NONE, 'schedule'), digest: '914bb6731c737d57' },
   'main-from-develop.yml': { ...cells('PR', NONE, NONE), digest: '839d69e54206e107' },
-  'pr.yaml': { ...cells('PR', NONE, 'push + PR + dispatch'), digest: '0418aea6a74fdf00' },
+  'pr.yaml': { ...cells(NONE, NONE, 'push + PR + dispatch'), digest: 'a606eca7c430daff' },
   'publish.yaml': { ...cells(NONE, NONE, 'push'), digest: '4f38274c876cde1b' },
   'storybook.yml': { ...cells(NONE, NONE, NONE), digest: '3b9c38c5a776e03a' },
 };
