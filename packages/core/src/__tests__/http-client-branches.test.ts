@@ -211,6 +211,7 @@ describe('DfxHttpClient', () => {
           retryable: 'true',
           prepareId: 7,
           userMessage: 1,
+          sendId: 9,
         }),
       }),
     );
@@ -218,6 +219,28 @@ describe('DfxHttpClient', () => {
     expect(odd.retryable).toBeUndefined();
     expect(odd.prepareId).toBeUndefined();
     expect(odd.userMessage).toBeUndefined();
+    expect(odd.sendId).toBeUndefined();
+
+    // SparkInvoiceSendOpen names the send that holds the invoice.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          statusCode: 409,
+          message: 'SparkInvoiceSendOpen',
+          code: 'SparkInvoiceSendOpen',
+          retryable: true,
+          userMessage: 'A payment to this invoice is open.',
+          sendId: '5d3c6f0e-8f2b-4a7e-9c55-2c1d7e0a9b11',
+        }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'SparkInvoiceSendOpen',
+      sendId: '5d3c6f0e-8f2b-4a7e-9c55-2c1d7e0a9b11',
+      prepareId: undefined,
+    });
 
     // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the bounds of a custom fee rate, in 0.1 sat/vB
     // steps: the lowest is 0.1.

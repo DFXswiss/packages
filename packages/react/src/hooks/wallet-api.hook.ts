@@ -90,6 +90,11 @@ import {
   WalletSessionReloadSecret,
   WalletSparkLightningAddress,
   WalletTransactionConfirmationBeginResponse,
+  WalletDestination,
+  WalletDestinationRequest,
+  WalletSparkSend,
+  WalletLnurlCreateLookupRequest,
+  WalletLnurlLookup,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -300,6 +305,25 @@ export interface WalletApiInterface {
    * `SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` reads and checks it.
    */
   getSparkLightningAddress: () => Promise<WalletSparkLightningAddress>;
+  /**
+   * What the text of a QR code, a paste or a manual entry is and which family pays it (`POST wallet/destination`,
+   * switch `destinationCheck`). The app sends the text as it is; `normalized` of the answer is what the send routes
+   * take. Refusals such as `DestinationUnrecognized` carry `userMessage` and `retryable` (`walletApiRefusal`).
+   */
+  checkDestination: (request: WalletDestinationRequest) => Promise<WalletDestination>;
+  /**
+   * Sends a Spark send the device has not signed back to be prepared again (`POST wallet/spark/send/:id/renew`). A
+   * screen normally renews through `useSparkWallet`, which also checks and confirms the new package.
+   */
+  renewSparkSend: (id: string) => Promise<WalletSparkSend>;
+  /**
+   * The LNURL lookups of scan to pay (`POST wallet/lnurl/lookups`, `GET …/:id`, `POST …/:id/renew`; switch
+   * `walletLookups.lnurl` of wallet-api, 403 `LookupDisabled` while it is off). A screen pays a resolved lookup through
+   * `useSparkWallet` with `lookupId`; the device checks its invoice itself before it signs.
+   */
+  createLnurlLookup: (request: WalletLnurlCreateLookupRequest) => Promise<WalletLnurlLookup>;
+  getLnurlLookup: (id: string, waitSeconds?: number) => Promise<WalletLnurlLookup>;
+  renewLnurlLookup: (id: string) => Promise<WalletLnurlLookup>;
 }
 
 /**
@@ -766,6 +790,34 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const checkDestination = useCallback(
+    (request: WalletDestinationRequest) =>
+      sessionCall<WalletDestination>({ url: WalletApiUrl.destination, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const renewSparkSend = useCallback(
+    (id: string) => sessionCall<WalletSparkSend>({ url: WalletApiUrl.sparkSendRenew(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const createLnurlLookup = useCallback(
+    (request: WalletLnurlCreateLookupRequest) =>
+      sessionCall<WalletLnurlLookup>({ url: WalletApiUrl.lnurlLookups, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getLnurlLookup = useCallback(
+    (id: string, waitSeconds?: number) =>
+      sessionCall<WalletLnurlLookup>({ url: WalletApiUrl.lnurlLookup(id, waitSeconds), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const renewLnurlLookup = useCallback(
+    (id: string) => sessionCall<WalletLnurlLookup>({ url: WalletApiUrl.lnurlLookupRenew(id), method: 'POST' }),
+    [sessionCall],
+  );
+
   const getSparkLightningAddress = useCallback(
     () => sessionCall<WalletSparkLightningAddress>({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }),
     [sessionCall],
@@ -783,6 +835,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       waystoneLiveAccount,
       waystoneLivePrepare,
       waystoneLiveSubmit,
+      checkDestination,
+      renewSparkSend,
+      createLnurlLookup,
+      getLnurlLookup,
+      renewLnurlLookup,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -852,6 +909,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       waystoneLiveAccount,
       waystoneLivePrepare,
       waystoneLiveSubmit,
+      checkDestination,
+      renewSparkSend,
+      createLnurlLookup,
+      getLnurlLookup,
+      renewLnurlLookup,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,

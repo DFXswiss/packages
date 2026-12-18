@@ -189,6 +189,7 @@ describe('isWalletFeatureEnabled', () => {
       businessReceipts: true,
       chainReceipts: true,
       customFeeRate: true,
+      destinationCheck: true,
       dfxHistory: true,
       emailPasswordLogin: true,
       fiatBalances: true,
@@ -209,7 +210,7 @@ describe('isWalletFeatureEnabled', () => {
       walletSettings: true,
       waystoneRegtest: true,
     };
-    expect(Object.keys(all)).toHaveLength(24);
+    expect(Object.keys(all)).toHaveLength(26);
     expect(
       isWalletFeatureEnabled(
         { families: { bitcoin: true, spark: false, evm: false }, features: { lastPasskeyConfirmation: true } },

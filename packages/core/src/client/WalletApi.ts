@@ -74,6 +74,8 @@ import {
   WalletBtcValue,
   WalletConfig,
   WalletCredential,
+  WalletDestination,
+  WalletDestinationRequest,
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEncryptedSlot,
@@ -93,13 +95,21 @@ import {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletLnurlCreateLookupRequest,
+  WalletLnurlLookup,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
   WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
   WalletSparkRefusalRequest,
   WalletSparkSend,
+  WalletSparkSendConfirmRequest,
+  WalletSparkSendConfirmationBeginResponse,
   WalletSparkSendSignatureRequest,
+  WalletSparkSends,
+  WalletSparkSendsQuery,
   WalletSparkSignRequests,
   WalletSparkStartSessionRequest,
   WalletSparkState,
@@ -748,6 +758,17 @@ export class WalletApi {
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
 
+  /**
+   * A challenge for the proof that the device holds the key of a Spark identity; its signature goes with
+   * `upsertAddress` (purpose `address`) or `sparkStartSession` (purpose `session`).
+   */
+  async sparkIdentityChallenge(
+    request: WalletSparkIdentityChallengeRequest,
+    token?: string,
+  ): Promise<WalletSparkIdentityChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.sparkIdentityChallenge, method: 'POST', data: request }, token);
+  }
+
   async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
     return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
   }
@@ -792,8 +813,37 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.sparkReceive(id), method: 'GET' }, token);
   }
 
+  // --- LNURL lookups of scan to pay (bearer; 403 `LookupDisabled` while the lookup is off) ---------------------
+
+  /** Writes a lookup of what was scanned; the sync service of wallet-api resolves it at a listed host. */
+  async lnurlCreateLookup(request: WalletLnurlCreateLookupRequest, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookups, method: 'POST', data: request }, token);
+  }
+
+  /** The lookup `id`; with `waitSeconds` (0 to 20) wallet-api waits while it is pending. */
+  async lnurlLookup(id: string, query: { waitSeconds?: number } = {}, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookup(id, query.waitSeconds), method: 'GET' }, token);
+  }
+
+  /** Looks the target of the lookup `id` up again with the amount the user saw (its quote or invoice ran out). */
+  async lnurlRenewLookup(id: string, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookupRenew(id), method: 'POST' }, token);
+  }
+
   async sparkCreateSend(request: WalletSparkCreateSendRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSends, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The sends of the account that are not final and, unless `open` is true, those that became final in the last 24
+   * hours, newest first. What a reloaded app resumes from: it stores no unfinished payment itself.
+   */
+  async sparkSends(query: WalletSparkSendsQuery = {}, token?: string): Promise<WalletSparkSends> {
+    const { open } = query;
+    return this.sessionCall(
+      { url: `${WalletApiUrl.sparkSendList}${Utils.buildQuery({ open })}`, method: 'GET' },
+      token,
+    );
   }
 
   async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
@@ -807,6 +857,50 @@ export class WalletApi {
   /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
   async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Sends a prepared send the device has not signed (or an expired one that was never signed) back to be prepared
+   * again; it is `requested` then and gets a new package. A signed send is never renewed (409 `SparkRequestClosed`).
+   */
+  async sparkRenewSend(id: string, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendRenew(id), method: 'POST' }, token);
+  }
+
+  /**
+   * The user confirmed a prepared send: a send that waits for its leaf swap (`swap` of the send, no package yet) is
+   * swapped once by the sync service, which then stores the package the device signs; while wallet-api's feature
+   * `transactionPasskeyConfirmation` is on, every prepared send is confirmed this way with `confirmation` before the
+   * device signs anything ({@link WalletSparkSendConfirmRequest}). Repeating it for a confirmed send changes nothing.
+   * 409 `SparkRequestClosed` for a send with nothing to confirm, 410 `SparkRequestExpired` for one that ran out before.
+   */
+  async sparkConfirmSend(
+    id: string,
+    request: WalletSparkSendConfirmRequest = {},
+    token?: string,
+  ): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendConfirm(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Begins the passkey confirmation of one prepared Spark send (`POST spark/send/:id/confirm/begin`, 200, feature
+   * `transactionPasskeyConfirmation`, 403 `WalletFeatureDisabled` while it is off): WebAuthn request options whose
+   * challenge is bound to this send, its amount, fee and leaf swap, the account and the session (its format: the type
+   * of the answer). A client checks the challenge against the send it shows before the ceremony
+   * (`WalletApiAuth.sparkSendConfirmer` of `@dfx.swiss/wallet` does). The assertion goes to `sparkConfirmSend`.
+   */
+  async sparkConfirmSendBegin(id: string, token?: string): Promise<WalletSparkSendConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendConfirmBegin(id), method: 'POST' }, token);
+  }
+
+  // --- Destination (bearer; switch `destinationCheck`) ------------------------------------------------------
+
+  /**
+   * What the text of a QR code, a paste or a manual entry is and which family pays it. wallet-api decodes the text
+   * and reaches no other service; the answer's `normalized` is what the send routes take.
+   */
+  async destination(request: WalletDestinationRequest, token?: string): Promise<WalletDestination> {
+    return this.sessionCall({ url: WalletApiUrl.destination, method: 'POST', data: request }, token);
   }
 
   /**

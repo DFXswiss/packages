@@ -1,0 +1,22 @@
+export { sparkSendRequestOfDestination, sparkSendRequestOfSend, sparkSendResume } from '@dfx.swiss/core';
+export type {
+  SparkWalletFollowReceiveOptions,
+  SparkWalletReceiveOutcome,
+  SparkWalletReceiveResult,
+  SparkWalletSendResume,
+  SparkWalletDestination,
+  SparkWalletPreparedSend,
+  SparkWalletLnurlShown,
+  SparkWalletSendDecision,
+  SparkWalletSendOptions,
+  SparkWalletSendOutcome,
+  SparkWalletSendProgress,
+  SparkWalletSendRequest,
+  SparkWalletSendResult,
+  SparkWalletSendStage,
+  SparkWalletSession,
+  SparkWalletSessionState,
+  SparkWalletSessionStatus,
+  SparkWalletStopReason,
+  WalletPaymentApproval,
+} from '@dfx.swiss/core';
