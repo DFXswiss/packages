@@ -1,4 +1,4 @@
-import fixture from '../fixtures/derivation-v1.json';
+import { fixture } from '../spark-regtest-vectors';
 import type { WalletApi } from '@dfx.swiss/core';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';

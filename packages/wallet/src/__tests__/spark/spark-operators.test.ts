@@ -6,7 +6,7 @@
  * Everything an app needs is imported through the package root.
  */
 import type { WalletConfig, WalletSparkLocalOperators, WalletSparkSend, WalletSparkSignRequest } from '@dfx.swiss/core';
-import fixture from '../fixtures/derivation-v1.json';
+import { fixture } from '../spark-regtest-vectors';
 import {
   checkSparkClaimRequest,
   checkSparkLocalOperators,

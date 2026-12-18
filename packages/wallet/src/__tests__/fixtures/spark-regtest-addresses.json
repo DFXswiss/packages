@@ -1,0 +1,29 @@
+{
+  "description": "Spark regtest addresses (HRP sparkrt) of the identity keys of the derivation v1 vectors (fixtures/derivation-v1.json), for the tests of the Spark network of a key ring. Not part of the frozen derivation v1 fixture. Do not edit by hand.",
+  "provenance": {
+    "generator": "packages/wallet/scripts/kat/generate.mjs on the branch test/spark-mutation-sets-and-kat-generators of this repository, an external generator that is not part of this package and not run in CI",
+    "libraries": {
+      "@breeztech/breez-sdk-spark": "0.28.3",
+      "@buildonspark/spark-sdk": "0.14.0",
+      "bech32": "2.0.0"
+    },
+    "method": "Breez SDK Spark defaultExternalSigners(mnemonic, null, \"regtest\", 1) gives the same identity key as on mainnet; the address is Spark SDK encodeSparkAddress with network REGTEST, cross-checked with bech32m (HRP sparkrt) and decodeSparkAddress"
+  },
+  "vectors": [
+    {
+      "name": "prf-00-1f",
+      "identityPublicKey": "02b9a41dbace108c8aaeca0880048276d0501caa2540f8a7049d18bf4697a04ce8",
+      "address": "sparkrt1pgss9wdyrkavuyyv32hv5zyqqjp8d5zsrj4z2s8c5uzf6x9lg6t6qn8gl884pg"
+    },
+    {
+      "name": "prf-ff",
+      "identityPublicKey": "032841b7133a49f9f7696a3133144fd0517328a0e423eabf9c5cd1c3eff0901492",
+      "address": "sparkrt1pgssx2zpkufn5j0e7a5k5vfnz38aq5tn9zswggl2h7w9e5wralcfq9yjey9gf5"
+    },
+    {
+      "name": "prf-fixed-random",
+      "identityPublicKey": "02009d89dfd115e6c6e9130d04b9651dc7d93cf528288ee2195e89775623095620",
+      "address": "sparkrt1pgssyqya380az90xcm53xrgyh9j3m37e8n6js2ywugv4azth2c3sj43qnj240a"
+    }
+  ]
+}

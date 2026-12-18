@@ -1,6 +1,6 @@
 import type { WalletAddress, WalletApi, WalletFamilies } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
-import fixture from './fixtures/derivation-v1.json';
+import { fixture } from './spark-regtest-vectors';
 import { CredentialCache, KeyRing, PasskeyCeremonies, PasskeyRefusedError, RP_IDS, WalletApiAuth } from '../index';
 import type { WalletEnv } from '../index';
 import type { CeremonyCredentials, CeremonyWindow } from '../passkey/ceremonies';

@@ -1,4 +1,5 @@
 import fixture from '../fixtures/derivation-v1.json';
+import regtest from '../fixtures/spark-regtest-addresses.json';
 import walletPackage from '../../../package.json';
 import { KeyRing } from '../../derivation/keyring';
 import {
@@ -193,10 +194,16 @@ describe('SparkDeviceSigner', () => {
 });
 
 describe('Spark identity known-answer vectors', () => {
-  it('pins the Breez SDK version the vectors were generated with', () => {
-    const generatedWith = (fixture.provenance.libraries as Record<string, string>)[SDK];
-    expect(generatedWith).toBe('0.28.3');
-    expect((walletPackage.dependencies as Record<string, string>)[SDK]).toBe(generatedWith);
+  it('pins the Breez SDK version that derived the identity keys of the frozen vectors again', () => {
+    // The frozen derivation v1 fixture names the SDK it was made with; the SDK this package depends on derived the same
+    // identity keys again for fixtures/spark-regtest-addresses.json, which pins them for each vector.
+    expect((fixture.provenance.libraries as Record<string, string>)[SDK]).toBe('0.27.2');
+    const derivedWith = (regtest.provenance.libraries as Record<string, string>)[SDK];
+    expect(derivedWith).toBe('0.28.3');
+    expect((walletPackage.dependencies as Record<string, string>)[SDK]).toBe(derivedWith);
+    expect(regtest.vectors.map(({ name, identityPublicKey }) => [name, identityPublicKey])).toEqual(
+      fixture.vectors.map(({ name, spark }) => [name, spark.identityPublicKey]),
+    );
   });
 
   it.each(fixture.vectors.map((vector) => [vector.name, vector] as const))(

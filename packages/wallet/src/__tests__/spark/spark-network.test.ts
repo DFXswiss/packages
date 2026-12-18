@@ -6,7 +6,7 @@
  */
 import { bech32m } from '@scure/base';
 import type { WalletConfig, WalletSparkSignRequest } from '@dfx.swiss/core';
-import fixture from '../fixtures/derivation-v1.json';
+import { fixture } from '../spark-regtest-vectors';
 import {
   checkSparkNetwork,
   checkSparkSend,

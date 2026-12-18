@@ -4,7 +4,7 @@
  * that names one is refused. Everything an app needs is imported through the package root.
  */
 import type { WalletConfig } from '@dfx.swiss/core';
-import fixture from '../fixtures/derivation-v1.json';
+import { fixture } from '../spark-regtest-vectors';
 import {
   checkSparkLocalSsp,
   SPARK_LOCAL_SSP_ENV,

@@ -3,7 +3,7 @@
  * shows of it, is the one of that network. The identity key and every known-answer value of mainnet stay as they are.
  * The identity proof is signed by the key ring alone.
  */
-import fixture from './fixtures/derivation-v1.json';
+import { fixture } from './spark-regtest-vectors';
 import { KeyRing, LoginAutoSigner, PasskeyAuth, seedPublicData, signSparkIdentityProof } from '../index';
 import type { PasskeyWallet } from '../index';
 import { bytesToHex, utf8ToBytes } from '../util/bytes';
