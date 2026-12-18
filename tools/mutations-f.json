@@ -1,0 +1,51 @@
+[
+  {
+    "id": "F01",
+    "rule": "an invoice in fiat: wallet-api's sats taken without the fiat check",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "  if (request.amountFiat === undefined) return request.amountSats;",
+    "replace": "  if (request.amountFiat !== undefined) return row.amountSats ?? undefined;\n  if (request.amountFiat === undefined) return request.amountSats;"
+  },
+  {
+    "id": "F02",
+    "rule": "an invoice in fiat: checked against wallet-api's fiat amount instead of the one the user entered",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      request.amountFiat,\n    );\n  } catch {",
+    "replace": "      row.amountFiat ?? request.amountFiat,\n    );\n  } catch {"
+  },
+  {
+    "id": "F03",
+    "rule": "an invoice in fiat: the invoice's amount not compared with the converted sats",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (invoice.amountMsat !== (asked === undefined ? undefined : BigInt(asked) * BigInt(1000))) {",
+    "replace": "      if (\n        request.amountFiat === undefined &&\n        invoice.amountMsat !== (asked === undefined ? undefined : BigInt(asked) * BigInt(1000))\n      ) {"
+  },
+  {
+    "id": "F04",
+    "rule": "an amount in fiat taken for the Spark address",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (request.method !== 'bolt11' || request.amountSats !== undefined) {",
+    "replace": "      if (request.amountSats !== undefined) {"
+  },
+  {
+    "id": "F05",
+    "rule": "an amount in fiat taken together with one in sats",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      if (request.method !== 'bolt11' || request.amountSats !== undefined) {",
+    "replace": "      if (request.method !== 'bolt11') {"
+  },
+  {
+    "id": "F06",
+    "rule": "a malformed amount in fiat sent to wallet-api",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "      fiatAmountCents(request.amountFiat);\n    }\n    const keys",
+    "replace": "    }\n    const keys"
+  },
+  {
+    "id": "F07",
+    "rule": "an answer that does not fit the fiat amount named as another mismatch",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "    throw new SparkReceiveMismatchError('fiat');",
+    "replace": "    throw new SparkReceiveMismatchError('amount');"
+  }
+]

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "Z01",
+    "rule": "a renewal in a send of this device is answered before the user's confirmation (held to the confirmation)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "    !renewal &&\n",
+    "replace": ""
+  },
+  {
+    "id": "Z02",
+    "rule": "only a signFrost is a renewal (any method with the flag)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "const renewal = request.renewal === true && request.method === 'signFrost';",
+    "replace": "const renewal = request.renewal === true;"
+  },
+  {
+    "id": "Z03",
+    "rule": "only a request the session marked is a renewal (an unmarked signFrost counts)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "const renewal = request.renewal === true && request.method === 'signFrost';",
+    "replace": "const renewal = request.renewal !== false && request.method === 'signFrost';"
+  },
+  {
+    "id": "Z04",
+    "rule": "the session tells the policy which request is a renewal (never told)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "method: request.method, args, renewal },",
+    "replace": "method: request.method, args },"
+  },
+  {
+    "id": "Z05",
+    "rule": "a renewal comes only in a send this device knows (an unknown send takes one too)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "  if (!bound) return refuse('policy', 'unbound-job');",
+    "replace": "  if (!bound && request.renewal !== true) return refuse('policy', 'unbound-job');"
+  },
+  {
+    "id": "Z06",
+    "rule": "a renewal is not held to the confirmation in a send only (also not in a receive)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "    if (!SPARK_CLAIM_JOBS.includes(request.job)) throw new SparkSighashError('renew-job');",
+    "replace": "    if (!SPARK_CLAIM_JOBS.includes(request.job) && request.job !== 'receive') throw new SparkSighashError('renew-job');"
+  },
+  {
+    "id": "Z07",
+    "rule": "the zero renewal signs no direct refund (the live vectors: four jobs, a direct refund on the direct node added)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "      ...refundJobs(buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_INITIAL_SEQUENCES, script })),",
+    "replace": "      ...refundJobs(\n        buildSparkRefunds({ nodeTx: nodes.cpfp.tx, directTx: nodes.direct.tx, sequences: SPARK_INITIAL_SEQUENCES, script }),\n      ),"
+  },
+  {
+    "id": "Z08",
+    "rule": "the refunds of a zero renewal spend the new cpfp node (the leaf's old node transaction instead)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "      ...refundJobs(buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_INITIAL_SEQUENCES, script })),",
+    "replace": "      ...refundJobs(buildSparkRefunds({ nodeTx, sequences: SPARK_INITIAL_SEQUENCES, script })),"
+  },
+  {
+    "id": "Z09",
+    "rule": "the refunds of a zero renewal are reset to 2000 and 2050 (kept at the leaf's own refund step)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "      ...refundJobs(buildSparkRefunds({ nodeTx: nodes.cpfp.tx, sequences: SPARK_INITIAL_SEQUENCES, script })),",
+    "replace": "      ...refundJobs(\n        buildSparkRefunds({\n          nodeTx: nodes.cpfp.tx,\n          sequences: sparkClaimSequences(leaf.refundSequence) as SparkRefundSequences,\n          script,\n        }),\n      ),"
+  },
+  {
+    "id": "Z10",
+    "rule": "the node transactions of a zero renewal wait for nothing (at the initial timelock instead)",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    const nodes = buildSparkNodeTxs(nodeTx, SPARK_ZERO_SEQUENCES);",
+    "replace": "    const nodes = buildSparkNodeTxs(nodeTx, SPARK_INITIAL_SEQUENCES);"
+  }
+]

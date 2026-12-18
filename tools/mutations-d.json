@@ -1,0 +1,114 @@
+[
+  {
+    "id": "D01",
+    "rule": "the direct transaction spends the node transaction's outpoint (value checked only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (bytesToHex(twin.txid) !== bytesToHex(spent.txid) || twin.vout !== spent.vout) {",
+    "replace": "if (twin.vout < 0) {"
+  },
+  {
+    "id": "D02",
+    "rule": "the direct transaction pays the node's value less the fee (outpoint checked only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (direct.outputs[0].value !== sparkDirectValue(node.outputs[0].value)) throw new SparkSighashError('direct-tx');",
+    "replace": ""
+  },
+  {
+    "id": "D03",
+    "rule": "the outpoint includes the vout (txid checked only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": " || twin.vout !== spent.vout",
+    "replace": ""
+  },
+  {
+    "id": "D04",
+    "rule": "the outpoint includes the txid (vout checked only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "bytesToHex(twin.txid) !== bytesToHex(spent.txid) || ",
+    "replace": ""
+  },
+  {
+    "id": "D05",
+    "rule": "the direct transaction spends what the node spends, not the node transaction itself",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "bytesToHex(twin.txid) !== bytesToHex(spent.txid)",
+    "replace": "bytesToHex(twin.txid) !== bytesToHex(node.txid)"
+  },
+  {
+    "id": "D06",
+    "rule": "the fee is 955 sats (off by one: 954)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "!== sparkDirectValue(node.outputs[0].value)",
+    "replace": "!== sparkDirectValue(node.outputs[0].value + BigInt(1))"
+  },
+  {
+    "id": "D07",
+    "rule": "the fee is 955 sats (off by one: 956)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "!== sparkDirectValue(node.outputs[0].value)",
+    "replace": "!== sparkDirectValue(node.outputs[0].value - BigInt(1))"
+  },
+  {
+    "id": "D08",
+    "rule": "the fee is taken only above 955 sats",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "!== sparkDirectValue(node.outputs[0].value)",
+    "replace": "!== node.outputs[0].value - BigInt(955)"
+  },
+  {
+    "id": "D09",
+    "rule": "the direct transaction pays less than the node: the fee is taken",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "!== sparkDirectValue(node.outputs[0].value)",
+    "replace": "!== node.outputs[0].value"
+  },
+  {
+    "id": "D10",
+    "rule": "the direct value is exactly the twin's, not only at most",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (direct.outputs[0].value !== sparkDirectValue(node.outputs[0].value))",
+    "replace": "if (direct.outputs[0].value > sparkDirectValue(node.outputs[0].value))"
+  },
+  {
+    "id": "D11",
+    "rule": "the check holds in a leaf swap too (send and claim only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (directTx) checkSparkDirectTx(nodeTx, directTx);",
+    "replace": "if (directTx && request.purpose !== 'swap') checkSparkDirectTx(nodeTx, directTx);"
+  },
+  {
+    "id": "D12",
+    "rule": "the check holds in a claim and a swap too (send only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (directTx) checkSparkDirectTx(nodeTx, directTx);",
+    "replace": "if (directTx && request.purpose === 'send') checkSparkDirectTx(nodeTx, directTx);"
+  },
+  {
+    "id": "D13",
+    "rule": "the check holds in a send too (swap and claim only)",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (directTx) checkSparkDirectTx(nodeTx, directTx);",
+    "replace": "if (directTx && request.purpose !== 'send') checkSparkDirectTx(nodeTx, directTx);"
+  },
+  {
+    "id": "D14",
+    "rule": "the sign context of a send, swap and claim is checked at all",
+    "file": "packages/wallet/src/spark/device/spark-sighash-rule.ts",
+    "find": "if (directTx) checkSparkDirectTx(nodeTx, directTx);",
+    "replace": ""
+  },
+  {
+    "id": "D15",
+    "rule": "the renewal checks the leaf's direct transaction",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    checkSparkDirectTx(nodeTx, directTx);\n",
+    "replace": ""
+  },
+  {
+    "id": "D16",
+    "rule": "the renewal checks the direct transaction of a decrement, the kind that signs over it",
+    "file": "packages/wallet/src/spark/device/spark-renewal.ts",
+    "find": "    checkSparkDirectTx(nodeTx, directTx);\n",
+    "replace": "    if (leaf.kind !== 'decrement') checkSparkDirectTx(nodeTx, directTx);\n"
+  }
+]

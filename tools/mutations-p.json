@@ -1,0 +1,96 @@
+[
+  {
+    "id": "P01",
+    "rule": "a receive gets a bounded number of preparations (unbounded)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "if ((receive.preparations ?? 0) >= SPARK_MAX_RECEIVE_PREPARATIONS) return refuse('policy', 'receive-prepared');",
+    "replace": ""
+  },
+  {
+    "id": "P02",
+    "rule": "the bound is three, not four (off by one in the comparison)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "(receive.preparations ?? 0) >= SPARK_MAX_RECEIVE_PREPARATIONS",
+    "replace": "(receive.preparations ?? 0) > SPARK_MAX_RECEIVE_PREPARATIONS"
+  },
+  {
+    "id": "P03",
+    "rule": "the bound is three, not two (off by one in the comparison)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "(receive.preparations ?? 0) >= SPARK_MAX_RECEIVE_PREPARATIONS",
+    "replace": "(receive.preparations ?? 0) + 1 >= SPARK_MAX_RECEIVE_PREPARATIONS"
+  },
+  {
+    "id": "P04",
+    "rule": "the bound is a small number (a large one)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "export const SPARK_MAX_RECEIVE_PREPARATIONS = 3;",
+    "replace": "export const SPARK_MAX_RECEIVE_PREPARATIONS = 256;"
+  },
+  {
+    "id": "P05",
+    "rule": "the count grows with each preparation",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "(this.receives.get(request.jobRef as string) as BoundReceive).preparations++;",
+    "replace": "(this.receives.get(request.jobRef as string) as BoundReceive).preparations += 0;"
+  },
+  {
+    "id": "P06",
+    "rule": "a preparation counts before the signer is asked, not after it answered",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "    if (request.method === 'prepareLightningReceive') {\n      (this.receives.get(request.jobRef as string) as BoundReceive).preparations++;\n    }\n",
+        "replace": ""
+      },
+      {
+        "find": "      if (signer.closed) throw new WalletError('spark-signer-closed', 'The Spark signer was closed meanwhile');\n",
+        "replace": "      if (signer.closed) throw new WalletError('spark-signer-closed', 'The Spark signer was closed meanwhile');\n      if (request.method === 'prepareLightningReceive') {\n        const bound = this.receives.get(request.jobRef as string);\n        if (bound) bound.preparations++;\n      }\n"
+      }
+    ]
+  },
+  {
+    "id": "P07",
+    "rule": "a preparation counts, not only one whose answer carried a payment hash",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "    if (request.method === 'prepareLightningReceive') {\n      (this.receives.get(request.jobRef as string) as BoundReceive).preparations++;\n    }\n",
+        "replace": ""
+      },
+      {
+        "find": "if (paymentHash !== undefined) this.receives.get(request.jobRef as string)?.paymentHashes.push(paymentHash);",
+        "replace": "if (paymentHash !== undefined) {\n          const bound = this.receives.get(request.jobRef as string);\n          bound?.paymentHashes.push(paymentHash);\n          if (bound) bound.preparations = bound.paymentHashes.length;\n        }"
+      }
+    ]
+  },
+  {
+    "id": "P08",
+    "rule": "a request the device refuses uses nothing up (counted before the decision)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "    if (request.method === 'prepareLightningReceive') {\n      (this.receives.get(request.jobRef as string) as BoundReceive).preparations++;\n    }\n",
+        "replace": ""
+      },
+      {
+        "find": "    if (!decision.allow && decision.reason === 'unbound-job' && this.creating > 0) return SPARK_DEFER_MS;\n",
+        "replace": "    if (!decision.allow && decision.reason === 'unbound-job' && this.creating > 0) return SPARK_DEFER_MS;\n    if (request.method === 'prepareLightningReceive' && request.job === 'receive') {\n      const bound = this.receives.get(request.jobRef as string);\n      if (bound) bound.preparations++;\n    }\n"
+      }
+    ]
+  },
+  {
+    "id": "P09",
+    "rule": "only a preparation counts, not every request of the receive job",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "    if (request.method === 'prepareLightningReceive') {\n      (this.receives.get(request.jobRef as string) as BoundReceive).preparations++;\n    }\n",
+    "replace": "    if (request.job === 'receive') {\n      (this.receives.get(request.jobRef as string) as BoundReceive).preparations++;\n    }\n"
+  },
+  {
+    "id": "P10",
+    "rule": "each receive has its own count (one count for the session)",
+    "file": "packages/wallet/src/spark/device/spark-sign-policy.ts",
+    "find": "const receive = context.receives.get(request.jobRef as string) as StartedReceive;\n      if ((receive.preparations ?? 0)",
+    "replace": "const receive = { preparations: [...context.receives.values()].reduce((all, item) => all + (item.preparations ?? 0), 0) };\n      if ((receive.preparations ?? 0)"
+  }
+]

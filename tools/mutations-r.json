@@ -1,0 +1,67 @@
+[
+  {
+    "id": "R01",
+    "rule": "bounded repeat (unbounded: the bound read from the memory size)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "(this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES",
+    "replace": "(this.renewed.get(entry) ?? 0) >= SPARK_MAX_RENEWED_SIGHASHES"
+  },
+  {
+    "id": "R02",
+    "rule": "bounded repeat (off by one: a sixth signature)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "(this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES",
+    "replace": "(this.renewed.get(entry) ?? 0) > SPARK_RENEWAL_MAX_SIGNATURES"
+  },
+  {
+    "id": "R03",
+    "rule": "bounded repeat (off by one: the bound itself)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "export const SPARK_RENEWAL_MAX_SIGNATURES = 5;",
+    "replace": "export const SPARK_RENEWAL_MAX_SIGNATURES = 6;"
+  },
+  {
+    "id": "R04",
+    "rule": "counted before the signer is called (a failing signer is asked without end)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "      for (const hash of renewed) {\n        rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);\n      }\n      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);",
+        "replace": "      result = await signer.call(request.signer as SparkSignerKind, request.method, args as unknown[], budget);\n      for (const hash of renewed) {\n        rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);\n      }"
+      }
+    ]
+  },
+  {
+    "id": "R05",
+    "rule": "repeat of an unverified renewal: jobs signed before pass without being rebuilt",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "edits": [
+      {
+        "find": "    if (!SPARK_CLAIM_JOBS.includes(request.job)) throw new SparkSighashError('renew-job');",
+        "replace": "    const seen: Map<string, string[]> = ((this as unknown as { seenJobs?: Map<string, string[]> }).seenJobs ??= new Map());\n    const seenKey = JSON.stringify(args[0]);\n    const known = seen.get(seenKey);\n    if (known && !known.some((entry) => (this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES)) return known;\n    if (!SPARK_CLAIM_JOBS.includes(request.job)) throw new SparkSighashError('renew-job');"
+      },
+      { "find": "    return signed;", "replace": "    seen.set(seenKey, signed);\n    return signed;" }
+    ]
+  },
+  {
+    "id": "R06",
+    "rule": "each hash counted (count never grows)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "rememberUpTo(this.renewed, hash, (this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);",
+    "replace": "rememberUpTo(this.renewed, hash, 1, SPARK_MAX_RENEWED_SIGHASHES);"
+  },
+  {
+    "id": "R08",
+    "rule": "count memory of 4096 hashes (a short memory forgets a count and restarts the bound)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "(this.renewed.get(hash) ?? 0) + 1, SPARK_MAX_RENEWED_SIGHASHES);",
+    "replace": "(this.renewed.get(hash) ?? 0) + 1, 50);"
+  },
+  {
+    "id": "R07",
+    "rule": "bounded repeat (bound per request, not per hash: only the first hash is counted)",
+    "file": "packages/wallet/src/spark/device/spark-device-session.ts",
+    "find": "if (signed.some((entry) => (this.renewed.get(entry) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES)) {",
+    "replace": "if ((this.renewed.get(signed[0]) ?? 0) >= SPARK_RENEWAL_MAX_SIGNATURES) {"
+  }
+]
