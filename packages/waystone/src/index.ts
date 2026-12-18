@@ -78,9 +78,14 @@ export {
   executeWaystoneDemoLeaf,
   parseWaystoneDemoLeaf,
   signWaystoneDemo,
+  signWaystoneDemoInput,
   waystoneDemoLeafScript,
+  waystoneDemoLeaves,
+  waystoneDemoPublicKey,
+  waystoneDemoSignature,
 } from './demo/demo-leaf';
 export type {
+  WaystoneDemoInputSigning,
   WaystoneDemoKeyType,
   WaystoneDemoKeyTypeInfo,
   WaystoneDemoKeys,

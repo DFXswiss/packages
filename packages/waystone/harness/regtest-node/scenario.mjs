@@ -195,18 +195,13 @@ function makeCase(kind) {
     check = w.checkP2mrInput;
   } else {
     const info = w.WAYSTONE_DEMO_KEY_TYPES[kind];
-    const pub =
-      kind === 'secp521r1'
-        ? w.p521DemoPublicKey(p521Secret)
-        : concat(schnorr.getPublicKey(k1), w.p521DemoPublicKey(p521Secret));
-    script = w.waystoneDemoLeafScript(kind, pub);
+    // The same helpers the wallet's live path signs with.
+    const keys = { keyType: kind, secp256k1SecretKey: k1, secp521r1SecretKey: p521Secret };
+    script = w.waystoneDemoLeafScript(kind, w.waystoneDemoPublicKey(keys));
     leafVersion = w.WAYSTONE_DEMO_LEAF_VERSION;
     hashType = w.WAYSTONE_DEMO_HASH_TYPE;
     keyVersion = info.flag;
-    sign = (sighash) => {
-      const p = w.p521DemoSign(sighash, p521Secret);
-      return concat(kind === 'secp521r1' ? p : concat(schnorr.sign(sighash, k1), p), [hashType]);
-    };
+    sign = (sighash) => w.waystoneDemoSignature(keys, sighash);
     check = w.checkWaystoneDemoInput;
   }
   const tree = w.p2mrTree([
@@ -528,6 +523,12 @@ async function branchCases(minerSpk) {
 async function main() {
   const chain = await rpc('getblockchaininfo');
   must(chain.chain === 'regtest', `chain is regtest (got ${chain.chain})`);
+  // The patched node reports whether it enforces the experimental rules; a client refuses a node that does not.
+  const enforced = PHASE === 'enforced';
+  must(
+    chain.waystone_experimental === enforced,
+    `getblockchaininfo.waystone_experimental is ${enforced} (got ${chain.waystone_experimental})`,
+  );
   const network = await rpc('getnetworkinfo');
   must(network.connections === 0, 'the node has no peer');
   const minerSpk = w.p2mrScriptPubKey(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot);
@@ -538,6 +539,7 @@ async function main() {
       subversion: network.subversion,
       version: network.version,
       chain: chain.chain,
+      waystoneExperimental: chain.waystone_experimental,
       connections: network.connections,
     },
   };

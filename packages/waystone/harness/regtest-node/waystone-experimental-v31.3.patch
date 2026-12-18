@@ -1,6 +1,6 @@
 diff -ruN pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.txt
 --- a/CMakeLists.txt	2026-11-17 17:06:35.000000000 +0100
-+++ b/CMakeLists.txt	2026-12-18 02:42:08.205532356 +0100
++++ b/CMakeLists.txt	2026-12-18 03:17:49.000006712 +0100
 @@ -619,6 +619,9 @@
  add_subdirectory(test)
  add_subdirectory(doc)
@@ -13,7 +13,7 @@ diff -ruN pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.t
  include(Maintenance)
 diff -ruN pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/chainparams.cpp
 --- a/src/chainparams.cpp	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/chainparams.cpp	2026-12-18 02:42:08.205532356 +0100
++++ b/src/chainparams.cpp	2026-12-18 03:17:49.000006712 +0100
 @@ -45,6 +45,7 @@
  {
      if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
@@ -24,7 +24,7 @@ diff -ruN pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/cha
          const auto found{arg.find('@')};
 diff -ruN pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src/chainparamsbase.cpp
 --- a/src/chainparamsbase.cpp	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/chainparamsbase.cpp	2026-12-18 02:42:08.205532356 +0100
++++ b/src/chainparamsbase.cpp	2026-12-18 03:17:49.000006712 +0100
 @@ -17,6 +17,7 @@
      argsman.AddArg("-regtest", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
                   "This is intended for regression testing tools and app development. Equivalent to -chain=regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
@@ -35,7 +35,7 @@ diff -ruN pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src
      argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
 diff -ruN pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/consensus/params.h
 --- a/src/consensus/params.h	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/consensus/params.h	2026-12-18 02:42:08.204532299 +0100
++++ b/src/consensus/params.h	2026-12-18 03:17:49.000006712 +0100
 @@ -83,6 +83,8 @@
   */
  struct Params {
@@ -47,7 +47,7 @@ diff -ruN pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/
       * Hashes of blocks that
 diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/src/kernel/chainparams.cpp
 --- a/src/kernel/chainparams.cpp	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/kernel/chainparams.cpp	2026-12-18 02:42:08.205532356 +0100
++++ b/src/kernel/chainparams.cpp	2026-12-18 03:17:49.000006712 +0100
 @@ -561,6 +561,7 @@
      explicit CRegTestParams(const RegTestOptions& opts)
      {
@@ -58,7 +58,7 @@ diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/
          consensus.nSubsidyHalvingInterval = 150;
 diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/src/kernel/chainparams.h
 --- a/src/kernel/chainparams.h	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/kernel/chainparams.h	2026-12-18 02:42:08.205532356 +0100
++++ b/src/kernel/chainparams.h	2026-12-18 03:17:49.000006712 +0100
 @@ -152,6 +152,7 @@
          std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
          bool fastprune{false};
@@ -67,9 +67,28 @@ diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/sr
      };
  
      static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
+diff -ruN pristine/bitcoin-31.3/src/rpc/blockchain.cpp patched/bitcoin-31.3/src/rpc/blockchain.cpp
+--- a/src/rpc/blockchain.cpp	2026-11-17 17:06:35.000000000 +0100
++++ b/src/rpc/blockchain.cpp	2026-12-18 03:17:57.828749142 +0100
+@@ -1387,6 +1387,7 @@
+                 {RPCResult::Type::BOOL, "automatic_pruning", /*optional=*/true, "whether automatic pruning is enabled (only present if pruning is enabled)"},
+                 {RPCResult::Type::NUM, "prune_target_size", /*optional=*/true, "the target size used by pruning (only present if automatic pruning is enabled)"},
+                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "the block challenge (aka. block script), in hexadecimal (only present if the current network is a signet)"},
++                {RPCResult::Type::BOOL, "waystone_experimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: whether this node enforces the DFX Waystone demo rules (true only on a regtest chain started with -waystoneexperimental=1)"},
+                 (IsDeprecatedRPCEnabled("warnings") ?
+                     RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
+                     RPCResult{RPCResult::Type::ARR, "warnings", "any network and blockchain warnings (run with `-deprecatedrpc=warnings` to return the latest warning as a single string)",
+@@ -1438,6 +1439,7 @@
+             chainman.GetParams().GetConsensus().signet_challenge;
+         obj.pushKV("signet_challenge", HexStr(signet_challenge));
+     }
++    obj.pushKV("waystone_experimental", chainman.GetConsensus().waystone_experimental);
+ 
+     NodeContext& node = EnsureAnyNodeContext(request.context);
+     obj.pushKV("warnings", node::GetWarningsForRpc(*CHECK_NONFATAL(node.warnings), IsDeprecatedRPCEnabled("warnings")));
 diff -ruN pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/src/script/interpreter.cpp
 --- a/src/script/interpreter.cpp	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/script/interpreter.cpp	2026-12-18 02:42:08.204532299 +0100
++++ b/src/script/interpreter.cpp	2026-12-18 03:17:49.001006819 +0100
 @@ -5,6 +5,11 @@
  
  #include <script/interpreter.h>
@@ -271,7 +290,7 @@ diff -ruN pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/
      return g_names_to_enum;
 diff -ruN pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/src/script/interpreter.h
 --- a/src/script/interpreter.h	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/script/interpreter.h	2026-12-18 02:42:08.204532299 +0100
++++ b/src/script/interpreter.h	2026-12-18 03:17:49.001006819 +0100
 @@ -145,6 +145,10 @@
      // Making unknown public key versions (in BIP 342 scripts) non-standard
      SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
@@ -345,7 +364,7 @@ diff -ruN pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/sr
          return m_checker.CheckLockTime(nLockTime);
 diff -ruN pristine/bitcoin-31.3/src/validation.cpp patched/bitcoin-31.3/src/validation.cpp
 --- a/src/validation.cpp	2026-11-17 17:06:35.000000000 +0100
-+++ b/src/validation.cpp	2026-12-18 02:42:08.205532356 +0100
++++ b/src/validation.cpp	2026-12-18 03:17:49.001006819 +0100
 @@ -2289,6 +2289,11 @@
          flags |= SCRIPT_VERIFY_NULLDUMMY;
      }

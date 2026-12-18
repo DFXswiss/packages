@@ -1,8 +1,14 @@
 import { schnorr } from '@noble/curves/secp256k1';
 import { bytesToHex, concatBytes } from '../bytes';
 import { WaystoneError } from '../errors';
-import type { P2mrLeafInput } from '../p2mr';
-import { checkP2mrWitness, type P2mrLeafExecutor, type P2mrSpendCheck } from '../p2mr-spend';
+import { p2mrLeafHash, type P2mrLeafInput } from '../p2mr';
+import {
+  checkP2mrWitness,
+  p2mrSigHash,
+  type P2mrLeafExecutor,
+  type P2mrPrevout,
+  type P2mrSpendCheck,
+} from '../p2mr-spend';
 import { CSV_144_DROP, syntheticRegtestSpend, type WaystoneRegtestSpend } from '../regtest-spend';
 import type { RawTx } from '../transaction';
 import {
@@ -171,27 +177,91 @@ function result(check: { valid: boolean; error?: string }): { valid: boolean; er
   return check.valid ? { valid: true } : { valid: false, error: check.error };
 }
 
+function keyTypeInfo(keyType: WaystoneDemoKeyType): WaystoneDemoKeyTypeInfo {
+  const info = WAYSTONE_DEMO_KEY_TYPES[keyType];
+  if (!info) throw new WaystoneError('waystone-demo-invalid-key-type');
+  return info;
+}
+
+/** The public key data of a demo leaf for `keys`: the P-521 key, or the BIP-340 key followed by it for the hybrid. */
+export function waystoneDemoPublicKey(keys: WaystoneDemoKeys): Uint8Array {
+  const info = keyTypeInfo(keys.keyType);
+  const p521Public = p521DemoPublicKey(keys.secp521r1SecretKey);
+  return info.keyType === 'secp521r1'
+    ? p521Public
+    : concatBytes(schnorr.getPublicKey(keys.secp256k1SecretKey), p521Public);
+}
+
+/**
+ * The two leaves of the demo output, both leaf version 0xc2: leaf 0 `<flag || key> OP_CHECKSIG`, leaf 1
+ * `144 OP_CHECKSEQUENCEVERIFY OP_DROP <flag || key> OP_CHECKSIG`.
+ */
+export function waystoneDemoLeaves(
+  keyType: WaystoneDemoKeyType,
+  publicKey: Uint8Array,
+): [P2mrLeafInput, P2mrLeafInput] {
+  const script = waystoneDemoLeafScript(keyTypeInfo(keyType).keyType, publicKey);
+  return [
+    { script, leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
+    { script: concatBytes(CSV_144_DROP, script), leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
+  ];
+}
+
+/** The demo signature of a signature hash: `sig_data || SIGHASH_ALL` under the key type of `keys`. */
+export function waystoneDemoSignature(keys: WaystoneDemoKeys, sigHash: Uint8Array): Uint8Array {
+  const info = keyTypeInfo(keys.keyType);
+  const p521Signature = p521DemoSign(sigHash, keys.secp521r1SecretKey);
+  const signatureData =
+    info.keyType === 'secp521r1'
+      ? p521Signature
+      : concatBytes(schnorr.sign(sigHash, keys.secp256k1SecretKey), p521Signature);
+  return concatBytes(signatureData, Uint8Array.of(WAYSTONE_DEMO_HASH_TYPE));
+}
+
+/** What {@link signWaystoneDemoInput} signs: input `inputIndex` of `tx` through the demo leaf `script`. */
+export interface WaystoneDemoInputSigning {
+  tx: RawTx;
+  inputIndex: number;
+  prevouts: readonly P2mrPrevout[];
+  /** The revealed demo leaf script (leaf version 0xc2). */
+  script: Uint8Array;
+  keys: WaystoneDemoKeys;
+}
+
+/**
+ * Signs one input of any transaction through a demo leaf: the BIP-341/342 signature hash with SIGHASH_ALL and
+ * `key_version` = the key type's prefix byte, signed as {@link waystoneDemoSignature} does. The witness is
+ * `[signature, script, controlBlock]`; check it with {@link checkWaystoneDemoInput}. It neither makes nor keeps keys.
+ */
+export function signWaystoneDemoInput({
+  tx,
+  inputIndex,
+  prevouts,
+  script,
+  keys,
+}: WaystoneDemoInputSigning): Uint8Array {
+  const info = keyTypeInfo(keys.keyType);
+  const sigHash = p2mrSigHash({
+    tx,
+    inputIndex,
+    prevouts,
+    hashType: WAYSTONE_DEMO_HASH_TYPE,
+    keyVersion: info.flag,
+    leafHash: p2mrLeafHash(WAYSTONE_DEMO_LEAF_VERSION, script),
+  });
+  return waystoneDemoSignature(keys, sigHash);
+}
+
 /**
  * Signs the synthetic regtest spend of a demo leaf with the given synthetic keys and checks it and a set of changed
  * witnesses. It neither makes nor keeps keys; the caller owns them.
  */
 export function signWaystoneDemo(keys: WaystoneDemoKeys): WaystoneDemoReport {
-  const info = WAYSTONE_DEMO_KEY_TYPES[keys.keyType];
-  if (!info) throw new WaystoneError('waystone-demo-invalid-key-type');
-  const k1Secret = keys.secp256k1SecretKey;
-  const p521Secret = keys.secp521r1SecretKey;
-  const p521Public = p521DemoPublicKey(p521Secret);
-  const publicKey = info.keyType === 'secp521r1' ? p521Public : concatBytes(schnorr.getPublicKey(k1Secret), p521Public);
-  const script = waystoneDemoLeafScript(info.keyType, publicKey);
-  const leaves: [P2mrLeafInput, P2mrLeafInput] = [
-    { script, leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
-    { script: concatBytes(CSV_144_DROP, script), leafVersion: WAYSTONE_DEMO_LEAF_VERSION },
-  ];
+  const info = keyTypeInfo(keys.keyType);
+  const leaves = waystoneDemoLeaves(info.keyType, waystoneDemoPublicKey(keys));
   const spend = syntheticRegtestSpend(leaves, WAYSTONE_DEMO_HASH_TYPE, info.flag);
-  const p521Signature = p521DemoSign(spend.sigHash, p521Secret);
-  const signatureData =
-    info.keyType === 'secp521r1' ? p521Signature : concatBytes(schnorr.sign(spend.sigHash, k1Secret), p521Signature);
-  const signature = concatBytes(signatureData, Uint8Array.of(WAYSTONE_DEMO_HASH_TYPE));
+  const signature = waystoneDemoSignature(keys, spend.sigHash);
+  const signatureData = signature.subarray(0, -1);
   const leaf = spend.tree.leaves[0];
   const check = (witness: Uint8Array[]) =>
     result(checkWaystoneDemoInput({ ...spend.tx, inputs: [{ ...spend.tx.inputs[0], witness }] }, 0, spend.prevouts));

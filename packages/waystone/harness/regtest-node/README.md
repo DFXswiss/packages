@@ -20,6 +20,10 @@ chain sets) block validation adds the script flag `WAYSTONE_EXPERIMENTAL`. Under
   the curve and SHAKE256);
 - every other leaf version is refused (BIP-360 would leave it unencumbered; this experiment does not).
 
+`getblockchaininfo` answers `waystone_experimental`: true only while the consensus parameter is set (so only on a regtest
+node started with `-waystoneexperimental=1`), false otherwise. A client (wallet-api) reads it to refuse a node that does
+not enforce the rules.
+
 Without the option the same binary keeps vanilla Core's rule: an unknown witness version is anyone-can-spend. The
 harness shows that too, so that acceptance by vanilla Core is never mistaken for validation. The mempool keeps its
 standardness rules (witness v2 spends are non-standard), so blocks carry the spends directly; relay is not part of the
@@ -43,13 +47,13 @@ temporary data directory each time:
 
 `scenario.mjs` uses only `@dfx.swiss/waystone` and synthetic CSPRNG keys of the run:
 
-1. **enforced** (`-waystoneexperimental=1`): for each key type (BIP-360 secp256k1 leaf, demo secp521r1, demo hybrid)
+1. **enforced** (`-waystoneexperimental=1`): `getblockchaininfo` reports `waystone_experimental: true`; for each key type (BIP-360 secp256k1 leaf, demo secp521r1, demo hybrid)
    it funds a P2MR output with a coinbase, matures it, and builds blocks itself (BIP34 height, witness commitment,
    Merkle root, proof of work). It records `testmempoolaccept` (policy), `generateblock` with the tampered spend
    (`TestBlockValidity`), `submitblock` of a block with the tampered spend (and, for the hybrid, one with only the
    secp256k1 half tampered) and its `getchaintips` status, then `submitblock` of the same construction with the valid
    spend, its confirmation and the spent and new outputs.
-2. **vanilla** (`-waystoneexperimental=0`): a block with a tampered secp521r1 spend is accepted, as vanilla Core
+2. **vanilla** (`-waystoneexperimental=0`): `getblockchaininfo` reports `waystone_experimental: false`, and a block with a tampered secp521r1 spend is accepted, as vanilla Core
    accepts any witness v2 spend.
 
 Each phase writes its evidence as JSON (`WAYSTONE_EVIDENCE_DIR`, else a temporary directory) and prints the node's

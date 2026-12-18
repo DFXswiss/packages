@@ -43,6 +43,12 @@ part of it. The assumptions are listed in `WAYSTONE_DEMO_ASSUMPTIONS`:
 - a hybrid signature is the BIP-340 signature followed by the P-521 one, both over the same signature hash;
 - `key_version` of the signature message is the prefix byte; every signature ends with an explicit hash type.
 
+The same signing serves any transaction: `waystoneDemoPublicKey(keys)`, `waystoneDemoLeaves(keyType, publicKey)` (leaf 0
+the demo leaf, leaf 1 the same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both 0xc2), `waystoneDemoSignature(keys,
+sigHash)` and `signWaystoneDemoInput({ tx, inputIndex, prevouts, script, keys })` (the signature of one input through a
+demo leaf, SIGHASH_ALL, `key_version` = prefix byte). The wallet's live regtest path (`WaystoneLiveWallet` of
+`@dfx.swiss/wallet`) and the node harness sign with them.
+
 Each run checks its own witness and changed witnesses (tampered signatures, another hash type, a truncated signature, a
 tampered Merkle path), which must all be refused.
 
@@ -51,7 +57,8 @@ tampered Merkle path), which must all be refused.
 [`harness/regtest-node/`](harness/regtest-node/README.md) builds Bitcoin Core 31.3 with a patch that makes one isolated,
 ephemeral regtest node enforce exactly these rules (BIP-360 P2MR with leaf 0xc0, the demo leaf 0xc2), and proves on it
 that a valid spend of each key type is mined and the same block with a tampered signature is rejected by block
-validation, while vanilla rules would accept it. Experimental rules, not Bitcoin consensus; not part of `npm test` and
+validation, while vanilla rules would accept it. Its `getblockchaininfo` answers `waystone_experimental` (true only while
+the rules are on). Experimental rules, not Bitcoin consensus; not part of `npm test` and
 not published (`files` holds only `dist`).
 
 ## Tests and vectors
