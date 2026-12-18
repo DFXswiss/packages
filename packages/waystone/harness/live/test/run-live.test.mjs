@@ -32,7 +32,11 @@ test('prints the usage for an unknown or incomplete command', () => {
   for (const args of [...incomplete, ['vanilla', 'x'], ['up', '--everything']]) {
     const result = run(args, { WAYSTONE_HARNESS: '1', WAYSTONE_LIVE_DIR: '/nonexistent-waystone-live' });
     assert.equal(result.status, 2, args.join(' '));
-    assert.match(result.stderr, /^usage: run-live\.sh up \[--services-only\|--no-explorer\]\|contract\|test\|down/, args.join(' '));
+    assert.match(
+      result.stderr,
+      /^usage: run-live\.sh up \[--services-only\|--no-explorer\]\|contract\|test\|down/,
+      args.join(' '),
+    );
   }
 });
 

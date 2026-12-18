@@ -327,28 +327,34 @@ test('payment to the second own P2MR address is confirmed, and waystone.info sho
         // `up --no-explorer`: the explorer does not run; its checks are not made, and the evidence says so.
         facts.explorer = 'not checked: up --no-explorer (the explorer did not run)';
       } else {
-      const tx = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/tx/${payment.txid}`)).json();
-      expect(tx.txid).toBe(payment.txid);
-      expect(tx.status).toMatchObject({ confirmed: true, block_hash: payment.blockHash, block_height: payment.height });
-      expect(tx.vout.some((out: { scriptpubkey_address?: string }) => out.scriptpubkey_address === secondAddress)).toBe(
-        true,
-      );
-      await explorer.goto(txLink as string);
-      await expect(explorer.locator('body')).toContainText(payment.txid, { timeout: 60_000 });
-      await expect(explorer.locator('body')).toContainText(/confirmation/i);
-      facts.screenshotExplorerTx = await shot('05-explorer-tx', explorer);
+        const tx = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/tx/${payment.txid}`)).json();
+        expect(tx.txid).toBe(payment.txid);
+        expect(tx.status).toMatchObject({
+          confirmed: true,
+          block_hash: payment.blockHash,
+          block_height: payment.height,
+        });
+        expect(
+          tx.vout.some((out: { scriptpubkey_address?: string }) => out.scriptpubkey_address === secondAddress),
+        ).toBe(true);
+        // The pages may shorten long ids in the middle; the API above compares them in full.
+        await explorer.goto(txLink as string);
+        await expect(explorer.locator('body')).toContainText(payment.txid.slice(0, 8), { timeout: 60_000 });
+        await expect(explorer.locator('body')).toContainText(/confirmation/i);
+        facts.screenshotExplorerTx = await shot('05-explorer-tx', explorer);
 
-      const block = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}`)).json();
-      expect(block).toMatchObject({ id: payment.blockHash, height: payment.height });
-      const txids = await (
-        await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}/txids`)
-      ).json();
-      expect(txids).toContain(payment.txid);
-      const tip = Number(await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/blocks/tip/height`)).text());
-      facts.explorer = { confirmations: tip - payment.height + 1, blockTxCount: block.tx_count, tip };
-      await explorer.goto(blockLink as string);
-      await expect(explorer.locator('body')).toContainText(payment.blockHash, { timeout: 60_000 });
-      facts.screenshotExplorerBlock = await shot('06-explorer-block', explorer);
+        const block = await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}`)).json();
+        expect(block).toMatchObject({ id: payment.blockHash, height: payment.height });
+        const txids = await (
+          await explorer.request.get(`${EXPLORER_ORIGIN}/api/block/${payment.blockHash}/txids`)
+        ).json();
+        expect(txids).toContain(payment.txid);
+        const tip = Number(await (await explorer.request.get(`${EXPLORER_ORIGIN}/api/blocks/tip/height`)).text());
+        facts.explorer = { confirmations: tip - payment.height + 1, blockTxCount: block.tx_count, tip };
+        await explorer.goto(blockLink as string);
+        await expect(explorer.locator('body')).toContainText(payment.blockHash.slice(0, 8), { timeout: 60_000 });
+        await expect(explorer.locator('body')).toContainText(payment.txid.slice(0, 8));
+        facts.screenshotExplorerBlock = await shot('06-explorer-block', explorer);
       }
     } finally {
       await explorer.close();
