@@ -12,6 +12,9 @@ import {
   type WalletApiErrorCode as PublicWalletApiErrorCode,
   type WalletBitcoinFees as PublicWalletBitcoinFees,
   type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
+  type WalletSparkJob as PublicWalletSparkJob,
+  type WalletSparkLightningAddress as PublicWalletSparkLightningAddress,
+  type WalletSparkSignRequest as PublicWalletSparkSignRequest,
 } from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
@@ -791,6 +794,65 @@ describe('WalletApi Spark', () => {
     const api = new WalletApi(mock);
     await expect(api.sparkSend('..')).rejects.toThrow('Path segment leaves wallet-api');
     expect(mock.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('WalletApi Lightning address (through the package root)', () => {
+  const { WalletApi: RootWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+
+  it.each<PublicWalletSparkLightningAddress>([
+    { status: 'pending' },
+    { status: 'pending', id: '0193002d-0000-7000-8000-000000000042' },
+    { status: 'registered', address: '0123456789abcdef@dfx.swiss' },
+    { status: 'failed', errorCode: 'name-taken' },
+  ])('reads GET wallet/spark/lightning-address with the wallet session: %j', async (answer) => {
+    const mock = createMockHttpClient(answer);
+    const api = new RootWalletApi(mock);
+    api.setSessionToken('stored');
+    await expect(api.sparkLightningAddress()).resolves.toEqual(answer);
+    expect(lastCall(mock)).toEqual({ url: 'wallet/spark/lightning-address', method: 'GET', token: 'stored' });
+    await api.sparkLightningAddress('t');
+    expect(lastCall(mock)).toEqual({ url: 'wallet/spark/lightning-address', method: 'GET', token: 't' });
+  });
+
+  it('reaches /v1/wallet/spark/lightning-address on the API host and surfaces WalletFeatureDisabled', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'registered', address: '0123456789abcdef@dfx.swiss' }))
+      .mockResolvedValueOnce(
+        jsonResponse({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'WalletFeatureDisabled' }, 403),
+      );
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+    client.setToken('customer-token');
+
+    await expect(client.wallet.sparkLightningAddress('session-token')).resolves.toEqual({
+      status: 'registered',
+      address: '0123456789abcdef@dfx.swiss',
+    });
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://stg.api.dfx.swiss/v1/wallet/spark/lightning-address');
+    expect(init.method).toBe('GET');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer session-token');
+
+    await expect(client.wallet.sparkLightningAddress('session-token')).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'WalletFeatureDisabled',
+    });
+  });
+
+  it('names the job address of a sign request', () => {
+    const job: PublicWalletSparkJob = 'address';
+    const request: PublicWalletSparkSignRequest = {
+      id: 'r',
+      job,
+      jobRef: '0193002d-0000-7000-8000-000000000042',
+      signer: 'spark',
+      method: 'signMessage',
+      request: { args: [] },
+      createdAt: '2026-12-15T00:00:00.000Z',
+      expiresAt: '2026-12-15T00:01:00.000Z',
+    };
+    expect(request.job).toBe('address');
   });
 });
 

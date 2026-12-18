@@ -504,6 +504,7 @@ export type {
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletSessionReloadSecret,
+  WalletSparkLightningAddress,
   WalletUpsertAddressRequest,
 } from './definitions/wallet-api';
 export { ChainUrl } from './definitions/chain';

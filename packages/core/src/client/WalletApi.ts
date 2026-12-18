@@ -93,6 +93,7 @@ import {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
@@ -806,6 +807,15 @@ export class WalletApi {
   /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
   async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (403 `WalletFamilyDisabled` while the spark family is off,
+   * `WalletFeatureDisabled` while the feature `lightningAddress` is off). Show a `registered` address only when it equals
+   * the device's own derivation (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
+   */
+  async sparkLightningAddress(token?: string): Promise<WalletSparkLightningAddress> {
+    return this.sessionCall({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }, token);
   }
 
   // ----------------------------------------------------------------------------------------------------------

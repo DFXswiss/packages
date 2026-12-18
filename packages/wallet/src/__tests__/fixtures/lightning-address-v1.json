@@ -1,0 +1,54 @@
+{
+  "description": "Known-answer vectors of the Lightning-address name v1: name = first 16 lower-case hex characters of SHA-256(UTF-8('dfx-lightning-address:v1' LF <domain> LF <identity public key, 66 lower-case hex>)); descriptionHash = SHA-256 hex of 'Pay to <name>@<domain>'. Computed with the Web Crypto SHA-256 of a browser, independently of the package. The identities are the Spark identities of the three vectors of derivation-v1.json and the secp256k1 generator point.",
+  "label": "dfx-lightning-address:v1",
+  "vectors": [
+    {
+      "domain": "dfx.swiss",
+      "identityPublicKey": "02b9a41dbace108c8aaeca0880048276d0501caa2540f8a7049d18bf4697a04ce8",
+      "name": "e073bd6b9f99d26b",
+      "descriptionHash": "82ae171e3f8a0792da6f50ff0147b0c630ffc59e81ba05c2b5f01455b148f8a8"
+    },
+    {
+      "domain": "dfx.swiss",
+      "identityPublicKey": "032841b7133a49f9f7696a3133144fd0517328a0e423eabf9c5cd1c3eff0901492",
+      "name": "a117193844c224db",
+      "descriptionHash": "927bcfca95922e3272eaa9aa453bccdfa6a7b21c33d2e36e7169943c5950f969"
+    },
+    {
+      "domain": "dfx.swiss",
+      "identityPublicKey": "02009d89dfd115e6c6e9130d04b9651dc7d93cf528288ee2195e89775623095620",
+      "name": "7d08363b243fade1",
+      "descriptionHash": "f599bc01c24c691128e6452e579086e417e58e3a13cb225b1363117cf96a2cf2"
+    },
+    {
+      "domain": "dfx.swiss",
+      "identityPublicKey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "name": "f37ee27f7d3264c7",
+      "descriptionHash": "610d86b895dbc6af337410bfc8d9cbecf872acc3f4958a1a2556a72a09d23f67"
+    },
+    {
+      "domain": "example.com",
+      "identityPublicKey": "02b9a41dbace108c8aaeca0880048276d0501caa2540f8a7049d18bf4697a04ce8",
+      "name": "6a18a24293db07be",
+      "descriptionHash": "7d8e19701fb5c3dc356c4bffb0c3a715673ef6253698c25a9bdc7b4d28e058f5"
+    },
+    {
+      "domain": "example.com",
+      "identityPublicKey": "032841b7133a49f9f7696a3133144fd0517328a0e423eabf9c5cd1c3eff0901492",
+      "name": "f9310bbbfc5e061e",
+      "descriptionHash": "c9b2a7c934bdbec7fbbbb8a2a5625485b53c79878884df53099dca9743b93a9a"
+    },
+    {
+      "domain": "example.com",
+      "identityPublicKey": "02009d89dfd115e6c6e9130d04b9651dc7d93cf528288ee2195e89775623095620",
+      "name": "975ef550eb6c6feb",
+      "descriptionHash": "986488936f20d4f1a343a15916497a33e055f9d22cb93f601944ea126ddf920f"
+    },
+    {
+      "domain": "example.com",
+      "identityPublicKey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "name": "4a6296c2bae1a32d",
+      "descriptionHash": "7ade90845cb4d3396e78fd26551a6c4e540272ceacc462ed854777083ae5b002"
+    }
+  ]
+}

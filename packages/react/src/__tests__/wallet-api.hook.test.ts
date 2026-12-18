@@ -25,6 +25,7 @@ import type {
   WalletEmailPreloginResponse,
   WalletEmailRegisterRequest,
   WalletListQuery,
+  WalletSparkLightningAddress,
   WalletStoredPassphraseSlot,
   WalletXpubCandidatesRequest,
 } from '../index';
@@ -648,6 +649,13 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const submit = { preparedId: 'p-1', psbt: 'cHNidP8A' };
     await api.submitUltraSend('BitcoinRegtest', submit);
     expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/submit$/, 'POST', 'Bearer wallet-session', submit);
+  });
+
+  it('reads the Lightning address with the wallet session (through the package root)', async () => {
+    const row: WalletSparkLightningAddress = { status: 'registered', address: 'e073bd6b9f99d26b@dfx.swiss' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => row });
+    await expect((await rootApi('wallet-session')).getSparkLightningAddress()).resolves.toEqual(row);
+    expectCall(/\/v1\/wallet\/spark\/lightning-address$/, 'GET', 'Bearer wallet-session');
   });
 
   it('surfaces a switched-off feature by its code and keeps the customer session', async () => {

@@ -88,6 +88,7 @@ import {
   WalletImportedSeedList,
   WalletImportedSeedRequest,
   WalletSessionReloadSecret,
+  WalletSparkLightningAddress,
   WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
@@ -293,6 +294,12 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (`GET wallet/spark/lightning-address`, switch
+   * `lightningAddress`). Show a `registered` address only when it equals the device's own derivation:
+   * `SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` reads and checks it.
+   */
+  getSparkLightningAddress: () => Promise<WalletSparkLightningAddress>;
 }
 
 /**
@@ -759,6 +766,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getSparkLightningAddress = useCallback(
+    () => sessionCall<WalletSparkLightningAddress>({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }),
+    [sessionCall],
+  );
+
   return useMemo(
     () => ({
       renameWallet,
@@ -784,6 +796,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
+      getSparkLightningAddress,
       getAssets,
       getPortfolio,
       getPortfolioHistory,
@@ -852,6 +865,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
+      getSparkLightningAddress,
       getAssets,
       getPortfolio,
       getPortfolioHistory,

@@ -114,6 +114,7 @@ export const WalletApiUrl = {
   sparkSend: (id: string) => `wallet/spark/send/${walletSegment(id)}`,
   sparkSendSignature: (id: string) => `wallet/spark/send/${walletSegment(id)}/signature`,
   sparkSendRefusal: (id: string) => `wallet/spark/send/${walletSegment(id)}/refusal`,
+  sparkLightningAddress: 'wallet/spark/lightning-address',
   // Asset registry (switch `assetList`), portfolio (`portfolioHistory`), chain receipts (`chainReceipts`).
   assets: 'wallet/assets',
   portfolio: 'wallet/portfolio',
@@ -676,6 +677,8 @@ export type WalletFeatureName =
   | 'fiatValues'
   | 'hardwareWallets'
   | 'lastPasskeyConfirmation'
+  // The wallet's own Lightning address (`GET /wallet/spark/lightning-address`); needs the spark family.
+  | 'lightningAddress'
   | 'liveUpdates'
   | 'nextBlockFee'
   | 'opaqueHistoryIds'
@@ -2655,8 +2658,11 @@ export interface WalletSparkState {
   wallet: { status: string; errorCode: string | null; balanceSats: number | null; syncedAt: string | null };
 }
 
-/** The job of the sync service that caused a sign request. */
-export type WalletSparkJob = 'session' | 'claim' | 'receive' | 'send';
+/**
+ * The job of the sync service that caused a sign request. `address` registers the wallet's own Lightning address; its
+ * `jobRef` is the `id` that `GET /wallet/spark/lightning-address` answers with `pending`.
+ */
+export type WalletSparkJob = 'session' | 'claim' | 'receive' | 'send' | 'address';
 
 /** `spark`: the SDK's `ExternalSparkSigner`; `breez`: its `ExternalBreezSigner`. */
 export type WalletSparkSignerKind = 'spark' | 'breez';
@@ -2666,7 +2672,7 @@ export interface WalletSparkSignRequest {
   id: string;
   /** A string on the wire; anything but {@link WalletSparkJob} is refused by the device. */
   job: WalletSparkJob | string;
-  /** Id of the receive or send request for the jobs `receive` and `send`, else null. */
+  /** Id of the receive or send request (jobs `receive`, `send`) or of the address row (`address`), else null. */
   jobRef: string | null;
   signer: WalletSparkSignerKind | string;
   /** SDK signer method in camelCase, e.g. `signAuthenticationChallenge`. */
@@ -2794,6 +2800,19 @@ export interface WalletSparkSend {
 export interface WalletSparkSendSignatureRequest {
   signature: { type: 'transfer'; signed: unknown };
 }
+
+/**
+ * `GET /wallet/spark/lightning-address` (bearer; spark family, then feature `lightningAddress`, both 403 before the
+ * session check): the wallet's own Lightning address as the sync service of wallet-api keeps it. `pending` before the
+ * sync service has a row for the identity of the account's Spark address and, with `id`, while its row waits for the
+ * register (the sign request of the job `address` names that `id` as `jobRef`); `registered` with the address
+ * `<name>@<domain>` once the LNURL server registered it; `failed` with a short code of the last attempt (for example
+ * `sign-refused`, `sign-timeout`, `unreachable`, `server-error`, `rate-limited`, `name-taken`).
+ */
+export type WalletSparkLightningAddress =
+  | { status: 'pending'; id?: string }
+  | { status: 'registered'; address: string }
+  | { status: 'failed'; errorCode: string };
 
 // --- Proxies ------------------------------------------------------------------------------------------------
 
