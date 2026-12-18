@@ -154,6 +154,18 @@ export const RPC_WHITELIST = Object.freeze({
   ],
   producer: ['getblockchaininfo', 'generatetoaddress'],
   status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
+  // The sync service of the live harness (DFX wallet-api, private regtest workflow behind a passkey session): exactly
+  // wallet-api's allow-list. Its login is readable only by WAYSTONE_SYNC_USER (default root); the site never uses it.
+  walletsync: [
+    'getblockchaininfo',
+    'getblockcount',
+    'getblockhash',
+    'getblock',
+    'generatetoaddress',
+    'generateblock',
+    'scantxoutset',
+    'getrawtransaction',
+  ],
 });
 
 /**

@@ -88,6 +88,12 @@ APP="${SITE_STATE}/app"
 RUN="${SITE_STATE}/run"
 LOGS="${STATE}/logs"
 CLI=("${CORE_BIN}/bitcoin-cli" -regtest -datadir="${STATE}/node" -rpcport="${RPC_PORT}")
+# The interface for the live harness (harness/live/run-live.sh, README.md "Interface for the live harness"): its
+# wallet-api sync gets its own node login with exactly wallet-api's allow-list (RPC_WHITELIST.walletsync), readable only
+# by WAYSTONE_SYNC_USER (default root, the user the sync service runs as).
+SYNC_USER="${WAYSTONE_SYNC_USER:-root}"
+SYNC_COOKIE="${SITE_STATE}/walletsync/.cookie"
+SYNC_TARGET="${SITE_STATE}/node-target"
 
 log() { echo "== $*"; }
 die() {
@@ -277,6 +283,7 @@ build() {
 # methods each may call (lib/network.mjs RPC_WHITELIST), and the node's RPC capacity.
 node_config() {
   local conf="${STATE}/node/bitcoin.conf" name user file format
+  id "${SYNC_USER}" >/dev/null 2>&1 || die "WAYSTONE_SYNC_USER ${SYNC_USER} does not exist"
   {
     echo "# Written by run-site.sh for this run. The cookie (__cookie__) keeps full rights (rpcwhitelistdefault=0)."
     echo "[regtest]"
@@ -284,13 +291,15 @@ node_config() {
     echo "rpcthreads=16"
     echo "rpcworkqueue=256"
   } >"${conf}"
-  for name in electrs backend producer status; do
+  for name in electrs backend producer status walletsync; do
     format=json
     case "${name}" in
       electrs) user="${ELECTRS_USER}" file="${STATE}/electrs/daemon/regtest/.cookie" format=cookie ;;
       backend) user="${BACKEND_USER}" file="${STATE}/backend/rpc.json" ;;
       producer) user="${PRODUCER_USER}" file="${SITE_STATE}/producer/rpc.json" ;;
       status) user="${SITE_USER}" file="${SITE_STATE}/status/rpc.json" ;;
+      # The live harness's wallet-api sync: a cookie-form login (`walletsync:<password>`) any cookie-file reader takes.
+      walletsync) user="${SYNC_USER}" file="${SYNC_COOKIE}" format=cookie ;;
     esac
     install -d -m 0700 -o "${user}" "$(dirname "${file}")"
     echo "rpcauth=$(site_cmd rpcauth "${name}" "${file}" "${format}")" >>"${conf}"
@@ -299,6 +308,9 @@ node_config() {
   done
   chown "${USER_NAME}" "${conf}"
   chmod 0600 "${conf}"
+  # Where the live harness finds its node: "<RPC port> <cookie-form login file>" (no secret in this file).
+  echo "${RPC_PORT} ${SYNC_COOKIE}" >"${SYNC_TARGET}"
+  chmod 0644 "${SYNC_TARGET}"
 }
 
 start_node() {
@@ -550,7 +562,8 @@ secrets_check() {
   : >"${EVIDENCE}/secrets.txt"
   for user in "${SERVICE_USERS[@]}"; do
     for file in "${STATE}/node/regtest/.cookie" "${STATE}/electrs/daemon/regtest/.cookie" "${STATE}/backend/rpc.json" \
-      "${STATE}/backend/mempool-config.json" "${SITE_STATE}/producer/rpc.json" "${SITE_STATE}/status/rpc.json"; do
+      "${STATE}/backend/mempool-config.json" "${SITE_STATE}/producer/rpc.json" "${SITE_STATE}/status/rpc.json" \
+      "${SYNC_COOKIE}"; do
       if runuser -u "${user}" -- test -r "${file}"; then
         echo "${user} can read ${file}" >>"${EVIDENCE}/secrets.txt"
         case "${user}:${file}" in
@@ -561,6 +574,30 @@ secrets_check() {
         esac
       fi
     done
+  done
+  [[ "${bad}" == 0 ]]
+}
+
+# The live harness's wallet-api sync login: each method of wallet-api's allow-list answers; anything else (a wallet
+# call, stop, the network info) is refused by the node with 403.
+walletsync_check() {
+  local login method code bad=0
+  login="$(cat "${SYNC_COOKIE}")"
+  : >"${EVIDENCE}/walletsync.txt"
+  for method in getblockchaininfo getblockcount getblockhash getblock getrawtransaction scantxoutset generatetoaddress \
+    generateblock sendtoaddress stop getnetworkinfo invalidateblock; do
+    # Calls without valid parameters: an allowed method answers with a parameter error (HTTP 500 with a JSON-RPC error),
+    # a refused one with 403 before it runs. No call here changes the chain.
+    # The login goes to curl on stdin, not on its command line.
+    code="$(curl -K - -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' <<<"user = \"${login}\"" \
+      --data "{\"jsonrpc\":\"1.0\",\"id\":\"w\",\"method\":\"${method}\",\"params\":[\"x\",\"y\",\"z\",\"w\"]}" \
+      "http://127.0.0.1:${RPC_PORT}/")"
+    echo "${method} ${code}" >>"${EVIDENCE}/walletsync.txt"
+    case "${method}" in
+      getblockchaininfo | getblockcount | getblockhash | getblock | getrawtransaction | scantxoutset | generatetoaddress | \
+        generateblock) [[ "${code}" != 403 && "${code}" != 401 ]] || bad=1 ;;
+      *) [[ "${code}" == 403 ]] || bad=1 ;;
+    esac
   done
   [[ "${bad}" == 0 ]]
 }
@@ -624,6 +661,11 @@ smoke() {
   if secrets_check; then echo "PASS only the node's user reads the cookie; each login only by its own service"; else
     echo "FAIL a service user reads another's secret:"
     cat "${EVIDENCE}/secrets.txt"
+    failed=1
+  fi
+  if walletsync_check; then echo "PASS the live harness's sync login has exactly wallet-api's allow-list"; else
+    echo "FAIL the wallet-api sync login:"
+    cat "${EVIDENCE}/walletsync.txt"
     failed=1
   fi
   echo "== evidence in ${EVIDENCE}"

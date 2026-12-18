@@ -133,9 +133,24 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   );
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
-  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status']);
+  assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status', 'walletsync']);
   assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
   assert.deepEqual(RPC_WHITELIST.producer, ['getblockchaininfo', 'generatetoaddress']);
+  // The live harness's wallet-api sync: exactly wallet-api's allow-list, its login readable only by the sync user.
+  assert.deepEqual([...RPC_WHITELIST.walletsync].sort(), [
+    'generateblock',
+    'generatetoaddress',
+    'getblock',
+    'getblockchaininfo',
+    'getblockcount',
+    'getblockhash',
+    'getrawtransaction',
+    'scantxoutset',
+  ]);
+  assert.match(SITE, /for name in electrs backend producer status walletsync; do/);
+  assert.match(SITE, /walletsync\) user="\$\{SYNC_USER\}" file="\$\{SYNC_COOKIE\}" format=cookie ;;/);
+  assert.match(SITE, /^SYNC_USER="\$\{WAYSTONE_SYNC_USER:-root\}"$/m);
+  assert.match(SITE, /echo "\$\{RPC_PORT\} \$\{SYNC_COOKIE\}" >"\$\{SYNC_TARGET\}"/);
   const writes = [
     'sendtoaddress',
     'generatetoaddress',
@@ -151,6 +166,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   for (const [name, methods] of Object.entries(RPC_WHITELIST)) {
     for (const forbidden of writes) {
       if (name === 'producer' && forbidden === 'generatetoaddress') continue;
+      if (name === 'walletsync' && ['generatetoaddress', 'generateblock'].includes(forbidden)) continue;
       assert.ok(!methods.includes(forbidden), `${name}: ${forbidden}`);
     }
   }
