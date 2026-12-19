@@ -18,6 +18,8 @@ export enum SellAddressCheckResult {
   OK = 'Ok',
   LIKELY_RETURN = 'LikelyReturn',
   UNKNOWN = 'Unknown',
+  /** The API screens the address in the background; ask again for the verdict. */
+  PENDING = 'Pending',
 }
 
 export interface SellAddressCheck {
