@@ -423,7 +423,14 @@ Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wal
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). On login, every stored address wallet-api holds is checked
+proof of a family that is off is sent). A Spark address is stored only with the proof that the device holds its
+identity key (wallet-api docs/spark-spike.md, section 9): a challenge of `POST /v1/wallet/spark/identity-challenge`
+for the account and the purpose `address`, whose message the device checks and signs with the ring's Spark identity
+key, sent as `challenge` and `signature` in `PUT /v1/wallet/addresses`; a refusal as invalid is repeated once with a
+fresh challenge. The proof names the wallet account: `register()` and `login()` take it from their answer, and
+`syncAddresses(token, keys, families?, accountId?)` needs it as its last argument (otherwise the Spark address fails
+with `spark-account-missing`; Bitcoin and EVM are stored as before). The key is the same for PRF, password and e-mail
+accounts. On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
@@ -927,6 +934,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
   `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
   account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
+  Once the password opened the ring, the app registers its addresses with
+  `syncAddresses(token, keys, undefined, accountId)` and the session's `accountId`, so that the Spark address carries
+  the proof of its identity as after a PRF login.
 - `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
   the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
   results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
@@ -997,7 +1007,7 @@ password wallet's seed in exactly the same envelope, and only the sign-in is new
 the app decides whether it offers the login.
 
 - The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
-  "dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+"dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
   wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
   salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
   them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
@@ -1012,7 +1022,7 @@ the app decides whether it offers the login.
   an unknown address, and any other stored value would tell that an account exists.
   - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
     an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
-    loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
     (`POST /v1/wallet/seed`).
     409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
     signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
@@ -1036,7 +1046,9 @@ the app decides whether it offers the login.
     the account.
   - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
     and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
-    registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys, undefined, accountId)`, with the `accountId` of
+    the answer: while wallet-api's spark family is on, the Spark address is stored only with the proof of its identity,
+    which names the account) and uses `wallet` as before: `lock()`,
     `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
   - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
     `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
@@ -1078,6 +1090,7 @@ the app decides whether it offers the login.
 
     A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
     private key are wiped once the signature is made.
+
   - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
     `ApiException` before it asks for the password, nothing is signed and the payment is released;
     `isConfirmationKeyMissing(error)` of `@dfx.swiss/core` tells the app to ask the user to sign in again, which sends
