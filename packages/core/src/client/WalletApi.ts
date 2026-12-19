@@ -5,6 +5,12 @@ import {
   WalletApiUrl,
   WalletAssetRegistry,
   WalletEncryptedSecret,
+  WalletEmailLoginRequest,
+  WalletEmailPasswordRequest,
+  WalletEmailPasswordResponse,
+  WalletEmailPreloginRequest,
+  WalletEmailPreloginResponse,
+  WalletEmailRegisterRequest,
   WalletList,
   WalletListEntry,
   WalletListQuery,
@@ -55,6 +61,10 @@ import {
   WalletBitcoinDescriptorResponse,
   WalletBitcoinFees,
   WalletBitcoinCancelPrepare,
+  WalletBitcoinChildPaysForParentPrepare,
+  WalletBitcoinChildPaysForParentRequest,
+  WalletBitcoinSpeedUpPrepare,
+  WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
   WalletBitcoinSubmitRequest,
@@ -83,6 +93,7 @@ import {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
@@ -90,9 +101,23 @@ import {
   WalletSparkSend,
   WalletSparkSendSignatureRequest,
   WalletSparkSignRequests,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
 } from '../definitions/wallet-api';
 import { Utils } from '../utils';
 import { DfxHttpClient, RequestConfig, ResponseType } from './DfxHttpClient';
@@ -282,6 +307,13 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepare(blockchain), method: 'POST', data: request }, token);
   }
 
+  /**
+   * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
+   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
+   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
+   * speed-up is in a block instead.
+   */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
@@ -327,6 +359,55 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletBitcoinCancelPrepare> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepareCancel(blockchain, txid), method: 'POST' }, token);
+  }
+
+  /**
+   * Prepares the speed-up of the account's unconfirmed payment `txid` by replace-by-fee (`POST outgoing/:txid/speed-up`,
+   * 201, feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it is off). Sign it and submit it with
+   * `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when the user declines. 404 `PaymentNotFound`; 409
+   * `SpeedUpNotPossible`, `PaymentNotBroadcast`, `PaymentAlreadyConfirmed`, `PaymentCancelled`, `CancelPending`,
+   * `PaymentSpentOnward`, `PaymentNotReplaceable`; 422 `FeeRateTooLow` (with `min`), `SpeedUpSendsEverything`,
+   * `InsufficientFunds`; and the answers common to both speed-up routes: 400 `BadRequest`, `FeeRateChoiceInvalid`,
+   * `AddressInvalid`, `AddressesOfSeveralWallets`; 403 `WalletFeatureDisabled` (also `bip32Derivation` while
+   * `hardwareWallets` is off); 409 `AccountSyncPending`, `TooManyAddresses`, `PaymentUnresolved`; 422
+   * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`, `PsbtTooLarge` (outgoing: the previous
+   * transaction of a coin does not fit the size budget of the PSBT; incoming: not even one copy of the parent fits);
+   * 429 `PrepareRateLimited`; 503 `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`.
+   * `PaymentSpentOnward` also while a payment of the account that is prepared and not submitted yet spends an output
+   * of any version of the payment (its change): submit or release that payment first. The submit of the speed-up
+   * checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out
+   * of date).
+   */
+  async bitcoinPrepareSpeedUp(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinSpeedUpRequest,
+    token?: string,
+  ): Promise<WalletBitcoinSpeedUpPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareSpeedUp(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /**
+   * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
+   * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
+   * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
+   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent, or reserved by
+   * a live prepared payment of the account); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
+   * `ParentFeeSufficient`; and the answers common to both speed-up routes (see {@link bitcoinPrepareSpeedUp}).
+   */
+  async bitcoinPrepareChildPaysForParent(
+    blockchain: WalletBitcoinBlockchain,
+    txid: string,
+    request: WalletBitcoinChildPaysForParentRequest,
+    token?: string,
+  ): Promise<WalletBitcoinChildPaysForParentPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.bitcoinPrepareChildPaysForParent(blockchain, txid), method: 'POST', data: request },
+      token,
+    );
   }
 
   /** Balance of up to 50 own addresses over `period`, in sats and in `currency` (at most 120 points). */
@@ -439,6 +520,28 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.seedPassword, method: 'POST', data: request }, token);
   }
 
+  // --- E-mail and password accounts (switch `emailPasswordLogin`) -------------------------------------------
+
+  /** The Argon2id parameters of the login proof of `email` (fake ones for an unknown address). */
+  async emailPrelogin(request: WalletEmailPreloginRequest): Promise<WalletEmailPreloginResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailPrelogin, method: 'POST', data: request });
+  }
+
+  /** Creates an e-mail account (`seedProtection: 'password'`); answers its wallet session. */
+  async emailRegister(request: WalletEmailRegisterRequest): Promise<WalletSessionResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailRegister, method: 'POST', data: request });
+  }
+
+  /** Signs in to an e-mail account with its login proof; answers a wallet session. */
+  async emailLogin(request: WalletEmailLoginRequest): Promise<WalletSessionResponse> {
+    return this.publicCall({ url: WalletApiUrl.emailLogin, method: 'POST', data: request });
+  }
+
+  /** Changes the password of an e-mail account: new login proof and every passphrase slot at once. */
+  async emailChangePassword(request: WalletEmailPasswordRequest, token?: string): Promise<WalletEmailPasswordResponse> {
+    return this.sessionCall({ url: WalletApiUrl.emailPassword, method: 'POST', data: request }, token);
+  }
+
   // --- Wallet management (bearer; switch `walletManagement`) ------------------------------------------------
 
   async wallets(token?: string, query?: WalletListQuery): Promise<WalletList> {
@@ -499,6 +602,55 @@ export class WalletApi {
   /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
   async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
     return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
+  }
+
+  // --- Waystone regtest experiment (bearer; switch `waystoneRegtest`) ------------------------------------------
+
+  /** The P2MR output and the unsigned synthetic spend for a disposable key of the device. Regtest only, no broadcast. */
+  async waystoneRegtestPrepare(request: WalletWaystonePrepareRequest, token?: string): Promise<WalletWaystonePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
+  }
+
+  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Registers the device's P2MR address on the live regtest path: of a disposable demo key, or with `stableAddress: true`
+   * the wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   */
+  async waystoneLiveAddress(
+    request: WalletWaystoneLiveAddressRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveAddress> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }, token);
+  }
+
+  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the queued request. */
+  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveFaucet> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }, token);
+  }
+
+  /** The registered address, its coins on the regtest node, the faucet budget and the payments. */
+  async waystoneLiveAccount(token?: string): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }, token);
+  }
+
+  /** Prepares a payment from the registered address; the device checks and signs it. */
+  async waystoneLivePrepare(
+    request: WalletWaystoneLivePrepareRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLivePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }, token);
+  }
+
+  /** Submits the signed transaction of a prepare to wallet-api's regtest node. */
+  async waystoneLiveSubmit(
+    request: WalletWaystoneLiveSubmitRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveSubmit> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------
@@ -601,6 +753,17 @@ export class WalletApi {
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
 
+  /**
+   * `POST /wallet/spark/identity-challenge`: a challenge whose message the device signs with its Spark identity key,
+   * for `upsertAddress` of a `spark` address (purpose `address`).
+   */
+  async sparkIdentityChallenge(
+    request: WalletSparkIdentityChallengeRequest,
+    token?: string,
+  ): Promise<WalletSparkIdentityChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.sparkIdentityChallenge, method: 'POST', data: request }, token);
+  }
+
   async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
     return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
   }
@@ -660,6 +823,15 @@ export class WalletApi {
   /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
   async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (403 `WalletFamilyDisabled` while the spark family is off,
+   * `WalletFeatureDisabled` while the feature `lightningAddress` is off). Show a `registered` address only when it equals
+   * the device's own derivation (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
+   */
+  async sparkLightningAddress(token?: string): Promise<WalletSparkLightningAddress> {
+    return this.sessionCall({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }, token);
   }
 
   // ----------------------------------------------------------------------------------------------------------

@@ -1,6 +1,8 @@
 import fixture from '../fixtures/derivation-v1.json';
 import type { WalletApi } from '@dfx.swiss/core';
-import { KeyRing } from '../../derivation/keyring';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { sha256 } from '@noble/hashes/sha2';
+import { KeyRing, withPrivateKey } from '../../derivation/keyring';
 import { hexToBytes } from '../../util/bytes';
 import { BREEZ_SIGNER_METHODS, SPARK_SIGNER_METHODS } from '../../spark/device/spark-device-signer';
 import type { BreezSdkModule, SdkExternalSigners } from '../../spark/sdk-types';
@@ -18,6 +20,43 @@ export function katKeys(): KeyRing {
 
 export function bytesOf(hex: string): { bytes: number[] } {
   return { bytes: Array.from(hexToBytes(hex)) };
+}
+
+/** The wallet account the fake wallet-api issues identity challenges for. */
+export const FAKE_ACCOUNT_ID = '0193002d-0000-7000-8000-00000000aaaa';
+/** The challenge the fake wallet-api issues: 32 bytes, hex. */
+export const FAKE_CHALLENGE = 'c0ffee'.padEnd(64, '0');
+
+let katRing: KeyRing | undefined;
+
+/**
+ * A signature of the known-answer wallet's Spark identity key over `message`, as wallet-api verifies it: ECDSA
+ * secp256k1 over SHA-256 of the bytes, 64 bytes `r || s` as `{ bytes }`.
+ */
+export function katSignMessage(message: Uint8Array): { bytes: number[] } {
+  katRing ??= katKeys();
+  return withPrivateKey(katRing, { family: 'spark' }, (key) => ({
+    bytes: Array.from(secp256k1.sign(sha256(message), key).toBytes('compact')),
+  }));
+}
+
+/**
+ * The message wallet-api builds for an identity challenge (its `sparkIdentityProofMessage`), written out here on its
+ * own so that the tests do not take it from the code under test.
+ */
+export function serverProofMessage(purpose: string, accountId: string, identity: string, challenge: string): string {
+  return `DFX wallet: prove Spark identity\npurpose: ${purpose}\naccount: ${accountId}\nidentity: ${identity}\nchallenge: ${challenge}`;
+}
+
+/** `POST wallet/spark/identity-challenge` of a wallet-api that issues challenges for `accountId`. */
+export function identityChallenges(accountId = FAKE_ACCOUNT_ID, challenge = FAKE_CHALLENGE): jest.Mock {
+  return jest.fn(async (request: { identityPublicKey: string; purpose: string }) => ({
+    purpose: request.purpose,
+    identityPublicKey: request.identityPublicKey,
+    challenge,
+    message: serverProofMessage(request.purpose, accountId, request.identityPublicKey, challenge),
+    expiresAt: '2026-12-01T12:02:00.000Z',
+  }));
 }
 
 export type FakeHandle = Record<string, jest.Mock> & { free: jest.Mock };
@@ -62,6 +101,7 @@ export function fakeWalletApi(): FakeWalletApi & WalletApi {
     sparkSend: jest.fn(),
     sparkSignSend: jest.fn(),
     sparkRefuseSend: jest.fn(async () => ({ status: 'refused' })),
+    sparkLightningAddress: jest.fn(async () => ({ status: 'pending' })),
   };
   return api as unknown as FakeWalletApi & WalletApi;
 }

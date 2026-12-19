@@ -1,0 +1,132 @@
+// node:test of run-live.sh where it needs no machine: the opt-in, the usage, its ports against lib/contract.mjs, its
+// node flags against the site's (../site/run-site.sh, which ../explorer/run-explorer.sh runs), and shellcheck. The commands that build and start services run only
+// in the harness itself (README.md, "Tests").
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { PORTS } from '../lib/contract.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../run-live.sh', import.meta.url));
+const EXPLORER = fileURLToPath(new URL('../../explorer/run-explorer.sh', import.meta.url));
+const SITE = fileURLToPath(new URL('../../site/run-site.sh', import.meta.url));
+const source = readFileSync(SCRIPT, 'utf8');
+
+const run = (args, env = {}) =>
+  spawnSync('bash', [SCRIPT, ...args], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+  });
+
+test('refuses to run without WAYSTONE_HARNESS=1', () => {
+  for (const value of [undefined, '0', 'yes']) {
+    const result = run(['up'], value === undefined ? {} : { WAYSTONE_HARNESS: value });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Refusing to run: set WAYSTONE_HARNESS=1/);
+  }
+});
+
+test('prints the usage for an unknown or incomplete command', () => {
+  const incomplete = [[], ['start'], ['node'], ['node', 'restart'], ['sync', 'pause'], ['switch'], ['switch', 'maybe']];
+  for (const args of [...incomplete, ['vanilla', 'x'], ['up', '--everything']]) {
+    const result = run(args, { WAYSTONE_HARNESS: '1', WAYSTONE_LIVE_DIR: '/nonexistent-waystone-live' });
+    assert.equal(result.status, 2, args.join(' '));
+    assert.match(
+      result.stderr,
+      /^usage: run-live\.sh up \[--services-only\|--no-explorer\]\|contract\|test\|down/,
+      args.join(' '),
+    );
+  }
+});
+
+test('the ports of the script are the ports of the contract', () => {
+  const names = {
+    FRONT_API_PORT: 'frontApi',
+    APP_PORT: 'app',
+    WALLET_API_PORT: 'walletApi',
+    SYNC_HEALTH_PORT: 'syncHealth',
+    BACKEND_STUB_PORT: 'backendStub',
+    PG_PORT: 'postgres',
+    EXPLORER_PORT: 'explorer',
+    NODE_PORT: 'node',
+    VANILLA_PORT: 'vanillaNode',
+  };
+  for (const [variable, key] of Object.entries(names)) {
+    const match = new RegExp(`^${variable}=(\\d+)$`, 'm').exec(source);
+    assert.ok(match, variable);
+    assert.equal(Number(match[1]), PORTS[key], variable);
+  }
+  assert.equal(Object.keys(names).length, Object.keys(PORTS).length);
+});
+
+const flagsOf = (text) => text.replace(/\\\n/g, ' ').match(/-[a-z]+(=[^\s)"]+)?/g) ?? [];
+
+test('the patched node restarts with exactly the flags of the site, the vanilla node without the rules or P2P', () => {
+  // run-live.sh starts and stops the site itself (../site/run-site.sh), whose start_node starts the node.
+  assert.match(source, /^SITE_SCRIPT="\$\{PACKAGE\}\/harness\/site\/run-site\.sh"$/m);
+  assert.doesNotMatch(source, /run-explorer\.sh" (up|down)/);
+  assert.match(readFileSync(EXPLORER, 'utf8'), /site\/run-site\.sh/);
+  const site = readFileSync(SITE, 'utf8');
+  const start = /^start_node\(\) \{\n\s*as_user "\$\{CORE_BIN\}\/bitcoind" ([\s\S]*?)-rpcport=/m.exec(site);
+  assert.ok(start, 'the bitcoind start of run-site.sh');
+  const siteFlags = flagsOf(start[1]).filter((flag) => !flag.startsWith('-datadir'));
+  const nodeFlags = flagsOf(/^NODE_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
+  assert.deepEqual([...nodeFlags].sort(), [...siteFlags].sort());
+  for (const flag of ['-bind=127.0.0.1:18444', '-connect=0', '-dnsseed=0', '-rpcbind=127.0.0.1']) {
+    assert.ok(nodeFlags.includes(flag), flag);
+  }
+  const vanilla = flagsOf(/^VANILLA_FLAGS=\(([\s\S]*?)\)$/m.exec(source)[1]);
+  for (const flag of [
+    '-regtest',
+    '-waystoneexperimental=0',
+    '-listen=0',
+    '-connect=0',
+    '-dnsseed=0',
+    '-fixedseeds=0',
+    '-rpcbind=127.0.0.1',
+    '-rpcallowip=127.0.0.1',
+  ]) {
+    assert.ok(vanilla.includes(flag), flag);
+  }
+  assert.ok(
+    !vanilla.some((flag) => flag.startsWith('-bind') || flag === '-listen=1' || flag === '-waystoneexperimental=1'),
+  );
+});
+
+test('wallet-api and the sync get only the walletsync login, never a node cookie', () => {
+  // Every write of node-target names the site's node-target, the harness's walletsync login or a copy of the default.
+  const writes = source.split('\n').filter((line) => /node-target(\.default)?"?$/.test(line) && /(>|cp )/.test(line));
+  assert.ok(writes.length >= 4);
+  for (const line of writes) {
+    assert.doesNotMatch(line, /regtest\/\.cookie/, line);
+    assert.match(line, /SITE_STATE\}\/node-target|\$\{login\}|vanilla-login\/\.cookie|node-target\.default"/, line);
+  }
+  assert.match(source, /rpcwhitelistdefault=0/);
+  assert.match(source, /RPC_WHITELIST\.walletsync/);
+  assert.match(source, /echo "rpcwhitelist=walletsync:\$\{methods\}"/);
+  // `check` and `test` prove it on the running stack: 403 for stop and sendtoaddress.
+  assert.match(source, /for method in getblockcount stop sendtoaddress; do/);
+  assert.match(/^check\(\) \{[\s\S]*?^\}/m.exec(source)[0], /sync_login_check/);
+});
+
+test('the long build steps have limits that cover a cold build on 2 cores', () => {
+  assert.match(source, /^SITE_UP_LIMIT_S=10800$/m);
+  assert.match(source, /^NODE_BUILD_LIMIT_S=7200$/m);
+  assert.match(source, /bounded "\$\{SITE_UP_LIMIT_S\}" "site up"/);
+  assert.match(source, /bounded "\$\{NODE_BUILD_LIMIT_S\}" "node build"/);
+  assert.doesNotMatch(source, /bounded 3600/);
+});
+
+test('every published port of Docker and every listener in the script names 127.0.0.1', () => {
+  assert.match(source, /-p "127\.0\.0\.1:\$\{PG_PORT\}:5432"/);
+  assert.match(source, /BIND=127\.0\.0\.1/);
+  assert.match(source, /SYNC_HEALTH_HOST=127\.0\.0\.1/);
+  assert.doesNotMatch(source, /0\.0\.0\.0/);
+});
+
+const shellcheck = spawnSync('shellcheck', ['--version']);
+test('shellcheck is clean', { skip: shellcheck.error ? 'shellcheck is not installed' : false }, () => {
+  const result = spawnSync('shellcheck', ['-x', SCRIPT], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stdout);
+});

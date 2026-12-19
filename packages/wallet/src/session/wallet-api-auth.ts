@@ -10,6 +10,7 @@ import type {
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
   WalletTransactionConfirmation,
+  WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
@@ -30,9 +31,13 @@ import type {
 } from '../passkey/ceremonies';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
-import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
+import {
+  proveSparkIdentity,
+  signSparkIdentityProof,
+  withSparkIdentityProof,
+} from '../spark/device/spark-identity-proof';
+import { base64UrlDecode, base64UrlEncode, bytesToHex, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
-import { randomBytes } from '../util/random';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
 
@@ -189,7 +194,7 @@ export class WalletApiAuth {
         return { ...session, credentialId, families, keys, state: 'seed-mismatch', addresses: stored };
       }
     }
-    const sync = await this.trySync(session.token, keys, families, stored);
+    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
     this.cacheCredential(created.credentialId, keys, families);
     return { ...session, credentialId, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
@@ -242,7 +247,7 @@ export class WalletApiAuth {
     if (this.foreignAddress(stored, keys)) {
       return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
     }
-    const sync = await this.trySync(session.token, keys, families, stored);
+    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
     return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
@@ -280,8 +285,16 @@ export class WalletApiAuth {
    * `GET /wallet/config` enables, never turn a family on. The account's addresses are always read from wallet-api
    * first and, as in {@link login}, a stored address of another seed (any family, any Bitcoin network) throws a
    * `seed-mismatch` `WalletError` before anything is registered. A disabled family is derived only for that check.
+   * `accountId` is the wallet account of the session (`accountId` of the login or registration answer); a Spark
+   * address is stored only with it, because the proof of the Spark identity names the account
+   * (`spark-account-missing` otherwise). Without the spark family it is not used.
    */
-  async syncAddresses(token: string, keys: KeyRing, families?: WalletFamilies): Promise<WalletAddress[]> {
+  async syncAddresses(
+    token: string,
+    keys: KeyRing,
+    families?: WalletFamilies,
+    accountId?: string,
+  ): Promise<WalletAddress[]> {
     const configured = await this.families();
     const enabled: WalletFamilies = families
       ? {
@@ -295,7 +308,7 @@ export class WalletApiAuth {
       throw new WalletError('seed-mismatch', 'wallet-api holds an address of another seed for this account');
     }
     const result = [...current];
-    await this.upsertMissing(token, keys, enabled, result);
+    await this.upsertMissing(token, keys, enabled, result, accountId);
     return result;
   }
 
@@ -403,10 +416,14 @@ export class WalletApiAuth {
    *
    * `payment.txid` is the txid of the transaction this device signs, computed by the device from the PSBT it checked
    * (`bitcoinPsbtTxid`; `BitcoinSend.transactionConfirmation` passes it). Before the ceremony the begin's answer must
-   * name this `prepareId` and this txid, and its challenge must be 64 bytes whose last 32 bytes are
+   * be of `kind` `passkey` (or name none, an older wallet-api), name this `prepareId` and this txid, and its challenge
+   * must be 64 bytes whose last 32 bytes are
    * {@link transactionConfirmationDigest} of the payment; otherwise `confirmation-mismatch` and no ceremony. Without a
-   * `credentialId` it is `credential-required` before anything is sent. A refusal of the begin is wallet-api's
-   * `ApiException` (403 `WalletFeatureDisabled` while the feature is off); a cancelled ceremony is the ceremony's error.
+   * `credentialId` it is `credential-required` before anything is sent. wallet-api's switch
+   * `transactionPasskeyConfirmation` is the only switch of this confirmation: while it is off the begin answers 403
+   * `WalletFeatureDisabled`, which fails closed as `confirmation-unavailable` (the refusal as `cause`), no ceremony runs,
+   * and a `BitcoinSend` gate releases the payment and signs nothing. Any other refusal of the begin is wallet-api's
+   * `ApiException`; a cancelled ceremony is the ceremony's error.
    */
   async transactionConfirmation(
     token: string,
@@ -414,30 +431,22 @@ export class WalletApiAuth {
     credentialId: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     requireCredential(credentialId);
-    const options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+    let options: WalletTransactionConfirmationBeginResponse;
+    try {
+      options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+    } catch (error) {
+      if (isWalletFeatureDisabled(error)) {
+        throw new WalletError(
+          'confirmation-unavailable',
+          "wallet-api's transaction confirmation is off: nothing is signed",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
     checkConfirmationChallenge(options, payment);
     const response = await this.stepUpAssertion(options, credentialId, true);
     return { challengeId: options.challengeId, response };
-  }
-
-  /**
-   * A passkey confirmation of this device alone: one assertion with user verification on a random challenge, pinned to
-   * `credentialId` (another passkey is a `credential-mismatch`; without one it is `credential-required` and no
-   * ceremony), without the PRF extension, so no PRF is evaluated (a passkey without PRF confirms the same). For an app that confirms every payment while wallet-api's
-   * `transactionPasskeyConfirmation` is off: the user confirms with the passkey, and wallet-api does not check it.
-   */
-  async deviceConfirmation(credentialId: Uint8Array): Promise<void> {
-    requireCredential(credentialId);
-    const assertion = await this.deps.ceremonies.assert({
-      challenge: randomBytes(32),
-      credentialId,
-      continueCeremony: true,
-      withoutPrf: true,
-    });
-    wipeBytes(assertion.prfOutput, assertion.prfSecond);
-    if (!equalBytes(assertion.credentialId, credentialId)) {
-      throw new WalletError('credential-mismatch', 'The authenticator returned a passkey this account cannot use');
-    }
   }
 
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */
@@ -577,10 +586,11 @@ export class WalletApiAuth {
     keys: KeyRing,
     families: WalletFamilies,
     stored: WalletAddress[],
+    accountId: string | undefined,
   ): Promise<{ addresses: WalletAddress[]; addressSyncError?: unknown }> {
     const progress = [...stored];
     try {
-      await this.upsertMissing(token, keys, families, progress);
+      await this.upsertMissing(token, keys, families, progress, accountId);
       return { addresses: progress };
     } catch (addressSyncError) {
       // A failed upsert may still have been stored (lost answer): re-read the server state. If that fails too,
@@ -600,10 +610,14 @@ export class WalletApiAuth {
     keys: KeyRing,
     enabled: WalletFamilies,
     result: WalletAddress[],
+    accountId: string | undefined,
   ): Promise<void> {
     for (const wanted of this.localAddresses(keys, enabled)) {
       if (result.some((entry) => sameAddress(entry, wanted))) continue;
-      const saved = await this.deps.api.upsertAddress(wanted, token);
+      const saved =
+        wanted.chain === 'spark'
+          ? await this.upsertSparkAddress(wanted, token, keys, accountId)
+          : await this.deps.api.upsertAddress(wanted, token);
       const index = result.findIndex((entry) => entry.chain === wanted.chain);
       const record: WalletAddress =
         saved && typeof saved === 'object' && typeof saved.address === 'string'
@@ -612,6 +626,36 @@ export class WalletApiAuth {
       if (index >= 0) result[index] = record;
       else result.push(record);
     }
+  }
+
+  /**
+   * Stores the Spark address with the proof that this device holds its identity key (wallet-api docs/spark-spike.md,
+   * section 9): a challenge for this account and the purpose `address`, signed with the identity key of the key ring
+   * (`signSparkIdentityProof`). Nothing of the Breez SDK is loaded for it and nothing but wallet-api is called. A
+   * proof wallet-api refuses as invalid is repeated once with a fresh challenge. Every failure, also a missing
+   * account id (`spark-account-missing`) or a challenge that is not this device's
+   * (`spark-identity-challenge-invalid`), is the `addressSyncError` of the flow; the session stays valid.
+   */
+  private async upsertSparkAddress(
+    wanted: WalletUpsertAddressRequest,
+    token: string,
+    keys: KeyRing,
+    accountId: string | undefined,
+  ): Promise<WalletAddress> {
+    const { api } = this.deps;
+    const identityPublicKey = bytesToHex(keys.sparkIdentity().publicKey);
+    return withSparkIdentityProof(
+      () =>
+        proveSparkIdentity({
+          api,
+          token,
+          accountId,
+          identityPublicKey,
+          purpose: 'address',
+          sign: (message) => signSparkIdentityProof(keys, message),
+        }),
+      (proof) => api.upsertAddress({ ...wanted, ...proof }, token),
+    );
   }
 
   private localAddresses(keys: KeyRing, families: WalletFamilies): WalletUpsertAddressRequest[] {
@@ -831,14 +875,29 @@ function requireCredential(credentialId: Uint8Array | undefined): asserts creden
 }
 
 /**
- * Refuses a begin answer that does not bind its challenge to exactly `payment`: the answer must name the same
+ * Refuses a begin answer of another `kind` than `passkey` (absent counts as `passkey`), and one that does not bind its
+ * challenge to exactly `payment`: the answer must name the same
  * `prepareId` and txid, and the challenge must be 32 random bytes followed by {@link transactionConfirmationDigest}.
+ * Answers the 64 challenge bytes. Shared by the passkey confirmation (`expectedKind` `passkey`, the default) and the
+ * one of an e-mail account (`password`): a begin answer of another `kind` is refused before a ceremony or a password
+ * prompt; an answer without `kind` (a wallet-api before wallet-api#176) passes, and the e-mail confirmation then still
+ * requires its `keyParameters`.
  */
-function checkConfirmationChallenge(
-  options: { challenge: string; prepareId?: unknown; txid?: unknown },
+export function checkConfirmationChallenge(
+  options: { challenge: string; prepareId?: unknown; txid?: unknown; kind?: unknown },
   payment: { blockchain: string; prepareId: string; txid: string },
-): void {
+  expectedKind: 'passkey' | 'password' = 'passkey',
+): Uint8Array {
   const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
+  // The passkey confirmation (owner decision of 2026-12-15) confirms only kind `passkey`, the e-mail confirmation only
+  // kind `password`; an answer without `kind` is an older wallet-api. Any other kind is refused before a ceremony.
+  if (options.kind !== undefined && options.kind !== expectedKind) {
+    throw mismatch(
+      expectedKind === 'passkey'
+        ? 'The confirmation was begun for another kind than the passkey'
+        : 'The confirmation was begun for another kind than the password',
+    );
+  }
   if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
     throw mismatch('The confirmation was begun for another prepared payment');
   }
@@ -855,6 +914,7 @@ function checkConfirmationChallenge(
   if (!equalBytes(challenge.subarray(-32), transactionConfirmationDigest(payment))) {
     throw mismatch('The confirmation challenge is not bound to this payment');
   }
+  return challenge;
 }
 
 function sameAddress(stored: WalletAddress, wanted: { chain: WalletChainId; address: string }): boolean {

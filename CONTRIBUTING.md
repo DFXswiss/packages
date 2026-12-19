@@ -8,6 +8,9 @@ packages to npm:
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
 - `@dfx.swiss/wallet`
+- `@dfx.swiss/waystone` (BIP-360 P2MR and the experimental offline Waystone signing demo; depends on no other
+  package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
+  depends on it)
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
 `DFXswiss/app`), so breaking changes ripple downstream through those version
@@ -51,7 +54,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
+`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -201,13 +204,29 @@ CONTRIBUTING.md of DFXswiss/app. DFXswiss/wallet-api's CONTRIBUTING.md has no su
    immer mit passkey bestätigen müssen, bei passkey ohne PRF soll Passkey alleine reichen" (every
    transaction is confirmed with the passkey; for a passkey without PRF the passkey alone is
    enough). So the passkey confirmation of a transaction (`BitcoinSend`'s `confirmTransaction`,
-   `WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, wallet-api feature
-   `transactionPasskeyConfirmation`) is the same passkey ceremony for a PRF session and a password
+   `WalletApiAuth.transactionConfirmation`; its only switch is wallet-api's feature
+   `transactionPasskeyConfirmation`, and no app has a switch of its own for it) is the same
+   passkey ceremony for a PRF session and a password
    session: a password session does not take its password for it while the wallet is open. This
    differs from item 2 ("Where a PRF session confirms with its passkey, a password session takes
    the password") for this confirmation only; the ceremony opens no secret and evaluates no PRF: its
    request carries no PRF extension (`PasskeyCeremonies.assert` with `withoutPrf`), so a passkey without
    PRF confirms exactly like one with it, and no PRF output is read, kept or sent.
+
+   Decision of the owner of 2026-12-15 on e-mail accounts (an account that signs in with an e-mail
+   address and a password and has no passkey, `EmailPasswordWallet`), in his words: "Wherever the
+   wallet asks for a passkey to confirm (payment, sell, cancellation, signing, opening), an e-mail
+   account confirms with its wallet password, checked on the device
+   (PasswordWallet.slotKeyFromPassword); a wrong password signs nothing." So for an e-mail session the
+   passkey confirmation (`WalletApiAuth.transactionConfirmation` and `deviceConfirmation`, which answer
+   `credential-required` without a passkey) is replaced by the wallet password: `emailPasswordConfirmer`
+   is the `confirmTransaction` gate of `BitcoinSend`, and `confirmWithPassword` every other
+   confirmation. wallet-api accepts this for e-mail accounts (DFXswiss/wallet-api#176, its README
+   "Transaction confirmation", "E-mail accounts"; DFXswiss/wallet-api#183 stores the key): the password
+   also signs the one-time challenge of `confirm/begin` with an Ed25519 confirmation key derived from
+   it (wallet-api holds only its public key, sent at register, at a password change and at the login of
+   an account without one), so wallet-api checks the confirmation of a prepared payment as it checks a
+   passkey assertion, and no confirmation can be replayed.
 
 5. A pull request that adds or changes a feature of `@dfx.swiss/wallet` states in its body how
    a password session gets it, or that it needs no key. Its tests run it with a `passkey-prf`
@@ -380,7 +399,7 @@ import `JSX` from `react` instead of the global namespace, and give `useRef` its
 
 ### Coverage gate
 
-`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` require **100 % statements,
+`@dfx.swiss/core`, `@dfx.swiss/react`, `@dfx.swiss/wallet` and `@dfx.swiss/waystone` (no exemption list) require **100 % statements,
 branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
 CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
 when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
@@ -417,21 +436,19 @@ origin/develop`). Each entry must name an existing file with runtime
 
 This repository requires A38 according to the canonical A38 standard in
 [DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
-at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The guard takes its AI attribution patterns from the Actions
-variable `A38_ATTRIBUTION_PATTERNS` (input `attribution_patterns`); without it every assessed pull request fails
-([attribution patterns](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#attribution-patterns)). Repo job selection:
-`.github/a38.json`. Target-branch applicability and fork workflow approval:
-`.github/pr-guard.json`. `workflow_approval.workflows` stays a required field
-there but no longer filters: after a fresh enforce pass the guard approves
-every initial held fork `pull_request` run. `dfx pr guard` is
-[wired in](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The gate of the Hub of agent.dfx.swiss judges A38, not a
+workflow of this repository: its check run `agent/approval` turns green only when every A38 rule holds on the current
+head. Draft and Ready are the author's; nothing sets Ready automatically (`lifecycle.auto_ready` is false)
+([ADR-871](https://github.com/DFXswiss/agent/blob/c048c1e6491d39f8014e64a710b0dc295666914a/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 7, phase 3). This repository runs no A38 guard workflow. A change below `.github/workflows/` is never
+approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
+review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
-request needs no author local-CI report: the guard records the reason `public
-repository`, and the required GitHub check of `lifecycle.required_checks` is the
-Ready gate. The reviews, the required check and a pull request without conflict
+request needs no author local-CI report, and the required GitHub check of
+`lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
 stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
@@ -448,57 +465,61 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-122 s), then
-  `a38-guard.yml` via `workflow_run` (2 minutes), which may wait behind the `pull_request_target`
-  guard run of the same head (2 minutes): 5 + 2 + 2 = 9 minutes. A new event of the same pull
-  request cancels the older `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait) and its guard run (2, plus at most
-  2 behind another guard run of the same commit): 9 minutes. `publish.yaml`: gate 1 and publish 8
+- Pull request: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no workflow
+  follows it via `workflow_run`: 5 minutes. A new event of the same pull request cancels the older
+  `pr.yaml` run, so it never waits.
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
-  run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
-  `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
-  and run end within 4 + 4 = 8 minutes.
+  run. `storybook.yml` (disabled on GitHub, so it starts nothing): 9 minutes; a newer push cancels
+  the older deploy instead of queueing. `auto-release-pr.yaml` queues behind its own previous run:
+  gate 1 and create 3 minutes, so wait and run end within 4 + 4 = 8 minutes. A push to `develop`
+  also updates the open release pull request into `main`: `main-from-develop.yml` runs on it, and
+  `pr.yaml` does not, because the push run above already tests the same commit.
+- Pull request event without a code change (an edit of title or text, a label other than
+  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
+  required check (GitHub shows the unevaluated name expression of a skipped job), in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
+  head's code event (opened, synchronize, reopened, a change of the base, adding or removing
+  `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
-- Comment: `a38-guard.yml` 3 minutes (longest so far 117 s); a comment run may wait behind another
-  run of the same pull request number: 3 + 3 = 6 minutes.
-- Approved fork run: a held fork run that the guard (or a maintainer) approves starts at its
-  approval; it is not part of the chain of the comment or event that led to the approval. From the
-  approval, `pr.yaml` (5) and its guard run (2, at most 2 waiting) end within 5 + 2 + 2 = 9
-  minutes.
+- Comment: no workflow runs on a comment.
+- Approved fork run: a held fork run starts when a maintainer with write access approves it (see
+  below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
+  within 5 minutes.
 - `main-from-develop.yml`: 5 minutes, no queue.
-- Not a pull request or push run: the scheduled or dispatched guard sweep of all open pull
-  requests (45 minutes) and `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml` run it
-  dispatches).
+- Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
+  run it dispatches).
 
-The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
-pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
-of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
-`Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
-minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only
-on a pull request event, so it cannot be a required check of `main` while the release pull request
-is opened with `GITHUB_TOKEN`.
+`pr.yaml` runs on no pull request into `main`: the check `Lint, build and test` of the release pull
+request `develop -> main` is the result of the `pr.yaml` run on the head of `develop`, the same
+commit. Pushes with `GITHUB_TOKEN` (the beta release commit `Publish` and the sync commit of
+`Publish packages`) start no run, so `develop-head-ci.yml` checks the head of `develop` at
+minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run, except for the beta
+release commit: it only changes versions and changelogs of the commit before it, which its push run
+tested, and a second full run would take every push to `develop` over the default CI budget. Before
+merging a release whose head is such a commit, run `PR CI` on `develop` by hand
+(`workflow_dispatch`); the required check stays required. `Main only from develop` runs only on a
+pull request event, without a job condition, so a head created with `GITHUB_TOKEN` gets a run that
+waits for approval until a person or an App pushes to `develop` or a person closes and reopens the
+release pull request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
-read-only and their checkout keeps no credentials. Every workflow except `a38-guard.yml`
-(below) sets a read-only token at the top and gives write scopes only to the job that needs them. Nothing is deployed or published from a pull
+read-only and their checkout keeps no credentials. Every workflow sets a read-only token at the top and gives write
+scopes only to the job that needs them. Nothing is deployed or published from a pull
 request (npm beta on a push to `develop`, npm stable only by a `workflow_dispatch` on `main`, Storybook
-on a push to `develop`, or by `workflow_dispatch`). The one deliberate exception to "no write token in a run started by a fork
-pull request" is `dfx pr guard` (`a38-guard.yml`): it runs on `pull_request_target` and
-`issue_comment` with the write scopes its guide requires (contents, issues, pull requests,
-statuses, actions), from the reviewed commit of DFXswiss/agent it is pinned to, and it never
-checks out or runs pull request code; it reads the base manifest and the head workflow files
-through the API as data only. Every action from outside this repository is pinned to a full
-commit SHA.
+on a push to `develop`, or by `workflow_dispatch`). No workflow runs on `pull_request_target` or `issue_comment`, so
+no run started by a fork pull request holds a write token. Every action from outside this repository is pinned to a
+full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. GitHub holds fork runs from
-external contributors as `action_required`. Ready does not start CI. After a
-fresh A38 enforce pass on the current head, `dfx pr guard` approves those
-waiting initial runs, then sets Ready when the review rule below is met,
-required GitHub jobs are green, and the PR is mergeable.
-A draft that a person sets stays draft until a person marks the pull request
-Ready or a first-run review comment posted after that draft names the current head.
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. Draft and
+Ready are the author's: the author marks the pull request Ready when the review
+rule below is met, required GitHub jobs are green, and the PR is mergeable.
+
+GitHub holds fork runs from external contributors as `action_required`. Until
+the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
+phase 2), a maintainer with write access approves them once the review
+comments for the current head exist.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -507,12 +528,53 @@ or an empty list keeps two reviews required. An entry that exists only on
 the pull request head does not count.
 
 The newest well-formed second review comment that covers the current head
-returns a Ready pull request to draft when its `blocks_merge` is true and it
-counts at least one defect; a newer well-formed second review with
-`blocks_merge` false clears that. The merger does not click Approve and run
-workflows. Do not ask a maintainer to approve workflow runs. Post the review
-comments on the current head instead: with them the review rule is met, and the
-guard approves held fork runs without an author report (see above).
+blocks the merge when its `blocks_merge` is true and it counts at least one
+defect: `agent/approval` stays red and the Hub's merge conditions are not met;
+a newer well-formed second review with `blocks_merge` false clears that. Post
+the review comments on the current head before asking a maintainer to approve
+held fork runs: with them the review rule is met.
+
+#### Default CI budget
+
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
+total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
+time does not count.
+
+Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
+Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
+manually triggered workflows. Required checks remain required even when run manually.
+
+The chains of one change per branch, with the longest job run time seen per run
+(`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
+workflows from the YAML and fails on a chain over the budget or a run without a bound):
+
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
+- Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
+- Comment on a pull request: no workflow, 0 s.
+- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `main-from-develop.yml` on
+  the release pull request 5 s, then the beta release commit of `publish.yaml` (its runs wait for approval, 0 s) and
+  the next `develop-head-ci.yml` 8 s: 496 s.
+- Push to `main`: no workflow. Pull request event of the release pull request: `main-from-develop.yml` 5 s.
+- By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`), `PR CI` on `develop` for
+  a beta release commit and the `pr.yaml` run that `develop-head-ci.yml` dispatches
+  for a head without a run (the sync commit of a stable release).
+
+A bound is the longest run seen, not a proof of a maximum. The job timeouts stop a slower run as a failure; a runner
+that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's control.
+
+### Test and review protocol
+
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
+([ADR-1065](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/platform/adr/1065-a38-test-and-review-protocol.md))
+applies on top of every rule above; it replaces and weakens none. This repository's row:
+
+- Branches `develop` and `main`, no `staging`.
+- Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
+  infrastructure changes and deleted files. Deviation, stated openly: the repository has no gate after Review 1;
+  `PR CI` runs on every code event of a pull request into `develop` (see "GitHub Actions"), before Review 1.
+- Heavy suites: none.
+- Release pull request `develop` -> `main`: the whole `PR CI` run of its head on `develop` (push, or by hand for a
+  beta release commit). It needs no release review, no Cloudflare security review and no release gate.
 
 ## Git & pull requests
 
@@ -572,11 +634,26 @@ changelog updates.)
 Owner rule (2026-12-12): production rolls out only after two SSH approvals. Until a tool
 for these approvals exists, no production rollout starts by itself. A push to `main`,
 including the merge of a `develop -> main` release pull request, therefore publishes
-nothing. The stable release (graduate to stable versions, publish them under `latest`, then
-sync `main` back to `develop`) runs only when a person starts `Publish packages` on `main`
+nothing. The stable release (graduate to stable versions, sync `main` back to `develop`, then
+publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
 release that failed halfway. A dispatch on `develop` re-publishes beta.
+
+The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
+and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
+branches or none:
+
+- The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
+- When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
+  the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
+  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
+  push to `develop` or a dispatch there.
+- The beta run stops when `main` has a commit, other than a merge commit, that `develop` lacks. Merge `main` into
+  `develop` through a pull request first.
+
+Merge the release pull request, and every pull request that brings `main` into `develop`, with a merge commit. After a
+squash or a rebase Git no longer knows that both branches share these commits, and the version files conflict.
 
 ### When a release does not publish
 

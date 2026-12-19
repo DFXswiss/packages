@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'sha256-__STYLE_HASH__'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>waystone.info SNAPSHOT · EXPERIMENTAL · regtest</title>
+    <!-- prettier-ignore -->
+    <style>__STYLE__</style>
+  </head>
+  <body>
+    <header>
+      <h1>
+        waystone.info <span class="badge">SNAPSHOT</span> <span class="badge warn">EXPERIMENTAL</span>
+        <span class="badge">regtest</span>
+      </h1>
+      <p class="warning">
+        A frozen copy of an isolated regtest chain whose node enforced EXPERIMENTAL Waystone demo rules. Not Bitcoin
+        consensus, not interoperable, no real coins. This page makes no network request.
+      </p>
+      <p id="meta"></p>
+      <nav>
+        <a href="#/">Blocks</a>
+        <form id="search" role="search">
+          <label for="query">Txid, block hash or height</label>
+          <input id="query" name="query" autocomplete="off" spellcheck="false" />
+          <button type="submit">Find</button>
+        </form>
+      </nav>
+    </header>
+    <main id="app"><p>This snapshot needs JavaScript to render its data.</p></main>
+    <footer>
+      Snapshot of a local, unofficial fork of The Mempool Open Source Project (AGPL-3.0); see
+      packages/waystone/harness/explorer in DFXswiss/packages. Not affiliated with or endorsed by Mempool Space K.K.
+    </footer>
+    <!-- prettier-ignore -->
+    <script id="snapshot-data" type="application/json">__DATA__</script>
+    <!-- prettier-ignore -->
+    <script type="module">__SCRIPT__</script>
+  </body>
+</html>

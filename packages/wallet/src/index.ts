@@ -87,6 +87,7 @@ export type {
   BitcoinPsbtOutput,
   BitcoinPsbtSummary,
   BitcoinSendPsbt,
+  ReplacedBitcoinPayment,
   SignedBitcoinTransaction,
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
@@ -159,10 +160,12 @@ export {
   bitcoinFeeRateSteps,
   estimateBitcoinVsize,
   FEE_RATE_STEP,
+  INCREMENTAL_RELAY_FEE_RATE,
   MAX_CHANGE_ADDED_TO_FEE,
   MAX_PREPARE_FEE_RATE,
   MIN_FEE_RATE,
   RECEIVE_ADDRESS_COUNT,
+  replacedBitcoinPayment,
   verifyBitcoinCancelPrepare,
   verifyBitcoinPrepare,
 } from './session/bitcoin-send';
@@ -176,11 +179,24 @@ export type {
   BitcoinPrepareExpectation,
   BitcoinVsizeEstimate,
   PreparedBitcoinCancel,
+  PreparedBitcoinChildPaysForParent,
+  PreparedBitcoinReplaceByFee,
   PreparedBitcoinSend,
+  PreparedBitcoinSpeedUp,
+  BitcoinSpeedUpOptions,
+  BitcoinSpeedUpTarget,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+// Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
+export {
+  MAX_SPEED_UP_VERSIONS,
+  P2WPKH_OUTPUT_VBYTES,
+  verifyBitcoinChildPaysForParentPrepare,
+  verifyBitcoinSpeedUpPrepare,
+} from './session/bitcoin-speed-up';
+export type { BitcoinSpeedUpCheck, BitcoinSpeedUpExpectation } from './session/bitcoin-speed-up';
 // Imported seeds (M-03 part B): existing BIP-39 words as further wallets, encrypted on this device before wallet-api
 // stores them.
 export {
@@ -235,10 +251,26 @@ export {
 } from './password-wallet/password-wallet';
 export type {
   PasswordChangeAssertion,
+  PasswordChangeCommit,
   PasswordWalletDeps,
   PasswordWalletSession,
   WalletSeedPlaintext,
 } from './password-wallet/password-wallet';
+// E-mail and password accounts (wallet-api `emailPasswordLogin`): a password wallet that signs in without a passkey.
+export { EMAIL_MAX_LENGTH, normalizeEmail } from './email-wallet/email-address';
+export {
+  EMAIL_CONFIRMATION_SIGNATURE_DOMAIN,
+  EMAIL_CONFIRM_INFO,
+  EMAIL_LOGIN_PROOF_INFO,
+  deriveEmailCredentials,
+  deriveEmailLoginProof,
+  emailConfirmationMessage,
+  signEmailConfirmation,
+} from './email-wallet/email-keys';
+export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
+export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
+export { confirmWithPassword, emailPasswordConfirmer } from './email-wallet/email-confirmation';
+export type { EmailPasswordPrompt } from './email-wallet/email-confirmation';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
@@ -315,6 +347,7 @@ export type {
 } from './spark/device/spark-device-signer';
 export { SPARK_SIGN_JOBS, BREEZ_PATH_ALLOW_LIST, decideSignRequest } from './spark/device/spark-sign-policy';
 export type {
+  LightningAddressBinding,
   SparkSignJob,
   StartedReceive,
   SparkSignContext,
@@ -323,6 +356,25 @@ export type {
   SparkSignDecision,
 } from './spark/device/spark-sign-policy';
 export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
+// The wallet's own Lightning address (wallet-api docs/lightning-address.md): its name, and the one message it signs.
+export {
+  LIGHTNING_ADDRESS_DOMAINS,
+  LIGHTNING_ADDRESS_NAME_LABEL,
+  LIGHTNING_ADDRESS_NAME_LENGTH,
+  LNURL_MESSAGE_PREFIX,
+  LNURL_MESSAGE_VALIDITY_SECONDS,
+  LNURL_MESSAGE_VERSION,
+  SPARK_IDENTITY_PROOF_TITLE,
+  checkLightningAddressRegister,
+  isLnurlServerMessage,
+  isSparkIdentityProofText,
+  lightningAddressDescription,
+  lightningAddressName,
+  lightningAddressOf,
+  lightningAddressRegisterMessage,
+  normalizeLightningAddressDomain,
+} from './spark/lightning-address';
+export type { LightningAddressRegister, LightningAddressRegisterRefusal } from './spark/lightning-address';
 export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
 export type { Bolt11Info } from './spark/device/bolt11';
 export {
@@ -336,13 +388,17 @@ export type { SparkDestination, SparkSendConfirmation, SparkSendMismatch } from 
 export {
   SPARK_POLL_WAIT_SECONDS,
   SPARK_DEFER_MS,
+  SPARK_ADDRESS_READ_TIMEOUT_MS,
+  SPARK_ADDRESS_RETRY_MAX_MS,
   SPARK_REQUEST_POLL_MS,
   SPARK_RECEIVE_TIMEOUT_MS,
   SPARK_SEND_PREPARE_TIMEOUT_MS,
   SPARK_MAX_STARTED,
+  LIGHTNING_ADDRESS_MISMATCH,
   SparkDeviceSession,
 } from './spark/device/spark-device-session';
 export type {
+  SparkLightningAddressState,
   SparkDeviceStatus,
   SparkDeviceStopReason,
   SparkDeviceState,
@@ -363,3 +419,63 @@ export type {
   SdkTransferTarget,
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
+
+// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
+// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
+// are re-exported from it so an app needs only this package.
+export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
+export type {
+  WaystoneCheck,
+  WaystoneRegtestApi,
+  WaystoneRegtestExperimentDeps,
+  WaystoneRegtestReport,
+} from './waystone/regtest-experiment';
+export { runWaystoneOfflineDemo } from './waystone/offline-demo';
+export type { WaystoneDemoOptions } from './waystone/offline-demo';
+export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export type {
+  WaystoneLiveAccount,
+  WaystoneLiveAddress,
+  WaystoneLiveApi,
+  WaystoneLiveErrorCode,
+  WaystoneLiveFaucet,
+  WaystoneLiveFaucetEntry,
+  WaystoneLiveKeyType,
+  WaystoneLivePayment,
+  WaystoneLiveSendRequest,
+  WaystoneLiveSendResult,
+  WaystoneLiveUtxo,
+  WaystoneLiveWalletOptions,
+} from './waystone/live-wallet';
+// The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
+// from its seed; DEV only, switch `waystoneRegtest`).
+export {
+  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
+  WAYSTONE_SHARED_ENVS,
+  WAYSTONE_SHARED_KEY_TYPE,
+  WAYSTONE_SHARED_VERSION,
+  WaystoneSharedWallet,
+} from './waystone/shared-wallet';
+export type {
+  WaystoneSharedAddress,
+  WaystoneSharedApi,
+  WaystoneSharedConfirmer,
+  WaystoneSharedErrorCode,
+  WaystoneSharedKeyType,
+  WaystoneSharedPayment,
+  WaystoneSharedSendResult,
+  WaystoneSharedWalletOptions,
+} from './waystone/shared-wallet';
+export {
+  P2MR_SPEC,
+  WAYSTONE_DEMO_ASSUMPTIONS,
+  WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_UNSUPPORTED,
+} from '@dfx.swiss/waystone';
+export type {
+  WaystoneDemoKeyType,
+  WaystoneDemoReport,
+  WaystoneUnsupported,
+  WaystoneUnsupportedPart,
+} from '@dfx.swiss/waystone';

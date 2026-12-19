@@ -1,6 +1,10 @@
 import fixture from '../fixtures/derivation-v1.json';
+import addressVectors from '../fixtures/lightning-address-v1.json';
 import type { WalletSparkSignRequest } from '@dfx.swiss/core';
 import {
+  LIGHTNING_ADDRESS_MISMATCH,
+  SPARK_ADDRESS_READ_TIMEOUT_MS,
+  SPARK_ADDRESS_RETRY_MAX_MS,
   SPARK_DEFER_MS,
   SPARK_MAX_STARTED,
   SPARK_POLL_WAIT_SECONDS,
@@ -10,10 +14,17 @@ import {
   SparkDeviceState,
   SparkSignOutcome,
 } from '../../spark/device/spark-device-session';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
 import { SparkSendMismatchError } from '../../spark/device/spark-send-check';
+import {
+  lightningAddressName,
+  lightningAddressOf,
+  lightningAddressRegisterMessage,
+} from '../../spark/lightning-address';
 import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
 import { SparkSdkUnavailableError } from '../../spark/loader';
-import { hexToBytes } from '../../util/bytes';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '../../util/bytes';
 import { WalletError } from '../../util/errors';
 import { BOLT11_250K } from './bolt11-vectors';
 import {
@@ -23,6 +34,7 @@ import {
   fakeSigners,
   fakeWalletApi,
   KAT_IDENTITY,
+  KAT_MNEMONIC,
   katKeys,
   OTHER_IDENTITY,
 } from './fake-signers';
@@ -816,6 +828,467 @@ describe('SparkDeviceSession: helpers', () => {
         .catch((caught: unknown) => caught);
       expect((error as WalletError).code).toBe('spark-destination-unsupported');
       expect(api.sparkCreateSend).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('SparkDeviceSession: Lightning address', () => {
+  // The KAT wallet's identity is the first vector's; its name on the production domain is that vector's name.
+  const OWN = addressVectors.vectors[0];
+  const OTHER = addressVectors.vectors[1];
+  const ROW = '0193002d-0000-7000-8000-0000000000a1';
+  const NOW_S = NOW / 1000;
+  const lines = (...fields: string[]) => fields.join('\n');
+  const register = (name = OWN.name, descriptionHash = OWN.descriptionHash) =>
+    lines('breez-lnurl:v2', 'register', 'dfx.swiss', name, descriptionHash, String(NOW_S));
+  const TRANSFER_FROM = lines(
+    'breez-lnurl:v2',
+    'transfer-from',
+    'dfx.swiss',
+    OWN.name,
+    KAT_IDENTITY,
+    OTHER.identityPublicKey,
+    String(NOW_S),
+  );
+  const addressRequest = (text = register(), jobRef: string | null = ROW) =>
+    signRequest({
+      job: 'address',
+      jobRef,
+      method: 'signMessage',
+      request: { args: [{ $bytes: bytesToHex(utf8ToBytes(text)) }] },
+    });
+
+  it('uses the identity of the first vector for the KAT wallet', () => {
+    expect(OWN.identityPublicKey).toBe(KAT_IDENTITY);
+    expect(OWN.domain).toBe('dfx.swiss');
+  });
+
+  it('signs the register message of its own name for the row wallet-api answers pending with its id', async () => {
+    const { api, signers, poll, outcomes } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+    const request = addressRequest();
+    await poll.respond([request]);
+    expect(api.sparkLightningAddress).toHaveBeenCalledWith('tok');
+    expect(signers.sparkSigner.signMessage).toHaveBeenCalledWith(utf8ToBytes(register()));
+    expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(request.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+    expect(outcomes).toEqual([{ id: request.id, job: 'address', method: 'signMessage', outcome: 'signed' }]);
+  });
+
+  it.each([
+    ['the row of another id', { status: 'pending', id: 'row-other' }, register()],
+    ['a row without id', { status: 'pending' }, register()],
+    ['a registered row', { status: 'registered', address: `${OWN.name}@dfx.swiss` }, register()],
+    ['a failed row', { status: 'failed', errorCode: 'sign-timeout' }, register()],
+    ['the name of another identity', { status: 'pending', id: ROW }, register(OTHER.name, OTHER.descriptionHash)],
+    ['a transfer-from', { status: 'pending', id: ROW }, TRANSFER_FROM],
+  ])('refuses %s without signing', async (_label, row, text) => {
+    const { api, signers, poll } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue(row);
+    const request = addressRequest(text);
+    await poll.respond([request]);
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'policy' }, 'tok');
+    expect(signingCalls(signers)).toEqual([]);
+  });
+
+  it.each(['WalletFeatureDisabled', 'WalletFamilyDisabled'])('refuses without signing for %s', async (code) => {
+    const { api, signers, poll } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockRejectedValue(apiError(code, 403));
+    const request = addressRequest();
+    await poll.respond([request]);
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'policy' }, 'tok');
+    expect(signingCalls(signers)).toEqual([]);
+  });
+
+  it('holds a request back while its row cannot be read, with a growing pause, then signs it', async () => {
+    const { api, signers, poll, outcomes, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockRejectedValue(apiError('InternalServerError', 500));
+    const request = addressRequest();
+    const other = signRequest();
+    // The pauses of the first, second and third failure (random 0.5), the last one capped.
+    for (const pause of [2_000, 4_000, SPARK_ADDRESS_RETRY_MAX_MS, SPARK_ADDRESS_RETRY_MAX_MS]) {
+      await poll.respond([request, other]);
+      expect(poll.waiting).toBe(0);
+      await jest.advanceTimersByTimeAsync(pause - 1);
+      expect(poll.waiting).toBe(0);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(poll.waiting).toBe(1);
+    }
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+    // The other request of each batch is answered all the same, and the session keeps running.
+    expect(outcomes.map(({ id }) => id)).toEqual([other.id, other.id, other.id, other.id]);
+    expect(session.sessionState).toEqual({ status: 'running', attempt: 0 });
+
+    api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+    await poll.respond([request]);
+    expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(request.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+    // A row that was read starts the pauses anew.
+    api.sparkLightningAddress.mockRejectedValue(apiError('InternalServerError', 500));
+    await poll.respond([addressRequest()]);
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(poll.waiting).toBe(1);
+  });
+
+  it.each([
+    ['undefined, as for a body that is no JSON', undefined],
+    ['null', null],
+    ['an object without a status', {}],
+    ['an unknown status', { status: 'unknown', id: ROW }],
+    ['a pending row with the id null', { status: 'pending', id: null }],
+    ['a pending row with an empty id', { status: 'pending', id: '' }],
+    ['a registered row without its address', { status: 'registered' }],
+    ['a failed row without its code', { status: 'failed' }],
+    ['a failed row whose code is no text', { status: 'failed', errorCode: 7 }],
+  ])('takes %s for an unreadable answer, never for a missing row', async (_label, answer) => {
+    const { api, signers, poll, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue(answer);
+    await poll.respond([addressRequest()]);
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+    await expect(session.lightningAddress()).rejects.toMatchObject({ code: 'spark-answer-invalid' });
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
+  it('gives up a row read that is never answered and goes on with the next request', async () => {
+    const { api, signers, poll, outcomes } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockReturnValue(deferred<unknown>().promise);
+    const next = signRequest();
+    await poll.respond([addressRequest(), next]);
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_READ_TIMEOUT_MS - 1);
+    expect(outcomes).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(outcomes.map(({ id, outcome }) => [id, outcome])).toEqual([[next.id, 'signed']]);
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(signers.sparkSigner.signMessage).not.toHaveBeenCalled();
+  });
+
+  it('signs nothing when the request expires while the row is read', async () => {
+    const { api, signers, poll, outcomes } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    await poll.respond([{ ...addressRequest(), expiresAt: new Date(Date.now() + 5_000).toISOString() }]);
+    await jest.advanceTimersByTimeAsync(5_000);
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    expect(signingCalls(signers)).toEqual([]);
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(outcomes).toEqual([]);
+    expect(poll.waiting).toBe(1);
+  });
+
+  // The KAT identity on the DEV domain (the vector after the PRD and example.com ones).
+  const DEV_OWN = addressVectors.vectors[8];
+  const registerOn = (domain: string, name: string, descriptionHash: string) =>
+    lines('breez-lnurl:v2', 'register', domain, name, descriptionHash, String(NOW_S));
+  const PRD_REGISTER = registerOn('dfx.swiss', OWN.name, OWN.descriptionHash);
+  const DEV_REGISTER = registerOn('dev.dfx.swiss', DEV_OWN.name, DEV_OWN.descriptionHash);
+
+  it('uses the identity of the KAT wallet for the DEV vector', () => {
+    expect(DEV_OWN).toMatchObject({ domain: 'dev.dfx.swiss', identityPublicKey: KAT_IDENTITY });
+  });
+
+  it.each([
+    ['prd' as const, PRD_REGISTER, DEV_REGISTER],
+    ['dev' as const, DEV_REGISTER, PRD_REGISTER],
+  ])('on %s signs the register for its own domain and refuses the other one', async (env, own, other) => {
+    const { api, signers, poll, outcomes } = await start({ env });
+    api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+    const refused = addressRequest(other);
+    const signed = addressRequest(own);
+    await poll.respond([refused, signed]);
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(refused.id, { code: 'policy' }, 'tok');
+    expect(signers.sparkSigner.signMessage).toHaveBeenCalledTimes(1);
+    expect(signers.sparkSigner.signMessage).toHaveBeenCalledWith(utf8ToBytes(own));
+    expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(signed.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+    expect(outcomes.map(({ id, outcome }) => [id, outcome])).toEqual([
+      [refused.id, 'refused'],
+      [signed.id, 'signed'],
+    ]);
+  });
+
+  it.each([
+    ['without an environment', {}],
+    ['on stg, which has no address domain', { env: 'stg' as const }],
+    ['on loc, which has no address domain', { env: 'loc' as const }],
+  ])('signs no register %s and does not read the row', async (_label, options) => {
+    const { api, signers, poll } = await start(options);
+    api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+    const request = addressRequest();
+    await poll.respond([request]);
+    expect(api.sparkLightningAddress).not.toHaveBeenCalled();
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'policy' }, 'tok');
+    expect(signingCalls(signers)).toEqual([]);
+  });
+
+  it.each([
+    ['disconnect', (session: SparkDeviceSession) => session.disconnect()],
+    ['a new connect', (session: SparkDeviceSession) => session.connect(katKeys())],
+  ])('answers nothing for a request of the job address whose row read outlasts %s', async (_label, change) => {
+    const { api, signers, poll, session } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    const request = addressRequest();
+    await poll.respond([request]);
+    await change(session);
+    row.resolve({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    await flush();
+    expect(api.sparkRefuseSignRequest).not.toHaveBeenCalled();
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(signingCalls(signers)).toEqual([]);
+    await session.disconnect();
+  });
+
+  it('never lets the pause of an ended loop take the wake-up of the next one', async () => {
+    const { api, env, poll, session } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress
+      .mockRejectedValueOnce(apiError('InternalServerError', 500))
+      .mockReturnValueOnce(row.promise);
+    // The first request is held back, so the batch ends with a pause; the second one is still reading its row.
+    await poll.respond([addressRequest(), addressRequest()]);
+    env.set({ visible: false });
+    await session.connect(katKeys());
+    await flush();
+    expect(session.sessionState.status).toBe('paused');
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_RETRY_MAX_MS);
+    env.set({ visible: true });
+    await flush();
+    expect(session.sessionState.status).toBe('running');
+    await session.disconnect();
+  });
+
+  it('refuses with locked and signs nothing when the wallet locks while the row is read', async () => {
+    const { api, signers, poll, keys } = await start({ env: 'prd' });
+    const row = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(row.promise);
+    const request = addressRequest();
+    await poll.respond([request]);
+    keys.wipe();
+    row.resolve({ status: 'pending', id: ROW });
+    await flush();
+    expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(request.id, { code: 'locked' }, 'tok');
+    expect(api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(signingCalls(signers)).toEqual([]);
+  });
+
+  it('reads the row only for the job address', async () => {
+    const { api, poll } = await start({ env: 'prd' });
+    await poll.respond([signRequest()]);
+    expect(api.sparkLightningAddress).not.toHaveBeenCalled();
+  });
+
+  it('shows a registered address only when it equals its own derivation', async () => {
+    const { api, session } = await start({ env: 'prd' }, false);
+    await session.connect(katKeys());
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    await expect(session.lightningAddress()).resolves.toEqual({
+      status: 'registered',
+      address: `${OWN.name}@dfx.swiss`,
+    });
+    expect(session.lightningAddressState).toEqual({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    expect(api.sparkLightningAddress).toHaveBeenCalledWith('tok');
+    // The same answer again changes nothing and emits nothing.
+    await session.lightningAddress();
+    expect(seen).toEqual([{ status: 'registered', address: `${OWN.name}@dfx.swiss` }]);
+
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${OTHER.name}@dfx.swiss` });
+    await expect(session.lightningAddress()).resolves.toEqual({
+      status: 'failed',
+      errorCode: LIGHTNING_ADDRESS_MISMATCH,
+    });
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${OWN.name}@example.com` });
+    await expect(session.lightningAddress()).resolves.toEqual({ status: 'failed', errorCode: 'address-mismatch' });
+    expect(seen).toHaveLength(2);
+    await session.disconnect();
+  });
+
+  it('shows on dev the address of its own name on dev.dfx.swiss and no address on dfx.swiss', async () => {
+    const { api, session } = await start({ env: 'dev' });
+    const own = `${DEV_OWN.name}@dev.dfx.swiss`;
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: own });
+    await expect(session.lightningAddress()).resolves.toEqual({ status: 'registered', address: own });
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    await expect(session.lightningAddress()).resolves.toEqual({ status: 'failed', errorCode: 'address-mismatch' });
+    await session.disconnect();
+  });
+
+  it('shows on prd no address of its name on dev.dfx.swiss', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: `${DEV_OWN.name}@dev.dfx.swiss` });
+    await expect(session.lightningAddress()).resolves.toEqual({ status: 'failed', errorCode: 'address-mismatch' });
+    await session.disconnect();
+  });
+
+  it.each([
+    ['pending without a row', { status: 'pending' }, { status: 'pending' }],
+    ['pending with its row, never the computed name', { status: 'pending', id: ROW }, { status: 'pending' }],
+    [
+      'failed with its code',
+      { status: 'failed', errorCode: 'name-taken' },
+      { status: 'failed', errorCode: 'name-taken' },
+    ],
+  ])('answers %s', async (_label, row, expected) => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockResolvedValue(row);
+    await expect(session.lightningAddress()).resolves.toEqual(expected);
+    await session.disconnect();
+  });
+
+  it.each(['WalletFeatureDisabled', 'WalletFamilyDisabled'])('answers off for %s', async (code) => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockRejectedValue(apiError(code, 403));
+    await expect(session.lightningAddress()).resolves.toEqual({ status: 'off' });
+    await session.disconnect();
+  });
+
+  it('answers off without reading wallet-api when the environment has no address domain', async () => {
+    for (const options of [{}, { env: 'stg' as const }, { env: 'loc' as const }]) {
+      const { api, session } = await start(options);
+      await expect(session.lightningAddress()).resolves.toEqual({ status: 'off' });
+      expect(api.sparkLightningAddress).not.toHaveBeenCalled();
+      await session.disconnect();
+    }
+  });
+
+  it('passes on any other error of wallet-api', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockRejectedValue(apiError('SessionInvalid', 401));
+    await expect(session.lightningAddress()).rejects.toMatchObject({ code: 'SessionInvalid' });
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
+  it('ends a read that wallet-api never answers with spark-timeout', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    api.sparkLightningAddress.mockReturnValue(deferred<unknown>().promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
+    await jest.advanceTimersByTimeAsync(SPARK_ADDRESS_READ_TIMEOUT_MS);
+    expect(((await reading) as WalletError).code).toBe('spark-timeout');
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
+  it('needs the key ring of connect and forgets the address on disconnect, with an event', async () => {
+    const { api, session } = await start({ env: 'prd' }, false);
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    const error = await session.lightningAddress().catch((caught: unknown) => caught);
+    expect((error as WalletError).code).toBe('spark-session-not-running');
+    expect(api.sparkLightningAddress).not.toHaveBeenCalled();
+
+    await session.connect(katKeys());
+    await session.lightningAddress();
+    expect(session.lightningAddressState).toEqual({ status: 'pending' });
+    await session.disconnect();
+    expect(session.lightningAddressState).toBeUndefined();
+    // Once: an address that is already forgotten is not reported again.
+    await session.disconnect();
+    expect(seen).toEqual([{ status: 'pending' }, undefined]);
+  });
+
+  it('keeps only the answer of the newest read when two reads overlap', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    const older = deferred<unknown>();
+    const registered = { status: 'registered', address: `${OWN.name}@dfx.swiss` };
+    api.sparkLightningAddress.mockReturnValueOnce(older.promise).mockResolvedValueOnce(registered);
+    const first = session.lightningAddress();
+    await expect(session.lightningAddress()).resolves.toEqual(registered);
+    older.resolve({ status: 'pending', id: ROW });
+    await expect(first).resolves.toEqual({ status: 'pending' });
+    expect(session.lightningAddressState).toEqual(registered);
+    expect(seen).toEqual([registered]);
+    await session.disconnect();
+  });
+
+  it('keeps no answer that arrives after disconnect', async () => {
+    const { api, session } = await start({ env: 'prd' });
+    const seen: unknown[] = [];
+    session.on('lightningAddress', (state) => seen.push(state));
+    const answer = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(answer.promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
+    await session.disconnect();
+    answer.resolve({ status: 'registered', address: `${OWN.name}@dfx.swiss` });
+    expect(((await reading) as WalletError).code).toBe('spark-session-not-running');
+    expect(session.lightningAddressState).toBeUndefined();
+    expect(seen).toEqual([]);
+  });
+
+  it.each([
+    ['disconnect', (session: SparkDeviceSession) => session.disconnect()],
+    ['a new connect', (session: SparkDeviceSession) => session.connect(katKeys())],
+  ])('answers spark-session-not-running for a refusal that arrives after %s', async (_label, change) => {
+    const { api, session } = await start({ env: 'prd' });
+    const answer = deferred<unknown>();
+    api.sparkLightningAddress.mockReturnValue(answer.promise);
+    const reading = session.lightningAddress().catch((caught: unknown) => caught);
+    await change(session);
+    answer.reject(apiError('SessionInvalid', 401));
+    expect(((await reading) as WalletError).code).toBe('spark-session-not-running');
+    expect(session.lightningAddressState).toBeUndefined();
+    await session.disconnect();
+  });
+
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+  describe.each([
+    ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+    ['a password session', () => KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+  ])('with %s', (_session, ring) => {
+    describe.each([
+      ['prd' as const, 'dfx.swiss', 'dev.dfx.swiss'],
+      ['dev' as const, 'dev.dfx.swiss', 'dfx.swiss'],
+    ])('on %s', (env, domain, otherDomain) => {
+      async function connected() {
+        const keys = ring();
+        const identity = bytesToHex(keys.sparkIdentity().publicKey);
+        const signers = fakeSigners(identity);
+        const started = await start({ env, loader: fakeLoader(fakeModule(signers)) }, false);
+        await started.session.connect(keys);
+        return { ...started, signers, identity };
+      }
+
+      it('shows the address of its own identity on its domain and no other', async () => {
+        const { api, session, identity } = await connected();
+        const own = lightningAddressOf(domain, identity);
+        api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address: own });
+        await expect(session.lightningAddress()).resolves.toEqual({ status: 'registered', address: own });
+        // The generator point: an identity no wallet of these tests has.
+        const other = lightningAddressOf(domain, addressVectors.vectors[3].identityPublicKey);
+        // The own name on the other environment's domain.
+        for (const address of [other, lightningAddressOf(otherDomain, identity)]) {
+          api.sparkLightningAddress.mockResolvedValue({ status: 'registered', address });
+          await expect(session.lightningAddress()).resolves.toEqual({
+            status: 'failed',
+            errorCode: 'address-mismatch',
+          });
+        }
+        await session.disconnect();
+      });
+
+      it('signs the register of its own name on its domain and refuses it on the other domain', async () => {
+        const { api, session, poll, signers, identity } = await connected();
+        api.sparkLightningAddress.mockResolvedValue({ status: 'pending', id: ROW });
+        const registerOn = (on: string) =>
+          lightningAddressRegisterMessage({ domain: on, name: lightningAddressName(on, identity), timestamp: NOW_S });
+        const refused = addressRequest(registerOn(otherDomain));
+        const signed = addressRequest(registerOn(domain));
+        await poll.respond([refused, signed]);
+        expect(api.sparkRefuseSignRequest).toHaveBeenCalledWith(refused.id, { code: 'policy' }, 'tok');
+        expect(signers.sparkSigner.signMessage).toHaveBeenCalledTimes(1);
+        expect(signers.sparkSigner.signMessage).toHaveBeenCalledWith(utf8ToBytes(registerOn(domain)));
+        expect(api.sparkAnswerSignRequest).toHaveBeenCalledWith(signed.id, { answer: { bytes: [1, 2, 3] } }, 'tok');
+        await session.disconnect();
+      });
     });
   });
 });

@@ -88,6 +88,12 @@ export const WalletApiUrl = {
   // Cancelling a sent payment with a replacement (`bitcoinCancel`).
   bitcoinPrepareCancel: (blockchain: WalletBitcoinBlockchain, txid: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/cancel`,
+  // Speeding up an unconfirmed transaction (`bitcoinSpeedUp`): a sent payment by replace-by-fee, an incoming one by a
+  // child that pays for its parent.
+  bitcoinPrepareSpeedUp: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/outgoing/${walletSegment(txid)}/speed-up`,
+  bitcoinPrepareChildPaysForParent: (blockchain: WalletBitcoinBlockchain, txid: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/incoming/${walletSegment(txid)}/speed-up`,
   bitcoinBalanceHistory: (blockchain: WalletBitcoinBlockchain) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/balance-history`,
   bitcoinDescriptor: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/descriptor`,
@@ -96,6 +102,7 @@ export const WalletApiUrl = {
   importedSeedDelete: (id: string) => `wallet/imported-seeds/${walletSegment(id)}/delete`,
   importedSeedSlotDelete: (id: string, slotId: string) =>
     `wallet/imported-seeds/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
+  sparkIdentityChallenge: 'wallet/spark/identity-challenge',
   sparkSession: 'wallet/spark/session',
   sparkState: 'wallet/spark/state',
   sparkSignRequests: 'wallet/spark/sign-requests',
@@ -108,6 +115,7 @@ export const WalletApiUrl = {
   sparkSend: (id: string) => `wallet/spark/send/${walletSegment(id)}`,
   sparkSendSignature: (id: string) => `wallet/spark/send/${walletSegment(id)}/signature`,
   sparkSendRefusal: (id: string) => `wallet/spark/send/${walletSegment(id)}/refusal`,
+  sparkLightningAddress: 'wallet/spark/lightning-address',
   // Asset registry (switch `assetList`), portfolio (`portfolioHistory`), chain receipts (`chainReceipts`).
   assets: 'wallet/assets',
   portfolio: 'wallet/portfolio',
@@ -118,6 +126,11 @@ export const WalletApiUrl = {
   seed: 'wallet/seed',
   seedPasswordBegin: 'wallet/seed/password/begin',
   seedPassword: 'wallet/seed/password',
+  // E-mail and password accounts (`emailPasswordLogin`, together with `passwordWallet`).
+  emailPrelogin: 'wallet/email/prelogin',
+  emailRegister: 'wallet/email/register',
+  emailLogin: 'wallet/email/login',
+  emailPassword: 'wallet/email/password',
   // Wallet management (`walletManagement`).
   wallets: 'wallet/wallets',
   walletsAddresses: 'wallet/wallets/addresses',
@@ -133,6 +146,15 @@ export const WalletApiUrl = {
   walletName: (id: string) => `wallet/wallets/${walletSegment(id)}/name`,
   // The settings of the account, its display currency (`walletSettings`).
   settings: 'wallet/settings',
+  // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
+  waystoneRegtestPrepare: 'wallet/waystone/regtest/prepare',
+  waystoneRegtestVerify: 'wallet/waystone/regtest/verify',
+  // The live Waystone regtest path (`waystoneRegtest`): disposable demo keys, coins of wallet-api's isolated regtest node.
+  waystoneLiveAddress: 'wallet/waystone/regtest/live/address',
+  waystoneLiveFaucet: 'wallet/waystone/regtest/live/faucet',
+  waystoneLiveAccount: 'wallet/waystone/regtest/live/account',
+  waystoneLivePrepare: 'wallet/waystone/regtest/live/prepare',
+  waystoneLiveSubmit: 'wallet/waystone/regtest/live/submit',
   // DFX account link and merged history (`dfxHistory`), business receipts and CoinTracking export (`businessReceipts`).
   dfxLink: 'wallet/dfx-link',
   dfxLinkDelete: 'wallet/dfx-link/delete',
@@ -167,6 +189,7 @@ export type WalletApiErrorCode =
   | 'SessionInvalid'
   | 'ChallengeInvalid'
   | 'ChallengeRateLimited'
+  | 'RegistrationRateLimited'
   | 'PrfResultsRefused'
   | 'CrossDeviceRegistration'
   | 'PasskeyCredentialAlreadyRegistered'
@@ -197,7 +220,15 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
+  // 410 on every submit (a payment, a cancellation, a speed-up) also when an input is an unconfirmed output of a
+  // version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
+  // block, or it was replaced): nothing was sent, start a new payment.
   | 'PrepareExpired'
+  // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
+  | 'PrepareAlreadySubmitted'
+  | 'SubmitRateLimited'
+  // `addresses` of a prepare (also of a speed-up) that belong to more than one wallet of the account.
+  | 'AddressesOfSeveralWallets'
   | 'TransactionMismatch'
   // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
   // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
@@ -205,12 +236,17 @@ export type WalletApiErrorCode =
   // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
+  // 409 of `confirm/begin` for an e-mail account that has no confirmation key yet (created before the key): the app asks
+  // the user to sign in again, which sends the key (`isConfirmationKeyMissing`).
+  | 'ConfirmationKeyMissing'
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
   | 'SparkIdentityMismatch'
+  | 'SparkIdentityProofRequired'
+  | 'SparkIdentityProofInvalid'
   | 'SparkSessionRequired'
   | 'SparkRequestNotFound'
   | 'SparkRequestClosed'
@@ -280,6 +316,24 @@ export type WalletApiErrorCode =
   | 'PassphraseSlotsMismatch'
   | 'PlaintextSecretRefused'
   | 'ChallengeLockBusy'
+  // E-mail and password accounts. `EmailInvalid` (400): not `local@domain.tld`, white space or a control character, or
+  // longer than 254 characters after NFC, trim and lower case.
+  | 'EmailInvalid'
+  | 'EmailTaken'
+  | 'EmailLoginFailed'
+  | 'EmailLoginRateLimited'
+  // 503: wallet-api's e-mail login secrets are not set; the app treats it like the feature switched off.
+  | 'EmailLoginNotConfigured'
+  // 400: a login proof that is not 32 bytes in canonical base64url.
+  | 'LoginProofInvalid'
+  // 400: a confirmation public key (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password
+  // change) that is not 32 bytes in canonical base64url.
+  | 'ConfirmPublicKeyInvalid'
+  // 409: the e-mail password change for an account that has no e-mail login (a passkey account).
+  | 'EmailAccountRequired'
+  // 400: a wallet name of the registration that is empty, longer than 64 characters or holds a control or format
+  // character.
+  | 'WalletNameInvalid'
   // Wallet management.
   | 'ExtendedKeyInvalid'
   | 'PublicKeyInvalid'
@@ -297,6 +351,29 @@ export type WalletApiErrorCode =
   | 'WalletNameNotSupported'
   // Wallet settings (`walletSettings`); a currency other than CHF, EUR or USD answers `CurrencyInvalid`.
   | 'WalletSettingsRateLimited'
+  // The Waystone regtest experiment (`waystoneRegtest`): 400 for a public key that is no BIP-340 x-only key or a
+  // malformed verify request, 429 for the per-account budget, 403 where the environment serves no `BitcoinRegtest`.
+  | 'WaystonePublicKeyInvalid'
+  | 'WaystoneRequestInvalid'
+  | 'WaystoneRateLimited'
+  | 'WaystoneRegtestUnavailable'
+  // The live Waystone regtest path (`waystoneRegtest`, `/wallet/waystone/regtest/live/*`).
+  | 'WaystoneNodeUnavailable'
+  | 'WaystoneAddressMismatch'
+  // 409: faucet, prepare or submit before the address is registered.
+  | 'WaystoneAddressMissing'
+  // 400: an amount that is no whole number of sats or below the smallest payment.
+  | 'WaystoneAmountInvalid'
+  | 'WaystoneFaucetLimited'
+  | 'WaystoneDestinationInvalid'
+  | 'WaystoneUtxoLocked'
+  | 'WaystoneInsufficientFunds'
+  | 'WaystonePrepareExpired'
+  | 'WaystonePrepareUsed'
+  // 404: a submit of a prepare wallet-api does not know (or no longer keeps).
+  | 'WaystonePrepareNotFound'
+  | 'WaystoneTransactionMismatch'
+  | 'WaystoneWitnessInvalid'
   // DFX account link and merged history, business receipts.
   | 'DfxCredentialInvalid'
   | 'DfxLinkActive'
@@ -316,7 +393,24 @@ export type WalletApiErrorCode =
   | 'CancelPending'
   | 'PaymentHasDescendants'
   | 'CancelNotAffordable'
-  | 'PaymentCancelled';
+  | 'PaymentCancelled'
+  // Speeding up a transaction (`bitcoinSpeedUp`); `FeeRateTooLow` carries `min`, `PaymentSpedUp` `replacedBy`.
+  | 'SpeedUpNotPossible'
+  | 'PaymentAlreadyConfirmed'
+  | 'PaymentSpentOnward'
+  | 'PaymentNotReplaceable'
+  | 'FeeRateTooLow'
+  | 'SpeedUpSendsEverything'
+  | 'ParentNotFound'
+  | 'ParentConfirmed'
+  | 'ParentReplaced'
+  | 'ParentIsOutgoingPayment'
+  | 'OutputNotSpendable'
+  | 'OutputAlreadySpent'
+  | 'OutputBelowCost'
+  | 'AncestryUnknown'
+  | 'ParentFeeSufficient'
+  | 'PaymentSpedUp';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -328,11 +422,26 @@ export function isWalletFeatureDisabled(error: unknown): boolean {
 }
 
 /**
+ * Whether `error` says that the e-mail account has no confirmation key yet (409 `ConfirmationKeyMissing` of
+ * `confirm/begin`): nothing was signed, and the app asks the user to sign in again, which sends the key
+ * (`POST email/login` with `confirmPublicKey`). Reads the `code` of the error itself, of a refusal it carries
+ * (`refusal.code`) and of its `cause` (an error that wraps it), never the message.
+ */
+export function isConfirmationKeyMissing(error: unknown): boolean {
+  const codeOf = (value: unknown): unknown =>
+    typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined;
+  if (typeof error !== 'object' || error === null) return false;
+  const { refusal, cause } = error as { refusal?: unknown; cause?: unknown };
+  return [error, refusal, cause].some((value) => codeOf(value) === 'ConfirmationKeyMissing');
+}
+
+/**
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
  * payment that is still being sent (`PaymentUnresolved`); `min` and `max` are the bounds of a custom fee rate in
- * sat/vB (`FeeRateOutOfRange`).
+ * sat/vB (`FeeRateOutOfRange`; `FeeRateTooLow` of a speed-up carries `min` alone); `replacedBy` is the txid of the
+ * speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`).
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -342,6 +451,7 @@ export interface WalletApiRefusal {
   prepareId?: string;
   min?: number;
   max?: number;
+  replacedBy?: string;
 }
 
 /**
@@ -352,7 +462,8 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId, min, max } = error as Partial<WalletApiRefusal>;
+  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy } =
+    error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -370,6 +481,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     // Fee rate bounds are multiples of 0.1 sat/vB (the lowest is 0.1), not whole numbers.
     ...(typeof min === 'number' && Number.isFinite(min) ? { min } : {}),
     ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
+    ...(typeof replacedBy === 'string' ? { replacedBy } : {}),
   };
 }
 
@@ -520,8 +632,13 @@ export interface WalletCredential {
 
 // --- Addresses ----------------------------------------------------------------------------------------------
 
-/** `PUT /wallet/addresses` (bearer); refused when the chain's family is off in `GET /wallet/config`. */
-export interface WalletUpsertAddressRequest {
+/**
+ * `PUT /wallet/addresses` (bearer); refused when the chain's family is off in `GET /wallet/config`. A `spark` address
+ * is stored only with the proof that the device holds its identity key ({@link WalletSparkIdentityProof} for purpose
+ * `address`): 400 `SparkIdentityProofRequired` without `challenge` or `signature`, 403 `SparkIdentityProofInvalid` for
+ * a proof that does not hold. Other chains take neither field.
+ */
+export interface WalletUpsertAddressRequest extends Partial<WalletSparkIdentityProof> {
   chain: WalletChainId;
   /** 1..512 characters. */
   address: string;
@@ -556,24 +673,37 @@ export interface WalletFamilies {
 export type WalletFeatureName =
   | 'assetList'
   | 'bitcoinCancel'
+  | 'bitcoinSpeedUp'
   | 'businessReceipts'
   | 'chainReceipts'
   | 'customFeeRate'
   | 'dfxHistory'
+  // The e-mail and password login. Its effective state: true only while wallet-api's `emailPasswordLogin` and
+  // `passwordWallet` are on and its two e-mail secrets are set.
+  | 'emailPasswordLogin'
   | 'fiatBalances'
   | 'fiatValues'
   | 'hardwareWallets'
   | 'lastPasskeyConfirmation'
+  // The wallet's own Lightning address (`GET /wallet/spark/lightning-address`); needs the spark family.
+  | 'lightningAddress'
   | 'liveUpdates'
   | 'nextBlockFee'
   | 'opaqueHistoryIds'
   | 'passwordWallet'
   | 'portfolioHistory'
   | 'sessionReloadSecret'
+  // The passkey confirmation of every signed payment; the only switch of it (the app has none of its own).
+  | 'transactionPasskeyConfirmation'
   | 'ultra'
   | 'walletManagement'
   | 'walletNames'
-  | 'walletSettings';
+  | 'walletSettings'
+  // The regtest-only Waystone/P2MR experiment for passkey wallets (`/wallet/waystone/regtest/*`).
+  | 'waystoneRegtest'
+  // The once-only welcome grant of a new account's stable Waystone address in the shared DEV mode
+  // (`stableAddress: true` of `POST /wallet/waystone/regtest/live/address`, `welcomeGrant` of its answers).
+  | 'waystoneWelcomeGrant';
 
 /**
  * `features` of `GET /wallet/config`: every switch of this wallet-api with its state. A switch an older wallet-api does
@@ -614,6 +744,259 @@ export interface WalletSettings {
 /** `POST /wallet/settings` (bearer): the new display currency. 400 `CurrencyInvalid` for any other value. */
 export interface WalletSettingsRequest {
   currency: WalletDisplayCurrency;
+}
+
+// --- Waystone regtest experiment (switch `waystoneRegtest`) -----------------------------------------------------
+
+/**
+ * `POST /wallet/waystone/regtest/prepare` (bearer): the x-only BIP-340 public key (64 lower-case hex characters) of a
+ * disposable key the device made for this one run. It is never derived from the wallet seed. 400
+ * `WaystonePublicKeyInvalid`.
+ */
+export interface WalletWaystonePrepareRequest {
+  publicKey: string;
+}
+
+/** One leaf of the P2MR script tree (BIP-360): leaf version 192 (0xc0) only, all hex. */
+export interface WalletWaystoneLeaf {
+  leafVersion: number;
+  script: string;
+  leafHash: string;
+  controlBlock: string;
+}
+
+/** One spent output of the synthetic spend: its value and scriptPubKey (hex). */
+export interface WalletWaystonePrevout {
+  amountSats: number;
+  scriptPubKey: string;
+}
+
+/** A part of the Waystone proposal the experiment does not implement, with the reason in plain words. */
+export interface WalletWaystoneUnsupported {
+  part: string;
+  reason: string;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/prepare`: the P2MR output of a two-leaf tree over the device's key, and an
+ * unsigned spend of a synthetic prevout (never on chain) through leaf `spend.leafIndex`. Regtest only, never broadcast.
+ * 403 `WalletFeatureDisabled` while the switch is off and `WaystoneRegtestUnavailable` where the environment serves no
+ * `BitcoinRegtest`; 429 `WaystoneRateLimited` (with `Retry-After`); never cached.
+ */
+export interface WalletWaystonePrepare {
+  network: 'regtest';
+  blockchain: 'BitcoinRegtest';
+  broadcast: false;
+  sources: { bip360: { version: string; commit: string } };
+  output: { merkleRoot: string; scriptPubKey: string; address: string };
+  leaves: WalletWaystoneLeaf[];
+  spend: {
+    unsignedTx: string;
+    inputIndex: number;
+    prevouts: WalletWaystonePrevout[];
+    leafIndex: number;
+    hashType: number;
+    sigHash: string;
+  };
+  unsupported: WalletWaystoneUnsupported[];
+}
+
+/**
+ * `POST /wallet/waystone/regtest/verify` (bearer): a transaction, one prevout per input, and the witness of
+ * `inputIndex`, which wallet-api checks by BIP-360 "Script Validation" with its own implementation. 400
+ * `WaystoneRequestInvalid`.
+ */
+export interface WalletWaystoneVerifyRequest {
+  unsignedTx: string;
+  prevouts: WalletWaystonePrevout[];
+  inputIndex: number;
+  witness: string[];
+}
+
+/** Answer of `POST /wallet/waystone/regtest/verify`; `error` names the first rule the witness breaks. */
+export interface WalletWaystoneVerify {
+  valid: boolean;
+  error?: string;
+  leafVersion?: number;
+  merkleRoot?: string;
+}
+
+// --- Live Waystone regtest path (switch `waystoneRegtest`) -------------------------------------------------------
+
+/** The key types of the experimental Waystone demo leaf (leaf version 0xc2; prefix bytes 0xa1 and 0xa3). */
+export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1';
+
+/**
+ * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address of a disposable demo key
+ * (`publicKey`, lower-case hex of the key data without prefix byte) for the account. wallet-api recomputes the address
+ * from key type and key and answers 400 `WaystoneAddressMismatch` when it differs.
+ */
+export interface WalletWaystoneLiveAddressRequest {
+  keyType: WalletWaystoneKeyType;
+  publicKey: string;
+  address: string;
+  /**
+   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneSharedWallet` of
+   * `@dfx.swiss/wallet`); absent or `false` registers as before and never creates a welcome grant. With `true`
+   * wallet-api may create the account's once-only welcome grant (`welcomeGrant`); a failing condition of the grant
+   * never fails the registration.
+   */
+  stableAddress?: boolean;
+}
+
+/** The states of the once-only welcome grant of the shared DEV network. */
+export type WalletWaystoneWelcomeGrantStatus = 'pending' | 'queued' | 'confirmed' | 'failed';
+
+/**
+ * The account's once-only welcome grant of the shared DEV network (wallet-api switch `waystoneWelcomeGrant`): created
+ * at the first `stableAddress: true` registration of a new account, paid on-chain by wallet-api's sync service. No
+ * client action claims it.
+ */
+export interface WalletWaystoneWelcomeGrant {
+  status: WalletWaystoneWelcomeGrantStatus;
+  amountSats: number;
+  /** The P2MR address it pays (moves with a new stable registration only while `pending`). */
+  address: string;
+  txid: string | null;
+  height: number | null;
+  confirmations: number | null;
+  /** Why it `failed`, or why it waits. */
+  reason: string | null;
+}
+
+/** Answer of `POST /wallet/waystone/regtest/live/address`: the registered address and its scriptPubKey (hex). */
+export interface WalletWaystoneLiveAddress {
+  address: string;
+  scriptPubKey: string;
+  keyType: WalletWaystoneKeyType;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/live/faucet` (bearer, no body): the faucet request, queued until wallet-api's
+ * node paid and mined it. 409 without a registered address, 429 `WaystoneFaucetLimited` (with `Retry-After`).
+ */
+export interface WalletWaystoneLiveFaucet {
+  requestId: string;
+  status: 'queued';
+}
+
+/** One unspent output of the registered address on wallet-api's regtest node. */
+export interface WalletWaystoneLiveUtxo {
+  txid: string;
+  vout: number;
+  amountSats: number;
+  height: number;
+  confirmations: number;
+}
+
+/** One faucet request: queued until wallet-api's node paid and mined it. */
+export interface WalletWaystoneLiveFaucetEntry {
+  id: string;
+  status: 'queued' | 'paid' | 'failed';
+  txid: string | null;
+  blockHash: string | null;
+  height: number | null;
+  reason: string | null;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/** One submitted payment and what wallet-api's node did with it. */
+export interface WalletWaystoneLivePayment {
+  id: string;
+  txid: string;
+  status: 'queued' | 'confirmed' | 'rejected';
+  blockHash: string | null;
+  height: number | null;
+  /** The node's rejection text for `rejected`. */
+  reason: string | null;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/**
+ * `GET /wallet/waystone/regtest/live/account` (bearer): the registered address (null before `address`), its coins on wallet-api's regtest node, the faucet budget and the payments. `node`
+ * is `unavailable` while the node does not answer; never cached.
+ */
+export interface WalletWaystoneLiveAccount {
+  address: string | null;
+  keyType: WalletWaystoneKeyType | null;
+  balanceSats: number;
+  utxos: WalletWaystoneLiveUtxo[];
+  faucet: {
+    remaining: number;
+    /** ISO 8601; null while a request is possible. */
+    nextAt: string | null;
+    requests: WalletWaystoneLiveFaucetEntry[];
+  };
+  payments: WalletWaystoneLivePayment[];
+  node: { status: 'ok' | 'unavailable'; height: number | null };
+  /** The address page of the regtest explorer, where one is configured. */
+  explorerUrl: string | null;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
+}
+
+/**
+ * `POST /wallet/waystone/regtest/live/prepare` (bearer): a payment from the registered address. 400
+ * `WaystoneDestinationInvalid` (not a regtest P2MR address), 409 `WaystoneUtxoLocked`, 422 `WaystoneInsufficientFunds`.
+ */
+export interface WalletWaystoneLivePrepareRequest {
+  destination: string;
+  amountSats: number;
+}
+
+/** The control data of one input of a prepared payment: the revealed leaf and its control block (hex). */
+export interface WalletWaystoneLiveInput {
+  index: number;
+  leafScript: string;
+  controlBlock: string;
+}
+
+/**
+ * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
+ * each input reveals, hash type 1 (SIGHASH_ALL) and `keyVersion` (the key type's prefix byte) of the signature message,
+ * a fee of 1000 sats and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ */
+export interface WalletWaystoneLivePrepare {
+  prepareId: string;
+  unsignedTx: string;
+  prevouts: WalletWaystonePrevout[];
+  inputs: WalletWaystoneLiveInput[];
+  hashType: 1;
+  keyVersion: number;
+  feeSats: 1000;
+  changeSats: number;
+  expiresAt: string;
+}
+
+/**
+ * `POST /wallet/waystone/regtest/live/submit` (bearer): the signed transaction (hex) of a prepare. 410
+ * `WaystonePrepareExpired`, 409 `WaystonePrepareUsed`, 400 `WaystoneTransactionMismatch` (not the prepared
+ * transaction) and `WaystoneWitnessInvalid` (wallet-api's own check refused a witness), 503 `WaystoneNodeUnavailable`.
+ */
+export interface WalletWaystoneLiveSubmitRequest {
+  prepareId: string;
+  signedTx: string;
+  /**
+   * The payment confirmation of a prepare of the stable address (`stableAddress: true`, DEV shared mode), as on the
+   * Bitcoin submit (feature `transactionPasskeyConfirmation`): the passkey assertion or the e-mail account's signature
+   * of the challenge that `POST /wallet/bitcoin/BitcoinRegtest/prepare/:prepareId/confirm/begin` answers for this
+   * Waystone `prepareId` (same route and answer as for a Bitcoin prepare; the challenge digest names `BitcoinRegtest`,
+   * the `prepareId` and the device's txid). While the feature is on, wallet-api queues a stable payment only with it
+   * (403 `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); while it is off it ignores it. The
+   * disposable (ephemeral) registration never sends one.
+   */
+  confirmation?: WalletSubmitConfirmation;
+}
+
+/** Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node. */
+export interface WalletWaystoneLiveSubmit {
+  paymentId: string;
+  txid: string;
+  status: 'queued';
 }
 
 // --- Prices -------------------------------------------------------------------------------------------------
@@ -883,9 +1266,34 @@ export interface WalletBitcoinHistoryEntry {
   netAmount: number;
   fee: number;
   direction: WalletBitcoinDirection;
+  /**
+   * Feature `bitcoinSpeedUp` (only while it is on): whether this unconfirmed transaction can be sped up now, a payment
+   * of the account by `bitcoinPrepareSpeedUp`, another one by `bitcoinPrepareChildPaysForParent`; else the code the
+   * route answers. It reads what the route reads: an incoming row whose unconfirmed outputs of this wallet are all
+   * spent, or reserved by a live prepared payment of the account, says `OutputAlreadySpent`. Absent from a wallet-api
+   * without the feature or while it is off.
+   */
+  speedUp?: WalletBitcoinSpeedUpState;
+  /** Feature `bitcoinSpeedUp`: what a replacement the account sent does to its payment; null for any other. */
+  replacementKind?: WalletBitcoinReplacementKind | null;
   /** {@link WalletHistoryId} of this transaction's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /** Only on a transaction the account sent for a DFX sale: the sale its prepare named. Absent on every other row. */
+  sale?: WalletBitcoinSale;
 }
+
+/**
+ * Whether a transaction can be sped up now (feature `bitcoinSpeedUp`). `possible` covers what wallet-api knows
+ * without a fee rate: the route may still refuse for the rate or the funds.
+ */
+export interface WalletBitcoinSpeedUpState {
+  possible: boolean;
+  /** While `possible` is false: the code the route answers instead (for example `PaymentAlreadyConfirmed`). */
+  reason?: WalletApiErrorCode | string;
+}
+
+/** What a replacement the account sent does to its payment: cancel it, or speed it up (feature `bitcoinSpeedUp`). */
+export type WalletBitcoinReplacementKind = 'cancel' | 'speedUp';
 
 /**
  * wallet-api feature `opaqueHistoryIds`: the opaque id of a chain transaction's entry of the merged history (`h-` and
@@ -953,8 +1361,140 @@ export interface WalletBitcoinOutgoing {
   cancellable?: boolean;
   /** Its newest cancelling replacement, or null. Absent from a wallet-api without the feature. */
   cancellation?: WalletBitcoinCancellation | null;
+  /**
+   * Feature `bitcoinSpeedUp` (only while it is on): whether `bitcoinPrepareSpeedUp` would prepare a speed-up of this
+   * row now, else the code it answers; always not possible on a replacement. `PaymentSpentOnward` also while a
+   * payment of the account that is prepared and not submitted yet spends an output of any version of this payment.
+   */
+  speedUp?: WalletBitcoinSpeedUpState;
+  /** Feature `bitcoinSpeedUp`: with `replacesTxid`, whether this row cancels its payment or speeds it up; null else. */
+  replacementKind?: WalletBitcoinReplacementKind | null;
+  /** Feature `bitcoinSpeedUp`: the live version of this payment (its newest speed-up on its way), else its own txid. */
+  currentTxid?: string;
+  /** Feature `bitcoinSpeedUp`: the incoming transaction this row pays for (child pays for parent), else null. */
+  parentTxid?: string | null;
   /** {@link WalletHistoryId} of this payment's entry of the merged history. */
   historyId?: WalletHistoryId;
+  /**
+   * The DFX sale this payment pays, as its prepare named it (a speed-up of it carries the same); null for an ordinary
+   * payment and a cancellation. Show such a payment as a sale, never as a payment to `destination` (DFX's deposit
+   * address). Absent from an older wallet-api.
+   */
+  sale?: WalletBitcoinSale | null;
+}
+
+/** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
+export interface WalletBitcoinSpeedUpRequest {
+  /** sat/vB in steps of 0.1 within `custom` of `GET fees`, above the rate of the version it replaces by 0.1. */
+  feeRateSatPerVb: number;
+  /**
+   * Own P2WPKH addresses of the wallet that sent the payment whose confirmed coins may be added when the change does
+   * not cover the higher fee; without them only the change pays.
+   */
+  addresses?: string[];
+  /** As in prepare: a hardware wallet (feature `hardwareWallets`). */
+  bip32Derivation?: boolean;
+}
+
+/** The body of `POST /wallet/bitcoin/:blockchain/incoming/:txid/speed-up` (feature `bitcoinSpeedUp`). */
+export interface WalletBitcoinChildPaysForParentRequest {
+  /** Own P2WPKH addresses whose outputs of the transaction the child spends; as `addresses` of prepare. */
+  addresses: string[];
+  /** sat/vB in steps of 0.1 within `custom` of `GET fees`: the rate of child, parent and its ancestors together. */
+  feeRateSatPerVb: number;
+  bip32Derivation?: boolean;
+}
+
+/** What both speed-up routes answer (feature `bitcoinSpeedUp`); sign `psbt` and submit it like a payment. */
+export interface WalletBitcoinSpeedUpPrepareBase {
+  prepareId: string;
+  expiresAt: string;
+  blockchain: WalletBitcoinBlockchain;
+  /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`. */
+  psbt: string;
+  /** Submit only accepts a transaction with exactly this txid. */
+  txid: string;
+  /** The address of the output to the destination (outgoing) or to the wallet (incoming). */
+  destination: string;
+  /**
+   * Satoshis paid now: the fee of the version that is replaced (outgoing), or of the parent and its unconfirmed
+   * ancestors (incoming, an unknown fee counted as 0).
+   */
+  currentFee: number;
+  /** sat/vB of `currentFee`, rounded up to 0.1. */
+  currentFeeRate: number;
+  /** Satoshis; the fee of the new transaction. */
+  fee: number;
+  /**
+   * sat/vB: the rate of the replacement (outgoing), or of child, parent and its ancestors together (incoming), rounded
+   * up to 0.1; at least the chosen rate.
+   */
+  feeRate: number;
+  /** Satoshis the speed-up costs on top of what is paid now. */
+  additionalFee: number;
+  /** Satoshis that stay in the wallet: the change (outgoing) or the child's output (incoming). */
+  remaining: number;
+  /** Upper bound of the virtual size of the signed transaction. */
+  vsize: number;
+  totalInput: number;
+  inputs: WalletBitcoinPrepareInput[];
+  outputs: WalletBitcoinPrepareOutput[];
+  /** The bounds the rate was checked against. */
+  feeRateLimits: WalletBitcoinFeeRateLimits;
+  /**
+   * Hex: the signed version that is replaced (outgoing), or the parent as stored, without witness (incoming), so that
+   * the device reads recipient, amount and the current fee from the transaction itself.
+   */
+  originalTransactionHex: string;
+  /** The part of `fee` for unconfirmed ancestors, as on prepare; always present for incoming. */
+  packageFee?: WalletBitcoinPackageFee;
+  /** Feature `fiatValues`: `amount` and `fee` at the stored BTC prices, as on prepare. For display only. */
+  fiat?: WalletBitcoinPrepareFiat;
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (bearer, feature `bitcoinSpeedUp`): the replacement of
+ * the account's unconfirmed payment with the same amount to the same destination and a higher fee (replace-by-fee),
+ * from its change first, then from confirmed coins of `addresses`. Release it with `bitcoinCancelPrepare` when the
+ * user declines.
+ */
+export interface WalletBitcoinSpeedUpPrepare extends WalletBitcoinSpeedUpPrepareBase {
+  kind: 'speedUp';
+  /** The payment it speeds up (the outgoing row with `replacesTxid` null). */
+  replacesTxid: string;
+  /** The version it replaces: the payment or its live speed-up; `originalTransactionHex` is this transaction. */
+  currentTxid: string;
+  /** Satoshis to the destination: the payment's amount, never changed. */
+  amount: number;
+  /** Satoshis; the new change, 0 without change output. */
+  change: number;
+  changeAddress: string | null;
+  /** Satoshis of a remainder below 294 that went into the fee. */
+  changeAddedToFee: number;
+  /** Confirmed coins of `addresses` added to the inputs. */
+  addedInputs: number;
+  /**
+   * Hex: the signed transactions of every version of the payment, in order, from the first one (txid `replacesTxid`)
+   * to the one this speed-up replaces (txid `currentTxid`), both inclusive. Each version spends every input of the one
+   * before and pays the same destination the same amount. A first speed-up has one element, equal to
+   * `originalTransactionHex`, which always equals the last element. The device checks the whole chain.
+   */
+  versionTransactionsHex: string[];
+}
+
+/**
+ * `POST /wallet/bitcoin/:blockchain/incoming/:txid/speed-up` (bearer, feature `bitcoinSpeedUp`): a child that spends
+ * the wallet's outputs of the unconfirmed incoming transaction to one own address, with a fee that lets child, parent
+ * and its unconfirmed ancestors together pay the chosen rate. Release it with `bitcoinCancelPrepare` when the user
+ * declines.
+ */
+export interface WalletBitcoinChildPaysForParentPrepare extends WalletBitcoinSpeedUpPrepareBase {
+  kind: 'childPaysForParent';
+  /** The incoming transaction the child pays for; `originalTransactionHex` is this transaction. */
+  parentTxid: string;
+  /** Satoshis of the child's output, equal to `remaining`. */
+  amount: number;
+  packageFee: WalletBitcoinPackageFee;
 }
 
 /**
@@ -982,10 +1522,15 @@ export interface WalletBitcoinCancelPrepare {
   feeRate: number;
   /** Upper bound of the virtual size of the signed replacement. */
   vsize: number;
-  /** Satoshis; the fee of the payment it cancels. */
+  /** Satoshis; the fee of the payment it cancels (wallet-api's word; `@dfx.swiss/wallet` proves it from `originalTransaction`). */
   originalFee: number;
   /** Satoshis; what the payment it cancels pays to its destination. */
   originalAmount: number;
+  /**
+   * The signed transaction of the payment it cancels, hex, as it was submitted; its txid is `replacesTxid`. Optional:
+   * a wallet-api before DFXswiss/wallet-api#173 does not send it.
+   */
+  originalTransaction?: string;
   totalInput: number;
   inputs: WalletBitcoinPrepareInput[];
   /** The one output, to `refundAddress`. */
@@ -1079,6 +1624,23 @@ interface WalletBitcoinPrepareBase {
    * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
    */
   bip32Derivation?: boolean;
+  /**
+   * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers the
+   * payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged history), never
+   * as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary payment.
+   */
+  sale?: WalletBitcoinSale;
+}
+
+/**
+ * The DFX sale a payment pays: the fiat currency DFX pays out (three capital letters), the proceeds DFX quoted (a
+ * decimal string above zero, at most 2 decimals; a quote, DFX fixes the rate when it processes the sale), and the payout
+ * account masked to its country code, `…` and its last four characters (`CH…2957`), or null. Never the full IBAN.
+ */
+export interface WalletBitcoinSale {
+  currency: string;
+  amount: string;
+  payoutAccount?: string | null;
 }
 
 /** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */
@@ -1178,7 +1740,7 @@ export type WalletBitcoinPrepareFiat = Partial<Record<WalletFiatCurrency, Wallet
  * transaction never arrived, so nothing was sent; wallet-api then ends the prepared payment, and a later submit of it
  * answers 410).
  */
-export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletTransactionConfirmation } & (
+export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: WalletSubmitConfirmation } & (
   | { transactionHex: string; psbt?: never }
   | { psbt: string; transactionHex?: never }
   | { transactionHex?: never; psbt?: never }
@@ -1187,18 +1749,43 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
 /**
  * `POST /wallet/bitcoin/:blockchain/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`;
  * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account, for
- * one prepared payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in
+ * one prepared payment (a payment, a cancelling replacement, a DFX Ultra payment, or on DEV with `BitcoinRegtest` a
+ * prepare of the account's stable Waystone address, `WalletWaystoneLiveSubmitRequest.confirmation`), valid once, for 5 minutes, in
  * this session. The `challenge` (base64url) is 64 bytes: 32 random bytes, then SHA-256 of the UTF-8 text
  * `dfx-wallet-transaction-confirmation:v1` + `\n` + blockchain + `\n` + lower-case `prepareId` + `\n` + lower-case
  * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment
  * it signs (`transactionConfirmationDigest` of `@dfx.swiss/wallet`). 404 `PrepareNotFound`,
  * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
- * `ChallengeRateLimited`; 503 `ChallengeLockBusy`.
+ * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
+ * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
+ * while the account has no confirmation key yet.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
   /** The txid of the prepared payment the challenge is bound to. */
   txid: string;
+  /**
+   * How the payment is to be confirmed: `passkey`, a WebAuthn assertion of a passkey of the account for `challenge`;
+   * `password`, the confirmation for an e-mail account without a passkey. A wallet-api that does not send it (none
+   * does before DFXswiss/wallet-api#176, which adds it) means `passkey`. `WalletApiAuth.transactionConfirmation` of
+   * `@dfx.swiss/wallet` confirms with the passkey only and refuses `password` (`confirmation-mismatch`); the e-mail
+   * confirmation (`emailPasswordConfirmer`) confirms only `password` (or no kind, with `keyParameters`).
+   */
+  kind?: 'passkey' | 'password';
+  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
+  keyParameters?: WalletEmailConfirmationKeyParameters;
+}
+
+/**
+ * What an e-mail account's device needs to derive its confirmation key (wallet-api README, "Transaction confirmation",
+ * "E-mail accounts"): the Argon2id parameters of its login proof (`auth_kdf`), the algorithm and the HKDF info of the
+ * key, so no prelogin is needed after a reload or on another device.
+ */
+export interface WalletEmailConfirmationKeyParameters {
+  kdf: WalletPassphraseKdf;
+  algorithm: 'Ed25519';
+  /** `dfx-wallet-email-confirm-v1`. */
+  keyInfo: string;
 }
 
 /**
@@ -1213,6 +1800,27 @@ export interface WalletTransactionConfirmation {
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
 }
+
+/**
+ * The confirmation of an e-mail account, which has no passkey (feature `emailPasswordLogin`): the `challengeId` of the
+ * same `confirm/begin` and the Ed25519 signature of the account's confirmation key (its public key is the
+ * `confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) over the UTF-8 text
+ * `dfx-wallet-email-transaction-confirmation:v1`, a line feed, then the 64 challenge bytes. wallet-api decides the kind
+ * of the account from its database; a wrong signature counts in the e-mail login's failure throttle.
+ */
+export interface WalletEmailTransactionConfirmation {
+  challengeId: string;
+  /** 64 bytes, base64url. */
+  signature: string;
+}
+
+/**
+ * `confirmation` of a signed submit (Bitcoin and DFX Ultra): the passkey assertion ({@link WalletTransactionConfirmation},
+ * what `WalletApiAuth.transactionConfirmation` answers) or the signature of an e-mail account
+ * ({@link WalletEmailTransactionConfirmation}). A name of its own, so `WalletTransactionConfirmation` stays the passkey
+ * shape.
+ */
+export type WalletSubmitConfirmation = WalletTransactionConfirmation | WalletEmailTransactionConfirmation;
 
 export interface WalletBitcoinSubmitResponse {
   txid: string;
@@ -1428,7 +2036,7 @@ export interface WalletSecretSlot<S> {
  * other (409 `PassphraseSlotsMismatch`), with a fresh passkey assertion on the challenge of `password/begin`.
  */
 export interface WalletSeedPasswordRequest {
-  /** 1..21 entries, distinct secret and slot ids. */
+  /** 1..41 entries, distinct secret and slot ids. */
   slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
@@ -1437,6 +2045,102 @@ export interface WalletSeedPasswordRequest {
 
 export interface WalletSeedPasswordResponse {
   slots: WalletSecretSlot<WalletEncryptedSlot>[];
+}
+
+// --- E-mail and password accounts (switch `emailPasswordLogin`, together with `passwordWallet`) ---------------
+// A wallet account that signs in with an e-mail address and a login proof instead of a passkey. Its seed is the
+// password wallet's seed (`GET`/`POST /wallet/seed`). The login proof is HKDF-SHA-256 of an Argon2id key of the
+// password, made on the device; it cannot open the seed. The password and every key stay on the device. While either
+// switch is off every route answers 403 `WalletFeatureDisabled` before any other work. Every route answers 200; an
+// address wallet-api does not accept is 400 `EmailInvalid`, a malformed proof 400 `LoginProofInvalid`. While wallet-api's
+// e-mail login secrets are not set, every route answers 503 `EmailLoginNotConfigured` (treat it like the switch off).
+// A refusal to wait (429 `EmailLoginRateLimited`,
+// `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`; 503 `ChallengeLockBusy`) carries
+// `retryAfter`, whole seconds, in its body: `ApiException.retryAfter`.
+
+/** `POST /wallet/email/prelogin` (public). */
+export interface WalletEmailPreloginRequest {
+  email: string;
+}
+
+/**
+ * The Argon2id parameters of the account's login proof. For an unknown address wallet-api answers deterministic fake
+ * parameters, so the answer does not tell whether an account exists.
+ */
+export interface WalletEmailPreloginResponse {
+  kdf: WalletPassphraseKdf;
+}
+
+/**
+ * `POST /wallet/email/register` (public): creates a `password` account; the answer is the session of
+ * `register/finish`. The device then stores its seed with `POST /wallet/seed`. 409 `EmailTaken`; 400
+ * `WalletNameInvalid` for a wallet name that is empty, longer than 64 characters or holds a control or format character.
+ */
+export interface WalletEmailRegisterRequest {
+  email: string;
+  /** The Argon2id parameters of the login proof, with a fresh random salt (floors as {@link WalletPassphraseKdf}). */
+  kdf: WalletPassphraseKdf;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+  /**
+   * The Ed25519 public key of the account's confirmation key, 32 bytes, base64url: the key that signs a transaction
+   * confirmation ({@link WalletEmailTransactionConfirmation}). Its 32-byte private key is derived on the device from the
+   * same Argon2id output as `loginProof` (HKDF-SHA-256, salt empty, info `dfx-wallet-email-confirm-v1`). 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
+   */
+  confirmPublicKey: string;
+  walletName?: string;
+}
+
+/**
+ * `POST /wallet/email/login` (public): the answer is the session of `authenticate/finish`. A wrong proof and an
+ * unknown address answer the same 401 `EmailLoginFailed`; failures are throttled (429 `EmailLoginRateLimited`).
+ */
+export interface WalletEmailLoginRequest {
+  email: string;
+  /** 32 bytes, base64url. */
+  loginProof: string;
+  /**
+   * The Ed25519 public key of the confirmation key of this password (as at register). wallet-api stores it only after
+   * the proof verified and only for an account that has none yet (one created before the key); this device sends it at
+   * every login, so such an account gets its key at its next login. 400 `ConfirmPublicKeyInvalid` when it is not 32
+   * bytes in canonical base64url.
+   */
+  confirmPublicKey?: string;
+}
+
+/**
+ * `POST /wallet/email/password` (bearer): the password change of an e-mail account. The step-up is the current login
+ * proof (401 `EmailLoginFailed` when it is wrong); it replaces the login proof, its parameters and every passphrase
+ * slot of the account at once, with the rules of `POST /wallet/seed/password` (409 `PassphraseSlotsMismatch`), and ends
+ * every other session of the account. 409 `EmailAccountRequired` for an account without e-mail login.
+ */
+export interface WalletEmailPasswordRequest {
+  /** The current login proof, 32 bytes, base64url. */
+  loginProof: string;
+  /** The Argon2id parameters of the new login proof, with a fresh random salt. */
+  kdf: WalletPassphraseKdf;
+  /** The new login proof, 32 bytes, base64url. */
+  newLoginProof: string;
+  /**
+   * The Ed25519 public key of the new confirmation key, from the same Argon2id output as `newLoginProof`. 400
+   * `ConfirmPublicKeyInvalid` when it is not 32 bytes in canonical base64url.
+   */
+  newConfirmPublicKey: string;
+  /** 1..41 entries, distinct secret and slot ids. */
+  slots: WalletSecretSlot<WalletPassphraseSlotRequest>[];
+}
+
+/** A stored passphrase slot, as the password change of an e-mail account answers it. */
+export interface WalletStoredPassphraseSlot extends WalletEncryptedSlot {
+  kind: 'passphrase';
+  credentialId: null;
+  kdf: WalletPassphraseKdf;
+}
+
+/** The new passphrase slot of every secret, as stored. */
+export interface WalletEmailPasswordResponse {
+  slots: WalletSecretSlot<WalletStoredPassphraseSlot>[];
 }
 
 // --- Wallet management (switch `walletManagement`) ----------------------------------------------------------
@@ -1662,6 +2366,11 @@ export interface WalletHistoryFiatLeg {
   /** Positive decimal string. */
   amount: string;
   direction: WalletHistoryDirection;
+  /**
+   * Only on the proceeds of a sale the wallet paid that DFX has not processed yet: the amount DFX quoted, to show as
+   * "about"; DFX fixes the rate when it processes the sale. Absent otherwise.
+   */
+  estimated?: true;
 }
 
 export interface WalletHistoryChainTxRef {
@@ -1756,6 +2465,11 @@ export interface WalletHistoryEntryDetail extends WalletHistoryEntry {
    * `fiatBalances` is off.
    */
   fiatMovements?: WalletFiatMovement[];
+  /**
+   * A sale the wallet paid: the payout account DFX pays to, masked to its country code and last four characters
+   * (`CH…2957`), or null when the wallet did not name it. Absent on every other entry.
+   */
+  payoutAccount?: string | null;
 }
 
 /** The movements of a fiat balance as the DFX API names them; a later type may follow. */
@@ -1964,8 +2678,11 @@ export interface WalletUltraCombineResponse {
 export interface WalletUltraSubmitRequest {
   preparedId: string;
   psbt: string;
-  /** The passkey confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`). */
-  confirmation?: WalletTransactionConfirmation;
+  /**
+   * The confirmation of this prepared payment, as on the Bitcoin submit (`transactionPasskeyConfirmation`): a passkey
+   * assertion, or the signature of an e-mail account.
+   */
+  confirmation?: WalletSubmitConfirmation;
 }
 
 // --- Spark --------------------------------------------------------------------------------------------------
@@ -1975,6 +2692,49 @@ export interface WalletUltraSubmitRequest {
 // SDK values inside `request.args`, `answer`, `package` and `signature` are JSON with two tagged forms: a byte array
 // (`Uint8Array`) is `{ "$bytes": "<lower-case hex>" }`, a `bigint` is `{ "$bigint": "<decimal>" }`. The SDK's
 // `number[]` byte fields stay plain arrays.
+
+/** What a Spark identity proof is for: storing the Spark address, or starting a device session. */
+export type WalletSparkIdentityPurpose = 'address' | 'session';
+
+/**
+ * `POST /wallet/spark/identity-challenge` (bearer, 201): asks for a challenge the device signs to prove that it holds
+ * the key of a Spark identity (wallet-api docs/spark-spike.md, section 9). Needed before `PUT /wallet/addresses` with
+ * chain `spark` (purpose `address`).
+ */
+export interface WalletSparkIdentityChallengeRequest {
+  /** The compressed identity public key the device will prove (33 bytes, hex). */
+  identityPublicKey: string;
+  purpose: WalletSparkIdentityPurpose;
+}
+
+/**
+ * Answer of `POST /wallet/spark/identity-challenge`. An account has one challenge per purpose; a new one replaces the
+ * old one. A challenge is valid for 120 s and can be used once, also when the proof fails.
+ */
+export interface WalletSparkIdentityChallenge {
+  purpose: WalletSparkIdentityPurpose | string;
+  /** In lower-case hex. */
+  identityPublicKey: string;
+  /** 32 random bytes, hex. */
+  challenge: string;
+  /**
+   * The text to sign: five lines joined with `\n`, without a final line end: the title `DFX wallet: prove Spark
+   * identity`, `purpose: …`, `account: <wallet account id>`, `identity: …`, `challenge: …`. The device signs it only
+   * after it found every value to be its own.
+   */
+  message: string;
+  /** ISO 8601. */
+  expiresAt: string;
+}
+
+/**
+ * The proof of a Spark identity: the challenge and the identity key's signature of its message (ECDSA secp256k1 over
+ * SHA-256 of the UTF-8 text, 64 bytes `r || s` as 128 hex characters), sent in the body of `PUT /wallet/addresses`.
+ */
+export interface WalletSparkIdentityProof {
+  challenge: string;
+  signature: string;
+}
 
 /** `PUT /wallet/spark/session` (bearer): starts or renews the device session. */
 export interface WalletSparkStartSessionRequest {
@@ -1994,8 +2754,11 @@ export interface WalletSparkState {
   wallet: { status: string; errorCode: string | null; balanceSats: number | null; syncedAt: string | null };
 }
 
-/** The job of the sync service that caused a sign request. */
-export type WalletSparkJob = 'session' | 'claim' | 'receive' | 'send';
+/**
+ * The job of the sync service that caused a sign request. `address` registers the wallet's own Lightning address; its
+ * `jobRef` is the `id` that `GET /wallet/spark/lightning-address` answers with `pending`.
+ */
+export type WalletSparkJob = 'session' | 'claim' | 'receive' | 'send' | 'address';
 
 /** `spark`: the SDK's `ExternalSparkSigner`; `breez`: its `ExternalBreezSigner`. */
 export type WalletSparkSignerKind = 'spark' | 'breez';
@@ -2005,7 +2768,7 @@ export interface WalletSparkSignRequest {
   id: string;
   /** A string on the wire; anything but {@link WalletSparkJob} is refused by the device. */
   job: WalletSparkJob | string;
-  /** Id of the receive or send request for the jobs `receive` and `send`, else null. */
+  /** Id of the receive or send request (jobs `receive`, `send`) or of the address row (`address`), else null. */
   jobRef: string | null;
   signer: WalletSparkSignerKind | string;
   /** SDK signer method in camelCase, e.g. `signAuthenticationChallenge`. */
@@ -2133,6 +2896,19 @@ export interface WalletSparkSend {
 export interface WalletSparkSendSignatureRequest {
   signature: { type: 'transfer'; signed: unknown };
 }
+
+/**
+ * `GET /wallet/spark/lightning-address` (bearer; spark family, then feature `lightningAddress`, both 403 before the
+ * session check): the wallet's own Lightning address as the sync service of wallet-api keeps it. `pending` before the
+ * sync service has a row for the identity of the account's Spark address and, with `id`, while its row waits for the
+ * register (the sign request of the job `address` names that `id` as `jobRef`); `registered` with the address
+ * `<name>@<domain>` once the LNURL server registered it; `failed` with a short code of the last attempt (for example
+ * `sign-refused`, `sign-timeout`, `unreachable`, `server-error`, `rate-limited`, `name-taken`).
+ */
+export type WalletSparkLightningAddress =
+  | { status: 'pending'; id?: string }
+  | { status: 'registered'; address: string }
+  | { status: 'failed'; errorCode: string };
 
 // --- Proxies ------------------------------------------------------------------------------------------------
 

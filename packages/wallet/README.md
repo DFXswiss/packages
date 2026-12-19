@@ -149,12 +149,34 @@ seed, and only as ciphertext (section "Imported seeds").
   (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
   `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
   `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
-  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. It always refuses `signMessage` (no
-  message format is allowed yet, so never a DFX login text), the static-deposit methods (`getStaticDepositPublicKey`,
-  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
-  watchtower recovery and token methods, and every call of the Breez signer (its allow-list of derivation paths is
-  empty and never contains `m`, the identity key). Refusal codes: `policy`, `unknown-method`, `invalid-request`,
-  `locked`. A refusal never signs.
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. `signMessage` is signed only in the job
+  `address`, for the Lightning address below; it refuses every other message. It always refuses the static-deposit
+  methods (`getStaticDepositPublicKey`, `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds:
+  they would reveal the deposit secret), watchtower recovery and token methods, and every call of the Breez signer
+  (its allow-list of derivation paths is empty and never contains `m`, the identity key). On every call that signs
+  bytes the caller chooses with the identity key (`signMessage`, `signAuthenticationChallenge` and the `userStatement`
+  of `prepareStaticDepositClaim`, `startStaticDepositRefund` and `startWatchtowerExitRecovery`) it refuses, under every
+  job, bytes with the title of wallet-api's Spark identity proof and a DFX login text, and on all of them but
+  `signMessage` every message form of the LNURL server (`isLnurlServerMessage`: bytes that start with `breez-lnurl:`,
+  and the forms from before `v2`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`. A refusal
+  never signs.
+- **Lightning address (wallet-api `docs/lightning-address.md`):** the wallet's own address `<name>@<domain>`. The
+  domain is pinned per environment in the client (`LIGHTNING_ADDRESS_DOMAINS`, chosen by the `env` option of
+  `SparkDeviceSession`); an environment without one signs no register message and shows no address. The name is the
+  first 16 lower-case hex characters of SHA-256 over `dfx-lightning-address:v1`, LF, the domain, LF, the identity
+  public key (`lightningAddressName`, known-answer vectors in `src/__tests__/fixtures/lightning-address-v1.json`).
+  The sync service of wallet-api registers it; a sign request of the job `address` names the row that
+  `GET spark/lightning-address` answers `pending` with its `id`, and the device signs only the register message of its
+  own name on that domain: exactly the six LF-separated fields `breez-lnurl:v2`, `register`, the domain, the name, the
+  SHA-256 hex of `Pay to <name>@<domain>` and a timestamp within 600 s of the device clock
+  (`checkLightningAddressRegister`). `lightningAddress()` reads the address (`WalletApi.sparkLightningAddress`) and
+  answers `off`, `pending`, `failed` with wallet-api's code, or `registered` only when the address equals the device's
+  own derivation (otherwise `failed` with `address-mismatch`); it keeps the result (`lightningAddressState`) and emits
+  `lightningAddress` when it changes, with `undefined` when `disconnect` forgets it. The route answers 403
+  `WalletFeatureDisabled` while wallet-api's feature `lightningAddress` is off, or `WalletFamilyDisabled` while the
+  spark family is off; both read as `off`. A read without an answer for 10 s ends with `spark-timeout`, one with an
+  unreadable answer with `spark-answer-invalid`. When the row of a sign request cannot be read, the request is neither
+  signed nor refused: it is tried again until it expires.
 - **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
   `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
 - **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
@@ -183,7 +205,8 @@ import { SparkDeviceSession } from '@dfx.swiss/wallet';
 
 const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
 const { families } = await api.config();
-const spark = new SparkDeviceSession({ enabled: families.spark, api, token });
+// `env`: the environment of the app build; without it the Lightning address stays `off`.
+const spark = new SparkDeviceSession({ enabled: families.spark, api, token, env: 'prd' });
 await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
 
 const { wallet } = await spark.state(); // balance from wallet-api's database
@@ -284,12 +307,130 @@ plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account 
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
 `Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
 
+## Waystone / P2MR regtest experiment
+
+An experiment with the output type of the Waystone proposal
+([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
+BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
+wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
+environment that admits regtest; PRD is refused in code whatever the lists say.
+
+What it does (`WaystoneRegtestExperiment.run()`):
+
+1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
+   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
+   a PRF session run it alike.
+2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
+   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
+   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
+3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
+   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
+4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
+   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
+   it.
+
+`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
+demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
+consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
+reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
+in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
+makes no request.
+
+`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
+(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
+`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
+regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
+CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
+wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
+`/v1/wallet/waystone/regtest/live/*`):
+
+- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
+  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
+  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
+  `waystone-live-address-mismatch`;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
+  node's state; amounts in sats);
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
+  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
+  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
+  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
+  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
+  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
+  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
+`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
+`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
+also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
+`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
+`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
+The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
+`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
+`WaystoneLiveErrorCode` are exported from the package root. It never sends `stableAddress`, so a disposable address
+gets no welcome grant.
+
+`WaystoneSharedWallet({ api, keys, env, regtestEnvs, config, confirmPayment, keyType })` is the wallet's own, stable
+identity on the same shared DEV network (version `WAYSTONE_SHARED_VERSION`, `waystone-shared/v1`): one key type
+(`secp521r1`) and one P2MR address per wallet. Its key comes from the unlocked `KeyRing`'s BIP-39 seed by
+`WAYSTONE_SHARED_V1` (HKDF-SHA-512 with salt `dfx.swiss/waystone-shared/hkdf/v1` and info `regtest|secp521r1|0`, 128
+bytes, reduced to a P-521 scalar with `mapHashToField` of `@noble/curves`; vectors in
+`src/__tests__/fixtures/waystone-shared-v1.json`, frozen like the other derivations), so the address is the same after a
+lock and unlock, a reload and a recovery of the same wallet, differs from wallet to wallet, and is independent of every
+key of the ring's chains. The secret key exists only while a payment is signed and is wiped right after; the object keeps
+the public key, the address and the ring. It refuses to be made outside `WAYSTONE_SHARED_ENVS` (`dev` only) or where
+regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the switch `waystoneRegtest` is off
+(`waystone-feature-disabled`), for another key type (`waystone-shared-key-type`), without `api` or `confirmPayment`
+(`waystone-request-failed`) and for a wiped ring (`waystone-shared-locked`). Once the ring is wiped (the lock) or after
+`dispose()` every call fails with `waystone-shared-locked`.
+
+- `address()` registers the address with `stableAddress: true` (wallet-api creates a new account's once-only welcome
+  grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
+  on every open of the wallet;
+- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
+- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
+  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
+  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
+  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+  `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
+  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
+  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
+  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
+  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
+  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
+confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
+  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
+  `waystone-shared-txid-mismatch`. There is no faucet call.
+
+Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
+`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
+
+All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
+([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
+(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
+
+Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
+`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
+
 ## Passkey wallet on wallet-api
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). On login, every stored address wallet-api holds is checked
+proof of a family that is off is sent). A Spark address is stored only with the proof that the device holds its
+identity key (wallet-api docs/spark-spike.md, section 9): a challenge of `POST /v1/wallet/spark/identity-challenge`
+for the account and the purpose `address`, whose message the device checks and signs with the ring's Spark identity
+key, sent as `challenge` and `signature` in `PUT /v1/wallet/addresses`; a refusal as invalid is repeated once with a
+fresh challenge. The proof names the wallet account: `register()` and `login()` take it from their answer, and
+`syncAddresses(token, keys, families?, accountId?)` needs it as its last argument (otherwise the Spark address fails
+with `spark-account-missing`; Bitcoin and EVM are stored as before). The key is the same for PRF, password and e-mail
+accounts. On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
@@ -407,10 +548,82 @@ wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-
 input held by the reported own key with amounts proven by the previous transactions, exactly one output to the
 reported own `refundAddress`, and refund, fee and vsize as the PSBT proves them, with the reported fee rate being the fee
 over the reported vsize rounded up (neither lower nor higher). The fee is wallet-api's, so `confirm` must show
-`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device. It is released, signed and
+`prepared.prepare.fee` and `refund` before anything is signed; `{ maxFee }` adds an absolute cap of this device.
+When wallet-api sends the signed payment with the cancellation (`originalTransaction`), the device proves that payment
+instead of taking `originalFee` on wallet-api's word: the transaction must hash (without witnesses) to the payment's
+txid and spend exactly the inputs of the replacement, whose amounts the PSBT proves; its fee is those amounts minus its
+outputs and must be the reported `originalFee`. The wallet must have signed it: every input needs an empty scriptSig and
+a P2WPKH witness of the key of the output it spends, with a low-S SIGHASH_ALL signature over its BIP-143 digest with the
+proven amount, so wallet-api cannot name a transaction it made up with another fee. Its size is bounded from its witness-free bytes and one P2WPKH witness
+per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from the witnesses it carries. The
+cancellation must then keep the replacement rules against it: at least the payment's fee plus
+`INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
+receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
+
+An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
+is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
+followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
+destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it,
+and only coins of these addresses are accepted: without `addresses` the replacement must spend exactly the inputs of
+the version it replaces); `incoming` spends the wallet's outputs of a transaction that pays it to one own address with a
+fee that lets child and parent together pay the rate (child pays for parent; `addresses`, required, names those
+outputs' own addresses, and the child may spend only outputs of the transaction at these addresses). wallet-api tells
+which rows can be sped up (`speedUp` of its `outgoing` and `history` rows). This device checks the answer before
+anything is signed (`verifyBitcoinSpeedUpPrepare`, `verifyBitcoinChildPaysForParentPrepare`, code `speed-up-mismatch`)
+and bounds every fee by the requested rate, never by a rate wallet-api reports. Outgoing: the replaced version comes as
+its signed transaction (`originalTransactionHex`), which must hash to `currentTxid`; the replacement must spend each of
+its inputs, so their amounts and own keys are proven by the previous transactions of the PSBT, and so is its fee; every
+further input must be held by an address of `addresses` ("Input i spends an address that was not offered"), as
+wallet-api adds coins only from there. The
+replaced version must carry this wallet's own signature on every input, as the package signs: an empty scriptSig and
+the witness `[signature, public key]` with the key of the own P2WPKH output it spends, the signature a low-S DER
+signature with SIGHASH_ALL that is valid for its BIP-143 digest with the proven amount (`bitcoinSignatureFault`);
+anything else (no witness, another key, another sighash, an input of another script type) is refused. Such a signature
+commits to every output, so destination and amount are read from a transaction this wallet signed: every other output
+of it must be the wallet's own, and the replacement must pay the destination exactly that amount once, with at most one
+other output, the change, to an own address the replaced version already uses: one of its own outputs, or the address
+of its first input (where wallet-api sends the change of a version without change). A payment to itself is the one
+exception: when the destination is an own address and is also where the change may go (the address of the replaced
+version's first input, or the replaced version already paid it twice), the honest replacement pays that address twice,
+and exactly two outputs to it and no other are accepted, one with exactly the amount and one the reported change (a
+signed version may likewise pay an own destination twice, one of them with the amount). Both stay in the wallet at an
+address the replaced version already uses, and the fee bounds and `maxFee` are unchanged, so a hostile wallet-api gains
+nothing from it; a foreign destination paid twice, a third output or another own address stay refused. The fee must be
+above the replaced fee and at most
+`max(ceil(rate × vsize), replaced fee + ceil(0.1 × vsize))` plus a dust remainder and `packageFee`, with the vsize of a
+replacement with change, as wallet-api prices it. The check result names the proven recipient and amount
+(`destination`, `amount`) and the txid of the replaced version (`originalTxid`); the review shows them. wallet-api also
+sends the chain of versions of the payment (`versionTransactionsHex`): the signed transactions from the payment the
+caller named (txid `replacesTxid`) to the replaced version (txid `currentTxid`), both inclusive, one element for a first
+speed-up. The device requires 1 to 25 (`MAX_SPEED_UP_VERSIONS`) elements, the txid of the first to be the named one,
+the last to be `originalTransactionHex` byte for byte, no version twice, and of every version: it spends every input of
+the version before and only inputs of the replaced version (whose amounts and keys the PSBT proves), it carries this
+wallet's own signature as above, and it pays the destination exactly once with the same amount (an own destination
+also twice, one of them with that amount) and nothing else but own addresses. So the replaced version is the end of a chain of transactions this wallet signed that starts at the
+payment the customer named and never changed recipient or amount. What stays wallet-api's word: that the last element
+is the version currently live in the network (a stale but genuine version changes neither recipient nor amount, and the
+fee stays within the bounds above and `maxFee`); that a coin it adds from `addresses` is confirmed and unspent (the
+device sees no confirmations; a replacement with an unconfirmed new input is refused by the network, BIP 125 rule 2);
+which of the offered coins it adds, within the fee bounds; and the unconfirmed ancestors `packageFee` reports, whose fee
+the replacement may carry on that claim alone (at most `ceil(rate × ancestorVsize)`, 24 ancestors and 101,000 vB at
+most, capped by `maxFee`). Incoming: the parent comes as its transaction and must
+be the one named; `addresses` must name at least one address; the child spends at least one input, and every input is
+an output of the parent at an address of `addresses` ("Input i spends no output of the parent", "Input i spends an
+address that was not offered"), so its amount is proven by the parent; it has exactly one output, to the address of its
+first input (where wallet-api pays a child, so an offered own address); `packageFee` must be there and pay something for
+the parent, within the bounds of a payment that spends unconfirmed outputs; the fee is at most
+`ceil(rate × vsize) + packageFee.fee`. What stays wallet-api's word there: that the parent is unconfirmed, the ancestors
+`packageFee` reports (within those bounds), and which of the parent's outputs at `addresses` the child spends. Both
+take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a failed signature, and are signed and
+submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
+(`async-signer` otherwise), a PRF session and a password session alike.
+
+`send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
@@ -423,9 +636,13 @@ remembers lost answers per `prepareId`, so such a 4xx on a resume (e.g. 410 `Pre
 `submit-unknown`. When resuming from a new instance, pass `send.submit(prepared, signed, { outcomeUnknown: true })`.
 A refusal with `retryable` is wallet-api's stored outcome and is handled as the list below says.
 
-**Passkey confirmation of a transaction** (wallet-api feature `transactionPasskeyConfirmation`). With the option
-`confirmTransaction` (a `TransactionConfirmer`), `send()` and `cancelPayment()` run that gate after `confirm` said yes
-and before they sign. Before it runs the gate, `BitcoinSend` computes the txid of the checked PSBT on this device
+**Passkey confirmation of a transaction** (wallet-api feature `transactionPasskeyConfirmation`, in
+`src/config/environments/<env>.ts` of wallet-api; it is the only switch of this confirmation, and an app has no switch
+of its own for it: it reads the feature from `features` of `GET /v1/wallet/config` (`isWalletFeatureEnabled`, an
+absent switch counts as off); with the feature off nothing changes and no confirmation request is sent). With the option
+`confirmTransaction` (a `TransactionConfirmer`), `send()`, `cancelPayment()` and `speedUp()` run that gate after
+`confirm` said yes and before they sign (in `confirmSignSubmit`, their one confirmation point). Before it runs the gate,
+`BitcoinSend` computes the txid of the checked PSBT on this device
 (`bitcoinPsbtTxid`; another txid than the prepared one is `txid-mismatch`, released, nothing signed) and hands the gate
 `{ blockchain, prepareId, txid }`. The gate is usually
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId, txid }, credentialId)`:
@@ -434,15 +651,26 @@ the PRF extension: the authenticator evaluates no PRF, so a passkey without PRF 
 no PRF output exists to read, keep or send. Before the ceremony it checks that the begin names this `prepareId` and this `txid` and
 that the challenge is 64 bytes whose last 32 bytes are `transactionConfirmationDigest(payment)`: SHA-256 of the UTF-8
 text `dfx-wallet-transaction-confirmation:v1`, blockchain, lower-case `prepareId` and lower-case txid, joined by `\n`
-(as wallet-api builds it). Otherwise it is `confirmation-mismatch`, no ceremony runs, and `BitcoinSend` releases the
-payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
-without it `transactionConfirmation` and `deviceConfirmation` are `credential-required` before anything is sent. Its
-answer goes with every attempt of `submit` as `confirmation`. While wallet-api's feature is off the begin answers 403
-`WalletFeatureDisabled`; a gate may then confirm with `WalletApiAuth.deviceConfirmation(credentialId)` (a ceremony of
-this device alone, pinned to that passkey, also without the PRF extension) and answer `undefined`. A rejected gate
-releases the prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a payment whose gate
-succeeded on the same instance (same `prepareId` and `txid`), once per success; every other signature is
-`confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
+(as wallet-api builds it). It also checks the `kind` of the answer: only `passkey`, or no `kind` (a wallet-api that
+does not send it), is confirmed; `password` or any other kind is refused. Otherwise it is `confirmation-mismatch`, no
+ceremony runs, and `BitcoinSend` releases the payment. `credentialId` is required: the passkey that opened the session (`WalletApiAuthResult.credentialId`, base64url);
+without it `transactionConfirmation` is `credential-required` before anything is sent. Its answer goes with every
+attempt of `submit` as `confirmation`. A gate answers `undefined` when wallet-api has the feature off (the gate reads
+`features` of the config; one that cannot read it rejects): the payment is then signed and submitted as without a
+gate, with no confirmation. There is no confirmation of the device alone. When wallet-api's feature is switched off
+after the gate read it as on, the begin answers 403 `WalletFeatureDisabled`: `transactionConfirmation` fails closed
+with `confirmation-unavailable` (the refusal as `cause`), no ceremony runs, the payment is released and nothing is
+signed; the app shows the error and reads the config again for the next payment. The opposite case is not caught on
+this device: when the gate reads the feature as off (a stale, forged or faulty config; an absent switch counts as off)
+while wallet-api has it on, `BitcoinSend` signs without a ceremony and submits, and only wallet-api's submit check
+stops the payment (403 `TransactionConfirmationRequired`, `submit-refused`, the payment is released, nothing is
+queued). The app's reading of the config decides whether a ceremony is asked; wallet-api's check at submit is the only
+enforcement. A rejected gate releases the
+prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a
+payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
+txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
+exactly those bytes, so a `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key
+or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
 its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
@@ -452,7 +680,11 @@ success of the same payment. Another flow that signs a prepared payment (for exa
 confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
 payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
 `TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
-submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal.
+submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal. After an
+attempt with an unknown outcome for the same `prepareId` (a lost answer, or `{ outcomeUnknown: true }`), these two
+refusals prove nothing: the earlier attempt may still reach wallet-api's queue and has used the confirmation up. Then
+`submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
+`PaymentNotSubmitted`: nothing was sent) instead of telling the customer that nothing was sent.
 The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
 `BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
 own here: its client confirms after the review with
@@ -464,8 +696,21 @@ checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirm
 refusal (wallet-api README, "Transaction confirmation"). When the feature is switched on after the send was prepared,
 `send()` has already signed the transfer on this device when the signature route answers 403: the signed transfer is
 only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
-publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device. `LoginAutoSigner`
-signs the DFX login text only and moves no value.
+publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
+`SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
+`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
+`address`), and
+runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
+`prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
+started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
+`receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
+wallet-api answers `pending`, and it signs only the register message of the device's own Lightning address.
+Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
+for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
+jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
+that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
+the send and stores nothing), not by being exempt.
+`LoginAutoSigner` signs the DFX login text only and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
 its status, refuses a second payment while one is unresolved, and answers every refusal with a message for the user
@@ -476,11 +721,15 @@ and whether a retry can succeed. The client shows what wallet-api answers and ke
   route (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`, `WalletFamilyDisabled`) come without
   them; `walletApiRefusal(error)` of `@dfx.swiss/core` reads it as `{ statusCode, code, userMessage, retryable,
 prepareId? }`. Show `userMessage`, never the code (`message` stays the code), and offer a retry only when
-  `retryable` is true. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
+  `retryable` is true. The one exception: a `BitcoinSubmitError` `submit-unknown` whose `refusal` is
+  `TransactionConfirmationRequired` or `TransactionConfirmationInvalid` (below): its `userMessage` says that nothing
+  was sent, which is not known then, so it is not shown; the error's own message says the outcome is unknown. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
   `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
-  `BroadcastFailed` is not retried. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
+  `BroadcastFailed` is not retried. Exception: `TransactionConfirmationRequired` and `TransactionConfirmationInvalid`
+  after a lost answer for the same `prepareId` are `submit-unknown` with `refusal` (the earlier attempt may have been
+  queued and used the confirmation up), and nothing is released; ask `outcome(prepareId)`. A retryable refusal on a status the loop retries (408, 429, 5xx, for example 503
   `SpendLockBusy`) is retried. Any other retryable refusal (409 `PaymentUnresolved`) says nothing about an earlier
   attempt of the same payment: `submit-refused` when no attempt had an unknown outcome, else `submit-unknown`, each
   with `refusal`.
@@ -685,6 +934,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
   `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
   account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
+  Once the password opened the ring, the app registers its addresses with
+  `syncAddresses(token, keys, undefined, accountId)` and the session's `accountId`, so that the Spark address carries
+  the proof of its identity as after a PRF login.
 - `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
   the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
   results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
@@ -745,6 +997,106 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
 - `passwordStrength(password)` rates a new password on this device for the hint next to the field: `too-short`
   (below `PASSWORD_MIN_LENGTH`, the only refusal), `weak`, `fair` or `strong`, from its length and kinds of
   characters. It is a hint against obvious choices, not an estimate of the time to guess it.
+
+## E-mail and password login
+
+A wallet account may sign in with an e-mail address and a password instead of a passkey (wallet-api switch
+`emailPasswordLogin` in `src/config/environments/<env>.ts` of wallet-api, together with `passwordWallet`; while either
+is off its routes answer 403 `WalletFeatureDisabled`). It is a `password` account without a passkey: its seed is the
+password wallet's seed in exactly the same envelope, and only the sign-in is new. This package has no switch of its own;
+the app decides whether it offers the login.
+
+- The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
+"dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+  wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
+  salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
+  them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
+  independent of the passphrase slot key and cannot open the seed. The Argon2id output and the HKDF output are wiped
+  once the proof is made.
+- `normalizeEmail(email)` keys the address as wallet-api does (Unicode NFC, trimmed, lower case) and refuses one that is
+  not `local@domain.tld`, holds white space or a control character, or is longer than `EMAIL_MAX_LENGTH` (254)
+  (`invalid-email`).
+- `new EmailPasswordWallet(deps)` takes the `PasswordWalletDeps` (`api`, `bitcoinNetwork`, `env`, `regtestEnvs`,
+  `argon2id`, `kdf`). `deps.kdf` applies to the passphrase slots only: the login proof always uses the floor defaults
+  (64 MiB, 3 passes, parallelism 1) with a fresh 16-byte salt, because wallet-api's prelogin answers exactly these for
+  an unknown address, and any other stored value would tell that an account exists.
+  - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
+    an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
+loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+    (`POST /v1/wallet/seed`).
+    409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
+    signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
+  - `login({ email, password })` sends `POST /v1/wallet/email/prelogin` `{ email }` (the parameters; fake ones for an
+    unknown address), then `POST /v1/wallet/email/login` `{ email, loginProof, confirmPublicKey }`, and opens the
+    seed with `PasswordWallet.unlock(password)`; an account without a stored seed gets it now. A wrong password and an
+    unknown address both fail with 401 `EmailLoginFailed`; 429 `EmailLoginRateLimited` stands as it comes. A failure
+    after the sign-in signs the session out.
+  - Every e-mail route answers 200. Refusals come as `ApiException` with `code`; a refusal to wait (429
+    `EmailLoginRateLimited`, `RegistrationRateLimited`, `ChallengeRateLimited`, `WalletSeedRateLimited`, 503
+    `ChallengeLockBusy`) also carries `retryAfter`, whole seconds until the request may be sent again. wallet-api applies
+    the address rule of `normalizeEmail` as well (400 `EmailInvalid`), so a valid address on the device is valid there.
+    Further refusals of the e-mail routes: 503 `EmailLoginNotConfigured` while wallet-api's e-mail login secrets are not
+    set (the app treats it like the switch off), 400 `LoginProofInvalid` for a proof that is not 32 bytes of canonical
+    base64url (the device always sends one), 400 `ConfirmPublicKeyInvalid` for a confirmation public key
+    (`confirmPublicKey` of register and login, `newConfirmPublicKey` of the password change) that is not 32 bytes of
+    canonical base64url (the device always sends one), 409 `EmailAccountRequired` from the password change of an
+    account without e-mail login (a passkey account), and 400 `WalletNameInvalid` from the registration. `register`
+    refuses such a wallet name before any request: besides `normalizeWalletName`, no character of Unicode category C
+    (also no zero-width joiner or soft hyphen), the rule of wallet-api. A password change ends every other session of
+    the account.
+  - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
+    and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys, undefined, accountId)`, with the `accountId` of
+    the answer: while wallet-api's spark family is on, the Spark address is stored only with the proof of its identity,
+    which names the account) and uses `wallet` as before: `lock()`,
+    `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
+  - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
+    `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
+    `slot-auth-failed` before anything is sent), then sends the current login proof as the step-up, a new proof under
+    fresh parameters, the public key of the new confirmation key and the new slots at once
+    (`POST /v1/wallet/email/password` `{ loginProof, kdf, newLoginProof, newConfirmPublicKey, slots }`). 401
+    `EmailLoginFailed` and 409 `PassphraseSlotsMismatch` stand; a lock meanwhile ends it with `wallet-locked`.
+- Nothing of the password, the Argon2id output or a private key leaves the device or is logged: the requests carry the
+  normalised address, the Argon2id parameters, the proofs, the confirmation public key (`confirmPublicKey`,
+  `newConfirmPublicKey`), the confirmation signature (`confirmation.signature`) and the ciphertexts
+  (`secret-boundary.test.ts`). The public routes (prelogin, register, login) carry no token. There is no reset of a
+  lost password: the recovery words restore the wallet.
+- Confirming: an e-mail session has no passkey, so the passkey confirmation (`WalletApiAuth.transactionConfirmation`,
+  `deviceConfirmation`) answers `credential-required` for it. Wherever the wallet asks for a passkey to confirm
+  (payment, sell, cancellation, signing, opening), an e-mail session confirms with its wallet password, checked on the
+  device with `PasswordWallet.slotKeyFromPassword`: the owner decision of 2026-12-15 in CONTRIBUTING.md, "Password
+  wallets are equal to PRF wallets", item 4.
+  - The confirmation key (wallet-api#176, its README "Transaction confirmation", "E-mail accounts"): an Ed25519 key
+    whose 32-byte private key is `HKDF-SHA-256(loginKey, salt = empty, info = "dfx-wallet-email-confirm-v1")`, from
+    the same Argon2id output as the login proof (`deriveEmailCredentials`). Its public key (32 bytes, base64url) goes
+    out as `confirmPublicKey` at register and at every login (wallet-api stores it at a login only after the proof
+    verified and only while the account has none, i.e. for an account created before the key) and as
+    `newConfirmPublicKey` at a password change. Ed25519 comes from `@noble/curves`, already a dependency of this package
+    (also used through `@scure/bip32` and `@scure/btc-signer`); no dependency is added.
+  - `EmailPasswordWallet.transactionConfirmer({ wallet, token, askPassword })` (or `emailPasswordConfirmer` with `api`
+    and `argon2id` of its own) is the `confirmTransaction` gate of `BitcoinSend` for an e-mail session, for a payment
+    and a cancellation:
+    1. `POST /v1/wallet/bitcoin/<blockchain>/prepare/<prepareId>/confirm/begin`, as for a passkey session. The answer
+       must be bound to exactly this payment (`prepareId`, txid, and the digest in the last 32 challenge bytes, the
+       check of `WalletApiAuth.transactionConfirmation`) and carry `keyParameters` (`kdf`, `algorithm: 'Ed25519'`,
+       `keyInfo: 'dfx-wallet-email-confirm-v1'`); otherwise `confirmation-mismatch` and nothing is asked or signed.
+    2. It calls the app's `askPassword(payment)` and checks the answer on the device (`slotKeyFromPassword`); a wrong
+       password (`slot-auth-failed`) or none (`confirmation-cancelled`) rejects.
+    3. It derives the key with the Argon2id parameters of `keyParameters` (floor checked, no prelogin) and answers
+       `{ challengeId, signature }`: the Ed25519 signature of the UTF-8 text
+       `dfx-wallet-email-transaction-confirmation:v1`, a line feed and the 64 challenge bytes (`signEmailConfirmation`,
+       `emailConfirmationMessage`). wallet-api verifies it with the stored public key; a signature covers one one-time
+       challenge and cannot be replayed.
+
+    A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
+    private key are wiped once the signature is made.
+
+  - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
+    `ApiException` before it asks for the password, nothing is signed and the payment is released;
+    `isConfirmationKeyMissing(error)` of `@dfx.swiss/core` tells the app to ask the user to sign in again, which sends
+    the key.
+  - `confirmWithPassword({ wallet, askPassword, subject })` is the device check alone, for every other confirmation
+    (sell, signing, opening).
 
 ## Wallet management
 

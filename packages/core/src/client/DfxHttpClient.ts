@@ -1,4 +1,4 @@
-import { ApiError, ApiException } from '../definitions/error';
+import { ApiError, ApiException, retryAfterSeconds } from '../definitions/error';
 import { Utils } from '../utils';
 
 export enum ResponseType {
@@ -21,6 +21,7 @@ export interface RequestConfig {
   responseType?: ResponseType;
   token?: string | false;
   headers?: Record<string, string>;
+  redirect?: RequestRedirect;
   specialHandling?: SpecialHandling;
 }
 
@@ -79,7 +80,7 @@ export class DfxHttpClient {
     try {
       response = await this.fetchFn(
         config.url,
-        this.buildInit(config.method, token, config.data, config.noJson, config.headers),
+        this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
       );
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
@@ -118,6 +119,10 @@ export class DfxHttpClient {
       // The bounds of `FeeRateOutOfRange`: sat/vB in steps of 0.1, so 0.1 is a bound too.
       typeof body?.min === 'number' && Number.isFinite(body.min) ? body.min : undefined,
       typeof body?.max === 'number' && Number.isFinite(body.max) ? body.max : undefined,
+      // The speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`).
+      typeof body?.replacedBy === 'string' ? body.replacedBy : undefined,
+      // wallet-api's refusals to wait: whole seconds until the request may be sent again.
+      retryAfterSeconds(body?.retryAfter),
     );
   }
 
@@ -132,9 +137,11 @@ export class DfxHttpClient {
     data?: any,
     noJson?: boolean,
     extraHeaders?: Record<string, string>,
+    redirect?: RequestRedirect,
   ): RequestInit {
     return {
       method,
+      ...(redirect ? { redirect } : {}),
       headers: {
         ...(noJson ? undefined : { 'Content-Type': 'application/json' }),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
