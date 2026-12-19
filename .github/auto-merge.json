@@ -1,0 +1,34 @@
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "tests": {
+      "paths": ["packages/*/src/__tests__/**/*.test.ts", "packages/*/src/__tests__/**/*.test.tsx"],
+      "except": [
+        "**/*.config.*",
+        "**/*setup*",
+        "packages/*/src/__tests__/ci-workflows/**",
+        "packages/core/src/__tests__/wallet-api-base-url.test.ts",
+        "packages/react/src/__tests__/react-major.test.ts",
+        "packages/wallet/src/__tests__/wallet-api-only.test.ts",
+        "packages/wallet/src/__tests__/no-static-sdk-import.test.ts",
+        "packages/wallet/src/__tests__/workspace-manifests.test.ts",
+        "packages/wallet/src/__tests__/secret-boundary.test.ts",
+        "packages/wallet/src/__tests__/derivation-v1.test.ts",
+        "packages/wallet/src/__tests__/encrypted-secret.test.ts",
+        "packages/wallet/src/__tests__/passphrase.test.ts",
+        "packages/wallet/src/__tests__/passphrase-default.test.ts",
+        "packages/wallet/src/__tests__/password-wallet.test.ts",
+        "packages/wallet/src/__tests__/email-password-wallet.test.ts",
+        "packages/wallet/src/__tests__/environment.test.ts",
+        "packages/wallet/src/__tests__/auto-signer.test.ts",
+        "packages/wallet/src/__tests__/spark-login.test.ts",
+        "packages/wallet/src/__tests__/waystone-shared-key.test.ts",
+        "packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts",
+        "packages/wallet/src/__tests__/spark/spark-sign-policy.test.ts",
+        "packages/wallet/src/__tests__/spark/spark-switch.test.ts",
+        "packages/waystone/src/__tests__/bip360.test.ts",
+        "packages/waystone/src/__tests__/regtest-spend.test.ts"
+      ]
+    }
+  }
+}
