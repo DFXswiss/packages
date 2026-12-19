@@ -562,6 +562,16 @@ workflows from the YAML and fails on a chain over the budget or a run without a 
 A bound is the longest run seen, not a proof of a maximum. The job timeouts stop a slower run as a failure; a runner
 that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's control.
 
+The chains above are estimates. The evidence for one real push to `develop` or `main`, or one pull request update, is
+its count with `packages/wallet/src/__tests__/ci-workflows/runner-seconds.js`: list every automatic run of the event
+and its follow-ups (match event, branch, pull request head and time, not only the commit) with the run's ID, attempt,
+status and conclusion, save each run's first-attempt jobs with
+`gh api --paginate --slurp "repos/DFXswiss/packages/actions/runs/<run>/attempts/1/jobs?per_page=100" > <run>.json`,
+name them in an event file and run the script with it. It adds each assigned job ID once from start to end and exits
+0 only for `pass`; `over`, `unknown`, `partial` (a run or job not completed) and `blocked` (a required check of the
+head held without a result, such as the release head after a beta publish until PR CI is started by hand) are no pass.
+Retries and runs started by hand are listed apart. The mean runtime of `docs/ci-workflows.md` is no budget evidence.
+
 ### Test and review protocol
 
 The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
