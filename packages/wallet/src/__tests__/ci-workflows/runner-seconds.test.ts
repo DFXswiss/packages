@@ -1,7 +1,6 @@
-// Job-level accounting of one CI event (scripts/ci-runner-seconds.js) and the measured events of develop
-// (./measured-events.ts). The tests read no GitHub API: fresh runs are evaluated with the script itself
-// (CONTRIBUTING.md, "Default CI budget").
-import { LIMIT, evaluateEvent, jobsOf, limitOf, report } from '../../../../../scripts/ci-runner-seconds';
+// Job-level accounting of one CI event (./runner-seconds.js) and the measured push of develop (./measured-events.ts).
+// The tests read no GitHub API: fresh runs are evaluated with the script itself (CONTRIBUTING.md, "Default CI budget").
+import { LIMIT, evaluateEvent, jobsOf, limitOf, report, seconds } from './runner-seconds';
 import { MEASURED_EVENT, MeasuredJob } from './measured-events';
 
 const T0 = Date.parse('2026-12-19T10:00:00Z');
@@ -22,6 +21,7 @@ const run = (id: number, jobs: MeasuredJob[] | null, extra: Record<string, unkno
   workflow: `w${id}`,
   event: 'push',
   attempt: 1,
+  status: 'completed',
   conclusion: 'success',
   jobs,
   ...extra,
@@ -106,6 +106,42 @@ describe('the runner-seconds of one event', () => {
     ]);
   });
 
+  it('keeps a retry with the run ID of its first attempt apart, in either order', () => {
+    for (const runs of [
+      [run(9, [ran(900)], { attempt: 2 }), run(9, [ran(500)])],
+      [run(9, [ran(500)]), run(9, [ran(900)], { attempt: 2 })],
+    ]) {
+      const r = evaluateEvent(event(...runs));
+      expect(r).toMatchObject({ total: 500, status: 'pass' });
+      expect(r.separate).toEqual([{ id: 9, workflow: 'w9', why: 'retry (attempt 2)' }]);
+    }
+  });
+
+  it('makes an event unknown for a run or job without a whole-number ID or attempt', () => {
+    const noId = { ...run(0, [ran(900)]), id: undefined };
+    expect(evaluateEvent(event(run(1, [ran(3)]), noId as never, noId as never))).toMatchObject({ status: 'unknown' });
+    expect(evaluateEvent(event(run(1, [ran(3)], { attempt: '1' })))).toMatchObject({ total: 0, status: 'unknown' });
+    expect(evaluateEvent(event(run(1, [ran(3)], { attempt: 0 })))).toMatchObject({ status: 'unknown' });
+    const jobWithoutId = { ...ran(900), id: undefined };
+    expect(evaluateEvent(event(run(1, [jobWithoutId as never])))).toMatchObject({ total: 0, status: 'unknown' });
+  });
+
+  it('marks a run that is not completed partial, also when its listed jobs are done or it lists none', () => {
+    const open = { status: 'in_progress', conclusion: null };
+    expect(evaluateEvent(event(run(1, [ran(3)], open)))).toMatchObject({ total: 3, status: 'partial' });
+    expect(evaluateEvent(event(run(1, [], open)))).toMatchObject({ total: 0, status: 'partial' });
+    expect(evaluateEvent(event(run(1, [ran(3)], { status: undefined })))).toMatchObject({ status: 'partial' });
+    expect(evaluateEvent(event(run(1, [])))).toMatchObject({ total: 0, status: 'pass' });
+  });
+
+  it('marks a job time that is no valid duration partial instead of counting it', () => {
+    expect(seconds(ran(5))).toBe(5);
+    const bad = ran(900, { completed_at: '2026-12-19T10:75:00Z' });
+    const backwards = ran(0, { started_at: at(900), completed_at: at(0) });
+    expect(evaluateEvent(event(run(1, [bad])))).toMatchObject({ total: 0, status: 'partial' });
+    expect(evaluateEvent(event(run(1, [backwards, ran(900)])), 1000)).toMatchObject({ total: 900, status: 'partial' });
+  });
+
   it('blocks an event whose required check is held without a result, and costs a held run 0 s', () => {
     const held = { conclusion: 'action_required' };
     expect(evaluateEvent(event(run(1, [ran(100)]), run(2, [], held)))).toMatchObject({ total: 100, status: 'pass' });
@@ -136,7 +172,7 @@ describe('the runner-seconds of one event', () => {
         '  1 w1: 1 assigned job(s), 100 s',
         '  2 w2: 0 assigned job(s), unknown',
         '  not counted: 3 w3: retry (attempt 2)',
-        '  unknown: 2 w2: no jobs of the first attempt',
+        '  unknown: 2 w2: no readable jobs of the first attempt',
         '  total 100 s of 600 s: unknown',
       ].join('\n'),
     );
@@ -164,6 +200,7 @@ describe('the measured push 8e186c5 of develop', () => {
       workflow: 'PR CI',
       event: 'pull_request',
       attempt: 1,
+      status: 'completed',
       conclusion: 'action_required',
       required: true,
       jobs: [],

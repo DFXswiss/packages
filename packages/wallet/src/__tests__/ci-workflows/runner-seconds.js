@@ -1,33 +1,41 @@
 #!/usr/bin/env node
 // Runner-seconds of one CI event (CONTRIBUTING.md, "Default CI budget"): the automatic runs that one push to develop
-// or main, or one update of a pull request into them, starts, with every automatic follow-up.
+// or main, or one update of a pull request into them, starts, with every automatic follow-up. It lives next to its
+// test (./runner-seconds.test.ts), so PR CI runs that test whenever it changes.
 //
 // The count follows the jobs of each run's first attempt, as `gh api --paginate --slurp
 // repos/DFXswiss/packages/actions/runs/<run>/attempts/1/jobs?per_page=100` returns them:
+// - a run counts once per run ID and attempt; a run or job without a whole-number ID or attempt makes the event
+//   unknown;
 // - every job ID counts once, also when two runs of the event list the same job;
 // - a job counts `completed_at - started_at` in whole seconds when a runner took it (`runner_id` > 0) and it was not
 //   skipped: failures, parallel jobs and work up to a cancellation count, queue time does not;
-// - a job that is not completed makes the event partial: its time so far is unknown, so the total is a lower bound;
+// - a run that is not completed, a job that is not completed, and a job time that is no finite duration of 0 s or
+//   more make the event partial: the total is then only a lower bound;
 // - a run without its jobs makes the event unknown, never 0;
 // - a retry (attempt 2 or later) and a run a person started by hand are listed apart and not counted;
-// - a run that ran no job because GitHub holds it for approval (`action_required`) costs 0 s. When the run is the
-//   required check of a head (`required: true`), the event is blocked: that head has no result until someone starts
-//   the check, which is not a pass.
+// - a completed run that ran no job because GitHub holds it for approval (`action_required`) costs 0 s. When the run is
+//   the required check of a head (`required: true`), the event is blocked: that head has no result until someone
+//   starts the check, which is not a pass.
 // The status of an event: `over` when the counted seconds exceed the limit (also when partial), otherwise `unknown`,
 // `partial`, `blocked` or `pass`, in this order. Only `pass` is a budget pass.
 //
-// Usage: node scripts/ci-runner-seconds.js <event.json> [limit]
-// <event.json>: { "branch", "change", "runs": [{ "id", "workflow", "event", "attempt", "conclusion", "manual",
-// "required", "jobs" | "jobs_file" }] }; `jobs_file` names a file of `gh api --paginate --slurp` output next to it.
-// Prints the runs and the total, and exits 0 only for `pass`.
+// Usage: node packages/wallet/src/__tests__/ci-workflows/runner-seconds.js <event.json> [limit]
+// <event.json>: { "branch", "change", "runs": [{ "id", "workflow", "attempt", "status", "conclusion", "manual",
+// "required", "jobs" | "jobs_file" }] } with `status` and `conclusion` of the run as GitHub reports them; `jobs_file`
+// names a file of `gh api --paginate --slurp` output next to it. Prints the runs and the total, and exits 0 only for
+// `pass` (1 otherwise, 2 for a wrong call).
 'use strict';
 
 const LIMIT = 600;
-const ORDER = ['over', 'unknown', 'partial', 'blocked', 'pass'];
 
+// Whole seconds of a job, or null when its start or end is no time or the end lies before the start.
 function seconds(job) {
-  return Math.round((Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000);
+  const s = Math.round((Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000);
+  return Number.isFinite(s) && s >= 0 ? s : null;
 }
+
+const wellFormed = (job) => job && Number.isInteger(job.id) && typeof job.status === 'string';
 
 // The jobs of `gh api` output: one page ({ jobs }), the pages of --slurp, or a list of jobs. Anything else, such as an
 // error body, throws: a run whose jobs cannot be read is unknown, never 0 s.
@@ -39,7 +47,7 @@ function jobsOf(data) {
   if (Array.isArray(data)) jobs = data.flatMap((item) => (item && Array.isArray(item.jobs) ? item.jobs : [item]));
   else if (data && Array.isArray(data.jobs)) jobs = data.jobs;
   else fail();
-  if (!jobs.every((job) => job && Number.isInteger(job.id) && typeof job.status === 'string')) fail();
+  if (!jobs.every(wellFormed)) fail();
   return jobs;
 }
 
@@ -64,20 +72,30 @@ function evaluateEvent(event, limit = LIMIT) {
   const blocked = [];
   let total = 0;
   for (const run of event.runs || []) {
-    if (seenRuns.has(run.id)) continue;
-    seenRuns.add(run.id);
-    if ((run.attempt ?? 1) !== 1) {
-      separate.push({ id: run.id, workflow: run.workflow, why: `retry (attempt ${run.attempt})` });
+    const attempt = run.attempt ?? 1;
+    if (!Number.isInteger(run.id) || !Number.isInteger(attempt) || attempt < 1) {
+      unknown.push({ id: run.id, workflow: run.workflow, why: 'run without a whole-number id or attempt' });
+      continue;
+    }
+    const key = `${run.id}#${attempt}`;
+    if (seenRuns.has(key)) continue;
+    seenRuns.add(key);
+    if (attempt !== 1) {
+      separate.push({ id: run.id, workflow: run.workflow, why: `retry (attempt ${attempt})` });
       continue;
     }
     if (run.manual) {
       separate.push({ id: run.id, workflow: run.workflow, why: 'started by hand' });
       continue;
     }
-    if (!Array.isArray(run.jobs)) {
-      unknown.push({ id: run.id, workflow: run.workflow, why: 'no jobs of the first attempt' });
+    if (!Array.isArray(run.jobs) || !run.jobs.every(wellFormed)) {
+      unknown.push({ id: run.id, workflow: run.workflow, why: 'no readable jobs of the first attempt' });
       runs.push({ id: run.id, workflow: run.workflow, seconds: null, assigned: 0 });
       continue;
+    }
+    // Jobs that do not exist yet are not listed: only a completed run has all of its jobs.
+    if (run.status !== 'completed') {
+      partial.push({ id: run.id, workflow: run.workflow, why: `run ${run.status ?? 'without status'}` });
     }
     let runSeconds = 0;
     let assigned = 0;
@@ -91,11 +109,12 @@ function evaluateEvent(event, limit = LIMIT) {
         continue;
       }
       if (job.conclusion === 'skipped' || !(job.runner_id > 0)) continue;
-      if (!job.started_at || !job.completed_at) {
-        partial.push({ id: run.id, workflow: run.workflow, job: job.name, why: 'job without start or end' });
+      const s = seconds(job);
+      if (s === null) {
+        partial.push({ id: run.id, workflow: run.workflow, job: job.name, why: 'job time is no valid duration' });
         continue;
       }
-      runSeconds += seconds(job);
+      runSeconds += s;
       assigned += 1;
     }
     if (run.jobs.length === 0 && run.conclusion === 'action_required' && run.required) {
@@ -142,19 +161,17 @@ function report(result) {
   return lines.join('\n');
 }
 
-module.exports = { LIMIT, ORDER, evaluateEvent, jobsOf, limitOf, report, seconds };
+module.exports = { LIMIT, evaluateEvent, jobsOf, limitOf, report, seconds };
 
 /* istanbul ignore next -- the command line wrapper; the tests call the functions above */
 if (require.main === module) {
   const fs = require('fs');
   const path = require('path');
   const [file, limit] = process.argv.slice(2);
-  if (!file) {
-    process.stderr.write('usage: node scripts/ci-runner-seconds.js <event.json> [limit]\n');
-    process.exit(2);
-  }
   let max;
   try {
+    if (!file)
+      throw new Error('usage: node packages/wallet/src/__tests__/ci-workflows/runner-seconds.js <event.json> [limit]');
     max = limitOf(limit);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);

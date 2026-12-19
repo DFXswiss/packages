@@ -1,4 +1,4 @@
-// The measured CI event of develop that the job-level count (scripts/ci-runner-seconds.js) is checked against: the
+// The measured CI event of develop that the job-level count (./runner-seconds.js) is checked against: the
 // push of 8e186c5 (merge of #381) with every automatic run it started and the synchronize of the open release pull
 // request #371 into main, traced by event, branch, pull request, head and time. publish.yaml pushed no beta release
 // commit for it, so there is no follow-up. Jobs: the first attempt of each run, verified on GitHub on 2026-12-19
@@ -21,6 +21,7 @@ export type MeasuredRun = {
   file: string;
   event: string;
   attempt: number;
+  status: string;
   conclusion: string;
   required?: boolean;
   manual?: boolean;
@@ -45,6 +46,7 @@ const run = (id: number, workflow: string, file: string, event: string, jobs: Me
   file,
   event,
   attempt: 1,
+  status: 'completed',
   conclusion: 'success',
   jobs,
 });
