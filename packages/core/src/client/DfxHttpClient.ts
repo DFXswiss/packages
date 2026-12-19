@@ -123,6 +123,7 @@ export class DfxHttpClient {
       typeof body?.replacedBy === 'string' ? body.replacedBy : undefined,
       // wallet-api's refusals to wait: whole seconds until the request may be sent again.
       retryAfterSeconds(body?.retryAfter),
+      typeof body?.sendId === 'string' ? body.sendId : undefined,
     );
   }
 
