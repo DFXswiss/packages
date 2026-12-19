@@ -179,6 +179,36 @@ describe('two calls of one request id, both confirmed', () => {
   });
 });
 
+describe('a send another request id marked signed between the yes and the signature', () => {
+  it('is refused as signed right before the signature, and keeps its binding', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await startSession({ session: { sendRecords: records } });
+    const { api, signers } = harness;
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    // While the confirmation of the yes is on its way, a record of another request id of this wallet (another page
+    // load) names the send as signed by this device.
+    const namespace = `spark-send-records:${Buffer.from(katKeys().sparkIdentity().publicKey).toString('hex')}`;
+    api.sparkConfirmSend.mockImplementation(async () => {
+      await records.set(namespace, '0193002d-0000-7000-8000-0000000000ff', {
+        request: { destination: row.destination, amountSats: 1005 },
+        storedAt: Date.now(),
+        signedAt: Date.now(),
+        sendId: 's-1',
+      });
+      return row;
+    });
+    const { ended } = await harness.openSend([row], () => true);
+    await flush();
+    expect(api.sparkConfirmSend).toHaveBeenCalledTimes(1);
+    expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    expect(api.sparkSignSend).not.toHaveBeenCalled();
+    expect(codeOf(ended.error)).toBe('spark-send-signed');
+    // A send this device signed is never refused at wallet-api: it may complete.
+    expect(api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+});
+
 describe('the passkey confirmation of a send is bound to the destination the device shows', () => {
   /** A gate while wallet-api has the feature off: it sees the send the device would confirm, and asks nothing. */
   const gateOff = () => jest.fn(async (_send: ConfirmableSparkSend) => undefined);
