@@ -217,6 +217,8 @@ describe('WaystoneLiveWallet', () => {
       publicKey: bytesToHex(s.publicKey),
       address: s.address,
     });
+    // The ephemeral registration never asks for the stable address's welcome grant (wallet-api `stableAddress`).
+    expect(Object.keys(s.api.waystoneLiveAddress.mock.calls[0][0]).sort()).toEqual(['address', 'keyType', 'publicKey']);
     // Leaf 0 is the demo leaf, leaf 1 the same script after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both 0xc2.
     expect(s.tree.leaves.map((leaf) => leaf.leafVersion)).toEqual([0xc2, 0xc2]);
     expect(bytesToHex(s.tree.leaves[1].script)).toBe(`029000b275${bytesToHex(s.tree.leaves[0].script)}`);
@@ -262,6 +264,8 @@ describe('WaystoneLiveWallet', () => {
     expect(s.api.waystoneLivePrepare).toHaveBeenCalledWith({ destination: DESTINATION, amountSats: 40_000 });
     const [request] = s.api.waystoneLiveSubmit.mock.calls[0];
     expect(request.prepareId).toBe('prep-1');
+    // The ephemeral submit carries no payment confirmation (only the stable wallet sends one).
+    expect(Object.keys(request).sort()).toEqual(['prepareId', 'signedTx']);
     const tx = s.signedTx();
     const prevouts = UTXOS.map((utxo) => ({ amount: BigInt(utxo.amountSats), script: hexToBytes(s.spk) }));
     expect(tx.inputs).toHaveLength(2);

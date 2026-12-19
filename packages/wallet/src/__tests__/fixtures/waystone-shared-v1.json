@@ -1,0 +1,32 @@
+{
+  "comment": "Known-answer vectors of WAYSTONE_SHARED_V1 (DEV shared Waystone test key). Computed independently of the package with @noble/hashes hkdf(sha512), @noble/curves mapHashToField(p521 n) and @scure/bip39 over the public BIP-39 test mnemonics. Test keys of public mnemonics only, never a key of a real wallet. Never change these values: a new version comes beside them.",
+  "version": "waystone-shared/v1",
+  "hkdfSalt": "dfx.swiss/waystone-shared/hkdf/v1",
+  "hkdfInfo": "regtest|secp521r1|0",
+  "vectors": [
+    {
+      "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "seed": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+      "secretKey": "0039eeccf20e4b14fcd847a9d10e0dbba33825f1869fab3eb3df93181b962bbe384d037defda5da168a7d85346270eb86b1e38eb6c5c6c7b9d57c3b0f60e2062315d",
+      "publicKey": "010982811af3e51e6b4f30e5eb5ca60ce30f3da4b312cb7adfb1b4c3821bc3c95aef5db246b22adad962ac5d4b7b32e70ee2748d6aa1b08476f8b521aac0527eda92",
+      "scriptPubKey": "52200d20c7feaa762ec21b433683b776744c9cdd89b5bd6c7f542fc3c0221bfbe2be",
+      "address": "bcrt1zp5sv0l42wchvyx6rx6pmwan5fjwdmzd4h4k874p0c0qzyxlmu2lq2ya0r2"
+    },
+    {
+      "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "seed": "878386efb78845b3355bd15ea4d39ef97d179cb712b77d5c12b6be415fffeffe5f377ba02bf3f8544ab800b955e51fbff09828f682052a20faa6addbbddfb096",
+      "secretKey": "01fcf47905a34e11649842c78dbbc7c33f9c311e283f55b18a142d3826c9a66570d6533679c9599bfbcb8ec2f033af15bf4470723cef5e31c79e61d50ec1638829c8",
+      "publicKey": "0141fe30604ea3cf89499b7796d39bf2cef166457cec357778c1fb574eb57c7f1c030d17f717bbf299a56a41d4af3198dc28ecb35f0aaaa676b03a46cfe26b74e1e2",
+      "scriptPubKey": "522036f57a63a799fbf799f69ac2679345431fc6a76d37adc9d9ed22b71613dd56f6",
+      "address": "bcrt1zxm6h5ca8n8al0x0kntpx0y69gv0udfmdx7kunk0dy2m3vy7a2mmqsgqtpt"
+    },
+    {
+      "mnemonic": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "seed": "b6a6d8921942dd9806607ebc2750416b289adea669198769f2e15ed926c3aa92bf88ece232317b4ea463e84b0fcd3b53577812ee449ccc448eb45e6f544e25b6",
+      "secretKey": "00f16994ea868dc0fad7302cdf9b5c851d3c7f77ee8c05c1bdb3eb15969970406462459c6706052e3c2b97fca830a5a481cf1d94c5a882370112439e5dff94a18ed6",
+      "publicKey": "0108d3170f67513c5eec6391fef19cc727e8a2e4ff20b3340aeee9b6d415f5bc33f1ace3f8b4e50f18da2d58d0eebe4011c4298c5d1cfafca582709453286966e941",
+      "scriptPubKey": "5220ebccd39018e52792add16a5a6e7ea3235f0490ac89d58021e899c3e7e0685ed0",
+      "address": "bcrt1za0xd8yqcu5ne9tw3dfdxul4ryd0sfy9v382cqg0gn8p70crgtmgqactdgc"
+    }
+  ]
+}

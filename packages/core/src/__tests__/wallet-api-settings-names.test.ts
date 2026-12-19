@@ -208,6 +208,7 @@ describe('isWalletFeatureEnabled', () => {
       walletNames: true,
       walletSettings: true,
       waystoneRegtest: true,
+      waystoneWelcomeGrant: true,
     };
     // The check is the `Record<WalletFeatureName, true>` literal above, type-checked by ts-jest: a missing or an extra
     // switch fails compilation, so no count is kept here (issue #384: a literal count went stale).

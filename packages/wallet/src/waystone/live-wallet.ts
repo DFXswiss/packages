@@ -14,29 +14,22 @@ import {
   type WalletWaystoneLiveUtxo,
 } from '@dfx.swiss/core';
 import {
-  checkWaystoneDemoInput,
-  decodeP2mrAddress,
   p2mrAddress,
   p2mrScriptPubKey,
   p2mrTree,
   p521DemoRandomSecretKey,
-  parseRawTx,
-  serializeRawTx,
-  signWaystoneDemoInput,
-  WAYSTONE_DEMO_HASH_TYPE,
   WAYSTONE_DEMO_KEY_TYPES,
   waystoneDemoLeaves,
   waystoneDemoPublicKey,
   type P2mrLeaf,
-  type P2mrPrevout,
-  type RawTx,
   type WaystoneDemoKeys,
   type WaystoneDemoKeyType,
 } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
-import { bytesToHex, hexToBytes, wipeBytes } from '../util/bytes';
+import { bytesToHex, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { call, checkAmount, checkPrepare, destinationScript, liveError as coreError, signChecked } from './live-core';
 
 /**
  * The LIVE Waystone regtest path of the passkey wallet (wallet-api switch `waystoneRegtest`): a P2MR address of the
@@ -120,56 +113,11 @@ export interface WaystoneLiveSendRequest {
   amountSats: number;
 }
 
-/** The most a prepared payment may pay as fee. */
-export const WAYSTONE_LIVE_MAX_FEE_SATS = 1000;
-/** The smallest amount `send` accepts. */
-export const WAYSTONE_LIVE_MIN_AMOUNT_SATS = 1000;
-
-const API_ERRORS: ReadonlyMap<string, WaystoneLiveErrorCode> = new Map([
-  ['WalletFeatureDisabled', 'waystone-feature-disabled'],
-  ['WaystoneRegtestUnavailable', 'waystone-regtest-unavailable'],
-  ['WaystoneNodeUnavailable', 'waystone-node-unavailable'],
-  ['WaystoneFaucetLimited', 'waystone-faucet-limited'],
-  ['WaystoneAddressMismatch', 'waystone-live-address-mismatch'],
-  ['WaystoneAddressMissing', 'waystone-live-no-address'],
-  ['WaystoneAmountInvalid', 'waystone-live-amount-invalid'],
-  ['WaystonePrepareNotFound', 'waystone-live-prepare-expired'],
-  ['WaystoneDestinationInvalid', 'waystone-live-destination-invalid'],
-  ['WaystoneInsufficientFunds', 'waystone-live-insufficient-funds'],
-  ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
-  ['WaystonePrepareExpired', 'waystone-live-prepare-expired'],
-  ['WaystonePrepareUsed', 'waystone-live-prepare-used'],
-  ['WaystoneTransactionMismatch', 'waystone-live-submit-refused'],
-  ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
-] as [string, WaystoneLiveErrorCode][]);
+export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS } from './live-core';
 
 function liveError(code: WaystoneLiveErrorCode, cause?: unknown): WalletError {
-  return new WalletError(code, undefined, cause === undefined ? undefined : { cause });
+  return coreError(code, cause);
 }
-
-/** Calls wallet-api; a refusal becomes a `WalletError` whose `cause` is the original error (an `ApiException`). */
-async function call<T>(request: () => Promise<T>): Promise<T> {
-  try {
-    return await request();
-  } catch (error) {
-    const code = (error as { code?: unknown } | undefined)?.code;
-    throw new WalletError(API_ERRORS.get(code as string) ?? 'waystone-request-failed', undefined, { cause: error });
-  }
-}
-
-/** The scriptPubKey of a regtest P2MR address; `waystone-live-destination-invalid` for anything else. */
-function destinationScript(destination: string): Uint8Array {
-  let decoded: ReturnType<typeof decodeP2mrAddress>;
-  try {
-    decoded = decodeP2mrAddress(destination);
-  } catch (cause) {
-    throw liveError('waystone-live-destination-invalid', cause);
-  }
-  if (decoded.network !== 'regtest') throw liveError('waystone-live-destination-invalid');
-  return p2mrScriptPubKey(decoded.merkleRoot);
-}
-
-const outputKey = (script: string, amount: bigint) => `${script}:${amount}`;
 
 export class WaystoneLiveWallet {
   readonly keyType: WaystoneLiveKeyType;
@@ -230,7 +178,8 @@ export class WaystoneLiveWallet {
 
   /**
    * Registers the own address (key type, public key, address) at wallet-api. `waystone-live-address-mismatch` when
-   * wallet-api computes another address or answers another one.
+   * wallet-api computes another address or answers another one. It never sends `stableAddress`: a disposable address
+   * gets no welcome grant (only `WaystoneSharedWallet` registers the stable one).
    */
   async address(): Promise<WaystoneLiveAddress> {
     this.alive();
@@ -270,80 +219,14 @@ export class WaystoneLiveWallet {
     this.withAddress();
     const { destination, amountSats } = request;
     const destinationHex = bytesToHex(destinationScript(destination));
-    if (!Number.isSafeInteger(amountSats) || amountSats < WAYSTONE_LIVE_MIN_AMOUNT_SATS) {
-      throw liveError('waystone-live-amount-invalid');
-    }
+    checkAmount(amountSats);
     const prepared = await call(() => this.options.api.waystoneLivePrepare({ destination, amountSats }));
     const account = await call(() => this.options.api.waystoneLiveAccount());
     this.alive();
 
-    let checked: { tx: RawTx; prevouts: P2mrPrevout[] } | undefined;
-    try {
-      checked = this.checkPrepare(prepared, account, destinationHex, amountSats);
-    } catch (cause) {
-      throw liveError('waystone-live-prepare-mismatch', cause);
-    }
-    if (!checked) throw liveError('waystone-live-prepare-mismatch');
-    const { tx, prevouts } = checked;
-
-    const { script, controlBlock } = this.leaf;
-    tx.inputs.forEach((input, inputIndex) => {
-      const signature = signWaystoneDemoInput({ tx, inputIndex, prevouts, script, keys: this.keys });
-      input.witness = [signature, script, controlBlock];
-    });
-    // The device's own check of every witness; a refusal means nothing is submitted.
-    if (!tx.inputs.every((_, index) => checkWaystoneDemoInput(tx, index, prevouts).valid)) {
-      throw liveError('waystone-live-prepare-mismatch');
-    }
-    const signedTx = bytesToHex(serializeRawTx(tx));
+    const own = { address: this.ownAddress, scriptPubKey: this.scriptPubKey, leaf: this.leaf, flag: this.flag };
+    const checked = checkPrepare(own, prepared, account, destinationHex, amountSats);
+    const signedTx = signChecked(checked, this.leaf, this.keys);
     return call(() => this.options.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }));
-  }
-
-  /** The prepared transaction and its prevouts when it is exactly the payment asked for; undefined otherwise. */
-  private checkPrepare(
-    prepared: WalletWaystoneLivePrepare,
-    account: WalletWaystoneLiveAccount,
-    destinationHex: string,
-    amountSats: number,
-  ): { tx: RawTx; prevouts: P2mrPrevout[] } | undefined {
-    const own = bytesToHex(this.scriptPubKey);
-    const leafScript = bytesToHex(this.leaf.script);
-    const controlBlock = bytesToHex(this.leaf.controlBlock);
-    if (account.address !== this.ownAddress) return undefined;
-    if (prepared.hashType !== WAYSTONE_DEMO_HASH_TYPE || prepared.keyVersion !== this.flag) return undefined;
-    const tx = parseRawTx(hexToBytes(prepared.unsignedTx));
-    const count = tx.inputs.length;
-    if (prepared.prevouts.length !== count || prepared.inputs.length !== count) return undefined;
-
-    const spent = new Set<string>();
-    let inputSum = 0n;
-    for (let index = 0; index < count; index++) {
-      const input = tx.inputs[index];
-      const txid = bytesToHex(input.txid.slice().reverse());
-      const outpoint = `${txid}:${input.vout}`;
-      const utxo = account.utxos.find((entry) => entry.txid === txid && entry.vout === input.vout);
-      const prevout = prepared.prevouts[index];
-      const control = prepared.inputs[index];
-      if (!utxo || spent.has(outpoint) || input.scriptSig.length > 0) return undefined;
-      if (prevout.amountSats !== utxo.amountSats || prevout.scriptPubKey !== own) return undefined;
-      if (control.index !== index || control.leafScript !== leafScript || control.controlBlock !== controlBlock) {
-        return undefined;
-      }
-      spent.add(outpoint);
-      inputSum += BigInt(utxo.amountSats);
-    }
-
-    const wanted = [outputKey(destinationHex, BigInt(amountSats))];
-    if (prepared.changeSats > 0) wanted.push(outputKey(own, BigInt(prepared.changeSats)));
-    const outputs = tx.outputs.map((output) => outputKey(bytesToHex(output.script), output.amount));
-    if (outputs.sort().join() !== wanted.sort().join()) return undefined;
-    const fee = inputSum - tx.outputs.reduce((sum, output) => sum + output.amount, 0n);
-    if (fee !== BigInt(prepared.feeSats) || fee < 0n || fee > BigInt(WAYSTONE_LIVE_MAX_FEE_SATS)) return undefined;
-
-    const prevouts = prepared.prevouts.map((entry) => ({
-      amount: BigInt(entry.amountSats),
-      script: hexToBytes(entry.scriptPubKey),
-    }));
-    return { tx, prevouts };
   }
 }
