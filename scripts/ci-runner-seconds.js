@@ -29,14 +29,32 @@ function seconds(job) {
   return Math.round((Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000);
 }
 
-// The jobs of `gh api` output: one page ({ jobs }), the pages of --slurp, or a list of jobs.
+// The jobs of `gh api` output: one page ({ jobs }), the pages of --slurp, or a list of jobs. Anything else, such as an
+// error body, throws: a run whose jobs cannot be read is unknown, never 0 s.
 function jobsOf(data) {
-  if (Array.isArray(data)) return data.flatMap((item) => (item && Array.isArray(item.jobs) ? item.jobs : [item]));
-  if (data && Array.isArray(data.jobs)) return data.jobs;
-  throw new Error('no jobs in the data: expected { jobs }, a list of pages or a list of jobs');
+  const fail = () => {
+    throw new Error('no jobs in the data: expected { jobs }, a list of pages or a list of jobs');
+  };
+  let jobs;
+  if (Array.isArray(data)) jobs = data.flatMap((item) => (item && Array.isArray(item.jobs) ? item.jobs : [item]));
+  else if (data && Array.isArray(data.jobs)) jobs = data.jobs;
+  else fail();
+  if (!jobs.every((job) => job && Number.isInteger(job.id) && typeof job.status === 'string')) fail();
+  return jobs;
+}
+
+// The limit of the command line: a positive whole number of seconds.
+function limitOf(text) {
+  if (text === undefined) return LIMIT;
+  const limit = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new Error(`the limit must be a positive whole number of seconds, not "${text}"`);
+  }
+  return limit;
 }
 
 function evaluateEvent(event, limit = LIMIT) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid limit: ${limit}`);
   const seenRuns = new Set();
   const seenJobs = new Set();
   const runs = [];
@@ -66,9 +84,15 @@ function evaluateEvent(event, limit = LIMIT) {
     for (const job of run.jobs) {
       if (seenJobs.has(job.id)) continue;
       seenJobs.add(job.id);
-      if (job.conclusion === 'skipped' || !(job.runner_id > 0)) continue;
-      if (job.status !== 'completed' || !job.started_at || !job.completed_at) {
+      // A job that is not completed (queued, waiting for a runner or running) leaves the event partial, also before
+      // GitHub assigns a runner; only a completed job without a runner or a skipped job costs nothing.
+      if (job.status !== 'completed') {
         partial.push({ id: run.id, workflow: run.workflow, job: job.name, why: `job ${job.status}` });
+        continue;
+      }
+      if (job.conclusion === 'skipped' || !(job.runner_id > 0)) continue;
+      if (!job.started_at || !job.completed_at) {
+        partial.push({ id: run.id, workflow: run.workflow, job: job.name, why: 'job without start or end' });
         continue;
       }
       runSeconds += seconds(job);
@@ -118,7 +142,7 @@ function report(result) {
   return lines.join('\n');
 }
 
-module.exports = { LIMIT, ORDER, evaluateEvent, jobsOf, report, seconds };
+module.exports = { LIMIT, ORDER, evaluateEvent, jobsOf, limitOf, report, seconds };
 
 /* istanbul ignore next -- the command line wrapper; the tests call the functions above */
 if (require.main === module) {
@@ -129,12 +153,19 @@ if (require.main === module) {
     process.stderr.write('usage: node scripts/ci-runner-seconds.js <event.json> [limit]\n');
     process.exit(2);
   }
+  let max;
+  try {
+    max = limitOf(limit);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(2);
+  }
   const event = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const run of event.runs || []) {
     if (run.jobs_file)
       run.jobs = jobsOf(JSON.parse(fs.readFileSync(path.resolve(path.dirname(file), run.jobs_file), 'utf8')));
   }
-  const result = evaluateEvent(event, limit ? Number(limit) : LIMIT);
+  const result = evaluateEvent(event, max);
   process.stdout.write(`${report(result)}\n`);
   process.exit(result.status === 'pass' ? 0 : 1);
 }

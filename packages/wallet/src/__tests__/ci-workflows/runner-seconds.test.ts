@@ -1,7 +1,7 @@
 // Job-level accounting of one CI event (scripts/ci-runner-seconds.js) and the measured events of develop
 // (./measured-events.ts). The tests read no GitHub API: fresh runs are evaluated with the script itself
 // (CONTRIBUTING.md, "Default CI budget").
-import { LIMIT, evaluateEvent, jobsOf, report } from '../../../../../scripts/ci-runner-seconds';
+import { LIMIT, evaluateEvent, jobsOf, limitOf, report } from '../../../../../scripts/ci-runner-seconds';
 import { MEASURED_EVENT, MeasuredJob } from './measured-events';
 
 const T0 = Date.parse('2026-12-19T10:00:00Z');
@@ -69,6 +69,27 @@ describe('the runner-seconds of one event', () => {
     expect(r.runs[1]).toMatchObject({ id: 2, seconds: null });
   });
 
+  it('marks a queued or waiting job without a runner partial, also when no job of the run started', () => {
+    const waiting = (status: string) =>
+      ran(0, { status, conclusion: null, started_at: null, completed_at: null, runner_id: null });
+    expect(evaluateEvent(event(run(1, [ran(100), waiting('queued')])))).toMatchObject({
+      total: 100,
+      status: 'partial',
+    });
+    expect(evaluateEvent(event(run(1, [ran(100), waiting('waiting')])))).toMatchObject({ status: 'partial' });
+    expect(evaluateEvent(event(run(1, [waiting('queued'), waiting('queued')])))).toMatchObject({
+      total: 0,
+      status: 'partial',
+    });
+  });
+
+  it('refuses a limit that is no positive whole number', () => {
+    expect(limitOf(undefined)).toBe(600);
+    expect(limitOf('299')).toBe(299);
+    for (const bad of ['NaN', 'abc', '0', '-1', '1.5', '', '1e3']) expect(() => limitOf(bad)).toThrow('positive whole');
+    for (const bad of [NaN, 0, 1.5]) expect(() => evaluateEvent(event(run(1, [ran(1)])), bad)).toThrow('invalid limit');
+  });
+
   it('reports over the limit before partial or unknown', () => {
     const open = ran(0, { status: 'in_progress', conclusion: null, completed_at: null });
     expect(evaluateEvent(event(run(1, [ran(601), open]), run(2, null))).status).toBe('over');
@@ -100,6 +121,11 @@ describe('the runner-seconds of one event', () => {
     expect(jobsOf([{ jobs: [a] }, { jobs: [b] }])).toEqual([a, b]);
     expect(jobsOf([a, b])).toEqual([a, b]);
     expect(() => jobsOf({ message: 'API rate limit exceeded' })).toThrow('no jobs in the data');
+    // An error body inside the pages of --slurp, or a page with a malformed job, is no job either.
+    expect(() => jobsOf([{ message: 'API rate limit exceeded' }])).toThrow('no jobs in the data');
+    expect(() => jobsOf([{ jobs: [a] }, { message: 'Bad credentials' }])).toThrow('no jobs in the data');
+    expect(() => jobsOf({ jobs: [{ name: 'x' }] })).toThrow('no jobs in the data');
+    expect(() => jobsOf(null)).toThrow('no jobs in the data');
   });
 
   it('prints every run, what it did not count and the status', () => {
