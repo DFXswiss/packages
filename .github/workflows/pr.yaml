@@ -1,9 +1,13 @@
 name: PR CI
 
 on:
+  # Pull requests into develop only. A pull request into main always has develop of this repository as its head
+  # (main-from-develop.yml), and every head of develop gets its full run from the push below on the same commit, so a
+  # pull_request run of the release pull request would repeat that run. The release pull request takes its required
+  # check `Lint, build and test` from the push run of its head, or from a run of PR CI that a person starts on develop
+  # (workflow_dispatch) for a head that publish.yaml pushed with GITHUB_TOKEN (CONTRIBUTING.md, "GitHub Actions").
   pull_request:
     branches:
-      - main
       - develop
     types:
       - opened
@@ -13,10 +17,6 @@ on:
       - edited
       - labeled
       - unlabeled
-  # The release pull request develop -> main is opened with GITHUB_TOKEN, which starts no pull_request run, so its
-  # required check comes from the run on the head of develop: a push, or the dispatch that develop-head-ci.yml
-  # starts on schedule for a head that has no run (pushes with GITHUB_TOKEN, such as the release commit of
-  # publish.yaml, start no workflow).
   push:
     branches:
       - develop
@@ -27,10 +27,18 @@ on:
 permissions:
   contents: read
 
-# A new event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of its
-# own, so such a run neither waits nor is cancelled.
+# Code events: every push, dispatch, pull request opened, synchronized or reopened, a base change (edited with
+# changes.base) and adding or removing the label ci:full. Every other pull request event (an edit of title or text,
+# another label, ready for review) changes neither the commit nor the scope of the run: its run skips the job, under
+# a name that is not the required check, in a concurrency group of its own. So it neither repeats nor cancels the run
+# of the head, and GitHub concludes it skipped; the required check stays the one of the head's code run. The same
+# condition stands in the concurrency group and in the job's name and if; GitHub
+# allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks that the three
+# agree and what each event starts.
+# A new code event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of
+# its own, so such a run neither waits nor is cancelled.
 concurrency:
-  group: pr-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: pr-ci-${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -38,10 +46,13 @@ env:
 
 jobs:
   build:
-    name: Lint, build and test
+    # The required check `Lint, build and test` on a code event; on every other event the job is skipped under
+    # another name (GitHub shows the unevaluated expression as the name of a skipped job), so a skipped check never
+    # stands in for the result of the head (see concurrency above).
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-288 s): with the dfx pr guard run that follows via workflow_run (2) and may wait behind
-    # the pull_request_target guard run of the same head (2), the chain ends within 5 + 2 + 2 = 9 minutes.
+    # 5 minutes (runs so far 71-288 s); no workflow follows it via workflow_run, so the chain ends within 5 minutes.
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -84,11 +95,6 @@ jobs:
 
           if [[ "$EVENT_NAME" != 'pull_request' ]]; then
             echo 'Full run: not a pull request.'
-            finish full
-          fi
-
-          if [[ "$BASE" == 'main' ]]; then
-            echo 'Full run: pull request targets main.'
             finish full
           fi
 

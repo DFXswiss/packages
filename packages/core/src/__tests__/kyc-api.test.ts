@@ -294,6 +294,7 @@ describe('client.kyc through the package root', () => {
     } else {
       expect(init.headers.Authorization).toBeUndefined();
       expect(init.headers['x-kyc-code']).toBe(CODE);
+      expect(init.redirect).toBe('error');
     }
     expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(
       body === undefined ? undefined : JSON.parse(JSON.stringify(body)),
@@ -326,6 +327,20 @@ describe('client.kyc through the package root', () => {
       statusCode: 400,
       message: 'taxResidences.1.tin is required for DE',
     });
+  });
+
+  it.each([
+    ['a foreign host', 'https://evil.example/v2/kyc/data/contact/1'],
+    ['a look-alike host', 'https://api.dfx.swiss.evil.example/v2/kyc/data/contact/1'],
+    ['another scheme', 'http://api.dfx.swiss/v2/kyc/data/contact/1'],
+    ['an unparsable URL', 'not a url'],
+  ])('never sends the KYC code to %s', async (_name, stepUrl) => {
+    const { client, fetchFn } = createClient();
+
+    await expect(client.kyc.setContactData(CODE, stepUrl, { mail: 'a@b.c' })).rejects.toThrow(
+      'Refusing to send KYC credentials to a non-API origin',
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it('builds the KYC URLs from the API URL of the client', () => {

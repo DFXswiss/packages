@@ -225,6 +225,7 @@ describe('useKyc', () => {
     expect(calledUrl).toBe(expectedUrl);
     expect(init.method).toBe(method);
     expect(headers(init)).toEqual({ 'Content-Type': 'application/json', 'x-kyc-code': CODE });
+    expect(init.redirect).toBe('error');
     expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toEqual(body);
   });
 
@@ -259,6 +260,18 @@ describe('useKyc', () => {
     mockFetch.mockResolvedValueOnce({ ok: false, status: 400, json: async () => body });
 
     await expect(useKyc().setTaxResidenceData(CODE, TAX_URL, individual)).rejects.toEqual(body);
+  });
+
+  it.each([
+    ['a foreign host', 'https://evil.example/v2/kyc/data/contact/1'],
+    ['a look-alike host', 'https://api.dfx.swiss.evil.example/v2/kyc/data/contact/1'],
+    ['another scheme', 'http://api.dfx.swiss/v2/kyc/data/contact/1'],
+    ['an unparsable URL', 'not a url'],
+  ])('never sends the KYC code to %s', async (_name, stepUrl) => {
+    await expect(useKyc().setContactData(CODE, stepUrl, { mail: 'a@b.c' })).rejects.toThrow(
+      'Refusing to send KYC credentials to a non-API origin',
+    );
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('answers undefined for a successful call without a JSON body', async () => {

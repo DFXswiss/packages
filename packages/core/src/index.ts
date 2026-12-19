@@ -1,5 +1,5 @@
 // Client
-export { DfxApiClient } from './client';
+export { AuthApi, DfxApiClient, KycClientApi } from './client';
 export type { DfxApiClientConfig } from './client';
 export { DfxHttpClient, ResponseType } from './client';
 export type { DfxHttpClientConfig, RequestConfig, SpecialHandling } from './client';
@@ -103,8 +103,15 @@ export {
   MaxControllingPersons,
   MaxTinLength,
   isStepDone,
+  // KYC client
+  KycClientUrl,
   // Language
   LanguageUrl,
+  // Recommendation
+  RecommendationUrl,
+  RecommendationStatus,
+  RecommendationType,
+  RecommendationMethod,
   // Route
   PaymentRoutesUrl,
   PaymentLinksUrl,
@@ -162,6 +169,7 @@ export type {
   CallQueueItem,
   // Auth
   SignMessage,
+  CompanyChallenge,
   SignIn,
   LnurlAuth,
   LnurlAuthStatus,
@@ -269,10 +277,23 @@ export type {
   LimitRequest,
   UserName,
   UserData,
+  // KYC client
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
   // Language
   Language,
   // Price Step
   PriceStep,
+  // Recommendation
+  Recommendation,
+  CreateRecommendation,
   // Route
   MinAmount,
   DepositDto,
@@ -310,6 +331,7 @@ export type {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   PaymentLinkMerchantAsset,
   PaymentLinkMerchantTransfer,
   PaymentLinkMerchantInfo,
@@ -440,6 +462,28 @@ export type {
   WalletNameRequest,
   WalletSettings,
   WalletSettingsRequest,
+  WalletWaystoneKeyType,
+  WalletWaystoneLeaf,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLiveFaucetEntry,
+  WalletWaystoneLiveInput,
+  WalletWaystoneLivePayment,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystoneLiveUtxo,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystonePrevout,
+  WalletWaystoneUnsupported,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
+  WalletWaystoneWelcomeGrant,
+  WalletWaystoneWelcomeGrantStatus,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -604,6 +648,7 @@ export type {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletSparkLightningAddress,
   WalletSparkJob,
   WalletSparkPayment,
   WalletSparkPayments,
@@ -618,6 +663,10 @@ export type {
   WalletSparkSignerKind,
   WalletSparkSignRequest,
   WalletSparkSignRequests,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
+  WalletSparkIdentityProof,
+  WalletSparkIdentityPurpose,
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,

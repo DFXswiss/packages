@@ -347,6 +347,7 @@ export type {
 } from './spark/device/spark-device-signer';
 export { SPARK_SIGN_JOBS, BREEZ_PATH_ALLOW_LIST, decideSignRequest } from './spark/device/spark-sign-policy';
 export type {
+  LightningAddressBinding,
   SparkSignJob,
   StartedReceive,
   SparkSignContext,
@@ -355,6 +356,25 @@ export type {
   SparkSignDecision,
 } from './spark/device/spark-sign-policy';
 export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
+// The wallet's own Lightning address (wallet-api docs/lightning-address.md): its name, and the one message it signs.
+export {
+  LIGHTNING_ADDRESS_DOMAINS,
+  LIGHTNING_ADDRESS_NAME_LABEL,
+  LIGHTNING_ADDRESS_NAME_LENGTH,
+  LNURL_MESSAGE_PREFIX,
+  LNURL_MESSAGE_VALIDITY_SECONDS,
+  LNURL_MESSAGE_VERSION,
+  SPARK_IDENTITY_PROOF_TITLE,
+  checkLightningAddressRegister,
+  isLnurlServerMessage,
+  isSparkIdentityProofText,
+  lightningAddressDescription,
+  lightningAddressName,
+  lightningAddressOf,
+  lightningAddressRegisterMessage,
+  normalizeLightningAddressDomain,
+} from './spark/lightning-address';
+export type { LightningAddressRegister, LightningAddressRegisterRefusal } from './spark/lightning-address';
 export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
 export type { Bolt11Info } from './spark/device/bolt11';
 export {
@@ -368,13 +388,17 @@ export type { SparkDestination, SparkSendConfirmation, SparkSendMismatch } from 
 export {
   SPARK_POLL_WAIT_SECONDS,
   SPARK_DEFER_MS,
+  SPARK_ADDRESS_READ_TIMEOUT_MS,
+  SPARK_ADDRESS_RETRY_MAX_MS,
   SPARK_REQUEST_POLL_MS,
   SPARK_RECEIVE_TIMEOUT_MS,
   SPARK_SEND_PREPARE_TIMEOUT_MS,
   SPARK_MAX_STARTED,
+  LIGHTNING_ADDRESS_MISMATCH,
   SparkDeviceSession,
 } from './spark/device/spark-device-session';
 export type {
+  SparkLightningAddressState,
   SparkDeviceStatus,
   SparkDeviceStopReason,
   SparkDeviceState,
@@ -395,3 +419,63 @@ export type {
   SdkTransferTarget,
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
+
+// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
+// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
+// are re-exported from it so an app needs only this package.
+export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
+export type {
+  WaystoneCheck,
+  WaystoneRegtestApi,
+  WaystoneRegtestExperimentDeps,
+  WaystoneRegtestReport,
+} from './waystone/regtest-experiment';
+export { runWaystoneOfflineDemo } from './waystone/offline-demo';
+export type { WaystoneDemoOptions } from './waystone/offline-demo';
+export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export type {
+  WaystoneLiveAccount,
+  WaystoneLiveAddress,
+  WaystoneLiveApi,
+  WaystoneLiveErrorCode,
+  WaystoneLiveFaucet,
+  WaystoneLiveFaucetEntry,
+  WaystoneLiveKeyType,
+  WaystoneLivePayment,
+  WaystoneLiveSendRequest,
+  WaystoneLiveSendResult,
+  WaystoneLiveUtxo,
+  WaystoneLiveWalletOptions,
+} from './waystone/live-wallet';
+// The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
+// from its seed; DEV only, switch `waystoneRegtest`).
+export {
+  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
+  WAYSTONE_SHARED_ENVS,
+  WAYSTONE_SHARED_KEY_TYPE,
+  WAYSTONE_SHARED_VERSION,
+  WaystoneSharedWallet,
+} from './waystone/shared-wallet';
+export type {
+  WaystoneSharedAddress,
+  WaystoneSharedApi,
+  WaystoneSharedConfirmer,
+  WaystoneSharedErrorCode,
+  WaystoneSharedKeyType,
+  WaystoneSharedPayment,
+  WaystoneSharedSendResult,
+  WaystoneSharedWalletOptions,
+} from './waystone/shared-wallet';
+export {
+  P2MR_SPEC,
+  WAYSTONE_DEMO_ASSUMPTIONS,
+  WAYSTONE_DEMO_KEY_TYPES,
+  WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_UNSUPPORTED,
+} from '@dfx.swiss/waystone';
+export type {
+  WaystoneDemoKeyType,
+  WaystoneDemoReport,
+  WaystoneUnsupported,
+  WaystoneUnsupportedPart,
+} from '@dfx.swiss/waystone';

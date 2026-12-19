@@ -93,6 +93,7 @@ import {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
@@ -100,9 +101,23 @@ import {
   WalletSparkSend,
   WalletSparkSendSignatureRequest,
   WalletSparkSignRequests,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
 } from '../definitions/wallet-api';
 import { Utils } from '../utils';
 import { DfxHttpClient, RequestConfig, ResponseType } from './DfxHttpClient';
@@ -589,6 +604,55 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
   }
 
+  // --- Waystone regtest experiment (bearer; switch `waystoneRegtest`) ------------------------------------------
+
+  /** The P2MR output and the unsigned synthetic spend for a disposable key of the device. Regtest only, no broadcast. */
+  async waystoneRegtestPrepare(request: WalletWaystonePrepareRequest, token?: string): Promise<WalletWaystonePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
+  }
+
+  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Registers the device's P2MR address on the live regtest path: of a disposable demo key, or with `stableAddress: true`
+   * the wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   */
+  async waystoneLiveAddress(
+    request: WalletWaystoneLiveAddressRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveAddress> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }, token);
+  }
+
+  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the queued request. */
+  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveFaucet> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }, token);
+  }
+
+  /** The registered address, its coins on the regtest node, the faucet budget and the payments. */
+  async waystoneLiveAccount(token?: string): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }, token);
+  }
+
+  /** Prepares a payment from the registered address; the device checks and signs it. */
+  async waystoneLivePrepare(
+    request: WalletWaystoneLivePrepareRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLivePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }, token);
+  }
+
+  /** Submits the signed transaction of a prepare to wallet-api's regtest node. */
+  async waystoneLiveSubmit(
+    request: WalletWaystoneLiveSubmitRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveSubmit> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }, token);
+  }
+
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------
 
   async dfxLink(token?: string): Promise<WalletDfxLink> {
@@ -689,6 +753,17 @@ export class WalletApi {
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
 
+  /**
+   * `POST /wallet/spark/identity-challenge`: a challenge whose message the device signs with its Spark identity key,
+   * for `upsertAddress` of a `spark` address (purpose `address`).
+   */
+  async sparkIdentityChallenge(
+    request: WalletSparkIdentityChallengeRequest,
+    token?: string,
+  ): Promise<WalletSparkIdentityChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.sparkIdentityChallenge, method: 'POST', data: request }, token);
+  }
+
   async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
     return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
   }
@@ -748,6 +823,15 @@ export class WalletApi {
   /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
   async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (403 `WalletFamilyDisabled` while the spark family is off,
+   * `WalletFeatureDisabled` while the feature `lightningAddress` is off). Show a `registered` address only when it equals
+   * the device's own derivation (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
+   */
+  async sparkLightningAddress(token?: string): Promise<WalletSparkLightningAddress> {
+    return this.sessionCall({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }, token);
   }
 
   // ----------------------------------------------------------------------------------------------------------

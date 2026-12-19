@@ -26,6 +26,7 @@ export { useCountry } from './hooks/country.hook';
 export { useCustody } from './hooks/custody.hook';
 export { useFiat } from './hooks/fiat.hook';
 export { usePaymentRoutes } from './hooks/payment-routes.hook';
+export { useRecommendation } from './hooks/recommendation.hook';
 export { useSettings } from './hooks/settings.hook';
 export { useTransaction } from './hooks/transaction.hook';
 export { useLanguage } from './hooks/language.hook';
@@ -35,6 +36,8 @@ export { useUser } from './hooks/user.hook';
 export { useSwap } from './hooks/swap.hook';
 export { usePasskey } from './hooks/passkey.hook';
 export type { PasskeyInterface } from './hooks/passkey.hook';
+export { useKycClient } from './hooks/kyc-client.hook';
+export type { KycClientInterface } from './hooks/kyc-client.hook';
 export { useWalletApi } from './hooks/wallet-api.hook';
 export type { WalletApiInterface } from './hooks/wallet-api.hook';
 export { useChain } from './hooks/chain.hook';
@@ -175,8 +178,17 @@ export {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   hasPaymentQuote,
 } from './definitions/route';
+export {
+  Recommendation,
+  CreateRecommendation,
+  RecommendationUrl,
+  RecommendationStatus,
+  RecommendationType,
+  RecommendationMethod,
+} from './definitions/recommendation';
 export { InfoBanner, SettingsUrl } from './definitions/settings';
 export { PriceStep } from './definitions/price-step';
 export { Language, LanguageUrl } from './definitions/language';
@@ -258,6 +270,18 @@ export {
   isStepDone,
   buildKycUrl,
 } from './definitions/kyc';
+export { KycClientUrl } from './definitions/kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
+} from './definitions/kyc-client';
 export {
   Sell,
   SellPaymentInfo,
@@ -315,6 +339,28 @@ export type {
   WalletNameRequest,
   WalletSettings,
   WalletSettingsRequest,
+  WalletWaystoneKeyType,
+  WalletWaystoneLeaf,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLiveFaucetEntry,
+  WalletWaystoneLiveInput,
+  WalletWaystoneLivePayment,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystoneLiveUtxo,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystonePrevout,
+  WalletWaystoneUnsupported,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
+  WalletWaystoneWelcomeGrant,
+  WalletWaystoneWelcomeGrantStatus,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -460,12 +506,14 @@ export type {
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletSessionReloadSecret,
+  WalletSparkLightningAddress,
   WalletUpsertAddressRequest,
 } from './definitions/wallet-api';
 export { ChainUrl } from './definitions/chain';
 export type { ChainCapabilities, ChainFamily, ChainInfo, EvmFeeModel, NativeAssetInfo } from './definitions/chain';
 export {
   SignIn,
+  CompanyChallenge,
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,

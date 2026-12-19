@@ -25,6 +25,7 @@ import type {
   WalletEmailPreloginResponse,
   WalletEmailRegisterRequest,
   WalletListQuery,
+  WalletSparkLightningAddress,
   WalletStoredPassphraseSlot,
   WalletXpubCandidatesRequest,
 } from '../index';
@@ -498,6 +499,82 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await api.saveWalletSettings(request);
     expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
 
+    const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
+    await api.waystoneRegtestPrepare(prepareRequest);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/prepare$/, 'POST', 'Bearer wallet-session', prepareRequest);
+    const verifyRequest: import('../index').WalletWaystoneVerifyRequest = {
+      unsignedTx: '02',
+      prevouts: [{ amountSats: 100000, scriptPubKey: '5220' }],
+      inputIndex: 0,
+      witness: ['00'],
+    };
+    const verified: import('../index').WalletWaystoneVerify = { valid: false, error: 'invalid-signature' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => verified });
+    await expect(api.waystoneRegtestVerify(verifyRequest)).resolves.toEqual(verified);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/verify$/, 'POST', 'Bearer wallet-session', verifyRequest);
+
+    const keyType: import('../index').WalletWaystoneKeyType = 'secp256k1+secp521r1';
+    const liveAccount: import('../index').WalletWaystoneLiveAccount = {
+      address: 'bcrt1z',
+      keyType,
+      balanceSats: 0,
+      utxos: [] as import('../index').WalletWaystoneLiveUtxo[],
+      faucet: { remaining: 3, nextAt: null, requests: [] as import('../index').WalletWaystoneLiveFaucetEntry[] },
+      payments: [] as import('../index').WalletWaystoneLivePayment[],
+      node: { status: 'unavailable', height: null },
+      explorerUrl: null,
+    };
+    const addressRequest: import('../index').WalletWaystoneLiveAddressRequest = {
+      keyType,
+      publicKey: 'ab'.repeat(98),
+      address: 'bcrt1z',
+    };
+    const registered: import('../index').WalletWaystoneLiveAddress = {
+      address: 'bcrt1z',
+      scriptPubKey: '5220',
+      keyType,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => registered });
+    await expect(api.waystoneLiveAddress(addressRequest)).resolves.toEqual(registered);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/address$/, 'POST', 'Bearer wallet-session', addressRequest);
+    const queued: import('../index').WalletWaystoneLiveFaucet = { requestId: 'f1', status: 'queued' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => queued });
+    await expect(api.waystoneLiveFaucet()).resolves.toEqual(queued);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/faucet$/, 'POST', 'Bearer wallet-session');
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => liveAccount });
+    await expect(api.waystoneLiveAccount()).resolves.toEqual(liveAccount);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/account$/, 'GET', 'Bearer wallet-session');
+    const livePrepareRequest: import('../index').WalletWaystoneLivePrepareRequest = {
+      destination: 'bcrt1q',
+      amountSats: 1000,
+    };
+    const livePrepared: import('../index').WalletWaystoneLivePrepare = {
+      prepareId: 'prep-1',
+      unsignedTx: '02',
+      prevouts: [{ amountSats: 5000, scriptPubKey: '5220' }],
+      inputs: [{ index: 0, leafScript: '4c63a3', controlBlock: 'c3' } as import('../index').WalletWaystoneLiveInput],
+      hashType: 1,
+      keyVersion: 0xa3,
+      feeSats: 1000,
+      changeSats: 3000,
+      expiresAt: '2026-12-18T00:05:00.000Z',
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => livePrepared });
+    await expect(api.waystoneLivePrepare(livePrepareRequest)).resolves.toEqual(livePrepared);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/prepare$/, 'POST', 'Bearer wallet-session', livePrepareRequest);
+    const liveSubmitRequest: import('../index').WalletWaystoneLiveSubmitRequest = {
+      prepareId: 'prep-1',
+      signedTx: '02',
+    };
+    const liveSubmitted: import('../index').WalletWaystoneLiveSubmit = {
+      paymentId: 'p1',
+      txid: 'cc',
+      status: 'queued',
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => liveSubmitted });
+    await expect(api.waystoneLiveSubmit(liveSubmitRequest)).resolves.toEqual(liveSubmitted);
+    expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/submit$/, 'POST', 'Bearer wallet-session', liveSubmitRequest);
+
     const config: import('../index').WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { walletSettings: true, walletNames: true, opaqueHistoryIds: false },
@@ -572,6 +649,13 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const submit = { preparedId: 'p-1', psbt: 'cHNidP8A' };
     await api.submitUltraSend('BitcoinRegtest', submit);
     expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/submit$/, 'POST', 'Bearer wallet-session', submit);
+  });
+
+  it('reads the Lightning address with the wallet session (through the package root)', async () => {
+    const row: WalletSparkLightningAddress = { status: 'registered', address: 'e073bd6b9f99d26b@dfx.swiss' };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => row });
+    await expect((await rootApi('wallet-session')).getSparkLightningAddress()).resolves.toEqual(row);
+    expectCall(/\/v1\/wallet\/spark\/lightning-address$/, 'GET', 'Bearer wallet-session');
   });
 
   it('surfaces a switched-off feature by its code and keeps the customer session', async () => {

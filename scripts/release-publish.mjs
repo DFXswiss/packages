@@ -29,7 +29,7 @@ const SOURCE_COMMIT = readFileSync(join(OUT, 'source-commit'), 'utf8').trim();
 const REGISTRY = 'https://registry.npmjs.org/';
 const CONFIRM_WAIT_MS = 25 * 60 * 1000; // the registry itself ends a confirmation after about five minutes
 const VISIBLE_WAIT_MS = 15 * 60 * 1000; // a new version took up to six minutes to show
-const ORDER = ['core', 'bip322-multisig', 'react-components', 'react', 'wallet'];
+const ORDER = ['core', 'bip322-multisig', 'waystone', 'react-components', 'react', 'wallet'];
 
 const npmrc = readFileSync(join(homedir(), '.npmrc'), 'utf8');
 const token = (npmrc.match(/^\/\/registry\.npmjs\.org\/:_authToken=(.+)$/m) || [])[1]?.trim();

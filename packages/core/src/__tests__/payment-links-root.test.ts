@@ -32,6 +32,13 @@ const cases: Case[] = [
     'paymentLink/history?externalLinkId=ext1&status=Pending',
     true,
   ],
+  [
+    'getInvoicePayment',
+    (a) => a.getInvoicePayment({ route: 'shop', message: 'inv/1', amount: '5' }),
+    'GET',
+    'paymentLink/payment?route=shop&message=inv%2F1&amount=5',
+    false,
+  ],
 ];
 
 describe('client.paymentLinks pay flow through the package root', () => {

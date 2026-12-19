@@ -24,6 +24,18 @@ import {
   WalletSeedState,
   WalletSettings,
   WalletSettingsRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -76,6 +88,7 @@ import {
   WalletImportedSeedList,
   WalletImportedSeedRequest,
   WalletSessionReloadSecret,
+  WalletSparkLightningAddress,
   WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
@@ -231,6 +244,20 @@ export interface WalletApiInterface {
   getWalletSettings: () => Promise<WalletSettings>;
   /** Changes the display currency (`POST wallet/settings`) and answers the settings after the change. */
   saveWalletSettings: (request: WalletSettingsRequest) => Promise<WalletSettings>;
+  /** The P2MR output and unsigned synthetic spend of the regtest Waystone experiment (switch `waystoneRegtest`). */
+  waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
+  /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
+  waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
+  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path. */
+  waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAddress>;
+  /** Asks wallet-api's regtest faucet for coins to the registered address; answers the queued request. */
+  waystoneLiveFaucet: () => Promise<WalletWaystoneLiveFaucet>;
+  /** The live Waystone regtest account: address, coins, faucet budget, payments, node state. */
+  waystoneLiveAccount: () => Promise<WalletWaystoneLiveAccount>;
+  /** Prepares a live Waystone regtest payment; the device checks and signs it. */
+  waystoneLivePrepare: (request: WalletWaystoneLivePrepareRequest) => Promise<WalletWaystoneLivePrepare>;
+  /** Submits the signed transaction of a live Waystone regtest prepare. */
+  waystoneLiveSubmit: (request: WalletWaystoneLiveSubmitRequest) => Promise<WalletWaystoneLiveSubmit>;
   /** The link of the DFX account for the merged history (switch `dfxHistory`). */
   getDfxLink: () => Promise<WalletDfxLink>;
   /** Hands over the read-only history credential the DFX login obtained; wallet-api seals it for its sync service. */
@@ -267,6 +294,12 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (`GET wallet/spark/lightning-address`, switch
+   * `lightningAddress`). Show a `registered` address only when it equals the device's own derivation:
+   * `SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` reads and checks it.
+   */
+  getSparkLightningAddress: () => Promise<WalletSparkLightningAddress>;
 }
 
 /**
@@ -596,6 +629,46 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const waystoneRegtestPrepare = useCallback(
+    (request: WalletWaystonePrepareRequest) =>
+      sessionCall<WalletWaystonePrepare>({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneRegtestVerify = useCallback(
+    (request: WalletWaystoneVerifyRequest) =>
+      sessionCall<WalletWaystoneVerify>({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneLiveAddress = useCallback(
+    (request: WalletWaystoneLiveAddressRequest) =>
+      sessionCall<WalletWaystoneLiveAddress>({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneLiveFaucet = useCallback(
+    () => sessionCall<WalletWaystoneLiveFaucet>({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }),
+    [sessionCall],
+  );
+
+  const waystoneLiveAccount = useCallback(
+    () => sessionCall<WalletWaystoneLiveAccount>({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }),
+    [sessionCall],
+  );
+
+  const waystoneLivePrepare = useCallback(
+    (request: WalletWaystoneLivePrepareRequest) =>
+      sessionCall<WalletWaystoneLivePrepare>({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const waystoneLiveSubmit = useCallback(
+    (request: WalletWaystoneLiveSubmitRequest) =>
+      sessionCall<WalletWaystoneLiveSubmit>({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getDfxLink = useCallback(
     () => sessionCall<WalletDfxLink>({ url: WalletApiUrl.dfxLink, method: 'GET' }),
     [sessionCall],
@@ -693,11 +766,23 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getSparkLightningAddress = useCallback(
+    () => sessionCall<WalletSparkLightningAddress>({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }),
+    [sessionCall],
+  );
+
   return useMemo(
     () => ({
       renameWallet,
       getWalletSettings,
       saveWalletSettings,
+      waystoneRegtestPrepare,
+      waystoneRegtestVerify,
+      waystoneLiveAddress,
+      waystoneLiveFaucet,
+      waystoneLiveAccount,
+      waystoneLivePrepare,
+      waystoneLiveSubmit,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -711,6 +796,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
+      getSparkLightningAddress,
       getAssets,
       getPortfolio,
       getPortfolioHistory,
@@ -759,6 +845,13 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       renameWallet,
       getWalletSettings,
       saveWalletSettings,
+      waystoneRegtestPrepare,
+      waystoneRegtestVerify,
+      waystoneLiveAddress,
+      waystoneLiveFaucet,
+      waystoneLiveAccount,
+      waystoneLivePrepare,
+      waystoneLiveSubmit,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -772,6 +865,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
+      getSparkLightningAddress,
       getAssets,
       getPortfolio,
       getPortfolioHistory,
