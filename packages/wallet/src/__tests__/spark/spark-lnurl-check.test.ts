@@ -427,6 +427,17 @@ describe('the direct check (D1)', () => {
     for (const kind of ['openCryptoPay', 'lnurlPay', 'lightningAddress', 'somethingNew', '']) {
       expect(sparkLnurlDirectRequired({ shown: { ...checked().shown, kind } })).toBe(true);
     }
+    // Whatever wallet-api names as the id: only the empty id of an invoice the device fetched itself (D2) needs none.
+    for (const lookupId of [42, null, undefined, { id: LOOKUP_ID }]) {
+      const shown = { ...checked().shown, lookupId } as unknown as ReturnType<typeof checked>['shown'];
+      expect([lookupId, sparkLnurlDirectRequired({ shown })]).toEqual([lookupId, true]);
+    }
+    expect(sparkLnurlDirectRequired({ shown: { ...checked().shown, lookupId: '' } })).toBe(false);
+    // And the offer check refuses a lookup whose id is no non-empty text.
+    for (const id of [42, null, undefined, '']) {
+      const lookup = { ...lnurlLookup(), id } as unknown as ReturnType<typeof lnurlLookup>;
+      expect([id, mismatchOf(() => checkSparkLnurlOffer(lookup, { now: LNURL_NOW }))]).toEqual([id, 'lnurl-offer']);
+    }
     const unreachable = new SparkLnurlUnreachableError();
     expect([unreachable.code, unreachable.message]).toEqual([
       'spark-lnurl-unreachable',

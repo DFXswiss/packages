@@ -549,6 +549,43 @@ describe('the direct check (D1)', () => {
     }
   });
 
+  // Red on 4d0646f5: whether the direct check was required hung on `typeof lookupId === 'string'` of wallet-api's
+  // answer, so a lookup whose id was a number (or missing) was created and asked without the app's get.
+  it('is required whatever wallet-api names as the lookup id, and a malformed or other id is refused', async () => {
+    for (const id of [42, null, undefined, '', 'another-lookup', { id: LOOKUP_ID }]) {
+      const { harness, confirm, state } = await sendLookup({
+        lookup: { ...lnurlLookup(), id } as unknown as ReturnType<typeof lnurlLookup>,
+        session: {},
+      });
+      expect([id, codeOf(state.error), mismatch(state.error)]).toEqual([id, 'spark-lnurl-mismatch', 'lnurl-offer']);
+      expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      unsigned(harness);
+      await harness.session.disconnect();
+    }
+    // The same with the app's get: a malformed id is refused before anything is asked.
+    const get = honestDfx();
+    const { harness, state } = await sendLookup({
+      lookup: { ...lnurlLookup(), id: 42 } as unknown as ReturnType<typeof lnurlLookup>,
+      session: { lnurlDirectCheck: { get } },
+    });
+    expect(mismatch(state.error)).toBe('lnurl-offer');
+    expect(get).not.toHaveBeenCalled();
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    unsigned(harness);
+    await harness.session.disconnect();
+  });
+
+  it('refuses a send that names a malformed lookup id before wallet-api is asked', async () => {
+    for (const lookupId of ['', 42]) {
+      const { harness, state } = await sendLookup({ request: { lookupId } });
+      expect(codeOf(state.error)).toBe('spark-destination-unsupported');
+      expect(harness.api.lnurlLookup).not.toHaveBeenCalled();
+      expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+      await harness.session.disconnect();
+    }
+  });
+
   it('is not asked for a send that is no send of a lookup', async () => {
     const get = jest.fn();
     const harness = await startSession({ session: { lnurlDirectCheck: { get } } });

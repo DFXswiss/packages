@@ -72,17 +72,6 @@ export interface LightningAddressBinding {
   name: string;
 }
 
-/**
- * The Lightning-address row a sign request of the job `address` may be bound to: the `id` that
- * `GET /v1/wallet/spark/lightning-address` answered with `pending`, the address domain pinned for the environment and
- * the name this device derived itself from its identity key and that domain (`lightningAddressName`).
- */
-export interface LightningAddressBinding {
-  id: string;
-  domain: string;
-  name: string;
-}
-
 export interface SparkSignContext {
   /** Receives the user started on this device, by id. */
   receives: ReadonlyMap<string, StartedReceive>;
@@ -135,8 +124,10 @@ export interface SparkSignContext {
   /** The row of the job `address`; without it every request of that job is refused. */
   lightningAddress?: LightningAddressBinding;
   /**
-   * The time of the device in milliseconds, by which the timestamp of a login challenge is judged
-   * (`SPARK_LOGIN_CHALLENGE_MAX_SKEW_SECONDS`); without it `signAuthenticationChallenge` signs nothing.
+   * The time of the device in milliseconds, by which the timestamp of a login challenge
+   * (`SPARK_LOGIN_CHALLENGE_MAX_SKEW_SECONDS`; without it `signAuthenticationChallenge` signs nothing) and the timestamp
+   * of the register message of the job `address` (`checkLightningAddressRegister`; without it the clock of the
+   * device, `Date.now()`) are judged.
    */
   now?: number;
 }
@@ -201,10 +192,8 @@ export type SparkRefusalReason =
    */
   | SparkLoginChallengeRefusal
   | 'token-invoice'
-  | 'breez-path'
   | 'unbound-address'
   | 'lnurl-message'
-  | 'identity-proof'
   | 'login-text'
   | LightningAddressRegisterRefusal;
 

@@ -20,7 +20,8 @@ import type { SparkDestination } from './spark-send-check';
  * offer with an invoice; the device trusts none of it. Before the user is asked it decodes the invoice itself and
  * checks it against the offer; before it signs it checks the expiry again and that the prepared send pays exactly this
  * invoice. What these checks cannot see, an invoice of the sync service's own with the genuine amount and metadata,
- * only the direct check (D1) at the end of this file catches, which is off unless the app switches it on.
+ * only the direct check (D1) at the end of this file catches. It is required for every send of a lookup: without the
+ * app's `get` (`lnurlDirectCheck` of the session) such a send ends unsigned before anything is created.
  */
 
 export type SparkLnurlMismatch =
@@ -128,6 +129,8 @@ export function checkSparkLnurlOffer(
   const network = knownSparkNetwork(options.network);
   const now = options.now ?? Date.now();
   const offer: unknown = lookup.offer;
+  // A lookup names itself with a non-empty text id; anything else is a malformed answer, refused before it is shown.
+  if (typeof lookup.id !== 'string' || lookup.id === '') fail('lnurl-offer');
   if (lookup.status !== 'invoice' || !isRecord(offer) || !isRecord(offer.invoice)) fail('lnurl-offer');
   const invoice = offer.invoice as Record<string, unknown>;
   const metadata = offer.metadata;
@@ -493,10 +496,12 @@ export async function checkSparkLnurlDirect(
 
 /**
  * The direct check is required for every send of a lookup: OpenCryptoPay (owner decision D1) and every other link of
- * the DFX API. A lookup that names no kind is checked as well.
+ * the DFX API. A lookup that names no kind is checked as well, and what wallet-api names as the lookup's id plays no
+ * part (`checkSparkLnurlOffer` refuses a malformed one). Only an invoice the device fetched itself (D2,
+ * `checkSparkLnurlInvoice`, the one check whose `lookupId` is empty) needs none.
  */
 export function sparkLnurlDirectRequired(check: Pick<SparkLnurlCheck, 'shown'>): boolean {
-  return typeof check.shown.lookupId === 'string';
+  return check.shown.lookupId !== '';
 }
 
 // --- The reversed flow of a third-party Lightning address or LNURL-pay (owner decision D2 of 17.12.) ---------------

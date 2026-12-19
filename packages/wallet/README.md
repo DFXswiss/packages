@@ -854,8 +854,10 @@ The sequences count from the sequence of the leaf's refund as it is: a transfer 
 (direct: 50 blocks above), a Lightning payment 70 and 85 blocks above that step, a claim keeps the step it stands
 on. `fixtures/spark-refund-vectors.json` holds transactions and hashes recorded from the SDK's own builders at tag
 0.28.3 (plain and HTLC refunds, all three variants, mainnet and regtest, with and without a direct transaction,
-values at the fee boundary, and 88 sequences); `spark-refund-tx.test.ts` compares every byte. The generator is
-`scripts/kat/spark-refund-vectors.rs`.
+values at the fee boundary, and 88 sequences); `spark-refund-tx.test.ts` compares every byte. The generator is an
+external test module, not part of this package and not run in CI: appended to `crates/spark/src/utils/transactions.rs`
+of the SDK at that tag, it is kept on the branch `test/spark-mutation-sets-and-kat-generators` of this repository; the
+fixture's `provenance` names the commit and the commands.
 
 **Where the data comes from: the sign context.** The device needs the bytes of each leaf, and the sync service
 hands them over (`WalletSparkSignContext` of `@dfx.swiss/core`, read strictly with `decodeWalletSparkSignContext`:
@@ -1000,9 +1002,11 @@ taproot script of the leaf's verifying key; a cpfp transaction pays the whole va
 one pays the value less the fee. Every refund pays **the wallet's own key of the leaf**: the taproot script of the
 public key the device's own signer derives for the leaf id (`getPublicKeyForLeaf`). No field of a request names that
 key. `fixtures/spark-renewal-vectors.json` holds 35 leaves with the arm the SDK took for each and every transaction
-and hash of its renewal, recorded from the SDK's own builders at tag 0.28.3 (`scripts/kat/spark-renewal-vectors.rs`,
+and hash of its renewal, recorded from the SDK's own builders at tag 0.28.3 (an external test module, not part of
+this package and not run in CI, kept on the branch `test/spark-mutation-sets-and-kat-generators` of this repository and
 appended to `timelock_manager.rs`: `RenewalArm::for_leaf`, `decrement_refund_signing_jobs`, and the builder calls of
-`renew_refund`, `renew_node` and `renew_zero_timelock` in their order); `spark-renewal.test.ts` compares every byte.
+`renew_refund`, `renew_node` and `renew_zero_timelock` in their order; the fixture's `provenance` names the commit);
+`spark-renewal.test.ts` compares every byte.
 
 **The fee.** A direct transaction leaves 955 sats to the miner: `DEFAULT_FEE_SATS`, which is `ESTIMATED_TX_SIZE`
 (191) times `DEFAULT_FEE_RATE` (5) in `crates/spark/src/utils/transactions.rs`. `maybe_apply_fee` takes it off only
@@ -1432,8 +1436,10 @@ network)`), checks a prepared package against it (`checkSparkSend(..., { network
   `encodeSparkAddress(publicKey, network)` and `decodeSparkAddress(address, network)` take the network (default
   mainnet; an address of the other network is refused). `WalletApiAuth` registers the Spark address of the config's
   network and compares a stored or cached Spark address on the network its prefix names, as it does for Bitcoin; an
-  address of a network this environment may not use counts as another seed. The known-answer fixture holds the regtest address of
-  every vector (`spark.regtest.address`), made by `scripts/kat` with the Spark SDK and the Breez SDK on regtest.
+  address of a network this environment may not use counts as another seed. The regtest address of every vector of
+  the known-answer fixture is in `fixtures/spark-regtest-addresses.json`, not in the frozen fixture
+  `derivation-v1.json`; it was made with the Spark SDK and the Breez SDK on regtest by an external generator
+  (`scripts/kat/generate.mjs` on the branch `test/spark-mutation-sets-and-kat-generators`, not run in CI).
 - **The key ring carries the network (owner decision of 2026-12-11):** like `bitcoinNetwork`, a `KeyRing` has a
   `sparkNetwork` (option `sparkNetwork` of `KeyRing.fromMnemonic` and `fromImportedSeed`, default mainnet; `regtest`
   is gated by `env` exactly as Bitcoin regtest, `network-not-allowed` or `invalid-network` otherwise).
