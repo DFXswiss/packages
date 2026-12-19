@@ -523,7 +523,6 @@ export type {
   WalletDestinationRequest,
   WalletSparkAmountFiat,
   WalletSparkCreateReceiveRequest,
-  WalletSparkLocalOperators,
   WalletSparkNetwork,
   WalletSparkPayment,
   WalletSparkPaymentDirection,

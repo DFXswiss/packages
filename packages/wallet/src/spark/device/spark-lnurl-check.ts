@@ -221,8 +221,7 @@ export function checkSparkLnurlSend(
  * service made itself with the genuine amount and metadata. It is the second exception to rule 8 of wallet-api's
  * REVIEW.md (owner decision D1). This package sends nothing itself: the app passes `get` (its `fetch`); the hosts are
  * the package's own list per environment ({@link SPARK_LNURL_DIRECT_HOSTS}), never a host of a server's answer. The
- * check is required for every lookup, whatever its kind ({@link sparkLnurlDirectRequired}): without `get` a send of a
- * lookup is refused with `spark-lnurl-unreachable` before the send is created, so nothing is created, asked or signed.
+ * check is required for every lookup, whatever its kind: without `get` a send of a lookup is refused with `spark-lnurl-unreachable` before the send is created, so nothing is created, asked or signed.
  */
 export interface SparkLnurlDirectCheck {
   /** Sends one GET to `url` and answers its JSON; throws when no JSON answer came (a network error, CORS, a 4xx). */
@@ -493,16 +492,6 @@ export async function checkSparkLnurlDirect(
   }
   const url = new URL(sparkLnurlDirectRequest(check, scanned, env));
   if (callbackInvoice(await askServer(direct, url)) !== check.invoice) fail('lnurl-direct');
-}
-
-/**
- * The direct check is required for every send of a lookup: OpenCryptoPay (owner decision D1) and every other link of
- * the DFX API. A lookup that names no kind is checked as well, and what wallet-api names as the lookup's id plays no
- * part (`checkSparkLnurlOffer` refuses a malformed one). Only an invoice the device fetched itself (D2,
- * `checkSparkLnurlInvoice`, the one check whose `lookupId` is empty) needs none.
- */
-export function sparkLnurlDirectRequired(check: Pick<SparkLnurlCheck, 'shown'>): boolean {
-  return check.shown.lookupId !== '';
 }
 
 // --- The reversed flow of a third-party Lightning address or LNURL-pay (owner decision D2 of 17.12.) ---------------

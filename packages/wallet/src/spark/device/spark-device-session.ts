@@ -32,13 +32,7 @@ import type {
 import { decodeWalletSparkRenewContext, sparkSendResume, WALLET_SPARK_SIGN_MAX_LEAVES } from '@dfx.swiss/core';
 import type { KeyValueStore } from '../../util/kv-store';
 import type { SparkNetwork } from '../../config/environment';
-import {
-  checkSparkLocalOperators,
-  checkSparkLocalSsp,
-  checkSparkNetwork,
-  SPARK_NETWORKS,
-} from '../../config/spark-network';
-import type { SparkOperatorSet } from '../../config/spark-network';
+import { checkSparkNetwork, SPARK_NETWORKS } from '../../config/spark-network';
 import type { SparkNetworkGate } from '../../config/spark-network';
 import type { KeyRing } from '../../derivation/keyring';
 import { hexToBytes } from '../../util/bytes';
@@ -215,24 +209,6 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
    */
   network?: SparkNetwork;
   /**
-   * The SSP of a local Spark network, instead of the one pinned for {@link network}: pass
-   * `sparkLocalSspOf(config, { env })` of wallet-api's `GET /v1/wallet/config`, which is `undefined` for every
-   * deployed wallet-api. Accepted only with `env` `loc` and `network` `regtest`; the constructor throws
-   * `network-not-allowed` otherwise (`checkSparkLocalSsp`). The session then signs Lightning transfers and leaf swaps
-   * only to this key.
-   */
-  localSspIdentityPublicKey?: string;
-  /**
-   * The signing operators of a local Spark network, instead of the ones pinned for {@link network}: pass
-   * `sparkLocalOperatorsOf(config, { env })` of wallet-api's `GET /v1/wallet/config`, which is `undefined` for every
-   * deployed wallet-api. Accepted only with `env` `loc` and `network` `regtest`; the constructor throws
-   * `network-not-allowed` otherwise and `invalid-network` for a malformed set (`checkSparkLocalOperators`). The
-   * session then lets its signer encrypt key shares only to these operators, with this threshold. A local network
-   * needs it: its operators are not the pinned ones, so without it every claim, transfer and Lightning receive is
-   * refused there.
-   */
-  localOperators?: SparkOperatorSet;
-  /**
    * The Spark switch; anything but `true` is off. Pass `families.spark` of wallet-api's `GET /v1/wallet/config`.
    * While it is off, `connect` stops at once with `disabled`: nothing is loaded, the mnemonic is not read and no
    * request is sent.
@@ -272,12 +248,14 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
   /** Makes the request id of a send that is given none; default `crypto.randomUUID()`. */
   uuid?: () => string;
   /**
-   * The direct check of a scanned link (README "Scan to pay", owner decisions D1 and D2): a send of an LNURL lookup
-   * asks, after the user's yes and before the signature, for the invoice of the scanned link itself (`scanned` of the
-   * send request): the DFX API of the package's own list for `env` for an OpenCryptoPay link, the scanned server for a
-   * Lightning address or an LNURL-pay, and signs only exactly that invoice. This package never makes the request: `get`
-   * is the app's (its `fetch`). Required for every send of a lookup: without `get` it ends unsigned with
-   * `spark-lnurl-unreachable`.
+   * The direct check of a scanned link (README "Scan to pay", owner decision D1): a send of an LNURL lookup asks, after
+   * the user's yes, before a confirmed leaf swap and again before the signature, the DFX API of the package's own list
+   * for `env` for the invoice of the scanned link itself (`scanned` of the send request), and signs only exactly that
+   * invoice. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
+   * is fetched from the scanned server with `fetchSparkLnurlInvoice` and sent as `lnurlInvoice` (D2), which needs no
+   * direct check. This package never makes the request: `get` is the app's (its `fetch`).
+   * Required for every send of a lookup: without `get` it is refused with `spark-lnurl-unreachable` before the send is
+   * created.
    */
   lnurlDirectCheck?: SparkLnurlDirectCheck;
   /**
@@ -698,17 +676,6 @@ export function isSparkAnswerTooLarge(error: unknown): boolean {
 }
 
 /**
- * The code of a send whose signature was too large for wallet-api (413). The session no longer throws it: a 413 on a
- * posted signature is not trusted to mean that nothing was stored, so the send is only followed and wallet-api ends
- * it (README "Size of a signed answer"). Kept exported for apps that show the code.
- */
-export class SparkSendTooLargeError extends WalletError {
-  constructor(readonly sendId: string) {
-    super('spark-send-too-large', 'The signed send is too large for wallet-api');
-  }
-}
-
-/**
  * The device's Spark session (wallet-api docs/spark-spike.md, step S3). The Breez SDK runs in the sync service of
  * wallet-api; this device only signs, and talks only to wallet-api. The session works on one Spark network
  * (`options.network`, default mainnet) and refuses destinations, packages and SSP identities of the other one.
@@ -781,10 +748,6 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
-  /** The SSP of a local Spark network (`localSspIdentityPublicKey`); undefined where the pin of the network applies. */
-  private readonly localSsp: string | undefined;
-  /** The operators of a local Spark network (`localOperators`); undefined where the pin of the network applies. */
-  private readonly localOperators: SparkOperatorSet | undefined;
   private address?: SparkLightningAddressState;
   /** Counts the calls of `lightningAddress()`, so only the newest one stores its answer. */
   private addressRead = 0;
@@ -793,14 +756,6 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   constructor(private readonly options: SparkDeviceSessionOptions) {
     this.network = checkSparkNetwork(options.network, { env: options.env, regtestEnvs: options.regtestEnvs });
-    this.localSsp = checkSparkLocalSsp(options.localSspIdentityPublicKey, this.network, {
-      env: options.env,
-      regtestEnvs: options.regtestEnvs,
-    });
-    this.localOperators = checkSparkLocalOperators(options.localOperators, this.network, {
-      env: options.env,
-      regtestEnvs: options.regtestEnvs,
-    });
     this.environment = options.environment ?? browserEnvironment();
     this.now = options.now ?? (() => Date.now());
   }
@@ -817,38 +772,44 @@ export class SparkDeviceSession implements SparkWalletSession {
     return this.emitter.on(event, listener);
   }
 
-  /**
-   * The pins of the checks that a local network replaces: its SSP and its operators when the session was given them,
-   * else nothing (the pins of the network apply).
-   */
-  private ssp(): { sspIdentityPublicKey?: string; operators?: SparkOperatorSet } {
-    return {
-      ...(this.localSsp === undefined ? {} : { sspIdentityPublicKey: this.localSsp }),
-      ...(this.localOperators === undefined ? {} : { operators: this.localOperators }),
-    };
-  }
-
   /** Closes every open claim and forgets the hashes of every sign request: new, empty rules. */
   private forgetClaims(): void {
     this.claims = new SparkClaimRule();
     this.sighashes = new SparkSighashRule();
   }
 
-  /** The device knows the send `id` no longer: nothing is signed for it, also not for its package. */
-  private unbind(id: string): void {
+  /**
+   * The device knows the send `id` no longer: nothing is signed for it, also not for its package. Never for a send
+   * this session marked signed, whichever call asks: its refunds still need their FROST shares, and it may complete.
+   * Only the call that set the mark and then signed nothing (`ownMark`) ends the binding of its own send.
+   */
+  private unbind(id: string, ownMark = false): void {
+    if (this.signedSends.has(id) && !ownMark) return;
     this.boundSends.delete(id);
     this.packageSighashes.forget('send', id);
   }
 
-  /** The send `id` has no yes of the user that stands (any more): it is known, and nothing of it is signed. */
+  /**
+   * The send `id` has no yes of the user that stands (any more): it is known, and nothing of it is signed. Never for a
+   * send this session signed a package of: its binding stays as it was signed.
+   */
   private unconfirm(id: string): void {
+    if (this.signedSends.has(id)) return;
     remember(this.boundSends, id, { confirmed: false });
     this.packageSighashes.forget('send', id);
   }
 
-  /** The identity key of the service provider a Lightning payment and a leaf swap go to: pinned, or the local one. */
+  /**
+   * True when this device signed a package of the send `sendId`: in this session (also under another request id), or
+   * by a stored record of this wallet. Such a send is never unbound, refused, renewed or declined from this device.
+   */
+  private async signedByDevice(sendId: string): Promise<boolean> {
+    return this.signedSends.has(sendId) || this.signedSendIds(await this.recordIds()).has(sendId);
+  }
+
+  /** The identity key of the service provider a Lightning payment and a leaf swap go to, pinned per network. */
   private sspKey(): string {
-    return (this.localSsp ?? SPARK_NETWORKS[this.network].sspIdentityPublicKey).toLowerCase();
+    return SPARK_NETWORKS[this.network].sspIdentityPublicKey.toLowerCase();
   }
 
   /** Starts the session for `keys`; the newest `connect`/`disconnect` call wins. Returns once the loop runs. */
@@ -1199,7 +1160,20 @@ export class SparkDeviceSession implements SparkWalletSession {
     // `storedAt` is the last time the user acted on the payment here (started, taken up, signed).
     const record: SparkSendRecord = { request: bound, storedAt: this.now(), ...signed };
     await store.set(SPARK_SEND_RECORD_INDEX, namespace.slice(SPARK_SEND_RECORD_INDEX.length + 1), true);
+    // A record marked signed is never replaced or downgraded: read right before the write, after every await of the
+    // caller (another call of the same request id may have signed meanwhile). This call ends as signed instead.
+    if ((await store.get<SparkSendRecord>(namespace, clientRequestId))?.signedAt !== undefined) {
+      throw new SparkSendSignedError();
+    }
     await store.set(namespace, clientRequestId, record);
+  }
+
+  /** The stored record of `clientRequestId` in this wallet's namespace, if any. */
+  private async storedRecord(clientRequestId: string | null | undefined): Promise<SparkSendRecord | undefined> {
+    const store = this.options.sendRecords;
+    const namespace = this.recordNamespace();
+    if (!store || !namespace || typeof clientRequestId !== 'string') return undefined;
+    return store.get<SparkSendRecord>(namespace, clientRequestId);
   }
 
   /**
@@ -1287,14 +1261,22 @@ export class SparkDeviceSession implements SparkWalletSession {
   /**
    * The user declines a prepared send that is not signed, for example one of {@link sends} after a reload: it is
    * closed as refused with `user-declined` (`POST send/:id/refusal`) and nothing more is signed for it here.
-   * wallet-api refuses this for a send that is not `prepared` (409 `SparkRequestClosed`).
+   * wallet-api refuses this for a send that is not `prepared` (409 `SparkRequestClosed`). A send this device signed a
+   * package of (in this session, also in a call still running, or by its stored record) is never declined: it ends
+   * with {@link SparkSendSignedError} before anything is changed, keeps its binding and its record, and may complete.
    */
   async declineSend(id: string): Promise<WalletSparkSend> {
+    // Checked and unbound in one synchronous step, before any await: a decline that comes while a call of the send is
+    // about to sign it ends that call's yes (`spark-send-unconfirmed`), and one that comes after the mark is refused.
+    if (this.signedSends.has(id)) throw new SparkSendSignedError();
     this.unbind(id);
+    if (await this.signedByDevice(id)) throw new SparkSendSignedError();
     const row = await this.stored(id, () =>
       this.options.api.sparkRefuseSend(id, { code: 'user-declined' }, this.options.token),
     );
-    await this.dropRecord(row.clientRequestId);
+    // A record marked signed stays, whatever wallet-api answered: it keeps the payment from being signed again.
+    if ((await this.storedRecord(row.clientRequestId))?.signedAt === undefined)
+      await this.dropRecord(row.clientRequestId);
     return row;
   }
 
@@ -1384,7 +1366,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     const { api, token } = this.options;
     const progress = (stage: SparkSendStage, sendId?: string) =>
       options.onProgress?.({ stage, clientRequestId: intent.clientRequestId, ...(sendId ? { sendId } : {}) });
-    const check = { network: this.network, ...this.ssp() };
+    const check = { network: this.network };
 
     // What the user started is kept on this device, so a send taken up again is bound to it, not to wallet-api's row.
     await this.keepRecord(intent.clientRequestId, request);
@@ -1411,10 +1393,15 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (lnurl) checkSparkLnurlStillValid(lnurl, this.now());
     };
     let signedTransfer = false;
+    /** This call set the signed mark of the send (it alone can: `refuseSignedHere`), whether or not it then signed. */
+    let markedHere = false;
     let renewals = 0;
     /** The amount and fee the user said yes to; only a package with exactly these is signed. */
     let confirmed: ConfirmedSend | undefined;
     const renew = async (): Promise<WalletSparkSend> => {
+      // A send this device signed a package of (another call of the same request id, or a stored record) is never
+      // renewed: it is only followed. This call ends as signed, and the send keeps its binding.
+      if (await this.signedByDevice(row.id)) throw new SparkSendSignedError();
       if (renewals >= SPARK_SEND_MAX_RENEWALS) {
         throw new WalletError('spark-send-expired', 'The send ran out before it was confirmed and signed');
       }
@@ -1711,6 +1698,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         // The yes is used up here, in the same synchronous step as its check and before any await: a second call of
         // this send (the same request id sent twice at once) finds it used and signs nothing.
         this.markSignedNow(intent.clientRequestId, row.id);
+        markedHere = true;
         await this.refuseSignedRecord(row.id);
         // The record of the key ring the user confirmed the send for, not of one started meanwhile.
         this.requireSameKeys(keys);
@@ -1752,8 +1740,15 @@ export class SparkDeviceSession implements SparkWalletSession {
       // transfer is signed stays bound even if posting the signature failed: wallet-api may have stored it.
       // A send this device signed a package of (in another payment) keeps its binding and is not refused: its refunds
       // still need their FROST shares, and it may complete.
-      if (!signedTransfer && !(error instanceof SparkSendSignedError)) {
-        this.unbind(row.id);
+      // Whatever this call ran into, a send this device signed a package of in another call (the same request id sent
+      // twice at once), or by a stored record, is neither unbound nor refused here (`unbind` checks the mark of this
+      // session too): read again now, after every await of this call. When the records cannot be read it counts as
+      // signed.
+      // Only the call that set the mark and signed nothing (the mark could not be stored, the signer failed) closes its
+      // own send; no other call can have signed it then.
+      const signedElsewhere = !markedHere && (await this.signedByDevice(row.id).catch(() => true));
+      if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
+        this.unbind(row.id, markedHere);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
@@ -1789,6 +1784,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    * `send` and the request id of its payment intent; the new package is checked and confirmed there.
    */
   async renewSend(id: string): Promise<WalletSparkSend> {
+    // A send this device signed a package of is never renewed: it is only followed.
+    if (await this.signedByDevice(id)) throw new SparkSendSignedError();
     return this.stored(id, () => this.options.api.sparkRenewSend(id, this.options.token));
   }
 
@@ -2141,7 +2138,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
   }
 
-  /** Closes a prepared send as refused (best effort: wallet-api expires it anyway). */
+  /**
+   * Closes a prepared send as refused (best effort: wallet-api expires it anyway). Its one caller, the end of a send
+   * call, asks it only for a send no other call and no stored record marked signed (checked there right before).
+   */
   private async refuseSend(id: string, error: unknown): Promise<void> {
     const code: WalletSparkRefusalCode =
       error instanceof SparkSendMismatchError ||
@@ -2320,7 +2320,6 @@ export class SparkDeviceSession implements SparkWalletSession {
         identityPublicKey: signer.identityPublicKey,
         now: this.now(),
         lightningAddress,
-        ...this.ssp(),
       },
     );
     // Held back while this device is still creating the request the job names: not decided yet.

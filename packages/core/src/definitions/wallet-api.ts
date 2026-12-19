@@ -755,21 +755,6 @@ export interface WalletConfig {
    */
   sparkNetwork?: WalletSparkNetwork;
   /**
-   * Only from a wallet-api of a local run (`ENVIRONMENT` `loc`) on a Spark network of its own: the service provider
-   * (SSP) of that network. No deployed wallet-api sends it, and a device accepts it only in a local build
-   * (`sparkLocalSspOf` of `@dfx.swiss/wallet`).
-   */
-  sparkLocalSsp?: { identityPublicKey: string };
-  /**
-   * Only from a wallet-api of a local run (`ENVIRONMENT` `loc`) on a Spark network of its own: the signing operators
-   * of that network and their threshold, as the sync service's SDK is configured with them (`threshold` and
-   * `signingOperators` of its `SparkConfig`). No deployed wallet-api sends it, and a device accepts it only in a
-   * local build on regtest (`sparkLocalOperatorsOf` of `@dfx.swiss/wallet`); everywhere else the device pins the
-   * operators itself. Without it a device signs no claim, transfer or Lightning receive on a local network, because
-   * the operators of such a network are not the pinned ones.
-   */
-  sparkLocalOperators?: WalletSparkLocalOperators;
-  /**
    * The feature switches of wallet-api (`walletFeatures`), each true while the feature is offered. Absent from an older
    * wallet-api. The app shows a feature only while its switch is `true` (`isWalletFeatureEnabled`).
    */
@@ -1051,16 +1036,6 @@ export interface WalletWaystoneLiveSubmit {
   paymentId: string;
   txid: string;
   status: 'queued';
-}
-
-/**
- * `sparkLocalOperators` of `GET /wallet/config`: the signing operators of a local Spark network. `threshold` is the
- * number of operators whose shares rebuild a secret; each operator has its index `id`, its FROST `identifier` (32
- * bytes as 64 lower-case hex characters) and its `identityPublicKey` (compressed, 66 lower-case hex characters).
- */
-export interface WalletSparkLocalOperators {
-  threshold: number;
-  operators: { id: number; identifier: string; identityPublicKey: string }[];
 }
 
 // --- Destination --------------------------------------------------------------------------------------------

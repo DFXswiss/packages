@@ -118,7 +118,7 @@ describe('SparkWalletStore: openSendId names a send on its way, and nothing else
     store.dispose();
   });
 
-  it.each(['spark-send-too-large', 'spark-fee-increased', 'unknown'])(
+  it.each(['spark-swap-too-large', 'spark-fee-increased', 'unknown'])(
     'is not set for %s, whose send is closed',
     async (code) => {
       const { store, session } = setup();

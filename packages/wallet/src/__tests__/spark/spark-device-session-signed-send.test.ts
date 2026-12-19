@@ -1,0 +1,287 @@
+/**
+ * A send this device signed a package of is never unbound, refused, renewed or declined from this device, whichever
+ * call asks, and its record marked signed is never replaced or downgraded (README "Sending", "One payment, one signed
+ * package"). The reproductions: two calls of one request id, the first signs and the second ends in another way; a
+ * call that started before the signature writes its record after it; `declineSend` and `renewSend` of a signed send.
+ *
+ * The tests run the real `SparkDeviceSession`; wallet-api, the SDK's signers and the record store are fakes.
+ */
+import type { WalletSparkSend } from '@dfx.swiss/core';
+import type { SparkSendDecision } from '../../index';
+import { createDefaultKeyValueStore } from '../../util/kv-store';
+import type { KeyValueStore } from '../../util/kv-store';
+import { katKeys, transferLeaf } from './fake-signers';
+import { flush, preparedSend, refundJob, SEND_1, sendJob, startSession, useFakeClock } from './session-harness';
+
+useFakeClock();
+
+const JOB = sendJob('s-1');
+const codeOf = (error: unknown) => (error as { code?: string } | undefined)?.code;
+const lost = () => Object.assign(new Error('lost'), { statusCode: 0 });
+const NAMESPACE = `spark-send-records:${Buffer.from(katKeys().sparkIdentity().publicKey).toString('hex')}`;
+
+type Harness = Awaited<ReturnType<typeof startSession>>;
+
+/** The refund of the signed package: answered only while the send keeps its binding. */
+const refund = (harness: Harness) => harness.frost(JOB, refundJob('send', 'leaf-p', { value: 1005 }));
+
+/** A record store whose next `get` (or `keys`) can be held until `release()`, and whose `keys` can fail. */
+function heldStore(inner: KeyValueStore = createDefaultKeyValueStore()) {
+  let armed: 'get' | 'keys' | undefined;
+  let failing = false;
+  let release: (() => void) | undefined;
+  const hold = async (op: 'get' | 'keys') => {
+    if (failing && op === 'keys') throw new Error('store down');
+    if (armed !== op) return;
+    armed = undefined;
+    await new Promise<void>((resolve) => (release = resolve));
+  };
+  const store: KeyValueStore = {
+    // A held read has read already: its answer is the record as it was before the hold.
+    get: async (namespace, key) => {
+      const value = await inner.get(namespace, key);
+      await hold('get');
+      return value as never;
+    },
+    set: (namespace, key, value) => inner.set(namespace, key, value),
+    delete: (namespace, key) => inner.delete(namespace, key),
+    clear: (namespace) => inner.clear(namespace),
+    keys: async (namespace) => {
+      await hold('keys');
+      return inner.keys(namespace);
+    },
+  };
+  return {
+    store,
+    inner,
+    holdNext: (op: 'get' | 'keys') => (armed = op),
+    release: () => release?.(),
+    fail: (on: boolean) => (failing = on),
+  };
+}
+
+/** A call of `send` whose `confirm` answers when the test says so. */
+function call(harness: Harness, row: WalletSparkSend) {
+  let answer!: (decision: SparkSendDecision) => void;
+  const asked = jest.fn(() => new Promise<SparkSendDecision>((resolve) => (answer = resolve)));
+  const ended: { error?: unknown; done?: boolean } = {};
+  void harness.session
+    .send(
+      {
+        destination: row.destination,
+        scanned: row.destination,
+        amountSats: 1005,
+        clientRequestId: SEND_1.clientRequestId,
+      },
+      asked,
+    )
+    .then(
+      () => (ended.done = true),
+      (error: unknown) => (ended.error = error),
+    );
+  return { asked, ended, answer: (decision: SparkSendDecision) => answer(decision) };
+}
+
+/**
+ * Two calls of one request id, both asked; the first says yes and signs (its answer is lost, so it only follows), then
+ * the second ends as `second` says.
+ */
+async function firstSignsThenSecond(second: SparkSendDecision | 'failed', records = heldStore()) {
+  const harness = await startSession({ session: { sendRecords: records.store } });
+  const { api, signers } = harness;
+  const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+  api.sparkCreateSend.mockResolvedValue(row);
+  api.sparkSignSend.mockRejectedValue(lost());
+  api.sparkSend.mockImplementation(() => new Promise(() => undefined));
+  api.sparkRenewSend.mockResolvedValue(row);
+  const first = call(harness, row);
+  const other = call(harness, row);
+  await flush();
+  expect([first.asked.mock.calls.length, other.asked.mock.calls.length]).toEqual([1, 1]);
+  first.answer(true);
+  await flush();
+  expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+  return { harness, records, first, other, row };
+}
+
+describe('two calls of one request id: the first signs, the second ends in another way', () => {
+  it.each([
+    ['the user declines it', false as SparkSendDecision],
+    ['the user asks for a current package', 'renew' as SparkSendDecision],
+  ])('neither unbinds, refuses nor renews the signed send when %s', async (_label, decision) => {
+    const { harness, other } = await firstSignsThenSecond(decision);
+    other.answer(decision);
+    await flush();
+    expect(other.ended.error).toBeDefined();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    // The send keeps its binding: the FROST shares of its refunds are still answered.
+    expect(await refund(harness)).toBe('signed');
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('neither unbinds nor refuses it when its records cannot be read at the end of the second call', async () => {
+    const records = heldStore();
+    const { harness, other } = await firstSignsThenSecond(false, records);
+    records.fail(true);
+    other.answer(false);
+    await flush();
+    expect(codeOf(other.ended.error)).toBe('spark-send-declined');
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    records.fail(false);
+    expect(await refund(harness)).toBe('signed');
+    await harness.session.disconnect();
+  });
+
+  it('refuses no send at the end of a call while the records that could name it signed cannot be read', async () => {
+    const records = heldStore();
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    harness.api.sparkCreateSend.mockResolvedValue(row);
+    const only = call(harness, row);
+    await flush();
+    records.fail(true);
+    only.answer(false);
+    await flush();
+    // The call ends with its own error; the send is left to expire at wallet-api instead of being refused.
+    expect(codeOf(only.ended.error)).toBe('spark-send-declined');
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('does not unbind it when a read of the second call answers it failed', async () => {
+    const harness = await startSession({ session: { sendRecords: createDefaultKeyValueStore() } });
+    const { api } = harness;
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    // The second call is created while the send is still being prepared, and reads it until it is not.
+    api.sparkCreateSend
+      .mockResolvedValueOnce(row)
+      .mockResolvedValueOnce({ ...row, status: 'requested', package: null });
+    api.sparkSignSend.mockRejectedValue(lost());
+    let failed = false;
+    api.sparkSend.mockImplementation(() =>
+      failed ? Promise.resolve({ ...row, status: 'failed', errorCode: 'x' }) : new Promise(() => undefined),
+    );
+    const first = call(harness, row);
+    await flush();
+    const other = call(harness, row);
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    failed = true;
+    await jest.advanceTimersByTimeAsync(1_000);
+    await flush();
+    expect(other.ended.done).toBe(true);
+    expect(api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await refund(harness)).toBe('signed');
+    await harness.session.disconnect();
+  });
+});
+
+describe('the record of a signed send', () => {
+  it('is never replaced by a call of the same request id that started before the signature', async () => {
+    const records = heldStore();
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const { api } = harness;
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    api.sparkCreateSend.mockResolvedValue(row);
+    api.sparkSignSend.mockRejectedValue(lost());
+    api.sparkSend.mockImplementation(() => new Promise(() => undefined));
+    const first = call(harness, row);
+    await flush();
+    // The second call reads the record before the first signs (not signed yet), and is held right there.
+    records.holdNext('get');
+    const other = call(harness, row);
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-1' });
+    records.release();
+    await flush();
+    // The second call ends as signed, and the record stays marked signed: after a reload it is listed as signed.
+    expect(codeOf(other.ended.error)).toBe('spark-send-signed');
+    const record = await records.inner.get<{ signedAt?: number; sendId?: string }>(NAMESPACE, SEND_1.clientRequestId);
+    expect(record?.signedAt).toEqual(expect.any(Number));
+    expect(record?.sendId).toBe('s-1');
+    expect(api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    expect(api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+
+    const reloaded = await startSession({ session: { sendRecords: records.store } });
+    reloaded.api.sparkSends.mockResolvedValue({ sends: [row] });
+    const listed = await reloaded.session.sends();
+    expect(listed.sends[0]).toMatchObject({ id: 's-1', clientRequestId: null, deviceSigned: true });
+    await reloaded.session.disconnect();
+  });
+});
+
+describe('declineSend and renewSend of a signed send', () => {
+  async function signed() {
+    const records = heldStore();
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    harness.api.sparkCreateSend.mockResolvedValue(row);
+    harness.api.sparkSignSend.mockRejectedValue(lost());
+    harness.api.sparkSend.mockImplementation(() => new Promise(() => undefined));
+    harness.api.sparkRefuseSend.mockResolvedValue({ ...row, status: 'refused' });
+    harness.api.sparkRenewSend.mockResolvedValue(row);
+    const first = call(harness, row);
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    return { harness, records, row };
+  }
+
+  it('refuses to decline it in this session: nothing is refused, unbound or forgotten', async () => {
+    const { harness, records } = await signed();
+    const error = await harness.session.declineSend('s-1').catch((failure: unknown) => failure);
+    expect(codeOf(error)).toBe('spark-send-signed');
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await refund(harness)).toBe('signed');
+    expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-1' });
+    await harness.session.disconnect();
+  });
+
+  it('refuses to renew it in this session', async () => {
+    const { harness } = await signed();
+    const error = await harness.session.renewSend('s-1').catch((failure: unknown) => failure);
+    expect(codeOf(error)).toBe('spark-send-signed');
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('refuses both after a reload, by the record of the send', async () => {
+    const { harness, records } = await signed();
+    await harness.session.disconnect();
+    const reloaded = await startSession({ session: { sendRecords: records.store } });
+    for (const run of [() => reloaded.session.declineSend('s-1'), () => reloaded.session.renewSend('s-1')]) {
+      expect(codeOf(await run().catch((failure: unknown) => failure))).toBe('spark-send-signed');
+    }
+    expect(reloaded.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(reloaded.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-1' });
+    await reloaded.session.disconnect();
+  });
+
+  it('keeps a record marked signed when another send of its request id is declined', async () => {
+    const records = heldStore();
+    // The request id signed send s-9 (taken over from another request id); wallet-api lists s-1 under it.
+    await records.inner.set(NAMESPACE, SEND_1.clientRequestId, {
+      request: { destination: 'x', amountSats: 1 },
+      storedAt: Date.now(),
+      signedAt: Date.now(),
+      sendId: 's-9',
+    });
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    harness.api.sparkRefuseSend.mockResolvedValue({ ...row, status: 'refused' });
+    await harness.session.declineSend('s-1');
+    expect(harness.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+    expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-9' });
+    await harness.session.disconnect();
+  });
+});

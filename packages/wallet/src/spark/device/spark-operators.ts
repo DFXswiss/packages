@@ -14,8 +14,7 @@ import { bytesToHex, isBytes } from '../../util/bytes';
  * those keys, and a threshold of 1 would make a single share enough.
  *
  * So the device answers such a call only when its recipients and its threshold are exactly the pinned operator set
- * of the session's network ({@link SPARK_NETWORKS}), or, in a local build on regtest only, the set wallet-api names
- * for its local network (`checkSparkLocalOperators`).
+ * of the session's network (`SPARK_NETWORKS`).
  */
 
 /** Why a request does not name the pinned operators; `undefined` from the checks below means it does. */

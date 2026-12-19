@@ -6,7 +6,7 @@
  */
 import type { WalletSparkSend, WalletSparkSignRequest } from '@dfx.swiss/core';
 import fixture from '../fixtures/derivation-v1.json';
-import { isSparkAnswerTooLarge, SparkSendTooLargeError, SparkSignOutcome } from '../../index';
+import { isSparkAnswerTooLarge, SparkSignOutcome } from '../../index';
 import { sparkClaimSigningPayload } from '../../spark/device/spark-claim-payload';
 import { SparkDeviceSession } from '../../spark/device/spark-device-session';
 import { bytesToHex, hexToBytes } from '../../util/bytes';
@@ -298,10 +298,6 @@ describe('SparkDeviceSession.send: a 413 on the posted signature is not trusted 
     expect(api.sparkSend).toHaveBeenCalled();
     expect(api.sparkSignSend).toHaveBeenCalledTimes(1);
     await session.disconnect();
-  });
-
-  it('keeps the exported error of a send too large for apps that show its code', () => {
-    expect(new SparkSendTooLargeError('s-1')).toMatchObject({ code: 'spark-send-too-large', sendId: 's-1' });
   });
 
   it('signs nothing more for that send: a repetition of the same payment intent is refused on the device', async () => {

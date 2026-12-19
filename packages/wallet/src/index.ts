@@ -26,12 +26,6 @@ export {
   checkSparkNetwork,
   sparkNetworkOf,
   sparkNetworkOfAddress,
-  SPARK_LOCAL_SSP_ENV,
-  checkSparkLocalSsp,
-  sparkLocalSspOf,
-  checkSparkLocalOperators,
-  sparkLocalOperatorsOf,
-  SPARK_MAX_OPERATORS,
 } from './config/spark-network';
 export type { SparkNetworkParams, SparkNetworkGate, SparkOperator, SparkOperatorSet } from './config/spark-network';
 
@@ -500,7 +494,6 @@ export {
   fetchSparkLnurlPayRequest,
   sparkLnurlDirectHost,
   sparkLnurlDirectRequest,
-  sparkLnurlDirectRequired,
   sparkLnurlPayRequestUrl,
   sparkLnurlServerHost,
   readSparkLnurlTarget,
@@ -586,7 +579,6 @@ export {
   forgetSparkSendRecords,
   SPARK_SEND_RECORD_KEEP_MS,
   SPARK_SEND_RECORD_MAX_MS,
-  SparkSendTooLargeError,
   SparkFeeIncreasedError,
   SparkSwapTooLargeError,
   SparkSwapChangedError,

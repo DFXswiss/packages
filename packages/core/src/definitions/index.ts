@@ -611,7 +611,6 @@ export type {
   WalletSparkIdentityPurpose,
   WalletSparkLightningAddress,
   WalletSparkJob,
-  WalletSparkLocalOperators,
   WalletSparkNetwork,
   WalletSparkPayment,
   WalletSparkPaymentDirection,

@@ -168,8 +168,7 @@ seed, and only as ciphertext (section "Imported seeds").
   identity key, 64 bytes `r || s` as 128 hex characters. These are the very bytes the `signMessage` of the Breez
   SDK's Spark signer answers for the same key and text; `spark-real-sdk.test.ts` pins that equality with the real
   SDK 0.28.3 and a known answer. So neither the login nor the proof of a session start loads the SDK's WebAssembly
-  for it, and `WalletApiAuth` has no `sparkLoader` any more; login, registration and the session sign with this one
-  function. It signs nothing but a proof (bytes that do not begin with the title line are refused,
+  for it; login, registration and the session sign with this one function. It signs nothing but a proof (bytes that do not begin with the title line are refused,
   `spark-identity-message-invalid`), and the signature is verified on the device before it is sent
   (`sparkIdentitySignatureHex`). `challenge`
   and `signature` go with the request. A proof wallet-api refuses as invalid (403 `SparkIdentityProofInvalid`: the
@@ -272,7 +271,6 @@ seed, and only as ciphertext (section "Imported seeds").
   - a send is not ended by it: a 413 on the posted signature of a package is not trusted to mean that wallet-api
     stored nothing (section "Passkey confirmation of a Spark send"), so the send is only followed, its signed mark holds
     and it is neither renewed nor refused; wallet-api ends it (`answer-too-large` below, or `expired`).
-    `SparkSendTooLargeError` (code `spark-send-too-large`) stays exported for apps that show the code.
 - **What wallet-api makes of it, for an app to show:** the size of what a device signs grows with the leaves it
   covers, and wallet-api asks a device to sign for at most 48 leaves at once. A send that cannot be signed for its
   size ends `failed` with `send.errorCode` `leaf-limit` (more than 48 leaves: no sign request was made) or
@@ -648,17 +646,9 @@ device pins the operator set per network, `SPARK_NETWORKS[network].operators` (`
 identifier, identityPublicKey }] }`), read from `defaultConfig(network).sparkConfig` of SDK 0.28.3 and compared with
 the installed SDK by the same test: three operators with threshold 2, the same for mainnet and regtest. All three
 calls are answered only for exactly that set and threshold (`checkSparkOperatorRecipients`), as sign requests and for
-the transfer the device signs for its own send (`checkSparkSend`, mismatch `operators`).
-
-A **local Spark network** (a full-stack test) runs operators of its own, whose keys exist only in that run, so they
-cannot be pinned in the client and can only come from the server, exactly as its SSP. They are accepted under the same
-condition and no other: `sparkLocalOperatorsOf(config, { env })` reads `sparkLocalOperators` of wallet-api's
-`GET /v1/wallet/config` (`{ threshold, operators: [{ id, identifier, identityPublicKey }] }`, type
-`WalletSparkLocalOperators` of `@dfx.swiss/core`), which is given to the session as `localOperators`. It is taken
-only in a `loc` build on regtest; in a DEV, STG or PRD build, on mainnet and without an environment the helpers and
-the session constructor throw `network-not-allowed` as soon as a set is named, and `invalid-network` for a malformed
-one. A local network needs the field: without it the pinned operators apply, and every claim, transfer and
-Lightning receive of the local network is refused.
+the transfer the device signs for its own send (`checkSparkSend`, mismatch `operators`). No server can name other
+operators: a network whose operators are not the pinned ones (a local one of its own) gets no claim, transfer or
+Lightning receive signed.
 
 **The message**, every field in order; every length is 8 bytes, big-endian:
 
@@ -1329,10 +1319,9 @@ the device's request after the yes compares with the invoice the sync service re
 merchant of the offer come with it. The reversed order would be no simpler there (the quote handling of the sync
 service would move to the device) and no safer.
 
-**Breaking change: `SparkLnurlDirectCheck` has no `hosts` any more.** The hosts the device asks are this package's own
-list per `env` (`SPARK_LNURL_DIRECT_HOSTS`, `SPARK_LNURL_LOCAL_HOSTS`) and the public-name rule of
-`sparkLnurlServerHost`, never a list of the app: pass `lnurlDirectCheck: { get }` and the session's `env`. A `hosts`
-field passed from plain JavaScript is ignored.
+**The hosts are the package's own.** The hosts the device asks are this package's own list per `env`
+(`SPARK_LNURL_DIRECT_HOSTS`, `SPARK_LNURL_LOCAL_HOSTS`) and the public-name rule of `sparkLnurlServerHost`, never a
+list of the app: `SparkLnurlDirectCheck` has `get` only; pass `lnurlDirectCheck: { get }` and the session's `env`.
 
 **Accepted limit of the host rule.** `sparkLnurlServerHost` judges the name only. A public name that resolves to a
 private or loopback address (for example a wildcard DNS name of an IP address) passes it: the browser then sends the
@@ -1432,15 +1421,8 @@ The Spark network is not compiled into the app: the device follows wallet-api, w
 network)`), checks a prepared package against it (`checkSparkSend(..., { network })`: mismatch `network` for a
   confirmed destination of the other network, `receiver` for a Lightning transfer to the SSP of the other network)
   and signs a leaf swap only to the SSP of its network (`decideSignRequest` with `network` in its context).
-- **A local Spark network:** a full-stack test runs operators and an SSP of its own on regtest, so its SSP is not
-  the pinned one. wallet-api of such a run (`ENVIRONMENT` `loc` only) names it in `sparkLocalSsp` of
-  `GET /v1/wallet/config`. `sparkLocalSspOf(config, { env })` reads the field; pass the result to `SparkDeviceSession`
-  as `localSspIdentityPublicKey`, and the session signs Lightning transfers and leaf swaps only to that key. It is
-  accepted only in a local build (`env` `loc`) on regtest: in a DEV, STG or PRD build, on mainnet and without an
-  environment `sparkLocalSspOf`, `checkSparkLocalSsp` and the constructor of `SparkDeviceSession` throw
-  `network-not-allowed` as soon as a key is named, also when it is the pinned one, and `invalid-network` for anything
-  but a compressed public key in lower-case hex. A config without the field, which is every deployed wallet-api,
-  answers `undefined`, and the pin of `SPARK_NETWORKS` stands. So no server can move the SSP of a deployed build.
+- **The SSP is pinned per network:** the session signs Lightning transfers and leaf swaps only to the SSP of
+  `SPARK_NETWORKS[network]`; no server can name another one.
 - **Address:** the identity key is the same on every network; only the prefix of its address differs.
   `encodeSparkAddress(publicKey, network)` and `decodeSparkAddress(address, network)` take the network (default
   mainnet; an address of the other network is refused). `WalletApiAuth` registers the Spark address of the config's

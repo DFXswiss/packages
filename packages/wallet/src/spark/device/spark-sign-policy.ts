@@ -95,11 +95,6 @@ export interface SparkSignContext {
   /** Another pinned identity of the Spark service provider than the one of {@link network}. */
   sspIdentityPublicKey?: string;
   /**
-   * Another operator set than the one pinned for {@link network}: the operators of a local Spark network, which the
-   * session accepts only in a local build on regtest (`checkSparkLocalOperators`).
-   */
-  operators?: SparkOperatorSet;
-  /**
    * The open claims of this device (`SparkClaimRule`): the signing payloads it built itself from its own
    * `prepareClaim` answers and has not signed yet, each with the job it was prepared in. `signMessage` signs exactly
    * these, in that job, and nothing else; without it `signMessage` signs nothing.
@@ -283,10 +278,10 @@ function userStatement(args: unknown[]): unknown {
 
 /**
  * The Spark signer calls that sign bytes chosen by the caller with the identity key, ECDSA over SHA-256 of the bytes,
- * which is the scheme of the identity proof (SDK 0.28.3; the same list as the proxy signer of wallet-api's sync
- * service): the bytes of each, by its arguments.
+ * which is the scheme of the identity proof and of the LNURL server (SDK 0.28.3; the same list as the proxy signer of
+ * wallet-api's sync service; wallet-api docs/lightning-address.md, section 4): the bytes of each, by its arguments.
  */
-const IDENTITY_ECDSA_BYTES: Readonly<Partial<Record<string, (args: unknown[]) => unknown>>> = {
+const CALLER_BYTES: Readonly<Partial<Record<string, (args: unknown[]) => unknown>>> = {
   signMessage: (args) => args[0],
   signAuthenticationChallenge: (args) => args[0],
   prepareStaticDepositClaim: userStatement,
@@ -343,18 +338,6 @@ function bytesOf(value: unknown): Uint8Array | undefined {
 }
 
 /**
- * The calls that sign bytes the caller chooses with the identity key, ECDSA over SHA-256, the scheme of the LNURL
- * server and of wallet-api's identity proof (wallet-api docs/lightning-address.md, section 4): the bytes of each.
- */
-const CALLER_BYTES: Readonly<Record<string, (args: unknown[]) => unknown>> = {
-  signMessage: (args) => args[0],
-  signAuthenticationChallenge: (args) => args[0],
-  prepareStaticDepositClaim: userStatement,
-  startStaticDepositRefund: userStatement,
-  startWatchtowerExitRecovery: userStatement,
-};
-
-/**
  * Refuses, under every job, caller-chosen bytes that carry the identity proof's title or are a DFX login text, and,
  * on every such call but `signMessage`, bytes that are an LNURL server message in any form, the register included: a
  * compromised sync service could otherwise pass a `transfer-from` as a session challenge and get it signed.
@@ -362,7 +345,7 @@ const CALLER_BYTES: Readonly<Record<string, (args: unknown[]) => unknown>> = {
 function refuseCallerBytes(method: string, args: unknown[]): SparkSignDecision {
   const bytes = bytesOf(CALLER_BYTES[method]?.(args));
   if (bytes === undefined) return ALLOW; // no caller bytes; the shape checks below refuse what is malformed
-  /* istanbul ignore if -- `IDENTITY_ECDSA_BYTES` refuses the proof title before; kept for the job `address` */
+  /* istanbul ignore if -- `decideSignRequest` refuses the proof title before; kept for the job `address` */
   if (isSparkIdentityProofText(bytes)) return refuse('policy', 'identity-proof');
   if (isDfxLoginText(bytes)) return refuse('policy', 'login-text');
   if (method !== 'signMessage' && isLnurlServerMessage(bytes)) return refuse('policy', 'lnurl-message');
@@ -414,7 +397,7 @@ export function decideSignRequest(request: DecodedSignRequest, context: SparkSig
   // the identity proof. Whatever else is decided about them, here or later, none ever signs bytes that contain the
   // proof title or that cannot be checked for it. The proof is signed only in the device's own flow
   // (`proveSparkIdentity`), which does not come through here.
-  const signedBytes = IDENTITY_ECDSA_BYTES[method];
+  const signedBytes = CALLER_BYTES[method];
   if (signedBytes) {
     const bytes = sparkProofBytes(signedBytes(args));
     if (!bytes) return refuse('policy', 'not-bytes');
@@ -512,16 +495,15 @@ export function decideSignRequest(request: DecodedSignRequest, context: SparkSig
 
 /**
  * Decides a request that names operators (`prepareClaim`, `prepareTransfer`, `prepareLightningReceive`) by `check`
- * against the operators it must name: those wallet-api named for a local network (`context.operators`, accepted by
- * the session only in a local build on regtest), else the pinned ones of the session's network. An unknown network
- * has none, and every such request is refused.
+ * against the operators pinned for the session's network. An unknown network has none, and every such request is
+ * refused.
  */
 function pinnedOperators(
   context: SparkSignContext,
   check: (pinned: SparkOperatorSet) => SparkOperatorMismatch | undefined,
 ): SparkSignDecision {
   const network = context.network ?? DEFAULT_SPARK_NETWORK;
-  const pinned = context.operators ?? (isSparkNetwork(network) ? SPARK_NETWORKS[network].operators : undefined);
+  const pinned = isSparkNetwork(network) ? SPARK_NETWORKS[network].operators : undefined;
   if (!pinned) return refuse('policy', 'operators');
   const mismatch = check(pinned);
   if (mismatch === undefined) return ALLOW;
