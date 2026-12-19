@@ -372,7 +372,43 @@ also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waysto
 `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
 The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
 `WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
-`WaystoneLiveErrorCode` are exported from the package root.
+`WaystoneLiveErrorCode` are exported from the package root. It never sends `stableAddress`, so a disposable address
+gets no welcome grant.
+
+`WaystoneSharedWallet({ api, keys, env, regtestEnvs, config, confirmPayment, keyType })` is the wallet's own, stable
+identity on the same shared DEV network (version `WAYSTONE_SHARED_VERSION`, `waystone-shared/v1`): one key type
+(`secp521r1`) and one P2MR address per wallet. Its key comes from the unlocked `KeyRing`'s BIP-39 seed by
+`WAYSTONE_SHARED_V1` (HKDF-SHA-512 with salt `dfx.swiss/waystone-shared/hkdf/v1` and info `regtest|secp521r1|0`, 128
+bytes, reduced to a P-521 scalar with `mapHashToField` of `@noble/curves`; vectors in
+`src/__tests__/fixtures/waystone-shared-v1.json`, frozen like the other derivations), so the address is the same after a
+lock and unlock, a reload and a recovery of the same wallet, differs from wallet to wallet, and is independent of every
+key of the ring's chains. The secret key exists only while a payment is signed and is wiped right after; the object keeps
+the public key, the address and the ring. It refuses to be made outside `WAYSTONE_SHARED_ENVS` (`dev` only) or where
+regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the switch `waystoneRegtest` is off
+(`waystone-feature-disabled`), for another key type (`waystone-shared-key-type`), without `api` or `confirmPayment`
+(`waystone-request-failed`) and for a wiped ring (`waystone-shared-locked`). Once the ring is wiped (the lock) or after
+`dispose()` every call fails with `waystone-shared-locked`.
+
+- `address()` registers the address with `stableAddress: true` (wallet-api creates a new account's once-only welcome
+  grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
+  on every open of the wallet;
+- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
+- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
+  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
+  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
+  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+  `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
+  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
+  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
+  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
+  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
+  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
+confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
+  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
+  `waystone-shared-txid-mismatch`. There is no faucet call.
+
+Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
+`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
 
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
