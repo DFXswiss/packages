@@ -101,6 +101,8 @@ import {
   WalletSparkSend,
   WalletSparkSendSignatureRequest,
   WalletSparkSignRequests,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
@@ -750,6 +752,17 @@ export class WalletApi {
   }
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
+
+  /**
+   * `POST /wallet/spark/identity-challenge`: a challenge whose message the device signs with its Spark identity key,
+   * for `upsertAddress` of a `spark` address (purpose `address`).
+   */
+  async sparkIdentityChallenge(
+    request: WalletSparkIdentityChallengeRequest,
+    token?: string,
+  ): Promise<WalletSparkIdentityChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.sparkIdentityChallenge, method: 'POST', data: request }, token);
+  }
 
   async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
     return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
