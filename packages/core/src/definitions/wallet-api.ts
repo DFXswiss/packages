@@ -102,6 +102,7 @@ export const WalletApiUrl = {
   importedSeedDelete: (id: string) => `wallet/imported-seeds/${walletSegment(id)}/delete`,
   importedSeedSlotDelete: (id: string, slotId: string) =>
     `wallet/imported-seeds/${walletSegment(id)}/slots/${walletSegment(slotId)}/delete`,
+  sparkIdentityChallenge: 'wallet/spark/identity-challenge',
   sparkSession: 'wallet/spark/session',
   sparkState: 'wallet/spark/state',
   sparkSignRequests: 'wallet/spark/sign-requests',
@@ -244,6 +245,8 @@ export type WalletApiErrorCode =
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
   | 'SparkIdentityMismatch'
+  | 'SparkIdentityProofRequired'
+  | 'SparkIdentityProofInvalid'
   | 'SparkSessionRequired'
   | 'SparkRequestNotFound'
   | 'SparkRequestClosed'
@@ -629,8 +632,13 @@ export interface WalletCredential {
 
 // --- Addresses ----------------------------------------------------------------------------------------------
 
-/** `PUT /wallet/addresses` (bearer); refused when the chain's family is off in `GET /wallet/config`. */
-export interface WalletUpsertAddressRequest {
+/**
+ * `PUT /wallet/addresses` (bearer); refused when the chain's family is off in `GET /wallet/config`. A `spark` address
+ * is stored only with the proof that the device holds its identity key ({@link WalletSparkIdentityProof} for purpose
+ * `address`): 400 `SparkIdentityProofRequired` without `challenge` or `signature`, 403 `SparkIdentityProofInvalid` for
+ * a proof that does not hold. Other chains take neither field.
+ */
+export interface WalletUpsertAddressRequest extends Partial<WalletSparkIdentityProof> {
   chain: WalletChainId;
   /** 1..512 characters. */
   address: string;
@@ -2684,6 +2692,49 @@ export interface WalletUltraSubmitRequest {
 // SDK values inside `request.args`, `answer`, `package` and `signature` are JSON with two tagged forms: a byte array
 // (`Uint8Array`) is `{ "$bytes": "<lower-case hex>" }`, a `bigint` is `{ "$bigint": "<decimal>" }`. The SDK's
 // `number[]` byte fields stay plain arrays.
+
+/** What a Spark identity proof is for: storing the Spark address, or starting a device session. */
+export type WalletSparkIdentityPurpose = 'address' | 'session';
+
+/**
+ * `POST /wallet/spark/identity-challenge` (bearer, 201): asks for a challenge the device signs to prove that it holds
+ * the key of a Spark identity (wallet-api docs/spark-spike.md, section 9). Needed before `PUT /wallet/addresses` with
+ * chain `spark` (purpose `address`).
+ */
+export interface WalletSparkIdentityChallengeRequest {
+  /** The compressed identity public key the device will prove (33 bytes, hex). */
+  identityPublicKey: string;
+  purpose: WalletSparkIdentityPurpose;
+}
+
+/**
+ * Answer of `POST /wallet/spark/identity-challenge`. An account has one challenge per purpose; a new one replaces the
+ * old one. A challenge is valid for 120 s and can be used once, also when the proof fails.
+ */
+export interface WalletSparkIdentityChallenge {
+  purpose: WalletSparkIdentityPurpose | string;
+  /** In lower-case hex. */
+  identityPublicKey: string;
+  /** 32 random bytes, hex. */
+  challenge: string;
+  /**
+   * The text to sign: five lines joined with `\n`, without a final line end: the title `DFX wallet: prove Spark
+   * identity`, `purpose: …`, `account: <wallet account id>`, `identity: …`, `challenge: …`. The device signs it only
+   * after it found every value to be its own.
+   */
+  message: string;
+  /** ISO 8601. */
+  expiresAt: string;
+}
+
+/**
+ * The proof of a Spark identity: the challenge and the identity key's signature of its message (ECDSA secp256k1 over
+ * SHA-256 of the UTF-8 text, 64 bytes `r || s` as 128 hex characters), sent in the body of `PUT /wallet/addresses`.
+ */
+export interface WalletSparkIdentityProof {
+  challenge: string;
+  signature: string;
+}
 
 /** `PUT /wallet/spark/session` (bearer): starts or renews the device session. */
 export interface WalletSparkStartSessionRequest {

@@ -713,6 +713,19 @@ describe('WalletApi Spark', () => {
     const api = new WalletApi(mock);
     api.setSessionToken('stored');
 
+    await api.sparkIdentityChallenge({ identityPublicKey: '02ab', purpose: 'address' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/spark/identity-challenge',
+      method: 'POST',
+      data: { identityPublicKey: '02ab', purpose: 'address' },
+      token: 'stored',
+    });
+    // A Spark address carries the proof in the body of PUT /wallet/addresses; other chains send neither field.
+    await api.upsertAddress({ chain: 'spark', address: 'spark1x', challenge: 'ab', signature: 'cd' }, 't');
+    expect(lastCall(mock)).toMatchObject({
+      method: 'PUT',
+      data: { chain: 'spark', address: 'spark1x', challenge: 'ab', signature: 'cd' },
+    });
     await api.sparkStartSession({ identityPublicKey: '02ab' });
     expect(lastCall(mock)).toEqual({
       url: 'wallet/spark/session',

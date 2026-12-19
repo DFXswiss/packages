@@ -31,7 +31,12 @@ import type {
 } from '../passkey/ceremonies';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { SlotKey, deriveSlotKey } from '../encrypted-secret/encrypted-secret';
-import { base64UrlDecode, base64UrlEncode, equalBytes, wipeBytes } from '../util/bytes';
+import {
+  proveSparkIdentity,
+  signSparkIdentityProof,
+  withSparkIdentityProof,
+} from '../spark/device/spark-identity-proof';
+import { base64UrlDecode, base64UrlEncode, bytesToHex, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
@@ -189,7 +194,7 @@ export class WalletApiAuth {
         return { ...session, credentialId, families, keys, state: 'seed-mismatch', addresses: stored };
       }
     }
-    const sync = await this.trySync(session.token, keys, families, stored);
+    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
     this.cacheCredential(created.credentialId, keys, families);
     return { ...session, credentialId, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
@@ -242,7 +247,7 @@ export class WalletApiAuth {
     if (this.foreignAddress(stored, keys)) {
       return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
     }
-    const sync = await this.trySync(session.token, keys, families, stored);
+    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
     return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
@@ -280,8 +285,16 @@ export class WalletApiAuth {
    * `GET /wallet/config` enables, never turn a family on. The account's addresses are always read from wallet-api
    * first and, as in {@link login}, a stored address of another seed (any family, any Bitcoin network) throws a
    * `seed-mismatch` `WalletError` before anything is registered. A disabled family is derived only for that check.
+   * `accountId` is the wallet account of the session (`accountId` of the login or registration answer); a Spark
+   * address is stored only with it, because the proof of the Spark identity names the account
+   * (`spark-account-missing` otherwise). Without the spark family it is not used.
    */
-  async syncAddresses(token: string, keys: KeyRing, families?: WalletFamilies): Promise<WalletAddress[]> {
+  async syncAddresses(
+    token: string,
+    keys: KeyRing,
+    families?: WalletFamilies,
+    accountId?: string,
+  ): Promise<WalletAddress[]> {
     const configured = await this.families();
     const enabled: WalletFamilies = families
       ? {
@@ -295,7 +308,7 @@ export class WalletApiAuth {
       throw new WalletError('seed-mismatch', 'wallet-api holds an address of another seed for this account');
     }
     const result = [...current];
-    await this.upsertMissing(token, keys, enabled, result);
+    await this.upsertMissing(token, keys, enabled, result, accountId);
     return result;
   }
 
@@ -573,10 +586,11 @@ export class WalletApiAuth {
     keys: KeyRing,
     families: WalletFamilies,
     stored: WalletAddress[],
+    accountId: string | undefined,
   ): Promise<{ addresses: WalletAddress[]; addressSyncError?: unknown }> {
     const progress = [...stored];
     try {
-      await this.upsertMissing(token, keys, families, progress);
+      await this.upsertMissing(token, keys, families, progress, accountId);
       return { addresses: progress };
     } catch (addressSyncError) {
       // A failed upsert may still have been stored (lost answer): re-read the server state. If that fails too,
@@ -596,10 +610,14 @@ export class WalletApiAuth {
     keys: KeyRing,
     enabled: WalletFamilies,
     result: WalletAddress[],
+    accountId: string | undefined,
   ): Promise<void> {
     for (const wanted of this.localAddresses(keys, enabled)) {
       if (result.some((entry) => sameAddress(entry, wanted))) continue;
-      const saved = await this.deps.api.upsertAddress(wanted, token);
+      const saved =
+        wanted.chain === 'spark'
+          ? await this.upsertSparkAddress(wanted, token, keys, accountId)
+          : await this.deps.api.upsertAddress(wanted, token);
       const index = result.findIndex((entry) => entry.chain === wanted.chain);
       const record: WalletAddress =
         saved && typeof saved === 'object' && typeof saved.address === 'string'
@@ -608,6 +626,36 @@ export class WalletApiAuth {
       if (index >= 0) result[index] = record;
       else result.push(record);
     }
+  }
+
+  /**
+   * Stores the Spark address with the proof that this device holds its identity key (wallet-api docs/spark-spike.md,
+   * section 9): a challenge for this account and the purpose `address`, signed with the identity key of the key ring
+   * (`signSparkIdentityProof`). Nothing of the Breez SDK is loaded for it and nothing but wallet-api is called. A
+   * proof wallet-api refuses as invalid is repeated once with a fresh challenge. Every failure, also a missing
+   * account id (`spark-account-missing`) or a challenge that is not this device's
+   * (`spark-identity-challenge-invalid`), is the `addressSyncError` of the flow; the session stays valid.
+   */
+  private async upsertSparkAddress(
+    wanted: WalletUpsertAddressRequest,
+    token: string,
+    keys: KeyRing,
+    accountId: string | undefined,
+  ): Promise<WalletAddress> {
+    const { api } = this.deps;
+    const identityPublicKey = bytesToHex(keys.sparkIdentity().publicKey);
+    return withSparkIdentityProof(
+      () =>
+        proveSparkIdentity({
+          api,
+          token,
+          accountId,
+          identityPublicKey,
+          purpose: 'address',
+          sign: (message) => signSparkIdentityProof(keys, message),
+        }),
+      (proof) => api.upsertAddress({ ...wanted, ...proof }, token),
+    );
   }
 
   private localAddresses(keys: KeyRing, families: WalletFamilies): WalletUpsertAddressRequest[] {

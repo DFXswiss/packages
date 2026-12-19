@@ -86,6 +86,7 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
     const spark = requestMethods().filter((name) => name.startsWith('spark'));
     expect(spark.sort()).toEqual(
       [
+        'sparkIdentityChallenge',
         'sparkStartSession',
         'sparkEndSession',
         'sparkState',
