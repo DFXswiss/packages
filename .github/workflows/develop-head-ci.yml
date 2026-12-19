@@ -1,9 +1,13 @@
 # Gives the head of develop its PR CI run when no event started one.
-# The release pull request develop -> main is opened with GITHUB_TOKEN and starts no pull_request run, so its required
-# check `Lint, build and test` comes from the PR CI run on the head of develop. Commits that publish.yaml pushes with
-# GITHUB_TOKEN (the release commit, the sync commit) start no push run. This scheduled workflow dispatches PR CI for
-# such a head; workflow_dispatch is the one event GITHUB_TOKEN may start. It runs on schedule or by hand, never on a
-# pull request or push, so the chain it starts is not one of the ten-minute runs.
+# PR CI runs on no pull request into main, so the release pull request develop -> main takes its required check
+# `Lint, build and test` from the PR CI run on the head of develop. Commits that publish.yaml pushes with GITHUB_TOKEN
+# start no push run. This scheduled workflow dispatches PR CI for such a head (workflow_dispatch is the one event
+# GITHUB_TOKEN may start): the sync commit of a stable release that a person started, or a head whose run is missing
+# for another reason. It does not dispatch for the beta release commit (`Publish`) that every push to
+# develop gets from publish.yaml: that commit changes only versions and changelogs of the commit before it, whose push
+# run tested the code, and a full run of it would take the push to develop over the default CI budget of 600 seconds
+# (CONTRIBUTING.md, "Default CI budget"). Before the release pull request is merged, a person runs PR CI on develop by
+# hand (workflow_dispatch) for such a head. It runs on schedule or by hand, never on a pull request or push.
 
 name: Develop head CI
 
@@ -38,6 +42,14 @@ jobs:
           runs=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$head&per_page=1" --jq .total_count)
           if [ "$runs" -gt 0 ]; then
             echo "develop $head already has $runs PR CI run(s)."
+            exit 0
+          fi
+          # The beta release commit of publish.yaml: Lerna's message `Publish` (then the list of versions), committed as
+          # DFX <info@dfx.swiss>.
+          release=$(gh api "repos/$REPO/commits/$head" \
+            --jq '(.commit.message | split("\n")[0]) == "Publish" and .commit.committer.email == "info@dfx.swiss"')
+          if [ "$release" = 'true' ]; then
+            echo "::notice::develop $head is the beta release commit of publish.yaml: no automatic PR CI run (default CI budget). Run PR CI on develop by hand before merging the release pull request."
             exit 0
           fi
           echo "develop $head has no PR CI run: dispatching one."

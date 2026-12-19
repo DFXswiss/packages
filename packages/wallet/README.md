@@ -2224,6 +2224,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
   `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
   account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
+  Once the password opened the ring, the app registers its addresses with
+  `syncAddresses(token, keys, undefined, accountId)` and the session's `accountId`, so that the Spark address carries
+  the proof of its identity as after a PRF login.
 - `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
   the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
   results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
@@ -2333,7 +2336,9 @@ loginProof, confirmPublicKey, walletName? }` and sets up the seed with `Password
     the account.
   - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
     and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
-    registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys, undefined, accountId)`, with the `accountId` of
+    the answer: while wallet-api's spark family is on, the Spark address is stored only with the proof of its identity,
+    which names the account) and uses `wallet` as before: `lock()`,
     `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
   - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
     `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with

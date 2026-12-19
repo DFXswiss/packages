@@ -2,7 +2,9 @@ import { sha256 } from '@noble/hashes/sha2';
 import type { WalletAddress, WalletApi, WalletFamilies, WalletSeedPasswordBeginResponse } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import fixture from './fixtures/derivation-v1.json';
-import { CredentialCache, PasskeyCeremonies, PasswordWallet, RP_IDS, WalletApiAuth } from '../index';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { CredentialCache, KeyRing, PasskeyCeremonies, PasswordWallet, RP_IDS, WalletApiAuth } from '../index';
+import { FAKE_CHALLENGE, identityChallenges, serverProofMessage } from './spark/fake-signers';
 import type { Argon2idFunction, CreatedPasswordPasskey, SeedAssertion, WalletEnv } from '../index';
 import type { CeremonyCredentials, CeremonyWindow } from '../passkey/ceremonies';
 import { concatBytes } from '../util/bytes';
@@ -532,6 +534,29 @@ describe('WalletApiAuth.login of a password account', () => {
 
     await expect(flow.login()).resolves.toMatchObject({ state: 'locked', addresses: [] });
     expect(api.walletSeed).not.toHaveBeenCalled();
+  });
+
+  it('stores the Spark address of the ring the password opened with the proof of its identity for the account', async () => {
+    const { api, credentials, flow } = setup();
+    api.config.mockResolvedValue({ families: { bitcoin: true, spark: true, evm: false } });
+    const challenges = identityChallenges(ACCOUNT);
+    const withChallenges = Object.assign(api, { sparkIdentityChallenge: challenges });
+    credentials.getQueue.push(fakeCredential(undefined));
+    const session = await flow.login();
+    expect(session).toMatchObject({ state: 'locked', accountId: ACCOUNT });
+    // The ring PasswordWallet.unlock returns: a seed of its own, the same key derivation as after a PRF login.
+    const ring = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+
+    await flow.syncAddresses(session.token, ring, undefined, session.accountId);
+
+    const identity = fixture.vectors[1].spark.identityPublicKey;
+    expect(challenges).toHaveBeenCalledWith({ identityPublicKey: identity, purpose: 'address' }, 'login-token');
+    const spark = withChallenges.upsertAddress.mock.calls
+      .map((call) => call[0] as { chain: string; address: string; challenge?: string; signature?: string })
+      .find((request) => request.chain === 'spark');
+    expect(spark).toMatchObject({ address: fixture.vectors[1].spark.address, challenge: FAKE_CHALLENGE });
+    const message = new TextEncoder().encode(serverProofMessage('address', ACCOUNT, identity, FAKE_CHALLENGE));
+    expect(secp256k1.verify(hexToBytes(spark!.signature!), sha256(message), hexToBytes(identity))).toBe(true);
   });
 });
 

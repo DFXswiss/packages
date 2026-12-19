@@ -50,8 +50,10 @@ export interface EmailWalletSignIn extends WalletSessionResponse {
 /**
  * Register, sign in and change the password of an e-mail account. After {@link register} or {@link login} the app
  * holds the same objects as after a passkey sign-in of a password account and `PasswordWallet.create`/`unlock`: it
- * registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`), and lock, `unlock(password)`, the device unlock,
- * imports and wallet management work on the returned {@link PasswordWallet} unchanged.
+ * registers the addresses (`WalletApiAuth.syncAddresses(token, keys, undefined, accountId)`, with the `accountId` of the
+ * answer: a Spark address is stored only with the proof of its identity, which names the account), and lock,
+ * `unlock(password)`, the device unlock, imports and wallet management work on the returned {@link PasswordWallet}
+ * unchanged.
  */
 export class EmailPasswordWallet {
   constructor(private readonly deps: EmailPasswordWalletDeps) {}

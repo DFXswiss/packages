@@ -363,7 +363,7 @@ export class WalletApiAuth {
    * `seed-mismatch` `WalletError` before anything is registered. A disabled family is derived only for that check.
    * `accountId` is the wallet account of the session (`accountId` of the login or registration answer); a Spark
    * address is stored only with it, because the proof of the Spark identity names the account
-   * (`spark-account-missing` otherwise).
+   * (`spark-account-missing` otherwise). Without the spark family it is not used.
    */
   async syncAddresses(
     token: string,
