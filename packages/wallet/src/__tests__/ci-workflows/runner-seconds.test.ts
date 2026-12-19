@@ -2,7 +2,7 @@
 // (./measured-events.ts). The tests read no GitHub API: fresh runs are evaluated with the script itself
 // (CONTRIBUTING.md, "Default CI budget").
 import { LIMIT, evaluateEvent, jobsOf, report } from '../../../../../scripts/ci-runner-seconds';
-import { MEASURED_EVENTS, MeasuredJob } from './measured-events';
+import { MEASURED_EVENT, MeasuredJob } from './measured-events';
 
 const T0 = Date.parse('2026-12-19T10:00:00Z');
 const at = (s: number) => new Date(T0 + s * 1000).toISOString().replace('.000', '');
@@ -117,24 +117,34 @@ describe('the runner-seconds of one event', () => {
   });
 });
 
-describe('the measured events of develop', () => {
-  const results = MEASURED_EVENTS.map((e) => [e, evaluateEvent(e)] as const);
-  const table = results.map(([e, r]) => [e.sha.slice(0, 7), e.yaml, r.total, r.status]);
+describe('the measured push 8e186c5 of develop', () => {
+  const r = evaluateEvent(MEASURED_EVENT);
 
-  it('totals and status per event', () => {
-    expect(table).toEqual([['d5cf258', 'before #381', 560, 'blocked']]);
+  it('counts its six jobs to 362 s, a pass', () => {
+    expect(r).toMatchObject({ total: 362, status: 'pass' });
+    expect(
+      r.runs.map((x: { workflow: string; assigned: number; seconds: number }) => [x.workflow, x.assigned, x.seconds]),
+    ).toEqual([
+      ['PR CI', 1, 291],
+      ['Publish packages', 2, 54],
+      ['Auto Release PR', 2, 14],
+      ['Main source branch', 1, 3],
+    ]);
   });
 
-  it('per run of d5cf258: the duplicate PR CI run of the release pull request and the held release head', () => {
-    const [, r] = results[0];
-    expect(r.runs.map((x) => [x.workflow, x.seconds])).toEqual([
-      ['PR CI', 198],
-      ['Publish packages', 97],
-      ['Auto Release PR', 13],
-      ['PR CI', 249],
-      ['Main source branch', 3],
-      ['PR CI', 0],
-      ['Main source branch', 0],
-    ]);
+  it('would be blocked by a held required check of the release head, not passed', () => {
+    const held = {
+      id: 1,
+      workflow: 'PR CI',
+      event: 'pull_request',
+      attempt: 1,
+      conclusion: 'action_required',
+      required: true,
+      jobs: [],
+    };
+    expect(evaluateEvent({ ...MEASURED_EVENT, runs: [...MEASURED_EVENT.runs, held] })).toMatchObject({
+      total: 362,
+      status: 'blocked',
+    });
   });
 });
