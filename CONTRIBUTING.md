@@ -54,7 +54,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
+`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -470,9 +470,17 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
-  run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
-  `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
-  and run end within 4 + 4 = 8 minutes.
+  run. `storybook.yml` (disabled on GitHub, so it starts nothing): 9 minutes; a newer push cancels
+  the older deploy instead of queueing. `auto-release-pr.yaml` queues behind its own previous run:
+  gate 1 and create 3 minutes, so wait and run end within 4 + 4 = 8 minutes. A push to `develop`
+  also updates the open release pull request into `main`: `main-from-develop.yml` runs on it, and
+  `pr.yaml` does not, because the push run above already tests the same commit.
+- Pull request event without a code change (an edit of title or text, a label other than
+  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
+  required check (GitHub shows the unevaluated name expression of a skipped job), in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
+  head's code event (opened, synchronize, reopened, a change of the base, adding or removing
+  `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
 - Comment: no workflow runs on a comment.
@@ -483,15 +491,18 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
   run it dispatches).
 
-The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
-pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
-of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
-`Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
-minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only on a pull
-request event, without a job condition, so a head created with `GITHUB_TOKEN` gets no run of it
-until a person or an App pushes to `develop` or a person closes and reopens the release pull
-request.
+`pr.yaml` runs on no pull request into `main`: the check `Lint, build and test` of the release pull
+request `develop -> main` is the result of the `pr.yaml` run on the head of `develop`, the same
+commit. Pushes with `GITHUB_TOKEN` (the beta release commit `Publish` and the sync commit of
+`Publish packages`) start no run, so `develop-head-ci.yml` checks the head of `develop` at
+minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run, except for the beta
+release commit: it only changes versions and changelogs of the commit before it, which its push run
+tested, and a second full run would take every push to `develop` over the default CI budget. Before
+merging a release whose head is such a commit, run `PR CI` on `develop` by hand
+(`workflow_dispatch`); the required check stays required. `Main only from develop` runs only on a
+pull request event, without a job condition, so a head created with `GITHUB_TOKEN` gets a run that
+waits for approval until a person or an App pushes to `develop` or a person closes and reopens the
+release pull request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow sets a read-only token at the top and gives write
@@ -533,6 +544,24 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
 manually triggered workflows. Required checks remain required even when run manually.
 
+The chains of one change per branch, with the longest job run time seen per run
+(`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
+workflows from the YAML and fails on a chain over the budget or a run without a bound):
+
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
+- Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
+- Comment on a pull request: no workflow, 0 s.
+- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `main-from-develop.yml` on
+  the release pull request 5 s, then the beta release commit of `publish.yaml` (its runs wait for approval, 0 s) and
+  the next `develop-head-ci.yml` 8 s: 496 s.
+- Push to `main`: no workflow. Pull request event of the release pull request: `main-from-develop.yml` 5 s.
+- By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`), `PR CI` on `develop` for
+  a beta release commit and the `pr.yaml` run that `develop-head-ci.yml` dispatches
+  for a head without a run (the sync commit of a stable release).
+
+A bound is the longest run seen, not a proof of a maximum. The job timeouts stop a slower run as a failure; a runner
+that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's control.
+
 ### Test and review protocol
 
 The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
@@ -541,11 +570,11 @@ applies on top of every rule above; it replaces and weakens none. This repositor
 
 - Branches `develop` and `main`, no `staging`.
 - Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
-  infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
-  has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
+  infrastructure changes and deleted files. Deviation, stated openly: the repository has no gate after Review 1;
+  `PR CI` runs on every code event of a pull request into `develop` (see "GitHub Actions"), before Review 1.
 - Heavy suites: none.
-- Release pull request `develop` -> `main`: its whole `PR CI` run. It needs no release review, no Cloudflare
-  security review and no release gate.
+- Release pull request `develop` -> `main`: the whole `PR CI` run of its head on `develop` (push, or by hand for a
+  beta release commit). It needs no release review, no Cloudflare security review and no release gate.
 
 ## Git & pull requests
 
