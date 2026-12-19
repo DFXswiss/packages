@@ -25,14 +25,22 @@ type Harness = Awaited<ReturnType<typeof startSession>>;
 /** The refund of the signed package: answered only while the send keeps its binding. */
 const refund = (harness: Harness) => harness.frost(JOB, refundJob('send', 'leaf-p', { value: 1005 }));
 
-/** A record store whose next `get` (or `keys`) can be held until `release()`, and whose `keys` can fail. */
+/**
+ * A record store whose next `get` (or `keys`) can be held until `release()`, after `skip` such calls pass, and whose
+ * `keys` can fail.
+ */
 function heldStore(inner: KeyValueStore = createDefaultKeyValueStore()) {
   let armed: 'get' | 'keys' | undefined;
+  let skipping = 0;
   let failing = false;
   let release: (() => void) | undefined;
   const hold = async (op: 'get' | 'keys') => {
     if (failing && op === 'keys') throw new Error('store down');
     if (armed !== op) return;
+    if (skipping > 0) {
+      skipping--;
+      return;
+    }
     armed = undefined;
     await new Promise<void>((resolve) => (release = resolve));
   };
@@ -54,7 +62,10 @@ function heldStore(inner: KeyValueStore = createDefaultKeyValueStore()) {
   return {
     store,
     inner,
-    holdNext: (op: 'get' | 'keys') => (armed = op),
+    holdNext: (op: 'get' | 'keys', skip = 0) => {
+      armed = op;
+      skipping = skip;
+    },
     release: () => release?.(),
     fail: (on: boolean) => (failing = on),
   };
@@ -214,6 +225,41 @@ describe('the record of a signed send', () => {
     reloaded.api.sparkSends.mockResolvedValue({ sends: [row] });
     const listed = await reloaded.session.sends();
     expect(listed.sends[0]).toMatchObject({ id: 's-1', clientRequestId: null, deviceSigned: true });
+    await reloaded.session.disconnect();
+  });
+
+  it('is never replaced by a call whose own re-read before its write saw the record unsigned', async () => {
+    const records = heldStore();
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const { api } = harness;
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    api.sparkCreateSend.mockResolvedValue(row);
+    api.sparkSignSend.mockRejectedValue(lost());
+    api.sparkSend.mockImplementation(() => new Promise(() => undefined));
+    const first = call(harness, row);
+    await flush();
+    // The second call passes its first read (`send` refuses a signed request) and is held in the read its record
+    // write makes right before the write: it has read the record unsigned.
+    records.holdNext('get', 1);
+    const other = call(harness, row);
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-1' });
+    records.release();
+    await flush();
+    expect(codeOf(other.ended.error)).toBe('spark-send-signed');
+    const record = await records.inner.get<{ signedAt?: number; sendId?: string }>(NAMESPACE, SEND_1.clientRequestId);
+    expect(record?.signedAt).toEqual(expect.any(Number));
+    expect(record?.sendId).toBe('s-1');
+    expect(api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+
+    // After a reload the send is listed as signed by this device, so it is never taken up and signed again.
+    const reloaded = await startSession({ session: { sendRecords: records.store } });
+    reloaded.api.sparkSends.mockResolvedValue({ sends: [row] });
+    expect((await reloaded.session.sends()).sends[0]).toMatchObject({ clientRequestId: null, deviceSigned: true });
     await reloaded.session.disconnect();
   });
 });

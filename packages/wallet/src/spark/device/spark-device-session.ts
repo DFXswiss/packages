@@ -1165,6 +1165,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     if ((await store.get<SparkSendRecord>(namespace, clientRequestId))?.signedAt !== undefined) {
       throw new SparkSendSignedError();
     }
+    // The read above is no lock: a call of this session that signs meanwhile writes its signed record after it. That
+    // call marks the request signed (`markSignedNow`) before it writes, so the mark is checked here, synchronously and
+    // with no await before the write starts: an unsigned record never replaces the signed one of this session.
+    if (signed === undefined && this.signedRequests.has(clientRequestId)) throw new SparkSendSignedError();
     await store.set(namespace, clientRequestId, record);
   }
 
