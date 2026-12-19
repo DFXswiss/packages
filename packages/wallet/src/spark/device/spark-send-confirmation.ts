@@ -13,7 +13,8 @@ import { WalletError } from '../../util/errors';
  *
  * 1. **Bound to the send the user is shown.** The challenge of `POST spark/send/:id/confirm/begin` is 32 random bytes
  *    and {@link sparkSendConfirmationDigest} of the send: its id, request id, destination, amount, fee and leaf swap.
- *    The device computes the digest from what it shows and confirms no other challenge.
+ *    The device computes the digest from what it shows and confirms no other challenge: a send whose stored destination
+ *    is not the destination the device shows (`checkSparkStoredDestination`) is refused before a challenge is fetched.
  * 2. **The prompt starts in the click.** Safari opens a passkey prompt only inside the user's gesture, so the challenge
  *    is fetched before the confirm step is offered, and the click calls one synchronous function that has called
  *    `navigator.credentials.get` when it returns ({@link SparkSendApproval.approve}).
@@ -36,7 +37,10 @@ export interface ConfirmableSparkSend {
   id: string;
   /** The request id of the payment intent, or null without one. */
   clientRequestId: string | null;
-  /** The destination as the send stores it (an invoice in lower case, or the Spark address). */
+  /**
+   * The destination as the send stores it (an invoice in lower case, or the Spark address), once the device checked
+   * that it is the destination it shows.
+   */
   destination: string;
   amountSat: number;
   feeSat: number;

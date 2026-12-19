@@ -191,7 +191,10 @@ seed, and only as ciphertext (section "Imported seeds").
   that follows, which may be the one of another key ring (`connect(otherKeys)` on the same object): after a
   `disconnect`, a new `connect` or a pause, a sign request of an earlier `receive` or `send` job is refused with
   `policy`. A `send()` or `receive()` call that is still running when the session is started for another key ring
-  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet; after a pause
+  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet: a send checks
+  the key ring again directly before the user's yes binds it (for a leaf swap and for a package) and directly before
+  its package is signed, after every request in between, so neither a swap nor a package is signed by the signer of
+  another key ring; after a pause
   with the same key ring a send that waits for the user goes on, and the user's yes binds it then. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
   `disconnect()` when the wallet locks; otherwise the session notices the wiped key ring at its next round.
 - **Policy (spike 6.2):** every sign request names the job of the sync service that caused it. The device signs

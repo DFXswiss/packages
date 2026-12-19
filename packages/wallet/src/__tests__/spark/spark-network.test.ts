@@ -547,9 +547,11 @@ describe('SparkDeviceSession on a network', () => {
       feeSat,
       target,
     };
+    // The destination as wallet-api stores it: the invoice of a Lightning payment, the address of a Spark send.
+    const lightning = (target as { type?: unknown; bolt11?: string } | null)?.type === 'lightning';
     return withSignContext({
       id: 's-1',
-      destination: ADDRESS[network],
+      destination: lightning ? (target as { bolt11: string }).bolt11.toLowerCase() : ADDRESS[network],
       amountSats: amountSat,
       status,
       package: ready ? pkg : null,

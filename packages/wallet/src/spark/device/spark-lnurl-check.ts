@@ -215,13 +215,14 @@ export function checkSparkLnurlSend(
 // --- The direct check (owner decision D1 of 17.12.: yes) --------------------------------------------------------
 
 /**
- * The direct check of wallet-api docs/spark-scan-to-pay.md, section 3: after the user confirmed and before it signs,
- * the device asks the DFX API itself for the invoice of the scanned link and requires exactly the invoice it is about
- * to pay. It is the only check that catches an invoice the sync service made itself with the genuine amount and
- * metadata. It is the second exception to rule 8 of wallet-api's REVIEW.md (owner decision D1). This package sends
- * nothing itself: the app passes `get` (its `fetch`); the hosts are the package's own list per environment
- * ({@link SPARK_LNURL_DIRECT_HOSTS}), never a host of a server's answer. For an OpenCryptoPay link the check is on by
- * default: without `get` such a payment is refused before the signature.
+ * The direct check of wallet-api docs/spark-scan-to-pay.md, section 3: after the user confirmed, before a confirmed
+ * leaf swap and again before the package is signed, the device asks the DFX API itself for the invoice of the scanned
+ * link and requires exactly the invoice it is about to pay. It is the only check that catches an invoice the sync
+ * service made itself with the genuine amount and metadata. It is the second exception to rule 8 of wallet-api's
+ * REVIEW.md (owner decision D1). This package sends nothing itself: the app passes `get` (its `fetch`); the hosts are
+ * the package's own list per environment ({@link SPARK_LNURL_DIRECT_HOSTS}), never a host of a server's answer. The
+ * check is required for every lookup, whatever its kind ({@link sparkLnurlDirectRequired}): without `get` a send of a
+ * lookup is refused with `spark-lnurl-unreachable` before the send is created, so nothing is created, asked or signed.
  */
 export interface SparkLnurlDirectCheck {
   /** Sends one GET to `url` and answers its JSON; throws when no JSON answer came (a network error, CORS, a 4xx). */

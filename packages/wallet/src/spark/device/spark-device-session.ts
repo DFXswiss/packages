@@ -81,6 +81,7 @@ import {
   byteArrayHex,
   checkSparkFiatQuote,
   checkSparkSend,
+  checkSparkStoredDestination,
   checkSparkSwapSend,
   confirmedAmountSats,
   fiatAmountCents,
@@ -1202,17 +1203,32 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * Marks the send of `clientRequestId` as signed by this device, before the package is signed: in this session, and
-   * in its record (persisted; written again when it went meanwhile). From then on it is never taken up again as a send
-   * (`spark-send-signed`).
+   * Refuses, synchronously, a send this session marked as signed already, by its request id or its send id
+   * ({@link SparkSendSignedError}: the send keeps its binding, so the package that is signed may still complete).
    */
-  private async markSigned(clientRequestId: string, request: SparkSendRequest, sendId: string): Promise<void> {
+  private refuseSignedHere(clientRequestId: string, sendId: string): void {
+    if (this.signedRequests.has(clientRequestId) || this.signedSends.has(sendId)) throw new SparkSendSignedError();
+  }
+
+  /**
+   * Marks the send of `clientRequestId` as signed by this device in this session, before the package is signed, and
+   * uses the yes of the send up: synchronous, so no other call of this send passes its checks in between. From then on
+   * it is never taken up again as a send (`spark-send-signed`); the caller persists the mark in its record
+   * (`keepRecord` with `signedAt`) before the signature.
+   */
+  private markSignedNow(clientRequestId: string, sendId: string): void {
     this.signedRequests.add(clientRequestId);
     this.signedSends.add(sendId);
     // The yes of this send is used up by this package: nothing else of the send is signed on it.
     const bound = this.boundSends.get(sendId);
     if (bound?.confirmed) bound.packageSigned = true;
-    await this.keepRecord(clientRequestId, request, { signedAt: this.now(), sendId });
+  }
+
+  /** Refuses the send `sendId` when a stored record names it as signed, under any request id. */
+  private async refuseSignedRecord(sendId: string): Promise<void> {
+    for (const record of (await this.recordIds()).values()) {
+      if (record.signedAt !== undefined && record.sendId === sendId) throw new SparkSendSignedError();
+    }
   }
 
   /** The send ids this device signed a package of: in this session, and in every record marked signed. */
@@ -1414,14 +1430,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     type Shown = { amountSat: number; feeSat: number; swapSats: number | null };
     /**
      * The passkey step of what the user is shown: the challenge wallet-api binds to exactly this send, its amount, fee
-     * and leaf swap, fetched and checked now (none without `confirmTransaction` or while the feature is off).
+     * and leaf swap, fetched and checked now (none without `confirmTransaction` or while the feature is off). A send
+     * whose stored destination is not the destination the user is shown is refused before anything is asked, so the
+     * confirmation is bound to exactly what the device shows.
      */
-    const approvalOf = (shown: Shown): Promise<SparkSendApproval> => {
+    const approvalOf = async (shown: Shown): Promise<SparkSendApproval> => {
       const sendId = row.id;
       const send: ConfirmableSparkSend = {
         id: sendId,
         clientRequestId: row.clientRequestId ?? null,
-        destination: row.destination,
+        destination: checkSparkStoredDestination(destination, row.destination),
         ...shown,
       };
       return SparkSendApproval.open(this.options.confirmTransaction, send, {
@@ -1544,6 +1562,9 @@ export class SparkDeviceSession implements SparkWalletSession {
           // A send this device signed a package of before is never confirmed again, whichever payment says yes.
           await this.refuseSignedSend(row.id);
           confirmed = { amountSat, feeSat, swap: true };
+          // Checked again directly before the binding, after every await above: a session started for another key ring
+          // meanwhile never gets this yes, so no sign request of the swap is answered with its signer.
+          this.requireSameKeys(keys);
           // Bound from the yes on, for one swap of exactly the value shown and one package of exactly this total.
           remember(this.boundSends, row.id, {
             confirmed: true,
@@ -1639,6 +1660,8 @@ export class SparkDeviceSession implements SparkWalletSession {
             // A send this device signed a package of before is never confirmed again, whichever payment says yes.
             await this.refuseSignedSend(row.id);
             const totalSats = pkg.amountSat + pkg.feeSat;
+            // Checked again directly before the binding, after the awaits above.
+            this.requireSameKeys(keys);
             remember(this.boundSends, row.id, { confirmed: true, totalSats, swapped: false });
           }
           // wallet-api takes the user's confirmation of this package before anything is signed: with the assertion
@@ -1678,14 +1701,26 @@ export class SparkDeviceSession implements SparkWalletSession {
           checkSparkLnurlStillValid(lookup, this.now());
         }
         progress('signing', row.id);
-        const signer = this.requireRunning();
+        this.requireRunning();
+        // A send this session marked as signed meanwhile (another call of the same request id) is only refused here:
+        // the package of the other call keeps its binding.
+        this.refuseSignedHere(intent.clientRequestId, row.id);
         // No package is signed without a yes of the user that stands: not for a send declined meanwhile, and not for
         // one whose yes went into a signature before.
         this.requireConfirmed(row.id);
-        await this.refuseSignedSend(row.id);
+        // The yes is used up here, in the same synchronous step as its check and before any await: a second call of
+        // this send (the same request id sent twice at once) finds it used and signs nothing.
+        this.markSignedNow(intent.clientRequestId, row.id);
+        await this.refuseSignedRecord(row.id);
+        // The record of the key ring the user confirmed the send for, not of one started meanwhile.
+        this.requireSameKeys(keys);
         // Persisted before the package is signed: whatever wallet-api answers or lists later, this payment is never
         // signed again as a new send, only followed. A store that fails here ends the send unsigned.
-        await this.markSigned(intent.clientRequestId, request, row.id);
+        await this.keepRecord(intent.clientRequestId, request, { signedAt: this.now(), sendId: row.id });
+        // Checked again directly before the signature, after every await above: a package is signed only with the
+        // signer of the key ring the user confirmed it for.
+        this.requireSameKeys(keys);
+        const signer = this.requireRunning();
         const signature = {
           type: 'transfer' as const,
           signed: encodeSparkJson(await signer.prepareTransfer(transfer)),

@@ -101,13 +101,29 @@ export type SparkSendMismatch =
   /** A prepared send without a package names no leaf swap the user could confirm: no value in whole sats above zero. */
   | 'swap'
   /** wallet-api answered with another send than the one the device works on (a renewal, a read, a confirmation). */
-  | 'send';
+  | 'send'
+  /** The destination the send stores is not the destination the device shows. */
+  | 'destination';
 
 /** The prepared send does not match what the user confirmed; nothing was signed. */
 export class SparkSendMismatchError extends WalletError {
   constructor(readonly mismatch: SparkSendMismatch) {
     super('spark-send-mismatch', `The prepared send does not match the confirmation (${mismatch})`);
   }
+}
+
+/**
+ * The destination a send stores at wallet-api (an invoice in lower case, or the Spark address), refused with mismatch
+ * `destination` unless it names exactly the destination the device shows: the Spark address, or the invoice in lower
+ * case without a `lightning:` prefix (bech32 is case-insensitive, so the text is compared in lower case). Answers the
+ * stored text, which the passkey confirmation of the send is bound to (`sparkSendConfirmationDigest`).
+ */
+export function checkSparkStoredDestination(destination: SparkDestination, stored: unknown): string {
+  const shown = destination.kind === 'spark' ? destination.address : destination.invoice;
+  if (typeof stored !== 'string' || stored.toLowerCase() !== shown.toLowerCase()) {
+    throw new SparkSendMismatchError('destination');
+  }
+  return stored;
 }
 
 function isSats(value: unknown): value is number {
