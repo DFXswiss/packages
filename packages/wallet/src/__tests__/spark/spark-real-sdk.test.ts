@@ -327,7 +327,7 @@ describe('device signer with the real Breez SDK Spark', () => {
 const context = { receives: new Map(), sends: new Set<string>() };
 
 /**
- * Why the device pins the operators (security review of the claim signature rule, finding 1). Shown with the real
+ * Why the device pins the operators. Shown with the real
  * signer of the installed SDK: it encrypts the key shares of a claim to whatever public keys its request names and
  * splits them with whatever threshold its request names, and it does not check the sender's signature either. In the
  * SDK those values come from its own configuration; on the device they arrive from the server, so the device compares

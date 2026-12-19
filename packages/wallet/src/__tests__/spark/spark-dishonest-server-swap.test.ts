@@ -293,8 +293,8 @@ describe('a second swap for one confirmation', () => {
     // No swap was asked for; the package is there. It is the confirmed payment, so it is signed.
     await harness.packageAfterSwap(packageAfter(1000));
     expect(signedTransfers(harness)).toEqual([['leaf-p']]);
-    // The swap of that yes is still open; it is answered once, and never twice.
-    expect(await swapOf(harness, [1000])).toBe('signed');
+    // The package used the yes up: a swap that comes after it is refused, once and again.
+    expect(await swapOf(harness, [1000])).toBe(REFUSED);
     expect(await swapOf(harness, [1000], 'leaf-x')).toBe(REFUSED);
     await harness.session.disconnect();
   });

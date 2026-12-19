@@ -89,6 +89,8 @@ async function sendLookup(
     session?: Partial<SparkDeviceSessionOptions>;
     /** Runs while wallet-api creates the send, before the user is asked. */
     onCreate?: () => void;
+    /** wallet-api's answer to the confirmation of a leaf swap. */
+    confirmed?: WalletSparkSend;
   } = {},
 ): Promise<{ harness: Harness; confirm: jest.Mock; state: { error?: unknown; result?: unknown } }> {
   const harness = await startSession({ session: options.session ?? { lnurlDirectCheck: { get: honestDfx() } } });
@@ -99,6 +101,7 @@ async function sendLookup(
     return row;
   });
   harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
+  if (options.confirmed) harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
   const confirm = jest.fn(options.decide ?? (() => true));
   const state: { error?: unknown; result?: unknown } = {};
   void harness.session
@@ -406,8 +409,11 @@ describe('the direct check (D1)', () => {
       order.push('asked');
       return { pr: lnurlInvoice() };
     });
+    const waiting = { ...lnurlSend(), package: null, signContext: null, target: null };
     const genuine = await sendLookup({
-      row: { ...lnurlSend(), package: null, signContext: null, target: null, swap: { sats: 8000, confirmedAt: null } },
+      row: { ...waiting, swap: { sats: 8000, confirmedAt: null } },
+      // wallet-api answers the confirmation with the send, its swap confirmed: the device then waits for the swap.
+      confirmed: { ...waiting, swap: { sats: 8000, confirmedAt: new Date(NOW).toISOString() } },
       session: { lnurlDirectCheck: { get } },
       decide: () => {
         order.push('yes');

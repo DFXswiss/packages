@@ -581,6 +581,11 @@ type BoundSend =
        * (a send that needed no swap): then no leaf swap is answered for it.
        */
       swapSats?: number;
+      /**
+       * The device signed the package of this send: the yes is used up. It still covers the FROST shares of that
+       * package's refunds (its job keeps its binding), but no other package, no leaf swap and no new yes.
+       */
+      packageSigned?: true;
     };
 
 /** What the user said yes to in one `send` call: the amount and the fee, and whether the yes named a leaf swap. */
@@ -1204,6 +1209,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   private async markSigned(clientRequestId: string, request: SparkSendRequest, sendId: string): Promise<void> {
     this.signedRequests.add(clientRequestId);
     this.signedSends.add(sendId);
+    // The yes of this send is used up by this package: nothing else of the send is signed on it.
+    const bound = this.boundSends.get(sendId);
+    if (bound?.confirmed) bound.packageSigned = true;
     await this.keepRecord(clientRequestId, request, { signedAt: this.now(), sendId });
   }
 
@@ -1366,6 +1374,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     await this.keepRecord(intent.clientRequestId, request);
     progress('creating');
     let row = await this.creatingRequest(() => this.createSend(destination, intent, lookup && request.lookupId));
+    /** The send this call works on: every later answer of wallet-api must name exactly it. */
+    const sendId = row.id;
+    /**
+     * An answer of wallet-api for this send (a renewal, a read, a confirmation): refused when it names another send, so
+     * no other send is ever confirmed or signed on this yes, also not one this device signed before.
+     */
+    const same = (next: WalletSparkSend): WalletSparkSend => {
+      if (next?.id !== sendId) throw new SparkSendMismatchError('send');
+      return next;
+    };
     /**
      * For a send of a scanned link: the send wallet-api prepared pays exactly the checked invoice (of the lookup, or
      * the one the device fetched itself), and neither the invoice nor the offer's quote has run out. Checked before the
@@ -1391,7 +1409,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         confirmed = undefined;
         this.unconfirm(row.id);
       }
-      return api.sparkRenewSend(row.id, token);
+      return same(await api.sparkRenewSend(row.id, token));
     };
     type Shown = { amountSat: number; feeSat: number; swapSats: number | null };
     /**
@@ -1460,7 +1478,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           if (this.now() >= deadline) throw new WalletError('spark-timeout', 'The send was not prepared in time');
           await wait(SPARK_REQUEST_POLL_MS);
           try {
-            row = await api.sparkSend(row.id, token);
+            row = same(await api.sparkSend(row.id, token));
           } catch (error) {
             // While the swap runs, a read that did not arrive is asked again: the swap goes on either way.
             if (!swapping || !isLostAnswer(error)) throw error;
@@ -1523,6 +1541,8 @@ export class SparkDeviceSession implements SparkWalletSession {
             checkSparkLnurlStillValid(lookup, this.now());
           }
           const { amountSat, feeSat, swapSats } = offered;
+          // A send this device signed a package of before is never confirmed again, whichever payment says yes.
+          await this.refuseSignedSend(row.id);
           confirmed = { amountSat, feeSat, swap: true };
           // Bound from the yes on, for one swap of exactly the value shown and one package of exactly this total.
           remember(this.boundSends, row.id, {
@@ -1532,7 +1552,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             swapSats,
           });
           try {
-            row = await this.confirmSend(row.id, assertion);
+            row = same(await this.confirmSend(row.id, assertion));
           } catch (error) {
             // The prepared send ran out before the confirmation arrived: it is prepared again, and what is prepared
             // then needs a new confirmation.
@@ -1616,6 +1636,8 @@ export class SparkDeviceSession implements SparkWalletSession {
             // Only now is the send bound: from the user's yes on, the sign requests of its job are answered. The yes
             // binds it for the wallet it was given for: not when the session was started for another one meanwhile.
             this.requireSameKeys(keys);
+            // A send this device signed a package of before is never confirmed again, whichever payment says yes.
+            await this.refuseSignedSend(row.id);
             const totalSats = pkg.amountSat + pkg.feeSat;
             remember(this.boundSends, row.id, { confirmed: true, totalSats, swapped: false });
           }
@@ -1624,7 +1646,9 @@ export class SparkDeviceSession implements SparkWalletSession {
           // `TransactionConfirmationInvalid` for one that is not bound to exactly this send as it is prepared now).
           try {
             // The send is signed as the device checked it above; the answer of the confirmation changes nothing of it.
-            await this.confirmSend(row.id, assertion);
+            // (An answer that names another send ends it, refused.)
+            const answered: WalletSparkSend | undefined = await this.confirmSend(row.id, assertion);
+            if (answered) same(answered);
           } catch (error) {
             if (codeOf(error) !== 'SparkRequestExpired') throw error;
             // The package ran out before the confirmation arrived: it is prepared again and confirmed again.
@@ -1658,6 +1682,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         // No package is signed without a yes of the user that stands: not for a send declined meanwhile, and not for
         // one whose yes went into a signature before.
         this.requireConfirmed(row.id);
+        await this.refuseSignedSend(row.id);
         // Persisted before the package is signed: whatever wallet-api answers or lists later, this payment is never
         // signed again as a new send, only followed. A store that fails here ends the send unsigned.
         await this.markSigned(intent.clientRequestId, request, row.id);
@@ -1670,7 +1695,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         // gives FROST shares for in the job of this send.
         this.packageSighashes.expect('send', row.id, expected);
         try {
-          row = await api.sparkSignSend(row.id, { signature }, token);
+          // An answer that names another send is not followed: this send is.
+          const answered = await api.sparkSignSend(row.id, { signature }, token);
+          if (answered?.id === sendId) row = answered;
         } catch {
           // Once the signed package has left the device, no answer of wallet-api is trusted to say it stored nothing:
           // a lost answer, a 410, a 403 `TransactionConfirmationRequired`, a 413 `SparkAnswerTooLarge` and every other
@@ -1688,7 +1715,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     } catch (error) {
       // Nothing more is signed for a send that failed its check, was declined or could not be signed. A send whose
       // transfer is signed stays bound even if posting the signature failed: wallet-api may have stored it.
-      if (!signedTransfer) {
+      // A send this device signed a package of (in another payment) keeps its binding and is not refused: its refunds
+      // still need their FROST shares, and it may complete.
+      if (!signedTransfer && !(error instanceof SparkSendSignedError)) {
         this.unbind(row.id);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         if (row.status === 'prepared') await this.refuseSend(row.id, error);
@@ -1942,7 +1971,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       // Only a yes that named a leaf swap allows one: a send the user confirmed as a package needs none any more.
       if (bound.swapSats === undefined) throw new SparkSighashError('swap-unconfirmed');
       const shownSats = bound.swapSats;
-      if (bound.swapped) throw new SparkSighashError('swap-used');
+      if (bound.swapped || bound.packageSigned) throw new SparkSighashError('swap-used');
       const transfer = args[0] as SdkPrepareTransferRequest;
       const leafIds = sparkTransferLeafIds(transfer);
       if (!Array.isArray(transfer.leaves) || leafIds.length !== transfer.leaves.length) {
@@ -2023,7 +2052,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    * meanwhile, or the session forgot it.
    */
   private requireConfirmed(id: string): void {
-    if (this.boundSends.get(id)?.confirmed !== true) {
+    const bound = this.boundSends.get(id);
+    if (bound?.confirmed !== true || bound.packageSigned) {
       throw new WalletError('spark-send-unconfirmed', 'The send has no confirmation of the user that stands');
     }
   }

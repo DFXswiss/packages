@@ -99,7 +99,9 @@ export type SparkSendMismatch =
   /** The confirmed invoice carries no payment hash the device can read beyond doubt, so it builds no refund for it. */
   | 'payment-hash'
   /** A prepared send without a package names no leaf swap the user could confirm: no value in whole sats above zero. */
-  | 'swap';
+  | 'swap'
+  /** wallet-api answered with another send than the one the device works on (a renewal, a read, a confirmation). */
+  | 'send';
 
 /** The prepared send does not match what the user confirmed; nothing was signed. */
 export class SparkSendMismatchError extends WalletError {

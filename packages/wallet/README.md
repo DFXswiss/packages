@@ -1259,7 +1259,7 @@ the lookup and checks its offer itself (`checkSparkLnurlOffer`, `spark-lnurl-che
 - neither the invoice nor the offer's quote has run out (`lnurl-expired`); `lnurl.expiresAt` is the earlier of the
   two.
 
-**What the confirmation shows (security review A2).** Only fields the device verified, never wallet-api's word: the
+**What the confirmation shows.** Only fields the device verified, never wallet-api's word: the
 invoice's sats (the headline), the bound description, and `host`, the host of the scanned text (`scanned`), never the
 offer's `host`. `merchant` (the payee, `displayName` only) and `fiat` are read from the bound description, and only
 where it is the DFX API's text of a payment link, `<payee> - <CCY> <amount>` (`DFX_PAYMENT_TEXT`, for example
@@ -1336,9 +1336,9 @@ private or loopback address (for example a wildcard DNS name of an IP address) p
 device's `GET` to that address. The browser can resolve names, the page cannot, so the device has no cheap way to
 check the address; the request is a plain CORS `GET` without cookies, login or payer data, its answer is used only
 for the payment the user confirms, and a reply that is no pay request or no matching invoice pays nothing. It is an
-accepted limit (security review of the scan-to-pay heads, finding #4); wallet-api itself sends no request there.
+accepted limit; wallet-api itself sends no request there.
 
-**Scanning contacts the third-party server before the confirmation (security review A7).** For a Lightning address or
+**Scanning contacts the third-party server before the confirmation.** For a Lightning address or
 an LNURL-pay of another server (D2) the device asks the scanned server for its pay request as soon as the code is
 scanned, before the user confirms anything, and for the invoice once the amount is entered, as other LNURL wallets do.
 That server therefore learns that someone scanned its code, and when: the IP address of the device, the time, and the
@@ -1382,7 +1382,7 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   the fetched invoice are checked again as at the start. `sends()` lists an unsigned send without a record (another
   device, a reload in a fresh profile, a send wallet-api made up) without its request id, so `sparkSendResume` answers
   `declineOnly`: it can be declined, or paid by scanning the code again.
-- One payment, one signed package (security review A1): before the device signs a package of a send, it marks the
+- One payment, one signed package: before the device signs a package of a send, it marks the
   send's record signed (`signedAt`, `sendId`) and waits until the store holds it; a store that fails ends the send
   unsigned. The session also keeps the mark in memory for the page load, so it holds without `sendRecords` too. A send
   marked signed is never taken up again: `send` with its `clientRequestId` ends with `spark-send-signed`
@@ -1391,8 +1391,14 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   `prepared` with a new send id). `sends()` lists such a row without its request id and with `deviceSigned: true`:
   decline-only, and the app warns that the earlier payment may still complete. A new payment needs a new scan (a new
   request id); the app says that the earlier one may still complete. What is signed is only followed
-  (`followSend`, `readSend`).
-- Retention (security review A3): a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
+  (`followSend`, `readSend`). The mark holds by request id and by send id: a send taken over from another request id
+  (`SparkInvoiceSendOpen`) is refused as well, before it is renewed, confirmed or signed.
+- One send, one send id: a send is worked on under exactly the id wallet-api created (or the device took up) for it.
+  An answer of a renewal, a read or a confirmation that names another send ends the send unsigned, refused
+  (`spark-send-mismatch`, `mismatch` `send`), so no other send is ever confirmed or signed on the user's yes. The yes is
+  used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
+  no leaf swap and no new yes of the same send.
+- Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
   wallet-api lists. After that week a signed send that wallet-api still lists unsigned is decline-only without the
