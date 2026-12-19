@@ -20,6 +20,7 @@ import { encodeSparkAddress, SPARK_IDENTITY_PATH } from './spark-keys';
 import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-seed/bip39';
 import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
+import { waystoneSharedSecretKeyV1 } from './waystone-shared-key';
 
 export interface KeyRingOptions {
   bitcoinNetwork: BitcoinNetwork;
@@ -263,6 +264,25 @@ export function withPrivateKey<T>(keys: KeyRing, path: KeyPath, use: (privateKey
     return result;
   } finally {
     wipeBytes(privateKey);
+  }
+}
+
+/**
+ * Package-internal access to the ring's stable Waystone test key (`WAYSTONE_SHARED_V1`, DEV shared network only, see
+ * `WaystoneSharedWallet`): derives it from the ring's seed, passes it to the synchronous `use` and wipes it afterwards.
+ * It is no key of the ring's chains and none of them is used for it. Not exported from the package index.
+ */
+export function withWaystoneSharedKey<T>(keys: KeyRing, use: (secretKey: Uint8Array) => T): T {
+  const secret = secrets.get(keys);
+  if (!secret) throw wipedError();
+  const secretKey = waystoneSharedSecretKeyV1(secret.seed);
+  try {
+    const result = use(secretKey);
+    if (result instanceof Promise)
+      throw new WalletError('async-key-use', 'Private keys may only be used synchronously');
+    return result;
+  } finally {
+    wipeBytes(secretKey);
   }
 }
 

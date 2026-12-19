@@ -424,6 +424,8 @@ export type {
   WalletWaystoneUnsupported,
   WalletWaystoneVerify,
   WalletWaystoneVerifyRequest,
+  WalletWaystoneWelcomeGrant,
+  WalletWaystoneWelcomeGrantStatus,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,

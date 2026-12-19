@@ -730,7 +730,10 @@ export type WalletFeatureName =
   | 'walletNames'
   | 'walletSettings'
   // The regtest-only Waystone/P2MR experiment for passkey wallets (`/wallet/waystone/regtest/*`).
-  | 'waystoneRegtest';
+  | 'waystoneRegtest'
+  // The once-only welcome grant of a new account's stable Waystone address in the shared DEV mode
+  // (`stableAddress: true` of `POST /wallet/waystone/regtest/live/address`, `welcomeGrant` of its answers).
+  | 'waystoneWelcomeGrant';
 
 /**
  * `features` of `GET /wallet/config`: every switch of this wallet-api with its state. A switch an older wallet-api does
@@ -886,6 +889,33 @@ export interface WalletWaystoneLiveAddressRequest {
   keyType: WalletWaystoneKeyType;
   publicKey: string;
   address: string;
+  /**
+   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneSharedWallet` of
+   * `@dfx.swiss/wallet`); absent or `false` registers as before and never creates a welcome grant. With `true`
+   * wallet-api may create the account's once-only welcome grant (`welcomeGrant`); a failing condition of the grant
+   * never fails the registration.
+   */
+  stableAddress?: boolean;
+}
+
+/** The states of the once-only welcome grant of the shared DEV network. */
+export type WalletWaystoneWelcomeGrantStatus = 'pending' | 'queued' | 'confirmed' | 'failed';
+
+/**
+ * The account's once-only welcome grant of the shared DEV network (wallet-api switch `waystoneWelcomeGrant`): created
+ * at the first `stableAddress: true` registration of a new account, paid on-chain by wallet-api's sync service. No
+ * client action claims it.
+ */
+export interface WalletWaystoneWelcomeGrant {
+  status: WalletWaystoneWelcomeGrantStatus;
+  amountSats: number;
+  /** The P2MR address it pays (moves with a new stable registration only while `pending`). */
+  address: string;
+  txid: string | null;
+  height: number | null;
+  confirmations: number | null;
+  /** Why it `failed`, or why it waits. */
+  reason: string | null;
 }
 
 /** Answer of `POST /wallet/waystone/regtest/live/address`: the registered address and its scriptPubKey (hex). */
@@ -893,6 +923,8 @@ export interface WalletWaystoneLiveAddress {
   address: string;
   scriptPubKey: string;
   keyType: WalletWaystoneKeyType;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
 }
 
 /**
@@ -957,6 +989,8 @@ export interface WalletWaystoneLiveAccount {
   node: { status: 'ok' | 'unavailable'; height: number | null };
   /** The address page of the regtest explorer, where one is configured. */
   explorerUrl: string | null;
+  /** The account's welcome grant, `null` without one; absent from a wallet-api without the grant. */
+  welcomeGrant?: WalletWaystoneWelcomeGrant | null;
 }
 
 /**
@@ -1000,6 +1034,16 @@ export interface WalletWaystoneLivePrepare {
 export interface WalletWaystoneLiveSubmitRequest {
   prepareId: string;
   signedTx: string;
+  /**
+   * The payment confirmation of a prepare of the stable address (`stableAddress: true`, DEV shared mode), as on the
+   * Bitcoin submit (feature `transactionPasskeyConfirmation`): the passkey assertion or the e-mail account's signature
+   * of the challenge that `POST /wallet/bitcoin/BitcoinRegtest/prepare/:prepareId/confirm/begin` answers for this
+   * Waystone `prepareId` (same route and answer as for a Bitcoin prepare; the challenge digest names `BitcoinRegtest`,
+   * the `prepareId` and the device's txid). While the feature is on, wallet-api queues a stable payment only with it
+   * (403 `TransactionConfirmationRequired`, 400 `TransactionConfirmationInvalid`); while it is off it ignores it. The
+   * disposable (ephemeral) registration never sends one.
+   */
+  confirmation?: WalletSubmitConfirmation;
 }
 
 /** Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node. */
@@ -1848,7 +1892,8 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
 /**
  * `POST /wallet/bitcoin/:blockchain/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`;
  * 403 `WalletFeatureDisabled` while it is off): WebAuthn request options for the active passkeys of the account, for
- * one prepared payment (a payment, a cancelling replacement or a DFX Ultra payment), valid once, for 5 minutes, in
+ * one prepared payment (a payment, a cancelling replacement, a DFX Ultra payment, or on DEV with `BitcoinRegtest` a
+ * prepare of the account's stable Waystone address, `WalletWaystoneLiveSubmitRequest.confirmation`), valid once, for 5 minutes, in
  * this session. The `challenge` (base64url) is 64 bytes: 32 random bytes, then SHA-256 of the UTF-8 text
  * `dfx-wallet-transaction-confirmation:v1` + `\n` + blockchain + `\n` + lower-case `prepareId` + `\n` + lower-case
  * `txid` (no trailing newline). A device confirms only a challenge whose last 32 bytes are that digest of the payment

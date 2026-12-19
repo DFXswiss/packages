@@ -501,6 +501,8 @@ export type {
   WalletWaystoneUnsupported,
   WalletWaystoneVerify,
   WalletWaystoneVerifyRequest,
+  WalletWaystoneWelcomeGrant,
+  WalletWaystoneWelcomeGrantStatus,
   WalletSparkRenewContext,
   WalletSparkRenewKind,
   WalletSparkRenewLeaf,

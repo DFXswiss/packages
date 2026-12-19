@@ -653,6 +653,25 @@ export type {
   WaystoneLiveUtxo,
   WaystoneLiveWalletOptions,
 } from './waystone/live-wallet';
+// The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
+// from its seed; DEV only, switch `waystoneRegtest`).
+export {
+  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
+  WAYSTONE_SHARED_ENVS,
+  WAYSTONE_SHARED_KEY_TYPE,
+  WAYSTONE_SHARED_VERSION,
+  WaystoneSharedWallet,
+} from './waystone/shared-wallet';
+export type {
+  WaystoneSharedAddress,
+  WaystoneSharedApi,
+  WaystoneSharedConfirmer,
+  WaystoneSharedErrorCode,
+  WaystoneSharedKeyType,
+  WaystoneSharedPayment,
+  WaystoneSharedSendResult,
+  WaystoneSharedWalletOptions,
+} from './waystone/shared-wallet';
 export {
   P2MR_SPEC,
   WAYSTONE_DEMO_ASSUMPTIONS,

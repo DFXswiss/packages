@@ -8,7 +8,7 @@
 // are not counted twice. The table shows the arithmetic mean of a list, rounded to the nearest second (formatMean); a
 // list without a sample shows `—`. Registrations without a file and runs of no workflow file are left out.
 //
-// Counts (n): a38-guard.yml 20, auto-release-pr.yaml 20, develop-head-ci.yml 16, main-from-develop.yml 20, pr.yaml 20, publish.yaml 20, storybook.yml 0.
+// Counts (n): auto-release-pr.yaml 20, develop-head-ci.yml 16, main-from-develop.yml 20, pr.yaml 20, publish.yaml 20, storybook.yml 0.
 //
 // Limits: the samples are few for rarely run workflows (n below 20), runner speed varies, and a run's work depends on
 // its change (the Lerna `--since` scope of pr.yaml), so the mean is no limit and no estimate of one run. A new
@@ -16,28 +16,6 @@
 import type { Sample } from './check';
 
 export const MEASUREMENTS: Record<string, Sample[]> = {
-  'a38-guard.yml': [
-    [50170210828, 'workflow_run', 19],
-    [50170102507, 'workflow_run', 12],
-    [50169641479, 'workflow_run', 20],
-    [50168242351, 'workflow_run', 31],
-    [50166719846, 'workflow_run', 26],
-    [50165058788, 'workflow_run', 22],
-    [50164808598, 'issue_comment', 23],
-    [50163183551, 'workflow_run', 25],
-    [50162883699, 'workflow_run', 34],
-    [50156879379, 'issue_comment', 45],
-    [50155869282, 'workflow_run', 48],
-    [50155134286, 'issue_comment', 38],
-    [50155120255, 'issue_comment', 34],
-    [50154812053, 'issue_comment', 25],
-    [50144954036, 'schedule', 152],
-    [50142198576, 'workflow_run', 32],
-    [50137123330, 'workflow_run', 42],
-    [50136265259, 'workflow_run', 35],
-    [50130934926, 'workflow_run', 31],
-    [50130090434, 'workflow_run', 33],
-  ],
   'auto-release-pr.yaml': [
     [50169365930, 'push', 14],
     [49797808671, 'push', 12],
