@@ -20,6 +20,7 @@ import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-s
 import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
 import { waystoneSharedSecretKeyV1 } from './waystone-shared-key';
+import { waystoneTripleSecretsV2, type WaystoneTripleSecretsV2 } from './waystone-triple-key';
 
 export interface KeyRingOptions {
   bitcoinNetwork: BitcoinNetwork;
@@ -253,6 +254,27 @@ export function withWaystoneSharedKey<T>(keys: KeyRing, use: (secretKey: Uint8Ar
     return result;
   } finally {
     wipeBytes(secretKey);
+  }
+}
+
+/**
+ * Package-internal access to the ring's Waystone v2 secrets (`WAYSTONE_TRIPLE_V2`, DEV shared network only, see
+ * `WaystoneTripleWallet`): derives them from the ring's seed, passes them to the synchronous `use` and wipes all three
+ * afterwards, also when `use` throws. No key of the ring's chains is used for them. Not exported from the package index.
+ */
+export function withWaystoneTripleSecrets<T>(keys: KeyRing, use: (secrets: WaystoneTripleSecretsV2) => T): T {
+  const secret = secrets.get(keys);
+  if (!secret) throw wipedError();
+  const triple = waystoneTripleSecretsV2(secret.seed);
+  try {
+    const result = use(triple);
+    if (result instanceof Promise)
+      throw new WalletError('async-key-use', 'Private keys may only be used synchronously');
+    return result;
+  } finally {
+    wipeBytes(triple.secp256k1SecretKey);
+    wipeBytes(triple.secp521r1SecretKey);
+    wipeBytes(triple.shrincsSeed);
   }
 }
 

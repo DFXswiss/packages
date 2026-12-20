@@ -52,6 +52,34 @@ demo leaf, SIGHASH_ALL, `key_version` = prefix byte). The wallet's live regtest 
 Each run checks its own witness and changed witnesses (tampered signatures, another hash type, a truncated signature, a
 tampered Merkle path), which must all be refused.
 
+## Waystone v2: the DFX test network v2 (secp256k1 + secp521r1 + SHRINCS)
+
+The one key type of the DFX test network v2 (experimental encoding, not Bitcoin consensus), `WAYSTONE_TRIPLE_KEY_TYPE`
+= `secp256k1+secp521r1+shrincs`, flag and `key_version` 0xa7:
+
+- P2MR output of a single leaf 0xc2, control block `c3`; the leaf script (150 bytes) is
+  `4c 93 a7 || x-only secp256k1 (32) || x-only secp521r1 (66) || SHRINCS (48) || ac` (`waystoneTripleLeafScript`,
+  `waystoneTripleOutput`, `parseWaystoneTripleLeaf`).
+- Witness exactly `[signature, script, c3]`, no annex. Signature 5973 bytes: BIP-340 (64) || secp521r1 Schnorr (131,
+  `p521DemoSign`) || SHRINCS stateless (5777) || `01`. The first two sign the BIP-341/342 signature hash with
+  SIGHASH_ALL and `key_version` 0xa7 (`waystoneTripleSigHash`); SHRINCS signs `sighash || BIP-340 signature || secp521r1
+  signature` with the context `DFX/Waystone/v2`, which binds both. All three are required
+  (`signWaystoneTripleInput`, `checkWaystoneTripleInput`); there is no other path. At most 8 inputs per payment of the
+  wallet (`WAYSTONE_TRIPLE_MAX_INPUTS`; 49 466 bytes, 12 685 vB).
+
+SHRINCS (draft BIP 363 0.2.0) is one pinned implementation: shrincs-c of 21 Fruits at
+`34992dc17533c29c7f61d58eebd37ee740e4ab3a` (MIT), vendored unchanged in [`shrincs/vendor/shrincs-c`](shrincs/), with a
+thin wrapper (`shrincs/waystone_shrincs.c`) compiled by `shrincs/build-wasm.sh` (wasi-sdk 25.0, pinned by SHA-256) into
+a WebAssembly module without imports, embedded as `src/shrincs/shrincs-wasm.ts` (33 KB; `--check` rebuilds it and
+compares byte for byte). `loadShrincs()` instantiates it once after checking its SHA-256; nothing is fetched. Keys use
+the FXMSS structure {0x00, 0x01} and only the stateless path signs, so no signing state exists. Each call wipes the
+module's input buffer and stack. In a browser, a Content Security Policy that sets `script-src` must allow
+`'wasm-unsafe-eval'`. The node patch compiles the same files, so the browser and the node run the same code.
+
+It is checked against the authors' published vectors (`src/__tests__/fixtures/shrincs/`, their upstream SHA-256
+fingerprints pinned), which the pinned reference `SHRINCS/bips@19e39029f73ff8a1b096ec67798d8d9675955406`
+(`bip-0363/impl/shrincs.py`) regenerates byte for byte.
+
 ## Experimental regtest node (opt-in)
 
 [`harness/regtest-node/`](harness/regtest-node/README.md) builds Bitcoin Core 31.3 with a patch that makes one isolated,
@@ -82,3 +110,10 @@ python3 -I scripts/kat/waystone-regtest.py   # recomputes the known-answer vecto
 - `src/__tests__/fixtures/waystone-regtest-kat.json`: a known-answer vector of the synthetic regtest spend computed by
   `scripts/kat/waystone-regtest.py` with the BIP-340 and BIP-360 reference implementations at the pinned commit.
 - The demo is covered by local round-trip and negative tests (`src/__tests__/demo.test.ts`); it has no external vectors.
+- `src/__tests__/fixtures/shrincs/`: the SHRINCS authors' `keygen.csv` and `signatures_valid.csv`, unchanged.
+- `src/__tests__/fixtures/waystone-v2-triple-kat.json`: the shared known-answer file of Waystone v2 for this package,
+  wallet-api and the app (keys, scripts, addresses, spends of 1 to 8 inputs with signature hashes, sizes and signed
+  transactions, and every negative case with its expected refusal), written by `scripts/kat/waystone-v2-triple.mjs`.
+  `python3 -I scripts/kat/shrincs-crosscheck.py <bips>/bip-0363/impl src/__tests__/fixtures/waystone-v2-triple-kat.json`
+  checks every SHRINCS key and signature in it with the pinned reference; the node harness mines its spends and
+  refuses its negative cases.

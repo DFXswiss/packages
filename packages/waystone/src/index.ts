@@ -59,6 +59,52 @@ export {
 } from './regtest-spend';
 export type { WaystoneRegtestSpend } from './regtest-spend';
 
+// SHRINCS (draft BIP 363 0.2.0): the pinned shrincs-c, embedded as WebAssembly; Waystone v2 uses it stateless only.
+export {
+  SHRINCS_MAX_CONTEXT_BYTES,
+  SHRINCS_PUBLIC_KEY_BYTES,
+  SHRINCS_SECRET_KEY_BYTES,
+  SHRINCS_SEED_BYTES,
+  SHRINCS_SPEC,
+  SHRINCS_STATELESS_SIGNATURE_BYTES,
+  SHRINCS_STRUCTURE,
+  instantiateShrincs,
+  loadShrincs,
+} from './shrincs/shrincs';
+export type { Shrincs, ShrincsKeyPair, ShrincsWasmRuntime } from './shrincs/shrincs';
+
+// Waystone v2 (DFX test network v2, experimental encoding, not Bitcoin consensus): secp256k1 + secp521r1 + SHRINCS.
+export {
+  WAYSTONE_TRIPLE_CONTROL_BLOCK_HEX,
+  WAYSTONE_TRIPLE_FLAG,
+  WAYSTONE_TRIPLE_HASH_TYPE,
+  WAYSTONE_TRIPLE_KEY_TYPE,
+  WAYSTONE_TRIPLE_LEAF_VERSION,
+  WAYSTONE_TRIPLE_MAX_INPUTS,
+  WAYSTONE_TRIPLE_PUSH_BYTES,
+  WAYSTONE_TRIPLE_SCRIPT_BYTES,
+  WAYSTONE_TRIPLE_SECP256K1_SIGNATURE_BYTES,
+  WAYSTONE_TRIPLE_SECP521R1_SIGNATURE_BYTES,
+  WAYSTONE_TRIPLE_SHRINCS_CONTEXT,
+  WAYSTONE_TRIPLE_SIGNATURE_BYTES,
+  checkWaystoneTripleInput,
+  parseWaystoneTripleLeaf,
+  signWaystoneTripleInput,
+  waystoneTripleLeafExecutor,
+  waystoneTripleLeafScript,
+  waystoneTripleOutput,
+  waystoneTriplePublicKeys,
+  waystoneTripleShrincsMessage,
+  waystoneTripleSigHash,
+} from './triple/triple-leaf';
+export type {
+  WaystoneTripleInputSigning,
+  WaystoneTripleKeyType,
+  WaystoneTripleOutput,
+  WaystoneTriplePublicKeys,
+  WaystoneTripleSecretKeys,
+} from './triple/triple-leaf';
+
 // EXPERIMENTAL offline Waystone signing demo: assumed leaf version, prefix bytes and secp521r1 scheme.
 export {
   P521_DEMO_PUBLIC_KEY_BYTES,

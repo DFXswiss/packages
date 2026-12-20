@@ -823,8 +823,12 @@ export interface WalletWaystoneVerify {
 
 // --- Live Waystone regtest path (switch `waystoneRegtest`) -------------------------------------------------------
 
-/** The key types of the experimental Waystone demo leaf (leaf version 0xc2; prefix bytes 0xa1 and 0xa3). */
-export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1';
+/**
+ * The key types of the Waystone leaf (leaf version 0xc2): the experimental demo keys `secp521r1` (prefix 0xa1) and
+ * `secp256k1+secp521r1` (0xa3), and `secp256k1+secp521r1+shrincs` (0xa7), the one key type of the DFX test network v2
+ * (`WaystoneTripleWallet` of `@dfx.swiss/wallet`; its `publicKey` is the 146-byte secp256k1 || secp521r1 || SHRINCS key).
+ */
+export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1' | 'secp256k1+secp521r1+shrincs';
 
 /**
  * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address of a disposable demo key
