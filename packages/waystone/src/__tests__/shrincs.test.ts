@@ -158,13 +158,25 @@ describe('SHRINCS module', () => {
         bytes.subarray(0, stackBytes).every((b) => b === 0) && bytes.subarray(io, io + ioBytes).every((b) => b === 0)
       );
     };
-    const seed = new Uint8Array(48).fill(0x5a);
+    // Nowhere in the module's whole memory: neither a 16-byte part of the seed (sk_seed, sk_prf) nor of the secret key.
+    const secretFree = (secret: Uint8Array) => {
+      const hex = Buffer.from((memory as { buffer: ArrayBuffer }).buffer).toString('hex');
+      for (let at = 0; at + 16 <= secret.length; at += 16) {
+        if (hex.includes(Buffer.from(secret.subarray(at, at + 16)).toString('hex'))) return false;
+      }
+      return true;
+    };
+    const seed = Uint8Array.from({ length: 48 }, (_, i) => (i * 37 + 11) & 0xff);
     const { secretKey } = own.keygen(seed);
     expect(clean()).toBe(true);
+    expect(secretFree(seed.subarray(0, 32))).toBe(true);
+    expect(secretFree(secretKey.subarray(0, 32))).toBe(true);
     own.signStateless(new Uint8Array(32), CONTEXT, secretKey);
     expect(clean()).toBe(true);
+    expect(secretFree(secretKey.subarray(0, 32))).toBe(true);
     expect(() => own.keygen(seed, Uint8Array.of(2, 1))).toThrow();
     expect(clean()).toBe(true);
+    expect(secretFree(seed.subarray(0, 32))).toBe(true);
   });
 
   it('reports a module that signs nothing as a failed signature', () => {
