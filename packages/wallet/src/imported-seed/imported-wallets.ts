@@ -10,7 +10,7 @@ import type {
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import { bitcoinNetworkOf } from '../config/wallet-api';
 import type { BitcoinChain } from '../derivation/bitcoin-keys';
-import { KeyRing } from '../derivation/keyring';
+import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import {
   EncryptedSecretContext,
@@ -156,18 +156,12 @@ export class ImportedWallets {
     });
   }
 
-  /** Bitcoin receive index 0 of a ring on `network`; undefined when this environment may not derive that network. */
+  /**
+   * Bitcoin receive index 0 of a ring on `network` (`seedCheckBitcoinAddress`: regtest in every environment but PRD);
+   * undefined when it cannot be compared here.
+   */
   private receive0(keys: KeyRing, network: BitcoinNetwork): string | undefined {
-    if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
-    let ring: KeyRing | undefined;
-    try {
-      ring = keys.forBitcoinNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
-      return ring.bitcoinAddress(0, 0).address;
-    } catch {
-      return undefined;
-    } finally {
-      ring?.wipe();
-    }
+    return seedCheckBitcoinAddress(keys, network, this.deps.env);
   }
 
   private context(secretId: string): EncryptedSecretContext {

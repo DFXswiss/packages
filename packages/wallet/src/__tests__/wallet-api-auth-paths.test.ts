@@ -450,6 +450,33 @@ describe('WalletApiAuth.login paths', () => {
     expect(api.upsertAddress).not.toHaveBeenCalled();
   });
 
+  it.each(['dev', 'stg'] as const)(
+    'keeps a regtest address this seed registered on %s as its own and moves the account to mainnet',
+    async (env) => {
+      const { api, credentials, flow } = setup({ env, stored: [{ chain: 'bitcoin', address: OWN_BITCOIN }] });
+      credentials.nextGet = fakeCredential(PRF);
+      const mainnet = OWN.forBitcoinNetwork('mainnet').bitcoinAddress(0, 0).address;
+
+      const result = await flow.login();
+
+      expect(flow.bitcoinNetwork).toBe('mainnet');
+      expect(result.state).toBe('unlocked');
+      expect(api.upsertAddress).toHaveBeenCalledWith({ chain: 'bitcoin', address: mainnet }, 'login-token');
+    },
+  );
+
+  it('still treats a regtest address of another seed on STG as another seed', async () => {
+    const other = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+    const { api, credentials, flow } = setup({
+      env: 'stg',
+      stored: [{ chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address }],
+    });
+    credentials.nextGet = fakeCredential(PRF);
+
+    await expect(flow.login()).resolves.toMatchObject({ state: 'seed-mismatch' });
+    expect(api.upsertAddress).not.toHaveBeenCalled();
+  });
+
   it('keeps a stored EVM address of this seed and registers the other families', async () => {
     const evm = OWN.evm(0).address;
     const { api, credentials, flow } = setup({ families: ALL, stored: [{ chain: 'ethereum', address: evm }] });

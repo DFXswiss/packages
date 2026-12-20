@@ -312,8 +312,8 @@ DFXswiss/app.
 
    - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
      `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
-   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
-     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-18`, `:48-51`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
 

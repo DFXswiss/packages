@@ -27,7 +27,7 @@ export function bitcoinNetworksOf(address: unknown): readonly BitcoinNetwork[] {
 
 /**
  * The network a bech32/bech32m Bitcoin address names by its prefix; undefined for any other prefix. A `tb1` address is
- * ambiguous (testnet4 or Mutinynet): without `expected` it answers `testnet4`, as before Mutinynet existed; with
+ * ambiguous (testnet4 or Mutinynet): without `expected` it answers `testnet4`; with
  * `expected` (the network the caller works on, e.g. its ring's `bitcoinNetwork`) it answers `expected` whenever the
  * prefix allows it, so a Mutinynet wallet resolves its `tb1` addresses to `mutinynet`. An `expected` the prefix does
  * not allow changes nothing: the answer stays the prefix's network. Both test networks derive the same keys (coin

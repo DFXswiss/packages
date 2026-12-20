@@ -1,5 +1,5 @@
 import { mnemonicFromPrfV1 } from '../derivation/v1';
-import { withPrivateKey } from '../derivation/keyring';
+import { seedCheckBitcoinAddress, withPrivateKey } from '../derivation/keyring';
 // Through the package root, as an app uses it.
 import { BitcoinSend, KeyRing, WalletError } from '../index';
 import mutinynet from './fixtures/mutinynet-v1.json';
@@ -124,5 +124,45 @@ describe('KeyRing.withBitcoinNetwork', () => {
     password.wipe();
     imported.wipe();
     expect(importedSibling.wiped).toBe(true);
+  });
+});
+
+describe('seedCheckBitcoinAddress', () => {
+  const regtestReceive0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
+
+  it("answers the ring's own receive 0 on its network and derives every other network's", () => {
+    const main = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    expect(seedCheckBitcoinAddress(main, 'mainnet', 'prd')).toBe(main.bitcoinAddress(0, 0).address);
+    expect(seedCheckBitcoinAddress(main, 'mutinynet', 'prd')).toBe(MUTINYNET_RECEIVE0);
+    expect(seedCheckBitcoinAddress(main, 'testnet4', 'stg')).toBe(MUTINYNET_RECEIVE0);
+    expect(main.wiped).toBe(false);
+  });
+
+  it('compares regtest outside PRD whatever the regtest list says, from the test network key, without a regtest ring', () => {
+    const main = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    const derive = jest.spyOn(main, 'forBitcoinNetwork');
+    for (const env of ['dev', 'stg', 'loc'] as const) {
+      expect(seedCheckBitcoinAddress(main, 'regtest', env)).toBe(regtestReceive0);
+    }
+    expect(derive.mock.calls.map(([network]) => network)).toEqual(['testnet4', 'testnet4', 'testnet4']);
+    const regtest = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
+    expect(seedCheckBitcoinAddress(regtest, 'regtest', 'prd')).toBe(regtestReceive0);
+  });
+
+  it('never takes a regtest address for the seed on PRD or without a known environment', () => {
+    const main = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    const derive = jest.spyOn(main, 'forBitcoinNetwork');
+    expect(seedCheckBitcoinAddress(main, 'regtest', 'prd')).toBeUndefined();
+    expect(seedCheckBitcoinAddress(main, 'regtest', undefined)).toBeUndefined();
+    expect(seedCheckBitcoinAddress(main, 'regtest', 'test' as never)).toBeUndefined();
+    expect(derive).not.toHaveBeenCalled();
+  });
+
+  it('answers undefined when the ring was wiped and it must derive another network', () => {
+    const main = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet' });
+    main.wipe();
+    expect(seedCheckBitcoinAddress(main, 'mutinynet', 'dev')).toBeUndefined();
+    expect(seedCheckBitcoinAddress(main, 'regtest', 'dev')).toBeUndefined();
+    expectWalletError(() => seedCheckBitcoinAddress(main, 'mainnet', 'dev'), 'keyring-wiped');
   });
 });

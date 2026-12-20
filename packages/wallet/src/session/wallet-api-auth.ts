@@ -18,7 +18,7 @@ import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
-import { KeyRing } from '../derivation/keyring';
+import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
@@ -706,21 +706,12 @@ export class WalletApiAuth {
   }
 
   /**
-   * Bitcoin receive index 0 of this seed on `network`: from `keys` on its own network, otherwise from a ring
-   * derived for that network (gated by env / regtestEnvs) and wiped right after. Undefined when the network
-   * cannot be derived here (e.g. `network-not-allowed` for regtest on PRD).
+   * Bitcoin receive index 0 of this seed on `network` (`seedCheckBitcoinAddress`): a regtest address is compared in
+   * every environment but PRD, so the regtest addresses DEV and STG accounts registered stay the seed's own. Undefined
+   * when the network cannot be compared here (regtest on PRD).
    */
   private bitcoinReceive0(keys: KeyRing, network: BitcoinNetwork): string | undefined {
-    if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
-    let ring: KeyRing | undefined;
-    try {
-      ring = keys.forBitcoinNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
-      return ring.bitcoinAddress(0, 0).address;
-    } catch {
-      return undefined;
-    } finally {
-      ring?.wipe();
-    }
+    return seedCheckBitcoinAddress(keys, network, this.deps.env);
   }
 
   /**

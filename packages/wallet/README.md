@@ -254,6 +254,14 @@ address, and the Bitcoin login address, stay on mainnet BIP-84 receive index 0 i
 only a mainnet address, so a testnet receive address cannot be linked. The wallet-api wallet does not use this column;
 its network follows the next section.
 
+```typescript
+import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
+
+RP_IDS.prd; // 'app.dfx.swiss'
+SIGN_MESSAGE_PREFIX.dev; // '[dev]_'
+WALLET_NETWORKS.dev.bitcoin; // 'testnet4'
+```
+
 ## Network of the wallet-api wallet: Mainnet and Mutinynet
 
 DEV, STG and PRD use the same networks. The wallet's network follows the account's network mode
@@ -295,17 +303,9 @@ independent ring that the caller wipes itself. Both work alike for the ring of a
 and for an imported seed; neither needs a key of the session.
 
 A `tb1` address names testnet4 or Mutinynet; the prefix alone cannot tell. `bitcoinNetworkOf(address)` answers
-`testnet4` for it, as before; `bitcoinNetworkOf(address, expected)` answers `expected` (e.g. `'mutinynet'`, the ring's
+`testnet4` for it; `bitcoinNetworkOf(address, expected)` answers `expected` (e.g. `'mutinynet'`, the ring's
 network) whenever the prefix allows it, and `bitcoinNetworksOf(address)` lists every candidate. The package has no
 explorer links; an app builds them from `MUTINYNET.url` (`/tx/<txid>`, `/address/<address>`).
-
-```typescript
-import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
-
-RP_IDS.prd; // 'app.dfx.swiss'
-SIGN_MESSAGE_PREFIX.dev; // '[dev]_'
-WALLET_NETWORKS.dev.bitcoin; // 'testnet4'
-```
 
 ## Bitcoin regtest (test builds only)
 
@@ -805,7 +805,7 @@ const auth = new WalletApiAuth({ api: api.wallet, ceremonies: new PasskeyCeremon
 const { token, keys, state } = await auth.login(); // or auth.register()
 if (state !== 'unlocked' || !keys) throw new Error(state);
 
-const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtest on STG
+const send = new BitcoinSend({ api: api.wallet, keys, token }); // Bitcoin (mainnet) on STG
 const own = [keys.bitcoinAddress(0, 0).address];
 try {
   const { txid } = await send.send(

@@ -1,6 +1,6 @@
 import { HDKey } from '@scure/bip32';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { isBitcoinNetwork, isRegtestAllowed } from '../config/environment';
+import { isBitcoinNetwork, isRegtestAllowed, isWalletEnv } from '../config/environment';
 import { equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import {
@@ -317,6 +317,35 @@ export function importAccountNodes(keys: KeyRing): Record<ImportScriptType, Bitc
     result[type] = { path, xpub: neutered(secret.master.derive(path)).publicExtendedKey, fingerprint };
   }
   return result;
+}
+
+/**
+ * Package-internal: Bitcoin receive index 0 of the seed of `keys` on `network`, only to compare a stored or cached
+ * address with the seed (the seed checks of `WalletApiAuth` and `ImportedWallets`); nothing signs with it. It comes
+ * from `keys` on their own network, otherwise from a ring derived for that network and wiped right after; undefined
+ * when that fails (e.g. `keys` were wiped). Regtest is compared in every environment but PRD, whatever the regtest
+ * list says: DEV and STG accounts hold the regtest addresses their wallets registered when they ran on regtest, and
+ * these stay the seed's own. Its key is the key of the test networks (coin type 1'), so the address is the testnet4
+ * key with the regtest HRP, and no regtest ring is derived. On PRD, or without a known environment, a regtest address
+ * is never the seed's (undefined).
+ */
+export function seedCheckBitcoinAddress(
+  keys: KeyRing,
+  network: BitcoinNetwork,
+  env: WalletEnv | undefined,
+): string | undefined {
+  if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
+  if (network === 'regtest' && (!isWalletEnv(env) || env === 'prd')) return undefined;
+  let ring: KeyRing | undefined;
+  try {
+    ring = keys.forBitcoinNetwork(network === 'regtest' ? 'testnet4' : network);
+    const { address, publicKey } = ring.bitcoinAddress(0, 0);
+    return network === 'regtest' ? p2wpkhAddress(publicKey, 'regtest') : address;
+  } catch {
+    return undefined;
+  } finally {
+    ring?.wipe();
+  }
 }
 
 /** Default number of receive and change indexes searched for an own Bitcoin address. */
