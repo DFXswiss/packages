@@ -48,11 +48,12 @@ export interface BitBox02SignerOptions extends HardwareSignerOptions {
   onClose?: () => void;
 }
 
-/** bitbox-api's coin of each network: regtest is `rbtc`. */
+/** bitbox-api's coin of each network: regtest is `rbtc`, the signet Mutinynet `tbtc` (`tb1` addresses). */
 export const BITBOX_COINS: Readonly<Record<BitcoinNetwork, BitBoxCoin>> = Object.freeze({
   mainnet: 'btc',
   testnet4: 'tbtc',
   regtest: 'rbtc',
+  mutinynet: 'tbtc',
 });
 
 const P2WPKH: P2wpkhConfig = { simpleType: 'p2wpkh' };

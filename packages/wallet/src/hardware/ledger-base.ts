@@ -64,8 +64,8 @@ function cancelled(error: unknown): boolean {
 
 /**
  * Ledger (Nano S Plus, Nano X, Stax, Flex) with the Bitcoin app 2.1 or later (`ledger-bitcoin`, standard wallet
- * policy `wpkh(@0/**)`; no registration). Mainnet needs the app "Bitcoin", testnet4 and regtest the app "Bitcoin
- * Test", which shows regtest addresses with the prefix `tb1`. The app needs every input's previous transaction and
+ * policy `wpkh(@0/**)`; no registration). Mainnet needs the app "Bitcoin", testnet4, Mutinynet and regtest the app
+ * "Bitcoin Test", which shows regtest addresses with the prefix `tb1`. The app needs every input's previous transaction and
  * the BIP-32 derivation of inputs and change in the PSBT; it shows the outputs that are not change and the fee.
  *
  * The transport is the subclass's: `LedgerSigner` (`@dfx.swiss/wallet/hardware/ledger`) over WebHID (USB, Chromium on

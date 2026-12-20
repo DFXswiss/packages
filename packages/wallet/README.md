@@ -249,9 +249,10 @@ and the networks follow from it and are compiled-in constants:
 DEV and STG are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may run a ceremony for any registrable
 parent of its own host, so code served below `app.dfx.swiss` could request the PRF output of a PRD passkey.
 
-The Bitcoin column is the receive and change network. Linking a Bitcoin address, and the Bitcoin login
-address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies only a mainnet address,
-so a testnet receive address cannot be linked.
+The Bitcoin column is the receive and change network of the DFX API passkey path (`PasskeyAuth`). Linking a Bitcoin
+address, and the Bitcoin login address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies
+only a mainnet address, so a testnet receive address cannot be linked. The wallet-api wallet does not use this column;
+its network follows the next section.
 
 ```typescript
 import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
@@ -261,12 +262,59 @@ SIGN_MESSAGE_PREFIX.dev; // '[dev]_'
 WALLET_NETWORKS.dev.bitcoin; // 'testnet4'
 ```
 
+## Network of the wallet-api wallet: Mainnet and Mutinynet
+
+DEV, STG and PRD use the same networks. The wallet's network follows the account's network mode
+(`WalletSettings.networkMode` of `@dfx.swiss/core`, `testnet` only with `expertMode`):
+
+| Environment | `mainnet` mode | `testnet` mode |
+| ----------- | -------------- | -------------- |
+| `prd`       | mainnet        | mutinynet      |
+| `stg`       | mainnet        | mutinynet      |
+| `dev`       | mainnet        | mutinynet      |
+| `loc`       | regtest¹       | mutinynet      |
+
+¹ testnet4 when the app passes a `regtestEnvs` list without `loc`.
+
+A hosted environment never gets regtest or testnet4 here, whatever `regtestEnvs` says. Mutinynet is the public custom
+signet of [mutinynet.com](https://mutinynet.com); `MUTINYNET` holds its identity (signet challenge, block time of 30 s,
+checkpoint height 2 000 000), its wallet-api blockchain is `BitcoinMutinynet`. It uses the testnet HRP `tb`, BIP-84 coin
+type `1'` (`m/84'/1'/0'`, the path testnet4 and regtest use as well) and tpub. A seed therefore has the same `tb1q…`
+addresses on Mutinynet and testnet4, and the v1 derivations of mainnet, testnet4 and regtest stay as they are. Signet
+signs with the standard segwit v0 signature hash, so `signBitcoinPsbt`, `BitcoinSend` and the hardware signers sign a
+Mutinynet payment as on every other network (Trezor coin `test`, BitBox02 `tbtc`, Ledger app "Bitcoin Test").
+
+```typescript
+import { walletApiBitcoinNetworkForMode } from '@dfx.swiss/wallet';
+
+const settings = await api.walletSettings(token); // { currency, expertMode, networkMode }
+const network = walletApiBitcoinNetworkForMode(env, settings.networkMode); // 'mainnet' or 'mutinynet'
+// The ring of the session is the mainnet ring; the testnet mode takes a sibling of the same seed.
+const ring = network === keys.bitcoinNetwork ? keys : keys.withBitcoinNetwork(network);
+const send = new BitcoinSend({ api, keys: ring, token }); // wallet-api blockchain BitcoinMutinynet
+```
+
+`keys.withBitcoinNetwork(network, gate?)` derives a sibling ring of the same seed for another Bitcoin network, without
+the seed being entered again. Its EVM and Spark keys (and so Lightning on Spark) are the ring's own. The sibling is
+bound to the ring it was made from: wiping that ring wipes every sibling made from it (and theirs), so no copy of the
+key material outlives the ring the user locked; wiping a sibling wipes only the sibling. It passes the same network
+gate as a new ring (regtest only where `isRegtestAllowed` admits it). `keys.forBitcoinNetwork` still makes an
+independent ring that the caller wipes itself. Both work alike for the ring of a PRF, a password and an e-mail session
+and for an imported seed; neither needs a key of the session.
+
+A `tb1` address names testnet4 or Mutinynet; the prefix alone cannot tell. `bitcoinNetworkOf(address)` answers
+`testnet4` for it; `bitcoinNetworkOf(address, expected)` answers `expected` (e.g. `'mutinynet'`, the ring's
+network) whenever the prefix allows it, and `bitcoinNetworksOf(address)` lists every candidate. The package has no
+explorer links; an app builds them from `MUTINYNET.url` (`/tx/<txid>`, `/address/<address>`).
+
 ## Bitcoin regtest (test builds only)
 
-A non-production build can use a local Bitcoin regtest chain next to its testnet4 account: HRP `bcrt`, coin type
-`1'`, BIP-84 paths `m/84'/1'/0'/0/i` and `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Test networks
-are allowed on DEV and STG, never in a production build, so regtest is gated per environment: PRD is always
-refused; DEV, STG and LOC are enabled by default, and an app build may narrow that list with `regtestEnvs`.
+A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`, BIP-84 paths `m/84'/1'/0'/0/i` and
+`m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
+is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
+build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
+regtest experiment of its own (the Waystone wallets below run on DEV's regtest node and need `regtestEnvs` naming
+`dev`); the network of the wallet-api wallet is never regtest in a hosted environment.
 
 The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
 through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
@@ -275,7 +323,7 @@ through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey
 import { DfxApiClient } from '@dfx.swiss/core';
 import { EsploraClient, buildBitcoinSendPsbt, signBitcoinMessageBip322, signBitcoinPsbt } from '@dfx.swiss/wallet';
 
-const regtest = keys.forBitcoinNetwork('regtest', { env }); // throws 'network-not-allowed' on PRD
+const regtest = keys.forBitcoinNetwork('regtest', { env, regtestEnvs }); // throws 'network-not-allowed' on PRD
 // Deprecated route. STG: the backend forward walletData/esplora/BitcoinRegtest (deprecated, being removed);
 // DEV/LOC: a configured Esplora endpoint.
 const esplora =
@@ -305,7 +353,8 @@ history and broadcasts through the backend Esplora forward (`walletData/esplora/
 DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
-`Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
+`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no regtest at
+all.
 
 ## Waystone / P2MR regtest experiment
 
@@ -460,13 +509,15 @@ against the seed, whether or not its family is on: a stored address of another s
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
 to the stored addresses, and the seed check stays limited to them. A stored Bitcoin address is compared
-with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, `bcrt1` regtest),
+with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, whose receive
+addresses are those of Mutinynet, `bcrt1` regtest),
 also when that is not the wallet's own network; an unknown prefix, or a network this environment may not derive
 (regtest on PRD), is a seed mismatch as well. The same rule applies to the cached seed check address of `unlock()`
 and `exportMnemonic()`. When `register()` recovers a finish whose answer was lost (or a 409
 `PasskeyCredentialAlreadyRegistered`) by logging in, it reads the account's stored addresses first and returns
-`seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
-(`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
+`seed-mismatch` without registering anything when one belongs to another seed. The Bitcoin network is
+`walletApiBitcoinNetwork` (mainnet on DEV, STG and PRD, regtest on LOC) unless the app passes `bitcoinNetwork`, e.g.
+`walletApiBitcoinNetworkForMode(env, settings.networkMode)`. The wallet-api token is a wallet session, not a DFX customer session.
 
 `revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
 passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
@@ -779,7 +830,7 @@ const auth = new WalletApiAuth({ api: api.wallet, ceremonies: new PasskeyCeremon
 const { token, keys, state } = await auth.login(); // or auth.register()
 if (state !== 'unlocked' || !keys) throw new Error(state);
 
-const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtest on STG
+const send = new BitcoinSend({ api: api.wallet, keys, token }); // Bitcoin (mainnet) on STG
 const own = [keys.bitcoinAddress(0, 0).address];
 try {
   const { txid } = await send.send(
@@ -863,11 +914,11 @@ await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address
 
 What each device does:
 
-| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
-| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                                 | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
+| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.

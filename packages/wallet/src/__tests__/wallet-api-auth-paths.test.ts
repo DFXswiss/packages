@@ -18,7 +18,7 @@ const CREDENTIAL_ID = new Uint8Array([9, 9, 9]);
 const OTHER_ID = new Uint8Array([7, 7]);
 const USER_HANDLE = 'MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAw';
 
-const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
 const OWN_BITCOIN = OWN.bitcoinAddress(0, 0).address;
 const OWN_TESTNET4 = OWN.forBitcoinNetwork('testnet4').bitcoinAddress(0, 0).address;
 
@@ -130,7 +130,7 @@ function fakeApi(env: WalletEnv, families: WalletFamilies, stored: WalletAddress
 function setup(
   options: { env?: WalletEnv; families?: WalletFamilies; stored?: WalletAddress[]; withCache?: boolean } = {},
 ) {
-  const env = options.env ?? 'stg';
+  const env = options.env ?? 'loc';
   const api = fakeApi(env, options.families ?? BITCOIN_ONLY, options.stored ?? []);
   const credentials = new FakeCredentials();
   const signalUnknown = jest.fn();
@@ -444,6 +444,33 @@ describe('WalletApiAuth.login paths', () => {
 
   it('treats a stored regtest address as another seed on PRD, where regtest cannot be derived', async () => {
     const { api, credentials, flow } = setup({ env: 'prd', stored: [{ chain: 'bitcoin', address: OWN_BITCOIN }] });
+    credentials.nextGet = fakeCredential(PRF);
+
+    await expect(flow.login()).resolves.toMatchObject({ state: 'seed-mismatch' });
+    expect(api.upsertAddress).not.toHaveBeenCalled();
+  });
+
+  it.each(['dev', 'stg'] as const)(
+    'keeps a regtest address this seed registered on %s as its own and moves the account to mainnet',
+    async (env) => {
+      const { api, credentials, flow } = setup({ env, stored: [{ chain: 'bitcoin', address: OWN_BITCOIN }] });
+      credentials.nextGet = fakeCredential(PRF);
+      const mainnet = OWN.forBitcoinNetwork('mainnet').bitcoinAddress(0, 0).address;
+
+      const result = await flow.login();
+
+      expect(flow.bitcoinNetwork).toBe('mainnet');
+      expect(result.state).toBe('unlocked');
+      expect(api.upsertAddress).toHaveBeenCalledWith({ chain: 'bitcoin', address: mainnet }, 'login-token');
+    },
+  );
+
+  it('still treats a regtest address of another seed on STG as another seed', async () => {
+    const other = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+    const { api, credentials, flow } = setup({
+      env: 'stg',
+      stored: [{ chain: 'bitcoin', address: other.bitcoinAddress(0, 0).address }],
+    });
     credentials.nextGet = fakeCredential(PRF);
 
     await expect(flow.login()).resolves.toMatchObject({ state: 'seed-mismatch' });

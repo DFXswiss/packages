@@ -93,6 +93,7 @@ function baseOptions(): WaystoneTripleWalletOptions {
     },
     keys: ring(),
     env: 'dev',
+    regtestEnvs: ['dev'],
     config: ON,
     confirmPayment: async () => PASSKEY,
   };
@@ -118,7 +119,15 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
     ),
   } satisfies WaystoneTripleApi;
   const keys = extra.keys ?? ring();
-  const wallet = await WaystoneTripleWallet.open({ api, keys, env: 'dev', config: ON, confirmPayment, ...extra });
+  const wallet = await WaystoneTripleWallet.open({
+    api,
+    keys,
+    env: 'dev',
+    regtestEnvs: ['dev'],
+    config: ON,
+    confirmPayment,
+    ...extra,
+  });
   const spk = bytesToHex(p2mrScriptPubKey(waystone.decodeP2mrAddress(wallet.ownAddress).merkleRoot));
   const leafScript = (wallet as unknown as { leaf: { script: Uint8Array } }).leaf.script;
   const utxos = Array.from({ length: count }, (_, i) => ({
@@ -258,7 +267,7 @@ describe('WaystoneTripleWallet: stable identity', () => {
     const before = (await WaystoneTripleWallet.open({ ...baseOptions(), keys })).ownAddress;
     keys.wipe();
     const unlocked = (await WaystoneTripleWallet.open({ ...baseOptions(), keys: ring() })).ownAddress;
-    const regtest = ring().forBitcoinNetwork('regtest', { env: 'dev' });
+    const regtest = ring().forBitcoinNetwork('regtest', { env: 'dev', regtestEnvs: ['dev'] });
     const other = (await WaystoneTripleWallet.open({ ...baseOptions(), keys: regtest })).ownAddress;
     expect(new Set([before, unlocked, other])).toEqual(new Set([VECTOR.address]));
   });

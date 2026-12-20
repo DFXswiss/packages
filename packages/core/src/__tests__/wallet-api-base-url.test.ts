@@ -48,7 +48,19 @@ function staysInWallet(url: string): boolean {
   return resolved.origin === new URL(API_URL).origin && resolved.pathname.startsWith(WALLET_PATH);
 }
 
-async function requestedUrls(fetchFn: jest.Mock, args: unknown[]): Promise<{ method: string; urls: string[] }[]> {
+/**
+ * Arguments of their own for the methods that check the shape of their argument before they send anything and so
+ * refuse the generic harmless arguments without a request: `saveWalletSettings` needs an object naming a setting.
+ */
+const OWN_HARMLESS_ARGUMENTS: Readonly<Record<string, unknown[]>> = {
+  saveWalletSettings: [{ currency: 'CHF' }, 'token'],
+};
+
+async function requestedUrls(
+  fetchFn: jest.Mock,
+  args: unknown[],
+  own: Readonly<Record<string, unknown[]>> = {},
+): Promise<{ method: string; urls: string[] }[]> {
   const http = new DfxHttpClient({ apiUrl: API_URL, fetchFn: fetchFn as unknown as typeof fetch });
   const absolute = jest.spyOn(http, 'requestAbsolute');
   const api = new WalletApi(http);
@@ -58,7 +70,7 @@ async function requestedUrls(fetchFn: jest.Mock, args: unknown[]): Promise<{ met
     fetchFn.mockClear();
     const call = (api as unknown as Record<string, (...rest: unknown[]) => Promise<unknown>>)[method].bind(api);
     // Called the way callers do: a refused argument rejects (the methods are async), so `.catch` sees it.
-    await call(...args).catch(() => undefined);
+    await call(...(own[method] ?? args)).catch(() => undefined);
     const urls = fetchFn.mock.calls.map(([url]) => String(url));
     absolute.mock.calls.forEach(([config]) => urls.push(`requestAbsolute ${(config as RequestConfig).url}`));
     absolute.mockClear();
@@ -139,7 +151,7 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
   });
 
   it('sends every request below <api>/v1/wallet/ and none with harmless arguments is silent', async () => {
-    const calls = await requestedUrls(fetchFn, ['Bitcoin', 'blocks/tip/height', {}, 'token']);
+    const calls = await requestedUrls(fetchFn, ['Bitcoin', 'blocks/tip/height', {}, 'token'], OWN_HARMLESS_ARGUMENTS);
     const outside = calls.flatMap(({ method, urls }) =>
       urls.filter((url) => !staysInWallet(url)).map((url) => `${method}: ${url}`),
     );

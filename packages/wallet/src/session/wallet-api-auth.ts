@@ -18,7 +18,7 @@ import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
 import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
-import { KeyRing } from '../derivation/keyring';
+import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
@@ -47,7 +47,10 @@ export interface WalletApiAuthDeps {
   ceremonies: PasskeyCeremonies;
   env: WalletEnv;
   cache?: CredentialCache;
-  /** Overrides the network; default {@link walletApiBitcoinNetwork} (`regtest` outside PRD). */
+  /**
+   * Overrides the network, e.g. `walletApiBitcoinNetworkForMode(env, settings.networkMode)` (Mutinynet in testnet
+   * mode); default {@link walletApiBitcoinNetwork} (mainnet in DEV, STG and PRD, regtest on a LOC build).
+   */
   bitcoinNetwork?: BitcoinNetwork;
   /** Environments that may use regtest; default `DEFAULT_REGTEST_ENVS`. */
   regtestEnvs?: readonly WalletEnv[];
@@ -83,7 +86,10 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
 export interface RecoveryExport {
   /** The 12 recovery words in order. */
   words: string[];
-  /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
+  /**
+   * Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on mainnet, `tb1q…` on Mutinynet,
+   * `bcrt1q…` on a LOC build's regtest.
+   */
   firstAddress: string;
   /**
    * True when this device cached a seed check address for the passkey that was used (it opened a wallet here before)
@@ -700,21 +706,12 @@ export class WalletApiAuth {
   }
 
   /**
-   * Bitcoin receive index 0 of this seed on `network`: from `keys` on its own network, otherwise from a ring
-   * derived for that network (gated by env / regtestEnvs) and wiped right after. Undefined when the network
-   * cannot be derived here (e.g. `network-not-allowed` for regtest on PRD).
+   * Bitcoin receive index 0 of this seed on `network` (`seedCheckBitcoinAddress`): a regtest address is compared in
+   * every environment but PRD, so the regtest addresses DEV and STG accounts registered stay the seed's own. Undefined
+   * when the network cannot be compared here (regtest on PRD).
    */
   private bitcoinReceive0(keys: KeyRing, network: BitcoinNetwork): string | undefined {
-    if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
-    let ring: KeyRing | undefined;
-    try {
-      ring = keys.forBitcoinNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
-      return ring.bitcoinAddress(0, 0).address;
-    } catch {
-      return undefined;
-    } finally {
-      ring?.wipe();
-    }
+    return seedCheckBitcoinAddress(keys, network, this.deps.env);
   }
 
   /**

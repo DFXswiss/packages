@@ -312,8 +312,8 @@ DFXswiss/app.
 
    - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
      `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
-   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
-     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4 and regtest)
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-18`, `:48-51`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
 
@@ -343,7 +343,8 @@ Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile
 This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
-says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
+override the list), so it stays outside this rule. The switches the packages follow are
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed

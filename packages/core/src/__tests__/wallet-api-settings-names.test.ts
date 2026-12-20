@@ -1,10 +1,15 @@
 // Through the package root, as the published package is used (CONTRIBUTING, "Adding or changing an API call"): a
 // missing export fails these tests.
 import {
+  ApiException,
   DfxHttpClient,
+  normalizeWalletSettings,
+  WALLET_DISPLAY_CURRENCIES,
+  WALLET_NETWORK_MODES,
   WalletApi,
   WalletApiUrl,
   isWalletFeatureEnabled,
+  walletSettingsBody,
   type WalletAddressWalletRequest,
   type WalletApiErrorCode,
   type WalletBitcoinAccount,
@@ -18,8 +23,10 @@ import {
   type WalletHistoryId,
   type WalletListEntry,
   type WalletNameRequest,
+  type WalletNetworkMode,
   type WalletSettings,
   type WalletSettingsRequest,
+  type WalletSettingsUpdate,
   type WalletUltraAccount,
   type WalletXpubWalletRequest,
 } from '../index';
@@ -55,28 +62,171 @@ function outgoing(fields: Partial<WalletBitcoinOutgoing> = {}): WalletBitcoinOut
 }
 
 describe('WalletApi wallet settings', () => {
-  it('reads and saves the display currency with the wallet session, explicit token first', async () => {
-    const settings: WalletSettings = { currency: 'CHF' };
-    const mock = createMockHttpClient(settings);
+  const SETTINGS: WalletSettings = { currency: 'CHF', expertMode: true, networkMode: 'testnet' };
+
+  it('reads the settings with the wallet session, explicit token first', async () => {
+    const mock = createMockHttpClient(SETTINGS);
     const api = new WalletApi(mock);
 
-    await expect(api.walletSettings()).resolves.toBe(settings);
+    await expect(api.walletSettings()).resolves.toEqual(SETTINGS);
     expect(lastCall(mock)).toEqual({ url: 'wallet/settings', method: 'GET', token: false });
     api.setSessionToken('wallet-token');
     await api.walletSettings();
     expect(lastCall(mock)).toEqual({ url: 'wallet/settings', method: 'GET', token: 'wallet-token' });
     await api.walletSettings('other');
     expect(lastCall(mock).token).toBe('other');
+    expect(WalletApiUrl.settings).toBe('wallet/settings');
+  });
+
+  it('gives the answer of an older wallet-api without expertMode and networkMode the defaults', async () => {
+    const api = new WalletApi(createMockHttpClient({ currency: 'EUR' }));
+    await expect(api.walletSettings()).resolves.toEqual({ currency: 'EUR', expertMode: false, networkMode: 'mainnet' });
+  });
+
+  it('posts exactly the settings an update names and answers the settings after it', async () => {
+    const mock = createMockHttpClient(SETTINGS);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
 
     const currencies: WalletDisplayCurrency[] = ['CHF', 'EUR', 'USD'];
     for (const currency of currencies) {
+      // The currency-only request of before still compiles under its deprecated name.
       const request: WalletSettingsRequest = { currency };
-      await api.saveWalletSettings(request);
-      expect(lastCall(mock)).toEqual({ url: 'wallet/settings', method: 'POST', data: request, token: 'wallet-token' });
+      await expect(api.saveWalletSettings(request)).resolves.toEqual(SETTINGS);
+      expect(lastCall(mock)).toEqual({
+        url: 'wallet/settings',
+        method: 'POST',
+        data: { currency },
+        token: 'wallet-token',
+      });
     }
-    await api.saveWalletSettings({ currency: 'EUR' }, 'other');
-    expect(lastCall(mock).token).toBe('other');
-    expect(WalletApiUrl.settings).toBe('wallet/settings');
+    const updates: [WalletSettingsUpdate, Partial<WalletSettings>][] = [
+      [{ expertMode: true }, { expertMode: true }],
+      [{ expertMode: false }, { expertMode: false }],
+      [{ networkMode: 'testnet' }, { networkMode: 'testnet' }],
+      [
+        { expertMode: true, networkMode: 'testnet' },
+        { expertMode: true, networkMode: 'testnet' },
+      ],
+      [
+        { currency: 'USD', expertMode: false, networkMode: 'mainnet' },
+        { currency: 'USD', expertMode: false, networkMode: 'mainnet' },
+      ],
+      [{ currency: 'EUR', networkMode: undefined }, { currency: 'EUR' }],
+      [{ currency: 'EUR', unknown: 1 } as WalletSettingsUpdate, { currency: 'EUR' }],
+    ];
+    for (const [update, data] of updates) {
+      await api.saveWalletSettings(update, 'other');
+      expect(lastCall(mock)).toEqual({ url: 'wallet/settings', method: 'POST', data, token: 'other' });
+    }
+  });
+
+  it('refuses an update without any setting before anything is sent', async () => {
+    const mock = createMockHttpClient(SETTINGS);
+    const api = new WalletApi(mock);
+    for (const update of [{}, { currency: undefined }, undefined, null]) {
+      const refusal = await api.saveWalletSettings(update as unknown as WalletSettingsUpdate).catch((error) => error);
+      expect(refusal).toBeInstanceOf(ApiException);
+      expect(refusal).toMatchObject({ statusCode: 400, code: 'SettingsEmpty' });
+    }
+    expect(mock.request).not.toHaveBeenCalled();
+  });
+
+  it('normalizes the POST answer of an older wallet-api as well', async () => {
+    const api = new WalletApi(createMockHttpClient({ currency: 'USD' }));
+    await expect(api.saveWalletSettings({ currency: 'USD' })).resolves.toEqual({
+      currency: 'USD',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+  });
+
+  it('passes a refusal of wallet-api on with its code', async () => {
+    const mock = createMockHttpClient();
+    mock.request.mockRejectedValueOnce(new ApiException(400, 'Expert mode first', 'NetworkModeRequiresExpertMode'));
+    const api = new WalletApi(mock);
+    await expect(api.saveWalletSettings({ networkMode: 'testnet' })).rejects.toMatchObject({
+      code: 'NetworkModeRequiresExpertMode',
+    });
+  });
+});
+
+describe('normalizeWalletSettings', () => {
+  it('keeps a complete answer and fills the defaults of an older one', () => {
+    expect(normalizeWalletSettings({ currency: 'CHF', expertMode: true, networkMode: 'testnet' })).toEqual({
+      currency: 'CHF',
+      expertMode: true,
+      networkMode: 'testnet',
+    });
+    expect(normalizeWalletSettings({ currency: 'CHF', expertMode: true, networkMode: 'mainnet' })).toEqual({
+      currency: 'CHF',
+      expertMode: true,
+      networkMode: 'mainnet',
+    });
+    expect(normalizeWalletSettings({ currency: 'CHF' })).toEqual({
+      currency: 'CHF',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+  });
+
+  it('never answers the testnet mode without expert mode, nor an unknown mode or a non-boolean expert mode', () => {
+    const odd = [
+      { currency: 'EUR', expertMode: false, networkMode: 'testnet' },
+      { currency: 'EUR', networkMode: 'testnet' },
+      { currency: 'EUR', expertMode: 'true', networkMode: 'testnet' },
+      { currency: 'EUR', expertMode: 1, networkMode: 'testnet' },
+    ];
+    for (const settings of odd) {
+      expect(normalizeWalletSettings(settings as unknown as WalletSettings)).toMatchObject({
+        expertMode: false,
+        networkMode: 'mainnet',
+      });
+    }
+    expect(
+      normalizeWalletSettings({
+        currency: 'EUR',
+        expertMode: true,
+        networkMode: 'regtest',
+      } as unknown as WalletSettings),
+    ).toMatchObject({ expertMode: true, networkMode: 'mainnet' });
+  });
+
+  it('keeps fields a later wallet-api adds', () => {
+    expect(normalizeWalletSettings({ currency: 'USD', later: 1 } as unknown as WalletSettings)).toEqual({
+      currency: 'USD',
+      expertMode: false,
+      networkMode: 'mainnet',
+      later: 1,
+    });
+  });
+});
+
+describe('walletSettingsBody and the settings constants', () => {
+  it('lists the currencies and network modes, frozen', () => {
+    expect([...WALLET_DISPLAY_CURRENCIES]).toEqual(['CHF', 'EUR', 'USD']);
+    expect([...WALLET_NETWORK_MODES]).toEqual(['mainnet', 'testnet']);
+    expect(Object.isFrozen(WALLET_DISPLAY_CURRENCIES)).toBe(true);
+    expect(Object.isFrozen(WALLET_NETWORK_MODES)).toBe(true);
+  });
+
+  it('takes only the named settings and refuses none', () => {
+    expect(walletSettingsBody({ expertMode: false })).toEqual({ expertMode: false });
+    expect(() => walletSettingsBody({} as WalletSettingsUpdate)).toThrow(ApiException);
+  });
+
+  it('names the error codes of the settings', () => {
+    const codes: WalletApiErrorCode[] = [
+      'CurrencyInvalid',
+      'ExpertModeInvalid',
+      'NetworkModeInvalid',
+      'NetworkModeRequiresExpertMode',
+      'SettingsEmpty',
+      'WalletSettingsRateLimited',
+    ];
+    expect(codes).toHaveLength(6);
+    const mode: WalletNetworkMode = 'testnet';
+    expect(WALLET_NETWORK_MODES).toContain(mode);
   });
 });
 

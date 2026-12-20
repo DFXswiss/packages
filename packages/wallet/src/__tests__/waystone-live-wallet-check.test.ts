@@ -58,6 +58,7 @@ it('submits nothing when its own witness check refuses a signature', async () =>
   const wallet = new WaystoneLiveWallet({
     api,
     env: 'dev',
+    regtestEnvs: ['dev'],
     config: { families: { bitcoin: true, spark: false, evm: false }, features: { waystoneRegtest: true } },
     keyType: 'secp521r1',
     randomSecp521r1Key: () => p521,

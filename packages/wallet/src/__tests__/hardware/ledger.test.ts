@@ -90,7 +90,7 @@ describe('LedgerSigner', () => {
   it('connects over Web Bluetooth and to another account', async () => {
     const fake = fakeLedger();
     fake.client.getExtendedPubkey.mockResolvedValue(
-      KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' }).bitcoinAccount().xpub,
+      KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' }).bitcoinAccount().xpub,
     );
     // The Web Bluetooth signer loads only the BLE transport, never the WebHID one.
     const ble = new LedgerBleSigner({
@@ -206,7 +206,7 @@ describe('LedgerSigner', () => {
     const other = BitcoinWatchAccount.fromKeyRing(
       KeyRing.fromMnemonic('legal winner thank year wave sausage worth useful legal winner thank yellow', {
         bitcoinNetwork: 'regtest',
-        env: 'stg',
+        env: 'loc',
       }),
     );
     const context = signContext(psbt);

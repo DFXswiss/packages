@@ -14,9 +14,16 @@ export {
   isBitcoinNetwork,
   DEFAULT_REGTEST_ENVS,
   isRegtestAllowed,
+  MUTINYNET,
 } from './config/environment';
 export type { WalletEnv, BitcoinNetwork, SparkNetwork, EvmNetworkKind, WalletNetworks } from './config/environment';
-export { WALLET_API_BITCOIN_BLOCKCHAINS, walletApiBitcoinNetwork } from './config/wallet-api';
+export {
+  WALLET_API_BITCOIN_BLOCKCHAINS,
+  walletApiBitcoinNetwork,
+  walletApiBitcoinNetworkForMode,
+  bitcoinNetworkOf,
+  bitcoinNetworksOf,
+} from './config/wallet-api';
 
 // Errors
 export { WalletError, isWalletError } from './util/errors';

@@ -1,0 +1,173 @@
+{
+  "source": "bitcoinjs-lib 6.1.7, bip32 4.0.0, tiny-secp256k1 2.2.3, bip39 3.1.0 with networks.testnet (HRP tb, tpub, coin type 1)",
+  "vectors": [
+    {
+      "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "fingerprint": "73c5da0a",
+      "accountPath": "m/84'/1'/0'",
+      "xpub": "tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M",
+      "receive": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/0/0",
+          "publicKey": "02e7ab2537b5d49e970309aae06e9e49f36ce1c9febbd44ec8e0d1cca0b4f9c319",
+          "address": "tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/0/1",
+          "publicKey": "03eeed205a69022fed4a62a02457f3699b19c06bf74bf801acc6d9ae84bc16a9e1",
+          "address": "tb1qd7spv5q28348xl4myc8zmh983w5jx32cjhkn97"
+        },
+        {
+          "index": 2,
+          "path": "m/84'/1'/0'/0/2",
+          "publicKey": "02339193c34cd8ecb21ebd48af64ead71d78213470d61d7274f932489d6ba21bd3",
+          "address": "tb1qxdyjf6h5d6qxap4n2dap97q4j5ps6ua8sll0ct"
+        }
+      ],
+      "change": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/1/0",
+          "publicKey": "035d49eccd54d0099e43676277c7a6d4625d611da88a5df49bf9517a7791a777a5",
+          "address": "tb1q9u62588spffmq4dzjxsr5l297znf3z6j5p2688"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/1/1",
+          "publicKey": "03f37f9607be4661510885f4f960954dadfc0af91ea722fe2935ca39c1e54c2948",
+          "address": "tb1qkwgskuzmmwwvqajnyr7yp9hgvh5y45kg8wvdmd"
+        }
+      ]
+    },
+    {
+      "mnemonic": "spy blue develop stairs sphere midnight sponsor claw mirror desert envelope six",
+      "fingerprint": "d967e211",
+      "accountPath": "m/84'/1'/0'",
+      "xpub": "tpubDCm4GAnuoFf3UCZa89pDm2MisnvdF1trHBZTGm28jaePD6yQiYzWM3Vm3ciCqzjXA2xAuCzh6dYQC91Z1c6ttH4iMki8myjKX4wZEG5BBpk",
+      "receive": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/0/0",
+          "publicKey": "0331ef7fdea0deeec63a8b84d7955949a67e7a1e60c60aa3967e1149d632fd637f",
+          "address": "tb1qujdt2kky62tfu5nmjdzs0dx0suq9zhey6dgklq"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/0/1",
+          "publicKey": "02af34b408dcc484e9ce66c284938555bca978c193dc90e42e9acb2ecbf37d06a6",
+          "address": "tb1q00h7082zldl8asdujmd2aakg80kk979cygxy3m"
+        },
+        {
+          "index": 2,
+          "path": "m/84'/1'/0'/0/2",
+          "publicKey": "023180510bdc40bfa34036664c6680a59304580c6133436fa1185c1d56ca2b6de0",
+          "address": "tb1q6tpee0e2c4aml3xzztxa0w54q8gd4nvd8x8qmm"
+        }
+      ],
+      "change": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/1/0",
+          "publicKey": "02fd8fff0ef7991adeef68af64bc103d9c465cee08ad7f7ff6d17a54863f13b905",
+          "address": "tb1qqtl2sjrjpewhqzrxgyhykq65utqx95upqx53n8"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/1/1",
+          "publicKey": "03eae0856983055c0e5e177e5a92da842b592c5ae602a71518c9549c7679acbce1",
+          "address": "tb1qvpagr2wn7zchsuljqgjwk5a3vz0cm55mjf6fae"
+        }
+      ]
+    },
+    {
+      "mnemonic": "captain advance mutual artwork motion catch garden laptop drum east kangaroo fun",
+      "fingerprint": "3b14ad0b",
+      "accountPath": "m/84'/1'/0'",
+      "xpub": "tpubDCPUhCW1y9m1neKJ4zxWfJUi9LgFQJC8x4pELGZfuv4TzYP1jFhmMWLGA7YUenekGSjpuHYES3ZSerRHwJRcv9VSBd3Stc5SNNzrgoPDiZo",
+      "receive": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/0/0",
+          "publicKey": "03bcca5c10428a4e62bd8e4c5daa39c9dd6d87da12af2923cf0f4adfaf2e973a24",
+          "address": "tb1qjjs8tz4ukytshkkqkxqhajz6ndp60kr7pr6y0q"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/0/1",
+          "publicKey": "02a21f8ba54df22edb742c5d683d306090a14e52664c25704fdc9cd70213d24281",
+          "address": "tb1qknfqwtcm8mz4vl9gvmqmx63tdzy2gwhhu8tyc9"
+        },
+        {
+          "index": 2,
+          "path": "m/84'/1'/0'/0/2",
+          "publicKey": "0254e3d22b18ea02566bda38a061ee510acba0624a5db6374aa76c526d05bbd9cc",
+          "address": "tb1qyvmrzspp83rzmrqgqef4uc2lu7tuhh3ryz2dyz"
+        }
+      ],
+      "change": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/1/0",
+          "publicKey": "03fd713825861f4c7cef6cb01290325eae7d5096ad20fe55be47f1d3b1701470cd",
+          "address": "tb1quk4hhw2mzx8y9u239a3sd9gr5769z5xapw6pgl"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/1/1",
+          "publicKey": "02f1dc5e66116a3f4ebd412d7db8e5224b41ffd69de908535c284554337c603df2",
+          "address": "tb1qhrtftmn2lzy8zmeg7yja3t062v3zl5z2nswq45"
+        }
+      ]
+    },
+    {
+      "mnemonic": "park east doctor scrub casual deny advance diary card just pass scene",
+      "fingerprint": "75866271",
+      "accountPath": "m/84'/1'/0'",
+      "xpub": "tpubDD5iXRtr7WEMvUYE2DX9HSDzY2GH5QehJoceJczuSYAPbMkLkzo8tsdm8RN374JRfZddLsAaardqHoEMgadtqgByRw6Pm4Whf1HHYn7XFB7",
+      "receive": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/0/0",
+          "publicKey": "0298a889096de30d74e18f387bbf73f308acea13e3f6c922a270b2b3346765b596",
+          "address": "tb1qtdx2kj268rxvqqy79w3qkfpnvuva2jjkthtsyy"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/0/1",
+          "publicKey": "0328eb20cf3640b1a702206882fead50a430d044bf1887a6725b40f0568ef0ace2",
+          "address": "tb1qf02ze73wugvkdczjr0yr6mwqng63ruuct3lymw"
+        },
+        {
+          "index": 2,
+          "path": "m/84'/1'/0'/0/2",
+          "publicKey": "03092ea7ceaba5d1cb691d65c787260912db8212bc1db0b79bc1857be6d179b37d",
+          "address": "tb1qpx8cp5ckey0qe608ukm02xclfeu206q3l7qf9j"
+        }
+      ],
+      "change": [
+        {
+          "index": 0,
+          "path": "m/84'/1'/0'/1/0",
+          "publicKey": "0225a424beb456e3db913858fadd55c3f232ea197e8bcd7af7c46c270acb775798",
+          "address": "tb1qgjmanlzsyn29lk633skr84uv0q8q0zyseel56n"
+        },
+        {
+          "index": 1,
+          "path": "m/84'/1'/0'/1/1",
+          "publicKey": "03c6ead518a37ee0c4f4d69d978ee35c70fd0997a127fb251d1db833e9ea765a4b",
+          "address": "tb1qwt2qjm29daks8cvrpz92txvmtpx3mxch5vafc6"
+        }
+      ]
+    }
+  ],
+  "spend": {
+    "fundingHex": "020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff0150c3000000000000160014d0c4a3ef09e997b6e99e397e518fe3e41a118ca100000000",
+    "destination": "tb1qgfpyysjzgfpyysjzgfpyysjzgfpyysjz7dw6m8",
+    "changeAddress": "tb1q9u62588spffmq4dzjxsr5l297znf3z6j5p2688",
+    "unsignedPsbt": "cHNidP8BAHECAAAAAcU9ldaS1NWGD5DAJQo6KwH+BbRgnAePBnu3sP58MGqtAAAAAAD9////AjB1AAAAAAAAFgAUQkJCQkJCQkJCQkJCQkJCQkJCQkI4SgAAAAAAABYAFC80qhzwClOwVaKRoDp9RfCmmItSAAAAAAABAFICAAAAARERERERERERERERERERERERERERERERERERERERERERAAAAAAD/////AVDDAAAAAAAAFgAU0MSj7wnpl7bpnjl+UY/j5BoRjKEAAAAAAQEfUMMAAAAAAAAWABTQxKPvCemXtumeOX5Rj+PkGhGMoSIGAuerJTe11J6XAwmq4G6eSfNs4cn+u9ROyODRzKC0+cMZGHPF2gpUAACAAQAAgAAAAIAAAAAAAAAAAAAAIgIDXUnszVTQCZ5DZ2J3x6bUYl1hHaiKXfSb+VF6d5Gnd6UYc8XaClQAAIABAACAAAAAgAEAAAAAAAAAAA==",
+    "signedHex": "02000000000101c53d95d692d4d5860f90c0250a3a2b01fe05b4609c078f067bb7b0fe7c306aad0000000000fdffffff0230750000000000001600144242424242424242424242424242424242424242384a0000000000001600142f34aa1cf00a53b055a291a03a7d45f0a6988b52024830450221008de329912752072ad44807bab1853140afeac27890cee366304b46fc343a603902201bdc0703f23ef03e6fcb28e93accbcd813c817d769fde2c05258954df057570b012102e7ab2537b5d49e970309aae06e9e49f36ce1c9febbd44ec8e0d1cca0b4f9c31900000000",
+    "txid": "0e62d17c4d6c59b23349e36d33b3b2ab636fad83052bc3c3b04bd232dd1328b1"
+  }
+}

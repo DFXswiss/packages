@@ -72,7 +72,7 @@ function setup(gate?: TransactionConfirmer) {
   const order: string[] = [];
   const send = new BitcoinSend({
     api: api as unknown as WalletApi,
-    keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' }),
+    keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' }),
     token: 'session',
     now: () => Date.parse('2026-11-28T00:00:00.000Z'),
     submitBackoffMs: () => 0,
@@ -181,7 +181,7 @@ describe('BitcoinSend with a passkey gate', () => {
       const walletAuth = new WalletApiAuth({
         api: { bitcoinConfirmBegin: jest.fn(async () => Promise.reject(off)) } as unknown as WalletApi,
         ceremonies: ceremonies as unknown as PasskeyCeremonies,
-        env: 'stg',
+        env: 'loc',
       });
       const { api, send, sign, confirm } = setup((payment) =>
         walletAuth.transactionConfirmation('session', payment, new Uint8Array([9, 9, 9])),
@@ -340,7 +340,7 @@ describe('BitcoinSend with a passkey gate', () => {
 });
 
 describe('BitcoinSend signs nothing without the gate', () => {
-  const KEYS = () => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+  const KEYS = () => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 
   function gated(gate: TransactionConfirmer = async () => CONFIRMATION, signer?: { signPsbt: jest.Mock }) {
     const api = fakeApi();
@@ -617,7 +617,7 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     const flow = new WalletApiAuth({
       api: api as unknown as WalletApi,
       ceremonies: ceremonies as unknown as PasskeyCeremonies,
-      env: 'stg',
+      env: 'loc',
     });
     return { api, ceremonies, flow };
   }

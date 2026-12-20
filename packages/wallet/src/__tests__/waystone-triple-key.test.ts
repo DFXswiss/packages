@@ -82,7 +82,7 @@ describe('withWaystoneTripleSecrets', () => {
 
   it('is the same for every Bitcoin network of the same seed and refuses a wiped ring', () => {
     const keys = ring();
-    const regtest = keys.forBitcoinNetwork('regtest', { env: 'dev' });
+    const regtest = keys.forBitcoinNetwork('regtest', { env: 'dev', regtestEnvs: ['dev'] });
     expect(withWaystoneTripleSecrets(regtest, (s) => bytesToHex(s.secp256k1SecretKey))).toBe(vector.secp256k1SecretKey);
     keys.wipe();
     expect(() => withWaystoneTripleSecrets(keys, () => 1)).toThrow(WalletError);
