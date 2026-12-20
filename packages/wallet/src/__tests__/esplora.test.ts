@@ -40,7 +40,7 @@ describe('EsploraClient', () => {
       /Unknown Bitcoin network/,
     );
     expect(() => new EsploraClient('https://e.example', undefined as never)).toThrow(WalletError);
-    expect(new EsploraClient('https://e.example', { network: 'regtest', env: 'dev', fetch }).network).toBe('regtest');
+    expect(new EsploraClient('https://e.example', { network: 'regtest', env: 'loc', fetch }).network).toBe('regtest');
   });
 
   it('reads balance, UTXOs and history directly from the configured endpoint', async () => {
@@ -91,7 +91,7 @@ describe('EsploraClient', () => {
 
   it('broadcasts raw hex as text/plain and checks the returned txid', async () => {
     const { fetch, calls } = mockFetch(() => ({ body: `${TXID.toUpperCase()}\n` }));
-    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'dev', fetch });
+    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'loc', fetch });
     await expect(client.broadcast('0200')).resolves.toBe(TXID);
     expect(calls[0]).toEqual({
       url: 'https://e.example/api/tx',
@@ -102,7 +102,7 @@ describe('EsploraClient', () => {
 
   it('reads the raw hex of a transaction and checks txid and answer', async () => {
     const { fetch, calls } = mockFetch(() => ({ body: '0200AbCd\n' }));
-    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'dev', fetch });
+    const client = new EsploraClient('https://e.example/api', { network: 'regtest', env: 'loc', fetch });
     await expect(client.transactionHex(TXID.toUpperCase())).resolves.toBe('0200AbCd');
     expect(calls.map((call) => call.url)).toEqual([`https://e.example/api/tx/${TXID}/hex`]);
 

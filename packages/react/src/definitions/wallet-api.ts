@@ -3,9 +3,13 @@ export {
   isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
+  normalizeWalletSettings,
+  WALLET_DISPLAY_CURRENCIES,
+  WALLET_NETWORK_MODES,
   walletApiRefusal,
   walletQuery,
   walletReceiptQuery,
+  walletSettingsBody,
 } from '@dfx.swiss/core';
 
 export type {
@@ -14,8 +18,10 @@ export type {
   WalletFeatures,
   WalletHistoryId,
   WalletNameRequest,
+  WalletNetworkMode,
   WalletSettings,
   WalletSettingsRequest,
+  WalletSettingsUpdate,
   WalletWaystoneKeyType,
   WalletWaystoneLeaf,
   WalletWaystoneLiveAccount,

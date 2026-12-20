@@ -25,7 +25,7 @@ export interface KeyRingOptions {
   bitcoinNetwork: BitcoinNetwork;
   /** Environment of the app build; required for `regtest`, which PRD never gets (see `isRegtestAllowed`). */
   env?: WalletEnv;
-  /** Environments the app build enables regtest for; default `DEFAULT_REGTEST_ENVS` (DEV, STG, LOC). */
+  /** Environments the app build enables regtest for; default `DEFAULT_REGTEST_ENVS` (LOC). */
   regtestEnvs?: readonly WalletEnv[];
 }
 
@@ -33,7 +33,7 @@ export type BitcoinNetworkGate = Omit<KeyRingOptions, 'bitcoinNetwork'>;
 
 export interface BitcoinAccountInfo {
   path: string;
-  /** Account extended public key (xpub on mainnet, tpub on testnet4 and regtest). */
+  /** Account extended public key (xpub on mainnet, tpub on the test networks). */
   xpub: string;
   /** Master key fingerprint, 8 lowercase hex characters. */
   fingerprint: string;
@@ -84,6 +84,9 @@ interface PublicNodes {
 
 // Secrets live outside the instance, so nothing reachable from a KeyRing object exposes key material.
 const secrets = new WeakMap<KeyRing, Secrets>();
+// The siblings of `KeyRing.withBitcoinNetwork`, wiped with the ring they were made from, and that ring of each sibling.
+const siblings = new WeakMap<KeyRing, Set<KeyRing>>();
+const parents = new WeakMap<KeyRing, KeyRing>();
 
 /**
  * The unlocked keys of one wallet. Every path is derived from the master node (BIP-84 Bitcoin account 0,
@@ -141,6 +144,27 @@ export class KeyRing implements BitcoinAccountKeys {
     return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, checked);
   }
 
+  /**
+   * A sibling ring of the same seed whose Bitcoin account lives on `network` (e.g. the Mutinynet ring of the testnet
+   * mode next to the mainnet ring), without entering the seed again. EVM and Spark keys (and with them Lightning on
+   * Spark) are the same as this ring's. The sibling is bound to this ring's lifecycle: wiping this ring wipes every
+   * sibling made from it (and theirs) as well, so no copy of the key material outlives the ring the user locked.
+   * Wiping a sibling wipes only the sibling; this ring stays intact and can make a new one. The network passes the
+   * same gate as {@link KeyRing.fromMnemonic}: `regtest` needs `gate.env` of an enabled non-PRD environment, never
+   * PRD. (Unlike this, {@link forBitcoinNetwork} makes an independent ring that the caller must wipe itself.)
+   */
+  withBitcoinNetwork(network: BitcoinNetwork, gate?: BitcoinNetworkGate): KeyRing {
+    const sibling = this.forBitcoinNetwork(network, gate);
+    let bound = siblings.get(this);
+    if (!bound) {
+      bound = new Set();
+      siblings.set(this, bound);
+    }
+    bound.add(sibling);
+    parents.set(sibling, this);
+    return sibling;
+  }
+
   get wiped(): boolean {
     return this.nodes === undefined;
   }
@@ -191,7 +215,10 @@ export class KeyRing implements BitcoinAccountKeys {
     return this.secret().mnemonic;
   }
 
-  /** Drops all key material; every later call throws. */
+  /**
+   * Drops all key material; every later call throws. Also wipes every sibling made with {@link withBitcoinNetwork}
+   * from this ring; a sibling's own wipe leaves the ring it was made from intact.
+   */
   wipe(): void {
     const secret = secrets.get(this);
     if (secret) {
@@ -200,6 +227,12 @@ export class KeyRing implements BitcoinAccountKeys {
       secrets.delete(this);
     }
     this.nodes = undefined;
+    const bound = siblings.get(this);
+    siblings.delete(this);
+    for (const sibling of bound ?? []) sibling.wipe();
+    const parent = parents.get(this);
+    parents.delete(this);
+    if (parent) siblings.get(parent)?.delete(this);
   }
 
   private publicNodes(): PublicNodes {

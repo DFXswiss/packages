@@ -32,6 +32,7 @@ describe('runWaystoneOfflineDemo (wallet entry to the experimental offline demo)
       const report = runWaystoneOfflineDemo({
         config: ON,
         env: 'dev',
+        regtestEnvs: ['dev'],
         keyType,
         randomSecp256k1Key: () => k1,
         randomSecp521r1Key: () => p521Key,
@@ -70,7 +71,15 @@ describe('runWaystoneOfflineDemo (wallet entry to the experimental offline demo)
     (_name, config) => {
       const make = jest.fn(() => new Uint8Array(32).fill(1));
       expect(
-        code(() => runWaystoneOfflineDemo({ config, env: 'dev', keyType: 'secp521r1', randomSecp256k1Key: make })),
+        code(() =>
+          runWaystoneOfflineDemo({
+            config,
+            env: 'dev',
+            regtestEnvs: ['dev'],
+            keyType: 'secp521r1',
+            randomSecp256k1Key: make,
+          }),
+        ),
       ).toBe('waystone-feature-disabled');
       expect(make).not.toHaveBeenCalled();
     },
@@ -102,6 +111,7 @@ describe('runWaystoneOfflineDemo (wallet entry to the experimental offline demo)
         runWaystoneOfflineDemo({
           config: ON,
           env: 'dev',
+          regtestEnvs: ['dev'],
           keyType: 'shrincs' as WaystoneDemoKeyType,
           randomSecp256k1Key: () => k1,
         }),
@@ -113,6 +123,7 @@ describe('runWaystoneOfflineDemo (wallet entry to the experimental offline demo)
         runWaystoneOfflineDemo({
           config: ON,
           env: 'dev',
+          regtestEnvs: ['dev'],
           keyType: 'secp256k1+secp521r1',
           randomSecp256k1Key: () => new Uint8Array(31),
         }),

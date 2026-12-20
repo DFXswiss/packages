@@ -480,7 +480,13 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
   });
 
   it('uses the wallet name and settings routes with the wallet session', async () => {
-    const { isWalletFeatureEnabled } = await import('../index');
+    const {
+      isWalletFeatureEnabled,
+      normalizeWalletSettings,
+      walletSettingsBody,
+      WALLET_DISPLAY_CURRENCIES,
+      WALLET_NETWORK_MODES,
+    } = await import('../index');
     const api = await rootApi('wallet-session');
     const rename: import('../index').WalletNameRequest = { name: 'Cold storage' };
     await api.renameWallet('w-1', rename);
@@ -491,13 +497,50 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await api.createAddressWallet(named);
     expectCall(/\/v1\/wallet\/wallets\/addresses$/, 'POST', 'Bearer wallet-session', named);
 
-    const settings: import('../index').WalletSettings = { currency: 'EUR' };
+    const settings: import('../index').WalletSettings = { currency: 'EUR', expertMode: true, networkMode: 'testnet' };
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings });
     await expect(api.getWalletSettings()).resolves.toEqual(settings);
     expectCall(/\/v1\/wallet\/settings$/, 'GET', 'Bearer wallet-session');
+    // An older wallet-api answers only the currency: the hook fills the defaults.
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ currency: 'CHF' }) });
+    await expect(api.getWalletSettings()).resolves.toEqual({
+      currency: 'CHF',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
     const request: import('../index').WalletSettingsRequest = { currency: 'USD' };
     await api.saveWalletSettings(request);
     expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
+    const update: import('../index').WalletSettingsUpdate = {
+      expertMode: true,
+      networkMode: 'testnet',
+      currency: undefined,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ currency: 'USD' }) });
+    await expect(api.saveWalletSettings(update)).resolves.toEqual({
+      currency: 'USD',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+    expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', {
+      expertMode: true,
+      networkMode: 'testnet',
+    });
+    const calls = mockFetch.mock.calls.length;
+    await expect(api.saveWalletSettings({} as import('../index').WalletSettingsUpdate)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'SettingsEmpty',
+    });
+    expect(mockFetch.mock.calls.length).toBe(calls);
+    const mode: import('../index').WalletNetworkMode = 'testnet';
+    expect(WALLET_NETWORK_MODES).toContain(mode);
+    expect(WALLET_DISPLAY_CURRENCIES).toEqual(['CHF', 'EUR', 'USD']);
+    expect(normalizeWalletSettings({ currency: 'EUR' })).toEqual({
+      currency: 'EUR',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+    expect(walletSettingsBody({ currency: 'EUR', expertMode: undefined })).toEqual({ currency: 'EUR' });
 
     const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
     await api.waystoneRegtestPrepare(prepareRequest);

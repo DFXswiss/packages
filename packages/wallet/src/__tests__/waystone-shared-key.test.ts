@@ -52,7 +52,7 @@ describe('withWaystoneSharedKey', () => {
 
   it('is the same for every Bitcoin network of the same seed', () => {
     const ring = KeyRing.fromMnemonic(vector.mnemonic, { bitcoinNetwork: 'testnet4' });
-    const regtest = ring.forBitcoinNetwork('regtest', { env: 'dev' });
+    const regtest = ring.forBitcoinNetwork('regtest', { env: 'dev', regtestEnvs: ['dev'] });
     const mainnet = ring.forBitcoinNetwork('mainnet');
     for (const keys of [regtest, mainnet]) expect(withWaystoneSharedKey(keys, bytesToHex)).toBe(vector.secretKey);
   });

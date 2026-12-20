@@ -94,7 +94,7 @@ function setup(confirmTransaction: ReturnType<typeof emailPasswordConfirmer>) {
   };
   const send = new BitcoinSend({
     api: api as unknown as WalletApi,
-    keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' }),
+    keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' }),
     token: 'email-token',
     now: () => Date.parse('2026-11-28T00:00:00.000Z'),
     submitBackoffMs: () => 0,

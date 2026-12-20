@@ -18,7 +18,7 @@ const CREDENTIAL_ID = new Uint8Array([9, 9, 9]);
 const OTHER_ID = new Uint8Array([7, 7]);
 const USER_HANDLE = 'MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAw';
 
-const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
 const OWN_BITCOIN = OWN.bitcoinAddress(0, 0).address;
 const OWN_TESTNET4 = OWN.forBitcoinNetwork('testnet4').bitcoinAddress(0, 0).address;
 
@@ -130,7 +130,7 @@ function fakeApi(env: WalletEnv, families: WalletFamilies, stored: WalletAddress
 function setup(
   options: { env?: WalletEnv; families?: WalletFamilies; stored?: WalletAddress[]; withCache?: boolean } = {},
 ) {
-  const env = options.env ?? 'stg';
+  const env = options.env ?? 'loc';
   const api = fakeApi(env, options.families ?? BITCOIN_ONLY, options.stored ?? []);
   const credentials = new FakeCredentials();
   const signalUnknown = jest.fn();

@@ -41,14 +41,14 @@ const TOTAL_INPUT = 65_000;
 const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
 function ring(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 }
 
 /** A PRF session: the ring derived from the PRF output of its passkey. */
 function prfRing(): KeyRing {
   return KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7)), {
     bitcoinNetwork: 'regtest',
-    env: 'stg',
+    env: 'loc',
   });
 }
 
@@ -1325,7 +1325,7 @@ describe('verifyBitcoinPrepare', () => {
   it('refuses a PSBT of another wallet', () => {
     const other = KeyRing.fromMnemonic('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong', {
       bitcoinNetwork: 'regtest',
-      env: 'stg',
+      env: 'loc',
     });
     expectCode(() => verifyBitcoinPrepare(other, serverPrepare(), expected()), 'prepare-mismatch');
   });

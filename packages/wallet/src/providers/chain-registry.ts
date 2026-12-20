@@ -4,11 +4,15 @@ import { isRegtestAllowed, WALLET_NETWORKS } from '../config/environment';
 import type { WalletSnapshot } from './snapshot';
 import { WalletError } from '../util/errors';
 
-/** DFX blockchain name of each Bitcoin network (`Blockchain.BITCOIN`, `BITCOIN_TESTNET4`, `BITCOIN_REGTEST`). */
+/**
+ * DFX blockchain name of each Bitcoin network (`Blockchain.BITCOIN`, `BITCOIN_TESTNET4`, `BITCOIN_REGTEST`; Mutinynet
+ * under its wallet-api name, which a chain list without it never offers).
+ */
 const BITCOIN_BLOCKCHAINS: Readonly<Record<BitcoinNetwork, string>> = Object.freeze({
   mainnet: 'Bitcoin',
   testnet4: 'BitcoinTestnet4',
   regtest: 'BitcoinRegtest',
+  mutinynet: 'BitcoinMutinynet',
 });
 
 function bitcoinBlockchain(network: BitcoinNetwork): Blockchain {

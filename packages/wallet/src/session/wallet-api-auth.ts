@@ -47,7 +47,10 @@ export interface WalletApiAuthDeps {
   ceremonies: PasskeyCeremonies;
   env: WalletEnv;
   cache?: CredentialCache;
-  /** Overrides the network; default {@link walletApiBitcoinNetwork} (`regtest` outside PRD). */
+  /**
+   * Overrides the network, e.g. `walletApiBitcoinNetworkForMode(env, settings.networkMode)` (Mutinynet in testnet
+   * mode); default {@link walletApiBitcoinNetwork} (mainnet in DEV, STG and PRD, regtest on a LOC build).
+   */
   bitcoinNetwork?: BitcoinNetwork;
   /** Environments that may use regtest; default `DEFAULT_REGTEST_ENVS`. */
   regtestEnvs?: readonly WalletEnv[];
@@ -83,7 +86,10 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
 export interface RecoveryExport {
   /** The 12 recovery words in order. */
   words: string[];
-  /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
+  /**
+   * Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on mainnet, `tb1q…` on Mutinynet,
+   * `bcrt1q…` on a LOC build's regtest.
+   */
   firstAddress: string;
   /**
    * True when this device cached a seed check address for the passkey that was used (it opened a wallet here before)

@@ -56,27 +56,60 @@ export const SIGN_MESSAGE_PREFIX: Readonly<Record<WalletEnv, string>> = Object.f
 });
 
 /**
- * Bitcoin network of a key ring. `regtest` is a local test chain (HRP `bcrt`, coin type 1'); no environment
- * selects it in {@link WALLET_NETWORKS}. A regtest ring exists only in an environment that
- * {@link isRegtestAllowed} admits, never in a PRD build.
+ * Bitcoin network of a key ring. `mutinynet` is the public custom signet {@link MUTINYNET} (HRP `tb`, coin type 1'),
+ * the test network of the wallet's testnet mode in every hosted environment. `regtest` is a local test chain (HRP
+ * `bcrt`, coin type 1'); no environment selects it in {@link WALLET_NETWORKS}. A regtest ring exists only in an
+ * environment that {@link isRegtestAllowed} admits, never in a PRD build.
  */
-export type BitcoinNetwork = 'mainnet' | 'testnet4' | 'regtest';
+export type BitcoinNetwork = 'mainnet' | 'testnet4' | 'regtest' | 'mutinynet';
 
-export const BITCOIN_NETWORKS: readonly BitcoinNetwork[] = Object.freeze(['mainnet', 'testnet4', 'regtest'] as const);
+export const BITCOIN_NETWORKS: readonly BitcoinNetwork[] = Object.freeze([
+  'mainnet',
+  'testnet4',
+  'regtest',
+  'mutinynet',
+] as const);
 
 export function isBitcoinNetwork(value: unknown): value is BitcoinNetwork {
   return typeof value === 'string' && (BITCOIN_NETWORKS as readonly string[]).includes(value);
 }
 
 /**
- * Environments in which a regtest ring may be derived unless the app build passes its own list. Test networks
- * are allowed on DEV and STG (and on local LOC builds), never in a production build (D28).
+ * Identity of Bitcoin Mutinynet, the public custom signet of {@link MUTINYNET.url}: its signet challenge (the
+ * `-signetchallenge` of its nodes), its target block time in seconds (`-signetblocktime`) and a checkpoint block a
+ * consumer can compare a node or an explorer with. Addresses use the testnet HRP `tb` and BIP-84 coin type 1', so a
+ * Mutinynet address looks exactly like a testnet4 address (see `bitcoinNetworkOf`). Signet signs with the standard
+ * segwit v0 (BIP-143) signature hash, so the wallet signs a Mutinynet PSBT as on every other network.
  */
-export const DEFAULT_REGTEST_ENVS: readonly WalletEnv[] = Object.freeze(['dev', 'stg', 'loc'] as const);
+export const MUTINYNET = Object.freeze({
+  network: 'mutinynet' as const,
+  name: 'Mutinynet',
+  url: 'https://mutinynet.com',
+  signetChallenge: '512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae',
+  signetBlockTimeSeconds: 30,
+  checkpoint: Object.freeze({
+    height: 2_000_000,
+    hash: '0000033ea7f4cb1016a27257ceb32a7900f92436dbd3080873a6344508c7a9b9',
+  }),
+  hrp: 'tb',
+  coinType: 1,
+  walletApiBlockchain: 'BitcoinMutinynet' as const,
+});
+
+/**
+ * Environments in which a regtest ring may be derived unless the app build passes its own list: only local LOC
+ * builds (a developer's machine and isolated tests). The hosted environments DEV, STG and PRD use the same networks
+ * (`walletApiBitcoinNetworkForMode`: Mainnet, and Mutinynet in testnet mode), never regtest by default. PRD is
+ * refused whatever the list says (D28).
+ */
+export const DEFAULT_REGTEST_ENVS: readonly WalletEnv[] = Object.freeze(['loc'] as const);
 
 /**
  * Whether `env` may use Bitcoin regtest. PRD is refused whatever `enabledEnvs` says, so a production build
- * can never derive or sign for a regtest ring; every other environment must be listed in `enabledEnvs`.
+ * can never derive or sign for a regtest ring; every other environment must be listed in `enabledEnvs` (by default
+ * only LOC). A DEV or STG build admits regtest only where the app passes such a list itself, for a regtest experiment
+ * of its own; the network of the wallet (`walletApiBitcoinNetwork`, `walletApiBitcoinNetworkForMode`) is never
+ * regtest in a hosted environment, whatever the list says.
  */
 export function isRegtestAllowed(env: unknown, enabledEnvs: readonly WalletEnv[] = DEFAULT_REGTEST_ENVS): boolean {
   return isWalletEnv(env) && env !== 'prd' && Array.isArray(enabledEnvs) && enabledEnvs.includes(env);
@@ -88,7 +121,7 @@ export type SparkNetwork = 'mainnet';
 export type EvmNetworkKind = 'mainnet' | 'testnet';
 
 export interface WalletNetworks {
-  /** Bitcoin network of the BIP-84 account (mainnet coin type 0', testnet4 and regtest coin type 1'). */
+  /** Bitcoin network of the BIP-84 account (mainnet coin type 0', the test networks coin type 1'). */
   bitcoin: BitcoinNetwork;
   /** Spark network of the Breez SDK. */
   spark: SparkNetwork;
@@ -99,8 +132,10 @@ export interface WalletNetworks {
 /**
  * Networks per environment, matching the chain list rule of the DFX API: PRD uses Bitcoin mainnet and EVM
  * mainnets only; DEV, STG and LOC use Bitcoin testnet4 and EVM test chains only; Spark is mainnet everywhere.
- * These Bitcoin networks are the receive and change accounts. The Bitcoin login and link address is mainnet
- * BIP-84 receive index 0 in every environment, because the API can verify only a mainnet address.
+ * These Bitcoin networks are the receive and change accounts of the DFX API passkey path (`PasskeyAuth`). The Bitcoin
+ * login and link address is mainnet BIP-84 receive index 0 in every environment, because the API can verify only a
+ * mainnet address. The wallet-api wallet does not use this table: its network is `walletApiBitcoinNetwork` and
+ * `walletApiBitcoinNetworkForMode` (the same in DEV, STG and PRD).
  */
 export const WALLET_NETWORKS: Readonly<Record<WalletEnv, Readonly<WalletNetworks>>> = Object.freeze({
   prd: Object.freeze({ bitcoin: 'mainnet', spark: 'mainnet', evm: 'mainnet' }),

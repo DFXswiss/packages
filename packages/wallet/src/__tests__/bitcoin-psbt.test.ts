@@ -66,7 +66,7 @@ const FUND_A = fundingTransaction(
 const FUND_B = fundingTransaction([{ script: script(RECEIVE1), amount: 30_000n }], { seed: 0x22 });
 
 function regtestRing(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'dev' });
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 }
 
 function expectWalletError(run: () => unknown, code: string): void {
@@ -371,7 +371,7 @@ describe('signBitcoinPsbt', () => {
   it('refuses a PSBT of another wallet', () => {
     const other = KeyRing.fromMnemonic('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong', {
       bitcoinNetwork: 'regtest',
-      env: 'dev',
+      env: 'loc',
     });
     expectWalletError(() => signBitcoinPsbt(other, ownPsbt()), 'foreign-input');
   });
@@ -443,7 +443,7 @@ describe('signBitcoinPsbt', () => {
     const signed = Transaction.fromPSBT(base64.decode(signBitcoinPsbt(ring, ownPsbt()).psbt));
     const foreignKey = KeyRing.fromMnemonic('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong', {
       bitcoinNetwork: 'regtest',
-      env: 'dev',
+      env: 'loc',
     }).bitcoinAddress(0, 0).publicKey;
     const witness = signed.getInput(0).finalScriptWitness as Uint8Array[];
     const fields = [

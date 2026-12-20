@@ -106,11 +106,12 @@ export interface TrezorSignerOptions extends HardwareSignerOptions {
 
 export type TrezorCoin = 'btc' | 'test' | 'regtest';
 
-/** Connect's coin of each network: testnet4 is Connect's `test`. */
+/** Connect's coin of each network: testnet4 and the signet Mutinynet are Connect's `test` (`tb1` addresses). */
 export const TREZOR_COINS: Readonly<Record<BitcoinNetwork, TrezorCoin>> = Object.freeze({
   mainnet: 'btc',
   testnet4: 'test',
   regtest: 'regtest',
+  mutinynet: 'test',
 });
 
 const TREZOR_CANCELLED = new Set([
