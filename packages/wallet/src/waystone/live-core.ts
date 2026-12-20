@@ -93,12 +93,6 @@ export interface CheckedPrepare {
 
 const outputKey = (script: string, amount: bigint) => `${script}:${amount}`;
 
-/**
- * The prepared transaction and its prevouts when it is exactly the payment asked for: it spends only coins of the own
- * address that the account lists, each once, pays exactly the destination and the change to the own address, the fee
- * is at most `WAYSTONE_LIVE_MAX_FEE_SATS`, and every input reveals the own leaf 0 with its control block under the own
- * key version and SIGHASH_ALL. Anything else is `waystone-live-prepare-mismatch`.
- */
 /** What a prepared payment may spend: the most inputs and the most fee (sats) for the unsigned transaction. */
 export interface PrepareLimits {
   maxInputs: number;
@@ -111,6 +105,13 @@ export const LIVE_PREPARE_LIMITS: PrepareLimits = Object.freeze({
   maxFeeSats: () => BigInt(WAYSTONE_LIVE_MAX_FEE_SATS),
 });
 
+/**
+ * The prepared transaction and its prevouts when it is exactly the payment asked for: it spends only coins of the own
+ * address that the account lists, each once and at most `limits.maxInputs` of them, pays exactly the destination and
+ * the change to the own address, the fee is at most `limits.maxFeeSats(tx)` (by default `LIVE_PREPARE_LIMITS`: any
+ * number of inputs and at most `WAYSTONE_LIVE_MAX_FEE_SATS`), and every input reveals the own leaf with its control
+ * block under the own key version and SIGHASH_ALL. Anything else is `waystone-live-prepare-mismatch`.
+ */
 export function checkPrepare(
   own: WaystoneOwnOutput,
   prepared: WalletWaystoneLivePrepare,

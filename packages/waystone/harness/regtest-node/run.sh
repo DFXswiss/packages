@@ -48,7 +48,8 @@ build() {
   cmake -S "${SRC}" -B "${SRC}/build" -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
     -DBUILD_FUZZ_BINARY=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF \
     -DBUILD_KERNEL_LIB=OFF
-  cmake --build "${SRC}/build" -j"$(nproc)" --target bitcoind bitcoin-cli
+  # WAYSTONE_BUILD_JOBS limits the parallel jobs, e.g. 1 on a host with 2 GiB of memory (default: every core).
+  cmake --build "${SRC}/build" -j"${WAYSTONE_BUILD_JOBS:-$(nproc)}" --target bitcoind bitcoin-cli
   echo "${PATCH_SHA256}" > "${CORE_DIR}/patch.sha256"
 }
 

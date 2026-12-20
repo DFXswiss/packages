@@ -114,8 +114,30 @@ build/bin/bitcoind -regtest -waystoneexperimental=1 -daemon && build/bin/bitcoin
 ```
 
 `getblockchaininfo` answers `"waystone_experimental": true`. The binaries are not bit-for-bit reproducible across
-compilers (Core's Guix build is not used here); the inputs are. On arm64, build natively on an arm64 host; `run.sh`
-builds the same way on either architecture.
+compilers (Core's Guix build is not used here); the inputs are. On an arm64 host `run.sh` builds the same way. An arm64
+binary can also be cross-built on an x86-64 Ubuntu 24.04 host with the multiarch packages of the target:
+
+```bash
+sudo dpkg --add-architecture arm64   # plus an apt source for arm64 (ports.ubuntu.com) next to the amd64 one
+sudo apt-get install -y g++-aarch64-linux-gnu libevent-dev:arm64 libssl-dev:arm64 libboost-dev cmake pkgconf
+cat > aarch64.cmake <<'EOF'
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
+set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
+set(CMAKE_FIND_ROOT_PATH /usr/aarch64-linux-gnu /usr/lib/aarch64-linux-gnu)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_LIBRARY_ARCHITECTURE aarch64-linux-gnu)
+set(ENV{PKG_CONFIG_LIBDIR} /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig)
+EOF
+cmake -S bitcoin-31.3 -B build-arm64 --toolchain aarch64.cmake <the -D options above>
+cmake --build build-arm64 -j"$(nproc)" --target bitcoind bitcoin-cli
+```
+
+Such a binary, run with `qemu-aarch64 -L /usr/aarch64-linux-gnu` (as the `bin` of `WAYSTONE_CORE_DIR`), passes the
+same scenario as the x86-64 build. The binary links the target's `libssl3`, `libevent` and `libstdc++`, so the arm64
+host needs those runtime packages. With little memory (2 GiB) build with fewer jobs (`-j1`, for `run.sh`
+`WAYSTONE_BUILD_JOBS=1`) or add swap.
 
 ## Rollout of Waystone v2 on the shared DEV network
 
