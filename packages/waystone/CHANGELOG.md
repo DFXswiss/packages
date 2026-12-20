@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.2.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@0.2.0-beta.2...@dfx.swiss/waystone@0.2.0-beta.3) (2026-12-20)
+
+**Note:** Version bump only for package @dfx.swiss/waystone
+
 # [0.2.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@0.2.0-beta.1...@dfx.swiss/waystone@0.2.0-beta.2) (2026-12-20)
 
 ### Features
