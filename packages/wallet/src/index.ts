@@ -473,6 +473,29 @@ export type {
   WaystoneSharedSendResult,
   WaystoneSharedWalletOptions,
 } from './waystone/shared-wallet';
+// The wallet's stable Waystone identity of the DFX test network v2 on the shared DEV network: the one key type
+// secp256k1 + secp521r1 + SHRINCS (flag 0xa7), no other type and no fallback; it replaces `WaystoneSharedWallet` in the
+// app (DEV only, switch `waystoneRegtest`).
+export {
+  WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
+  WAYSTONE_TRIPLE_ENVS,
+  WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB,
+  WAYSTONE_TRIPLE_VERSION,
+  WaystoneTripleWallet,
+  waystoneTripleSignedVsize,
+} from './waystone/triple-wallet';
+export type {
+  WaystoneTripleAddress,
+  WaystoneTripleApi,
+  WaystoneTripleConfirmer,
+  WaystoneTripleErrorCode,
+  WaystoneTripleKeyType,
+  WaystoneTripleOpenOptions,
+  WaystoneTriplePayment,
+  WaystoneTripleSendResult,
+  WaystoneTripleWalletOptions,
+} from './waystone/triple-wallet';
+export { WAYSTONE_TRIPLE_KEY_TYPE } from '@dfx.swiss/waystone';
 export {
   P2MR_SPEC,
   WAYSTONE_DEMO_ASSUMPTIONS,

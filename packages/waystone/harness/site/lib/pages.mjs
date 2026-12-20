@@ -51,8 +51,8 @@ function layout(v, { path, title, body, page = '' }) {
 ${body}
 </main>
 <footer>
-<p>${NETWORK_NAME} is an experimental test network on a ${CHAIN} chain with the P2MR (BIP-360) and Waystone demo
-rules of a patched node. Its coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
+<p>${NETWORK_NAME} is an experimental test network on a ${CHAIN} chain with the P2MR (BIP-360) and Waystone rules
+(DFX test network v2: secp256k1 + secp521r1 + SHRINCS) of a patched node. Its coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
 <p>Built from open source: <a href="/licenses/">source code and licenses</a> (explorer: The Mempool Open Source
 Project, AGPL-3.0, modified; electrs, MIT; Bitcoin Core, MIT, patched). Not affiliated with or endorsed by those
 projects.</p>
@@ -126,7 +126,17 @@ function network(v) {
       [
         'Rules',
         `EXPERIMENTAL, not Bitcoin consensus: ${code('-waystoneexperimental=1')} enforces P2MR (BIP-360, witness
-version 2) with tapscript leaves (0xc0) and the Waystone demo leaf (0xc2, secp521r1 and hybrid keys)`,
+version 2) with tapscript leaves (0xc0) and the Waystone leaf (0xc2): the DFX test network v2 key 0xa7 and the earlier
+demo keys 0xa1 and 0xa3, which stay valid for the blocks that hold them`,
+      ],
+      [
+        'Waystone v2 (key 0xa7)',
+        `secp256k1 + secp521r1 + SHRINCS, all three required, no other path. One leaf ${code(
+          '4c 93 a7 || x-only secp256k1 (32) || x-only secp521r1 (66) || SHRINCS (48) || ac',
+        )}, control block ${code('c3')}, witness ${code('[signature, script, c3]')} without annex. Signature 5973
+bytes: BIP-340 (64) || secp521r1 Schnorr (131) || SHRINCS stateless (5777, draft BIP 363 0.2.0) || ${code('01')}; the
+first two sign the signature hash with SIGHASH_ALL and key_version 0xa7, SHRINCS signs that hash and both signatures
+with the context ${code('DFX/Waystone/v2')}`,
       ],
       ['Message start (magic)', code(MAGIC)],
       ['P2P', `${code(`127.0.0.1:${PORTS.p2p}`)} (this machine only)`],
@@ -173,7 +183,10 @@ tar xzf bitcoin-${s.version}.tar.gz && cd bitcoin-${s.version}
 patch -p1 < ../waystone-experimental-v${s.version}.patch
 cmake -B build -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF
 cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli`)}
-<p>Build packages (Ubuntu): ${code('build-essential cmake pkgconf python3 libevent-dev libboost-dev libssl-dev')}.</p>
+<p>Build packages (Ubuntu): ${code('build-essential cmake pkgconf python3 libevent-dev libboost-dev libssl-dev')}.
+The same steps build on x86-64 and arm64 (aarch64) Linux. The patch carries SHRINCS (shrincs-c, MIT, C99) under
+${code('src/crypto/shrincs/')} and compiles it with the C compiler of ${code('build-essential')}; nothing is
+downloaded during the build.</p>
 <h2>Run and connect</h2>
 ${pre(`mkdir -p $HOME/.waystone
 build/bin/bitcoind ${flags}`)}
@@ -212,7 +225,10 @@ used; ${SITE_NAME} is not affiliated with or endorsed by Mempool Space K.K.</p>
 <h2>Node (MIT, patched)</h2>
 <p>Bitcoin Core ${esc(core.version)} from ${code(core.url)} (SHA-256 ${code(core.sha256)}) with
 <a href="/node/waystone-experimental-v${esc(core.version)}.patch">waystone-experimental-v${esc(core.version)}.patch</a>
-(${code(core.patch)}, SHA-256 ${code(v.corePatchSha256)}).</p>
+(${code(core.patch)}, SHA-256 ${code(v.corePatchSha256)}). The patch includes SHRINCS from
+<a href="https://github.com/21Fruits/shrincs-c">21Fruits/shrincs-c</a> at commit
+${code('34992dc17533c29c7f61d58eebd37ee740e4ab3a')}, unmodified, MIT License, Copyright (c) 2026 21 Fruits (its
+${code('LICENSE')} is part of the patch, in ${code('src/crypto/shrincs/')}).</p>
 <h2>Site, block producer, status (MIT)</h2>
 <p>${code(repository.path)} in <a href="${esc(repository.url)}">${esc(repository.name)}</a> (${code(v.sourceRef)}),
 MIT License, Copyright (c) DFX. They use @noble/curves and @noble/hashes (MIT). nginx (BSD-2-Clause) serves the
