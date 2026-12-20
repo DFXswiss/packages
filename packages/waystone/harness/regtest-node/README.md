@@ -136,8 +136,13 @@ cmake --build build-arm64 -j"$(nproc)" --target bitcoind bitcoin-cli
 
 Such a binary, run with `qemu-aarch64 -L /usr/aarch64-linux-gnu` (as the `bin` of `WAYSTONE_CORE_DIR`), passes the
 same scenario as the x86-64 build. The binary links the target's `libssl3`, `libevent` and `libstdc++`, so the arm64
-host needs those runtime packages. With little memory (2 GiB) build with fewer jobs (`-j1`, for `run.sh`
-`WAYSTONE_BUILD_JOBS=1`) or add swap.
+host needs those runtime packages.
+
+Memory: one compiler process for Core 31.3's own `src/init.cpp` (not changed by the patch) peaks at about 2.1 GB, also
+with `-j1` and also with `-DCMAKE_BUILD_TYPE=Release`. A host with 2 GiB of memory and no swap therefore cannot build
+the node (the compiler is killed for lack of memory). With swap it can: a build limited to 2 GiB of memory with 4 GiB of
+swap and one job (`WAYSTONE_BUILD_JOBS=1` for `run.sh`) completes. On such a host add at least 2 GiB of swap and build
+with one job, or build on a larger host.
 
 ## Rollout of Waystone v2 on the shared DEV network
 
