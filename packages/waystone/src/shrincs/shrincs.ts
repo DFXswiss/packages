@@ -57,7 +57,15 @@ interface ShrincsExports {
   ws_io_bytes(): number;
   ws_stack_bytes(): number;
   ws_keygen(seckey: number, pubkey: number, seed: number, structure: number): number;
-  ws_sign_stateless(sig: number, msg: number, msgLen: number, ctx: number, ctxLen: number, sk: number, rand: number): number;
+  ws_sign_stateless(
+    sig: number,
+    msg: number,
+    msgLen: number,
+    ctx: number,
+    ctxLen: number,
+    sk: number,
+    rand: number,
+  ): number;
   ws_verify(msg: number, msgLen: number, sig: number, sigLen: number, ctx: number, ctxLen: number, pk: number): number;
 }
 
@@ -170,8 +178,7 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
         return run(() => {
           const [messageAt, sigAt, contextAt, publicAt] = place([message, signature, context, publicKey]);
           return (
-            api.ws_verify(messageAt, message.length, sigAt, signature.length, contextAt, context.length, publicAt) ===
-            1
+            api.ws_verify(messageAt, message.length, sigAt, signature.length, contextAt, context.length, publicAt) === 1
           );
         });
       } catch {

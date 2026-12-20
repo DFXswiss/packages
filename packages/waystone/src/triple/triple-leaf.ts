@@ -10,7 +10,12 @@ import {
   type P2mrPrevout,
   type P2mrSpendCheck,
 } from '../p2mr-spend';
-import { SHRINCS_PUBLIC_KEY_BYTES, SHRINCS_SECRET_KEY_BYTES, SHRINCS_STATELESS_SIGNATURE_BYTES, type Shrincs } from '../shrincs/shrincs';
+import {
+  SHRINCS_PUBLIC_KEY_BYTES,
+  SHRINCS_SECRET_KEY_BYTES,
+  SHRINCS_STATELESS_SIGNATURE_BYTES,
+  type Shrincs,
+} from '../shrincs/shrincs';
 import type { RawTx } from '../transaction';
 
 /**
@@ -184,7 +189,8 @@ export function signWaystoneTripleInput({
   auxRand,
 }: WaystoneTripleInputSigning): Uint8Array {
   if (!parseWaystoneTripleLeaf(script)) throw new WaystoneError('waystone-triple-invalid-script');
-  if (!hasLength(keys.shrincsSecretKey, SHRINCS_SECRET_KEY_BYTES)) throw new WaystoneError('waystone-triple-invalid-key');
+  if (!hasLength(keys.shrincsSecretKey, SHRINCS_SECRET_KEY_BYTES))
+    throw new WaystoneError('waystone-triple-invalid-key');
   const sigHash = waystoneTripleSigHash(tx, inputIndex, prevouts, script);
   const secp256k1Sig = schnorr.sign(sigHash, keys.secp256k1SecretKey, auxRand);
   const secp521r1Sig = p521DemoSign(sigHash, keys.secp521r1SecretKey, auxRand);
@@ -200,7 +206,11 @@ export function signWaystoneTripleInput({
 export function waystoneTripleLeafExecutor(shrincs: Shrincs): P2mrLeafExecutor {
   return ({ leafVersion, script, stack, sigHash }) => {
     if (leafVersion !== WAYSTONE_TRIPLE_LEAF_VERSION) return 'unsupported-leaf-version';
-    if (script.length === WAYSTONE_TRIPLE_SCRIPT_BYTES && script[0] === 0x4c && script[1] === WAYSTONE_TRIPLE_PUSH_BYTES) {
+    if (
+      script.length === WAYSTONE_TRIPLE_SCRIPT_BYTES &&
+      script[0] === 0x4c &&
+      script[1] === WAYSTONE_TRIPLE_PUSH_BYTES
+    ) {
       if (script[2] !== WAYSTONE_TRIPLE_FLAG) return 'unknown-key-flag';
     }
     const keys = parseWaystoneTripleLeaf(script);
@@ -215,6 +225,8 @@ export function waystoneTripleLeafExecutor(shrincs: Shrincs): P2mrLeafExecutor {
     const secp521r1Sig = signature.subarray(SIG_K1_END, SIG_P521_END);
     const shrincsSig = signature.subarray(SIG_P521_END, SIG_P521_END + SHRINCS_STATELESS_SIGNATURE_BYTES);
     const valid =
+      // The stateless path only: indicator byte 255 (BIP 363 FXMSS_HEIGHT).
+      shrincsSig[0] === 0xff &&
       schnorr.verify(secp256k1Sig, message, keys.secp256k1) &&
       p521DemoVerify(secp521r1Sig, message, keys.secp521r1) &&
       shrincs.verify(
