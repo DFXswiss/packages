@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -264,5 +264,29 @@ test('defaults: log, rates and interval', async () => {
   const statuses = [];
   for (let i = 0; i < 11; i++) statuses.push((await post()).status);
   assert.deepEqual(statuses, [202, ...Array(9).fill(200), 429]);
+  server.close();
+});
+
+test('Waystone v2: an 8-input triple spend of the shared known-answer file fits the body limit, queue and batch', async () => {
+  const kat = JSON.parse(
+    readFileSync(new URL('../../../src/__tests__/fixtures/waystone-v2-triple-kat.json', import.meta.url), 'utf8'),
+  );
+  const eight = kat.spends.find((spend) => spend.inputs === 8);
+  const body = JSON.stringify({ hex: eight.signedTx });
+  // 49,466 bytes of transaction, 98,942 bytes of body: below MAX_BODY_BYTES; a ninth input would not fit.
+  assert.equal(eight.signedTxBytes, 49_466);
+  assert.equal(Buffer.byteLength(body), 98_942);
+  assert.ok(Buffer.byteLength(body) <= MAX_BODY_BYTES);
+  assert.ok(Buffer.byteLength(body) + 2 * 6171 > MAX_BODY_BYTES);
+  const { server, call, queue } = await start({ server: { rate: { ratePerS: 1000, burst: 1000 } } });
+  const posted = await call('POST', '/v1/submit', { body });
+  assert.equal(posted.status, 202);
+  assert.equal(queue.get(posted.json.txid).hex, eight.signedTx);
+  // The producer's batch takes it within DEFAULT_BLOCK_LIMITS (25 transactions, 400,000 bytes).
+  const batch = queue.nextBatch({ maxTxs: 25, maxBytes: 400_000 });
+  assert.deepEqual(
+    batch.entries.map((entry) => entry.hex),
+    [eight.signedTx],
+  );
   server.close();
 });

@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.2.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.7...@dfx.swiss/wallet@1.2.0-beta.8) (2026-12-20)
+
+### Features
+
+- **waystone:** triple-only Waystone v2 wallet (secp256k1 + P-521 + SHRINCS) ([#392](https://github.com/DFXswiss/packages/issues/392)) ([4c0cea8](https://github.com/DFXswiss/packages/commit/4c0cea840b215d567d26e7cd11602d7ddb4d919b))
+
 # [1.2.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.6...@dfx.swiss/wallet@1.2.0-beta.7) (2026-12-19)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

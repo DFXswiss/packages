@@ -1644,6 +1644,31 @@ confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirma
 Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
 `waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
 
+`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
+identity of the DFX test network v2 on the shared DEV network (version `WAYSTONE_TRIPLE_VERSION`, `waystone-triple/v2`),
+the one the app uses in place of `WaystoneSharedWallet`: one key type only, `secp256k1+secp521r1+shrincs` (flag 0xa7 of
+`@dfx.swiss/waystone`, all three signatures required), one P2MR address of a single leaf per wallet. There is no
+key-type option (another type given anyway is `waystone-triple-key-type`) and no path to the keys of version 1, whatever
+wallet-api holds for the account; coins of the version 1 address stay there. Its three keys come from the ring's BIP-39
+seed by `WAYSTONE_TRIPLE_V2`, beside the frozen version 1: HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2`
+and one info per key (`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the
+first two reduced to scalars with `mapHashToField`, the third the 48-byte SHRINCS seed (vectors computed independently
+by `scripts/waystone-triple-v2-kat.py` in `src/__tests__/fixtures/waystone-triple-v2.json`). `open()` is asynchronous
+because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`; it refuses as the constructor of
+`WaystoneSharedWallet` does (codes `waystone-triple-*`), `waystone-triple-shrincs-unavailable` when the module does not
+instantiate, `waystone-triple-locked` when the ring is wiped meanwhile and `waystone-triple-aborted` when `signal`
+aborts; nothing is derived then. Every secret (the three keys, the SHRINCS seed and secret key) exists only during one
+synchronous call and is wiped right after; the object keeps the public keys, the address, the module and the ring.
+
+`address()`, `account()` and `send()` work as for `WaystoneSharedWallet`, with these differences: `address()` registers
+the key type `secp256k1+secp521r1+shrincs` and the 146-byte public key (secp256k1 || secp521r1 || SHRINCS);
+`account()` also refuses an account of another key type; `send()` accepts a prepare of at most 8 inputs whose fee is
+at most max(1000 sats, 2 sat/vB (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size,
+`waystoneTripleSignedVsize`), signs every input with all three keys, checks every witness with the node's rules and
+that the txid is unchanged, and only then submits. The payment confirmation is the same gate, with `version`
+`waystone-triple/v2`. A PRF session and a password session open the same ring and get the same identity; no key of the
+secrets slot is needed. Its codes are `WaystoneTripleErrorCode`.
+
 All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
 ([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
 (`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
