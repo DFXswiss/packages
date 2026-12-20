@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.2.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@0.2.0-beta.1...@dfx.swiss/waystone@0.2.0-beta.2) (2026-12-20)
+
+### Features
+
+- **waystone:** triple-only Waystone v2 wallet (secp256k1 + P-521 + SHRINCS) ([#392](https://github.com/DFXswiss/packages/issues/392)) ([4c0cea8](https://github.com/DFXswiss/packages/commit/4c0cea840b215d567d26e7cd11602d7ddb4d919b))
+
 # [0.2.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@0.2.0-beta.0...@dfx.swiss/waystone@0.2.0-beta.1) (2026-12-18)
 
 **Note:** Version bump only for package @dfx.swiss/waystone
