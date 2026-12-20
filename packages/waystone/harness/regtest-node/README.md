@@ -148,7 +148,8 @@ with one job, or build on a larger host.
 
 Node first, then wallet-api, then the app. Restart the network's node (and the peers of the site) with the binary of
 this patch on the same data directory and the same flags (`-waystoneexperimental=1`); no reindex is needed, the chain
-stays as it is, and old demo spends stay valid. Check `getblockchaininfo` (`waystone_experimental: true`) and that the
-tip did not change. Only then deploy wallet-api, which registers and prepares the key type `secp256k1+secp521r1+shrincs`
+stays as it is, and old demo spends stay valid. Check `getblockchaininfo` on every node: `waystone_triple: true` (a
+node of the previous patch answers `waystone_experimental: true` but has no `waystone_triple`, so only this field shows
+that the node enforces the key 0xa7), and that the tip did not change. Only then deploy wallet-api, which registers and prepares the key type `secp256k1+secp521r1+shrincs`
 only, and then the app with `WaystoneTripleWallet`. A node of the previous patch rejects every block with a 0xa7 spend,
 so every node of the network must run this patch before the first Waystone v2 payment.
