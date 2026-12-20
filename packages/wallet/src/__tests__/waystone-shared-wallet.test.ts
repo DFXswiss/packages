@@ -168,7 +168,7 @@ function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, fixtureVector =
       })),
       hashType: 1,
       keyVersion: WAYSTONE_DEMO_KEY_TYPES.secp521r1.flag,
-      feeSats: feeSats as 1000,
+      feeSats,
       changeSats,
       expiresAt: '2026-12-18T00:05:00.000Z',
     };

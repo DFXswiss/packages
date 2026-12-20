@@ -102,7 +102,7 @@ const sendRequest = () => ({ destination: DESTINATION, amountSats: 25_000 });
 /** The value of every coin of the stand-in account. */
 const COIN = 20_000;
 
-/** wallet-api stand-in over the identity of the opened wallet, with real prepares of `count` coins of 10 000 sats. */
+/** wallet-api stand-in over the identity of the opened wallet, with real prepares of `count` coins of `COIN` sats. */
 async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2) {
   const confirmPayment = jest.fn<ReturnType<WaystoneTripleConfirmer>, [WaystoneTriplePayment]>(async () => PASSKEY);
   const api = {
@@ -159,7 +159,7 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
       inputs: utxos.map((_, index) => ({ index, leafScript: bytesToHex(leafScript), controlBlock: 'c3' })),
       hashType: 1,
       keyVersion: 0xa7,
-      feeSats: feeSats as 1000,
+      feeSats,
       changeSats,
       expiresAt: '2026-12-20T00:05:00.000Z',
     };
@@ -482,6 +482,32 @@ describe('WaystoneTripleWallet: send', () => {
     const base = serializeRawTx(signed, false).length;
     const weight = base * 4 + signedHex.length / 2 - base;
     expect(waystoneTripleSignedVsize(signed)).toBe(Math.ceil(weight / 4));
+  });
+
+  it.each<[number, number]>([
+    [1, 1670],
+    [8, 12685],
+  ])("pays wallet-api's fee of %i coin(s), the signed vsize at 1 sat/vB (%i sats)", async (count, fee) => {
+    const parts = await registeredSetup({}, count);
+    const amount = 3_000;
+    const change = COIN * count - amount - fee;
+    const prepare: WalletWaystoneLivePrepare = parts.build(
+      [
+        { script: DESTINATION_SPK, amount },
+        { script: parts.spk, amount: change },
+      ],
+      change,
+      fee,
+    );
+    expect(waystoneTripleSignedVsize(parseRawTx(hexToBytes(prepare.unsignedTx)))).toBe(fee);
+    parts.setPrepared(prepare);
+    await expect(parts.wallet.send({ destination: DESTINATION, amountSats: amount })).resolves.toHaveProperty(
+      'status',
+      'queued',
+    );
+    expect(parts.confirmPayment).toHaveBeenCalledWith(expect.objectContaining({ feeSats: fee, changeSats: change }));
+    const signed = parseRawTx(hexToBytes(parts.api.waystoneLiveSubmit.mock.calls[0][0].signedTx));
+    expect(waystoneTripleSignedVsize(signed)).toBe(fee);
   });
 
   it('refuses a prepare of nine coins and asks no confirmation', async () => {

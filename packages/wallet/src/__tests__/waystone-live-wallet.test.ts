@@ -148,7 +148,7 @@ function setup(keyType: WaystoneLiveKeyType, extra: Partial<WaystoneLiveWalletOp
       })),
       hashType: 1,
       keyVersion: flag,
-      feeSats: p.feeSats as 1000,
+      feeSats: p.feeSats,
       changeSats: p.changeSats,
       expiresAt: '2026-12-18T00:05:00.000Z',
     };
