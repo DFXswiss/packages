@@ -31,7 +31,11 @@ chain sets) block validation adds the script flag `WAYSTONE_EXPERIMENTAL`. Under
 - every other leaf version is refused (BIP-360 would leave it unencumbered; this experiment does not).
 
 The keys 0xa1 and 0xa3 stay valid, so every block of the network made before Waystone v2 stays valid; no wallet creates
-them any more.
+them any more. `getblockchaininfo` answers `waystone_triple`: true exactly when this node enforces the key 0xa7 (that is,
+together with `waystone_experimental`); a node of the previous patch has no such field, so a client refuses it for
+Waystone v2. The mempool keeps Core's policy: a spend of a witness version 2 output is non-standard
+(`bad-txns-nonstandard-inputs`), so the site's producer mines v2 spends with `generateblock`, which the scenario checks
+for the 5973-byte signature item (mined) and for 5972 and 5974 bytes (refused).
 
 `getblockchaininfo` answers `waystone_experimental`: true only while the consensus parameter is set (so only on a regtest
 node started with `-waystoneexperimental=1`), false otherwise. A client (wallet-api) reads it to refuse a node that does
@@ -70,9 +74,11 @@ temporary data directory each time:
    (`src/__tests__/fixtures/waystone-v2-triple-kat.json`): a spend of one input and one of eight inputs are mined; on
    another coin each component tampered, the SHRINCS indicator, the hash types 0x00, 0x81 and 0x03, a signature of
    5972 and 5974 bytes, the secp256k1 signature alone, the demo hybrid pair without SHRINCS, SHRINCS over the hash only,
-   another context, signatures over `key_version` 0xa3, an annex, control blocks `c2` and with a Merkle node, an empty
-   signature, two stack elements, another key's script and a 149-byte 0xa7 script are each rejected by `submitblock`
-   with its exact reason and by the package; then the valid spend of that coin is mined.
+   another context, signatures over `key_version` 0xa3, an annex, control blocks `c2`, `c1` (leaf version 0xc0) and
+   with a Merkle node, an empty signature, two stack elements, another key's script, keys with a changed secp256k1,
+   secp521r1 or SHRINCS part, a 149-byte 0xa7 script and the triple leaf as one of two leaves are each rejected by
+   `submitblock` with its exact reason and by the package; then the valid spend of that coin is mined with
+   `generateblock` (the producer path), after the same with 5972 and 5974 signature bytes was refused there.
 2. **vanilla** (`-waystoneexperimental=0`): `getblockchaininfo` reports `waystone_experimental: false`, and a block with a tampered secp521r1 spend is accepted, as vanilla Core
    accepts any witness v2 spend.
 

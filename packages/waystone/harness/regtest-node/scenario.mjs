@@ -622,9 +622,25 @@ async function tripleCases(minerSpk) {
     return copy;
   };
   const sigA3 = tripleOver(w.p2mrSigHash({ tx, inputIndex: 0, prevouts, hashType: 1, keyVersion: 0xa3, leafHash }));
-  const otherKey = concat(script.subarray(0, 3), flip(script.subarray(3, 149), 40), [0xac]);
-  const otherKeyTree = w.p2mrTree({ script: otherKey, leafVersion: 0xc2 });
+  // A key of 146 bytes with one part changed: byte `at` of the key data (0-31 secp256k1, 32-97 secp521r1, 98-145 SHRINCS).
+  const changedKey = (at) => concat(script.subarray(0, 3), flip(script.subarray(3, 149), at), [0xac]);
+  const otherKey = changedKey(40);
   const shortKeyScript = concat([0x4c, 0x92, 0xa7], script.subarray(3, 148), [0xac]);
+  const single = (leafScript) => w.p2mrTree({ script: leafScript, leafVersion: 0xc2 });
+  // Outputs of their own, each spent with the identity's three signatures through the leaf `reveal` of its tree.
+  const others = {
+    'secp256k1 part of the key changed (its own output)': { tree: single(changedKey(5)), reason: REASON.sig },
+    'secp521r1 part of the key changed (its own output)': { tree: single(otherKey), reason: REASON.sig },
+    'SHRINCS part of the key changed (its own output)': { tree: single(changedKey(98 + 5)), reason: REASON.sig },
+    '0xa7 with a key of 145 bytes (149-byte script)': { tree: single(shortKeyScript), reason: REASON.badOpcode },
+    'the triple leaf as one of two leaves (control block of 33 bytes)': {
+      tree: w.p2mrTree([
+        { script, leafVersion: 0xc2 },
+        { script: Uint8Array.of(0x51), leafVersion: 0xc0 },
+      ]),
+      reason: REASON.controlSize,
+    },
+  };
   const matrix = [
     ['secp256k1 signature tampered', [flip(signature, 10), script, controlBlock], REASON.sig],
     ['secp521r1 signature tampered', [flip(signature, 134), script, controlBlock], REASON.sig],
@@ -658,8 +674,8 @@ async function tripleCases(minerSpk) {
     ['empty signature', [new Uint8Array(0), script, controlBlock], REASON.evalFalse],
     ['two stack elements', [signature, signature, script, controlBlock], REASON.cleanStack],
     ['script of another key (not the program)', [signature, otherKey, controlBlock], REASON.mismatch],
-    ['signature for another key under its own program', null, REASON.sig],
-    ['0xa7 with a key of 145 bytes (149-byte script)', null, REASON.badOpcode],
+    ['leaf version 0xc0 for the triple script (control block c1)', [signature, script, Uint8Array.of(0xc1)], REASON.mismatch],
+    ...Object.entries(others).map(([name, { reason }]) => [name, null, reason]),
   ];
   for (const [name, witness, reason] of matrix) {
     let spend;
@@ -667,11 +683,9 @@ async function tripleCases(minerSpk) {
     if (witness) {
       spend = withWitness(tx, 0, witness);
     } else {
-      // These two need an output of their own script: fund it, then spend it with the main identity's signature.
-      const otherScript = name.startsWith('signature for another key') ? otherKey : shortKeyScript;
-      const otherTree = name.startsWith('signature for another key')
-        ? otherKeyTree
-        : w.p2mrTree({ script: shortKeyScript, leafVersion: 0xc2 });
+      // An output of its own: fund it, then spend it with the main identity's signatures through its first leaf.
+      const otherTree = others[name].tree;
+      const otherScript = otherTree.leaves[0].script;
       const otherSpk = w.p2mrScriptPubKey(otherTree.merkleRoot);
       const coin = await fund(otherSpk);
       await rpc('generatetoaddress', [
@@ -696,7 +710,29 @@ async function tripleCases(minerSpk) {
     must(pkg.valid === false, `v2 ${name}: the package refuses it too (${JSON.stringify(pkg)})`);
     records.negatives.push({ name, node: node.submitblock, chainTipStatus: node.chainTipStatus, package: pkg });
   }
-  records.valid.push(await mined('the coin of the negative cases', { tx, prevouts }));
+
+  // The producer path of the site (generateblock with raw transactions) and the mempool's policy, for the 5973-byte
+  // signature element (above the 520-byte MAX_SCRIPT_ELEMENT_SIZE of script execution) and one byte less or more.
+  const viaGenerateblock = async (spend) => {
+    try {
+      const { hash } = await rpc('generateblock', [w.p2mrAddress(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot, 'regtest'), [hex(w.serializeRawTx(spend))]]);
+      return { accepted: true, blockHash: hash };
+    } catch (error) {
+      return { accepted: false, reason: error.rpc?.message ?? String(error) };
+    }
+  };
+  const producer = { mempool: (await rpc('testmempoolaccept', [[hex(w.serializeRawTx(tx))]]))[0] };
+  producer.signature5972 = await viaGenerateblock(withWitness(tx, 0, [signature.subarray(1), script, controlBlock]));
+  producer.signature5974 = await viaGenerateblock(withWitness(tx, 0, [concat([0], signature), script, controlBlock]));
+  must(!producer.signature5972.accepted && producer.signature5972.reason.includes(REASON.sigSize), 'v2 generateblock refuses 5972');
+  must(!producer.signature5974.accepted && producer.signature5974.reason.includes(REASON.sigSize), 'v2 generateblock refuses 5974');
+  // The mempool refuses every spend of a witness version 2 output as non-standard (Core policy, unchanged).
+  must(producer.mempool.allowed === false, 'v2 spend is non-standard for the mempool (blocks carry it)');
+  producer.signature5973 = await viaGenerateblock(tx);
+  must(producer.signature5973.accepted, `v2 generateblock mines the 5973-byte spend (${producer.signature5973.reason})`);
+  const minedBlock = await rpc('getblock', [producer.signature5973.blockHash, 2]);
+  must(minedBlock.tx.some((t) => t.txid === hex(reverse(sha256d(w.serializeRawTx(tx, false))))), 'v2 spend in the generated block');
+  records.producerPath = producer;
   return records;
 }
 
@@ -709,6 +745,12 @@ async function main() {
     chain.waystone_experimental === enforced,
     `getblockchaininfo.waystone_experimental is ${enforced} (got ${chain.waystone_experimental})`,
   );
+  // The capability of Waystone v2 (key 0xa7); a node of the previous patch (phase history-v1) has no such field.
+  if (PHASE !== 'history-v1') {
+    must(chain.waystone_triple === enforced, `getblockchaininfo.waystone_triple is ${enforced} (got ${chain.waystone_triple})`);
+  } else {
+    must(chain.waystone_triple === undefined, 'the previous node does not report waystone_triple');
+  }
   const network = await rpc('getnetworkinfo');
   must(network.connections === 0, 'the node has no peer');
   const minerSpk = w.p2mrScriptPubKey(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot);

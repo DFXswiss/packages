@@ -1,4 +1,4 @@
-diff -ruN pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.txt
+diff -ruN -x build pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.txt
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -619,6 +619,15 @@
@@ -17,7 +17,7 @@ diff -ruN pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.t
  add_subdirectory(src)
  
  include(Maintenance)
-diff -ruN pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/chainparams.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/chainparams.cpp
 --- a/src/chainparams.cpp
 +++ b/src/chainparams.cpp
 @@ -45,6 +45,7 @@
@@ -28,7 +28,7 @@ diff -ruN pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/cha
  
      for (const std::string& arg : args.GetArgs("-testactivationheight")) {
          const auto found{arg.find('@')};
-diff -ruN pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src/chainparamsbase.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src/chainparamsbase.cpp
 --- a/src/chainparamsbase.cpp
 +++ b/src/chainparamsbase.cpp
 @@ -17,6 +17,7 @@
@@ -39,7 +39,7 @@ diff -ruN pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src
      argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
-diff -ruN pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/consensus/params.h
+diff -ruN -x build pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/consensus/params.h
 --- a/src/consensus/params.h
 +++ b/src/consensus/params.h
 @@ -83,6 +83,8 @@
@@ -51,7 +51,7 @@ diff -ruN pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/
      int nSubsidyHalvingInterval;
      /**
       * Hashes of blocks that
-diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/LICENSE patched/bitcoin-31.3/src/crypto/shrincs/LICENSE
+diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/LICENSE patched/bitcoin-31.3/src/crypto/shrincs/LICENSE
 --- a/src/crypto/shrincs/LICENSE
 +++ b/src/crypto/shrincs/LICENSE
 @@ -0,0 +1,21 @@
@@ -76,7 +76,7 @@ diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/LICENSE patched/bitcoin-31.3/
 +LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
-diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/sha256.c patched/bitcoin-31.3/src/crypto/shrincs/sha256.c
+diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.c patched/bitcoin-31.3/src/crypto/shrincs/sha256.c
 --- a/src/crypto/shrincs/sha256.c
 +++ b/src/crypto/shrincs/sha256.c
 @@ -0,0 +1,211 @@
@@ -291,7 +291,7 @@ diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/sha256.c patched/bitcoin-31.3
 +    shr_sha256_update(&c, data, len);
 +    shr_sha256_final(&c, out);
 +}
-diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/sha256.h patched/bitcoin-31.3/src/crypto/shrincs/sha256.h
+diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.h patched/bitcoin-31.3/src/crypto/shrincs/sha256.h
 --- a/src/crypto/shrincs/sha256.h
 +++ b/src/crypto/shrincs/sha256.h
 @@ -0,0 +1,72 @@
@@ -367,7 +367,7 @@ diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/sha256.h patched/bitcoin-31.3
 +#endif
 +
 +#endif
-diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.c patched/bitcoin-31.3/src/crypto/shrincs/shrincs.c
+diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.c patched/bitcoin-31.3/src/crypto/shrincs/shrincs.c
 --- a/src/crypto/shrincs/shrincs.c
 +++ b/src/crypto/shrincs/shrincs.c
 @@ -0,0 +1,1469 @@
@@ -1840,7 +1840,7 @@ diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.c patched/bitcoin-31.
 +    return slh_dsa_verify(&m, sig, siglen, &k, pk + N);
 +}
 +#endif
-diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.h patched/bitcoin-31.3/src/crypto/shrincs/shrincs.h
+diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.h patched/bitcoin-31.3/src/crypto/shrincs/shrincs.h
 --- a/src/crypto/shrincs/shrincs.h
 +++ b/src/crypto/shrincs/shrincs.h
 @@ -0,0 +1,182 @@
@@ -2026,7 +2026,7 @@ diff -ruN pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.h patched/bitcoin-31.
 +#endif
 +
 +#endif
-diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/src/kernel/chainparams.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/src/kernel/chainparams.cpp
 --- a/src/kernel/chainparams.cpp
 +++ b/src/kernel/chainparams.cpp
 @@ -561,6 +561,7 @@
@@ -2037,7 +2037,7 @@ diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/
          consensus.signet_blocks = false;
          consensus.signet_challenge.clear();
          consensus.nSubsidyHalvingInterval = 150;
-diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/src/kernel/chainparams.h
+diff -ruN -x build pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/src/kernel/chainparams.h
 --- a/src/kernel/chainparams.h
 +++ b/src/kernel/chainparams.h
 @@ -152,6 +152,7 @@
@@ -2048,26 +2048,28 @@ diff -ruN pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/sr
      };
  
      static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
-diff -ruN pristine/bitcoin-31.3/src/rpc/blockchain.cpp patched/bitcoin-31.3/src/rpc/blockchain.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/rpc/blockchain.cpp patched/bitcoin-31.3/src/rpc/blockchain.cpp
 --- a/src/rpc/blockchain.cpp
 +++ b/src/rpc/blockchain.cpp
-@@ -1387,6 +1387,7 @@
+@@ -1387,6 +1387,8 @@
                  {RPCResult::Type::BOOL, "automatic_pruning", /*optional=*/true, "whether automatic pruning is enabled (only present if pruning is enabled)"},
                  {RPCResult::Type::NUM, "prune_target_size", /*optional=*/true, "the target size used by pruning (only present if automatic pruning is enabled)"},
                  {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "the block challenge (aka. block script), in hexadecimal (only present if the current network is a signet)"},
 +                {RPCResult::Type::BOOL, "waystone_experimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: whether this node enforces the DFX Waystone demo rules (true only on a regtest chain started with -waystoneexperimental=1)"},
++                {RPCResult::Type::BOOL, "waystone_triple", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: whether this node enforces the DFX test network v2 key 0xa7 (secp256k1 + secp521r1 + SHRINCS, all three required); true exactly when waystone_experimental is true"},
                  (IsDeprecatedRPCEnabled("warnings") ?
                      RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
                      RPCResult{RPCResult::Type::ARR, "warnings", "any network and blockchain warnings (run with `-deprecatedrpc=warnings` to return the latest warning as a single string)",
-@@ -1438,6 +1439,7 @@
+@@ -1438,6 +1440,8 @@
              chainman.GetParams().GetConsensus().signet_challenge;
          obj.pushKV("signet_challenge", HexStr(signet_challenge));
      }
 +    obj.pushKV("waystone_experimental", chainman.GetConsensus().waystone_experimental);
++    obj.pushKV("waystone_triple", chainman.GetConsensus().waystone_experimental);
  
      NodeContext& node = EnsureAnyNodeContext(request.context);
      obj.pushKV("warnings", node::GetWarningsForRpc(*CHECK_NONFATAL(node.warnings), IsDeprecatedRPCEnabled("warnings")));
-diff -ruN pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/src/script/interpreter.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/src/script/interpreter.cpp
 --- a/src/script/interpreter.cpp
 +++ b/src/script/interpreter.cpp
 @@ -5,6 +5,15 @@
@@ -2308,7 +2310,7 @@ diff -ruN pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/
      };
  #undef FLAG_NAME
      return g_names_to_enum;
-diff -ruN pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/src/script/interpreter.h
+diff -ruN -x build pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/src/script/interpreter.h
 --- a/src/script/interpreter.h
 +++ b/src/script/interpreter.h
 @@ -145,6 +145,10 @@
@@ -2390,7 +2392,7 @@ diff -ruN pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/sr
      bool CheckLockTime(const CScriptNum& nLockTime) const override
      {
          return m_checker.CheckLockTime(nLockTime);
-diff -ruN pristine/bitcoin-31.3/src/validation.cpp patched/bitcoin-31.3/src/validation.cpp
+diff -ruN -x build pristine/bitcoin-31.3/src/validation.cpp patched/bitcoin-31.3/src/validation.cpp
 --- a/src/validation.cpp
 +++ b/src/validation.cpp
 @@ -2289,6 +2289,11 @@
