@@ -962,7 +962,7 @@ export interface WalletWaystoneLiveInput {
 /**
  * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
  * each input reveals, hash type 1 (SIGHASH_ALL) and `keyVersion` (the key type's prefix byte) of the signature message,
- * a fee of 1000 sats and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ * the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
  */
 export interface WalletWaystoneLivePrepare {
   prepareId: string;
@@ -971,7 +971,13 @@ export interface WalletWaystoneLivePrepare {
   inputs: WalletWaystoneLiveInput[];
   hashType: 1;
   keyVersion: number;
-  feeSats: 1000;
+  /**
+   * The fee in sats, which depends on the key type: 1000 for the keys `secp521r1` and `secp256k1+secp521r1` (0xa1 and
+   * 0xa3); for `secp256k1+secp521r1+shrincs` (0xa7) the exact signed vsize at 1 sat/vB with the change output counted,
+   * at least 1000 (for example 1670 for one input and 12685 for eight). The wallet signs only a fee within the bound of
+   * its key type, which the unsigned transaction must pay exactly.
+   */
+  feeSats: number;
   changeSats: number;
   expiresAt: string;
 }

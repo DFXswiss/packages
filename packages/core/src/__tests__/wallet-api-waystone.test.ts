@@ -277,6 +277,30 @@ describe('WalletApi live Waystone regtest path', () => {
     expect(WalletApiUrl.waystoneLivePrepare).toBe('wallet/waystone/regtest/live/prepare');
   });
 
+  it('types the variable fee of a triple prepare (key 0xa7), not only 1000', async () => {
+    const request: WalletWaystoneLivePrepareRequest = { destination: 'bcrt1z', amountSats: 3000 };
+    // wallet-api's fee of a one-input triple payment: the signed vsize at 1 sat/vB with the change counted. The literal
+    // type 1000 refused this object at compile time.
+    const prepared: WalletWaystoneLivePrepare = {
+      prepareId: 'prep-2',
+      unsignedTx: '02',
+      prevouts: [{ amountSats: 10000, scriptPubKey: '5220' }],
+      inputs: [{ index: 0, leafScript: '4c93a7', controlBlock: 'c3' }],
+      hashType: 1,
+      keyVersion: 0xa7,
+      feeSats: 1670,
+      changeSats: 5330,
+      expiresAt: '2026-12-20T00:05:00.000Z',
+    };
+    await expectSessionCall((api, token) => api.waystoneLivePrepare(request, token), prepared, {
+      url: 'wallet/waystone/regtest/live/prepare',
+      method: 'POST',
+      data: request,
+    });
+    const eight: WalletWaystoneLivePrepare['feeSats'] = 12685;
+    expect([prepared.feeSats, eight]).toEqual([1670, 12685]);
+  });
+
   it('submits a signed transaction', async () => {
     const request: WalletWaystoneLiveSubmitRequest = { prepareId: 'prep-1', signedTx: '02' };
     const submitted: WalletWaystoneLiveSubmit = { paymentId: 'p1', txid: 'cc'.repeat(32), status: 'queued' };
