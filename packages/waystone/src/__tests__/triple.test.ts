@@ -248,7 +248,7 @@ describe('Waystone v2: spends of the known-answer file', () => {
       expect(isolatedKat.isolated[0].witness[0]).toBe(bytesToHex(signed));
     });
 
-    it.each(isolatedKat.isolated)('"$name" fails exactly the check $isolates', (vector) => {
+    it.each(isolatedKat.isolated)('"$name": only the named check fails (none for the control)', (vector) => {
       const witness = vector.witness.map(hexToBytes);
       const [sig] = witness;
       expect(sig).toHaveLength(WAYSTONE_TRIPLE_SIGNATURE_BYTES);

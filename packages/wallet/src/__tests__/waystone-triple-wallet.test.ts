@@ -102,7 +102,7 @@ const sendRequest = () => ({ destination: DESTINATION, amountSats: 25_000 });
 /** The value of every coin of the stand-in account. */
 const COIN = 20_000;
 
-/** wallet-api stand-in over the identity of the opened wallet, with real prepares of `count` coins of 10 000 sats. */
+/** wallet-api stand-in over the identity of the opened wallet, with real prepares of `count` coins of `COIN` sats. */
 async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2) {
   const confirmPayment = jest.fn<ReturnType<WaystoneTripleConfirmer>, [WaystoneTriplePayment]>(async () => PASSKEY);
   const api = {
