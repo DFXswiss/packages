@@ -77,7 +77,10 @@ export const WAYSTONE_TRIPLE_VERSION = WAYSTONE_TRIPLE_V2.version;
 export const WAYSTONE_TRIPLE_ENVS: readonly WalletEnv[] = Object.freeze(['dev'] as const);
 /** The confirmation target of a payment, as the established payment confirmation names the chain. */
 export const WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN = 'BitcoinRegtest' as const;
-/** The fee rate bound of the device's check, sat/vB of the exact signed size (wallet-api's flat 1000 sats pass). */
+/**
+ * The fee rate bound of the device's check, sat/vB of the exact signed size, with a floor of 1000 sats; wallet-api's
+ * fee, the signed vsize at 1 sat/vB and at least 1000 sats, is within it.
+ */
 export const WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB = 2;
 
 export type WaystoneTripleKeyType = typeof WAYSTONE_TRIPLE_KEY_TYPE;

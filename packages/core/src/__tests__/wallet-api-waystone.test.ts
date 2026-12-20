@@ -279,8 +279,8 @@ describe('WalletApi live Waystone regtest path', () => {
 
   it('types the variable fee of a triple prepare (key 0xa7), not only 1000', async () => {
     const request: WalletWaystoneLivePrepareRequest = { destination: 'bcrt1z', amountSats: 3000 };
-    // wallet-api's fee of a one-input triple payment: the signed vsize at 1 sat/vB with the change counted. The literal
-    // type 1000 refused this object at compile time.
+    // wallet-api's fee of a one-input triple payment: the signed vsize at 1 sat/vB with the change counted. A literal
+    // type 1000 would refuse this object at compile time.
     const prepared: WalletWaystoneLivePrepare = {
       prepareId: 'prep-2',
       unsignedTx: '02',
