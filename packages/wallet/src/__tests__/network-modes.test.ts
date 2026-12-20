@@ -89,7 +89,7 @@ describe('regtest only for LOC (local development and isolated tests)', () => {
     expect(isRegtestAllowed('prd', ['prd'])).toBe(false);
   });
 
-  it.each(HOSTED)('refuses a regtest ring, sibling, watch account and chain on %s by default', (env) => {
+  it.each(HOSTED)('refuses a regtest ring, sibling, chain and Esplora client on %s by default', (env) => {
     expectWalletError(() => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env }), 'network-not-allowed');
     const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'mainnet', env });
     expectWalletError(() => ring.forBitcoinNetwork('regtest', { env }), 'network-not-allowed');
