@@ -132,9 +132,9 @@ export class KeyRing implements BitcoinAccountKeys {
 
   /**
    * A separate ring of the same seed whose Bitcoin account lives on `network`, e.g. the regtest ring
-   * (`m/84'/1'/0'`, `bcrt1q…`) next to the testnet4 ring of a DEV build. EVM and Spark keys are the same. The
+   * (`m/84'/1'/0'`, `bcrt1q…`) of a LOC build next to its mainnet ring. EVM and Spark keys are the same. The
    * new ring owns its own copy of the key material: wipe it when it is no longer needed; wiping either ring
-   * leaves the other intact. `regtest` needs `gate.env` of an enabled non-PRD environment.
+   * leaves the other intact. `regtest` needs `gate.env` of an enabled non-PRD environment (by default only LOC).
    */
   forBitcoinNetwork(network: BitcoinNetwork, gate?: BitcoinNetworkGate): KeyRing {
     const checked = checkNetwork(network, gate);
