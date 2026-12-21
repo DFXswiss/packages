@@ -762,8 +762,9 @@ export interface WalletConfig {
   families: WalletFamilies;
   /**
    * The Spark network wallet-api and its sync service run on, also while the spark family is off. wallet-api allows
-   * `regtest` only on LOC, DEV and STG, never on PRD. A wallet-api that does not send the field yet runs on mainnet:
-   * absent means `mainnet`.
+   * `regtest` only on LOC, DEV and STG, never on PRD; the device of `@dfx.swiss/wallet` follows a `regtest` only where
+   * its build admits regtest (LOC by default, DEV or STG when the app names them in `regtestEnvs`). A wallet-api that
+   * does not send the field yet runs on mainnet: absent means `mainnet`.
    */
   sparkNetwork?: WalletSparkNetwork;
   /**

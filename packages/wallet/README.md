@@ -136,7 +136,7 @@ wallet-api's database; the device reads it through wallet-api, checks it, signs 
 **The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`), besides the two
 requests of scan to pay that the owner decided (D1 and D2, section [Wallet client rule](#wallet-client-rule-binding)). Its Spark network
 follows wallet-api (`sparkNetwork` of `GET /v1/wallet/config`, see [Spark network](#spark-network)): mainnet, or
-regtest outside production. The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
+regtest where the build admits it (LOC by default, never production). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
 own database, as it does for Bitcoin. This holds for Spark unchanged; the only seed that leaves the device is an imported
 seed, and only as ciphertext (section "Imported seeds").
 
@@ -554,9 +554,18 @@ import { SparkDeviceSession, sparkNetworkOf } from '@dfx.swiss/wallet';
 
 const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
 const config = await api.config();
-const network = sparkNetworkOf(config, { env }); // 'mainnet' | 'regtest'; throws for regtest on PRD
+// `regtestEnvs` only where a DEV or STG build runs on regtest; LOC admits regtest by default, PRD never.
+const network = sparkNetworkOf(config, { env, regtestEnvs }); // 'mainnet' | 'regtest'; throws for refused regtest
 // `accountId` and `token` are those of the WalletApiAuth login: the session proves its Spark identity for that account.
-const spark = new SparkDeviceSession({ enabled: config.families.spark, api, token, accountId, network, env });
+const spark = new SparkDeviceSession({
+  enabled: config.families.spark,
+  api,
+  token,
+  accountId,
+  network,
+  env,
+  regtestEnvs,
+});
 await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
 
 const { wallet } = await spark.state(); // balance from wallet-api's database
@@ -1410,7 +1419,7 @@ The Spark network is not compiled into the app: the device follows wallet-api, w
   address prefix (`spark1…`, on regtest `sparkrt1…`, 70 characters) and the invoice prefix (`lnbc…`, `lnbcrt…`).
 - **From the config to the session:** `sparkNetworkOf(config, { env, regtestEnvs? })` reads and checks the field
   (`WalletApiAuth.sparkNetwork()` does the same with the config it already loaded); pass the result as `network` of
-  `SparkDeviceSession`, together with `env`. Without `network` a session is on mainnet, as before.
+  `SparkDeviceSession`, together with `env` and `regtestEnvs`. Without `network` a session is on mainnet, as before.
 - **Regtest never in production:** `regtest` is allowed exactly where Bitcoin regtest is (`isRegtestAllowed`: LOC
   by default, a DEV or STG build only where it names itself in `regtestEnvs`, never PRD, and not without an `env`).
   So an app whose DEV or STG wallet-api names regtest passes `regtestEnvs` with that environment. `sparkNetworkOf`,
@@ -1434,7 +1443,7 @@ network)`), checks a prepared package against it (`checkSparkSend(..., { network
   (`scripts/kat/generate.mjs` on the branch `test/spark-mutation-sets-and-kat-generators`, not run in CI).
 - **The key ring carries the network (owner decision of 2026-12-11):** like `bitcoinNetwork`, a `KeyRing` has a
   `sparkNetwork` (option `sparkNetwork` of `KeyRing.fromMnemonic` and `fromImportedSeed`, default mainnet; `regtest`
-  is gated by `env` exactly as Bitcoin regtest, `network-not-allowed` or `invalid-network` otherwise).
+  is gated by `env` and `regtestEnvs` exactly as Bitcoin regtest, `network-not-allowed` or `invalid-network` otherwise).
   `keys.sparkIdentity().address`, `seedPublicData(keys).spark.address` and so everything an app shows are of that
   network; the identity key and every mainnet known-answer value are unchanged. `keys.forSparkNetwork(network, gate)`
   gives a ring of the same seed on another Spark network, `forBitcoinNetwork` keeps the Spark network. The rings
@@ -1479,7 +1488,8 @@ and the networks follow from it and are compiled-in constants:
 | `loc`       | `localhost`         | `[loc]_`             | testnet4 | testnets   | mainnet |
 
 The Spark column is the network of a wallet-api that names none. Outside PRD wallet-api may name regtest in its
-config, and the device follows it (section [Spark network](#spark-network)); PRD is always mainnet.
+config, and the device follows it where the build admits regtest (LOC by default, DEV or STG through `regtestEnvs`;
+section [Spark network](#spark-network)); PRD is always mainnet.
 
 DEV and STG are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may run a ceremony for any registrable
 parent of its own host, so code served below `app.dfx.swiss` could request the PRF output of a PRD passkey.

@@ -83,9 +83,10 @@ export interface SparkSdkLoaderLike {
 
 export interface SparkDeviceSignerOptions extends SparkNetworkGate {
   /**
-   * Spark network of the SDK's signers; default mainnet. Pass `sparkNetworkOf(config, { env })` of wallet-api's
-   * `GET /v1/wallet/config`. `regtest` needs `env` of an enabled non-PRD environment (`network-not-allowed`
-   * otherwise); an unknown value is `invalid-network`. Both are refused before the loader or the mnemonic is touched.
+   * Spark network of the SDK's signers; default mainnet. Pass `sparkNetworkOf(config, { env, regtestEnvs })` of
+   * wallet-api's `GET /v1/wallet/config`. `regtest` needs `env` of an enabled non-PRD environment (by default only
+   * LOC; a DEV or STG build names itself in `regtestEnvs`; `network-not-allowed` otherwise); an unknown value is
+   * `invalid-network`. Both are refused before the loader or the mnemonic is touched.
    */
   network?: SparkNetwork;
   /**

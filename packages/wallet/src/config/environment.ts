@@ -128,7 +128,7 @@ export interface WalletNetworks {
   bitcoin: BitcoinNetwork;
   /**
    * Spark network of the environment unless wallet-api names another one: the network of a wallet-api that does not
-   * send `sparkNetwork` yet. What the device uses is `sparkNetworkOf(config, { env })`.
+   * send `sparkNetwork` yet. What the device uses is `sparkNetworkOf(config, { env, regtestEnvs })`.
    */
   spark: SparkNetwork;
   /** Kind of EVM chains the wallet supports in this environment. */
@@ -138,7 +138,8 @@ export interface WalletNetworks {
 /**
  * Networks per environment, matching the chain list rule of the DFX API: PRD uses Bitcoin mainnet and EVM
  * mainnets only; DEV, STG and LOC use Bitcoin testnet4 and EVM test chains only; Spark is mainnet everywhere
- * unless wallet-api's config names regtest for a non-PRD environment (`sparkNetworkOf`).
+ * unless wallet-api's config names regtest for an environment that admits it (`sparkNetworkOf`, `isRegtestAllowed`:
+ * LOC by default, never PRD).
  * These Bitcoin networks are the receive and change accounts of the DFX API passkey path (`PasskeyAuth`). The Bitcoin
  * login and link address is mainnet BIP-84 receive index 0 in every environment, because the API can verify only a
  * mainnet address. The wallet-api wallet does not use this table: its network is `walletApiBitcoinNetwork` and

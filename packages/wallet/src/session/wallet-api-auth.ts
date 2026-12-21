@@ -182,7 +182,8 @@ export class WalletApiAuth {
 
   /**
    * The Spark address of this seed on `network` (the identity key is the same on every network). Undefined when the
-   * network cannot be used here (`network-not-allowed` for regtest on PRD), as {@link bitcoinReceive0}.
+   * network cannot be used here (`network-not-allowed` for regtest where the environment does not admit it: always
+   * on PRD, on DEV and STG unless `regtestEnvs` names them), as {@link bitcoinReceive0}.
    */
   private sparkAddressOn(keys: KeyRing, network: SparkNetwork): string | undefined {
     try {

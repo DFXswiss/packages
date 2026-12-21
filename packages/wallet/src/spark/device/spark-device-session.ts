@@ -201,11 +201,12 @@ export interface SparkDeviceSessionEvents {
 
 export interface SparkDeviceSessionOptions extends SparkNetworkGate {
   /**
-   * Spark network of this session; default mainnet. Pass `sparkNetworkOf(config, { env })` of wallet-api's
-   * `GET /v1/wallet/config`, which names the network its sync service runs on. The session signs with the SDK's
-   * signers of this network, pins its SSP, and reads only destinations of it (`spark1…`/`lnbc…` on mainnet,
-   * `sparkrt1…`/`lnbcrt…` on regtest). `regtest` needs `env` of an enabled non-PRD environment, exactly as Bitcoin
-   * regtest: the constructor throws `network-not-allowed` otherwise, and `invalid-network` for an unknown value.
+   * Spark network of this session; default mainnet. Pass `sparkNetworkOf(config, { env, regtestEnvs })` of
+   * wallet-api's `GET /v1/wallet/config`, which names the network its sync service runs on. The session signs with the
+   * SDK's signers of this network, pins its SSP, and reads only destinations of it (`spark1…`/`lnbc…` on mainnet,
+   * `sparkrt1…`/`lnbcrt…` on regtest). `regtest` needs `env` of an enabled non-PRD environment (by default only LOC;
+   * a DEV or STG build names itself in `regtestEnvs`), exactly as Bitcoin regtest: the constructor throws
+   * `network-not-allowed` otherwise, and `invalid-network` for an unknown value.
    */
   network?: SparkNetwork;
   /**
