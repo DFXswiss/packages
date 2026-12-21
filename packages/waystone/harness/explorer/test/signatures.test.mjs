@@ -312,6 +312,9 @@ test('every other upstream input type keeps its reading (p2pk, multisig, p2sh wi
       [sig(der, 1), sig(der83, 0x83)],
     ],
     'p2wsh without signature': [input(`0020${'22'.repeat(32)}`, ['', `5121${pubkey}51ae`], 'v0_p2wsh'), []],
+    // esplora omits `witness` for an input without one
+    'p2wpkh without witness': [input(fixture(GRANT).vin[0].prevout.scriptpubkey, undefined, 'v0_p2wpkh'), []],
+    'p2wsh without witness': [input(`0020${'22'.repeat(32)}`, undefined, 'v0_p2wsh'), []],
   };
   for (const [name, [vin, expected]] of Object.entries(cases)) {
     assert.deepEqual(processInputSignatures(vin), expected, name);
