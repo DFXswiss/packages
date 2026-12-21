@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.0...@dfx.swiss/react@2.0.0-beta.1) (2026-12-21)
+
+### Bug Fixes
+
+- **wallet:** never unbind, refuse, renew, decline or overwrite a Spark send this device signed ([0145bb7](https://github.com/DFXswiss/packages/commit/0145bb7ed08bb1c7e21ba76c944079c47d48805d))
+- **wallet:** no refusal of a posted signature is trusted; one switch of the Spark family ([55d8f2e](https://github.com/DFXswiss/packages/commit/55d8f2e09174394b7978110ab2efd9992ab23141))
+
+### Features
+
+- **core,react:** wallet-api contracts of Spark scan to pay and of the Spark send confirmation ([3c75bec](https://github.com/DFXswiss/packages/commit/3c75bec9698d76d4dab63e828f6fa260c06a5cde))
+
+### BREAKING CHANGES
+
+- **wallet:** SparkDeviceSession.send no longer throws SparkConfirmationRestartError or SparkSendTooLargeError for
+  a refusal of the posted signature; the send is followed and ends as wallet-api reports it. The WalletApiAuth option
+  spark is removed.
+
+Co-authored-by: joshuakrueger-dfx <274465008+joshuakrueger-dfx@users.noreply.github.com>
+
 # [2.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@1.14.0-beta.8...@dfx.swiss/react@2.0.0-beta.0) (2026-12-20)
 
 - feat(wallet)!: Mutinynet network, hosted network mapping and KeyRing sibling, with typed wallet settings in core (#393) ([e66e501](https://github.com/DFXswiss/packages/commit/e66e501c978da6208bd5ac69b2dbf933ae668b82)), closes [#393](https://github.com/DFXswiss/packages/issues/393)
