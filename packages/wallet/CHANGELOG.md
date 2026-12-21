@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.0...@dfx.swiss/wallet@2.0.0-beta.1) (2026-12-21)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [2.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.9...@dfx.swiss/wallet@2.0.0-beta.0) (2026-12-20)
 
 - feat(wallet)!: Mutinynet network, hosted network mapping and KeyRing sibling, with typed wallet settings in core (#393) ([e66e501](https://github.com/DFXswiss/packages/commit/e66e501c978da6208bd5ac69b2dbf933ae668b82)), closes [#393](https://github.com/DFXswiss/packages/issues/393)
