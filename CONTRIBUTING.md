@@ -355,13 +355,8 @@ switched-off route must not be sent at all, today `walletManagement` in `Passwor
 switch counts as on there. For the app, `isWalletFeatureEnabled` reads them and counts an absent switch as off, so a
 feature is shown only while its switch is `true`. The lookup switches (`lnurl`, `ens`) are not
 answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
-403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). wallet-api also has one switch
-per wallet network, whose effective values the endpoint answers under `networks`, keyed by the registry's network ids
-(`WalletConfig.networks` of `@dfx.swiss/core`, optional, absent from an older wallet-api). The packages read it only
-through `isWalletNetworkEnabled` and its companions, where only an own entry that is exactly `true` grants a network:
-`WalletApiAuth` registers an address only while its network is on, and the Waystone wallets run only while `Waystone`
-is on (`isWaystoneOffered`). Without the table, `families` and `features` decide alone, as before. A switch change
-there must never need a change here.
+403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
+never need a change here.
 
 - Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
   switch for that environment in its versioned configuration file (for the switches above, wallet-api's).

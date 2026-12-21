@@ -503,7 +503,8 @@ the Bitcoin address of a ring only on the wallet-api network of that ring's `bit
 Bitcoin network), the EVM address on `Ethereum`, the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
 the sign-in opens the wallet and writes no address. The result's `networks` holds the table as read. Without the table
 (an older wallet-api) the families decide alone. The Waystone wallets run only while `Waystone` is `true` as well
-whenever the table is there. A Spark address is stored only with the proof that the device holds its
+whenever the table is there (`isWaystoneOffered`). The table holds the effective values of wallet-api's per-network
+switches; the packages have no switch or network list of their own, so switching a network there needs no change here. A Spark address is stored only with the proof that the device holds its
 identity key (wallet-api docs/spark-spike.md, section 9): a challenge of `POST /v1/wallet/spark/identity-challenge`
 for the account and the purpose `address`, whose message the device checks and signs with the ring's Spark identity
 key, sent as `challenge` and `signature` in `PUT /v1/wallet/addresses`; a refusal as invalid is repeated once with a
