@@ -18,6 +18,8 @@
         "packages/core/src/__tests__/kyc-api.test.ts",
         "packages/core/src/__tests__/wallet-api.test.ts",
         "packages/react/src/__tests__/kyc.hook.test.ts",
+        "packages/react/src/__tests__/wallet-api.hook.test.ts",
+        "packages/react/src/__tests__/api.hook.test.ts",
         "packages/react/src/__tests__/react-major.test.ts"
       ]
     }
