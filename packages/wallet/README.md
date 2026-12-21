@@ -1742,9 +1742,16 @@ Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wal
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). While the spark family is on, the Spark address is stored with
-the proof of its identity (section [Spark device signer](#spark-device-signer), "Identity proof"): the key ring
-signs it, nothing of the Breez SDK is loaded for a sign-in, and
+proof of a family that is off is sent). When the config carries the `networks` table (`WalletConfig.networks` of
+`@dfx.swiss/core`, read with `isWalletNetworkEnabled`), each address also needs its own network to be exactly `true`:
+the Bitcoin address of a ring only on the wallet-api network of that ring's `bitcoinNetwork` (no fallback to another
+Bitcoin network), the EVM address on `Ethereum`, the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
+the sign-in opens the wallet and writes no address. The result's `networks` holds the table as read. Without the table
+(an older wallet-api) the families decide alone. The Waystone wallets run only while `Waystone` is `true` as well
+whenever the table is there. The table holds the effective values of wallet-api's per-network switches; the packages
+have no switch or network list of their own, so switching a network there needs no change here. While the Spark
+address is registered, it is stored with the proof of its identity (section [Spark device signer](#spark-device-signer),
+"Identity proof"): the key ring signs it, nothing of the Breez SDK is loaded for a sign-in, and
 `syncAddresses(token, keys, families, accountId)` needs the account id of the session for it. On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds

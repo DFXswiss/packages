@@ -27,6 +27,7 @@ import { WAYSTONE_SHARED_V1 } from '../derivation/waystone-shared-key';
 import { bytesToHex } from '../util/bytes';
 import type { WalletError } from '../util/errors';
 import { call, checkAmount, checkPrepare, destinationScript, liveError, rawTxid, signChecked } from './live-core';
+import { isWaystoneOffered } from './availability';
 import type {
   WaystoneLiveAccount,
   WaystoneLiveAddress,
@@ -183,7 +184,7 @@ export class WaystoneSharedWallet {
     if (!isWalletEnv(env) || !WAYSTONE_SHARED_ENVS.includes(env) || !isRegtestAllowed(env, options.regtestEnvs)) {
       throw sharedError('waystone-shared-unavailable');
     }
-    if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw sharedError('waystone-feature-disabled');
+    if (!isWaystoneOffered(options.config)) throw sharedError('waystone-feature-disabled');
     if ((options.keyType ?? WAYSTONE_SHARED_KEY_TYPE) !== WAYSTONE_SHARED_KEY_TYPE) {
       throw sharedError('waystone-shared-key-type');
     }

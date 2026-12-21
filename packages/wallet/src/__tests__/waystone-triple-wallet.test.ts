@@ -293,6 +293,12 @@ describe('WaystoneTripleWallet: gates', () => {
     ['DEV without regtest', { regtestEnvs: ['stg'] }, 'waystone-triple-unavailable'],
     ['the switch off', { config: { families, features: { waystoneRegtest: false } } }, 'waystone-feature-disabled'],
     ['no config', { config: undefined }, 'waystone-feature-disabled'],
+    [
+      'the Waystone network off',
+      { config: { ...ON, networks: { Waystone: false, BitcoinRegtest: true } } },
+      'waystone-feature-disabled',
+    ],
+    ['a networks table without Waystone', { config: { ...ON, networks: {} } }, 'waystone-feature-disabled'],
     ['the key type of version 1', { keyType: 'secp521r1' }, 'waystone-triple-key-type'],
     ['the demo hybrid key type', { keyType: 'secp256k1+secp521r1' }, 'waystone-triple-key-type'],
     ['no api', { api: undefined as unknown as WaystoneTripleApi }, 'waystone-request-failed'],

@@ -1,5 +1,4 @@
 import {
-  isWalletFeatureEnabled,
   type WalletConfig,
   type WalletWaystoneLiveAccount,
   type WalletWaystoneLiveAddress,
@@ -30,6 +29,7 @@ import { isRegtestAllowed, type WalletEnv } from '../config/environment';
 import { bytesToHex, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { call, checkAmount, checkPrepare, destinationScript, liveError as coreError, signChecked } from './live-core';
+import { isWaystoneOffered } from './availability';
 
 /**
  * The LIVE Waystone regtest path of the passkey wallet (wallet-api switch `waystoneRegtest`): a P2MR address of the
@@ -136,7 +136,7 @@ export class WaystoneLiveWallet {
    * where regtest is not allowed (always on PRD).
    */
   constructor(private readonly options: WaystoneLiveWalletOptions) {
-    if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw liveError('waystone-feature-disabled');
+    if (!isWaystoneOffered(options.config)) throw liveError('waystone-feature-disabled');
     if (!isRegtestAllowed(options.env, options.regtestEnvs)) throw liveError('waystone-regtest-unavailable');
     const info = WAYSTONE_DEMO_KEY_TYPES[options.keyType];
     if (!info) throw liveError('waystone-request-failed');

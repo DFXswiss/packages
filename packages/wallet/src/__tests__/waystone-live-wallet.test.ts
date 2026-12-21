@@ -588,6 +588,8 @@ describe('WaystoneLiveWallet', () => {
       ['absent', { families, features: {} }],
       ['without features (older wallet-api)', { families }],
       ['not loaded', undefined],
+      ['on, with the Waystone network off', { ...ON, networks: { Waystone: false, BitcoinRegtest: true } }],
+      ['on, with a malformed networks table', { ...ON, networks: null as unknown as WalletConfig['networks'] }],
     ] as [string, WalletConfig | undefined][])('while the switch waystoneRegtest is %s', (_name, config) => {
       const random = make();
       expect(
