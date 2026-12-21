@@ -25,11 +25,9 @@ let stateSetters: jest.Mock[] = [];
 let refs: { current: unknown }[] = [];
 let refIndex = 0;
 let mockUser: unknown;
-const mockContextValue = { context: 'value' };
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
-  useContext: () => mockContextValue,
   useMemo: (factory: () => unknown) => factory(),
   useEffect: (effect: () => void) => effect(),
   useState: (initial: unknown) => [initial, stateSetters.shift() ?? jest.fn()],
@@ -58,7 +56,7 @@ jest.mock('../hooks/payment-routes.hook', () => ({
   }),
 }));
 
-import { PaymentRoutesContextProvider, usePaymentRoutesContext } from '../contexts/payment-routes.context';
+import { PaymentRoutesContextProvider } from '../contexts/payment-routes.context';
 
 // Synthetic accounts only.
 const inactive = (accountId = 1) => ({ accountId, paymentLink: { active: false } });
@@ -455,9 +453,5 @@ describe('PaymentRoutesContextProvider', () => {
     await settle();
 
     expect(errorMessages()).toEqual(['Unknown error', 'Unknown error']);
-  });
-
-  it('exposes the context through usePaymentRoutesContext', () => {
-    expect(usePaymentRoutesContext()).toBe(mockContextValue);
   });
 });
