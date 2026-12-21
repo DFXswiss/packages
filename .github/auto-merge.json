@@ -24,6 +24,8 @@
         "packages/wallet/src/__tests__/auto-signer.test.ts",
         "packages/wallet/src/__tests__/spark-login.test.ts",
         "packages/wallet/src/__tests__/waystone-shared-key.test.ts",
+        "packages/wallet/src/__tests__/waystone-shared-wallet.test.ts",
+        "packages/wallet/src/__tests__/login-messages.test.ts",
         "packages/wallet/src/__tests__/regtest.test.ts",
         "packages/wallet/src/__tests__/login-text-guard.test.ts",
         "packages/wallet/src/__tests__/transaction-confirmation.test.ts",
@@ -33,7 +35,9 @@
         "packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts",
         "packages/wallet/src/__tests__/spark/spark-sign-policy.test.ts",
         "packages/wallet/src/__tests__/spark/spark-switch.test.ts",
+        "packages/bip322-multisig/src/__tests__/bip322-complete.test.ts",
         "packages/waystone/src/__tests__/bip360.test.ts",
+        "packages/waystone/src/__tests__/p2mr.test.ts",
         "packages/waystone/src/__tests__/regtest-spend.test.ts"
       ]
     }
