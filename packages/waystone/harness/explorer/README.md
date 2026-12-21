@@ -26,14 +26,22 @@ No upstream source is vendored here. `../site/run-site.sh` clones the pinned tag
   encoding and the commitment and verifies no signature (the node does). Like every SIGHASH_ALL signature it hides
   the column in the default `interesting` mode; `?sigs=all` shows it. A P2MR input with no witness, or with that
   witness and an empty signature, stays "unsigned"; any other witness of a P2MR input shows a grey question mark,
-  "unrecognized signature", and does not count as unsigned. Inputs of every other type are read as upstream reads
-  them.
+  "unrecognized signature", and does not count as unsigned (`allInputsUnsigned`, which decides with the upstream rule
+  whether the default mode shows the column for a transaction whose every input is unsigned). Inputs of every other
+  type are read as upstream reads them.
 
 `test/run.sh` checks the patch: it clones the pinned commit, applies the patch, bundles the patched
 `transaction.utils.ts` with the frontend's locked esbuild and `@noble/secp256k1`, and runs `test/*.test.mjs` on it with
 the public waystone.info transactions in `test/fixtures/` (single- and two-input Waystone v2 transfers, a P2WPKH grant)
 and the Waystone v2 known-answer file of the package (`src/__tests__/fixtures/waystone-v2-triple-kat.json`: its
 signed spends of one, two and eight inputs and its negative cases). Needs Node.js 22 or later, git and network access to GitHub and npm.
+
+`test/render.sh` renders the patch: it builds the patched frontend as `../site/run-site.sh` does and runs
+`test/render.e2e.mjs` in Chromium (Playwright 1.65.1) at 390 and 1280 px, in the default mode and with `?sigs=all`,
+every API request answered from `test/fixtures`: the one- and two-input transfers, the grant, a malformed witness
+(control block `c2`), a two-input transaction whose first witness is malformed and an input without witness. It checks
+the icons and their tooltips per input. Needs Node.js 26 (the pinned frontend's `.nvmrc`), the root `npm ci` of this
+repository, about 8 GiB of RAM and the system libraries of Chromium.
 
 Everything else is configuration:
 

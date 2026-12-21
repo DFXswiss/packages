@@ -16,6 +16,7 @@ const {
   processInputSignatures,
   parseWaystoneV2Input,
   isUnrecognizedInputSignature,
+  allInputsUnsigned,
   computeLeafHash,
   WAYSTONE_V2_SIGNATURE_LABEL,
   SighashFlag,
@@ -280,6 +281,33 @@ test('inputs that spend no P2MR output are read exactly as upstream reads them',
   assert.equal(isUnrecognizedInputSignature(unsigned), false);
 });
 
+test('default mode: only transactions whose every input is proven unsigned count as all unsigned', () => {
+  const read = (vins) => [
+    vins.map((vin) => processInputSignatures(vin)),
+    vins.map((vin) => isUnrecognizedInputSignature(vin)),
+  ];
+  const [p2mr] = fixture(ONE_INPUT[0]).vin;
+  const spk = p2mr.prevout.scriptpubkey;
+  const grant = fixture(GRANT).vin[0];
+  const malformed = input(spk, [p2mr.witness[0], p2mr.witness[1], 'c2']);
+  const empty = input(spk, []);
+  const cases = {
+    'a one-input Waystone v2 transfer': [fixture(ONE_INPUT[0]).vin, false],
+    'a two-input Waystone v2 transfer': [fixture(TWO_INPUTS).vin, false],
+    'the P2WPKH grant': [[grant], false],
+    'an unrecognized P2MR input': [[malformed], false],
+    'two unrecognized P2MR inputs': [[malformed, malformed], false],
+    'an unrecognized and an empty P2MR input': [[malformed, empty], false],
+    'one P2MR input without witness': [[empty], true],
+    'two P2MR inputs without witness': [[empty, input(spk, undefined)], true],
+    'an unsigned P2WPKH and an empty P2MR input': [[input(grant.prevout.scriptpubkey, [], 'v0_p2wpkh'), empty], true],
+    'a signed P2WPKH and an empty P2MR input': [[grant, empty], false],
+  };
+  for (const [name, [vins, expected]] of Object.entries(cases)) {
+    assert.equal(allInputsUnsigned(...read(vins)), expected, name);
+  }
+});
+
 test('the patched transaction list: unrecognized before unsigned, labels as tooltips, no unrecognized input counts as unsigned', () => {
   const dir = join(SRC, 'frontend/src/app/components/transactions-list');
   const html = readFileSync(join(dir, 'transactions-list.component.html'), 'utf8');
@@ -305,10 +333,7 @@ test('the patched transaction list: unrecognized before unsigned, labels as tool
   );
   assert.doesNotMatch(html, /\[ngbTooltip\]="sighashLabels\[/);
   assert.match(ts, /tx\['_sigUnrecognized'\] = tx\.vin\.map\(vin => isUnrecognizedInputSignature\(vin\)\);/);
-  assert.match(
-    ts,
-    /\|\| tx\['_sigs'\]\.every\(\(sigs, vindex\) => !sigs\?\.length && !tx\['_sigUnrecognized'\]\[vindex\]\);/,
-  );
+  assert.match(ts, /\|\| allInputsUnsigned\(tx\['_sigs'\], tx\['_sigUnrecognized'\]\);/);
   assert.match(scss, /&\.sig-unrecognized \{\n\t\t--sigColor: var\(--grey\);\n\t\}/);
   // The icon of the unrecognized state is registered by upstream (faQuestionCircle is circle-question).
   assert.match(

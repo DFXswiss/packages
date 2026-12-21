@@ -70,7 +70,7 @@ index 2aede0c..fc645ef 100644
  
  	&.sig-key {
 diff --git a/frontend/src/app/components/transactions-list/transactions-list.component.ts b/frontend/src/app/components/transactions-list/transactions-list.component.ts
-index 4e40d4e..ebc7774 100644
+index 4e40d4e..bd9b84f 100644
 --- a/frontend/src/app/components/transactions-list/transactions-list.component.ts
 +++ b/frontend/src/app/components/transactions-list/transactions-list.component.ts
 @@ -15,7 +15,7 @@ import { OrdApiService } from '@app/services/ord-api.service';
@@ -78,7 +78,7 @@ index 4e40d4e..ebc7774 100644
  import { Etching, Runestone } from '@app/shared/ord/rune.utils';
  import { ADDRESS_SIMILARITY_THRESHOLD, AddressMatch, AddressSimilarity, AddressType, AddressTypeInfo, checkedCompareAddressStrings, detectAddressType } from '@app/shared/address-utils';
 -import { processInputSignatures, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
-+import { processInputSignatures, isUnrecognizedInputSignature, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
++import { processInputSignatures, isUnrecognizedInputSignature, allInputsUnsigned, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
  import { ActivatedRoute } from '@angular/router';
  import { SighashFlag } from '@app/shared/transaction.utils';
  
@@ -96,7 +96,7 @@ index 4e40d4e..ebc7774 100644
              if (!tx['_interestingSignatures']) {
                tx['_interestingSignatures'] = tx['_sigs'].some(sigs => sigs.some(sig => this.sigIsInteresting(sig)))
 -                || tx['_sigs'].every(sigs => !sigs?.length);
-+                || tx['_sigs'].every((sigs, vindex) => !sigs?.length && !tx['_sigUnrecognized'][vindex]);
++                || allInputsUnsigned(tx['_sigs'], tx['_sigUnrecognized']);
              }
            }
            tx['_showSignatures'] = this.shouldShowSignatures(tx);
@@ -123,7 +123,7 @@ index 026c0ab..474f9e3 100644
      </div>
      <div class="row version" [style]="{'background-color': isServicesPage ? 'var(--bg)' : ''}">
 diff --git a/frontend/src/app/shared/transaction.utils.ts b/frontend/src/app/shared/transaction.utils.ts
-index 650881c..37f2423 100644
+index 650881c..dfccce1 100644
 --- a/frontend/src/app/shared/transaction.utils.ts
 +++ b/frontend/src/app/shared/transaction.utils.ts
 @@ -171,6 +171,8 @@ export const SighashLabels: Record<number, string> = {
@@ -135,7 +135,7 @@ index 650881c..37f2423 100644
  }
  
  export class Sighash {
-@@ -270,6 +272,62 @@ export function extractSchnorrSignatures(witnesses: string[]): SigInfo[] {
+@@ -270,6 +272,67 @@ export function extractSchnorrSignatures(witnesses: string[]): SigInfo[] {
    return signatures;
  }
  
@@ -195,10 +195,15 @@ index 650881c..37f2423 100644
 +  return parseWaystoneV2Input(vin)?.kind === 'unrecognized';
 +}
 +
++// Whether every input is proven unsigned: no signature and no witness the explorer cannot read.
++export function allInputsUnsigned(sigs: SigInfo[][], unrecognized: boolean[]): boolean {
++  return sigs.every((inputSigs, vindex) => !inputSigs?.length && !unrecognized?.[vindex]);
++}
++
  export function processInputSignatures(vin: Vin): SigInfo[] {
    const addressType = vin.prevout?.scriptpubkey_type as AddressType;
    let signatures: SigInfo[] = [];
-@@ -296,9 +354,14 @@ export function processInputSignatures(vin: Vin): SigInfo[] {
+@@ -296,9 +359,14 @@ export function processInputSignatures(vin: Vin): SigInfo[] {
        const taprootInfo = parseTaproot(vin.witness);
        signatures = extractSchnorrSignatures(taprootInfo.stack);
      } break;
