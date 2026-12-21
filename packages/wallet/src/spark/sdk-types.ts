@@ -2,7 +2,7 @@
  * Structural types of the part of Breez SDK Spark (`@breeztech/breez-sdk-spark/web`, pinned in package.json) that
  * the device signer uses. The package is never imported at runtime outside `loader.ts`, and these types do not import
  * it either, so the wallet builds and type-checks without the SDK's type declarations. Field names follow the SDK's
- * TypeScript bindings of 0.27.2 (`ExternalSparkSigner`, `ExternalBreezSigner`, `UnsignedTransferPackage`).
+ * TypeScript bindings of 0.28.3 (`ExternalSparkSigner`, `ExternalBreezSigner`, `UnsignedTransferPackage`).
  */
 
 /** `PublicKeyBytes`, `EcdsaSignatureBytes`, `SchnorrSignatureBytes`, ...: the SDK's byte wrappers. */
@@ -12,6 +12,19 @@ export interface SdkBytes {
 
 export interface SdkTreeNodeId {
   id: string;
+}
+
+/**
+ * `ExternalFrostJob` of `signFrost`, as far as the device checks it. `adaptorV2` is new in 0.28.3 and required there:
+ * the SDK's signer does not read a job without it. It says whether an adaptor signature (leaf swap) is made with
+ * version 2 adaptor signing; the SDK sets it only for a signer whose `supportsAdaptorV2()` answers true.
+ */
+export interface SdkFrostJob {
+  adaptorV2: boolean;
+  /** `ExternalFrostDerivation`: the key to sign with, e.g. `{ type: 'signingLeaf', leafId: { id } }`. */
+  derivation?: unknown;
+  adaptorPublicKey?: number[];
+  [key: string]: unknown;
 }
 
 /** `ExternalPrepareTransferRequest`: what the device signs for a transfer. */

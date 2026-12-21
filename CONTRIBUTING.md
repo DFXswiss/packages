@@ -145,6 +145,22 @@ one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an ent
 finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
 [packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
 
+**Exception for scan to pay (owner decisions D1 and D2 of 2026-12-17).** Two requests of the device itself are
+allowed besides wallet-api, both only for a Lightning payment the user scanned and both through the `get` the app
+passes (`lnurlDirectCheck: { get }`); the package itself still calls no network global, so the check above is
+unchanged:
+
+- **D1, the direct check:** "after the user's yes the device fetches the invoice from the DFX API itself, host from
+  its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
+  `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
+- **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; only a public name
+  over https on the default port, the callback only on the origin of the pay request).
+
+Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
+package that pays exactly the invoice it checked. Details:
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding).
+
 Everything else that reaches the network or runs code the check cannot read is for the
 review to reject. That is, among others: the global object or one of the names above
 passed on under another name (`const g = globalThis; g.fetch()`, `const st = setTimeout`),
@@ -156,15 +172,16 @@ import, not each call).
 
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
-it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+it. Spark has no exception besides D1 and D2 above: the Breez SDK runs in the sync service of wallet-api,
 and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
 `src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
-LNURL and Lightning-address lookups go through
-wallet-api, which answers from its database; only its sync service contacts the LNURL
-servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+A lookup of a payment link of the DFX API goes through
+wallet-api, which answers from its database; only its sync service contacts the DFX API
+for it, and the device checks the invoice once more itself (D1 above). A Lightning address
+or LNURL-pay of another host is fetched by the device itself (D2 above). Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Password wallets are equal to PRF wallets

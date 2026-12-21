@@ -1,19 +1,21 @@
 /**
  * The device proves its Spark identity (wallet-api docs/spark-spike.md, section 9): the message it signs, the checks
- * before it signs, the form of the signature, and the one repetition with a fresh challenge.
+ * before it signs, the form of the signature, and the one repetition with a fresh challenge. Everything is imported
+ * through the package root.
  */
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
 import type { WalletSparkIdentityProof } from '@dfx.swiss/core';
-import { SPARK_IDENTITY_PROOF_TITLE } from '../../index';
 import {
+  containsSparkIdentityProofTitle,
   proveSparkIdentity,
-  signSparkIdentityProof,
+  SPARK_IDENTITY_PROOF_TITLE,
   sparkIdentityProofMessage,
   sparkIdentitySignatureHex,
+  sparkProofBytes,
   withSparkIdentityProof,
-} from '../../spark/device/spark-identity-proof';
-import type { SparkIdentityProofRequest } from '../../spark/device/spark-identity-proof';
+} from '../../index';
+import type { SparkIdentityProofRequest } from '../../index';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '../../util/bytes';
 import {
   apiError,
@@ -21,7 +23,6 @@ import {
   FAKE_CHALLENGE,
   identityChallenges,
   KAT_IDENTITY,
-  katKeys,
   katSignMessage,
   OTHER_IDENTITY,
   serverProofMessage,
@@ -73,6 +74,40 @@ describe('the message of an identity proof', () => {
     expect(message.split('\n')[0]).toBe(SPARK_IDENTITY_PROOF_TITLE);
     expect(SPARK_IDENTITY_PROOF_TITLE).toBe('DFX wallet: prove Spark identity');
   });
+
+  it('finds the title anywhere in bytes, and only the whole title', () => {
+    const title = utf8ToBytes(SPARK_IDENTITY_PROOF_TITLE);
+    expect(containsSparkIdentityProofTitle(title)).toBe(true);
+    expect(containsSparkIdentityProofTitle(BYTES)).toBe(true);
+    expect(containsSparkIdentityProofTitle(Uint8Array.from([0, 1, ...title, 2]))).toBe(true);
+    expect(containsSparkIdentityProofTitle(Uint8Array.from([...title.slice(0, 5), ...title]))).toBe(true);
+    expect(containsSparkIdentityProofTitle(title.slice(0, -1))).toBe(false);
+    expect(containsSparkIdentityProofTitle(title.slice(1))).toBe(false);
+    expect(containsSparkIdentityProofTitle(utf8ToBytes('DFX wallet: prove Spark identitY'))).toBe(false);
+    expect(containsSparkIdentityProofTitle(new Uint8Array(0))).toBe(false);
+    expect(containsSparkIdentityProofTitle(new Uint8Array(32).fill(7))).toBe(false);
+  });
+
+  it('reads bytes only from a Uint8Array or an array of integers 0 to 255', () => {
+    expect(sparkProofBytes(Uint8Array.from([1, 2]))).toEqual(Uint8Array.from([1, 2]));
+    expect(sparkProofBytes([0, 255])).toEqual(Uint8Array.from([0, 255]));
+    expect(sparkProofBytes([])).toEqual(new Uint8Array(0));
+    for (const other of [
+      { 0: 68, 1: 70, length: 2 },
+      'DFX wallet: prove Spark identity',
+      [256],
+      [-1],
+      [1.5],
+      ['1'],
+      null,
+      undefined,
+      7,
+      new Uint16Array([1]),
+      new ArrayBuffer(2),
+    ]) {
+      expect(sparkProofBytes(other)).toBeUndefined();
+    }
+  });
 });
 
 describe('the signature of an identity proof', () => {
@@ -106,7 +141,6 @@ describe('the signature of an identity proof', () => {
     ['65 bytes that are no DER signature', { bytes: [...compact, 1] }, KAT_IDENTITY],
     ['too few bytes', { bytes: [1, 2, 3] }, KAT_IDENTITY],
     ['bytes that are no bytes', { bytes: 'abcd' }, KAT_IDENTITY],
-    ['an array with a value that is no byte', { bytes: [...compact.slice(1), 256] }, KAT_IDENTITY],
     ['an answer without bytes', { signature: Array.from(compact) }, KAT_IDENTITY],
     ['hex text', bytesToHex(compact), KAT_IDENTITY],
     ['nothing', undefined, KAT_IDENTITY],
@@ -120,31 +154,6 @@ describe('the signature of an identity proof', () => {
       error = caught;
     }
     expect(codeOf(error)).toBe('spark-identity-signature-invalid');
-  });
-});
-
-describe('signSparkIdentityProof', () => {
-  it('signs a proof message with the identity key of the ring, as wallet-api verifies it', () => {
-    const signature = signSparkIdentityProof(katKeys(), BYTES);
-    expect(signature).toHaveLength(64);
-    expect(secp256k1.verify(signature, sha256(BYTES), hexToBytes(KAT_IDENTITY))).toBe(true);
-    expect(Array.from(signature)).toEqual(katSignMessage(BYTES).bytes);
-  });
-
-  it.each([
-    ['bytes without the title line', utf8ToBytes('purpose: address')],
-    ['the title alone, without a line end after it', utf8ToBytes(SPARK_IDENTITY_PROOF_TITLE)],
-    ['the title followed by another character', utf8ToBytes(`${SPARK_IDENTITY_PROOF_TITLE}:x`)],
-    ['the title later in the bytes', utf8ToBytes(`x\n${MESSAGE}`)],
-    ['no bytes', 'DFX wallet: prove Spark identity\npurpose: address' as unknown as Uint8Array],
-  ])('refuses %s', (_label, message) => {
-    let error: unknown;
-    try {
-      signSparkIdentityProof(katKeys(), message);
-    } catch (caught) {
-      error = caught;
-    }
-    expect(codeOf(error)).toBe('spark-identity-message-invalid');
   });
 });
 

@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.0...@dfx.swiss/core@2.0.0-beta.1) (2026-12-21)
+
+### Bug Fixes
+
+- **wallet:** never unbind, refuse, renew, decline or overwrite a Spark send this device signed ([0145bb7](https://github.com/DFXswiss/packages/commit/0145bb7ed08bb1c7e21ba76c944079c47d48805d))
+
+### Features
+
+- **core,react:** wallet-api contracts of Spark scan to pay and of the Spark send confirmation ([3c75bec](https://github.com/DFXswiss/packages/commit/3c75bec9698d76d4dab63e828f6fa260c06a5cde))
+
 # [2.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.7...@dfx.swiss/core@2.0.0-beta.0) (2026-12-20)
 
 - feat(wallet)!: Mutinynet network, hosted network mapping and KeyRing sibling, with typed wallet settings in core (#393) ([e66e501](https://github.com/DFXswiss/packages/commit/e66e501c978da6208bd5ac69b2dbf933ae668b82)), closes [#393](https://github.com/DFXswiss/packages/issues/393)

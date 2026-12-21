@@ -1,6 +1,7 @@
 import { HDKey } from '@scure/bip32';
-import type { BitcoinNetwork, WalletEnv } from '../config/environment';
+import type { BitcoinNetwork, SparkNetwork, WalletEnv } from '../config/environment';
 import { isBitcoinNetwork, isRegtestAllowed, isWalletEnv } from '../config/environment';
+import { checkSparkNetwork } from '../config/spark-network';
 import { equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import {
@@ -24,13 +25,19 @@ import { waystoneTripleSecretsV2, type WaystoneTripleSecretsV2 } from './wayston
 
 export interface KeyRingOptions {
   bitcoinNetwork: BitcoinNetwork;
+  /**
+   * Spark network of the ring's Spark address (`sparkIdentity().address`); default mainnet. The identity key is the
+   * same on every network. `regtest` needs `env` of an enabled non-PRD environment, as for Bitcoin
+   * (`network-not-allowed` otherwise); an unknown value is `invalid-network`.
+   */
+  sparkNetwork?: SparkNetwork;
   /** Environment of the app build; required for `regtest`, which PRD never gets (see `isRegtestAllowed`). */
   env?: WalletEnv;
   /** Environments the app build enables regtest for; default `DEFAULT_REGTEST_ENVS` (LOC). */
   regtestEnvs?: readonly WalletEnv[];
 }
 
-export type BitcoinNetworkGate = Omit<KeyRingOptions, 'bitcoinNetwork'>;
+export type BitcoinNetworkGate = Omit<KeyRingOptions, 'bitcoinNetwork' | 'sparkNetwork'>;
 
 export interface BitcoinAccountInfo {
   path: string;
@@ -95,10 +102,13 @@ const parents = new WeakMap<KeyRing, KeyRing>();
  */
 export class KeyRing implements BitcoinAccountKeys {
   readonly bitcoinNetwork: BitcoinNetwork;
+  /** Spark network of {@link sparkIdentity}'s address, and so of everything an app shows of this ring. */
+  readonly sparkNetwork: SparkNetwork;
   private nodes?: PublicNodes;
 
-  private constructor(secret: Secrets, bitcoinNetwork: BitcoinNetwork) {
+  private constructor(secret: Secrets, bitcoinNetwork: BitcoinNetwork, sparkNetwork: SparkNetwork) {
     this.bitcoinNetwork = bitcoinNetwork;
+    this.sparkNetwork = sparkNetwork;
     secrets.set(this, secret);
 
     const bitcoinAccount = neutered(secret.master.derive(bitcoinAccountPath(bitcoinNetwork)));
@@ -112,10 +122,11 @@ export class KeyRing implements BitcoinAccountKeys {
 
   static fromMnemonic(mnemonic: string, options: KeyRingOptions): KeyRing {
     const network = checkNetwork(options?.bitcoinNetwork, options);
+    const sparkNetwork = checkSparkNetwork(options.sparkNetwork, options);
     const normalized = normalizeMnemonicV1(mnemonic);
     const seed = seedFromMnemonic(normalized);
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
-    return new KeyRing({ mnemonic: normalized, seed, master }, network);
+    return new KeyRing({ mnemonic: normalized, seed, master }, network, sparkNetwork);
   }
 
   /**
@@ -125,15 +136,17 @@ export class KeyRing implements BitcoinAccountKeys {
    */
   static fromImportedSeed(input: { mnemonic: string; passphrase?: string }, options: KeyRingOptions): KeyRing {
     const network = checkNetwork(options?.bitcoinNetwork, options);
+    const sparkNetwork = checkSparkNetwork(options.sparkNetwork, options);
     const { mnemonic } = normalizeImportMnemonic(input?.mnemonic);
     const seed = seedFromMnemonic(mnemonic, normalizeBip39Passphrase(input.passphrase));
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
-    return new KeyRing({ mnemonic, seed, master }, network);
+    return new KeyRing({ mnemonic, seed, master }, network, sparkNetwork);
   }
 
   /**
    * A separate ring of the same seed whose Bitcoin account lives on `network`, e.g. the regtest ring
-   * (`m/84'/1'/0'`, `bcrt1q…`) of a LOC build next to its mainnet ring. EVM and Spark keys are the same. The
+   * (`m/84'/1'/0'`, `bcrt1q…`) of a LOC build next to its mainnet ring. EVM and Spark keys and the Spark network
+   * are the same. The
    * new ring owns its own copy of the key material: wipe it when it is no longer needed; wiping either ring
    * leaves the other intact. `regtest` needs `gate.env` of an enabled non-PRD environment (by default only LOC).
    */
@@ -142,7 +155,20 @@ export class KeyRing implements BitcoinAccountKeys {
     const secret = this.secret();
     const seed = secret.seed.slice();
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[checked]);
-    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, checked);
+    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, checked, this.sparkNetwork);
+  }
+
+  /**
+   * A separate ring of the same seed whose Spark address is the one of `network` (`spark1…` on mainnet, `sparkrt1…`
+   * on regtest); every key and the Bitcoin network are the same. Like {@link forBitcoinNetwork} the new ring owns its
+   * own copy of the key material, and `regtest` needs `gate.env` of an enabled non-PRD environment.
+   */
+  forSparkNetwork(network: SparkNetwork, gate?: BitcoinNetworkGate): KeyRing {
+    const checked = checkSparkNetwork(network, gate);
+    const secret = this.secret();
+    const seed = secret.seed.slice();
+    const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[this.bitcoinNetwork]);
+    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, this.bitcoinNetwork, checked);
   }
 
   /**
@@ -198,14 +224,18 @@ export class KeyRing implements BitcoinAccountKeys {
     };
   }
 
-  /** Spark identity key `m/8797555'/1'/0'` and its plain mainnet `spark1` address. */
+  /**
+   * Spark identity key `m/8797555'/1'/0'` and its plain address on {@link sparkNetwork}: `spark1…` on mainnet (the
+   * default), `sparkrt1…` on regtest. The key is the same on every Spark network; its address on another network is
+   * `encodeSparkAddress(publicKey, network)`.
+   */
   sparkIdentity(): SparkIdentityInfo {
     const nodes = this.publicNodes();
     if (!nodes.spark) {
       const node = this.secret().master.derive(SPARK_IDENTITY_PATH);
       const publicKey = publicKeyOf(node);
       node.wipePrivateData();
-      nodes.spark = { path: SPARK_IDENTITY_PATH, publicKey, address: encodeSparkAddress(publicKey) };
+      nodes.spark = { path: SPARK_IDENTITY_PATH, publicKey, address: encodeSparkAddress(publicKey, this.sparkNetwork) };
     }
     const { path, publicKey, address } = nodes.spark;
     return { path, publicKey: publicKey.slice(), address };

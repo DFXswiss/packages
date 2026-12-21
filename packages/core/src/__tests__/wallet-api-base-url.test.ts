@@ -112,6 +112,10 @@ describe('wallet client rule: WalletApi addresses wallet-api only', () => {
         'sparkSend',
         'sparkSignSend',
         'sparkRefuseSend',
+        'sparkRenewSend',
+        'sparkConfirmSend',
+        'sparkConfirmSendBegin',
+        'sparkSends',
         'sparkLightningAddress',
       ].sort(),
     );

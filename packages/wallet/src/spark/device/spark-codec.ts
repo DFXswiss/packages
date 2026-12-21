@@ -5,6 +5,7 @@ import { WalletError } from '../../util/errors';
  * JSON encoding of SDK signer values on the wire between the device, wallet-api and the sync service (wallet-api
  * docs/spark-spike.md, step S3): a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint` is
  * `{ "$bigint": "<decimal>" }`, everything else is plain JSON. The SDK's `number[]` byte fields stay plain arrays.
+ * An object with a key `__proto__`, `constructor` or `prototype` is refused in both directions.
  */
 
 /** Deeper values are refused: no SDK signer value nests this far, and the decoder must not recurse without limit. */
@@ -15,6 +16,18 @@ const DECIMAL = /^-?(?:0|[1-9][0-9]*)$/;
 
 function invalid(message: string): WalletError {
   return new WalletError('spark-codec-invalid', message);
+}
+
+/**
+ * Keys no SDK signer value has and that are never copied: assigning `__proto__` to a plain object sets its prototype
+ * instead of a property, so a value from the wire could hand an object fields it does not own (a check that reads
+ * `request.operatorRecipients` would then read them from the prototype). `constructor` and `prototype` are refused
+ * with it: nothing of an object's own machinery comes from the wire.
+ */
+const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+
+function checkKey(key: string): void {
+  if (FORBIDDEN_KEYS.includes(key)) throw invalid('A value has a key that is not allowed');
 }
 
 function isPlainObject(value: object): boolean {
@@ -40,6 +53,7 @@ function encode(value: unknown, depth: number): unknown {
   if (typeof value === 'object' && isPlainObject(value)) {
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      checkKey(key);
       // Like JSON.stringify: an undefined property is left out.
       if (item !== undefined) result[key] = encode(item, depth + 1);
     }
@@ -66,7 +80,10 @@ function decode(value: unknown, depth: number): unknown {
     const keys = Object.keys(record);
     if (keys.includes('$bytes') || keys.includes('$bigint')) return decodeTagged(record, keys);
     const result: Record<string, unknown> = {};
-    for (const key of keys) result[key] = decode(record[key], depth + 1);
+    for (const key of keys) {
+      checkKey(key);
+      result[key] = decode(record[key], depth + 1);
+    }
     return result;
   }
   throw invalid(`Cannot decode a value of type ${typeof value}`);
