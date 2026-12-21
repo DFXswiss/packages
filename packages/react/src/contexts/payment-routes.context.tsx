@@ -226,8 +226,10 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
       });
   }
 
-  // The payment link config exists only for an account whose payment links are active; for any other account
-  // the API has no such route (404), so it is not asked, as for the payment links above.
+  // The payment link config is asked only for an account whose payment links are active, as the payment links
+  // above. For any other account the call is not needed: where the backend has payment links switched off the
+  // route does not exist (404), and where they are on an inactive account gets Forbidden (403). Errors of a call
+  // that is made still reach the context.
   async function loadUserPaymentLinksConfig(load = generation.current): Promise<void> {
     if (!user?.paymentLink.active) {
       setUserPaymentLinksConfigLoading(false);
