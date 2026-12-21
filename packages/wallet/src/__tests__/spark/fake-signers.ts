@@ -16,8 +16,17 @@ export const KAT_IDENTITY = KAT.spark.identityPublicKey;
 /** A valid identity of another vector, i.e. a wallet that is not ours. */
 export const OTHER_IDENTITY = fixture.vectors[1].spark.identityPublicKey;
 
+/** The ring of {@link KAT_MNEMONIC}, derived once per test file (BIP-39's PBKDF2); never handed out, never wiped. */
+let katBase: KeyRing | undefined;
+
+/**
+ * A fresh ring of the known-answer mnemonic: a ring of its own with its own copy of the key material, so wiping it
+ * leaves every other intact. Made from one ring per test file (`forBitcoinNetwork`), which gives the same seed, keys
+ * and networks as `KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })` without its PBKDF2 each time.
+ */
 export function katKeys(): KeyRing {
-  return KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' });
+  katBase ??= KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' });
+  return katBase.forBitcoinNetwork('mainnet');
 }
 
 export function bytesOf(hex: string): { bytes: number[] } {

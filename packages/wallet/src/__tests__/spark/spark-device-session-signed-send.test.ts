@@ -2,7 +2,8 @@
  * A send this device signed a package of is never unbound, refused, renewed or declined from this device, whichever
  * call asks, and its record marked signed is never replaced or downgraded (README "Sending", "One payment, one signed
  * package"). The reproductions: two calls of one request id, the first signs and the second ends in another way; a
- * call that started before the signature writes its record after it; `declineSend` and `renewSend` of a signed send.
+ * call that started before the signature writes its record after it; `declineSend` and `renewSend` of a signed send;
+ * every path that deletes a record (decline, end of a send, `sends()`) while a call signs it.
  *
  * The tests run the real `SparkDeviceSession`; wallet-api, the SDK's signers and the record store are fakes.
  */
@@ -11,7 +12,7 @@ import type { SparkSendDecision } from '../../index';
 import { createDefaultKeyValueStore } from '../../util/kv-store';
 import type { KeyValueStore } from '../../util/kv-store';
 import { katKeys, transferLeaf } from './fake-signers';
-import { flush, preparedSend, refundJob, SEND_1, sendJob, startSession, useFakeClock } from './session-harness';
+import { flush, NOW, preparedSend, refundJob, SEND_1, sendJob, startSession, useFakeClock } from './session-harness';
 
 useFakeClock();
 
@@ -328,6 +329,115 @@ describe('declineSend and renewSend of a signed send', () => {
     await harness.session.declineSend('s-1');
     expect(harness.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
     expect(await records.inner.get(NAMESPACE, SEND_1.clientRequestId)).toMatchObject({ sendId: 's-9' });
+    await harness.session.disconnect();
+  });
+});
+
+/**
+ * Every path that deletes a record judges the record as it is right before the delete, and keeps it while a call of
+ * this session is signing it: the decline, the end of a send (`readSend` and the other callers of `settled`), the
+ * final rows and the clean-up of `sends()`.
+ */
+describe('a record that is signed while a path that deletes records runs', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const SIGNED_ELSEWHERE = { request: { destination: 'x', amountSats: 1 }, signedAt: NOW, sendId: 's-9' };
+
+  async function session(records = heldStore()) {
+    const harness = await startSession({ session: { sendRecords: records.store } });
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    harness.api.sparkCreateSend.mockResolvedValue(row);
+    harness.api.sparkSignSend.mockRejectedValue(lost());
+    harness.api.sparkSend.mockImplementation(() => new Promise(() => undefined));
+    return { harness, records, row };
+  }
+
+  const stored = (records: ReturnType<typeof heldStore>) =>
+    records.inner.get<{ signedAt?: number; sendId?: string }>(NAMESPACE, SEND_1.clientRequestId);
+
+  it('keeps it when a call signs it between the read and the delete of a decline', async () => {
+    const { harness, records, row } = await session();
+    let refuse!: (send: WalletSparkSend) => void;
+    harness.api.sparkRefuseSend.mockImplementation(() => new Promise((resolve) => (refuse = resolve)));
+    const first = call(harness, row);
+    await flush();
+    // wallet-api answers the decline of s-9 with the request id of the send the call is about to sign.
+    const declined = harness.session.declineSend('s-9');
+    await flush();
+    records.holdNext('get');
+    refuse({ ...row, id: 's-9', status: 'refused' });
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    records.release();
+    await declined;
+    expect(await stored(records)).toMatchObject({ signedAt: expect.any(Number), sendId: 's-1' });
+    await harness.session.disconnect();
+  });
+
+  it('keeps it when another send of its request id ends (readSend)', async () => {
+    const records = heldStore();
+    await records.inner.set(NAMESPACE, SEND_1.clientRequestId, { ...SIGNED_ELSEWHERE, storedAt: NOW });
+    const { harness, row } = await session(records);
+    harness.api.sparkSend.mockResolvedValue({ ...row, status: 'refused' });
+    expect((await harness.session.readSend('s-1')).final).toBe(true);
+    expect(await stored(records)).toMatchObject({ sendId: 's-9' });
+    await harness.session.disconnect();
+  });
+
+  it('keeps it when a call signs it while another send of its request id is read to its end', async () => {
+    const { harness, records, row } = await session();
+    let answer!: (send: WalletSparkSend) => void;
+    harness.api.sparkSend.mockImplementation((id: string) =>
+      id === 's-2' ? new Promise((resolve) => (answer = resolve)) : new Promise(() => undefined),
+    );
+    const first = call(harness, row);
+    await flush();
+    const read = harness.session.readSend('s-2');
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    answer({ ...row, id: 's-2', status: 'refused' });
+    expect((await read).final).toBe(true);
+    expect(await stored(records)).toMatchObject({ signedAt: expect.any(Number), sendId: 's-1' });
+    await harness.session.disconnect();
+  });
+
+  it('keeps it when sends() lists another send of its request id as final', async () => {
+    const records = heldStore();
+    await records.inner.set(NAMESPACE, SEND_1.clientRequestId, { ...SIGNED_ELSEWHERE, storedAt: NOW });
+    const { harness, row } = await session(records);
+    harness.api.sparkSends.mockResolvedValue({ sends: [{ ...row, status: 'refused' }] });
+    await harness.session.sends();
+    expect(await stored(records)).toMatchObject({ sendId: 's-9' });
+    await harness.session.disconnect();
+  });
+
+  it.each([
+    ['an unsigned record older than a day of a send wallet-api does not list', 2 * DAY, false],
+    ['a record older than a week of a listed send', 8 * DAY, true],
+  ])('keeps it when the clean-up of sends() read %s before a call took it up and signed it', async (_l, age, list) => {
+    const records = heldStore();
+    await records.inner.set(NAMESPACE, SEND_1.clientRequestId, {
+      request: { destination: 'x', amountSats: 1 },
+      storedAt: NOW - age,
+    });
+    const { harness, row } = await session(records);
+    harness.api.sparkSends.mockResolvedValue({ sends: list ? [row] : [] });
+    // sends() reads the old record and is held right there; a call takes the request up and signs it meanwhile.
+    records.holdNext('get');
+    const listing = harness.session.sends();
+    await flush();
+    const first = call(harness, row);
+    await flush();
+    first.answer(true);
+    await flush();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    records.release();
+    const listed = await listing;
+    expect(await stored(records)).toMatchObject({ signedAt: expect.any(Number), sendId: 's-1' });
+    if (list) expect(listed.sends[0]).toMatchObject({ clientRequestId: null, deviceSigned: true });
     await harness.session.disconnect();
   });
 });

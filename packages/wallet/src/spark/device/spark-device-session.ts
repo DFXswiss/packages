@@ -305,6 +305,18 @@ interface SparkSendRecord {
   sendId?: string;
 }
 
+/** A record no send is marked signed in: the only kind a decline removes. */
+const unsigned = (record: SparkSendRecord): boolean => record.signedAt === undefined;
+
+/**
+ * The record of a request id whose send `sendId` ended: removed when it is unsigned or marked signed for that very send;
+ * one marked signed for another send of its request id (taken over) stays.
+ */
+const ended =
+  (sendId: string) =>
+  (record: SparkSendRecord): boolean =>
+    record.signedAt === undefined || record.sendId === sendId;
+
 /** How long an unsigned record of a send wallet-api no longer lists is kept (a send that was never created). */
 export const SPARK_SEND_RECORD_KEEP_MS = 24 * 60 * 60 * 1000;
 /** The longest a record is kept on the device after its last activity (`storedAt`), whatever wallet-api lists. */
@@ -1094,21 +1106,19 @@ export class SparkDeviceSession implements SparkWalletSession {
     for (const row of answer.sends) {
       if (typeof row.clientRequestId !== 'string') continue;
       listed.add(row.clientRequestId);
-      if (sparkSendResume(row) === 'final') {
-        await this.dropRecord(row.clientRequestId);
+      if (sparkSendResume(row) === 'final' && (await this.dropRecordIf(row.clientRequestId, ended(row.id)))) {
         records.delete(row.clientRequestId);
       }
     }
     // An unsigned record of a send wallet-api no longer lists (never created, or long final) goes after a day; every
-    // record goes at the latest a week after its last activity, whatever wallet-api lists.
+    // record goes at the latest a week after its last activity, whatever wallet-api lists. Judged on the record as it
+    // is right before the delete, not on the read above: a call may have taken it up or signed it meanwhile.
     const now = this.now();
-    for (const [id, record] of records) {
-      const unlisted =
-        !listed.has(id) && record.signedAt === undefined && now - record.storedAt > SPARK_SEND_RECORD_KEEP_MS;
-      if (unlisted || now - record.storedAt > SPARK_SEND_RECORD_MAX_MS) {
-        await this.dropRecord(id);
-        records.delete(id);
-      }
+    for (const id of [...records.keys()]) {
+      const due = (record: SparkSendRecord) =>
+        (!listed.has(id) && record.signedAt === undefined && now - record.storedAt > SPARK_SEND_RECORD_KEEP_MS) ||
+        now - record.storedAt > SPARK_SEND_RECORD_MAX_MS;
+      if (due(records.get(id) as SparkSendRecord) && (await this.dropRecordIf(id, due))) records.delete(id);
     }
     // An unsigned send this device holds no record of cannot be bound to a scanned code: it is listed without its
     // request id, so it can only be declined (`sparkSendResume` answers `declineOnly`) or paid again by a new scan.
@@ -1162,22 +1172,14 @@ export class SparkDeviceSession implements SparkWalletSession {
     await store.set(SPARK_SEND_RECORD_INDEX, namespace.slice(SPARK_SEND_RECORD_INDEX.length + 1), true);
     // A record marked signed is never replaced or downgraded: read right before the write, after every await of the
     // caller (another call of the same request id may have signed meanwhile). This call ends as signed instead.
-    if ((await store.get<SparkSendRecord>(namespace, clientRequestId))?.signedAt !== undefined) {
-      throw new SparkSendSignedError();
-    }
+    const stored = await store.get<SparkSendRecord>(namespace, clientRequestId);
+    if (stored?.signedAt !== undefined) throw new SparkSendSignedError();
     // The read above is no lock: a call of this session that signs meanwhile writes its signed record after it. That
     // call marks the request signed (`markSignedNow`) before it writes, so the mark is checked here, synchronously and
-    // with no await before the write starts: an unsigned record never replaces the signed one of this session.
-    if (signed === undefined && this.signedRequests.has(clientRequestId)) throw new SparkSendSignedError();
+    // with no await before the write starts (`signingHere`, the same check as before every delete of a record): an
+    // unsigned record never replaces the signed one of this session.
+    if (signed === undefined && this.signingHere(clientRequestId, stored)) throw new SparkSendSignedError();
     await store.set(namespace, clientRequestId, record);
-  }
-
-  /** The stored record of `clientRequestId` in this wallet's namespace, if any. */
-  private async storedRecord(clientRequestId: string | null | undefined): Promise<SparkSendRecord | undefined> {
-    const store = this.options.sendRecords;
-    const namespace = this.recordNamespace();
-    if (!store || !namespace || typeof clientRequestId !== 'string') return undefined;
-    return store.get<SparkSendRecord>(namespace, clientRequestId);
   }
 
   /**
@@ -1239,11 +1241,33 @@ export class SparkDeviceSession implements SparkWalletSession {
     if (record?.signedAt !== undefined) throw new SparkSendSignedError();
   }
 
-  private async dropRecord(clientRequestId: string | null | undefined): Promise<void> {
+  /**
+   * Whether this session marked the request signed while `record` (read from the store) is not: a call of this session
+   * is signing it and writes its signed record after the read. Checked synchronously, with no await between it and the
+   * write or delete it guards.
+   */
+  private signingHere(clientRequestId: string, record: SparkSendRecord | undefined): boolean {
+    return record?.signedAt === undefined && this.signedRequests.has(clientRequestId);
+  }
+
+  /**
+   * Every delete of a record goes through here (only `forgetSparkSendRecords` clears all of them, at the sign-out):
+   * the record is read right before the delete, after every await of the caller, and deleted only when `due` holds for
+   * it as it is now and no call of this session is signing it (`signingHere`, checked in the same tick as the delete
+   * starts). So a record that became signed meanwhile is never deleted on the strength of an older read. Answers
+   * whether it deleted.
+   */
+  private async dropRecordIf(
+    clientRequestId: string | null | undefined,
+    due: (record: SparkSendRecord) => boolean,
+  ): Promise<boolean> {
     const store = this.options.sendRecords;
     const namespace = this.recordNamespace();
-    if (!store || !namespace || typeof clientRequestId !== 'string') return;
+    if (!store || !namespace || typeof clientRequestId !== 'string') return false;
+    const record = await store.get<SparkSendRecord>(namespace, clientRequestId);
+    if (record === undefined || !due(record) || this.signingHere(clientRequestId, record)) return false;
     await store.delete(namespace, clientRequestId);
+    return true;
   }
 
   /**
@@ -1279,8 +1303,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       this.options.api.sparkRefuseSend(id, { code: 'user-declined' }, this.options.token),
     );
     // A record marked signed stays, whatever wallet-api answered: it keeps the payment from being signed again.
-    if ((await this.storedRecord(row.clientRequestId))?.signedAt === undefined)
-      await this.dropRecord(row.clientRequestId);
+    await this.dropRecordIf(row.clientRequestId, unsigned);
     return row;
   }
 
@@ -1767,9 +1790,12 @@ export class SparkDeviceSession implements SparkWalletSession {
     );
   }
 
-  /** A send that ended needs no record on this device any more. */
+  /**
+   * A send that ended needs no record on this device any more, unless the record names another send of its request id
+   * as signed (or a call of this session is signing under it): that record stays.
+   */
   private async settled(result: SparkSendResult): Promise<SparkSendResult> {
-    if (result.final) await this.dropRecord(result.send.clientRequestId);
+    if (result.final) await this.dropRecordIf(result.send.clientRequestId, ended(result.send.id));
     return result;
   }
 

@@ -54,9 +54,13 @@ export const receiveJob = (id: string): Job => ({ job: 'receive', jobRef: id });
 
 export const REFUSED = 'refused: policy';
 
-/** The second key ring: another wallet on the same device. */
+/** The ring of {@link OTHER}, derived once per test file like `katKeys`; never handed out, never wiped. */
+let otherBase: KeyRing | undefined;
+
+/** The second key ring: another wallet on the same device (a fresh ring of its own each time, as `katKeys`). */
 export function otherKeys(): KeyRing {
-  return KeyRing.fromMnemonic(OTHER.mnemonic, { bitcoinNetwork: 'mainnet' });
+  otherBase ??= KeyRing.fromMnemonic(OTHER.mnemonic, { bitcoinNetwork: 'mainnet' });
+  return otherBase.forBitcoinNetwork('mainnet');
 }
 
 let nextId = 0;
