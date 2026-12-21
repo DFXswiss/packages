@@ -1,7 +1,8 @@
 // Rendering test of the patched transaction list (run through test/render.sh): the built explorer of
 // WAYSTONE_EXPLORER_DIST in Chromium (Playwright from WAYSTONE_PLAYWRIGHT), every API request answered from
-// test/fixtures (public waystone.info transactions); three cases change a fixture inside the test browser only (a
-// malformed Waystone witness in one or two inputs, an input without witness). It checks the signature column and the
+// test/fixtures (public waystone.info transactions); five cases change a fixture inside the test browser only (a
+// malformed Waystone witness in one or two inputs, an input without witness, the grant signed SIGHASH_SINGLE |
+// ANYONECANPAY, a coinbase input). It checks the signature column and the
 // signature icons inline in the witness rows of the details view. Nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -144,6 +145,7 @@ const withWitness = (txid, change) => {
 };
 const KEY = { kind: 'sighash-1', tooltip: LABEL };
 const INLINE = { kind: 'inline key', tooltip: LABEL };
+const ACP = { kind: 'sighash-131', tooltip: 'SIGHASH_SINGLE | ACP' };
 const CASES = [
   // [name, tx, column in the default mode, column with ?sigs=all, inline icons of the details view]
   ['one-input Waystone v2 transfer', fixture(ONE), [], [KEY], [INLINE]],
@@ -176,6 +178,36 @@ const CASES = [
     'an input without witness',
     withWitness(ONE, (tx) => delete tx.vin[0].witness),
     [{ kind: 'unsigned', tooltip: 'unsigned' }],
+    [{ kind: 'unsigned', tooltip: 'unsigned' }],
+    [],
+  ],
+  [
+    // An interesting sighash shows the column in the default mode (the left side of the default-mode rule).
+    'P2WPKH grant signed SIGHASH_SINGLE | ANYONECANPAY',
+    withWitness(GRANT, (tx) => (tx.vin[0].witness[0] = `${tx.vin[0].witness[0].slice(0, -2)}83`)),
+    [ACP],
+    [ACP],
+    [
+      { kind: 'inline key', tooltip: 'SIGHASH_SINGLE | ACP' },
+      { kind: 'sighash byte', tooltip: 'SIGHASH_SINGLE | ACP' },
+    ],
+  ],
+  [
+    // A coinbase input: upstream reads no signature data at all (no _sigs, no _sigUnrecognized), as before the patch.
+    'coinbase input',
+    withWitness(GRANT, (tx) => {
+      tx.vin[0] = {
+        txid: '00'.repeat(32),
+        vout: 4294967295,
+        prevout: null,
+        scriptsig: '03d01b00',
+        scriptsig_asm: 'OP_PUSHBYTES_3 d01b00',
+        witness: ['00'.repeat(32)],
+        is_coinbase: true,
+        sequence: 4294967295,
+      };
+    }),
+    [],
     [{ kind: 'unsigned', tooltip: 'unsigned' }],
     [],
   ],

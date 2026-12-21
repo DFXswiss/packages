@@ -281,6 +281,42 @@ test('inputs that spend no P2MR output are read exactly as upstream reads them',
   assert.equal(isUnrecognizedInputSignature(unsigned), false);
 });
 
+test('every other upstream input type keeps its reading (p2pk, multisig, p2sh with and without witness, p2wsh)', () => {
+  const [der, pubkey] = fixture(GRANT).vin[0].witness;
+  const der83 = `${der.slice(0, -2)}83`;
+  const sig = (signature, sighash) => ({ signature, sighash });
+  const hash20 = '11'.repeat(20);
+  const cases = {
+    p2pk: [{ ...input(`21${pubkey}ac`, undefined, 'p2pk'), scriptsig_asm: `OP_PUSHBYTES_71 ${der}` }, [sig(der, 1)]],
+    multisig: [
+      {
+        ...input(`5121${pubkey}51ae`, undefined, 'multisig'),
+        scriptsig_asm: `OP_0 OP_PUSHBYTES_71 ${der} OP_PUSHBYTES_71 ${der83}`,
+      },
+      [sig(der, 1), sig(der83, 0x83)],
+    ],
+    'p2sh-p2wpkh (witness)': [
+      { ...input(`a914${hash20}87`, [der, pubkey], 'p2sh'), scriptsig_asm: `OP_PUSHBYTES_22 0014${hash20}` },
+      [sig(der, 1)],
+    ],
+    'p2sh multisig (scriptSig and redeem script)': [
+      {
+        ...input(`a914${hash20}87`, undefined, 'p2sh'),
+        scriptsig_asm: `OP_0 OP_PUSHBYTES_71 ${der83} OP_PUSHBYTES_37 5121${pubkey}51ae`,
+        inner_redeemscript_asm: `OP_PUSHNUM_1 OP_PUSHBYTES_33 ${pubkey} OP_PUSHNUM_1 OP_CHECKMULTISIG`,
+      },
+      [sig(der83, 0x83)],
+    ],
+    p2wsh: [input(`0020${'22'.repeat(32)}`, ['', der, der83, `5121${pubkey}51ae`], 'v0_p2wsh'), [sig(der, 1), sig(der83, 0x83)]],
+    'p2wsh without signature': [input(`0020${'22'.repeat(32)}`, ['', `5121${pubkey}51ae`], 'v0_p2wsh'), []],
+  };
+  for (const [name, [vin, expected]] of Object.entries(cases)) {
+    assert.deepEqual(processInputSignatures(vin), expected, name);
+    assert.equal(parseWaystoneV2Input(vin), null, name);
+    assert.equal(isUnrecognizedInputSignature(vin), false, name);
+  }
+});
+
 test('default mode: only transactions whose every input is proven unsigned count as all unsigned', () => {
   const read = (vins) => [
     vins.map((vin) => processInputSignatures(vin)),
