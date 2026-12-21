@@ -13,7 +13,6 @@ module.exports = [
   'src/contexts/dfx.context.tsx',
   'src/contexts/fiat.context.tsx',
   'src/contexts/language.context.tsx',
-  'src/contexts/payment-routes.context.tsx',
   'src/contexts/session.context.tsx',
   'src/contexts/support.context.tsx',
   'src/contexts/user.context.tsx',

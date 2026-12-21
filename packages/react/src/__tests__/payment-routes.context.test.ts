@@ -1,6 +1,13 @@
 const mockGetPaymentRoutes = jest.fn();
 const mockGetPaymentLinks = jest.fn();
 const mockGetUserPaymentLinksConfig = jest.fn();
+const mockCreatePaymentLink = jest.fn();
+const mockUpdatePaymentLink = jest.fn();
+const mockAssignPaymentLink = jest.fn();
+const mockCreatePaymentLinkPayment = jest.fn();
+const mockCancelPaymentLinkPayment = jest.fn();
+const mockDeletePaymentRoute = jest.fn();
+const mockUpdateUserPaymentLinksConfig = jest.fn();
 
 // useState order in the provider: error, paymentRoutes, paymentLinks, paymentRoutesLoading, paymentLinksLoading,
 // userPaymentLinksConfig, userPaymentLinksConfigLoading
@@ -18,9 +25,11 @@ let stateSetters: jest.Mock[] = [];
 let refs: { current: unknown }[] = [];
 let refIndex = 0;
 let mockUser: unknown;
+const mockContextValue = { context: 'value' };
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
+  useContext: () => mockContextValue,
   useMemo: (factory: () => unknown) => factory(),
   useEffect: (effect: () => void) => effect(),
   useState: (initial: unknown) => [initial, stateSetters.shift() ?? jest.fn()],
@@ -39,20 +48,36 @@ jest.mock('../hooks/payment-routes.hook', () => ({
     getPaymentRoutes: mockGetPaymentRoutes,
     getPaymentLinks: mockGetPaymentLinks,
     getUserPaymentLinksConfig: mockGetUserPaymentLinksConfig,
+    createPaymentLink: mockCreatePaymentLink,
+    updatePaymentLink: mockUpdatePaymentLink,
+    assignPaymentLink: mockAssignPaymentLink,
+    createPaymentLinkPayment: mockCreatePaymentLinkPayment,
+    cancelPaymentLinkPayment: mockCancelPaymentLinkPayment,
+    deletePaymentRoute: mockDeletePaymentRoute,
+    updateUserPaymentLinksConfig: mockUpdateUserPaymentLinksConfig,
   }),
 }));
 
-import { PaymentRoutesContextProvider } from '../contexts/payment-routes.context';
+import { PaymentRoutesContextProvider, usePaymentRoutesContext } from '../contexts/payment-routes.context';
 
 // Synthetic accounts only.
 const inactive = (accountId = 1) => ({ accountId, paymentLink: { active: false } });
 const active = (accountId = 1) => ({ accountId, paymentLink: { active: true } });
 
-function render(user: unknown): void {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Context = any;
+
+function render(user: unknown): Context {
   mockUser = user;
   refIndex = 0;
   stateSetters = Object.values(set);
-  PaymentRoutesContextProvider({});
+  return (PaymentRoutesContextProvider({}) as { props: { value: Context } }).props.value;
+}
+
+// The value an updater passed to a state setter computes from `previous`.
+function applied(mock: jest.Mock, previous: unknown): unknown {
+  const updater = last(mock);
+  return typeof updater === 'function' ? updater(previous) : updater;
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -220,5 +245,219 @@ describe('PaymentRoutesContextProvider', () => {
     expect(set.routes).not.toHaveBeenCalledWith(undefined);
     expect(set.error).not.toHaveBeenCalled();
     expect(set.routes).toHaveBeenLastCalledWith(routes());
+  });
+
+  it('turns a permission denied of the payment links into no links and keeps any other error', async () => {
+    mockGetPaymentLinks.mockRejectedValue({ message: 'permission denied' });
+    render(active());
+    await settle();
+    expect(set.links).toHaveBeenLastCalledWith([]);
+    expect(errorMessages()).toEqual([]);
+
+    mockGetPaymentLinks.mockRejectedValue({ message: 'Internal server error' });
+    render(active(2));
+    await settle();
+    expect(errorMessages()).toEqual(['Internal server error']);
+
+    mockGetPaymentLinks.mockRejectedValue({});
+    render(active(3));
+    await settle();
+    expect(errorMessages()).toEqual(['Internal server error', 'Unknown error']);
+  });
+
+  it('drops a late payment links answer or error of the previous account', async () => {
+    const oldLinks = deferred<object[]>();
+    mockGetPaymentLinks.mockReturnValueOnce(oldLinks.promise);
+
+    render(active(1));
+    render(inactive(2));
+    oldLinks.reject({ message: 'Internal server error' });
+    await settle();
+
+    expect(errorMessages()).toEqual([]);
+    expect(set.links).not.toHaveBeenCalledWith(expect.anything());
+    expect(last(set.linksLoading)).toBe(false);
+  });
+
+  it('removes a deleted route as a new object, reloads the links and ends the loading', async () => {
+    mockDeletePaymentRoute.mockResolvedValue(undefined);
+    const context = render(active());
+    await settle();
+    mockGetPaymentLinks.mockClear();
+
+    await context.deletePaymentRoute(1, 'buy');
+
+    const before = { buy: [route(1, true, 'Ethereum'), route(2, true, 'Polygon')], sell: [], swap: [] };
+    const after = applied(set.routes, before);
+    expect(after).toEqual({ buy: [route(2, true, 'Polygon')], sell: [], swap: [] });
+    expect(after).not.toBe(before);
+    expect(before.buy).toHaveLength(2);
+    expect(applied(set.routes, undefined)).toBeUndefined();
+    expect(mockGetPaymentLinks).toHaveBeenCalledTimes(1);
+    expect(last(set.routesLoading)).toBe(false);
+
+    for (const [type, list] of [
+      ['sell', 'sell'],
+      ['swap', 'swap'],
+    ] as const) {
+      await context.deletePaymentRoute(4, type);
+      const routesBefore = { buy: [], sell: [route(4, true, 'Bitcoin')], swap: [route(4, true, 'Base')] };
+      expect((applied(set.routes, routesBefore) as Record<string, unknown[]>)[list]).toEqual([]);
+    }
+    await context.deletePaymentRoute(5, 'other');
+    const unchanged = routes();
+    expect(applied(set.routes, unchanged)).toBe(unchanged);
+  });
+
+  it('changes nothing of the next account when a delete of the previous one ends after a switch', async () => {
+    const deletion = deferred<void>();
+    mockDeletePaymentRoute.mockReturnValue(deletion.promise);
+    const context = render(active(1));
+    await settle();
+    const deletePromise = context.deletePaymentRoute(1, 'buy');
+    render(inactive(2));
+    await settle();
+    set.routes.mockClear();
+    set.routesLoading.mockClear();
+    mockGetPaymentLinks.mockClear();
+
+    deletion.resolve();
+    await deletePromise;
+
+    expect(set.routes).not.toHaveBeenCalled();
+    expect(set.routesLoading).not.toHaveBeenCalled();
+    expect(mockGetPaymentLinks).not.toHaveBeenCalled();
+  });
+
+  it('merges an updated config, reloads the links and drops the result after a switch', async () => {
+    mockUpdateUserPaymentLinksConfig.mockResolvedValue(undefined);
+    const context = render(active());
+    await settle();
+    mockGetPaymentLinks.mockClear();
+
+    await context.updateUserPaymentLinksConfig({ standard: 'OpenCryptoPay' });
+
+    expect(applied(set.config, { scanTimeout: 1 })).toEqual({ scanTimeout: 1, standard: 'OpenCryptoPay' });
+    expect(mockGetPaymentLinks).toHaveBeenCalledTimes(1);
+    expect(last(set.configLoading)).toBe(false);
+
+    const update = deferred<void>();
+    mockUpdateUserPaymentLinksConfig.mockReturnValue(update.promise);
+    const pending = context.updateUserPaymentLinksConfig({ standard: 'Lightning' });
+    render(inactive(2));
+    await settle();
+    set.config.mockClear();
+    set.configLoading.mockClear();
+    mockGetPaymentLinks.mockClear();
+    update.resolve();
+    await pending;
+
+    expect(set.config).not.toHaveBeenCalled();
+    expect(set.configLoading).not.toHaveBeenCalled();
+    expect(mockGetPaymentLinks).not.toHaveBeenCalled();
+  });
+
+  it('adds or replaces a link as a new list in every payment link action', async () => {
+    const link = (id: number, name: string) => ({ id, name });
+    mockCreatePaymentLink.mockResolvedValue(link(3, 'new'));
+    mockUpdatePaymentLink.mockResolvedValue(link(1, 'changed'));
+    mockAssignPaymentLink.mockResolvedValue(link(1, 'assigned'));
+    mockCreatePaymentLinkPayment.mockResolvedValue(link(1, 'paying'));
+    mockCancelPaymentLinkPayment.mockResolvedValue(link(1, 'cancelled'));
+    const context = render(active());
+    await settle();
+    const before = [link(1, 'old'), link(2, 'other')];
+
+    expect(await context.createPaymentLink({})).toEqual(link(3, 'new'));
+    const added = applied(set.links, before);
+    expect(added).toEqual([...before, link(3, 'new')]);
+    expect(added).not.toBe(before);
+    expect(applied(set.links, undefined)).toEqual([link(3, 'new')]);
+
+    for (const [action, name] of [
+      [() => context.updatePaymentLink({}, '1'), 'changed'],
+      [() => context.assignPaymentLink({}, '1'), 'assigned'],
+      [() => context.createPaymentLinkPayment({}, '1'), 'paying'],
+      [() => context.cancelPaymentLinkPayment('1'), 'cancelled'],
+    ] as const) {
+      await action();
+      const replaced = applied(set.links, before);
+      expect(replaced).toEqual([link(1, name), link(2, 'other')]);
+      expect(replaced).not.toBe(before);
+      expect(last(set.linksLoading)).toBe(false);
+    }
+    expect(before).toEqual([link(1, 'old'), link(2, 'other')]);
+  });
+
+  it('keeps a payment link action of the previous account out of the next one and passes its error on', async () => {
+    const creation = deferred<object>();
+    mockCreatePaymentLink.mockReturnValue(creation.promise);
+    const context = render(active(1));
+    await settle();
+    const pending = context.createPaymentLink({});
+    render(active(2));
+    await settle();
+    set.links.mockClear();
+    set.linksLoading.mockClear();
+    creation.resolve({ id: 9 });
+
+    expect(await pending).toEqual({ id: 9 });
+    expect(set.links).not.toHaveBeenCalled();
+    expect(set.linksLoading).not.toHaveBeenCalled();
+
+    mockUpdatePaymentLink.mockRejectedValue({ message: 'Bad request' });
+    await expect(context.updatePaymentLink({}, '1')).rejects.toEqual({ message: 'Bad request' });
+  });
+
+  it('does nothing without an account', async () => {
+    const context = render(undefined);
+    await settle();
+
+    expect(await context.createPaymentLink({})).toBeUndefined();
+    await context.updatePaymentLink({});
+    await context.createPaymentLinkPayment({});
+    await context.cancelPaymentLinkPayment();
+    await context.deletePaymentRoute(1, 'buy');
+    await context.updateUserPaymentLinksConfig({});
+    expect(mockCreatePaymentLink).not.toHaveBeenCalled();
+    expect(mockUpdatePaymentLink).not.toHaveBeenCalled();
+    expect(mockCreatePaymentLinkPayment).not.toHaveBeenCalled();
+    expect(mockCancelPaymentLinkPayment).not.toHaveBeenCalled();
+    expect(mockDeletePaymentRoute).not.toHaveBeenCalled();
+    expect(mockUpdateUserPaymentLinksConfig).not.toHaveBeenCalled();
+    expect(mockGetPaymentRoutes).not.toHaveBeenCalled();
+  });
+
+  it('sorts fiat routes by currency and keeps the order of other routes', async () => {
+    const fiat = (id: number, name: string) => ({ id, active: true, currency: { name } });
+    const other = (id: number) => ({ id, active: true });
+    mockGetPaymentRoutes.mockResolvedValue({
+      buy: [],
+      sell: [fiat(1, 'EUR'), fiat(2, 'CHF')],
+      swap: [other(3), other(4)],
+    });
+
+    render(inactive());
+    await settle();
+
+    expect(set.routes).toHaveBeenLastCalledWith({
+      buy: [],
+      sell: [fiat(2, 'CHF'), fiat(1, 'EUR')],
+      swap: [other(3), other(4)],
+    });
+  });
+
+  it('passes an error without a message of routes or config as an unknown error', async () => {
+    mockGetPaymentRoutes.mockRejectedValue({});
+    mockGetUserPaymentLinksConfig.mockRejectedValue({});
+
+    render(active());
+    await settle();
+
+    expect(errorMessages()).toEqual(['Unknown error', 'Unknown error']);
+  });
+
+  it('exposes the context through usePaymentRoutesContext', () => {
+    expect(usePaymentRoutesContext()).toBe(mockContextValue);
   });
 });
