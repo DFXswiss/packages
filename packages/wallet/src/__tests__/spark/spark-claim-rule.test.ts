@@ -657,7 +657,7 @@ describe('Claim signature rule: the policy checks the job on its own, before it 
 describe('Claim signature rule: another network, another session', () => {
   it('signs a claim only in the session that prepared it: a session of the other network refuses its message', async () => {
     const mainnet = await start();
-    const regtest = await start([CLAIM], { network: 'regtest', env: 'dev' });
+    const regtest = await start([CLAIM], { network: 'regtest', env: 'loc' });
     expect(mainnet.session.network).toBe('mainnet');
     expect(regtest.session.network).toBe('regtest');
 

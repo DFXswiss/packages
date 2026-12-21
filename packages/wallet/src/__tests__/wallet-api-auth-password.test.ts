@@ -388,7 +388,7 @@ describe('WalletApiAuth.seedPasswordAssertion', () => {
     const flow = new WalletApiAuth({
       api: fakeApi('stg') as unknown as WalletApi,
       ceremonies: ceremonies as unknown as PasskeyCeremonies,
-      env: 'stg',
+      env: 'loc',
     });
 
     await expect(flow.seedPasswordAssertion(stepUpOptions())).resolves.toBe(assertion.assertion);
@@ -487,7 +487,7 @@ describe('WalletApiAuth.login of a password account', () => {
     const flow = new WalletApiAuth({
       api: api as unknown as WalletApi,
       ceremonies: ceremonies as unknown as PasskeyCeremonies,
-      env: 'stg',
+      env: 'loc',
     });
 
     await expect(flow.login()).resolves.toMatchObject({ state: 'locked' });
@@ -545,7 +545,7 @@ describe('WalletApiAuth.login of a password account', () => {
     const session = await flow.login();
     expect(session).toMatchObject({ state: 'locked', accountId: ACCOUNT });
     // The ring PasswordWallet.unlock returns: a seed of its own, the same key derivation as after a PRF login.
-    const ring = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+    const ring = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
 
     await flow.syncAddresses(session.token, ring, undefined, session.accountId);
 

@@ -62,7 +62,8 @@ const REGTEST_250K = invoiceWithPrefix('lnbcrt2500u');
 const OTHER: Record<SparkNetwork, SparkNetwork> = { mainnet: 'regtest', regtest: 'mainnet' };
 const ADDRESS: Record<SparkNetwork, string> = { mainnet: RECEIVER.address, regtest: RECEIVER.regtest.address };
 const INVOICE: Record<SparkNetwork, string> = { mainnet: BOLT11_250K, regtest: REGTEST_250K };
-const GATE: SparkNetworkGate = { env: 'stg' };
+/** An STG build that enables regtest itself: by default only LOC admits it (`DEFAULT_REGTEST_ENVS`). */
+const GATE: SparkNetworkGate = { env: 'stg', regtestEnvs: ['stg'] };
 
 function codeOf(run: () => unknown): string | undefined {
   try {
@@ -161,8 +162,8 @@ describe('choosing the Spark network', () => {
 
   const envs: [WalletEnv | undefined, boolean][] = [
     ['prd', false],
-    ['dev', true],
-    ['stg', true],
+    ['dev', false],
+    ['stg', false],
     ['loc', true],
     [undefined, false],
   ];
@@ -192,7 +193,9 @@ describe('choosing the Spark network', () => {
     const mainnet: WalletConfig = { families, sparkNetwork: 'mainnet' };
     const older: WalletConfig = { families };
 
-    expect(sparkNetworkOf(regtest, { env: 'dev' })).toBe('regtest');
+    expect(sparkNetworkOf(regtest, { env: 'loc' })).toBe('regtest');
+    expect(sparkNetworkOf(regtest, { env: 'dev', regtestEnvs: ['dev'] })).toBe('regtest');
+    expect(codeOf(() => sparkNetworkOf(regtest, { env: 'dev' }))).toBe('network-not-allowed');
     expect(sparkNetworkOf(mainnet, { env: 'prd' })).toBe('mainnet');
     expect(sparkNetworkOf(older, { env: 'prd' })).toBe('mainnet');
     expect(sparkNetworkOf(older)).toBe('mainnet');
@@ -442,8 +445,8 @@ describe('SparkDeviceSigner on a network', () => {
     ['mainnet when it is given none', {}, 'mainnet'],
     ['mainnet', { network: 'mainnet' as const }, 'mainnet'],
     ['mainnet on PRD', { network: 'mainnet' as const, env: 'prd' as const }, 'mainnet'],
-    ['regtest on STG', { network: 'regtest' as const, env: 'stg' as const }, 'regtest'],
-    ['regtest on DEV', { network: 'regtest' as const, env: 'dev' as const }, 'regtest'],
+    ['regtest on STG', { network: 'regtest' as const, ...GATE }, 'regtest'],
+    ['regtest on LOC', { network: 'regtest' as const, env: 'loc' as const }, 'regtest'],
   ])('creates the SDK signers for %s', async (_label, options, network) => {
     const signers = fakeSigners();
     const module = fakeModule(signers);
@@ -461,6 +464,7 @@ describe('SparkDeviceSigner on a network', () => {
   it.each([
     ['regtest on PRD', { network: 'regtest' as const, env: 'prd' as const }, 'network-not-allowed'],
     ['regtest without an environment', { network: 'regtest' as const }, 'network-not-allowed'],
+    ['regtest on DEV by default', { network: 'regtest' as const, env: 'dev' as const }, 'network-not-allowed'],
     [
       'regtest in an environment the build does not enable',
       { network: 'regtest' as const, env: 'stg' as const, regtestEnvs: ['dev'] as WalletEnv[] },
@@ -610,7 +614,7 @@ describe('SparkDeviceSession on a network', () => {
   it.each([
     ['mainnet when it is given none', undefined, {}, 'mainnet'],
     ['mainnet on PRD', 'mainnet' as const, { env: 'prd' as const }, 'mainnet'],
-    ['regtest on STG', 'regtest' as const, { env: 'stg' as const }, 'regtest'],
+    ['regtest on STG', 'regtest' as const, GATE, 'regtest'],
     ['regtest on LOC', 'regtest' as const, { env: 'loc' as const }, 'regtest'],
   ])('runs on %s and opens the SDK signers of that network', async (_label, network, gate, expected) => {
     const { api, module, session, keys } = await start(network, gate);
@@ -700,7 +704,7 @@ describe('SparkDeviceSession on a network', () => {
 
   it.each(SPARK_NETWORK_NAMES)('on %s signs a leaf swap only with the SSP of its network', async (network) => {
     // A leaf swap is signed inside a send the user confirmed with it: a send to an address of the session's network.
-    const harness = await startSession({ session: { network, env: 'stg' } });
+    const harness = await startSession({ session: { network, ...GATE } });
     const address = network === 'mainnet' ? RECEIVER.address : RECEIVER.regtest.address;
     await harness.openSwap(swapSend({ ...SEND_1, address }, 1000));
     expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);

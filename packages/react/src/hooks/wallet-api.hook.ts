@@ -23,7 +23,9 @@ import {
   WalletSeedRequest,
   WalletSeedState,
   WalletSettings,
-  WalletSettingsRequest,
+  WalletSettingsUpdate,
+  normalizeWalletSettings,
+  walletSettingsBody,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
   WalletWaystoneLiveAddressRequest,
@@ -245,10 +247,16 @@ export interface WalletApiInterface {
    * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
    */
   renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
-  /** The settings of the account, its display currency (`GET wallet/settings`, switch `walletSettings`). */
+  /**
+   * The settings of the account: display currency, expert mode and network mode (`GET wallet/settings`, switch
+   * `walletSettings`; an older wallet-api's answer gets the defaults of `normalizeWalletSettings`).
+   */
   getWalletSettings: () => Promise<WalletSettings>;
-  /** Changes the display currency (`POST wallet/settings`) and answers the settings after the change. */
-  saveWalletSettings: (request: WalletSettingsRequest) => Promise<WalletSettings>;
+  /**
+   * Changes the settings `update` names, at least one (`POST wallet/settings` with exactly those; `SettingsEmpty`
+   * before anything is sent for none), and answers the settings after the change.
+   */
+  saveWalletSettings: (update: WalletSettingsUpdate) => Promise<WalletSettings>;
   /** The P2MR output and unsigned synthetic spend of the regtest Waystone experiment (switch `waystoneRegtest`). */
   waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
   /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
@@ -643,13 +651,18 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const getWalletSettings = useCallback(
-    () => sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' }),
+    async () =>
+      normalizeWalletSettings(await sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' })),
     [sessionCall],
   );
 
   const saveWalletSettings = useCallback(
-    (request: WalletSettingsRequest) =>
-      sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'POST', data: request }),
+    async (update: WalletSettingsUpdate) => {
+      const data = walletSettingsBody(update);
+      return normalizeWalletSettings(
+        await sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'POST', data }),
+      );
+    },
     [sessionCall],
   );
 

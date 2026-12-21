@@ -622,6 +622,34 @@ async function tripleCases(minerSpk) {
     return copy;
   };
   const sigA3 = tripleOver(w.p2mrSigHash({ tx, inputIndex: 0, prevouts, hashType: 1, keyVersion: 0xa3, leafHash }));
+  // Isolated cases (as `isolated` of waystone-v2-triple-isolated-kat.json): exactly one of the three checks fails. A
+  // changed secp256k1 or secp521r1 signature gets a SHRINCS signature over it, so SHRINCS and the third stay valid.
+  const shrincsSig = signature.subarray(195, -1);
+  const rebind = (a, b) => concat(a, b, shrincs.signStateless(concat(sigHash, a, b), context, keys.shrincsSecretKey), [0x01]);
+  const otherShrincsSig = shrincs.signStateless(
+    concat(sigHash, k1, p521Sig),
+    context,
+    unhex(kat.identities[1].shrincsSecretKey),
+  );
+  const publicKeys = { k1: unhex(id.publicKey.secp256k1), p521: unhex(id.publicKey.secp521r1), shrincs: unhex(id.publicKey.shrincs) };
+  /** The verdict of each of the three checks on its own for a 5973-byte signature of input 0. */
+  const components = (sig) => {
+    const a = sig.subarray(0, 64);
+    const b = sig.subarray(64, 195);
+    const s = sig.subarray(195, -1);
+    return {
+      secp256k1: schnorr.verify(a, sigHash, publicKeys.k1),
+      secp521r1: w.p521DemoVerify(b, sigHash, publicKeys.p521),
+      shrincs: s[0] === 0xff && shrincs.verify(concat(sigHash, a, b), s, context, publicKeys.shrincs),
+    };
+  };
+  const isolatedOnly = (component) => ({ secp256k1: true, secp521r1: true, shrincs: true, [component]: false });
+  must(
+    JSON.stringify(components(signature)) === JSON.stringify({ secp256k1: true, secp521r1: true, shrincs: true }),
+    'v2 isolated: the valid control passes all three checks',
+  );
+  // The control itself is mined at the end (producer path, signature5973).
+  records.isolatedControl = components(signature);
   // A key of 146 bytes with one part changed: byte `at` of the key data (0-31 secp256k1, 32-97 secp521r1, 98-145 SHRINCS).
   const changedKey = (at) => concat(script.subarray(0, 3), flip(script.subarray(3, 149), at), [0xac]);
   const otherKey = changedKey(40);
@@ -676,8 +704,52 @@ async function tripleCases(minerSpk) {
     ['script of another key (not the program)', [signature, otherKey, controlBlock], REASON.mismatch],
     ['leaf version 0xc0 for the triple script (control block c1)', [signature, script, Uint8Array.of(0xc1)], REASON.mismatch],
     ...Object.entries(others).map(([name, { reason }]) => [name, null, reason]),
+    [
+      'isolated: secp256k1 signature one bit changed, secp521r1 and SHRINCS valid',
+      [rebind(flip(k1, 10), p521Sig), script, controlBlock],
+      REASON.sig,
+      'secp256k1',
+    ],
+    [
+      'isolated: secp256k1 signature all zero, secp521r1 and SHRINCS valid',
+      [rebind(new Uint8Array(64), p521Sig), script, controlBlock],
+      REASON.sig,
+      'secp256k1',
+    ],
+    [
+      'isolated: secp521r1 signature one bit changed, secp256k1 and SHRINCS valid',
+      [rebind(k1, flip(p521Sig, 70)), script, controlBlock],
+      REASON.sig,
+      'secp521r1',
+    ],
+    [
+      'isolated: secp521r1 signature all zero, secp256k1 and SHRINCS valid',
+      [rebind(k1, new Uint8Array(131)), script, controlBlock],
+      REASON.sig,
+      'secp521r1',
+    ],
+    [
+      'isolated: SHRINCS signature one bit changed, secp256k1 and secp521r1 valid',
+      [concat(k1, p521Sig, flip(shrincsSig, 3000), [0x01]), script, controlBlock],
+      REASON.sig,
+      'shrincs',
+    ],
+    [
+      'isolated: SHRINCS signature of another SHRINCS key, secp256k1 and secp521r1 valid',
+      [concat(k1, p521Sig, otherShrincsSig, [0x01]), script, controlBlock],
+      REASON.sig,
+      'shrincs',
+    ],
   ];
-  for (const [name, witness, reason] of matrix) {
+  for (const [name, witness, reason, isolates] of matrix) {
+    let checks;
+    if (isolates) {
+      checks = components(witness[0]);
+      must(
+        JSON.stringify(checks) === JSON.stringify(isolatedOnly(isolates)),
+        `v2 ${name}: only the ${isolates} check fails (${JSON.stringify(checks)})`,
+      );
+    }
     let spend;
     let spendPrevouts = prevouts;
     if (witness) {
@@ -708,7 +780,13 @@ async function tripleCases(minerSpk) {
     const node = await submit(spend, minerSpk);
     must(node.submitblock === blockReason(reason), `v2 ${name}: node reason ${node.submitblock}, expected ${reason}`);
     must(pkg.valid === false, `v2 ${name}: the package refuses it too (${JSON.stringify(pkg)})`);
-    records.negatives.push({ name, node: node.submitblock, chainTipStatus: node.chainTipStatus, package: pkg });
+    records.negatives.push({
+      name,
+      node: node.submitblock,
+      chainTipStatus: node.chainTipStatus,
+      package: pkg,
+      ...(isolates ? { isolates, checks } : {}),
+    });
   }
 
   // The producer path of the site (generateblock with raw transactions) and the mempool's policy, for the 5973-byte

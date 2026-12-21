@@ -25,7 +25,9 @@ import {
   WalletSeedRequest,
   WalletSeedState,
   WalletSettings,
-  WalletSettingsRequest,
+  WalletSettingsUpdate,
+  normalizeWalletSettings,
+  walletSettingsBody,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -602,14 +604,23 @@ export class WalletApi {
 
   // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
 
-  /** The settings of the account, its display currency (`CHF` until it is changed). */
+  /**
+   * The settings of the account: display currency, expert mode and network mode (`CHF`, false and `mainnet` until they
+   * are changed; an older wallet-api's answer without `expertMode` and `networkMode` gets these defaults).
+   */
   async walletSettings(token?: string): Promise<WalletSettings> {
-    return this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token);
+    return normalizeWalletSettings(await this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token));
   }
 
-  /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
-  async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
-    return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
+  /**
+   * Changes the settings `update` names (at least one; it posts exactly those, the others stay) and answers the
+   * settings after the change. An update that names none is refused with `SettingsEmpty` before anything is sent. 400
+   * `CurrencyInvalid`, `ExpertModeInvalid`, `NetworkModeInvalid`, `NetworkModeRequiresExpertMode`, `SettingsEmpty`; 429
+   * `WalletSettingsRateLimited`.
+   */
+  async saveWalletSettings(update: WalletSettingsUpdate, token?: string): Promise<WalletSettings> {
+    const data = walletSettingsBody(update);
+    return normalizeWalletSettings(await this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data }, token));
   }
 
   // --- Waystone regtest experiment (bearer; switch `waystoneRegtest`) ------------------------------------------

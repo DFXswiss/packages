@@ -1,3 +1,4 @@
+import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   MAX_RAW_TX_BYTES,
@@ -18,6 +19,7 @@ import {
   hexToBytes,
   loadShrincs,
   p2mrLeafHash,
+  p521DemoVerify,
   parseRawTx,
   parseWaystoneTripleLeaf,
   serializeRawTx,
@@ -32,6 +34,7 @@ import {
   type Shrincs,
   type WaystoneTriplePublicKeys,
 } from '../index';
+import isolatedKat from './fixtures/waystone-v2-triple-isolated-kat.json';
 import kat from './fixtures/waystone-v2-triple-kat.json';
 
 /**
@@ -207,6 +210,104 @@ describe('Waystone v2: spends of the known-answer file', () => {
     expect(checkWaystoneTripleInput(tx, 0, prevoutsOf(spend), shrincs)).toMatchObject({
       valid: false,
       error: negative.error,
+    });
+  });
+
+  describe('each signature check on its own (waystone-v2-triple-isolated-kat.json)', () => {
+    const spend = kat.spends[0];
+    const context = new TextEncoder().encode(WAYSTONE_TRIPLE_SHRINCS_CONTEXT);
+    const keys = publicKeysOf(ID0);
+    const sigHash = hexToBytes(spend.sigHashes[0]);
+    const signed = parseRawTx(hexToBytes(spend.signedTx as string)).inputs[0].witness[0];
+    /** Each check alone, as the leaf executor runs them. */
+    const components = (sig: Uint8Array) => ({
+      secp256k1: schnorr.verify(sig.subarray(0, 64), sigHash, keys.secp256k1),
+      secp521r1: p521DemoVerify(sig.subarray(64, 195), sigHash, keys.secp521r1),
+      shrincs:
+        sig[195] === 0xff &&
+        shrincs.verify(
+          waystoneTripleShrincsMessage(sigHash, sig.subarray(0, 64), sig.subarray(64, 195)),
+          sig.subarray(195, -1),
+          context,
+          keys.shrincs,
+        ),
+    });
+    const region = { secp256k1: [0, 64], secp521r1: [64, 195], shrincs: [195, 5972] } as const;
+
+    it('belongs to spends[0] and covers each of the three checks and a valid control', () => {
+      expect(isolatedKat.spend).toEqual({ inputs: 1, unsignedTx: spend.unsignedTx, sigHash: spend.sigHashes[0] });
+      expect(isolatedKat.isolated.map((c) => c.isolates)).toEqual([
+        null,
+        'secp256k1',
+        'secp256k1',
+        'secp521r1',
+        'secp521r1',
+        'shrincs',
+        'shrincs',
+      ]);
+      expect(isolatedKat.isolated[0].witness[0]).toBe(bytesToHex(signed));
+    });
+
+    it.each(isolatedKat.isolated)('"$name": only the named check fails (none for the control)', (vector) => {
+      const witness = vector.witness.map(hexToBytes);
+      const [sig] = witness;
+      expect(sig).toHaveLength(WAYSTONE_TRIPLE_SIGNATURE_BYTES);
+      expect(sig[sig.length - 1]).toBe(WAYSTONE_TRIPLE_HASH_TYPE);
+      expect(bytesToHex(witness[1])).toBe(ID0.leafScript);
+      expect(bytesToHex(witness[2])).toBe('c3');
+      const expected = { secp256k1: true, secp521r1: true, shrincs: true };
+      if (vector.isolates) expected[vector.isolates as keyof typeof expected] = false;
+      expect(components(sig)).toEqual(expected);
+      expect(vector.checks).toEqual(expected);
+      if (vector.isolates) {
+        // The isolated component differs from the valid signature; the other signature(s) it does not re-sign stay.
+        const [from, to] = region[vector.isolates as keyof typeof region];
+        expect(bytesToHex(sig.subarray(from, to))).not.toBe(bytesToHex(signed.subarray(from, to)));
+        if (vector.isolates === 'shrincs')
+          expect(bytesToHex(sig.subarray(0, 195))).toBe(bytesToHex(signed.subarray(0, 195)));
+        else {
+          const other = vector.isolates === 'secp256k1' ? region.secp521r1 : region.secp256k1;
+          expect(bytesToHex(sig.subarray(...other))).toBe(bytesToHex(signed.subarray(...other)));
+        }
+      }
+      const tx = withWitness(parseRawTx(hexToBytes(spend.unsignedTx)), witness);
+      const check = checkWaystoneTripleInput(tx, 0, prevoutsOf(spend), shrincs);
+      expect(check.valid).toBe(vector.valid);
+      expect(check.valid ? null : check.error).toBe(vector.error);
+    });
+
+    it('rebuilds every case byte for byte from the test keys', () => {
+      const secrets = secretKeysOf(ID0);
+      const k1 = signed.slice(0, 64);
+      const p521 = signed.slice(64, 195);
+      const rebind = (a: Uint8Array, b: Uint8Array) =>
+        Uint8Array.from([
+          ...a,
+          ...b,
+          ...shrincs.signStateless(waystoneTripleShrincsMessage(sigHash, a, b), context, secrets.shrincsSecretKey),
+          WAYSTONE_TRIPLE_HASH_TYPE,
+        ]);
+      const flip = (bytes: Uint8Array, at: number) => {
+        const copy = bytes.slice();
+        copy[at] ^= 0x01;
+        return copy;
+      };
+      const shrincsSig = signed.slice(195, -1);
+      const other = shrincs.signStateless(
+        waystoneTripleShrincsMessage(sigHash, k1, p521),
+        context,
+        hexToBytes(ID1.shrincsSecretKey),
+      );
+      const rebuilt = [
+        signed,
+        rebind(flip(k1, 10), p521),
+        rebind(new Uint8Array(64), p521),
+        rebind(k1, flip(p521, 70)),
+        rebind(k1, new Uint8Array(131)),
+        Uint8Array.from([...k1, ...p521, ...flip(shrincsSig, 3000), WAYSTONE_TRIPLE_HASH_TYPE]),
+        Uint8Array.from([...k1, ...p521, ...other, WAYSTONE_TRIPLE_HASH_TYPE]),
+      ];
+      expect(rebuilt.map(bytesToHex)).toEqual(isolatedKat.isolated.map((c) => c.witness[0]));
     });
   });
 

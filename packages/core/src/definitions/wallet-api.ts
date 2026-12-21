@@ -1,3 +1,5 @@
+import { ApiException } from './error';
+
 /**
  * Contract of DFXswiss/wallet-api, reached through the DFX API host under `/v1/wallet/*` (front-api routes
  * that prefix to wallet-api, everything else to the DFX backend). wallet-api sessions are wallet sessions,
@@ -5,8 +7,11 @@
  * wallet-api. Errors are `{ statusCode, code, message }` and surface as `ApiException` with `code` set.
  */
 
-/** Bitcoin networks of the wallet-api Bitcoin endpoints. `BitcoinRegtest` never answers on PRD. */
-export type WalletBitcoinBlockchain = 'Bitcoin' | 'BitcoinTestnet4' | 'BitcoinRegtest';
+/**
+ * Bitcoin networks of the wallet-api Bitcoin endpoints. `BitcoinRegtest` never answers on PRD. `BitcoinMutinynet` is
+ * the public custom signet Mutinynet, the network of the testnet mode (`WalletSettings.networkMode`).
+ */
+export type WalletBitcoinBlockchain = 'Bitcoin' | 'BitcoinTestnet4' | 'BitcoinRegtest' | 'BitcoinMutinynet';
 
 /** Chains of `PUT /wallet/addresses` (`UpsertAddressDto.chain`). */
 export type WalletChainId = 'bitcoin' | 'ethereum' | 'spark';
@@ -375,7 +380,14 @@ export type WalletApiErrorCode =
   // a wallet whose kind keeps no name here (the passkey wallet, a seed, a private-key wallet).
   | 'WalletNameInvalid'
   | 'WalletNameNotSupported'
-  // Wallet settings (`walletSettings`); a currency other than CHF, EUR or USD answers `CurrencyInvalid`.
+  // Wallet settings (`walletSettings`): 400 for a currency other than CHF, EUR or USD (`CurrencyInvalid`), an
+  // `expertMode` that is no boolean, a `networkMode` other than `mainnet` or `testnet`, `testnet` without expert mode
+  // (`NetworkModeRequiresExpertMode`, also when expert mode is switched off while the testnet mode stays) and a request
+  // without any setting (`SettingsEmpty`); 429 `WalletSettingsRateLimited`.
+  | 'ExpertModeInvalid'
+  | 'NetworkModeInvalid'
+  | 'NetworkModeRequiresExpertMode'
+  | 'SettingsEmpty'
   | 'WalletSettingsRateLimited'
   // The Waystone regtest experiment (`waystoneRegtest`): 400 for a public key that is no BIP-340 x-only key or a
   // malformed verify request, 429 for the per-account budget, 403 where the environment serves no `BitcoinRegtest`.
@@ -771,18 +783,73 @@ export function isWalletFeatureEnabled(config: WalletConfig | undefined, feature
 /** The display currencies of the wallet settings (upper case, as on the wire). */
 export type WalletDisplayCurrency = 'CHF' | 'EUR' | 'USD';
 
+/** The network modes of the wallet settings: the Bitcoin mainnet, or the test network (Mutinynet) of expert mode. */
+export type WalletNetworkMode = 'mainnet' | 'testnet';
+
+export const WALLET_DISPLAY_CURRENCIES: readonly WalletDisplayCurrency[] = Object.freeze([
+  'CHF',
+  'EUR',
+  'USD',
+] as const);
+
+export const WALLET_NETWORK_MODES: readonly WalletNetworkMode[] = Object.freeze(['mainnet', 'testnet'] as const);
+
 /**
  * `GET /wallet/settings` (bearer), also the answer of `POST`: the settings of the account, stored by wallet-api instead
- * of on the device. `currency` is `CHF` until it is changed. 403 `WalletFeatureDisabled`, 429
- * `WalletSettingsRateLimited` (with `Retry-After`); never cached.
+ * of on the device. `currency` is `CHF`, `expertMode` false and `networkMode` `mainnet` until they are changed;
+ * `networkMode` `testnet` needs `expertMode`. 403 `WalletFeatureDisabled`, 429 `WalletSettingsRateLimited` (with
+ * `Retry-After`); never cached. `WalletApi` answers it through {@link normalizeWalletSettings}.
  */
 export interface WalletSettings {
   currency: WalletDisplayCurrency;
+  expertMode: boolean;
+  networkMode: WalletNetworkMode;
 }
 
-/** `POST /wallet/settings` (bearer): the new display currency. 400 `CurrencyInvalid` for any other value. */
-export interface WalletSettingsRequest {
-  currency: WalletDisplayCurrency;
+/**
+ * `POST /wallet/settings` (bearer): the settings to change, at least one; the others stay as they are. 400
+ * `CurrencyInvalid`, `ExpertModeInvalid`, `NetworkModeInvalid`, `NetworkModeRequiresExpertMode`, `SettingsEmpty`.
+ */
+export type WalletSettingsUpdate = {
+  [K in keyof WalletSettings]: Pick<WalletSettings, K> & Partial<WalletSettings>;
+}[keyof WalletSettings];
+
+/**
+ * The request of `POST /wallet/settings`. A currency-only request (`{ currency }`) is still one. Use
+ * {@link WalletSettingsUpdate}.
+ *
+ * @deprecated Since the settings have `expertMode` and `networkMode`: the same type as {@link WalletSettingsUpdate}.
+ */
+export type WalletSettingsRequest = WalletSettingsUpdate;
+
+/**
+ * The settings of a `GET` or `POST /wallet/settings` answer with the defaults of an older wallet-api, which answers
+ * only `currency`: a missing or non-boolean `expertMode` is false, a missing or unknown `networkMode` is `mainnet`,
+ * and `testnet` without expert mode is `mainnet` (wallet-api never stores that pair). `currency` is passed on as
+ * answered. Fields wallet-api adds later are kept.
+ */
+export function normalizeWalletSettings(settings: WalletSettings | Pick<WalletSettings, 'currency'>): WalletSettings {
+  const raw = settings as Partial<WalletSettings>;
+  const expertMode = raw.expertMode === true;
+  const networkMode = expertMode && raw.networkMode === 'testnet' ? 'testnet' : 'mainnet';
+  return { ...raw, currency: raw.currency as WalletDisplayCurrency, expertMode, networkMode };
+}
+
+/**
+ * The body of `POST /wallet/settings` for `update`: exactly the settings it names (keys whose value is `undefined`
+ * are left out). Throws `SettingsEmpty` (as an {@link ApiException} with status 400, before anything is sent) when it
+ * names none. The values are not checked here; wallet-api refuses a wrong one.
+ */
+export function walletSettingsBody(update: WalletSettingsUpdate): Partial<WalletSettings> {
+  const body: Partial<WalletSettings> = {};
+  for (const key of ['currency', 'expertMode', 'networkMode'] as const) {
+    const value = (update as Partial<WalletSettings> | undefined)?.[key];
+    if (value !== undefined) (body as Record<string, unknown>)[key] = value;
+  }
+  if (Object.keys(body).length === 0) {
+    throw new ApiException(400, 'The settings request names no setting', 'SettingsEmpty');
+  }
+  return body;
 }
 
 // --- Waystone regtest experiment (switch `waystoneRegtest`) -----------------------------------------------------
@@ -1001,7 +1068,7 @@ export interface WalletWaystoneLiveInput {
 /**
  * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
  * each input reveals, hash type 1 (SIGHASH_ALL) and `keyVersion` (the key type's prefix byte) of the signature message,
- * a fee of 1000 sats and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ * the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
  */
 export interface WalletWaystoneLivePrepare {
   prepareId: string;
@@ -1010,7 +1077,13 @@ export interface WalletWaystoneLivePrepare {
   inputs: WalletWaystoneLiveInput[];
   hashType: 1;
   keyVersion: number;
-  feeSats: 1000;
+  /**
+   * The fee in sats, which depends on the key type: 1000 for the keys `secp521r1` and `secp256k1+secp521r1` (0xa1 and
+   * 0xa3); for `secp256k1+secp521r1+shrincs` (0xa7) the exact signed vsize at 1 sat/vB with the change output counted,
+   * at least 1000 (for example 1670 for one input and 12685 for eight). The wallet signs only a fee within the bound of
+   * its key type, which the unsigned transaction must pay exactly.
+   */
+  feeSats: number;
   changeSats: number;
   expiresAt: string;
 }

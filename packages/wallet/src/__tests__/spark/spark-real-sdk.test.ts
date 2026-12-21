@@ -128,7 +128,7 @@ describe('device signer with the real Breez SDK Spark', () => {
 
   it('derives the same account-1 identity on regtest, signs the same and opens no connection', async () => {
     const loader = new SparkSdkLoader(async () => sdk);
-    const options = { enabled: true, keys: katKeys(), loader, network: 'regtest' as const, env: 'stg' as const };
+    const options = { enabled: true, keys: katKeys(), loader, network: 'regtest' as const, env: 'loc' as const };
     const signer = await SparkDeviceSigner.open(options);
     expect(signer.network).toBe('regtest');
     expect(signer.identityPublicKey).toBe(KAT.spark.identityPublicKey);

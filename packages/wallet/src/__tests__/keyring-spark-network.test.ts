@@ -43,7 +43,7 @@ describe('KeyRing: Spark network', () => {
       const keys = KeyRing.fromMnemonic(vector.mnemonic, {
         bitcoinNetwork: 'regtest',
         sparkNetwork: 'regtest',
-        env: 'stg',
+        env: 'loc',
       });
 
       expect(keys.sparkNetwork).toBe('regtest');
@@ -59,7 +59,7 @@ describe('KeyRing: Spark network', () => {
     const regtest = KeyRing.fromMnemonic(VECTOR.mnemonic, {
       bitcoinNetwork: 'testnet4',
       sparkNetwork: 'regtest',
-      env: 'dev',
+      env: 'loc',
     });
 
     expect(regtest.bitcoinAccount()).toEqual(mainnet.bitcoinAccount());
@@ -101,7 +101,7 @@ describe('KeyRing: Spark network', () => {
     const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, {
       bitcoinNetwork: 'regtest',
       sparkNetwork: 'regtest',
-      env: 'stg',
+      env: 'loc',
     });
     const testnet = keys.forBitcoinNetwork('testnet4');
 
@@ -111,7 +111,7 @@ describe('KeyRing: Spark network', () => {
 
   it('gives a ring of its own for another Spark network, gated like Bitcoin regtest', () => {
     const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'testnet4', env: 'stg' });
-    const regtest = keys.forSparkNetwork('regtest', { env: 'stg' });
+    const regtest = keys.forSparkNetwork('regtest', { env: 'loc' });
 
     expect(regtest.sparkNetwork).toBe('regtest');
     expect(regtest.sparkIdentity().address).toBe(SPARK.regtest.address);
@@ -127,14 +127,17 @@ describe('KeyRing: Spark network', () => {
 
     expect(codeOf(() => keys.forSparkNetwork('regtest'))).toBe('network-not-allowed');
     expect(codeOf(() => keys.forSparkNetwork('regtest', { env: 'prd' }))).toBe('network-not-allowed');
+    // DEV and STG only where the build enables regtest itself (`DEFAULT_REGTEST_ENVS` is LOC alone).
+    expect(codeOf(() => keys.forSparkNetwork('regtest', { env: 'stg' }))).toBe('network-not-allowed');
+    expect(keys.forSparkNetwork('regtest', { env: 'stg', regtestEnvs: ['stg'] }).sparkNetwork).toBe('regtest');
     expect(codeOf(() => keys.forSparkNetwork('signet' as 'regtest', { env: 'stg' }))).toBe('invalid-network');
     keys.wipe();
     expect(codeOf(() => keys.forSparkNetwork('mainnet'))).toBe('keyring-wiped');
   });
 
   it('shows the address of its network in the public data of the seed', () => {
-    const mainnet = KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
-    const regtest = mainnet.forSparkNetwork('regtest', { env: 'stg' });
+    const mainnet = KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+    const regtest = mainnet.forSparkNetwork('regtest', { env: 'loc' });
 
     expect(seedPublicData(mainnet).spark).toEqual({ identityPubkey: SPARK.identityPublicKey, address: SPARK.address });
     expect(seedPublicData(regtest).spark).toEqual({
@@ -152,7 +155,7 @@ describe('The DFX login with a Spark address stays on mainnet', () => {
     const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, {
       bitcoinNetwork: 'regtest',
       sparkNetwork: 'regtest',
-      env: 'stg',
+      env: 'loc',
     });
     const signer = new LoginAutoSigner(keys, 'prd');
 
@@ -165,7 +168,7 @@ describe('The DFX login with a Spark address stays on mainnet', () => {
     const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, {
       bitcoinNetwork: 'mainnet',
       sparkNetwork: 'regtest',
-      env: 'stg',
+      env: 'loc',
     });
     const flow = new PasskeyAuth({} as ConstructorParameters<typeof PasskeyAuth>[0]);
     const path = keys.sparkIdentity().path;
@@ -190,7 +193,7 @@ describe('signSparkIdentityProof', () => {
     expect(signature).toBeInstanceOf(Uint8Array);
     expect(signature).toHaveLength(64);
     expect(Array.from(signature)).toEqual(katSignMessage(message).bytes);
-    const regtest = keys.forSparkNetwork('regtest', { env: 'stg' });
+    const regtest = keys.forSparkNetwork('regtest', { env: 'loc' });
     expect(signSparkIdentityProof(regtest, message)).toEqual(signature);
   });
 

@@ -92,7 +92,7 @@ describe('TrezorSigner', () => {
     // A second connect uses the started Connect.
     await trezor.connect();
     expect(fake.connect.init).toHaveBeenCalledTimes(1);
-    expect(TREZOR_COINS).toEqual({ mainnet: 'btc', testnet4: 'test', regtest: 'regtest' });
+    expect(TREZOR_COINS).toEqual({ mainnet: 'btc', testnet4: 'test', regtest: 'regtest', mutinynet: 'test' });
   });
 
   it('refuses, like Connect, a path shorter than 3 levels with a coin', async () => {

@@ -29,7 +29,7 @@ const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon
 const DESTINATION = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
 const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
-const ring = () => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+const ring = () => KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 const RING = ring();
 const ACCOUNT = BitcoinWatchAccount.fromKeyRing(RING);
 const RECEIVE0 = RING.bitcoinAddress(0, 0).address;
@@ -189,7 +189,7 @@ describe('BitcoinWatchAccount', () => {
   it('reads an xpub with its key origin; h and upper-case fingerprints are accepted', () => {
     const account = BitcoinWatchAccount.fromXpub(
       { bitcoinNetwork: 'regtest', xpub: info.xpub, fingerprint: info.fingerprint.toUpperCase(), path: 'm/84h/1h/0h' },
-      { env: 'stg' },
+      { env: 'loc' },
     );
     expect(account.bitcoinAccount()).toEqual(info);
     expect(account.bitcoinAddress(1, 3).address).toBe(RING.bitcoinAddress(1, 3).address);
@@ -209,7 +209,7 @@ describe('BitcoinWatchAccount', () => {
       fingerprint: info.fingerprint,
       path: info.path,
     };
-    const gate = { env: 'stg' as const };
+    const gate = { env: 'loc' as const };
     const code = (input: unknown, withGate = true) => {
       try {
         BitcoinWatchAccount.fromXpub(input as never, withGate ? gate : undefined);
@@ -303,7 +303,7 @@ describe('PSBT checks against a public-only account', () => {
   it('refuses an input of another wallet', () => {
     const other = KeyRing.fromMnemonic('legal winner thank year wave sausage worth useful legal winner thank yellow', {
       bitcoinNetwork: 'regtest',
-      env: 'stg',
+      env: 'loc',
     });
     const { psbt } = prepareAnswer();
     expect(() => describeBitcoinPsbt(BitcoinWatchAccount.fromKeyRing(other), psbt)).toThrow(

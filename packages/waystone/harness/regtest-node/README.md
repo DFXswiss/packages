@@ -77,7 +77,11 @@ temporary data directory each time:
    another context, signatures over `key_version` 0xa3, an annex, control blocks `c2`, `c1` (leaf version 0xc0) and
    with a Merkle node, an empty signature, two stack elements, another key's script, keys with a changed secp256k1,
    secp521r1 or SHRINCS part, a 149-byte 0xa7 script and the triple leaf as one of two leaves are each rejected by
-   `submitblock` with its exact reason and by the package; then the valid spend of that coin is mined with
+   `submitblock` with its exact reason and by the package. The isolated cases of
+   `src/__tests__/fixtures/waystone-v2-triple-isolated-kat.json` follow, built the same way on that coin: the secp256k1
+   or secp521r1 signature one bit changed or all zero with a SHRINCS signature over it, and the SHRINCS signature one
+   bit changed or of another SHRINCS key; the scenario asserts that exactly that one check fails and the other two pass
+   before the node must refuse it. Then the valid spend of that coin is mined with
    `generateblock` (the producer path), after the same with 5972 and 5974 signature bytes was refused there.
 2. **vanilla** (`-waystoneexperimental=0`): `getblockchaininfo` reports `waystone_experimental: false`, and a block with a tampered secp521r1 spend is accepted, as vanilla Core
    accepts any witness v2 spend.

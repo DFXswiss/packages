@@ -117,3 +117,7 @@ python3 -I scripts/kat/waystone-regtest.py   # recomputes the known-answer vecto
   `python3 -I scripts/kat/shrincs-crosscheck.py <bips>/bip-0363/impl src/__tests__/fixtures/waystone-v2-triple-kat.json`
   checks every SHRINCS key and signature in it with the pinned reference; the node harness mines its spends and
   refuses its negative cases.
+- `src/__tests__/fixtures/waystone-v2-triple-isolated-kat.json`: a valid control and, for each of the secp256k1,
+  secp521r1 and SHRINCS checks, cases that break only that check while the other two stay valid (a changed secp256k1
+  or secp521r1 signature carries a SHRINCS signature over it), as witnesses of input 0 of the one-input spend of the
+  shared file, written by the same script with the same test keys. The node harness refuses the same constructions.

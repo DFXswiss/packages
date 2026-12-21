@@ -3,6 +3,9 @@ export {
   isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
+  normalizeWalletSettings,
+  WALLET_DISPLAY_CURRENCIES,
+  WALLET_NETWORK_MODES,
   walletApiRefusal,
   WALLET_SPARK_SEND_SIZE_ERROR_CODES,
   WALLET_SPARK_STATE_SIZE_ERROR_CODES,
@@ -14,6 +17,7 @@ export {
   sparkStateSignError,
   walletQuery,
   walletReceiptQuery,
+  walletSettingsBody,
 } from '@dfx.swiss/core';
 
 export type {
@@ -22,8 +26,10 @@ export type {
   WalletFeatures,
   WalletHistoryId,
   WalletNameRequest,
+  WalletNetworkMode,
   WalletSettings,
   WalletSettingsRequest,
+  WalletSettingsUpdate,
   WalletWaystoneKeyType,
   WalletWaystoneLeaf,
   WalletWaystoneLiveAccount,
