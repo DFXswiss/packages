@@ -1,4 +1,4 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState, type JSX } from 'react';
+import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
   AssignPaymentLink,
   CreatePaymentLink,
@@ -69,19 +69,35 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
   const [userPaymentLinksConfig, setUserPaymentLinksConfig] = useState<PaymentLinkConfig>();
   const [userPaymentLinksConfigLoading, setUserPaymentLinksConfigLoading] = useState<boolean>(false);
 
+  // Every load belongs to one generation; an answer of an older generation (another account, or payment links
+  // switched on or off meanwhile) changes nothing.
+  const generation = useRef(0);
+  const scope = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (!user) {
+    const current = ++generation.current;
+    const nextScope = user ? `${user.accountId}:${user.paymentLink.active === true}` : undefined;
+    if (nextScope !== scope.current) {
+      scope.current = nextScope;
+      setError(undefined);
       setPaymentRoutes(undefined);
       setPaymentLinks(undefined);
       setUserPaymentLinksConfig(undefined);
-      return;
+      setPaymentRoutesLoading(true);
+      setPaymentLinksLoading(true);
+      setUserPaymentLinksConfigLoading(false);
     }
+    if (!user) return;
 
-    loadPaymentRoutes();
-    loadPaymentLinks();
-    loadUserPaymentLinksConfig();
+    loadPaymentRoutes(current);
+    loadPaymentLinks(current);
+    loadUserPaymentLinksConfig(current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  function isCurrent(load: number): boolean {
+    return load === generation.current;
+  }
 
   async function createPaymentLink(request: CreatePaymentLink): Promise<PaymentLink | undefined> {
     if (!user) return;
@@ -161,27 +177,32 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
           return routes;
         });
       })
-      .then(loadPaymentLinks)
+      .then(() => loadPaymentLinks())
       .finally(() => setPaymentRoutesLoading(false));
   }
 
-  async function loadPaymentRoutes(): Promise<void> {
+  async function loadPaymentRoutes(load = generation.current): Promise<void> {
     if (!user) return;
 
     setPaymentRoutesLoading(true);
     return getPaymentRoutes()
       .then((routes: PaymentRoutes) => {
+        if (!isCurrent(load)) return;
         // the API leaves out the list of a switched-off product (e.g. swap); the context shows it as no routes
         routes.buy = activeRoutes(routes.buy);
         routes.sell = activeRoutes(routes.sell);
         routes.swap = activeRoutes(routes.swap);
         setPaymentRoutes(routes);
       })
-      .catch((error: ApiError) => setError(error.message ?? 'Unknown error'))
-      .finally(() => setPaymentRoutesLoading(false));
+      .catch((error: ApiError) => {
+        if (isCurrent(load)) setError(error.message ?? 'Unknown error');
+      })
+      .finally(() => {
+        if (isCurrent(load)) setPaymentRoutesLoading(false);
+      });
   }
 
-  async function loadPaymentLinks(): Promise<void> {
+  async function loadPaymentLinks(load = generation.current): Promise<void> {
     if (!user?.paymentLink.active) {
       setPaymentLinksLoading(false);
       return;
@@ -189,25 +210,41 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
 
     setPaymentLinksLoading(true);
     return getPaymentLinks()
-      .then((links) => setPaymentLinks(links as PaymentLink[]))
+      .then((links) => {
+        if (isCurrent(load)) setPaymentLinks(links as PaymentLink[]);
+      })
       .catch((error: ApiError) => {
+        if (!isCurrent(load)) return;
         if (error.message === 'permission denied') {
           setPaymentLinks([]);
         } else {
           setError(error.message ?? 'Unknown error');
         }
       })
-      .finally(() => setPaymentLinksLoading(false));
+      .finally(() => {
+        if (isCurrent(load)) setPaymentLinksLoading(false);
+      });
   }
 
-  async function loadUserPaymentLinksConfig(): Promise<void> {
-    if (!user) return;
+  // The payment link config exists only for an account whose payment links are active; for any other account
+  // the API has no such route (404), so it is not asked, as for the payment links above.
+  async function loadUserPaymentLinksConfig(load = generation.current): Promise<void> {
+    if (!user?.paymentLink.active) {
+      setUserPaymentLinksConfigLoading(false);
+      return;
+    }
 
     setUserPaymentLinksConfigLoading(true);
     return getUserPaymentLinksConfigApi()
-      .then(setUserPaymentLinksConfig)
-      .catch((error: ApiError) => setError(error.message ?? 'Unknown error'))
-      .finally(() => setUserPaymentLinksConfigLoading(false));
+      .then((config) => {
+        if (isCurrent(load)) setUserPaymentLinksConfig(config);
+      })
+      .catch((error: ApiError) => {
+        if (isCurrent(load)) setError(error.message ?? 'Unknown error');
+      })
+      .finally(() => {
+        if (isCurrent(load)) setUserPaymentLinksConfigLoading(false);
+      });
   }
 
   function updatePaymentLinks(paymentLink: PaymentLink): void {
@@ -229,7 +266,7 @@ export function PaymentRoutesContextProvider(props: PropsWithChildren): JSX.Elem
     setUserPaymentLinksConfigLoading(true);
     return updateUserPaymentLinksConfigApi(config)
       .then(() => setUserPaymentLinksConfig((prevConfig) => ({ ...prevConfig, ...config })))
-      .then(loadPaymentLinks)
+      .then(() => loadPaymentLinks())
       .finally(() => setUserPaymentLinksConfigLoading(false));
   }
 
