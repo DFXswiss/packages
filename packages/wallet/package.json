@@ -80,7 +80,7 @@
     "pack": "npm pack"
   },
   "dependencies": {
-    "@breeztech/breez-sdk-spark": "0.27.2",
+    "@breeztech/breez-sdk-spark": "0.28.3",
     "@dfx.swiss/core": "^2.0.0-beta.0",
     "@dfx.swiss/waystone": "^0.2.0-beta.4",
     "@noble/curves": "~1.9.1",

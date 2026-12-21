@@ -1,8 +1,11 @@
 import fixture from '../fixtures/derivation-v1.json';
 import {
   byteArrayHex,
+  checkSparkFiatQuote,
   checkSparkSend,
   confirmedAmountSats,
+  fiatAmountCents,
+  SPARK_FIAT_CURRENCIES,
   parseSparkDestination,
   SparkSendConfirmation,
   SparkSendMismatchError,
@@ -11,7 +14,7 @@ import { SPARK_SSP_IDENTITY_PUBLIC_KEY } from '../../spark/device/spark-ssp';
 import { hexToBytes } from '../../util/bytes';
 import { WalletError } from '../../util/errors';
 import { BOLT11_250K, BOLT11_DONATION, invoiceWithPrefix } from './bolt11-vectors';
-import { katKeys } from './fake-signers';
+import { katKeys, OPERATOR_RECIPIENTS } from './fake-signers';
 
 const NOW = Date.parse('2026-12-01T12:00:00.000Z');
 const SSP = Array.from(hexToBytes(SPARK_SSP_IDENTITY_PUBLIC_KEY));
@@ -34,7 +37,7 @@ function prepared(target: unknown, amountSat: number, feeSat: number, receiver: 
         transferId: 't',
         receiverPublicKey: receiver,
         leaves: [],
-        operatorRecipients: [],
+        operatorRecipients: OPERATOR_RECIPIENTS,
         threshold: 2,
       },
       amountSat,
@@ -48,11 +51,16 @@ function confirm(destination: string, amountSats: number | undefined, maxTotalSa
   return { destination: parseSparkDestination(destination), amountSats, maxTotalSats };
 }
 
-/** The accepted send of each destination kind; each mismatch below changes one thing of one of them. */
+/**
+ * The accepted send of each destination kind; each mismatch below changes one thing of one of them. A send to a Spark
+ * address has no fee: SDK 0.28.3 builds its package with a fee of 0.
+ */
 const SPARK = () => ({
-  row: prepared({ type: 'spark', address: RECEIVER.address }, 1000, 5, RECEIVER_KEY),
-  confirmation: confirm(RECEIVER.address, 1000, 1005),
+  row: prepared({ type: 'spark', address: RECEIVER.address }, 1005, 0, RECEIVER_KEY),
+  confirmation: confirm(RECEIVER.address, 1005, 1005),
 });
+/** A row whose package and row both carry the fee `feeSat`. */
+const withFee = (row: Row, feeSat: number): Row => ({ ...withPackage(row, { feeSat }), feeSat });
 const BOLT11 = () => ({
   row: prepared({ type: 'lightning', bolt11: BOLT11_250K, feePolicy: 'feesExcluded' }, 250_000, 12),
   confirmation: confirm(BOLT11_250K, undefined, 250_012),
@@ -152,10 +160,16 @@ describe('checkSparkSend: accepted sends', () => {
     const fresh = { ...row, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     expect(checkSparkSend(fresh, confirmation).transferId).toBe('t');
     expect(
-      checkSparkSend(withPackage(row, { prepareTransfer: { receiverPublicKey: RECEIVER_KEY } }), confirmation, {
-        now: NOW,
-        sspIdentityPublicKey: RECEIVER.identityPublicKey.toUpperCase(),
-      }).receiverPublicKey,
+      checkSparkSend(
+        withPackage(row, {
+          prepareTransfer: { receiverPublicKey: RECEIVER_KEY, operatorRecipients: OPERATOR_RECIPIENTS, threshold: 2 },
+        }),
+        confirmation,
+        {
+          now: NOW,
+          sspIdentityPublicKey: RECEIVER.identityPublicKey.toUpperCase(),
+        },
+      ).receiverPublicKey,
     ).toEqual(RECEIVER_KEY);
   });
 });
@@ -256,6 +270,16 @@ describe('checkSparkSend: every mismatch is refused', () => {
       () => ({ ...BOLT11(), row: withTarget(BOLT11().row, { type: 'spark', address: RECEIVER.address }) }),
       'target',
     ],
+    // A send to a Spark address gives all its leaves to the receiver: a fee would be more money for the receiver.
+    ['a fee of one sat to a Spark address', () => ({ ...SPARK(), row: withFee(SPARK().row, 1) }), 'fee'],
+    [
+      'a fee of 50 000 sats to a Spark address, within the maximum',
+      () => ({
+        row: withFee(SPARK().row, 50_000),
+        confirmation: { ...SPARK().confirmation, maxTotalSats: 51_005 },
+      }),
+      'fee',
+    ],
     [
       'a Spark amount other than confirmed',
       () => ({ ...SPARK(), confirmation: { ...SPARK().confirmation, amountSats: 999 } }),
@@ -329,6 +353,57 @@ describe('checkSparkSend: every mismatch is refused', () => {
   it.each(cases)('refuses %s', (_label, make, mismatch) => {
     const { row, confirmation } = make();
     expect(mismatchOf(() => checkSparkSend(row, confirmation, { now: NOW }))).toBe(mismatch);
+  });
+});
+
+describe('fiat amounts', () => {
+  it.each([
+    ['10.50', 1050],
+    ['10.5', 1050],
+    ['10', 1000],
+    ['0.01', 1],
+    ['0.1', 10],
+    ['999999999.99', 99_999_999_999],
+  ])('reads %s as %d cents', (amount, cents) => {
+    for (const currency of SPARK_FIAT_CURRENCIES) expect(fiatAmountCents({ amount, currency })).toBe(cents);
+  });
+
+  it.each([
+    ['no object', '10.50'],
+    ['nothing', undefined],
+    ['a list', ['10.50', 'chf']],
+    ['an amount that is a number', { amount: 10.5, currency: 'chf' }],
+    ['a currency wallet-api does not convert', { amount: '10.50', currency: 'gbp' }],
+    ['a currency in upper case', { amount: '10.50', currency: 'CHF' }],
+    ['three decimal places', { amount: '10.500', currency: 'chf' }],
+    ['ten digits before the point', { amount: '1000000000', currency: 'chf' }],
+    ['a leading zero', { amount: '010', currency: 'chf' }],
+    ['a sign', { amount: '-1', currency: 'chf' }],
+    ['a comma', { amount: '10,50', currency: 'chf' }],
+    ['a point without digits', { amount: '10.', currency: 'chf' }],
+    ['zero', { amount: '0', currency: 'chf' }],
+    ['zero cents', { amount: '0.00', currency: 'chf' }],
+  ])('refuses %s', (_label, amountFiat) => {
+    let error: unknown;
+    try {
+      fiatAmountCents(amountFiat);
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as WalletError).code).toBe('spark-amount-invalid');
+  });
+
+  it('accepts the sats wallet-api converted a fiat amount to, rounded up, and one sat around it', () => {
+    const entered = { amount: '10.50', currency: 'chf' as const };
+    const rate = { currency: 'chf', price: 72514.31, time: '2026-12-11T11:59:50.000Z' };
+    const quote = (sats: number) => ({ amountSats: sats, amountSat: sats, amountFiat: entered, rate });
+    // 10.50 / 72514.31 BTC is 14479.9... sats: wallet-api answers 14480.
+    expect(checkSparkFiatQuote(quote(14480), entered)).toBe(14480);
+    expect(checkSparkFiatQuote(quote(14479), entered)).toBe(14479);
+    expect(mismatchOf(() => checkSparkFiatQuote(quote(14478), entered))).toBe('rate');
+    expect(mismatchOf(() => checkSparkFiatQuote(quote(14481), entered))).toBe('rate');
+    expect(mismatchOf(() => checkSparkFiatQuote({ ...quote(14480), amountSat: 14480.5 }, entered))).toBe('rate');
+    expect(() => checkSparkFiatQuote(quote(14480), { amount: 'x', currency: 'chf' })).toThrow(WalletError);
   });
 });
 

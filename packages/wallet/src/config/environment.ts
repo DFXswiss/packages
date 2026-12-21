@@ -115,15 +115,21 @@ export function isRegtestAllowed(env: unknown, enabledEnvs: readonly WalletEnv[]
   return isWalletEnv(env) && env !== 'prd' && Array.isArray(enabledEnvs) && enabledEnvs.includes(env);
 }
 
-/** Spark runs on mainnet in every DFX environment. */
-export type SparkNetwork = 'mainnet';
+/**
+ * Spark network of the device signer. It follows wallet-api (`sparkNetwork` of `GET /v1/wallet/config`, see
+ * `config/spark-network.ts`): `mainnet`, or `regtest` where {@link isRegtestAllowed} admits it, never in a PRD build.
+ */
+export type SparkNetwork = 'mainnet' | 'regtest';
 
 export type EvmNetworkKind = 'mainnet' | 'testnet';
 
 export interface WalletNetworks {
   /** Bitcoin network of the BIP-84 account (mainnet coin type 0', the test networks coin type 1'). */
   bitcoin: BitcoinNetwork;
-  /** Spark network of the Breez SDK. */
+  /**
+   * Spark network of the environment unless wallet-api names another one: the network of a wallet-api that does not
+   * send `sparkNetwork` yet. What the device uses is `sparkNetworkOf(config, { env, regtestEnvs })`.
+   */
   spark: SparkNetwork;
   /** Kind of EVM chains the wallet supports in this environment. */
   evm: EvmNetworkKind;
@@ -131,7 +137,9 @@ export interface WalletNetworks {
 
 /**
  * Networks per environment, matching the chain list rule of the DFX API: PRD uses Bitcoin mainnet and EVM
- * mainnets only; DEV, STG and LOC use Bitcoin testnet4 and EVM test chains only; Spark is mainnet everywhere.
+ * mainnets only; DEV, STG and LOC use Bitcoin testnet4 and EVM test chains only; Spark is mainnet everywhere
+ * unless wallet-api's config names regtest for an environment that admits it (`sparkNetworkOf`, `isRegtestAllowed`:
+ * LOC by default, never PRD).
  * These Bitcoin networks are the receive and change accounts of the DFX API passkey path (`PasskeyAuth`). The Bitcoin
  * login and link address is mainnet BIP-84 receive index 0 in every environment, because the API can verify only a
  * mainnet address. The wallet-api wallet does not use this table: its network is `walletApiBitcoinNetwork` and
