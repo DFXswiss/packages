@@ -307,7 +307,10 @@ test('every other upstream input type keeps its reading (p2pk, multisig, p2sh wi
       },
       [sig(der83, 0x83)],
     ],
-    p2wsh: [input(`0020${'22'.repeat(32)}`, ['', der, der83, `5121${pubkey}51ae`], 'v0_p2wsh'), [sig(der, 1), sig(der83, 0x83)]],
+    p2wsh: [
+      input(`0020${'22'.repeat(32)}`, ['', der, der83, `5121${pubkey}51ae`], 'v0_p2wsh'),
+      [sig(der, 1), sig(der83, 0x83)],
+    ],
     'p2wsh without signature': [input(`0020${'22'.repeat(32)}`, ['', `5121${pubkey}51ae`], 'v0_p2wsh'), []],
   };
   for (const [name, [vin, expected]] of Object.entries(cases)) {
