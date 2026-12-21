@@ -27,6 +27,7 @@
         "packages/wallet/src/__tests__/regtest.test.ts",
         "packages/wallet/src/__tests__/login-text-guard.test.ts",
         "packages/wallet/src/__tests__/transaction-confirmation.test.ts",
+        "packages/wallet/src/__tests__/email-confirmation.test.ts",
         "packages/wallet/src/__tests__/spark/lightning-address.test.ts",
         "packages/wallet/src/__tests__/spark/spark-device-signer.test.ts",
         "packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts",
