@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.1...@dfx.swiss/react@2.0.0-beta.2) (2026-12-21)
+
+### Bug Fixes
+
+- **react:** load no payment link config for an inactive payment link account ([#397](https://github.com/DFXswiss/packages/issues/397)) ([3dc7e90](https://github.com/DFXswiss/packages/commit/3dc7e90792151869116b2dc3655e0cbf40662513))
+
 # [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.0...@dfx.swiss/react@2.0.0-beta.1) (2026-12-21)
 
 ### Bug Fixes
