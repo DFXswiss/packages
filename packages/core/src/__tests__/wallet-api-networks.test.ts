@@ -67,7 +67,7 @@ describe('wallet network availability', () => {
   });
 
   it('reads the answer of the new wallet-api with every network, also those that are off', async () => {
-    // The DEV testnet shape of the coordinated contract: Waystone on, the Bitcoin test networks off.
+    // A table with every network, some on and some off (values set by this test).
     const answer = {
       families,
       features: { waystoneRegtest: true },
