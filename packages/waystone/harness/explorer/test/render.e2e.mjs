@@ -1,7 +1,8 @@
 // Rendering test of the patched transaction list (run through test/render.sh): the built explorer of
 // WAYSTONE_EXPLORER_DIST in Chromium (Playwright from WAYSTONE_PLAYWRIGHT), every API request answered from
-// test/fixtures (public waystone.info transactions); two cases change a fixture inside the test browser only (a
-// malformed Waystone witness, an input without witness). Nothing leaves this machine.
+// test/fixtures (public waystone.info transactions); three cases change a fixture inside the test browser only (a
+// malformed Waystone witness in one or two inputs, an input without witness). It checks the signature column and the
+// signature icons inline in the witness rows of the details view. Nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -44,7 +45,7 @@ test.after(async () => {
   server.close();
 });
 
-/** Answers the explorer's API from the fixtures, with `mutate` applied to the transaction. */
+/** Answers the explorer's API for `tx` from the fixtures (a case may have changed `tx` beforehand). */
 async function routeApi(page, tx) {
   await page.routeWebSocket(/\/api\/v1\/ws/, () => {});
   await page.route(/\/api\//, (route) => {
@@ -61,7 +62,43 @@ const VIEWPORTS = {
   desktop: { viewport: { width: 1280, height: 800 } },
 };
 
-/** The signature column of the transaction list of `tx` in `mode`, and the tooltip of each of its icons. */
+/** The tooltip `icon` shows when the pointer is on it, or null. */
+async function tooltipOf(page, icon, hoverFirst) {
+  await icon.scrollIntoViewIfNeeded();
+  if (hoverFirst) await hoverFirst.hover();
+  const target = (await icon.locator('svg').count()) ? icon.locator('svg') : icon;
+  const box = await target.boundingBox();
+  let tooltip = null;
+  // The icons take the pointer only on their paths; the question mark is a hole in the middle of its circle.
+  for (const [dx, dy] of [
+    [0.5, 0.5],
+    [0.12, 0.5],
+    [0.5, 0.15],
+  ]) {
+    await page.mouse.move(box.x + box.width * dx, box.y + box.height * dy);
+    const tip = page.locator('ngb-tooltip-window').first();
+    if (
+      await tip.waitFor({ timeout: 1500 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      tooltip = (await tip.innerText()).replace(/\s+/g, ' ').trim();
+      break;
+    }
+  }
+  await page.mouse.move(0, 0);
+  await page
+    .locator('ngb-tooltip-window')
+    .waitFor({ state: 'detached', timeout: 3000 })
+    .catch(() => {});
+  return tooltip;
+}
+
+/**
+ * The transaction list of `tx` in `mode`: its input rows, the icons of the signature column with their tooltips, and,
+ * after the page's Details button, the signature icons inline in the witness rows of the inputs with their tooltips.
+ */
 async function render(size, tx, mode) {
   const context = await browser.newContext(VIEWPORTS[size]);
   const page = await context.newPage();
@@ -71,9 +108,10 @@ async function render(size, tx, mode) {
     const query = [size === 'mobile' ? 'mode=details' : null, mode === 'all' ? 'sigs=all' : null].filter(Boolean);
     await page.goto(`${BASE}/tx/${tx.txid}${query.length ? `?${query.join('&')}` : ''}`);
     const list = page.locator('app-transactions-list').first();
-    await list.locator('table.table-tx-vin tr').first().waitFor({ state: 'attached', timeout: 60000 });
+    const inputs = list.locator('table.table-tx-vin').first();
+    await inputs.locator('tr').first().waitFor({ state: 'attached', timeout: 60000 });
     await page.waitForTimeout(1000);
-    const rows = await list.locator('table.table-tx-vin > tbody > tr:has(td.arrow-td)').count();
+    const rows = await inputs.locator(':scope > tbody > tr:has(td.arrow-td)').count();
     const icons = [];
     for (const icon of await list.locator('td.sig-td .sig-stack > .sig').all()) {
       const kind = await icon.evaluate((el) =>
@@ -83,32 +121,17 @@ async function render(size, tx, mode) {
             ? 'unsigned'
             : [...el.classList].find((c) => c.startsWith('sighash-')),
       );
-      await icon.scrollIntoViewIfNeeded();
-      await icon.locator('xpath=ancestor::td[1]').hover();
-      const box = await icon.locator('svg').boundingBox();
-      let tooltip = null;
-      // The icons take the pointer only on their paths; the question mark is a hole in the middle of its circle.
-      for (const [dx, dy] of [
-        [0.5, 0.5],
-        [0.12, 0.5],
-        [0.5, 0.15],
-      ]) {
-        await page.mouse.move(box.x + box.width * dx, box.y + box.height * dy);
-        const tip = page.locator('ngb-tooltip-window').first();
-        if (
-          await tip.waitFor({ timeout: 1500 }).then(
-            () => true,
-            () => false,
-          )
-        ) {
-          tooltip = (await tip.innerText()).replace(/\s+/g, ' ').trim();
-          break;
-        }
-      }
-      await page.mouse.move(0, 0);
-      icons.push({ kind, tooltip });
+      icons.push({ kind, tooltip: await tooltipOf(page, icon, icon.locator('xpath=ancestor::td[1]')) });
     }
-    return { rows, icons };
+    await page.locator('button:has-text("Details")').first().click();
+    await inputs.locator('.details-table').first().waitFor({ state: 'attached', timeout: 10000 });
+    const inline = [];
+    // The key before a signature item, and the sighash byte at the end of an item of up to 1000 hex characters.
+    for (const icon of await inputs.locator('.details-table p.witness-item .sig').all()) {
+      const kind = await icon.evaluate((el) => (el.classList.contains('sig-inline') ? 'inline key' : 'sighash byte'));
+      inline.push({ kind, tooltip: await tooltipOf(page, icon) });
+    }
+    return { rows, icons, inline };
   } finally {
     await context.close();
   }
@@ -120,37 +143,54 @@ const withWitness = (txid, change) => {
   return tx;
 };
 const KEY = { kind: 'sighash-1', tooltip: LABEL };
+const INLINE = { kind: 'inline key', tooltip: LABEL };
 const CASES = [
-  ['one-input Waystone v2 transfer', fixture(ONE), [], [KEY]],
-  ['two-input Waystone v2 transfer', fixture(TWO), [], [KEY, KEY]],
-  ['P2WPKH grant', fixture(GRANT), [], [{ kind: 'sighash-1', tooltip: 'SIGHASH_ALL' }]],
+  // [name, tx, column in the default mode, column with ?sigs=all, inline icons of the details view]
+  ['one-input Waystone v2 transfer', fixture(ONE), [], [KEY], [INLINE]],
+  ['two-input Waystone v2 transfer', fixture(TWO), [], [KEY, KEY], [INLINE, INLINE]],
+  [
+    'P2WPKH grant',
+    fixture(GRANT),
+    [],
+    [{ kind: 'sighash-1', tooltip: 'SIGHASH_ALL' }],
+    [
+      { kind: 'inline key', tooltip: 'SIGHASH_ALL' },
+      { kind: 'sighash byte', tooltip: 'SIGHASH_ALL' },
+    ],
+  ],
   [
     'malformed Waystone witness (control block c2)',
     withWitness(ONE, (tx) => (tx.vin[0].witness[2] = 'c2')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }],
+    [],
   ],
   [
     'two inputs, the first malformed',
     withWitness(TWO, (tx) => (tx.vin[0].witness[2] = 'c2')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }, KEY],
+    [INLINE],
   ],
   [
     'an input without witness',
     withWitness(ONE, (tx) => delete tx.vin[0].witness),
     [{ kind: 'unsigned', tooltip: 'unsigned' }],
     [{ kind: 'unsigned', tooltip: 'unsigned' }],
+    [],
   ],
 ];
 
 for (const size of Object.keys(VIEWPORTS)) {
-  for (const [name, tx, inDefault, inAll] of CASES) {
+  for (const [name, tx, inDefault, inAll, inline] of CASES) {
     test(`${size}: ${name}`, async () => {
       const shown = await render(size, tx, 'default');
       assert.equal(shown.rows, tx.vin.length, 'one row per input');
       assert.deepEqual(shown.icons, inDefault, 'default mode');
-      assert.deepEqual((await render(size, tx, 'all')).icons, inAll, '?sigs=all');
+      assert.deepEqual(shown.inline, inline, 'details view, default mode');
+      const forced = await render(size, tx, 'all');
+      assert.deepEqual(forced.icons, inAll, '?sigs=all');
+      assert.deepEqual(forced.inline, inline, 'details view, ?sigs=all');
     });
   }
 }

@@ -40,7 +40,7 @@ signed spends of one, two and eight inputs and its negative cases). Needs Node.j
 `test/render.e2e.mjs` in Chromium (Playwright 1.65.1) at 390 and 1280 px, in the default mode and with `?sigs=all`,
 every API request answered from `test/fixtures`: the one- and two-input transfers, the grant, a malformed witness
 (control block `c2`), a two-input transaction whose first witness is malformed and an input without witness. It checks
-the icons and their tooltips per input. Needs Node.js 26 (the pinned frontend's `.nvmrc`), the root `npm ci` of this
+the icons and their tooltips per input, in the signature column and inline in the witness rows of the details view. Needs Node.js 26 (the pinned frontend's `.nvmrc`), the root `npm ci` of this
 repository, about 8 GiB of RAM and the system libraries of Chromium.
 
 Everything else is configuration:
