@@ -497,7 +497,13 @@ Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wal
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). A Spark address is stored only with the proof that the device holds its
+proof of a family that is off is sent). When the config carries the `networks` table (`WalletConfig.networks` of
+`@dfx.swiss/core`, read with `isWalletNetworkEnabled`), each address also needs its own network to be exactly `true`:
+the Bitcoin address of a ring only on the wallet-api network of that ring's `bitcoinNetwork` (no fallback to another
+Bitcoin network), the EVM address on `Ethereum`, the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
+the sign-in opens the wallet and writes no address. The result's `networks` holds the table as read. Without the table
+(an older wallet-api) the families decide alone. The Waystone wallets run only while `Waystone` is `true` as well
+whenever the table is there. A Spark address is stored only with the proof that the device holds its
 identity key (wallet-api docs/spark-spike.md, section 9): a challenge of `POST /v1/wallet/spark/identity-challenge`
 for the account and the purpose `address`, whose message the device checks and signs with the ring's Spark identity
 key, sent as `challenge` and `signature` in `PUT /v1/wallet/addresses`; a refusal as invalid is repeated once with a

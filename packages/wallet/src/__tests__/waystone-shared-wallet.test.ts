@@ -308,6 +308,12 @@ describe('WaystoneSharedWallet: gates', () => {
     ['DEV without regtest', { regtestEnvs: ['stg'] }, 'waystone-shared-unavailable'],
     ['the switch off', { config: { families, features: { waystoneRegtest: false } } }, 'waystone-feature-disabled'],
     ['no config', { config: undefined }, 'waystone-feature-disabled'],
+    [
+      'the Waystone network off',
+      { config: { ...ON, networks: { Waystone: false, BitcoinRegtest: true } } },
+      'waystone-feature-disabled',
+    ],
+    ['a networks table without Waystone', { config: { ...ON, networks: {} } }, 'waystone-feature-disabled'],
     ['another key type', { keyType: 'secp256k1+secp521r1' as WaystoneSharedKeyType }, 'waystone-shared-key-type'],
     ['no api', { api: undefined as unknown as WaystoneSharedApi }, 'waystone-request-failed'],
     [

@@ -37,7 +37,7 @@ const user = await client.user.get();
 |----------|-------------|
 | `auth` | Authentication (wallet, email, LNURL) |
 | `chain` | Chain classification |
-| `wallet` | wallet-api (`/v1/wallet/*`): passkey sessions, addresses, config (families and feature switches, `isWalletFeatureEnabled`), Bitcoin account, fees, prepare, submit (rows and answers with the opaque `historyId` while `opaqueHistoryIds` is on), wallet settings: currency, expert mode and network mode (`walletSettings`, `saveWalletSettings` with the settings to change, an older answer normalized by `normalizeWalletSettings`), wallet names (`renameWallet`, `name` of the create requests); own wallet session token (`setSessionToken`) |
+| `wallet` | wallet-api (`/v1/wallet/*`): passkey sessions, addresses, config (families, feature switches and the availability of each network, `isWalletFeatureEnabled`, `isWalletNetworkEnabled`), Bitcoin account, fees, prepare, submit (rows and answers with the opaque `historyId` while `opaqueHistoryIds` is on), wallet settings: currency, expert mode and network mode (`walletSettings`, `saveWalletSettings` with the settings to change, an older answer normalized by `normalizeWalletSettings`), wallet names (`renameWallet`, `name` of the create requests); own wallet session token (`setSessionToken`) |
 | `passkey` | Deprecated: backend passkey routes (being removed), use `wallet` |
 | `walletData` | Deprecated: backend `walletData/*` routes (being removed), use `wallet` |
 | `asset` | Asset listing and filtering |

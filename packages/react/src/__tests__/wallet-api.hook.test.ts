@@ -61,6 +61,45 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('');
   });
 
+  it('passes the networks table of the config through and reads it fail-closed through the package root', async () => {
+    const {
+      WALLET_NETWORK_IDS,
+      enabledWalletNetworks,
+      hasWalletNetworks,
+      isWalletNetworkEnabled,
+      isWalletNetworkId,
+      walletNetworkAvailability,
+    } = await import('../index');
+    const networks: import('../index').WalletConfigNetworks = {
+      Bitcoin: true,
+      BitcoinMutinynet: false,
+      BitcoinTestnet4: false,
+      BitcoinRegtest: false,
+      Spark: false,
+      Lightning: true,
+      Ethereum: false,
+      Waystone: true,
+    };
+    const answer = { families: { bitcoin: true, spark: true, evm: true }, features: {}, networks };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const config = await useWalletApi('wallet-session').getConfig();
+    expect(config).toEqual(answer);
+    expect(hasWalletNetworks(config)).toBe(true);
+    const availability: import('../index').WalletNetworkAvailability = walletNetworkAvailability(config);
+    expect(availability).toEqual(networks);
+    const enabled: import('../index').WalletNetworkId[] = enabledWalletNetworks(config);
+    expect(enabled).toEqual(['Bitcoin', 'Lightning', 'Waystone']);
+    expect(isWalletNetworkEnabled(config, 'Spark')).toBe(false);
+    expect(isWalletNetworkId('Waystone')).toBe(true);
+    expect(WALLET_NETWORK_IDS).toHaveLength(8);
+
+    // An older wallet-api: no table, no network.
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ families: answer.families }) });
+    const older = await useWalletApi('wallet-session').getConfig();
+    expect(hasWalletNetworks(older)).toBe(false);
+    expect(enabledWalletNetworks(older)).toEqual([]);
+  });
+
   it('sends the wallet session, never the customer session', async () => {
     await useWalletApi('wallet-session').getBitcoinAccount('BitcoinRegtest', { addresses: ['bcrt1q…'] });
     let [url, init] = lastCall();

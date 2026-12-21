@@ -45,6 +45,7 @@ import {
   type PrepareLimits,
 } from './live-core';
 import type { WaystoneLiveAccount, WaystoneLiveErrorCode, WaystoneLiveSendRequest } from './live-wallet';
+import { isWaystoneOffered } from './availability';
 
 /**
  * The wallet's stable Waystone identity on the shared DEV network, DFX test network v2: one key type only,
@@ -205,7 +206,7 @@ function checkOptions(options: WaystoneTripleWalletOptions): void {
   if (!isWalletEnv(env) || !WAYSTONE_TRIPLE_ENVS.includes(env) || !isRegtestAllowed(env, options.regtestEnvs)) {
     throw tripleError('waystone-triple-unavailable');
   }
-  if (!isWalletFeatureEnabled(options.config, 'waystoneRegtest')) throw tripleError('waystone-feature-disabled');
+  if (!isWaystoneOffered(options.config)) throw tripleError('waystone-feature-disabled');
   // No other key type, not even through an untyped option.
   const keyType = (options as { keyType?: unknown }).keyType;
   if (keyType !== undefined && keyType !== WAYSTONE_TRIPLE_KEY_TYPE) throw tripleError('waystone-triple-key-type');

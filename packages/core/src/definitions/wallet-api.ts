@@ -724,6 +724,43 @@ export type WalletFeatureName =
  */
 export type WalletFeatures = Partial<Record<WalletFeatureName, boolean>>;
 
+/**
+ * The user-facing networks of wallet-api's wallet registry, by their exact identifiers. Each has its own switch in
+ * wallet-api's configuration; Spark and Lightning are separate networks although they share infrastructure, and
+ * Waystone is its own chain, not `BitcoinRegtest`.
+ */
+export type WalletNetworkId =
+  | 'Bitcoin'
+  | 'BitcoinMutinynet'
+  | 'BitcoinTestnet4'
+  | 'BitcoinRegtest'
+  | 'Spark'
+  | 'Lightning'
+  | 'Ethereum'
+  | 'Waystone';
+
+/** Every {@link WalletNetworkId}, in the order of the registry. */
+export const WALLET_NETWORK_IDS: readonly WalletNetworkId[] = Object.freeze([
+  'Bitcoin',
+  'BitcoinMutinynet',
+  'BitcoinTestnet4',
+  'BitcoinRegtest',
+  'Spark',
+  'Lightning',
+  'Ethereum',
+  'Waystone',
+] as const);
+
+/**
+ * `networks` of `GET /wallet/config` as it comes on the wire: every network of the registry with its effective
+ * availability. Read it only through {@link isWalletNetworkEnabled} and its companions, which grant a network only for an
+ * own entry that is exactly `true`.
+ */
+export type WalletConfigNetworks = Partial<Record<WalletNetworkId, boolean>>;
+
+/** The availability of every {@link WalletNetworkId}, as {@link walletNetworkAvailability} reads it. */
+export type WalletNetworkAvailability = Readonly<Record<WalletNetworkId, boolean>>;
+
 /** `GET /wallet/config` (public). */
 export interface WalletConfig {
   families: WalletFamilies;
@@ -732,11 +769,58 @@ export interface WalletConfig {
    * wallet-api. The app shows a feature only while its switch is `true` (`isWalletFeatureEnabled`).
    */
   features?: WalletFeatures;
+  /**
+   * The effective availability of each wallet network, computed by wallet-api, the only authority on it. Absent from an
+   * older wallet-api. Read it with {@link isWalletNetworkEnabled}: a missing, malformed, unknown or `false` entry, and a
+   * missing table, grant no network.
+   */
+  networks?: WalletConfigNetworks;
 }
 
 /** Whether `config` reports `feature` switched on; an absent switch or `features` counts as off. */
 export function isWalletFeatureEnabled(config: WalletConfig | undefined, feature: WalletFeatureName): boolean {
   return config?.features?.[feature] === true;
+}
+
+/** Whether `value` is one of {@link WALLET_NETWORK_IDS}. */
+export function isWalletNetworkId(value: unknown): value is WalletNetworkId {
+  return typeof value === 'string' && (WALLET_NETWORK_IDS as readonly string[]).includes(value);
+}
+
+/** The own data property `key` of `value` when `value` is a plain object (no array, no null); inherited keys never count. */
+function ownValue(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  return Object.getOwnPropertyDescriptor(value, key)?.value;
+}
+
+/**
+ * Whether `config` carries a `networks` table at all (an own entry that is not `undefined`), also a malformed one. An
+ * older wallet-api sends none; then the packages keep their behaviour of before the table, and
+ * {@link isWalletNetworkEnabled} still grants nothing. With a table, it alone decides which network is available.
+ */
+export function hasWalletNetworks(config: WalletConfig | undefined): boolean {
+  return ownValue(config, 'networks') !== undefined;
+}
+
+/**
+ * Whether wallet-api reports `network` available in `config`: only an own entry of a known network in a plain-object
+ * `networks` table that is exactly `true`. A missing config or table (an older wallet-api), a malformed table, an
+ * unknown network, an inherited, missing or non-boolean entry, and `false` all count as off.
+ */
+export function isWalletNetworkEnabled(config: WalletConfig | undefined, network: WalletNetworkId): boolean {
+  return isWalletNetworkId(network) && ownValue(ownValue(config, 'networks'), network) === true;
+}
+
+/** The availability of every network of {@link WALLET_NETWORK_IDS} in `config`, each as {@link isWalletNetworkEnabled}. */
+export function walletNetworkAvailability(config: WalletConfig | undefined): WalletNetworkAvailability {
+  const availability = {} as Record<WalletNetworkId, boolean>;
+  for (const network of WALLET_NETWORK_IDS) availability[network] = isWalletNetworkEnabled(config, network);
+  return Object.freeze(availability);
+}
+
+/** The networks `config` reports available, in the order of {@link WALLET_NETWORK_IDS}; empty without a table. */
+export function enabledWalletNetworks(config: WalletConfig | undefined): WalletNetworkId[] {
+  return WALLET_NETWORK_IDS.filter((network) => isWalletNetworkEnabled(config, network));
 }
 
 // --- Wallet settings (switch `walletSettings`) ----------------------------------------------------------------

@@ -4,6 +4,7 @@ import type {
   WalletChainId,
   WalletCredential,
   WalletFamilies,
+  WalletNetworkAvailability,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
   WalletBitcoinBlockchain,
@@ -14,10 +15,10 @@ import type {
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
-import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
+import { ApiException, hasWalletNetworks, isWalletFeatureDisabled, walletNetworkAvailability } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
+import { WALLET_API_BITCOIN_BLOCKCHAINS, bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
 import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
@@ -69,6 +70,11 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
    */
   credentialId: string;
   families: WalletFamilies;
+  /**
+   * The availability of every wallet network that `GET /wallet/config` reports (`walletNetworkAvailability`); absent
+   * when wallet-api sends no `networks` table (an older wallet-api).
+   */
+  networks?: WalletNetworkAvailability;
   keys?: KeyRing;
   state: WalletState;
   /** The addresses wallet-api holds for the account after the flow. */
@@ -106,9 +112,17 @@ export interface RecoveryExport {
  * families `GET /wallet/config` turns on are registered: with Bitcoin only, neither an EVM nor a Spark address or
  * proof is sent. A disabled family is derived only to check a stored address of it against the seed: on login,
  * on a recovered registration and in `syncAddresses`, and only when wallet-api holds an address of that family.
+ *
+ * When `GET /wallet/config` carries a `networks` table, an address is registered only while the network it belongs to
+ * is exactly `true` there, besides its family: the Bitcoin address of a ring only on the wallet-api network of that
+ * ring's own `bitcoinNetwork` (`Bitcoin`, `BitcoinMutinynet`, `BitcoinTestnet4` or `BitcoinRegtest`; another network of
+ * the family being on does not count), the EVM address only on `Ethereum`, the Spark identity on `Spark` or
+ * `Lightning` (the Lightning address of the wallet lives on that identity). Nothing falls back to another network. With
+ * only `Waystone` on, no address is written and the sign-in still opens the wallet. Without the table (an older
+ * wallet-api) the families alone decide, as before.
  */
 export class WalletApiAuth {
-  private familiesRequest?: Promise<WalletFamilies>;
+  private configRequest?: Promise<WalletAvailability>;
 
   constructor(private readonly deps: WalletApiAuthDeps) {}
 
@@ -118,15 +132,33 @@ export class WalletApiAuth {
   }
 
   /** The families of `GET /wallet/config`, loaded once; a failed load is retried on the next call. */
-  families(refresh = false): Promise<WalletFamilies> {
-    if (refresh || !this.familiesRequest) {
-      const request = this.deps.api.config().then((config) => normalizeFamilies(config?.families));
+  async families(refresh = false): Promise<WalletFamilies> {
+    return (await this.availability(refresh)).families;
+  }
+
+  /**
+   * The availability of every wallet network of `GET /wallet/config` (`walletNetworkAvailability` of
+   * `@dfx.swiss/core`), loaded once with {@link families}; undefined when wallet-api sends no `networks` table.
+   */
+  async networks(refresh = false): Promise<WalletNetworkAvailability | undefined> {
+    return (await this.availability(refresh)).networks;
+  }
+
+  /** One request of `GET /wallet/config` for families and networks; a failed load is retried on the next call. */
+  private availability(refresh: boolean): Promise<WalletAvailability> {
+    if (refresh || !this.configRequest) {
+      const request = this.deps.api.config().then(
+        (config): WalletAvailability => ({
+          families: normalizeFamilies(config?.families),
+          ...(hasWalletNetworks(config) ? { networks: walletNetworkAvailability(config) } : {}),
+        }),
+      );
       request.catch(() => {
-        if (this.familiesRequest === request) this.familiesRequest = undefined;
+        if (this.configRequest === request) this.configRequest = undefined;
       });
-      this.familiesRequest = request;
+      this.configRequest = request;
     }
-    return this.familiesRequest;
+    return this.configRequest;
   }
 
   /**
@@ -148,7 +180,11 @@ export class WalletApiAuth {
   async register(params?: { walletName?: string; allowPassword?: boolean }): Promise<WalletApiAuthResult> {
     const walletName = params?.walletName === undefined ? undefined : normalizeWalletName(params.walletName);
     // In parallel: the WebAuthn call must still run inside the user gesture's activation window.
-    const [families, options] = await Promise.all([this.families(), this.deps.api.registerBegin()]);
+    const [{ families, networks }, options] = await Promise.all([
+      this.availability(false),
+      this.deps.api.registerBegin(),
+    ]);
+    const reported = networks ? { networks } : {};
     this.checkRpId(options.rpId);
     if (options.rp?.id !== undefined) this.checkRpId(options.rp.id);
 
@@ -187,7 +223,9 @@ export class WalletApiAuth {
 
     const credentialId = base64UrlEncode(created.credentialId);
     // A password account: no seed on this device yet; the caller sets it up with PasswordWallet.create.
-    if (created.prfOutput === undefined) return { ...session, credentialId, families, state: 'locked', addresses: [] };
+    if (created.prfOutput === undefined) {
+      return { ...session, credentialId, families, ...reported, state: 'locked', addresses: [] };
+    }
 
     const keys = this.keysFromPrf(created.prfOutput);
     const slotKey = await this.slotKeyOf(created.prfSecond, session.accountId, created.credentialId);
@@ -197,12 +235,22 @@ export class WalletApiAuth {
     if (recovered) {
       stored = await this.deps.api.addresses(session.token);
       if (this.foreignAddress(stored, keys)) {
-        return { ...session, credentialId, families, keys, state: 'seed-mismatch', addresses: stored };
+        return { ...session, credentialId, families, ...reported, keys, state: 'seed-mismatch', addresses: stored };
       }
     }
-    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
+    const registrable = registrableFamilies(families, networks, keys.bitcoinNetwork);
+    const sync = await this.trySync(session.token, keys, registrable, stored, session.accountId);
     this.cacheCredential(created.credentialId, keys, families);
-    return { ...session, credentialId, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
+    return {
+      ...session,
+      credentialId,
+      families,
+      ...reported,
+      keys,
+      state: 'unlocked',
+      ...sync,
+      ...(slotKey ? { slotKey } : {}),
+    };
   }
 
   /**
@@ -218,20 +266,26 @@ export class WalletApiAuth {
    * or cached. 403 `WalletFeatureDisabled` or 404 from that route means a `prf` account.
    */
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
-    const familiesRequest = this.families();
-    familiesRequest.catch(() => undefined);
+    const availabilityRequest = this.availability(false);
+    availabilityRequest.catch(() => undefined);
     const { session: answer, assertion } = await this.authenticate(credentialId, false, true);
-    const session = { ...answer, credentialId: base64UrlEncode(assertion.credentialId) };
-    let families: WalletFamilies;
+    let availability: WalletAvailability;
     try {
-      families = await familiesRequest;
+      availability = await availabilityRequest;
     } catch (error) {
       wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw error;
     }
+    const { families, networks } = availability;
+    const session = {
+      ...answer,
+      credentialId: base64UrlEncode(assertion.credentialId),
+      families,
+      ...(networks ? { networks } : {}),
+    };
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
-      return { ...session, families, state: 'locked', addresses: [] };
+      return { ...session, state: 'locked', addresses: [] };
     }
     // A passkey may give PRF output in one browser and none in another: a password account stays locked whatever
     // this assertion gave, so no seed of the PRF output is derived, registered or cached for it.
@@ -244,18 +298,19 @@ export class WalletApiAuth {
     }
     if (password) {
       wipeBytes(assertion.prfOutput, assertion.prfSecond);
-      return { ...session, families, state: 'locked', addresses: [] };
+      return { ...session, state: 'locked', addresses: [] };
     }
 
     const keys = this.keysFromPrf(assertion.prfOutput);
     const slotKey = await this.slotKeyOf(assertion.prfSecond, session.accountId, assertion.credentialId);
     const stored = await this.deps.api.addresses(session.token);
     if (this.foreignAddress(stored, keys)) {
-      return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
+      return { ...session, keys, state: 'seed-mismatch', addresses: stored };
     }
-    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
+    const registrable = registrableFamilies(families, networks, keys.bitcoinNetwork);
+    const sync = await this.trySync(session.token, keys, registrable, stored, session.accountId);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
-    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
+    return { ...session, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -294,6 +349,10 @@ export class WalletApiAuth {
    * `accountId` is the wallet account of the session (`accountId` of the login or registration answer); a Spark
    * address is stored only with it, because the proof of the Spark identity names the account
    * (`spark-account-missing` otherwise). Without the spark family it is not used.
+   *
+   * With a `networks` table in `GET /wallet/config`, each address also needs its own network there (see the class): the
+   * Bitcoin address is the one of `keys.bitcoinNetwork` (also a ring of `KeyRing.withBitcoinNetwork`) and is registered
+   * only while exactly that network is `true`.
    */
   async syncAddresses(
     token: string,
@@ -301,14 +360,15 @@ export class WalletApiAuth {
     families?: WalletFamilies,
     accountId?: string,
   ): Promise<WalletAddress[]> {
-    const configured = await this.families();
-    const enabled: WalletFamilies = families
+    const { families: configured, networks } = await this.availability(false);
+    const narrowed: WalletFamilies = families
       ? {
           bitcoin: configured.bitcoin && families.bitcoin === true,
           spark: configured.spark && families.spark === true,
           evm: configured.evm && families.evm === true,
         }
       : configured;
+    const enabled = registrableFamilies(narrowed, networks, keys.bitcoinNetwork);
     const current = await this.deps.api.addresses(token);
     if (this.foreignAddress(current, keys)) {
       throw new WalletError('seed-mismatch', 'wallet-api holds an address of another seed for this account');
@@ -826,8 +886,32 @@ export class WalletApiAuth {
   }
 }
 
+/** The families and, from a wallet-api that sends the table, the networks of one `GET /wallet/config`. */
+interface WalletAvailability {
+  families: WalletFamilies;
+  networks?: WalletNetworkAvailability;
+}
+
 function normalizeFamilies(families: Partial<WalletFamilies> | undefined): WalletFamilies {
   return { bitcoin: families?.bitcoin === true, spark: families?.spark === true, evm: families?.evm === true };
+}
+
+/**
+ * The families whose address of a ring on `bitcoinNetwork` may be registered: `families` as they are without a networks
+ * table; with one, each family also needs the network of its address to be on (Bitcoin: the wallet-api network of
+ * exactly `bitcoinNetwork`; EVM: `Ethereum`; Spark: `Spark` or `Lightning`, which both use the Spark identity).
+ */
+function registrableFamilies(
+  families: WalletFamilies,
+  networks: WalletNetworkAvailability | undefined,
+  bitcoinNetwork: BitcoinNetwork,
+): WalletFamilies {
+  if (!networks) return families;
+  return {
+    bitcoin: families.bitcoin && networks[WALLET_API_BITCOIN_BLOCKCHAINS[bitcoinNetwork]] === true,
+    spark: families.spark && (networks.Spark === true || networks.Lightning === true),
+    evm: families.evm && networks.Ethereum === true,
+  };
 }
 
 /**
