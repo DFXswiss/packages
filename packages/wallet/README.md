@@ -107,7 +107,7 @@ unchanged:
   `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
 - **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
   host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; only a public name
-  over https on the default port, the callback only on the origin of the pay request).
+  over https on the default port, for the pay request and for its callback, which may be on another such host).
 
 Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
 package that pays exactly the invoice it checked. Details:
@@ -1307,9 +1307,11 @@ invoice itself, and that fetch is the invoice that is paid; wallet-api neither r
    (`sparkLnurlPayRequestUrl`: a Lightning address as `https://<domain>/.well-known/lnurlp/<user>` (LUD-16), an LNURL,
    an `lnurlp://` URI as https, a link or BIP-21 URI with one of them in `lightning`), asks only a server of
    `sparkLnurlServerHost` (https, the default port, no user info, a public name: no IP literal, not `localhost`, no
-   local suffix), and requires a pay request (`tag` `payRequest`) with its callback on the same origin (LUD-06 allows
-   any callback URL; the device keeps the conservative rule), metadata with exactly one `text/plain` entry, and a range
-   of at least one whole sat. The app shows its description, host, address and `minSats`..`maxSats`.
+   local suffix), and requires a pay request (`tag` `payRequest`) whose callback passes the same `sparkLnurlServerHost`
+   rule, on the pay request's origin or on another host (LUD-06 allows any callback URL, and Wallet of Satoshi answers
+   on `walletofsatoshi.com` with a callback on `livingroomofsatoshi.com`; owner decision of 21.12.; a local host of
+   `loc` only on the pay request's own origin), metadata with exactly one `text/plain` entry, and a range of at least
+   one whole sat. The app shows its description, host, address and `minSats`..`maxSats`.
 2. The user enters the amount; `fetchSparkLnurlInvoice(payRequest, amountSats, { get }, { env, network })` asks the
    callback with only that amount (no comment, no payer data) and checks the invoice at once
    (`checkSparkLnurlInvoice`): a BOLT11 invoice of the session's network, for exactly the amount, with a description

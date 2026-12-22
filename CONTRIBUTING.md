@@ -155,7 +155,7 @@ unchanged:
   `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
 - **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
   host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; only a public name
-  over https on the default port, the callback only on the origin of the pay request).
+  over https on the default port, for the pay request and for its callback, which may be on another such host).
 
 Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
 package that pays exactly the invoice it checked. Details:

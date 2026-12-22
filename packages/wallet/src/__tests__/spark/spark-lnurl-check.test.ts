@@ -608,11 +608,88 @@ describe('the reversed flow of a third-party server (D2): the device fetches the
     }
   });
 
-  it('refuses an answer that is no pay request of one whole sat at least, with its callback on its own origin', async () => {
+  // Callbacks the device never asks, on the pay request's origin or another one.
+  const REFUSED_CALLBACKS = [
+    'http://pay.example.com/cb',
+    'http://callback.example.org/cb',
+    'https://203.0.113.7/cb',
+    'https://[2001:db8::1]/cb',
+    'https://localhost/cb',
+    'http://localhost:3000/cb',
+    'https://127.0.0.1/cb',
+    'https://printer.local/cb',
+    'https://svc.internal/cb',
+    'https://intranet/cb',
+    'https://callback.example.org:8443/cb',
+    'https://u:p@callback.example.org/cb',
+    'https://u@callback.example.org/cb',
+  ];
+
+  it('accepts a callback on another public https host and fetches the invoice from that host', async () => {
+    // As Wallet of Satoshi: the pay request on one name, its callback on another (LUD-06 allows it).
+    const FOREIGN_CALLBACK = 'https://callback.example.org/api/v1/lnurl/payreq/0b9f2c?k=1';
+    const answers = jest.fn(async (url: string) =>
+      url.startsWith('https://callback.example.org/')
+        ? { pr: lnurlInvoice() }
+        : payRequestAnswer({ callback: FOREIGN_CALLBACK }),
+    );
+    const payRequest = await fetchSparkLnurlPayRequest(ADDRESS, { get: answers }, 'prd');
+    expect([payRequest.callback, payRequest.host, payRequest.link]).toEqual([
+      FOREIGN_CALLBACK,
+      'pay.example.com',
+      PAY_URL,
+    ]);
+    expect(await fetchSparkLnurlInvoice(payRequest, SATS, { get: answers }, options)).toEqual(fetched());
+    expect(answers.mock.calls).toEqual([[PAY_URL], [`${FOREIGN_CALLBACK}&amount=${SATS * 1000}`]]);
+    // Every invoice check stays: another amount or metadata from the other host is refused as before.
+    for (const [pr, expected] of [
+      [lnurlInvoice({ sats: SATS + 1 }), 'lnurl-amount'],
+      [lnurlInvoice({ metadata: '[["text/plain","Evil Shop"]]' }), 'lnurl-description'],
+      [lnurlInvoice({ prefix: `lnbcrt${SATS * 10}n` }), 'lnurl-network'],
+    ] as const) {
+      const get = jest.fn(async () => ({ pr }));
+      expect(await asyncMismatchOf(() => fetchSparkLnurlInvoice(payRequest, SATS, { get }, options))).toBe(expected);
+    }
+  });
+
+  it('refuses a callback on http, an IP, a local or non-public name, another port or with user info', async () => {
+    for (const callback of REFUSED_CALLBACKS) {
+      expect([
+        callback,
+        await asyncMismatchOf(() =>
+          fetchSparkLnurlPayRequest(ADDRESS, { get: server(payRequestAnswer({ callback })) }, 'prd'),
+        ),
+      ]).toEqual([callback, 'lnurl-offer']);
+    }
+  });
+
+  it('keeps a local callback of loc on the origin of the pay request only', async () => {
+    const LOCAL_PAY = 'http://localhost:3000/v1/lnurlp/pl_1';
+    const local = (callback: string) =>
+      jest.fn(async (url: string) => (url === LOCAL_PAY ? payRequestAnswer({ callback }) : { pr: lnurlInvoice() }));
+    const same = await fetchSparkLnurlPayRequest(
+      LOCAL_PAY,
+      { get: local('http://localhost:3000/v1/lnurlp/cb/pl_1') },
+      'loc',
+    );
+    expect(same.callback).toBe('http://localhost:3000/v1/lnurlp/cb/pl_1');
+    for (const callback of ['http://127.0.0.1:3000/v1/lnurlp/cb/pl_1', 'http://localhost:4000/cb']) {
+      expect(await asyncMismatchOf(() => fetchSparkLnurlPayRequest(LOCAL_PAY, { get: local(callback) }, 'loc'))).toBe(
+        'lnurl-offer',
+      );
+    }
+    // A public pay request never names a local callback, in no environment.
+    for (const env of ['loc', 'prd'] as const) {
+      const get = server(payRequestAnswer({ callback: 'http://localhost:3000/cb' }));
+      expect(await asyncMismatchOf(() => fetchSparkLnurlPayRequest(ADDRESS, { get }, env))).toBe('lnurl-offer');
+    }
+  });
+
+  it('refuses an answer that is no pay request of one whole sat at least, with a callback the device asks', async () => {
     for (const answer of [
       payRequestAnswer({ tag: 'withdrawRequest' }),
-      payRequestAnswer({ callback: 'https://evil.example/cb' }),
       payRequestAnswer({ callback: 'http://pay.example.com/cb' }),
+      payRequestAnswer({ callback: 'https://127.0.0.1/cb' }),
       payRequestAnswer({ callback: 'https://u:p@pay.example.com/cb' }),
       payRequestAnswer({ callback: 'not a url' }),
       payRequestAnswer({ callback: 7 }),
@@ -669,10 +746,23 @@ describe('the reversed flow of a third-party server (D2): the device fetches the
       );
       expect(get).not.toHaveBeenCalled();
     }
-    const moved = { ...payRequest, callback: 'https://evil.example/cb' };
-    const get = server();
-    expect(await asyncMismatchOf(() => fetchSparkLnurlInvoice(moved, SATS, { get }, options))).toBe('lnurl-offer');
-    expect(get).not.toHaveBeenCalled();
+    // A pay request handed back with a callback the device never asks: refused before any request.
+    for (const callback of [...REFUSED_CALLBACKS, 'not a url']) {
+      const moved = { ...payRequest, callback };
+      const get = server();
+      expect([callback, await asyncMismatchOf(() => fetchSparkLnurlInvoice(moved, SATS, { get }, options))]).toEqual([
+        callback,
+        'lnurl-offer',
+      ]);
+      expect(get).not.toHaveBeenCalled();
+    }
+    for (const link of ['http://pay.example.com/.well-known/lnurlp/alice', 'https://10.0.0.1/x', 'not a url']) {
+      const get = server();
+      expect(await asyncMismatchOf(() => fetchSparkLnurlInvoice({ ...payRequest, link }, SATS, { get }, options))).toBe(
+        'lnurl-offer',
+      );
+      expect(get).not.toHaveBeenCalled();
+    }
   });
 
   // The dishonest server of the scanned address: another amount, other metadata, another network, no invoice.
