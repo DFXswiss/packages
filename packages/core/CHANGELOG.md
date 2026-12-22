@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.2...@dfx.swiss/core@2.0.0-beta.3) (2026-12-22)
+
+### Features
+
+- **core:** sell address check result Pending ([#373](https://github.com/DFXswiss/packages/issues/373)) ([b64a8db](https://github.com/DFXswiss/packages/commit/b64a8db36c7bf9e96a994d4def58a217fc47eaf2))
+
 # [2.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.1...@dfx.swiss/core@2.0.0-beta.2) (2026-12-21)
 
 **Note:** Version bump only for package @dfx.swiss/core
