@@ -253,7 +253,8 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
    * the user's yes, before a confirmed leaf swap and again before the signature, the DFX API of the package's own list
    * for `env` for the invoice of the scanned link itself (`scanned` of the send request), and signs only exactly that
    * invoice. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
-   * is fetched from the scanned server with `fetchSparkLnurlInvoice` and sent as `lnurlInvoice` (D2), which needs no
+   * is fetched from the callback of the scanned server's pay request (that host or another public one) with
+   * `fetchSparkLnurlInvoice` and sent as `lnurlInvoice` (D2), which needs no
    * direct check. This package never makes the request: `get` is the app's (its `fetch`).
    * Required for every send of a lookup: without `get` it is refused with `spark-lnurl-unreachable` before the send is
    * created.

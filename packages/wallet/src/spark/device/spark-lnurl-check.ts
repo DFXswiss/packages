@@ -537,7 +537,10 @@ export interface SparkLnurlPayRequest {
   description: string;
   minSats: number;
   maxSats: number;
-  /** The callback: a public https server the device asks itself, on the pay request's origin or another one. */
+  /**
+   * The callback: a host {@link sparkLnurlServerHost} accepts, on the pay request's origin or another one; a local host
+   * of `loc` only on the pay request's own origin ({@link acceptedCallback}).
+   */
   callback: string;
 }
 
@@ -547,8 +550,9 @@ export type SparkLnurlInvoiceCheck = Omit<SparkLnurlCheck, 'offer'>;
 /**
  * Fetches the pay request of a scanned Lightning address or LNURL-pay from the scanned server itself (owner decision
  * D2): the URL comes from the scanned text, never from a server; the server must be a public https name
- * ({@link sparkLnurlServerHost}); the answer must be a pay request whose callback is such a server too (on the same
- * origin or another host, LUD-06; {@link acceptedCallback}), metadata with exactly one `text/plain` entry, and a range
+ * ({@link sparkLnurlServerHost}); the answer must be a pay request whose callback is a host {@link sparkLnurlServerHost}
+ * accepts too (on the same origin or another host, LUD-06; a local host of `loc` only on the same origin;
+ * {@link acceptedCallback}), metadata with exactly one `text/plain` entry, and a range
  * of at least one whole sat. Throws `lnurl-offer` for a scanned text it does
  * not read or a server or answer it does not accept, and {@link SparkLnurlUnreachableError} when no answer came.
  */

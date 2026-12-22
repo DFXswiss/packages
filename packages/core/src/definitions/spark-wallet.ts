@@ -75,7 +75,8 @@ export interface SparkWalletSendRequest {
   amountFromCode?: boolean;
   /**
    * Instead of `destination` and `lookupId`: the invoice of a Lightning address or an LNURL-pay of a third-party server
-   * that the device fetched itself from the scanned server (owner decision D2; `fetchSparkLnurlInvoice` of
+   * that the device fetched itself from the callback of the scanned server's pay request, on that host or another
+   * public one (owner decision D2; `fetchSparkLnurlInvoice` of
    * `@dfx.swiss/wallet`). The device checks it again (amount, description hash of `metadata`, network, expiry), hands
    * exactly `bolt11` to wallet-api, and signs only a package that pays it. No amount is given with it.
    */

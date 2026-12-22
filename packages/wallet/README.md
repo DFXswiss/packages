@@ -106,8 +106,9 @@ unchanged:
   its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
   `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
 - **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
-  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; only a public name
-  over https on the default port, for the pay request and for its callback, which may be on another such host).
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; extended on 21.12.:
+  the pay request comes from the scanned host, the invoice from its callback, which may be on another host; only a
+  public name over https on the default port for both).
 
 Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
 package that pays exactly the invoice it checked. Details:
@@ -1343,10 +1344,11 @@ accepted limit; wallet-api itself sends no request there.
 
 **Scanning contacts the third-party server before the confirmation.** For a Lightning address or
 an LNURL-pay of another server (D2) the device asks the scanned server for its pay request as soon as the code is
-scanned, before the user confirms anything, and for the invoice once the amount is entered, as other LNURL wallets do.
-That server therefore learns that someone scanned its code, and when: the IP address of the device, the time, and the
-browser's usual request headers (no cookies, no login, no payer data, no amount before it is entered). The user does
-not choose the server beyond scanning its code. The name-based host filter (`sparkLnurlServerHost`, above) is the only
+scanned, before the user confirms anything, and its callback for the invoice once the amount is entered, as other
+LNURL wallets do. The callback may be on the scanned host or on another host the pay request names (any that
+`sparkLnurlServerHost` accepts). The scanned server therefore learns that someone scanned its code, and when: the IP
+address of the device, the time, and the browser's usual request headers (no cookies, no login, no payer data); the
+callback host learns the same and the amount. The user does not choose either server beyond scanning the code. The name-based host filter (`sparkLnurlServerHost`, above) is the only
 filter before that request: it refuses IP literals, `localhost`, local suffixes and other ports, but not a public name
 that resolves to a private address, and it does not judge whether the server is honest; only the checks of the invoice
 do (amount, description hash, network, expiry).
