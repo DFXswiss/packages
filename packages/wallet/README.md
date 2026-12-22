@@ -197,6 +197,16 @@ seed, and only as ciphertext (section "Imported seeds").
   another key ring; after a pause
   with the same key ring a send that waits for the user goes on, and the user's yes binds it then. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
   `disconnect()` when the wallet locks; otherwise the session notices the wiped key ring at its next round.
+- **Parallel public keys:** the requests of one poll are handled in the order they arrive, one at a time, except the
+  public keys of leaves (`getPublicKeyForLeaf` of the Spark signer, in every job but `address`): they are answered
+  beside the others, at most `SPARK_PARALLEL_KEY_ANSWERS` (4) at once, and no other request waits for them. Such a
+  request reads only the binding of its job; it changes no claim, hash, held leaf, binding or signer state, so its
+  answer and the decisions of the other requests do not depend on each other. Each gets every check of the loop
+  (arguments, job binding, expiry, answers too large before, closed requests), and right before its answer is sent
+  the session checks that it still runs: after `disconnect`, a new `connect` or a stop nothing is sent, and after a
+  lock the request is refused with `locked`. The round ends only when all its key answers have ended. A key answer
+  that failed ends the round like any failed answer, after the other key answers: no further request is handled in
+  that round, the session is announced again, and what was not answered comes again with the next poll.
 - **Policy (spike 6.2):** every sign request names the job of the sync service that caused it. The device signs
   `signAuthenticationChallenge` only for job `session` and only for a login challenge of this identity
   ([Login challenge rule](#login-challenge-rule)), `prepareClaim` only for `claim` and for a `send` the user
