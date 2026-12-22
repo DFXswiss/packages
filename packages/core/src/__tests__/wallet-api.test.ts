@@ -34,9 +34,14 @@ import {
   type WalletSparkSendKind as PublicWalletSparkSendKind,
   type WalletSparkNetwork as PublicWalletSparkNetwork,
   type WalletRevokeFinishRequest as PublicWalletRevokeFinishRequest,
+  type WalletSparkIdentityChallenge as PublicWalletSparkIdentityChallenge,
+  type WalletSparkIdentityChallengeRequest as PublicWalletSparkIdentityChallengeRequest,
+  type WalletSparkIdentityProof as PublicWalletSparkIdentityProof,
+  type WalletSparkIdentityPurpose as PublicWalletSparkIdentityPurpose,
   type WalletSparkJob as PublicWalletSparkJob,
   type WalletSparkLightningAddress as PublicWalletSparkLightningAddress,
   type WalletSparkSignRequest as PublicWalletSparkSignRequest,
+  type WalletUpsertAddressRequest as PublicWalletUpsertAddressRequest,
 } from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
@@ -730,12 +735,24 @@ describe('walletApiRefusal', () => {
 describe('WalletApi Spark', () => {
   const ID = '0193002d-0000-7000-8000-000000000042';
 
-  it('uses the wallet-api Spark routes with the wallet session', async () => {
-    const mock = createMockHttpClient({});
-    const api = new WalletApi(mock);
+  // Through the package root only (CONTRIBUTING.md, "Adding or changing an API call"): a missing export of the client
+  // or of one of the Spark identity types fails this test.
+  it('asks the Spark identity challenge and sends the address proof, both from the package root', async () => {
+    const answer: PublicWalletSparkIdentityChallenge = {
+      purpose: 'address',
+      identityPublicKey: '02ab',
+      challenge: 'ab',
+      message: 'DFX wallet: prove Spark identity',
+      expiresAt: '2026-12-19T00:02:00.000Z',
+    };
+    const mock = createMockHttpClient(answer);
+    const api = new PublicWalletApi(mock);
     api.setSessionToken('stored');
 
-    await api.sparkIdentityChallenge({ identityPublicKey: '02ab', purpose: 'address' });
+    const purpose: PublicWalletSparkIdentityPurpose = 'address';
+    const request: PublicWalletSparkIdentityChallengeRequest = { identityPublicKey: '02ab', purpose };
+    const challenge: PublicWalletSparkIdentityChallenge = await api.sparkIdentityChallenge(request);
+    expect(challenge).toEqual(answer);
     expect(lastCall(mock)).toEqual({
       url: 'wallet/spark/identity-challenge',
       method: 'POST',
@@ -743,11 +760,21 @@ describe('WalletApi Spark', () => {
       token: 'stored',
     });
     // A Spark address carries the proof in the body of PUT /wallet/addresses; other chains send neither field.
-    await api.upsertAddress({ chain: 'spark', address: 'spark1x', challenge: 'ab', signature: 'cd' }, 't');
+    const proof: PublicWalletSparkIdentityProof = { challenge: challenge.challenge, signature: 'cd' };
+    const upsert: PublicWalletUpsertAddressRequest = { chain: 'spark', address: 'spark1x', ...proof };
+    await api.upsertAddress(upsert, 't');
     expect(lastCall(mock)).toMatchObject({
       method: 'PUT',
       data: { chain: 'spark', address: 'spark1x', challenge: 'ab', signature: 'cd' },
+      token: 't',
     });
+  });
+
+  it('uses the wallet-api Spark routes with the wallet session', async () => {
+    const mock = createMockHttpClient({});
+    const api = new WalletApi(mock);
+    api.setSessionToken('stored');
+
     await api.sparkStartSession({ identityPublicKey: '02ab' });
     expect(lastCall(mock)).toEqual({
       url: 'wallet/spark/session',
