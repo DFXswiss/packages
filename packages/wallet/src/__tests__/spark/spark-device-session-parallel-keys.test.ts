@@ -9,8 +9,22 @@
  * The tests run the real `SparkDeviceSession`; wallet-api and the SDK's signers are fakes.
  */
 import type { WalletSparkSignRequest } from '@dfx.swiss/core';
-import { SPARK_PARALLEL_KEY_ANSWERS } from '../../index';
-import { apiError, bytesOf, claimLeaf, claimRequest, contextOf, katKeys, ownLeafKey } from './fake-signers';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
+import { SPARK_DEFER_MS, SPARK_PARALLEL_KEY_ANSWERS } from '../../index';
+import type { SdkExternalSigners } from '../../spark/sdk-types';
+import { bytesToHex } from '../../util/bytes';
+import {
+  apiError,
+  bytesOf,
+  claimLeaf,
+  claimRequest,
+  contextOf,
+  fakeSigners,
+  KAT_MNEMONIC,
+  katKeys,
+  ownLeafKey,
+} from './fake-signers';
 import {
   CLAIM,
   flush,
@@ -242,6 +256,43 @@ describe('public keys of one poll are answered in parallel', () => {
   });
 });
 
+describe('the pause of a held-back request', () => {
+  it('is kept when a key answer of the same poll ends after it was set', async () => {
+    const harness = await startSession();
+    harness.api.sparkCreateSend.mockReturnValueOnce(new Promise(() => undefined));
+    void harness.session
+      .send(
+        {
+          destination: RECEIVER.address,
+          scanned: RECEIVER.address,
+          amountSats: 1005,
+          clientRequestId: SEND_1.clientRequestId,
+        },
+        () => true,
+      )
+      .catch(() => undefined);
+    await flush();
+    const key = keyRequest('leaf-1');
+    // A request of the send that is still being created: held back with `SPARK_DEFER_MS`.
+    const deferredRequest = signRequest({ ...sendJob('s-new'), method: 'prepareTransfer', request: { args: [{}] } });
+    const held = holdAnswers(harness, [key]);
+    await harness.deliver([key, deferredRequest]);
+    expect(held.size).toBe(1);
+
+    // The key answer ends after the held-back request set its pause.
+    held.get(key.id)?.resolve(undefined);
+    await flush();
+    expect(harness.outcome(key)).toBe('signed');
+    expect(harness.api.sparkSignRequests).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(SPARK_DEFER_MS - 1);
+    expect(harness.api.sparkSignRequests).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(harness.api.sparkSignRequests).toHaveBeenCalledTimes(2);
+    await harness.session.disconnect();
+  });
+});
+
 describe('a failed key answer', () => {
   it('loses none of the others, ends the round as a failed answer and retries as before', async () => {
     const harness = await startSession();
@@ -355,5 +406,68 @@ describe('the session ends while key answers run', () => {
     expect(harness.signers.sparkSigner.getPublicKeyForLeaf).toHaveBeenCalledTimes(SPARK_PARALLEL_KEY_ANSWERS);
     expect(harness.otherSigners.sparkSigner.getPublicKeyForLeaf).not.toHaveBeenCalled();
     await harness.session.disconnect();
+  });
+});
+
+// CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+describe.each([
+  ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+  ['a password session', () => KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+])('with %s', (_session, ring) => {
+  /** A session for the ring `keys`, whose fake signers have the identity of that ring; with the signers to watch. */
+  async function startFor(keys: KeyRing) {
+    const signers = fakeSigners(bytesToHex(keys.sparkIdentity().publicKey));
+    const loader = { load: jest.fn(async () => ({ defaultExternalSigners: (): SdkExternalSigners => signers })) };
+    const harness = await startSession({ keys, session: { loader } });
+    expect(harness.session.sessionState).toEqual({ status: 'running', attempt: 0 });
+    return { harness, signers };
+  }
+
+  it('answers the key requests of one poll in parallel, all of them', async () => {
+    const { harness, signers } = await startFor(ring());
+    const keys = ['leaf-1', 'leaf-2', 'leaf-3'].map((id) => keyRequest(id));
+    const held = holdAnswers(harness, keys);
+    await harness.deliver(keys);
+    expect(held.size).toBe(3);
+    held.forEach((answer) => answer.resolve(undefined));
+    await flush();
+    keys.forEach((key, i) => expect(harness.answerOf(key)).toEqual(bytesOf(ownLeafKey(`leaf-${i + 1}`))));
+    expect(signers.sparkSigner.getPublicKeyForLeaf).toHaveBeenCalledTimes(3);
+    await harness.session.disconnect();
+  });
+
+  it('refuses with locked what is answered after a lock', async () => {
+    const keys = ring();
+    const { harness, signers } = await startFor(keys);
+    const derived: ReturnType<typeof deferred<unknown>>[] = [];
+    signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(() => {
+      const key = deferred<unknown>();
+      derived.push(key);
+      return key.promise;
+    });
+    const requests = ['a', 'b'].map((id) => keyRequest(`leaf-${id}`));
+    await harness.deliver(requests);
+    keys.wipe();
+    derived.forEach((key) => key.resolve(bytesOf(ownLeafKey('leaf'))));
+    await flush();
+    expect(harness.api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    requests.forEach((request) => expect(harness.outcome(request)).toBe('refused: locked'));
+  });
+
+  it('sends nothing for the session of before after a disconnect', async () => {
+    const { harness, signers } = await startFor(ring());
+    const derived: ReturnType<typeof deferred<unknown>>[] = [];
+    signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(() => {
+      const key = deferred<unknown>();
+      derived.push(key);
+      return key.promise;
+    });
+    await harness.deliver([keyRequest('leaf-a'), keyRequest('leaf-b')]);
+    await harness.session.disconnect();
+    derived.forEach((key) => key.resolve(bytesOf(ownLeafKey('leaf'))));
+    await flush();
+    expect(harness.api.sparkAnswerSignRequest).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSignRequest).not.toHaveBeenCalled();
   });
 });

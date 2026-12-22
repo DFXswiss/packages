@@ -2273,11 +2273,14 @@ export class SparkDeviceSession implements SparkWalletSession {
             }
             if (isParallelKeyRequest(request)) {
               keyAnswers.add(async () => {
-                pause = Math.max(pause, await this.handleKey(request, signer, { alive, keys }));
+                // Read `pause` only after the await: another request may have raised it meanwhile.
+                const held = await this.handleKey(request, signer, { alive, keys });
+                pause = Math.max(pause, held);
               });
               continue;
             }
-            pause = Math.max(pause, await this.handle(request, signer));
+            const held = await this.handle(request, signer);
+            pause = Math.max(pause, held);
           }
         } finally {
           // The round ends only with its key answers, also when it failed: none is sent once the session is
