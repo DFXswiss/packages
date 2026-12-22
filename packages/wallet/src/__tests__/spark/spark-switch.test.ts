@@ -26,7 +26,7 @@ import * as wallet from '../../index';
 import { SparkDeviceSession, SparkDeviceState } from '../../spark/device/spark-device-session';
 import { SparkDeviceSigner } from '../../spark/device/spark-device-signer';
 import { WalletError } from '../../util/errors';
-import { fakeWalletApi, katKeys } from './fake-signers';
+import { FAKE_ACCOUNT_ID, fakeWalletApi, katKeys } from './fake-signers';
 
 type Spy = jest.Mock<never, unknown[]>;
 
@@ -148,7 +148,11 @@ describe('Spark switch, off', () => {
       const mnemonic = jest.spyOn(keys, 'mnemonic');
       const api = fakeWalletApi();
       // Default loader: the real path to the SDK.
-      const session = new SparkDeviceSession({ api, environment: visible, ...switches });
+      const session = new SparkDeviceSession({
+        api,
+        environment: visible,
+        ...switches,
+      });
       const states: SparkDeviceState[] = [];
       session.on('state', (state) => states.push(state));
 
@@ -177,7 +181,10 @@ describe('Spark switch, off', () => {
 
   it('a disabled session stays off after disconnect and a second connect', async () => {
     const api = fakeWalletApi();
-    const session = new SparkDeviceSession({ api, environment: visible });
+    const session = new SparkDeviceSession({
+      api,
+      environment: visible,
+    });
     await session.connect(katKeys());
     await session.disconnect();
     expect(session.sessionState).toEqual({ status: 'idle', attempt: 0 });
@@ -194,7 +201,12 @@ describe('Spark switch, control', () => {
   it('loads the SDK once Spark is switched on, so the checks above would see a load', async () => {
     const api = fakeWalletApi();
     api.sparkSignRequests.mockReturnValue(new Promise(() => undefined));
-    const session = new SparkDeviceSession({ enabled: true, api, environment: visible });
+    const session = new SparkDeviceSession({
+      enabled: true,
+      api,
+      environment: visible,
+      accountId: FAKE_ACCOUNT_ID,
+    });
     await session.connect(katKeys());
     for (let tick = 0; tick < 100 && api.sparkSignRequests.mock.calls.length === 0; tick++) {
       await new Promise((resolve) => setTimeout(resolve, 0));

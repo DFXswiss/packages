@@ -39,21 +39,21 @@ const NETWORK = btcSignerNetwork('regtest');
 
 /** A password session: the ring of the seed its password opens. */
 function passwordRing(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 }
 
 /** A PRF session: the ring derived from the PRF output of its passkey. */
 function prfRing(): KeyRing {
   return KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7)), {
     bitcoinNetwork: 'regtest',
-    env: 'stg',
+    env: 'loc',
   });
 }
 
 /** A P2WPKH address of someone else: the first receive address of another wallet. */
 const OTHER = KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(9)), {
   bitcoinNetwork: 'regtest',
-  env: 'stg',
+  env: 'loc',
 }).bitcoinAddress(0, 0).address;
 
 const receive = (ring: KeyRing, index: number) => ring.bitcoinAddress(0, index).address;
@@ -1183,7 +1183,7 @@ describe('verifyBitcoinSpeedUpPrepare: the replaced version must be signed by th
           signature,
           KeyRing.fromMnemonic(mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(9)), {
             bitcoinNetwork: 'regtest',
-            env: 'stg',
+            env: 'loc',
           }).bitcoinAddress(0, 0).publicKey,
         ]),
       'input 0 is not signed with the key of the output it spends',

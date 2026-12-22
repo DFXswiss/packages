@@ -264,8 +264,9 @@ a dashboard of fees, difficulty, blocks, transactions, incoming, replacements an
 load statistics from the upstream; `branding` is always set, else the explorer would look up enterprise info upstream),
 `SERVICES_API` `/api/v1/services` (closed by nginx), the icon and logo in `../explorer/assets/`, and `site.mjs brand`
 rewrites the built `index.html` files (title, descriptions, no upstream meta tags or icons, canonical link, the site's
-links). The patch keeps only the backend's listener on 127.0.0.1 and the footer's AGPL source notice in place of the
-upstream's social links.
+links). The patch keeps only the backend's listener on 127.0.0.1, the footer's AGPL source notice in place of the
+upstream's social links and the signature column of Waystone v2 inputs (see
+[`../explorer/README.md`](../explorer/README.md)).
 
 ## Licensing
 

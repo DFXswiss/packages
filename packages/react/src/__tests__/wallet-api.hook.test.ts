@@ -27,6 +27,12 @@ import type {
   WalletListQuery,
   WalletSparkLightningAddress,
   WalletStoredPassphraseSlot,
+  WalletDestination,
+  WalletDestinationRequest,
+  WalletLnurlCreateLookupRequest,
+  WalletLnurlLookup,
+  WalletSparkNetwork,
+  WalletSparkSend,
   WalletXpubCandidatesRequest,
 } from '../index';
 
@@ -59,6 +65,135 @@ describe('useWalletApi', () => {
     expect(url).toMatch(/\/v1\/wallet\/config$/);
     expect(init.method).toBe('GET');
     expect(authorization(init)).toBe('');
+  });
+
+  it('passes the networks table of the config through and reads it fail-closed through the package root', async () => {
+    const {
+      WALLET_NETWORK_IDS,
+      enabledWalletNetworks,
+      hasWalletNetworks,
+      isWalletNetworkEnabled,
+      isWalletNetworkId,
+      walletNetworkAvailability,
+    } = await import('../index');
+    const networks: import('../index').WalletConfigNetworks = {
+      Bitcoin: true,
+      BitcoinMutinynet: false,
+      BitcoinTestnet4: false,
+      BitcoinRegtest: false,
+      Spark: false,
+      Lightning: true,
+      Ethereum: false,
+      Waystone: true,
+    };
+    const answer = { families: { bitcoin: true, spark: true, evm: true }, features: {}, networks };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const config = await useWalletApi('wallet-session').getConfig();
+    expect(config).toEqual(answer);
+    expect(hasWalletNetworks(config)).toBe(true);
+    const availability: import('../index').WalletNetworkAvailability = walletNetworkAvailability(config);
+    expect(availability).toEqual(networks);
+    const enabled: import('../index').WalletNetworkId[] = enabledWalletNetworks(config);
+    expect(enabled).toEqual(['Bitcoin', 'Lightning', 'Waystone']);
+    expect(isWalletNetworkEnabled(config, 'Spark')).toBe(false);
+    expect(isWalletNetworkId('Waystone')).toBe(true);
+    expect(WALLET_NETWORK_IDS).toHaveLength(8);
+
+    // An older wallet-api: no table, no network.
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ families: answer.families }) });
+    const older = await useWalletApi('wallet-session').getConfig();
+    expect(hasWalletNetworks(older)).toBe(false);
+    expect(enabledWalletNetworks(older)).toEqual([]);
+  });
+
+  it('answers the Spark network of the config, absent on a wallet-api that does not send it yet', async () => {
+    const families = { bitcoin: true, spark: false, evm: false };
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ families, sparkNetwork: 'regtest' }) });
+    const network: WalletSparkNetwork | undefined = (await useWalletApi().getConfig()).sparkNetwork;
+    expect(network).toBe('regtest');
+
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ families }) });
+    expect((await useWalletApi().getConfig()).sparkNetwork).toBeUndefined();
+  });
+
+  it('posts a destination text with the wallet session and answers what wallet-api classified', async () => {
+    const answer: WalletDestination = { kind: 'bolt11', family: 'spark', normalized: 'lnbc1example', amountSats: 1000 };
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => answer });
+    const request: WalletDestinationRequest = { input: ' LIGHTNING:LNBC1EXAMPLE ', blockchain: 'BitcoinRegtest' };
+
+    await expect(useWalletApi('wallet-session').checkDestination(request)).resolves.toEqual(answer);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/destination$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(request);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
+  it('writes, reads and renews an LNURL lookup with the wallet session', async () => {
+    const lookup = { id: 'l 1', status: 'pending' } as WalletLnurlLookup;
+    mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => lookup });
+    const api = useWalletApi('wallet-session');
+    const request: WalletLnurlCreateLookupRequest = { input: 'LNURL1XYZ', amountSats: 5742 };
+
+    await expect(api.createLnurlLookup(request)).resolves.toEqual(lookup);
+    let [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/lnurl\/lookups$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(request);
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    await expect(api.getLnurlLookup('l 1')).resolves.toEqual(lookup);
+    [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/lnurl\/lookups\/l%201$/);
+    expect(init.method).toBe('GET');
+    await api.getLnurlLookup('l 1', 20);
+    expect(lastCall()[0]).toMatch(/\/v1\/wallet\/lnurl\/lookups\/l%201\?waitSeconds=20$/);
+
+    await expect(api.renewLnurlLookup('l 1')).resolves.toEqual(lookup);
+    [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/lnurl\/lookups\/l%201\/renew$/);
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
+  it('renews a Spark send at the route of its id, without a body', async () => {
+    const send = { id: 's 1', status: 'requested' } as WalletSparkSend;
+    mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => send });
+
+    await expect(useWalletApi('wallet-session').renewSparkSend('s 1')).resolves.toEqual(send);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/spark\/send\/s%201\/renew$/);
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(authorization(init)).toBe('Bearer wallet-session');
+  });
+
+  it('keeps the send that holds an invoice in a SparkInvoiceSendOpen refusal', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        statusCode: 409,
+        message: 'SparkInvoiceSendOpen',
+        code: 'SparkInvoiceSendOpen',
+        sendId: 's-1',
+      }),
+    });
+    await expect(useWalletApi('wallet-session').renewSparkSend('s-2')).rejects.toMatchObject({
+      code: 'SparkInvoiceSendOpen',
+      sendId: 's-1',
+    });
+
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ statusCode: 409, message: 'x', code: 'X', sendId: 7 }),
+    });
+    const odd = await useWalletApi('wallet-session')
+      .renewSparkSend('s-2')
+      .catch((error: unknown) => error);
+    expect((odd as { sendId?: unknown }).sendId).toBeUndefined();
   });
 
   it('sends the wallet session, never the customer session', async () => {
@@ -480,7 +615,13 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
   });
 
   it('uses the wallet name and settings routes with the wallet session', async () => {
-    const { isWalletFeatureEnabled } = await import('../index');
+    const {
+      isWalletFeatureEnabled,
+      normalizeWalletSettings,
+      walletSettingsBody,
+      WALLET_DISPLAY_CURRENCIES,
+      WALLET_NETWORK_MODES,
+    } = await import('../index');
     const api = await rootApi('wallet-session');
     const rename: import('../index').WalletNameRequest = { name: 'Cold storage' };
     await api.renameWallet('w-1', rename);
@@ -491,13 +632,50 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await api.createAddressWallet(named);
     expectCall(/\/v1\/wallet\/wallets\/addresses$/, 'POST', 'Bearer wallet-session', named);
 
-    const settings: import('../index').WalletSettings = { currency: 'EUR' };
+    const settings: import('../index').WalletSettings = { currency: 'EUR', expertMode: true, networkMode: 'testnet' };
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => settings });
     await expect(api.getWalletSettings()).resolves.toEqual(settings);
     expectCall(/\/v1\/wallet\/settings$/, 'GET', 'Bearer wallet-session');
+    // An older wallet-api answers only the currency: the hook fills the defaults.
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ currency: 'CHF' }) });
+    await expect(api.getWalletSettings()).resolves.toEqual({
+      currency: 'CHF',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
     const request: import('../index').WalletSettingsRequest = { currency: 'USD' };
     await api.saveWalletSettings(request);
     expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', request);
+    const update: import('../index').WalletSettingsUpdate = {
+      expertMode: true,
+      networkMode: 'testnet',
+      currency: undefined,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ currency: 'USD' }) });
+    await expect(api.saveWalletSettings(update)).resolves.toEqual({
+      currency: 'USD',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+    expectCall(/\/v1\/wallet\/settings$/, 'POST', 'Bearer wallet-session', {
+      expertMode: true,
+      networkMode: 'testnet',
+    });
+    const calls = mockFetch.mock.calls.length;
+    await expect(api.saveWalletSettings({} as import('../index').WalletSettingsUpdate)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'SettingsEmpty',
+    });
+    expect(mockFetch.mock.calls.length).toBe(calls);
+    const mode: import('../index').WalletNetworkMode = 'testnet';
+    expect(WALLET_NETWORK_MODES).toContain(mode);
+    expect(WALLET_DISPLAY_CURRENCIES).toEqual(['CHF', 'EUR', 'USD']);
+    expect(normalizeWalletSettings({ currency: 'EUR' })).toEqual({
+      currency: 'EUR',
+      expertMode: false,
+      networkMode: 'mainnet',
+    });
+    expect(walletSettingsBody({ currency: 'EUR', expertMode: undefined })).toEqual({ currency: 'EUR' });
 
     const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
     await api.waystoneRegtestPrepare(prepareRequest);

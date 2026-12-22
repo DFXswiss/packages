@@ -3,6 +3,86 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.4...@dfx.swiss/wallet@2.0.0-beta.5) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.3...@dfx.swiss/wallet@2.0.0-beta.4) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.2...@dfx.swiss/wallet@2.0.0-beta.3) (2026-12-21)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.1...@dfx.swiss/wallet@2.0.0-beta.2) (2026-12-21)
+
+### Bug Fixes
+
+- **wallet:** close the key-ring and signed-mark windows of a Spark send ([3ff2b89](https://github.com/DFXswiss/packages/commit/3ff2b89d126b424d17b6f4845aedd484950e35dc))
+- **wallet:** keep the signed mark of a Spark send by its send id; require the direct check for every lookup ([476cca5](https://github.com/DFXswiss/packages/commit/476cca558aca5594d0e81efce340d2352b8628ed))
+- **wallet:** never delete a Spark send record that became signed meanwhile ([3e50e2c](https://github.com/DFXswiss/packages/commit/3e50e2c1259db82ea3f16ee17a5337f294acc26f))
+- **wallet:** never replace a signed Spark send record with an unsigned one of a concurrent call ([26a406f](https://github.com/DFXswiss/packages/commit/26a406fe2c90336869fb064db391cbc0fd7aee8f))
+- **wallet:** never unbind, refuse, renew, decline or overwrite a Spark send this device signed ([0145bb7](https://github.com/DFXswiss/packages/commit/0145bb7ed08bb1c7e21ba76c944079c47d48805d))
+- **wallet:** no refusal of a posted signature is trusted; one switch of the Spark family ([55d8f2e](https://github.com/DFXswiss/packages/commit/55d8f2e09174394b7978110ab2efd9992ab23141))
+- **wallet:** one package per send after a 410, Spark sends of e-mail accounts, the scan-to-pay exception of the wallet client rule ([80b3e56](https://github.com/DFXswiss/packages/commit/80b3e561ffb989740c2ec834fa94f9eaf1603152))
+- **wallet:** work on a Spark send only under its own send id; one signed package uses its yes up ([8e1bfb9](https://github.com/DFXswiss/packages/commit/8e1bfb9bd9dd9d5878125362839a314299d2ceb1))
+
+- feat(wallet)!: Spark scan to pay on the device, every send confirmed with the passkey at wallet-api ([90b4e0d](https://github.com/DFXswiss/packages/commit/90b4e0d7be62ed62b194ba9f6310565541eaf43b))
+- build(wallet)!: pin Breez SDK Spark 0.28.3 ([917194e](https://github.com/DFXswiss/packages/commit/917194e4c9741554ef55b802fad141026b5fa45f))
+
+### BREAKING CHANGES
+
+- **wallet:** SparkDeviceSession.send no longer throws SparkConfirmationRestartError or SparkSendTooLargeError for
+  a refusal of the posted signature; the send is followed and ends as wallet-api reports it. The WalletApiAuth option
+  spark is removed.
+
+Co-authored-by: joshuakrueger-dfx <274465008+joshuakrueger-dfx@users.noreply.github.com>
+
+- **wallet:** SparkDeviceSession.send no longer renews a send whose posted signature wallet-api answers with 410;
+  the send is followed and ends as wallet-api reports it (expired when the package really ran out).
+
+Co-authored-by: joshuakrueger-dfx <274465008+joshuakrueger-dfx@users.noreply.github.com>
+
+- `SparkDeviceSession` needs `accountId` (the identity proof before every session) and follows the Spark network of wallet-api's config; `send` takes only a destination bound to what the device holds (`scanned`, a lookup, or an invoice it fetched) and confirms it at wallet-api before the signature; `sparkConfirmSend` of @dfx.swiss/core takes the request before the token.
+- @dfx.swiss/wallet loads Breez SDK Spark 0.28.3; its signers answer a sync service on that version only.
+
+# [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.0...@dfx.swiss/wallet@2.0.0-beta.1) (2026-12-21)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.9...@dfx.swiss/wallet@2.0.0-beta.0) (2026-12-20)
+
+- feat(wallet)!: Mutinynet network, hosted network mapping and KeyRing sibling, with typed wallet settings in core (#393) ([e66e501](https://github.com/DFXswiss/packages/commit/e66e501c978da6208bd5ac69b2dbf933ae668b82)), closes [#393](https://github.com/DFXswiss/packages/issues/393)
+
+### BREAKING CHANGES
+
+- @dfx.swiss/wallet: walletApiBitcoinNetwork answers mainnet on DEV and STG (testnet mode:
+  walletApiBitcoinNetworkForMode gives Mutinynet), DEFAULT_REGTEST_ENVS is ['loc'] and BitcoinNetwork has the member
+  'mutinynet'. An app that derives regtest on DEV or STG, the Waystone wallets included, passes regtestEnvs naming that
+  environment.
+
+- test(wallet): cover bitcoin-keys and chain-registry fully and drop their coverage exemptions
+
+Both files gain the Mutinynet rows, so they meet the coverage bar of touched files: bitcoin-keys.test.ts and
+chain-registry.test.ts cover every line and branch, and both entries leave coverage-exemptions.js.
+
+- docs(wallet): describe regtest as LOC by default in the Esplora client and KeyRing.forBitcoinNetwork
+
+# [1.2.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.8...@dfx.swiss/wallet@1.2.0-beta.9) (2026-12-20)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [1.2.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.7...@dfx.swiss/wallet@1.2.0-beta.8) (2026-12-20)
+
+### Features
+
+- **waystone:** triple-only Waystone v2 wallet (secp256k1 + P-521 + SHRINCS) ([#392](https://github.com/DFXswiss/packages/issues/392)) ([4c0cea8](https://github.com/DFXswiss/packages/commit/4c0cea840b215d567d26e7cd11602d7ddb4d919b))
+
+# [1.2.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.6...@dfx.swiss/wallet@1.2.0-beta.7) (2026-12-19)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [1.2.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@1.2.0-beta.5...@dfx.swiss/wallet@1.2.0-beta.6) (2026-12-19)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

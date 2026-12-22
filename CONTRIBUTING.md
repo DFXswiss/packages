@@ -54,7 +54,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-any label retriggers the workflow. PRs into `main`, pushes to `develop`, `workflow_dispatch`, paths
+`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -145,6 +145,23 @@ one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an ent
 finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
 [packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
 
+**Exception for scan to pay (owner decisions D1 and D2 of 2026-12-17).** Two requests of the device itself are
+allowed besides wallet-api, both only for a Lightning payment the user scanned and both through the `get` the app
+passes (`lnurlDirectCheck: { get }`); the package itself still calls no network global, so the check above is
+unchanged:
+
+- **D1, the direct check:** "after the user's yes the device fetches the invoice from the DFX API itself, host from
+  its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
+  `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
+- **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; extended on 21.12.:
+  the pay request comes from the scanned host, the invoice from its callback; a callback on another host
+  must be a public name over https on the default port, a local host of `loc` only on the pay request's own origin).
+
+Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
+package that pays exactly the invoice it checked. Details:
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding).
+
 Everything else that reaches the network or runs code the check cannot read is for the
 review to reject. That is, among others: the global object or one of the names above
 passed on under another name (`const g = globalThis; g.fetch()`, `const st = setTimeout`),
@@ -156,15 +173,16 @@ import, not each call).
 
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
-it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+it. Spark has no exception besides D1 and D2 above: the Breez SDK runs in the sync service of wallet-api,
 and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
 `src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
-LNURL and Lightning-address lookups go through
-wallet-api, which answers from its database; only its sync service contacts the LNURL
-servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+A lookup of a payment link of the DFX API goes through
+wallet-api, which answers from its database; only its sync service contacts the DFX API
+for it, and the device checks the invoice once more itself (D1 above). A Lightning address
+or LNURL-pay of another host is fetched by the device itself (D2 above). Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Password wallets are equal to PRF wallets
@@ -312,8 +330,8 @@ DFXswiss/app.
 
    - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
      `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
-   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
-     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4 and regtest)
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-18`, `:48-51`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
 
@@ -343,7 +361,8 @@ Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile
 This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
-says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
+override the list), so it stays outside this rule. The switches the packages follow are
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
@@ -470,9 +489,17 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   `pr.yaml` run, so it never waits.
 - Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 8
   minutes, no concurrency group: 9 minutes; its pushes use `GITHUB_TOKEN` and start no follow-up
-  run. `storybook.yml`: 9 minutes; a newer push cancels the older deploy instead of queueing.
-  `auto-release-pr.yaml` queues behind its own previous run: gate 1 and create 3 minutes, so wait
-  and run end within 4 + 4 = 8 minutes.
+  run. `storybook.yml` (disabled on GitHub, so it starts nothing): 9 minutes; a newer push cancels
+  the older deploy instead of queueing. `auto-release-pr.yaml` queues behind its own previous run:
+  gate 1 and create 3 minutes, so wait and run end within 4 + 4 = 8 minutes. A push to `develop`
+  also updates the open release pull request into `main`: `main-from-develop.yml` runs on it, and
+  `pr.yaml` does not, because the push run above already tests the same commit.
+- Pull request event without a code change (an edit of title or text, a label other than
+  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
+  required check (GitHub shows the unevaluated name expression of a skipped job), in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
+  head's code event (opened, synchronize, reopened, a change of the base, adding or removing
+  `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
 - Comment: no workflow runs on a comment.
@@ -483,15 +510,18 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
   run it dispatches).
 
-The release pull request `develop -> main` is opened with `GITHUB_TOKEN` and therefore starts no
-pull request run: its check `Lint, build and test` is the result of the `pr.yaml` run on the head
-of `develop`. Pushes with `GITHUB_TOKEN` (the release commit and the sync commit of
-`Publish packages`) start no run either, so `develop-head-ci.yml` checks the head of `develop` at
-minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run. To merge a release
-sooner, run `PR CI` on `develop` by hand (`workflow_dispatch`). `Main only from develop` runs only on a pull
-request event, without a job condition, so a head created with `GITHUB_TOKEN` gets no run of it
-until a person or an App pushes to `develop` or a person closes and reopens the release pull
-request.
+`pr.yaml` runs on no pull request into `main`: the check `Lint, build and test` of the release pull
+request `develop -> main` is the result of the `pr.yaml` run on the head of `develop`, the same
+commit. Pushes with `GITHUB_TOKEN` (the beta release commit `Publish` and the sync commit of
+`Publish packages`) start no run, so `develop-head-ci.yml` checks the head of `develop` at
+minutes 7 and 37 of every hour and dispatches `pr.yaml` when it has no run, except for the beta
+release commit: it only changes versions and changelogs of the commit before it, which its push run
+tested, and a second full run would take every push to `develop` over the default CI budget. Before
+merging a release whose head is such a commit, run `PR CI` on `develop` by hand
+(`workflow_dispatch`); the required check stays required. `Main only from develop` runs only on a
+pull request event, without a job condition, so a head created with `GITHUB_TOKEN` gets a run that
+waits for approval until a person or an App pushes to `develop` or a person closes and reopens the
+release pull request.
 
 Pull requests get no secret: `pr.yaml` and `main-from-develop.yml` read none, their token is
 read-only and their checkout keeps no credentials. Every workflow sets a read-only token at the top and gives write
@@ -533,6 +563,34 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
 manually triggered workflows. Required checks remain required even when run manually.
 
+The chains of one change per branch, with the longest job run time seen per run
+(`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
+workflows from the YAML and fails on a chain over the budget or a run without a bound):
+
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
+- Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
+- Comment on a pull request: no workflow, 0 s.
+- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `main-from-develop.yml` on
+  the release pull request 5 s, then the beta release commit of `publish.yaml` (its runs wait for approval, 0 s) and
+  the next `develop-head-ci.yml` 8 s: 496 s.
+- Push to `main`: no workflow. Pull request event of the release pull request: `main-from-develop.yml` 5 s.
+- By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`), `PR CI` on `develop` for
+  a beta release commit and the `pr.yaml` run that `develop-head-ci.yml` dispatches
+  for a head without a run (the sync commit of a stable release).
+
+A bound is the longest run seen, not a proof of a maximum. The job timeouts stop a slower run as a failure; a runner
+that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's control.
+
+The chains above are estimates. The evidence for one real push to `develop` or `main`, or one pull request update, is
+its count with `packages/wallet/src/__tests__/ci-workflows/runner-seconds.js`: list every automatic run of the event
+and its follow-ups (match event, branch, pull request head and time, not only the commit) with the run's ID, attempt,
+status and conclusion, save each run's first-attempt jobs with
+`gh api --paginate --slurp "repos/DFXswiss/packages/actions/runs/<run>/attempts/1/jobs?per_page=100" > <run>.json`,
+name them in an event file and run the script with it. It adds each assigned job ID once from start to end and exits
+0 only for `pass`; `over`, `unknown`, `partial` (a run or job not completed) and `blocked` (a required check of the
+head held without a result, such as the release head after a beta publish until PR CI is started by hand) are no pass.
+Retries and runs started by hand are listed apart. The mean runtime of `docs/ci-workflows.md` is no budget evidence.
+
 ### Test and review protocol
 
 The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
@@ -541,11 +599,11 @@ applies on top of every rule above; it replaces and weakens none. This repositor
 
 - Branches `develop` and `main`, no `staging`.
 - Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
-  infrastructure changes, deleted files and every pull request into `main`. Deviation, stated openly: the repository
-  has no gate after Review 1; `PR CI` runs on every `pull_request` event into `develop` or `main`, before Review 1.
+  infrastructure changes and deleted files. Deviation, stated openly: the repository has no gate after Review 1;
+  `PR CI` runs on every code event of a pull request into `develop` (see "GitHub Actions"), before Review 1.
 - Heavy suites: none.
-- Release pull request `develop` -> `main`: its whole `PR CI` run. It needs no release review, no Cloudflare
-  security review and no release gate.
+- Release pull request `develop` -> `main`: the whole `PR CI` run of its head on `develop` (push, or by hand for a
+  beta release commit). It needs no release review, no Cloudflare security review and no release gate.
 
 ## Git & pull requests
 

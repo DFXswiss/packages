@@ -19,6 +19,7 @@ const WIF_VERSION: Readonly<Record<BitcoinNetwork, number>> = Object.freeze({
   mainnet: 0x80,
   testnet4: 0xef,
   regtest: 0xef,
+  mutinynet: 0xef,
 });
 
 /** A parsed WIF key. `privateKey` is the caller's to wipe. */

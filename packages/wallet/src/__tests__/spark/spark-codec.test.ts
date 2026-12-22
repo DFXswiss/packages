@@ -94,6 +94,49 @@ describe('Spark wire codec', () => {
     expectInvalid(() => decodeSparkJson(value));
   });
 
+  // A key `__proto__` assigned to a plain object becomes its prototype: the decoded value would then show fields it
+  // does not own. JSON.parse makes such a key an own property, which is how it arrives from the wire.
+  const forbidden = ['__proto__', 'constructor', 'prototype'];
+
+  it.each(forbidden)('refuses to decode an object with the key %s, at any depth', (key) => {
+    const inner = JSON.parse(`{"${key}": {"threshold": 2}}`) as Record<string, unknown>;
+    expect(Object.keys(inner)).toEqual([key]);
+    expectInvalid(() => decodeSparkJson(inner));
+    expectInvalid(() => decodeSparkJson([inner]));
+    expectInvalid(() => decodeSparkJson({ args: [{ leaves: [{ nodeId: inner }] }] }));
+    expectInvalid(() => decodeSparkJson(JSON.parse(`{"${key}": 1, "a": 2}`)));
+    expectInvalid(() => decodeSparkJson(JSON.parse(`{"a": 2, "${key}": null}`)));
+    // Next to a tag as well (that was refused before: a tagged value has one key).
+    expectInvalid(() => decodeSparkJson(JSON.parse(`{"$bytes": "00", "${key}": {}}`)));
+  });
+
+  it.each(forbidden)('refuses to encode an object with the key %s, at any depth', (key) => {
+    const inner = JSON.parse(`{"${key}": {"bytes": [1]}}`) as Record<string, unknown>;
+    expectInvalid(() => encodeSparkJson(inner));
+    expectInvalid(() => encodeSparkJson({ operatorPackages: [inner] }));
+    expectInvalid(() => encodeSparkJson(JSON.parse(`{"${key}": null}`)));
+    const hidden = Object.assign(Object.create(null), { [key]: undefined }) as Record<string, unknown>;
+    expectInvalid(() => encodeSparkJson(hidden));
+  });
+
+  it('gives a decoded object only its own fields: no prototype comes from the wire', () => {
+    // What the wire could do before: operators the request does not own, inherited from `__proto__`.
+    const wire = JSON.parse(
+      '{"transferId": "t", "__proto__": {"operatorRecipients": [1, 2, 3], "threshold": 2}}',
+    ) as Record<string, unknown>;
+    expectInvalid(() => decodeSparkJson(wire));
+    expectInvalid(() => decodeSparkJson({ args: [wire] }));
+    // Keys that only look alike are data, and stay own properties of a plain object.
+    const plain = JSON.parse('{"proto": 1, "__proto": 2, "_proto_": 3, "Constructor": 4, "prototypes": 5}');
+    const decoded = decodeSparkJson(plain) as Record<string, unknown>;
+    expect(decoded).toEqual(plain);
+    expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype);
+    expect(Object.keys(decoded)).toEqual(['proto', '__proto', '_proto_', 'Constructor', 'prototypes']);
+    expect(encodeSparkJson(plain)).toEqual(plain);
+    // The forbidden names as values are data too.
+    expect(decodeSparkJson({ a: '__proto__', b: ['constructor'] })).toEqual({ a: '__proto__', b: ['constructor'] });
+  });
+
   it('decodes zero and negative bigints', () => {
     expect(decodeSparkJson({ $bigint: '0' })).toBe(BigInt(0));
     expect(decodeSparkJson({ $bigint: '-12' })).toBe(BigInt(-12));

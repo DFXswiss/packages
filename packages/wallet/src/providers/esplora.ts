@@ -3,10 +3,10 @@ import { isBitcoinNetwork, isRegtestAllowed } from '../config/environment';
 import { WalletError } from '../util/errors';
 
 /**
- * Bitcoin data and broadcast through an Esplora endpoint that the app calls directly from the browser (§9.2 R1,
- * B19): a public indexer or the user's own node, configured per device or per build. On STG the regtest data
- * comes from the DFX API forward instead (`DfxApiClient.walletData.bitcoinRegtest` of `@dfx.swiss/core`, a named
- * R1 exception for STG only); this client covers every other endpoint, e.g. a local regtest node on DEV/LOC.
+ * Bitcoin data and broadcast through an Esplora endpoint the app calls directly from the browser (§9.2 R1, B19): a
+ * public indexer or the user's own node, per device or build. Regtest only where `isRegtestAllowed` admits it (by
+ * default a local regtest node of LOC); an STG build with its own `regtestEnvs` reads regtest from the DFX API forward
+ * instead (`DfxApiClient.walletData.bitcoinRegtest` of `@dfx.swiss/core`, a named R1 exception for STG only).
  */
 
 export interface EsploraUtxo {

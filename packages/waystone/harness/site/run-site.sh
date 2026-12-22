@@ -212,7 +212,8 @@ build_electrs() {
   install -m 0755 "${bin}" "${STATE}/bin/electrs"
 }
 
-# The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice), and
+# The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice, the
+# signature column of Waystone v2 inputs), and
 # everything else as configuration: mempool-frontend-config.json with CUSTOMIZATION waystone-customize.json (enterprise
 # branding: own title, header and footer logo, dashboard widgets; no site_id, so no statistics), the site's icon and
 # logo, and the built index.html files rewritten by `site.mjs brand` (title, descriptions, no upstream meta or icons,

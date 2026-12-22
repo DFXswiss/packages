@@ -67,7 +67,12 @@ describe('WaystoneRegtestExperiment', () => {
   it('signs only what it computed itself, checks both witnesses on the device and at wallet-api, and wipes the key', async () => {
     const privateKey = hexToBytes(kat.privateKey);
     const api = mockApi(async () => katAnswer());
-    const report = await new WaystoneRegtestExperiment({ api, env: 'dev', randomPrivateKey: () => privateKey }).run();
+    const report = await new WaystoneRegtestExperiment({
+      api,
+      env: 'dev',
+      regtestEnvs: ['dev'],
+      randomPrivateKey: () => privateKey,
+    }).run();
 
     expect(api.waystoneRegtestPrepare).toHaveBeenCalledWith({ publicKey: kat.publicKey });
     expect(report).toMatchObject({
@@ -170,7 +175,7 @@ describe('WaystoneRegtestExperiment', () => {
     const privateKey = hexToBytes(kat.privateKey);
     const api = mockApi(() => Promise.reject(failure));
     const error = await runError(
-      new WaystoneRegtestExperiment({ api, env: 'dev', randomPrivateKey: () => privateKey }),
+      new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
     );
     expect(error.code).toBe(expected);
     expect(error.cause).toBe(failure);
@@ -185,6 +190,7 @@ describe('WaystoneRegtestExperiment', () => {
     const experiment = new WaystoneRegtestExperiment({
       api,
       env: 'dev',
+      regtestEnvs: ['dev'],
       randomPrivateKey: () => hexToBytes(kat.privateKey),
     });
     expect((await runError(experiment)).code).toBe('waystone-feature-disabled');
@@ -225,7 +231,7 @@ describe('WaystoneRegtestExperiment', () => {
     const privateKey = hexToBytes(kat.privateKey);
     const api = mockApi(async () => change(katAnswer()));
     const error = await runError(
-      new WaystoneRegtestExperiment({ api, env: 'dev', randomPrivateKey: () => privateKey }),
+      new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
     );
     expect(error.code).toBe('waystone-prepare-mismatch');
     expect(api.waystoneRegtestVerify).not.toHaveBeenCalled();
@@ -240,6 +246,7 @@ describe('WaystoneRegtestExperiment', () => {
     const report = await new WaystoneRegtestExperiment({
       api,
       env: 'stg',
+      regtestEnvs: ['stg'],
       randomPrivateKey: () => hexToBytes(kat.privateKey),
     }).run();
     expect(report.device).toEqual({ valid: true });

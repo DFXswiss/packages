@@ -25,7 +25,7 @@ export type WatchAccountScriptType = (typeof WATCH_ACCOUNT_SCRIPT_TYPES)[number]
 
 export interface BitcoinWatchAccountInput {
   bitcoinNetwork: BitcoinNetwork;
-  /** Account extended public key: `xpub` on mainnet, `tpub` on testnet4 and regtest (no SLIP-132 `zpub`/`vpub`). */
+  /** Account extended public key: `xpub` on mainnet, `tpub` on the test networks (no SLIP-132 `zpub`/`vpub`). */
   xpub: string;
   /** Master key fingerprint of the device, 8 hex characters. */
   fingerprint: string;
