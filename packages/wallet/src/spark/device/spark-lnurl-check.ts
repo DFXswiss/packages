@@ -435,17 +435,41 @@ async function askServer(direct: SparkLnurlDirectCheck, url: URL): Promise<unkno
   }
 }
 
-/** The callback of a pay request answer, only on the origin of the pay request itself. */
-function sameOriginCallback(payRequest: unknown, origin: string): URL | undefined {
+/** The callback URL of a pay request answer (`tag` `payRequest`), or `undefined`. */
+function payRequestCallback(payRequest: unknown): URL | undefined {
   if (!isRecord(payRequest) || payRequest.tag !== 'payRequest' || typeof payRequest.callback !== 'string') {
     return undefined;
   }
   try {
-    const callback = new URL(payRequest.callback);
-    return callback.origin === origin && callback.username === '' && callback.password === '' ? callback : undefined;
+    return new URL(payRequest.callback);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The callback of a pay request answer, only on the origin of the pay request itself. The direct check of a DFX API
+ * lookup keeps this rule: its pay request and callback are both the DFX API's.
+ */
+function sameOriginCallback(payRequest: unknown, origin: string): URL | undefined {
+  const callback = payRequestCallback(payRequest);
+  return callback && callback.origin === origin && callback.username === '' && callback.password === ''
+    ? callback
+    : undefined;
+}
+
+/**
+ * Whether the device asks `callback` for the invoice of the pay request at `link` that it fetched itself (owner decision
+ * D2, extended on 21.12.): LUD-06 lets a pay request name its callback on any host (Wallet of Satoshi answers on
+ * `walletofsatoshi.com` with a callback on `livingroomofsatoshi.com`), so the callback is a server the device asks
+ * itself ({@link sparkLnurlServerHost}: https, the default port, no user info, a public name), on the pay request's
+ * origin or on another one. A local host of `loc` ({@link SPARK_LNURL_LOCAL_HOSTS}) is a callback only on the pay
+ * request's own origin, never another server's. The invoice it answers is checked like every other
+ * ({@link checkSparkLnurlInvoice}).
+ */
+function acceptedCallback(callback: URL, link: URL, env: WalletEnv): boolean {
+  if (callback.username !== '' || callback.password !== '' || !sparkLnurlServerHost(callback, env)) return false;
+  return callback.origin === link.origin || !SPARK_LNURL_LOCAL_HOSTS.includes(callback.hostname);
 }
 
 /** The invoice of a callback answer in lower case, or `undefined`. */
@@ -513,7 +537,10 @@ export interface SparkLnurlPayRequest {
   description: string;
   minSats: number;
   maxSats: number;
-  /** The callback on the pay request's origin. */
+  /**
+   * The callback: a host {@link sparkLnurlServerHost} accepts, on the pay request's origin or another one; a local host
+   * of `loc` only on the pay request's own origin ({@link acceptedCallback}).
+   */
   callback: string;
 }
 
@@ -523,8 +550,10 @@ export type SparkLnurlInvoiceCheck = Omit<SparkLnurlCheck, 'offer'>;
 /**
  * Fetches the pay request of a scanned Lightning address or LNURL-pay from the scanned server itself (owner decision
  * D2): the URL comes from the scanned text, never from a server; the server must be a public https name
- * ({@link sparkLnurlServerHost}); the answer must be a pay request with its callback on the same origin, metadata with
- * exactly one `text/plain` entry, and a range of at least one whole sat. Throws `lnurl-offer` for a scanned text it does
+ * ({@link sparkLnurlServerHost}); the answer must be a pay request whose callback is a host {@link sparkLnurlServerHost}
+ * accepts too (on the same origin or another host, LUD-06; a local host of `loc` only on the same origin;
+ * {@link acceptedCallback}), metadata with exactly one `text/plain` entry, and a range
+ * of at least one whole sat. Throws `lnurl-offer` for a scanned text it does
  * not read or a server or answer it does not accept, and {@link SparkLnurlUnreachableError} when no answer came.
  */
 export async function fetchSparkLnurlPayRequest(
@@ -535,8 +564,10 @@ export async function fetchSparkLnurlPayRequest(
   const target = scannedPayRequest(scanned);
   if (!target || !sparkLnurlServerHost(target.url, env)) fail('lnurl-offer');
   const answer = (await askServer(direct, target.url)) as Record<string, unknown>;
-  const callback = sameOriginCallback(answer, target.url.origin);
-  if (!callback || typeof answer.metadata !== 'string') fail('lnurl-offer');
+  const callback = payRequestCallback(answer);
+  if (!callback || !acceptedCallback(callback, target.url, env) || typeof answer.metadata !== 'string') {
+    fail('lnurl-offer');
+  }
   const metadata = answer.metadata;
   const description = plainDescription(metadata);
   const min = answer.minSendable;
@@ -616,7 +647,8 @@ export function checkSparkLnurlInvoice(
 
 /**
  * Fetches the invoice for `amountSats` from the callback of a pay request the device fetched itself (owner decision D2):
- * the amount must be whole sats within the server's range; the callback gets only the amount; the answer's invoice is
+ * the amount must be whole sats within the server's range; the pay request and its callback must be servers the device
+ * asks ({@link acceptedCallback}); the callback gets only the amount; the answer's invoice is
  * checked at once with {@link checkSparkLnurlInvoice}. Answers exactly what the app hands to `send({ lnurlInvoice })`.
  * Throws `lnurl-amount` for an amount out of range, `lnurl-offer` for a server that refuses or answers no invoice, a
  * mismatch of the check, and {@link SparkLnurlUnreachableError} when no answer came.
@@ -630,9 +662,15 @@ export async function fetchSparkLnurlInvoice(
   if (!Number.isSafeInteger(amountSats) || amountSats < payRequest.minSats || amountSats > payRequest.maxSats) {
     fail('lnurl-amount');
   }
-  const link = new URL(payRequest.link);
-  const callback = new URL(payRequest.callback);
-  if (callback.origin !== link.origin) fail('lnurl-offer');
+  let link: URL;
+  let callback: URL;
+  try {
+    link = new URL(payRequest.link);
+    callback = new URL(payRequest.callback);
+  } catch {
+    return fail('lnurl-offer');
+  }
+  if (!sparkLnurlServerHost(link, options.env) || !acceptedCallback(callback, link, options.env)) fail('lnurl-offer');
   callback.searchParams.set('amount', String(amountSats * 1000));
   const bolt11 = callbackInvoice(await askServer(direct, callback));
   if (bolt11 === undefined) fail('lnurl-offer');
