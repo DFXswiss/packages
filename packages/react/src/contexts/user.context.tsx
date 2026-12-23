@@ -312,6 +312,8 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
       setIsUserUpdating(true);
       try {
         await deleteKey();
+        // A reload under another session would fetch that session's user.
+        if (getAuthToken() !== token) return;
         // The key is deleted. The reload replaces the user, from which keyCT and filterCT are read; a failed reload does
         // not fail the delete.
         await getUser()

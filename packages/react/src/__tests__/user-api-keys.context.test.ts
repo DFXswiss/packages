@@ -186,6 +186,22 @@ describe('UserContextProvider history API keys', () => {
       expect(mockSetIsUserUpdating.mock.calls).toEqual([[true], [false]]);
     });
 
+    it('does not reload under a session that changed during the delete, even when the first one returns', async () => {
+      mockDeleteCTWalletApiKey.mockImplementation(async () => {
+        authToken = 'other-token';
+      });
+      mockGetUser.mockImplementation(async () => {
+        authToken = 'token';
+        return { ...reloaded, mail: 'other@example.com' };
+      });
+
+      await expect(context().deleteChosenKeyCT(walletKey)).resolves.toBeUndefined();
+
+      expect(mockGetUser).not.toHaveBeenCalled();
+      expect(mockSetUser).not.toHaveBeenCalled();
+      expect(mockSetIsUserUpdating.mock.calls).toEqual([[true], [false]]);
+    });
+
     it('does nothing without a user', async () => {
       await expect(context(false).deleteChosenKeyCT(accountKey)).resolves.toBeUndefined();
 
