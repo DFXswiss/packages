@@ -37,6 +37,7 @@ import type { SparkNetworkGate } from '../../config/spark-network';
 import type { KeyRing } from '../../derivation/keyring';
 import { hexToBytes } from '../../util/bytes';
 import { Emitter } from '../../util/emitter';
+import { ParallelLane } from '../../util/parallel-lane';
 import { WalletError } from '../../util/errors';
 import { browserEnvironment, SparkEnvironment, sparkRetryDelay } from '../environment';
 import type { SdkPrepareTransferRequest, SdkUnsignedTransferPackage } from '../sdk-types';
@@ -148,6 +149,14 @@ export const SPARK_MAX_RENEWED_SIGHASHES = 4096;
  * service from asking without end; it is the number of attempts the SDK makes for a claim.
  */
 export const SPARK_RENEWAL_MAX_SIGNATURES = 5;
+/**
+ * How many public-key requests (`getPublicKeyForLeaf`) of one poll the device answers at once. A claim asks for the key
+ * of every new leaf; the keys are derived on the device in milliseconds, so the time goes into the answers, one HTTP
+ * request each. Four at once cuts that time to about a quarter for the five to seven keys of a claim without loading a
+ * phone on a mobile connection with more requests than its browser runs to one host anyway (six in most browsers,
+ * leaving room for the long poll and the app's own calls).
+ */
+export const SPARK_PARALLEL_KEY_ANSWERS = 4;
 
 export type SparkDeviceStatus = 'idle' | 'starting' | 'running' | 'paused' | 'retrying' | 'stopped';
 
@@ -654,6 +663,23 @@ function codeOf(error: unknown): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A public-key request the loop answers beside the others (README "Parallel public keys"): the key of a leaf,
+ * from the Spark signer, in any job but `address`. Deciding and answering it reads only the binding of its job and its
+ * own entry of the answers that were too large; it changes no rule, claim, held leaf or binding, and its signer call
+ * derives a public key without changing the signer. Everything else, also a key request of the job `address` (which
+ * reads the address row and counts its failures), stays in the order of the poll, one at a time.
+ */
+function isParallelKeyRequest(request: WalletSparkSignRequest): boolean {
+  return request.signer === 'spark' && request.method === 'getPublicKeyForLeaf' && request.job !== 'address';
+}
+
+/** What a parallel answer checks right before it is sent: the session it belongs to, and the key ring of it. */
+interface SparkAnswerGuard {
+  alive: () => boolean;
+  keys: KeyRing;
 }
 
 function wait(ms: number): Promise<void> {
@@ -2233,17 +2259,40 @@ export class SparkDeviceSession implements SparkWalletSession {
         this.setState({ status: 'running', attempt: 0 });
         const { requests } = await this.options.api.sparkSignRequests(SPARK_POLL_WAIT_SECONDS, this.options.token);
         let pause = 0;
-        for (const request of requests) {
-          if (!alive()) return;
-          if (keys.wiped) {
-            await this.answer(request, { refuse: 'locked' });
-            continue;
+        // Public keys are answered beside the other requests, at most `SPARK_PARALLEL_KEY_ANSWERS` at once; everything
+        // else keeps the order of the poll and waits for no key answer.
+        const keyAnswers = new ParallelLane(SPARK_PARALLEL_KEY_ANSWERS);
+        let failed: unknown[];
+        try {
+          for (const request of requests) {
+            // A failed key answer ends the round as a failed answer in the loop does: nothing more is signed in it.
+            if (!alive() || keyAnswers.failed) break;
+            if (keys.wiped) {
+              await this.answer(request, { refuse: 'locked' });
+              continue;
+            }
+            if (isParallelKeyRequest(request)) {
+              keyAnswers.add(async () => {
+                // Read `pause` only after the await: another request may have raised it meanwhile.
+                const held = await this.handleKey(request, signer, { alive, keys });
+                pause = Math.max(pause, held);
+              });
+              continue;
+            }
+            const held = await this.handle(request, signer);
+            pause = Math.max(pause, held);
           }
-          pause = Math.max(pause, await this.handle(request, signer));
+        } finally {
+          // The round ends only with its key answers, also when it failed: none is sent once the session is
+          // announced again, and none of them is lost because another failed.
+          failed = await keyAnswers.settled();
         }
-        attempt = 0;
         // Ended during the last request: a sleep now would overlap the one of the next loop and take its wake-up.
         if (!alive()) return;
+        // The first failed key answer fails the round like any failed answer: the session is announced again, and
+        // what was not answered is read again with the next poll.
+        if (failed.length > 0) throw failed[0];
+        attempt = 0;
         if (pause) await this.sleep(pause);
       } catch (error) {
         if (!alive()) return;
@@ -2287,16 +2336,39 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
+   * Answers a public-key request beside the others ({@link isParallelKeyRequest}). It may start after the loop went on,
+   * so it makes the loop's own checks first (the session still runs, the key ring is not wiped), and `handle` checks
+   * its answer once more right before it is sent (`guard`).
+   */
+  private async handleKey(
+    request: WalletSparkSignRequest,
+    signer: SparkDeviceSigner,
+    guard: SparkAnswerGuard,
+  ): Promise<number> {
+    if (!guard.alive()) return 0;
+    if (guard.keys.wiped) {
+      await this.answer(request, { refuse: 'locked' }, guard);
+      return 0;
+    }
+    return this.handle(request, signer, guard);
+  }
+
+  /**
    * Decides, signs or refuses one request. Returns 0, or the pause in ms before the requests are read again when it was
    * held back: for a receive or send being created, or because the row of the job `address` could not be read.
+   * `guard`: the request is answered beside the loop ({@link handleKey}); its answer is checked against it.
    */
-  private async handle(request: WalletSparkSignRequest, signer: SparkDeviceSigner): Promise<number> {
+  private async handle(
+    request: WalletSparkSignRequest,
+    signer: SparkDeviceSigner,
+    guard?: SparkAnswerGuard,
+  ): Promise<number> {
     const expired = () => Date.parse(request.expiresAt) <= this.now();
     if (expired()) return 0; // wallet-api refuses a late answer anyway
     // Its answer was too large before and the refusal did not arrive: only the refusal is sent again, never a second
     // signature or answer.
     if (this.tooLarge.has(request.id)) {
-      await this.answer(request, { refuse: 'answer-too-large' });
+      await this.answer(request, { refuse: 'answer-too-large' }, guard);
       return 0;
     }
     const envelope = request.request;
@@ -2305,7 +2377,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!isRecord(envelope) || !Array.isArray(envelope.args)) throw new Error('no args');
       args = decodeSparkJson(envelope.args);
     } catch {
-      await this.answer(request, { refuse: 'invalid-request' });
+      await this.answer(request, { refuse: 'invalid-request' }, guard);
       return 0;
     }
     let lightningAddress: LightningAddressBinding | undefined;
@@ -2361,7 +2433,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     // older message belongs to an attempt the sync service has given up; it is never signed after a newer request.
     if (request.method === 'prepareClaim') this.claims.withdraw((args as unknown[])[0]);
     if (!decision.allow) {
-      await this.answer(request, { refuse: decision.code });
+      await this.answer(request, { refuse: decision.code }, guard);
       return 0;
     }
     // The signer gets at most the time that is left to answer this request, less a margin for the answer to travel:
@@ -2372,7 +2444,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       Date.parse(request.expiresAt) - this.now() - SPARK_SIGN_ANSWER_MARGIN_MS,
     );
     if (!(budget > 0)) {
-      await this.answer(request, { refuse: 'invalid-request' });
+      await this.answer(request, { refuse: 'invalid-request' }, guard);
       return 0;
     }
     // A preparation of a receive counts from here, before the signer is asked, whatever it then answers: the policy
@@ -2390,7 +2462,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       else expected = await this.requestRefunds(request, args as unknown[], envelope.context, signer, budget);
     } catch (error) {
       if (codeOf(error) === 'spark-signer-closed') throw error;
-      await this.answer(request, { refuse: 'policy' });
+      await this.answer(request, { refuse: 'policy' }, guard);
       return 0;
     }
     let answer: unknown;
@@ -2436,11 +2508,11 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (codeOf(error) === 'spark-signer-closed') throw error;
       // The signer failed or did not answer in time (`spark-signer-timeout`): refused. A result that still arrives
       // after the timeout is dropped by the signer and never sent.
-      await this.answer(request, { refuse: 'invalid-request' });
+      await this.answer(request, { refuse: 'invalid-request' }, guard);
       return 0;
     }
     try {
-      await this.answer(request, { answer });
+      await this.answer(request, { answer }, guard);
     } catch (error) {
       if (!isSparkAnswerTooLarge(error)) throw error;
       // 413: wallet-api took nothing and the same answer will never fit. It is posted exactly once: the request is
@@ -2450,15 +2522,23 @@ export class SparkDeviceSession implements SparkWalletSession {
       remember(this.tooLarge, request.id, true);
       if (request.method === 'prepareClaim') this.claims.withdraw((args as unknown[])[0]);
       this.sighashes.withdraw(request.job, request.jobRef, expected);
-      await this.answer(request, { refuse: 'answer-too-large' });
+      await this.answer(request, { refuse: 'answer-too-large' }, guard);
     }
     return 0;
   }
 
+  /**
+   * Posts the answer or the refusal of `request`. With `guard` (an answer beside the loop) it first checks what the loop
+   * checks before each request: after `disconnect`, a new `connect` or a stop nothing is sent, since the request
+   * belongs to the session of before; once the key ring is wiped (lock) the request is refused `locked` instead.
+   */
   private async answer(
     request: WalletSparkSignRequest,
-    result: { answer: unknown } | { refuse: WalletSparkRefusalCode },
+    answered: { answer: unknown } | { refuse: WalletSparkRefusalCode },
+    guard?: SparkAnswerGuard,
   ): Promise<void> {
+    if (guard && !guard.alive()) return;
+    const result: typeof answered = guard?.keys.wiped ? { refuse: 'locked' } : answered;
     const { api, token } = this.options;
     try {
       if ('refuse' in result) await api.sparkRefuseSignRequest(request.id, { code: result.refuse }, token);
