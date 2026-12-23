@@ -312,6 +312,8 @@ export {
   UserUrl,
   UpdateUser,
   ApiKey,
+  ApiKeyType,
+  ApiKeyInfo,
 } from './definitions/user';
 export { PasskeyUrl, passkeyWalletUrl } from './definitions/passkey';
 export type {

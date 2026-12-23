@@ -320,7 +320,7 @@ export type {
   TransactionRefundTarget,
   TransactionFilterKey,
 } from './transaction';
-export { UserUrl, UserStatus, PhoneCallTime, PhoneCallStatus } from './user';
+export { UserUrl, UserStatus, PhoneCallTime, PhoneCallStatus, ApiKeyType } from './user';
 export type {
   VolumeInformation,
   Volumes,
@@ -331,6 +331,7 @@ export type {
   User,
   UpdateUser,
   ApiKey,
+  ApiKeyInfo,
   UserAddressInfo,
   UserProfile,
 } from './user';
