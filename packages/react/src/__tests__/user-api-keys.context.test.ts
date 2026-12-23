@@ -8,6 +8,7 @@ const mockDeleteCTAccountApiKey = jest.fn();
 const mockDeleteCTWalletApiKey = jest.fn();
 
 let currentUser: unknown;
+let authToken: string | undefined;
 let stateCalls = 0;
 
 jest.mock('react', () => ({
@@ -28,7 +29,7 @@ jest.mock('../hooks/api-session.hook', () => ({
 }));
 
 jest.mock('../contexts/auth.context', () => ({
-  useAuthContext: () => ({ getAuthToken: () => 'token' }),
+  useAuthContext: () => ({ getAuthToken: () => authToken }),
 }));
 
 jest.mock('../hooks/user.hook', () => ({
@@ -65,6 +66,7 @@ function context(signedIn = true) {
 describe('UserContextProvider history API keys', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    authToken = 'token';
   });
 
   it('keeps keyCT and filterCT as before: the account key, otherwise the key of the active address', () => {
@@ -156,6 +158,32 @@ describe('UserContextProvider history API keys', () => {
       expect(mockDeleteCTWalletApiKey).not.toHaveBeenCalled();
       expect(mockDeleteCTAccountApiKey).not.toHaveBeenCalled();
       expect(mockSetIsUserUpdating).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, 'Other'])('refuses the key type %p and deletes nothing', async (type) => {
+      const key = { ...accountKey, type } as unknown as ApiKeyInfo;
+
+      await expect(context().deleteChosenKeyCT(key)).rejects.toThrow(`Unknown key type: ${type}`);
+
+      expect(mockDeleteCTAccountApiKey).not.toHaveBeenCalled();
+      expect(mockDeleteCTWalletApiKey).not.toHaveBeenCalled();
+      expect(mockSetIsUserUpdating).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a sign-out', undefined],
+      ['a switch of the session', 'other-token'],
+    ])('does not write the reloaded user after %s during the request', async (_, tokenAfter) => {
+      mockDeleteCTWalletApiKey.mockImplementation(async () => {
+        authToken = tokenAfter;
+      });
+      mockGetUser.mockResolvedValue(reloaded);
+
+      await expect(context().deleteChosenKeyCT(walletKey)).resolves.toBeUndefined();
+
+      expect(mockDeleteCTWalletApiKey).toHaveBeenCalledWith('0xabc');
+      expect(mockSetUser).not.toHaveBeenCalled();
+      expect(mockSetIsUserUpdating.mock.calls).toEqual([[true], [false]]);
     });
 
     it('does nothing without a user', async () => {
