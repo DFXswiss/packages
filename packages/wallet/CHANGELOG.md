@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.8...@dfx.swiss/wallet@2.0.0-beta.9) (2026-12-23)
+
+### Features
+
+- **wallet:** answer the public-key requests of one poll in parallel ([#400](https://github.com/DFXswiss/packages/issues/400)) ([c5fb777](https://github.com/DFXswiss/packages/commit/c5fb777954ab3b0dee70b65656054078be5ede27))
+
 # [2.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.7...@dfx.swiss/wallet@2.0.0-beta.8) (2026-12-22)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
