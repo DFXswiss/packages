@@ -296,7 +296,8 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
       setIsUserUpdating(true);
       try {
         await (key.type === ApiKeyType.WALLET ? deleteCTWalletApiKey(key.address as string) : deleteCTAccountApiKey());
-        // The key is deleted. The reload only refreshes keyCT and filterCT, so its failure does not fail the delete.
+        // The key is deleted. The reload replaces the user, from which keyCT and filterCT are read; a failed reload does
+        // not fail the delete.
         await getUser()
           .then(setUser)
           .catch(() => undefined);
