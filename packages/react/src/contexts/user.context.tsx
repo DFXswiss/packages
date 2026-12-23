@@ -52,7 +52,10 @@ interface UserInterface {
   deleteKeyCT: () => Promise<void>;
   /** Every history key of the account: the account key first, then the key of each wallet address, oldest first. */
   getKeysCT: () => Promise<ApiKeyInfo[] | undefined>;
-  /** Deletes exactly the chosen key of `getKeysCT`, then reloads the user. */
+  /**
+   * Deletes exactly the chosen key of `getKeysCT`, then reloads the user if the session is unchanged; a failed reload
+   * does not fail the delete.
+   */
   deleteChosenKeyCT: (key: ApiKeyInfo) => Promise<void>;
   updateFilterCT: (types?: TransactionFilterKey[]) => Promise<void>;
   updateCallSettings: (preferredPhoneTimes?: PhoneCallTime[], acceptCall?: boolean) => Promise<void>;
