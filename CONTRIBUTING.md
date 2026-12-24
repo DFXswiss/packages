@@ -466,9 +466,9 @@ review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from th
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
-request needs no author local-CI report, and the required GitHub check of
+request needs no `local_ci` record, and the required GitHub check of
 `lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
+stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
@@ -538,7 +538,7 @@ rule below is met, required GitHub jobs are green, and the PR is mergeable.
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
 phase 2), a maintainer with write access approves them once the review
-comments for the current head exist.
+records for the current head exist.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -546,12 +546,15 @@ pull request opener is listed in one_review_authors in the trusted
 or an empty list keeps two reviews required. An entry that exists only on
 the pull request head does not count.
 
-The newest well-formed second review comment that covers the current head
-blocks the merge when its `blocks_merge` is true and it counts at least one
-defect: `agent/approval` stays red and the Hub's merge conditions are not met;
-a newer well-formed second review with `blocks_merge` false clears that. Post
-the review comments on the current head before asking a maintainer to approve
-held fork runs: with them the review rule is met.
+A review counts only as a review record: the operation `review.verdict` of
+agent.dfx.swiss with its clear half, stored by the Hub; a review comment
+counts for nothing. The second review record of the current head blocks the
+merge when it holds at least one merge blocker: `agent/approval` stays red and
+the Hub's merge conditions are not met; a head has one review record per
+review, so a new head with a second review record without a merge blocker
+clears that. Give the review records for the current
+head before asking a maintainer to approve held fork runs: with them the
+review rule is met.
 
 #### Default CI budget
 
