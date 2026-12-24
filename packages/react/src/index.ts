@@ -84,7 +84,7 @@ export {
   isUnrecognizedPersonalIbanSelector,
   toPersonalIbanProviderRequest,
 } from './definitions/buy';
-export { Country, CountryUrl } from './definitions/country';
+export { Country, CountryUrl, TaxTinRequirement } from './definitions/country';
 export {
   CustodyUrl,
   LegacyCustodyAccountId,
