@@ -72,6 +72,10 @@ function setup(options: {
   signer?: boolean;
   /** No `now` option: the instance reads `Date.now`. */
   defaultClock?: boolean;
+  /** Runs inside `confirm`, while the customer reviews the transaction. */
+  review?: (payment: SubmittableBitcoinPayment, clock: { now: number }) => void;
+  /** The app calls `cancel(prepareId)` inside `confirm` or inside the check (the customer leaves the page). */
+  cancelIn?: 'confirm' | 'check';
 }) {
   const api = {
     bitcoinSubmit: jest.fn(async () => ({ txid: TXID, prepareId: PREPARE_ID, alreadySubmitted: false })),
@@ -91,9 +95,11 @@ function setup(options: {
     ? jest.fn(async (payment: Parameters<BeforeSignCheck>[0]) => {
         order.push('check');
         if (options.gate === 'none' && options.during && current) options.during(current, clock);
+        if (options.cancelIn === 'check') await send.cancel(PREPARE_ID);
         return (options.check as BeforeSignCheck)(payment);
       })
     : undefined;
+  // The check and `confirm` reach this instance when they run, after it was built.
   const send = new BitcoinSend({
     api: api as unknown as WalletApi,
     ...(options.signer ? { account: keys, signer: { signPsbt: jest.fn() } } : { keys }),
@@ -121,6 +127,8 @@ function setup(options: {
   const signAsync = jest.spyOn(send, 'signAsync').mockImplementation(async () => signed());
   const confirm = jest.fn(async () => {
     order.push('review');
+    if (options.review && current) options.review(current, clock);
+    if (options.cancelIn === 'confirm') await send.cancel(PREPARE_ID);
     return true;
   });
   const run = (flow: Flow) => {
@@ -222,7 +230,7 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
     });
   });
 
-  it('runs the check without a passkey gate as well (wallet-api feature off)', async () => {
+  it('runs the check on an instance without a passkey gate as well (no confirmTransaction)', async () => {
     const yes = setup({ check: async () => true, gate: 'none' });
     await yes.run('send');
     expect(yes.order).toEqual(['review', 'check', 'sign']);
@@ -305,22 +313,146 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
     );
   });
 
-  it('changes nothing without the check: an expired or changed prepare is signed as before', async () => {
-    for (const gate of ['passkey', 'none'] as const) {
-      const expired = setup({ gate });
-      expired.clock.now = Date.parse(EXPIRES_AT) + 60_000;
-      await expired.run('send');
-      expect(expired.sign).toHaveBeenCalledTimes(1);
-      expect(expired.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
-    }
-    const changed = setup({
-      gate: 'passkey',
-      during: (payment) => {
+  describe('without the option beforeSign, the device re-checks the prepare all the same', () => {
+    it.each(FLOWS)('%s: an expired prepare is prepare-expired, with and without a gate', async (flow) => {
+      for (const gate of ['passkey', 'password', 'none'] as const) {
+        // Expired during the review (with and without a gate) and during the ceremony (with one).
+        const review = setup({
+          gate,
+          review: (_payment, clock) => {
+            clock.now = Date.parse(EXPIRES_AT);
+          },
+        });
+        await expect(review.run(flow)).rejects.toMatchObject({ code: 'prepare-expired' });
+        expect(review.order).toEqual(['review']);
+        expectNothingSigned(review);
+        if (gate === 'none') continue;
+        const ceremony = setup({
+          gate,
+          during: (_payment, clock) => {
+            clock.now = Date.parse(EXPIRES_AT) + 60_000;
+          },
+        });
+        await expect(ceremony.run(flow)).rejects.toMatchObject({ code: 'prepare-expired' });
+        expectNothingSigned(ceremony);
+      }
+    });
+
+    it.each(FLOWS)('%s: a changed prepare is prepare-changed, with and without a gate', async (flow) => {
+      const superseded = (payment: SubmittableBitcoinPayment) => {
         payment.prepare = { ...payment.prepare, prepareId: '88888888-8888-4888-8888-888888888888' };
+      };
+      for (const gate of ['passkey', 'password', 'none'] as const) {
+        const review = setup({ gate, review: superseded });
+        await expect(review.run(flow)).rejects.toMatchObject({ code: 'prepare-changed' });
+        expectNothingSigned(review);
+        if (gate === 'none') continue;
+        const ceremony = setup({
+          gate,
+          during: (payment) => {
+            payment.prepare = { ...payment.prepare, psbt: OTHER_PSBT, txid: OTHER_TXID };
+          },
+        });
+        await expect(ceremony.run(flow)).rejects.toMatchObject({ code: 'prepare-changed' });
+        expectNothingSigned(ceremony);
+      }
+    });
+
+    it('signs an unchanged, unexpired prepare as before (the order of the flow is unchanged)', async () => {
+      for (const gate of ['passkey', 'none'] as const) {
+        const context = setup({ gate });
+        await context.run('send');
+        expect(context.order).toEqual(gate === 'none' ? ['review', 'sign'] : ['review', 'gate', 'sign']);
+        expect(context.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  describe('a payment released before its signature is never signed', () => {
+    /** Released once, by the app's cancel; nothing signed, submitted or handed to a signer. */
+    const expectReleasedOnce = (context: ReturnType<typeof setup>) => expectNothingSigned(context);
+
+    it.each(FLOWS)('%s: cancel() while the check runs, with and without a gate', async (flow) => {
+      for (const gate of ['passkey', 'none'] as const) {
+        for (const answer of [true, false]) {
+          const context = setup({ check: async () => answer, gate, cancelIn: 'check' });
+          const error = await context.run(flow).catch((caught: unknown) => caught);
+          expect(error).toBeInstanceOf(WalletError);
+          expect(error).toMatchObject({ code: 'send-cancelled' });
+          expectReleasedOnce(context);
+        }
+      }
+    });
+
+    it('asks no hardware signer for a payment released while the check runs', async () => {
+      const context = setup({ check: async () => true, gate: 'passkey', signer: true, cancelIn: 'check' });
+      await expect(context.run('send')).rejects.toMatchObject({ code: 'send-cancelled' });
+      expectReleasedOnce(context);
+    });
+
+    it.each(FLOWS)('%s: cancel() during the review runs no ceremony and signs nothing', async (flow) => {
+      for (const gate of ['passkey', 'none'] as const) {
+        const context = setup({ check: async () => true, gate, cancelIn: 'confirm' });
+        await expect(context.run(flow)).rejects.toMatchObject({ code: 'send-cancelled' });
+        expect(context.order).toEqual(['review']);
+        expectReleasedOnce(context);
+      }
+    });
+  });
+
+  it('signs and submits the frozen copy that was checked, whatever happens to the caller object', async () => {
+    const context = setup({ check: async () => true, gate: 'passkey' });
+    const caller = prepared();
+    jest.spyOn(context.send, 'prepare').mockResolvedValue(caller);
+    const handed: SubmittableBitcoinPayment[] = [];
+    context.sign.mockImplementation((payment) => {
+      handed.push(payment);
+      // The caller's object changes while the signature is made.
+      caller.prepare = { ...caller.prepare, prepareId: '88888888-8888-4888-8888-888888888888', txid: OTHER_TXID };
+      return SIGNED;
+    });
+    const result = await context.run('send');
+    expect(handed).toHaveLength(1);
+    expect(handed[0]).not.toBe(caller);
+    expect(Object.isFrozen(handed[0].prepare)).toBe(true);
+    expect(handed[0].prepare).toEqual(prepared().prepare);
+    expect(result.prepared).toBe(handed[0]);
+    expect(context.api.bitcoinSubmit).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      { prepareId: PREPARE_ID, transactionHex: '00', confirmation: PASSKEY },
+      'session',
+    );
+  });
+
+  it('refuses a check that tries to change the payment it is handed (it is frozen)', async () => {
+    const context = setup({
+      check: async (payment) => {
+        (payment.prepare as { psbt: string }).psbt = OTHER_PSBT;
+        return true;
+      },
+      gate: 'passkey',
+    });
+    await expect(context.run('send')).rejects.toMatchObject({ code: 'sign-check-refused', cause: expect.any(TypeError) });
+    expectNothingSigned(context);
+  });
+
+  it('leaves no gate success behind when confirm changed the prepareId before the gate', async () => {
+    const OTHER_ID = '88888888-8888-4888-8888-888888888888';
+    const context = setup({
+      gate: 'passkey',
+      review: (payment) => {
+        payment.prepare = { ...payment.prepare, prepareId: OTHER_ID };
       },
     });
-    await changed.run('cancel');
-    expect(changed.sign).toHaveBeenCalledTimes(1);
-    expect(changed.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+    await expect(context.run('send')).rejects.toMatchObject({ code: 'prepare-changed' });
+    // No ceremony ran for it, only the prepare shown for review was released.
+    expect(context.order).toEqual(['review']);
+    expectNothingSigned(context);
+    context.sign.mockRestore();
+    for (const prepareId of [PREPARE_ID, OTHER_ID]) {
+      const payment = prepared();
+      payment.prepare = { ...payment.prepare, prepareId };
+      expect(() => context.send.sign(payment)).toThrow(expect.objectContaining({ code: 'confirmation-required' }));
+    }
   });
 });
