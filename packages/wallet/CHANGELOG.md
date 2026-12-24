@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.9...@dfx.swiss/wallet@2.0.0-beta.10) (2026-12-24)
+
+### Features
+
+- **wallet:** check between the passkey confirmation and the signature ([#405](https://github.com/DFXswiss/packages/issues/405)) ([4d176c0](https://github.com/DFXswiss/packages/commit/4d176c0ee8d19e595c1895e9bbfd700f64e2de11))
+
 # [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.8...@dfx.swiss/wallet@2.0.0-beta.9) (2026-12-23)
 
 ### Features
