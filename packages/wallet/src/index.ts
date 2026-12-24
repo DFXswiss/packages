@@ -221,6 +221,7 @@ export type {
   PreparedBitcoinSpeedUp,
   BitcoinSpeedUpOptions,
   BitcoinSpeedUpTarget,
+  BeforeSignCheck,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,

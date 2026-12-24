@@ -1963,6 +1963,20 @@ submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
 (`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). The review and the passkey ceremony can take
+long, and the transaction can end or change meanwhile. With `beforeSign`, `send()`, `cancelPayment()` and `speedUp()`
+await the check after `confirm` and the passkey gate and before they sign. The check gets the prepared payment,
+cancellation or speed-up the customer confirmed and answers `true` while it may still be signed. `false` means the
+transaction has ended: it was confirmed, replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api
+feature was switched off. Any other answer and a throw refuse as well (fail closed). `BitcoinSend` then checks itself
+that the prepared transaction is still exactly the one confirmed (same `prepareId`, `txid`, `expiresAt` and PSBT text)
+and that its `expiresAt` is still ahead of `now`. A refusal signs nothing (no key or signer sees the PSBT). It releases
+the confirmed prepare on wallet-api, as a decline does, and throws a `WalletError` with its own code:
+`sign-check-refused` (the check said no, or threw; the throw is its `cause`), `prepare-changed` or `prepare-expired`.
+The check adds no network call of its own and can only refuse. `submit()` of a signed transaction (a
+`BitcoinSubmitError` resubmitted after a lost answer) runs no check, so a kept payment is always submitted again. Without
+`beforeSign`, nothing changes.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another

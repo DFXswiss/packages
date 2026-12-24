@@ -70,6 +70,8 @@ function setup(options: {
   gate?: 'passkey' | 'password' | 'none';
   during?: (payment: SubmittableBitcoinPayment, clock: { now: number }) => void;
   signer?: boolean;
+  /** No `now` option: the instance reads `Date.now`. */
+  defaultClock?: boolean;
 }) {
   const api = {
     bitcoinSubmit: jest.fn(async () => ({ txid: TXID, prepareId: PREPARE_ID, alreadySubmitted: false })),
@@ -96,7 +98,7 @@ function setup(options: {
     api: api as unknown as WalletApi,
     ...(options.signer ? { account: keys, signer: { signPsbt: jest.fn() } } : { keys }),
     token: 'session',
-    now: () => clock.now,
+    ...(options.defaultClock ? {} : { now: () => clock.now }),
     submitBackoffMs: () => 0,
     ...(options.gate === 'none' ? {} : { confirmTransaction: gate }),
     ...(check ? { beforeSign: check } : {}),
@@ -256,6 +258,22 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
     });
     await expect(unreadable.run('send')).rejects.toMatchObject({ code: 'prepare-expired' });
     expect(unreadable.sign).not.toHaveBeenCalled();
+  });
+
+  it('reads the expiry against Date.now without a clock of its own', async () => {
+    const now = jest.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(START);
+      const fresh = setup({ check: async () => true, gate: 'passkey', defaultClock: true });
+      await fresh.run('send');
+      expect(fresh.sign).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(Date.parse(EXPIRES_AT));
+      const late = setup({ check: async () => true, gate: 'passkey', defaultClock: true });
+      await expect(late.run('send')).rejects.toMatchObject({ code: 'prepare-expired' });
+      expectNothingSigned(late);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('does not ask the check for a declined review or a failed ceremony', async () => {
