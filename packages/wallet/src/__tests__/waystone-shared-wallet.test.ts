@@ -168,7 +168,7 @@ function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, fixtureVector =
       })),
       hashType: 1,
       keyVersion: WAYSTONE_DEMO_KEY_TYPES.secp521r1.flag,
-      feeSats: feeSats as 1000,
+      feeSats,
       changeSats,
       expiresAt: '2026-12-18T00:05:00.000Z',
     };
@@ -196,7 +196,15 @@ function setup(extra: Partial<WaystoneSharedWalletOptions> = {}, fixtureVector =
     ),
   } satisfies WaystoneSharedApi;
   const confirmPayment = jest.fn<ReturnType<WaystoneSharedConfirmer>, [WaystoneSharedPayment]>(async () => PASSKEY);
-  const wallet = new WaystoneSharedWallet({ api, keys, env: 'dev', config: ON, confirmPayment, ...extra });
+  const wallet = new WaystoneSharedWallet({
+    api,
+    keys,
+    env: 'dev',
+    regtestEnvs: ['dev'],
+    config: ON,
+    confirmPayment,
+    ...extra,
+  });
   return {
     wallet,
     api,
@@ -262,7 +270,7 @@ describe('WaystoneSharedWallet: stable identity', () => {
     const before = new WaystoneSharedWallet({ ...baseOptions(), keys }).ownAddress;
     keys.wipe(); // the lock
     const unlocked = new WaystoneSharedWallet({ ...baseOptions(), keys: ring() }).ownAddress; // unlock or reload
-    const regtestRing = ring().forBitcoinNetwork('regtest', { env: 'dev' });
+    const regtestRing = ring().forBitcoinNetwork('regtest', { env: 'dev', regtestEnvs: ['dev'] });
     const regtest = new WaystoneSharedWallet({ ...baseOptions(), keys: regtestRing }).ownAddress;
     expect(new Set([first, before, unlocked, regtest])).toEqual(new Set([VECTOR.address]));
   });
@@ -283,7 +291,7 @@ describe('WaystoneSharedWallet: stable identity', () => {
     const one = setup({}, VECTOR).wallet;
     const two = setup({}, OTHER).wallet;
     expect(one.ownAddress).not.toBe(two.ownAddress);
-    const regtestRing = ring().forBitcoinNetwork('regtest', { env: 'dev' });
+    const regtestRing = ring().forBitcoinNetwork('regtest', { env: 'dev', regtestEnvs: ['dev'] });
     for (const chain of [0, 1] as const) {
       expect(regtestRing.bitcoinAddress(chain, 0).address).not.toBe(one.ownAddress);
     }
@@ -300,6 +308,12 @@ describe('WaystoneSharedWallet: gates', () => {
     ['DEV without regtest', { regtestEnvs: ['stg'] }, 'waystone-shared-unavailable'],
     ['the switch off', { config: { families, features: { waystoneRegtest: false } } }, 'waystone-feature-disabled'],
     ['no config', { config: undefined }, 'waystone-feature-disabled'],
+    [
+      'the Waystone network off',
+      { config: { ...ON, networks: { Waystone: false, BitcoinRegtest: true } } },
+      'waystone-feature-disabled',
+    ],
+    ['a networks table without Waystone', { config: { ...ON, networks: {} } }, 'waystone-feature-disabled'],
     ['another key type', { keyType: 'secp256k1+secp521r1' as WaystoneSharedKeyType }, 'waystone-shared-key-type'],
     ['no api', { api: undefined as unknown as WaystoneSharedApi }, 'waystone-request-failed'],
     [
@@ -587,6 +601,7 @@ describe('WaystoneSharedWallet: send', () => {
       api: { bitcoinConfirmBegin } as unknown as WalletApi,
       ceremonies: ceremonies as unknown as PasskeyCeremonies,
       env: 'dev',
+      regtestEnvs: ['dev'],
     });
     // The gate of BitcoinSend takes the Waystone payment as it is (a ConfirmableBitcoinPayment).
     const gate: TransactionConfirmer = (p) => auth.transactionConfirmation('session', p, CREDENTIAL);
@@ -767,6 +782,7 @@ function baseOptions(): WaystoneSharedWalletOptions {
     },
     keys: ring(),
     env: 'dev',
+    regtestEnvs: ['dev'],
     config: ON,
     confirmPayment: async () => PASSKEY,
   };

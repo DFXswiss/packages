@@ -14,9 +14,27 @@ export {
   isBitcoinNetwork,
   DEFAULT_REGTEST_ENVS,
   isRegtestAllowed,
+  MUTINYNET,
 } from './config/environment';
 export type { WalletEnv, BitcoinNetwork, SparkNetwork, EvmNetworkKind, WalletNetworks } from './config/environment';
-export { WALLET_API_BITCOIN_BLOCKCHAINS, walletApiBitcoinNetwork } from './config/wallet-api';
+export {
+  WALLET_API_BITCOIN_BLOCKCHAINS,
+  walletApiBitcoinNetwork,
+  walletApiBitcoinNetworkForMode,
+  bitcoinNetworkOf,
+  bitcoinNetworksOf,
+} from './config/wallet-api';
+export {
+  SPARK_NETWORKS,
+  SPARK_NETWORK_NAMES,
+  DEFAULT_SPARK_NETWORK,
+  isSparkNetwork,
+  knownSparkNetwork,
+  checkSparkNetwork,
+  sparkNetworkOf,
+  sparkNetworkOfAddress,
+} from './config/spark-network';
+export type { SparkNetworkParams, SparkNetworkGate, SparkOperator, SparkOperatorSet } from './config/spark-network';
 
 // Errors
 export { WalletError, isWalletError } from './util/errors';
@@ -153,6 +171,24 @@ export {
   WalletApiAuth,
   transactionConfirmationDigest,
 } from './session/wallet-api-auth';
+// The passkey confirmation of a Spark send (wallet-api feature `transactionPasskeyConfirmation`).
+export {
+  PasskeyDeclinedError,
+  SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
+  SPARK_CONFIRMATION_REFRESH_MS,
+  SPARK_SEND_CONFIRMATION_DOMAIN,
+  SparkConfirmationRestartError,
+  SparkSendApproval,
+  checkSparkSendConfirmationChallenge,
+  isTransactionConfirmationRequired,
+  sparkSendConfirmationDigest,
+} from './spark/device/spark-send-confirmation';
+export type {
+  ConfirmableSparkSend,
+  PreparedSparkConfirmation,
+  SparkSendApprovalOptions,
+  SparkTransactionConfirmer,
+} from './spark/device/spark-send-confirmation';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
   BitcoinSend,
@@ -185,6 +221,7 @@ export type {
   PreparedBitcoinSpeedUp,
   BitcoinSpeedUpOptions,
   BitcoinSpeedUpTarget,
+  BeforeSignCheck,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,
@@ -269,7 +306,11 @@ export {
 } from './email-wallet/email-keys';
 export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
 export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
-export { confirmWithPassword, emailPasswordConfirmer } from './email-wallet/email-confirmation';
+export {
+  confirmWithPassword,
+  emailPasswordConfirmer,
+  emailSparkSendConfirmer,
+} from './email-wallet/email-confirmation';
 export type { EmailPasswordPrompt } from './email-wallet/email-confirmation';
 // Wallet management (wallet-api `walletManagement`): watch-only wallets and private keys encrypted on this device.
 export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKeyHex } from './wallet-management/keys';
@@ -319,7 +360,7 @@ export { TabLock } from './session/tab-lock';
 export type { LockManagerLike } from './session/tab-lock';
 
 // Spark device signer (the Breez SDK runs in the sync service of wallet-api; this device only signs and talks only
-// to wallet-api; mainnet in every environment, D28). The loader itself is not exported: the SDK's signer module is
+// to wallet-api; on the Spark network wallet-api's config names, mainnet by default). The loader itself is not exported: the SDK's signer module is
 // loaded only behind the Spark switch (`SparkDeviceSession.connect` / `SparkDeviceSigner.open`).
 export { SparkSdkUnavailableError } from './spark/loader';
 export {
@@ -334,6 +375,7 @@ export { SPARK_CODEC_MAX_DEPTH, encodeSparkJson, decodeSparkJson } from './spark
 export {
   SPARK_SIGNER_NETWORK,
   SPARK_ACCOUNT_NUMBER,
+  SPARK_SIGNER_CALL_TIMEOUT_MS,
   SPARK_SIGNER_METHODS,
   BREEZ_SIGNER_METHODS,
   SparkDeviceSigner,
@@ -345,7 +387,82 @@ export type {
   SparkSdkLoaderLike,
   SparkDeviceSignerOptions,
 } from './spark/device/spark-device-signer';
-export { SPARK_SIGN_JOBS, BREEZ_PATH_ALLOW_LIST, decideSignRequest } from './spark/device/spark-sign-policy';
+export {
+  SPARK_IDENTITY_PROOF_TITLE,
+  sparkIdentityProofMessage,
+  sparkProofBytes,
+  containsSparkIdentityProofTitle,
+  sparkIdentitySignatureHex,
+  proveSparkIdentity,
+  signSparkIdentityProof,
+  withSparkIdentityProof,
+} from './spark/device/spark-identity-proof';
+export type { SparkIdentityProofRequest } from './spark/device/spark-identity-proof';
+export {
+  SPARK_SIGN_JOBS,
+  BREEZ_PATH_ALLOW_LIST,
+  SPARK_MAX_RECEIVE_PREPARATIONS,
+  decideSignRequest,
+} from './spark/device/spark-sign-policy';
+export {
+  SPARK_LOGIN_CHALLENGE_MAX_SKEW_SECONDS,
+  parseSparkLoginChallenge,
+  sparkLoginChallengeRefusal,
+} from './spark/device/spark-login-challenge';
+export type { SparkLoginChallenge, SparkLoginChallengeRefusal } from './spark/device/spark-login-challenge';
+export { SPARK_CLAIM_JOBS, SPARK_MAX_OPEN_CLAIMS, SparkClaimRule } from './spark/device/spark-claim-rule';
+export { sparkClaimLeafIds, sparkTransferLeafIds, sparkTransferLeafKeysBound } from './spark/device/spark-leaf-rule';
+export {
+  SPARK_MAX_JOB_SIGHASHES,
+  SPARK_MAX_SIGHASH_JOBS,
+  SPARK_SWAP_MAX_SATS,
+  SPARK_SWAP_TOO_LARGE_MESSAGE,
+  SparkSighashError,
+  SparkSighashRule,
+  checkSparkDirectTx,
+  checkSparkSendValue,
+  checkSparkSwapValue,
+  sparkExpectedSighashes,
+} from './spark/device/spark-sighash-rule';
+export type { SparkExpectedSighash, SparkSighashMismatch } from './spark/device/spark-sighash-rule';
+export { SPARK_MAX_HELD_LEAVES, SparkHeldLeafRule } from './spark/device/spark-held-leaf-rule';
+export {
+  SPARK_DIRECT_FEE_SATS,
+  buildSparkRefunds,
+  buildSparkTx,
+  parseSparkTx,
+  sparkClaimSequences,
+  sparkDirectValue,
+  sparkHtlcScript,
+  sparkKeyScript,
+  sparkPrevout,
+  sparkTransferSequences,
+  buildSparkNodeTxs,
+  sparkTimelock,
+  SPARK_INITIAL_SEQUENCES,
+  SPARK_ZERO_SEQUENCES,
+} from './spark/device/spark-refund-tx';
+export {
+  buildSparkRenewal,
+  sparkRenewalSighashes,
+  SPARK_DECREMENT_MIN_TIMELOCK,
+  SPARK_NODE_RENEWAL_TIMELOCK,
+} from './spark/device/spark-renewal';
+export type { SparkRenewalJob, SparkRenewalTx } from './spark/device/spark-renewal';
+export type {
+  SparkBuiltTx,
+  SparkNodeTxs,
+  SparkParsedTx,
+  SparkPrevout,
+  SparkRefundSequences,
+  SparkRefundTx,
+  SparkRefundVariant,
+  SparkTxInput,
+  SparkTxOutput,
+} from './spark/device/spark-refund-tx';
+export { SPARK_MAX_ANSWER_BYTES, sparkClaimSigningPayload } from './spark/device/spark-claim-payload';
+export { checkSparkClaimRequest, checkSparkOperatorRecipients } from './spark/device/spark-operators';
+export type { SparkOperatorMismatch } from './spark/device/spark-operators';
 export type {
   LightningAddressBinding,
   SparkSignJob,
@@ -356,6 +473,64 @@ export type {
   SparkSignDecision,
 } from './spark/device/spark-sign-policy';
 export { SPARK_SSP_IDENTITY_PUBLIC_KEY } from './spark/device/spark-ssp';
+export {
+  BOLT11_DEFAULT_EXPIRY_SECONDS,
+  BOLT11_MAX_EXPIRY_SECONDS,
+  BOLT11_MAX_LENGTH,
+  BOLT11_MIN_DATA_WORDS,
+  bolt11DescriptionHash,
+  bolt11ExpiresAt,
+  bolt11ExpirySeconds,
+  bolt11PaymentHash,
+  bolt11Timestamp,
+  decodeBolt11,
+  msatToSats,
+} from './spark/device/bolt11';
+export {
+  DFX_PAYMENT_TEXT,
+  SPARK_LNURL_DIRECT_HOSTS,
+  SPARK_LNURL_LOCAL_HOSTS,
+  SparkLnurlMismatchError,
+  SparkLnurlUnreachableError,
+  checkSparkLnurlDirect,
+  checkSparkLnurlInvoice,
+  checkSparkLnurlInvoiceSend,
+  checkSparkLnurlOffer,
+  checkSparkLnurlSend,
+  checkSparkLnurlStillValid,
+  fetchSparkLnurlInvoice,
+  fetchSparkLnurlPayRequest,
+  sparkLnurlDirectHost,
+  sparkLnurlDirectRequest,
+  sparkLnurlPayRequestUrl,
+  sparkLnurlServerHost,
+  readSparkLnurlTarget,
+} from './spark/device/spark-lnurl-check';
+export type {
+  SparkLnurlCheck,
+  SparkLnurlDirectCheck,
+  SparkLnurlInvoiceCheck,
+  SparkLnurlMismatch,
+  SparkLnurlPayRequest,
+  SparkLnurlTarget,
+} from './spark/device/spark-lnurl-check';
+// The binding of a payment to what the user scanned: the device reads the scanned text itself (README "Scanned
+// destination").
+export {
+  SparkDestinationMismatchError,
+  bindSparkScannedDestination,
+  checkSparkScannedSend,
+  readSparkScannedDestination,
+} from './spark/device/spark-scanned-destination';
+export type {
+  SparkBoundDestination,
+  SparkScannedBip21,
+  SparkScannedBitcoin,
+  SparkScannedDestination,
+  SparkScannedLightning,
+  SparkScannedMismatch,
+  SparkScannedOptions,
+} from './spark/device/spark-scanned-destination';
 // The wallet's own Lightning address (wallet-api docs/lightning-address.md): its name, and the one message it signs.
 export {
   LIGHTNING_ADDRESS_DOMAINS,
@@ -364,7 +539,6 @@ export {
   LNURL_MESSAGE_PREFIX,
   LNURL_MESSAGE_VALIDITY_SECONDS,
   LNURL_MESSAGE_VERSION,
-  SPARK_IDENTITY_PROOF_TITLE,
   checkLightningAddressRegister,
   isLnurlServerMessage,
   isSparkIdentityProofText,
@@ -375,13 +549,16 @@ export {
   normalizeLightningAddressDomain,
 } from './spark/lightning-address';
 export type { LightningAddressRegister, LightningAddressRegisterRefusal } from './spark/lightning-address';
-export { BOLT11_MAX_LENGTH, BOLT11_MIN_DATA_WORDS, decodeBolt11, msatToSats } from './spark/device/bolt11';
 export type { Bolt11Info } from './spark/device/bolt11';
 export {
   SparkSendMismatchError,
+  SPARK_FIAT_CURRENCIES,
   parseSparkDestination,
   confirmedAmountSats,
+  fiatAmountCents,
+  checkSparkFiatQuote,
   checkSparkSend,
+  checkSparkSwapSend,
   byteArrayHex,
 } from './spark/device/spark-send-check';
 export type { SparkDestination, SparkSendConfirmation, SparkSendMismatch } from './spark/device/spark-send-check';
@@ -390,14 +567,38 @@ export {
   SPARK_DEFER_MS,
   SPARK_ADDRESS_READ_TIMEOUT_MS,
   SPARK_ADDRESS_RETRY_MAX_MS,
+  SPARK_RECEIVE_FOLLOW_MS,
+  SPARK_RECEIVE_FOLLOW_GRACE_MS,
+  SPARK_SIGN_ANSWER_MARGIN_MS,
   SPARK_REQUEST_POLL_MS,
   SPARK_RECEIVE_TIMEOUT_MS,
   SPARK_SEND_PREPARE_TIMEOUT_MS,
   SPARK_MAX_STARTED,
+  SPARK_MAX_RENEWED_SIGHASHES,
+  SPARK_RENEWAL_MAX_SIGNATURES,
+  SPARK_PARALLEL_KEY_ANSWERS,
+  SPARK_SEND_FOLLOW_TIMEOUT_MS,
+  SPARK_SEND_MAX_RENEWALS,
+  SPARK_SEND_CREATE_ATTEMPTS,
   LIGHTNING_ADDRESS_MISMATCH,
   SparkDeviceSession,
+  SparkSendOpenError,
+  SparkSendUnboundError,
+  SparkSendSignedError,
+  forgetSparkSendRecords,
+  SPARK_SEND_RECORD_KEEP_MS,
+  SPARK_SEND_RECORD_MAX_MS,
+  SparkFeeIncreasedError,
+  SparkSwapTooLargeError,
+  SparkSwapChangedError,
+  SparkSendRateLimitedError,
+  SparkSendGoneError,
+  SparkReceiveMismatchError,
+  isSparkAnswerTooLarge,
+  sparkSendResult,
 } from './spark/device/spark-device-session';
 export type {
+  SparkReceiveMismatch,
   SparkLightningAddressState,
   SparkDeviceStatus,
   SparkDeviceStopReason,
@@ -407,6 +608,12 @@ export type {
   SparkDeviceSessionOptions,
   SparkPreparedSend,
   SparkSendRequest,
+  SparkSendDecision,
+  SparkSendStage,
+  SparkSendProgress,
+  SparkSendOutcome,
+  SparkSendResult,
+  SparkSendOptions,
 } from './spark/device/spark-device-session';
 export type {
   BreezSdkModule,
@@ -466,6 +673,29 @@ export type {
   WaystoneSharedSendResult,
   WaystoneSharedWalletOptions,
 } from './waystone/shared-wallet';
+// The wallet's stable Waystone identity of the DFX test network v2 on the shared DEV network: the one key type
+// secp256k1 + secp521r1 + SHRINCS (flag 0xa7), no other type and no fallback; it replaces `WaystoneSharedWallet` in the
+// app (DEV only, switch `waystoneRegtest`).
+export {
+  WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
+  WAYSTONE_TRIPLE_ENVS,
+  WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB,
+  WAYSTONE_TRIPLE_VERSION,
+  WaystoneTripleWallet,
+  waystoneTripleSignedVsize,
+} from './waystone/triple-wallet';
+export type {
+  WaystoneTripleAddress,
+  WaystoneTripleApi,
+  WaystoneTripleConfirmer,
+  WaystoneTripleErrorCode,
+  WaystoneTripleKeyType,
+  WaystoneTripleOpenOptions,
+  WaystoneTriplePayment,
+  WaystoneTripleSendResult,
+  WaystoneTripleWalletOptions,
+} from './waystone/triple-wallet';
+export { WAYSTONE_TRIPLE_KEY_TYPE } from '@dfx.swiss/waystone';
 export {
   P2MR_SPEC,
   WAYSTONE_DEMO_ASSUMPTIONS,

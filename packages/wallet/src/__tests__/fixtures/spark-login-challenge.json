@@ -1,0 +1,38 @@
+{
+  "provenance": "Copied unchanged from test/sync/spark/fixtures/login-challenge.json of wallet-api (the proxy signer's fixture), so that the device and the proxy are tested against the same bytes.",
+  "source": "Breez SDK Spark 0.28.3 (Node build, defaultServerConfig) at a login of a fresh random wallet on the hosted Spark regtest, 2026-12-14: every argument the SDK passed to signAuthenticationChallenge of its Spark signer, in order (updateUserSettings, then two syncWallet). Three operators and the SSP each issued one challenge. Regtest only, no API key, no funds.",
+  "identityPublicKey": "030bc38a6c1c4284570222ce25f2911eaa51184080f23c26d2ae20208ac7d0a9d1",
+  "challenges": [
+    {
+      "issuer": "operator",
+      "capturedAt": "2026-12-14T18:53:18.802Z",
+      "bytes": "0801109ef680d9061a20e4cb8479fe84e7a07089060b7cbd3245b284425ad9790acb75e4f5fcf3ec9ebc2221030bc38a6c1c4284570222ce25f2911eaa51184080f23c26d2ae20208ac7d0a9d1"
+    },
+    {
+      "issuer": "operator",
+      "capturedAt": "2026-12-14T18:53:20.309Z",
+      "bytes": "080110a0f680d9061a20d23390d439c1021c2219949a9463f596f5f7c0aff724ffa4b8eaaff3b88cf36e2221030bc38a6c1c4284570222ce25f2911eaa51184080f23c26d2ae20208ac7d0a9d1"
+    },
+    {
+      "issuer": "operator",
+      "capturedAt": "2026-12-14T18:53:20.752Z",
+      "bytes": "080110a0f680d9061a20e5936a7e91151b4f91b5db5d5532041e376b810af8abda260f748de4027b70892221030bc38a6c1c4284570222ce25f2911eaa51184080f23c26d2ae20208ac7d0a9d1"
+    },
+    {
+      "issuer": "ssp",
+      "capturedAt": "2026-12-14T18:53:24.622Z",
+      "bytes": "0801524f080150a4f680d906a201208a508a2adc451c189d9a672eb0b2211a898569744f76aaa387168ba616774c81f20121030bc38a6c1c4284570222ce25f2911eaa51184080f23c26d2ae20208ac7d0a9d1a20120eda55597145bb5b89c8aee7a397e1f426314730a6456b468daca67f920967da9"
+    }
+  ],
+  "sspSource": "breez/spark-sdk, tag 0.28.3 (commit a273276885f94cdc52366b9c85993648cd1d7445), crates/spark/src/ssp/challenge.rs, the constant LIVE: protected_challenge responses served by api.lightspark.com",
+  "sspSourceVectors": [
+    {
+      "publicKey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "bytes": "0801524f080150e49e8cd406a201203cc9ed127c551fb4ea5fb97233115307c4fa9233ece3e6087aad7d95e01f9d7ef201210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798a20120543f1936b8b6422fa7fdd92b8bb5aa8b0a31f0c7989675a2fec3a8c6487f42b7"
+    },
+    {
+      "publicKey": "03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556",
+      "bytes": "0801524f080150bec28cd406a20120562fb45d2f8388acae10b882c86a08c6f4e4a93742f7f8568f83dd18a8024a32f2012103fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556a2012014b947efeab6d6a3d34c2e19ee3bc94fbfd8893cf0b09c4d16df9d6d4549ebed"
+    }
+  ]
+}

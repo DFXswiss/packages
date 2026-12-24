@@ -1,6 +1,7 @@
 import { HDKey } from '@scure/bip32';
-import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { isBitcoinNetwork, isRegtestAllowed } from '../config/environment';
+import type { BitcoinNetwork, SparkNetwork, WalletEnv } from '../config/environment';
+import { isBitcoinNetwork, isRegtestAllowed, isWalletEnv } from '../config/environment';
+import { checkSparkNetwork } from '../config/spark-network';
 import { equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import {
@@ -20,20 +21,27 @@ import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-s
 import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
 import { waystoneSharedSecretKeyV1 } from './waystone-shared-key';
+import { waystoneTripleSecretsV2, type WaystoneTripleSecretsV2 } from './waystone-triple-key';
 
 export interface KeyRingOptions {
   bitcoinNetwork: BitcoinNetwork;
+  /**
+   * Spark network of the ring's Spark address (`sparkIdentity().address`); default mainnet. The identity key is the
+   * same on every network. `regtest` needs `env` of an enabled non-PRD environment, as for Bitcoin
+   * (`network-not-allowed` otherwise); an unknown value is `invalid-network`.
+   */
+  sparkNetwork?: SparkNetwork;
   /** Environment of the app build; required for `regtest`, which PRD never gets (see `isRegtestAllowed`). */
   env?: WalletEnv;
-  /** Environments the app build enables regtest for; default `DEFAULT_REGTEST_ENVS` (DEV, STG, LOC). */
+  /** Environments the app build enables regtest for; default `DEFAULT_REGTEST_ENVS` (LOC). */
   regtestEnvs?: readonly WalletEnv[];
 }
 
-export type BitcoinNetworkGate = Omit<KeyRingOptions, 'bitcoinNetwork'>;
+export type BitcoinNetworkGate = Omit<KeyRingOptions, 'bitcoinNetwork' | 'sparkNetwork'>;
 
 export interface BitcoinAccountInfo {
   path: string;
-  /** Account extended public key (xpub on mainnet, tpub on testnet4 and regtest). */
+  /** Account extended public key (xpub on mainnet, tpub on the test networks). */
   xpub: string;
   /** Master key fingerprint, 8 lowercase hex characters. */
   fingerprint: string;
@@ -84,6 +92,9 @@ interface PublicNodes {
 
 // Secrets live outside the instance, so nothing reachable from a KeyRing object exposes key material.
 const secrets = new WeakMap<KeyRing, Secrets>();
+// The siblings of `KeyRing.withBitcoinNetwork`, wiped with the ring they were made from, and that ring of each sibling.
+const siblings = new WeakMap<KeyRing, Set<KeyRing>>();
+const parents = new WeakMap<KeyRing, KeyRing>();
 
 /**
  * The unlocked keys of one wallet. Every path is derived from the master node (BIP-84 Bitcoin account 0,
@@ -91,10 +102,13 @@ const secrets = new WeakMap<KeyRing, Secrets>();
  */
 export class KeyRing implements BitcoinAccountKeys {
   readonly bitcoinNetwork: BitcoinNetwork;
+  /** Spark network of {@link sparkIdentity}'s address, and so of everything an app shows of this ring. */
+  readonly sparkNetwork: SparkNetwork;
   private nodes?: PublicNodes;
 
-  private constructor(secret: Secrets, bitcoinNetwork: BitcoinNetwork) {
+  private constructor(secret: Secrets, bitcoinNetwork: BitcoinNetwork, sparkNetwork: SparkNetwork) {
     this.bitcoinNetwork = bitcoinNetwork;
+    this.sparkNetwork = sparkNetwork;
     secrets.set(this, secret);
 
     const bitcoinAccount = neutered(secret.master.derive(bitcoinAccountPath(bitcoinNetwork)));
@@ -108,10 +122,11 @@ export class KeyRing implements BitcoinAccountKeys {
 
   static fromMnemonic(mnemonic: string, options: KeyRingOptions): KeyRing {
     const network = checkNetwork(options?.bitcoinNetwork, options);
+    const sparkNetwork = checkSparkNetwork(options.sparkNetwork, options);
     const normalized = normalizeMnemonicV1(mnemonic);
     const seed = seedFromMnemonic(normalized);
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
-    return new KeyRing({ mnemonic: normalized, seed, master }, network);
+    return new KeyRing({ mnemonic: normalized, seed, master }, network, sparkNetwork);
   }
 
   /**
@@ -121,24 +136,60 @@ export class KeyRing implements BitcoinAccountKeys {
    */
   static fromImportedSeed(input: { mnemonic: string; passphrase?: string }, options: KeyRingOptions): KeyRing {
     const network = checkNetwork(options?.bitcoinNetwork, options);
+    const sparkNetwork = checkSparkNetwork(options.sparkNetwork, options);
     const { mnemonic } = normalizeImportMnemonic(input?.mnemonic);
     const seed = seedFromMnemonic(mnemonic, normalizeBip39Passphrase(input.passphrase));
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[network]);
-    return new KeyRing({ mnemonic, seed, master }, network);
+    return new KeyRing({ mnemonic, seed, master }, network, sparkNetwork);
   }
 
   /**
    * A separate ring of the same seed whose Bitcoin account lives on `network`, e.g. the regtest ring
-   * (`m/84'/1'/0'`, `bcrt1q…`) next to the testnet4 ring of a DEV build. EVM and Spark keys are the same. The
+   * (`m/84'/1'/0'`, `bcrt1q…`) of a LOC build next to its mainnet ring. EVM and Spark keys and the Spark network
+   * are the same. The
    * new ring owns its own copy of the key material: wipe it when it is no longer needed; wiping either ring
-   * leaves the other intact. `regtest` needs `gate.env` of an enabled non-PRD environment.
+   * leaves the other intact. `regtest` needs `gate.env` of an enabled non-PRD environment (by default only LOC).
    */
   forBitcoinNetwork(network: BitcoinNetwork, gate?: BitcoinNetworkGate): KeyRing {
     const checked = checkNetwork(network, gate);
     const secret = this.secret();
     const seed = secret.seed.slice();
     const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[checked]);
-    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, checked);
+    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, checked, this.sparkNetwork);
+  }
+
+  /**
+   * A separate ring of the same seed whose Spark address is the one of `network` (`spark1…` on mainnet, `sparkrt1…`
+   * on regtest); every key and the Bitcoin network are the same. Like {@link forBitcoinNetwork} the new ring owns its
+   * own copy of the key material, and `regtest` needs `gate.env` of an enabled non-PRD environment.
+   */
+  forSparkNetwork(network: SparkNetwork, gate?: BitcoinNetworkGate): KeyRing {
+    const checked = checkSparkNetwork(network, gate);
+    const secret = this.secret();
+    const seed = secret.seed.slice();
+    const master = HDKey.fromMasterSeed(seed, BITCOIN_BIP32_VERSIONS[this.bitcoinNetwork]);
+    return new KeyRing({ mnemonic: secret.mnemonic, seed, master }, this.bitcoinNetwork, checked);
+  }
+
+  /**
+   * A sibling ring of the same seed whose Bitcoin account lives on `network` (e.g. the Mutinynet ring of the testnet
+   * mode next to the mainnet ring), without entering the seed again. EVM and Spark keys (and with them Lightning on
+   * Spark) are the same as this ring's. The sibling is bound to this ring's lifecycle: wiping this ring wipes every
+   * sibling made from it (and theirs) as well, so no copy of the key material outlives the ring the user locked.
+   * Wiping a sibling wipes only the sibling; this ring stays intact and can make a new one. The network passes the
+   * same gate as {@link KeyRing.fromMnemonic}: `regtest` needs `gate.env` of an enabled non-PRD environment, never
+   * PRD. (Unlike this, {@link forBitcoinNetwork} makes an independent ring that the caller must wipe itself.)
+   */
+  withBitcoinNetwork(network: BitcoinNetwork, gate?: BitcoinNetworkGate): KeyRing {
+    const sibling = this.forBitcoinNetwork(network, gate);
+    let bound = siblings.get(this);
+    if (!bound) {
+      bound = new Set();
+      siblings.set(this, bound);
+    }
+    bound.add(sibling);
+    parents.set(sibling, this);
+    return sibling;
   }
 
   get wiped(): boolean {
@@ -173,14 +224,18 @@ export class KeyRing implements BitcoinAccountKeys {
     };
   }
 
-  /** Spark identity key `m/8797555'/1'/0'` and its plain mainnet `spark1` address. */
+  /**
+   * Spark identity key `m/8797555'/1'/0'` and its plain address on {@link sparkNetwork}: `spark1…` on mainnet (the
+   * default), `sparkrt1…` on regtest. The key is the same on every Spark network; its address on another network is
+   * `encodeSparkAddress(publicKey, network)`.
+   */
   sparkIdentity(): SparkIdentityInfo {
     const nodes = this.publicNodes();
     if (!nodes.spark) {
       const node = this.secret().master.derive(SPARK_IDENTITY_PATH);
       const publicKey = publicKeyOf(node);
       node.wipePrivateData();
-      nodes.spark = { path: SPARK_IDENTITY_PATH, publicKey, address: encodeSparkAddress(publicKey) };
+      nodes.spark = { path: SPARK_IDENTITY_PATH, publicKey, address: encodeSparkAddress(publicKey, this.sparkNetwork) };
     }
     const { path, publicKey, address } = nodes.spark;
     return { path, publicKey: publicKey.slice(), address };
@@ -191,7 +246,10 @@ export class KeyRing implements BitcoinAccountKeys {
     return this.secret().mnemonic;
   }
 
-  /** Drops all key material; every later call throws. */
+  /**
+   * Drops all key material; every later call throws. Also wipes every sibling made with {@link withBitcoinNetwork}
+   * from this ring; a sibling's own wipe leaves the ring it was made from intact.
+   */
   wipe(): void {
     const secret = secrets.get(this);
     if (secret) {
@@ -200,6 +258,12 @@ export class KeyRing implements BitcoinAccountKeys {
       secrets.delete(this);
     }
     this.nodes = undefined;
+    const bound = siblings.get(this);
+    siblings.delete(this);
+    for (const sibling of bound ?? []) sibling.wipe();
+    const parent = parents.get(this);
+    parents.delete(this);
+    if (parent) siblings.get(parent)?.delete(this);
   }
 
   private publicNodes(): PublicNodes {
@@ -256,6 +320,27 @@ export function withWaystoneSharedKey<T>(keys: KeyRing, use: (secretKey: Uint8Ar
   }
 }
 
+/**
+ * Package-internal access to the ring's Waystone v2 secrets (`WAYSTONE_TRIPLE_V2`, DEV shared network only, see
+ * `WaystoneTripleWallet`): derives them from the ring's seed, passes them to the synchronous `use` and wipes all three
+ * afterwards, also when `use` throws. No key of the ring's chains is used for them. Not exported from the package index.
+ */
+export function withWaystoneTripleSecrets<T>(keys: KeyRing, use: (secrets: WaystoneTripleSecretsV2) => T): T {
+  const secret = secrets.get(keys);
+  if (!secret) throw wipedError();
+  const triple = waystoneTripleSecretsV2(secret.seed);
+  try {
+    const result = use(triple);
+    if (result instanceof Promise)
+      throw new WalletError('async-key-use', 'Private keys may only be used synchronously');
+    return result;
+  } finally {
+    wipeBytes(triple.secp256k1SecretKey);
+    wipeBytes(triple.secp521r1SecretKey);
+    wipeBytes(triple.shrincsSeed);
+  }
+}
+
 function keyPathString(network: BitcoinNetwork, path: KeyPath): string {
   switch (path?.family) {
     case 'evm':
@@ -284,6 +369,35 @@ export function importAccountNodes(keys: KeyRing): Record<ImportScriptType, Bitc
     result[type] = { path, xpub: neutered(secret.master.derive(path)).publicExtendedKey, fingerprint };
   }
   return result;
+}
+
+/**
+ * Package-internal: Bitcoin receive index 0 of the seed of `keys` on `network`, only to compare a stored or cached
+ * address with the seed (the seed checks of `WalletApiAuth` and `ImportedWallets`); nothing signs with it. It comes
+ * from `keys` on their own network, otherwise from a ring derived for that network and wiped right after; undefined
+ * when that fails (e.g. `keys` were wiped). Regtest is compared in every environment but PRD, whatever the regtest
+ * list says: DEV and STG accounts hold the regtest addresses their wallets registered when they ran on regtest, and
+ * these stay the seed's own. Its key is the key of the test networks (coin type 1'), so the address is the testnet4
+ * key with the regtest HRP, and no regtest ring is derived. On PRD, or without a known environment, a regtest address
+ * is never the seed's (undefined).
+ */
+export function seedCheckBitcoinAddress(
+  keys: KeyRing,
+  network: BitcoinNetwork,
+  env: WalletEnv | undefined,
+): string | undefined {
+  if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
+  if (network === 'regtest' && (!isWalletEnv(env) || env === 'prd')) return undefined;
+  let ring: KeyRing | undefined;
+  try {
+    ring = keys.forBitcoinNetwork(network === 'regtest' ? 'testnet4' : network);
+    const { address, publicKey } = ring.bitcoinAddress(0, 0);
+    return network === 'regtest' ? p2wpkhAddress(publicKey, 'regtest') : address;
+  } catch {
+    return undefined;
+  } finally {
+    ring?.wipe();
+  }
 }
 
 /** Default number of receive and change indexes searched for an own Bitcoin address. */

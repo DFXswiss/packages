@@ -93,11 +93,24 @@ export interface CheckedPrepare {
 
 const outputKey = (script: string, amount: bigint) => `${script}:${amount}`;
 
+/** What a prepared payment may spend: the most inputs and the most fee (sats) for the unsigned transaction. */
+export interface PrepareLimits {
+  maxInputs: number;
+  maxFeeSats(tx: RawTx): bigint;
+}
+
+/** The limits of the demo keys: any number of inputs, at most `WAYSTONE_LIVE_MAX_FEE_SATS`. */
+export const LIVE_PREPARE_LIMITS: PrepareLimits = Object.freeze({
+  maxInputs: Number.MAX_SAFE_INTEGER,
+  maxFeeSats: () => BigInt(WAYSTONE_LIVE_MAX_FEE_SATS),
+});
+
 /**
  * The prepared transaction and its prevouts when it is exactly the payment asked for: it spends only coins of the own
- * address that the account lists, each once, pays exactly the destination and the change to the own address, the fee
- * is at most `WAYSTONE_LIVE_MAX_FEE_SATS`, and every input reveals the own leaf 0 with its control block under the own
- * key version and SIGHASH_ALL. Anything else is `waystone-live-prepare-mismatch`.
+ * address that the account lists, each once and at most `limits.maxInputs` of them, pays exactly the destination and
+ * the change to the own address, the fee is at most `limits.maxFeeSats(tx)` (by default `LIVE_PREPARE_LIMITS`: any
+ * number of inputs and at most `WAYSTONE_LIVE_MAX_FEE_SATS`), and every input reveals the own leaf with its control
+ * block under the own key version and SIGHASH_ALL. Anything else is `waystone-live-prepare-mismatch`.
  */
 export function checkPrepare(
   own: WaystoneOwnOutput,
@@ -105,10 +118,11 @@ export function checkPrepare(
   account: WalletWaystoneLiveAccount,
   destinationHex: string,
   amountSats: number,
+  limits: PrepareLimits = LIVE_PREPARE_LIMITS,
 ): CheckedPrepare {
   let checked: CheckedPrepare | undefined;
   try {
-    checked = matchPrepare(own, prepared, account, destinationHex, amountSats);
+    checked = matchPrepare(own, prepared, account, destinationHex, amountSats, limits);
   } catch (cause) {
     throw liveError('waystone-live-prepare-mismatch', cause);
   }
@@ -122,6 +136,7 @@ function matchPrepare(
   account: WalletWaystoneLiveAccount,
   destinationHex: string,
   amountSats: number,
+  limits: PrepareLimits,
 ): CheckedPrepare | undefined {
   const ownScript = bytesToHex(own.scriptPubKey);
   const leafScript = bytesToHex(own.leaf.script);
@@ -130,6 +145,7 @@ function matchPrepare(
   if (prepared.hashType !== WAYSTONE_DEMO_HASH_TYPE || prepared.keyVersion !== own.flag) return undefined;
   const tx = parseRawTx(hexToBytes(prepared.unsignedTx));
   const count = tx.inputs.length;
+  if (count > limits.maxInputs) return undefined;
   if (prepared.prevouts.length !== count || prepared.inputs.length !== count) return undefined;
 
   const spent = new Set<string>();
@@ -155,7 +171,7 @@ function matchPrepare(
   const outputs = tx.outputs.map((output) => outputKey(bytesToHex(output.script), output.amount));
   if (outputs.sort().join() !== wanted.sort().join()) return undefined;
   const fee = inputSum - tx.outputs.reduce((sum, output) => sum + output.amount, 0n);
-  if (fee !== BigInt(prepared.feeSats) || fee < 0n || fee > BigInt(WAYSTONE_LIVE_MAX_FEE_SATS)) return undefined;
+  if (fee !== BigInt(prepared.feeSats) || fee < 0n || fee > limits.maxFeeSats(tx)) return undefined;
 
   const prevouts = prepared.prevouts.map((entry) => ({
     amount: BigInt(entry.amountSats),

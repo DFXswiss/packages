@@ -1,4 +1,5 @@
 import type { WalletApi, WalletImportedSeed, WalletImportedSeedRequest } from '@dfx.swiss/core';
+import type { WalletEnv } from '../config/environment';
 import { KeyRing } from '../derivation/keyring';
 import { SlotKey, deriveSlotKey, encryptSecret } from '../encrypted-secret/encrypted-secret';
 import { importAccounts, importAddress } from '../imported-seed/descriptors';
@@ -82,13 +83,14 @@ const random = {
 const keyOf = (fill: number, credentialId = 'Y3JlZA'): Promise<SlotKey> =>
   deriveSlotKey({ prfOutput: new Uint8Array(32).fill(fill), walletAccountId: ACCOUNT, credentialId });
 
-async function setup(slotKey?: SlotKey) {
+async function setup(slotKey?: SlotKey, env?: WalletEnv) {
   const fake = fakeApi();
   const wallets = new ImportedWallets(
     {
       api: fake.api,
       blockchain: 'Bitcoin',
       bitcoinNetwork: 'mainnet',
+      env,
       random,
       now: () => new Date('2026-12-07T10:00:00Z'),
     },
@@ -227,6 +229,22 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
     fake.own.push({ chain: 'bitcoin', address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' });
     await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({ code: 'import-duplicate' });
     expect(fake.calls.map((call) => call[0])).toEqual(['addresses']);
+  });
+
+  it('refuses the passkey wallet words by the regtest address a DEV or STG account registered, not on PRD', async () => {
+    const own = KeyRing.fromImportedSeed({ mnemonic: ABANDON }, { bitcoinNetwork: 'regtest', env: 'loc' });
+    const regtest = own.bitcoinAddress(0, 0).address;
+    own.wipe();
+    for (const env of ['dev', 'stg'] as const) {
+      const { fake, wallets } = await setup(undefined, env);
+      fake.own.push({ chain: 'bitcoin', address: regtest });
+      await expect(wallets.add({ mnemonic: ABANDON, name: 'Mine' })).rejects.toMatchObject({
+        code: 'import-duplicate',
+      });
+    }
+    const { fake, wallets } = await setup(undefined, 'prd');
+    fake.own.push({ chain: 'bitcoin', address: regtest });
+    await expect(wallets.add({ mnemonic: ABANDON, name: 'Fine' })).resolves.toMatchObject({ readable: true });
   });
 
   it('refuses the passkey wallet words on any stored network and by its EVM account, not other entries', async () => {

@@ -1,0 +1,48 @@
+{
+  "comment": "Known-answer vectors of WAYSTONE_TRIPLE_V2 (DEV shared Waystone v2 keys). Computed independently of the package by packages/wallet/scripts/waystone-triple-v2-kat.py (Python hashlib/hmac, plain curve arithmetic, the pinned BIP 363 reference SHRINCS/bips@19e39029 for SHRINCS). Test keys of public BIP-39 test mnemonics only. Never change these values: a new version comes beside them.",
+  "version": "waystone-triple/v2",
+  "hkdfSalt": "dfx.swiss/waystone-triple/hkdf/v2",
+  "hkdfInfo": {
+    "secp256k1": "regtest|secp256k1+secp521r1+shrincs|secp256k1|0",
+    "secp521r1": "regtest|secp256k1+secp521r1+shrincs|secp521r1|0",
+    "shrincs": "regtest|secp256k1+secp521r1+shrincs|shrincs-seed|0"
+  },
+  "vectors": [
+    {
+      "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "seed": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+      "secp256k1SecretKey": "3ccb57110e7e01d611ca885376f446512d5c1c66df75a41e02d21269e4a6e583",
+      "secp521r1SecretKey": "00a6c203ed3bad721c70ba44b3bbf1c7164d10e2c2974224eb27cbeb50f89c6f847842576d65f258b8ff10e4cac19ca1e38bda0aeeefdc06b57c4b96e82dd0b0c1e3",
+      "shrincsSeed": "0523022d4471caf694af4cd1bb37853e7194058bbaf4df2399ce3caecdce67d9b18f151362c6b3957e49a30782e94d81",
+      "shrincsSecretKey": "0523022d4471caf694af4cd1bb37853e7194058bbaf4df2399ce3caecdce67d9b18f151362c6b3957e49a30782e94d81ba684f799d1df961a86d528eff8a66b3000158c6e5f3d3ba51aa8d064b6d6fcc59db",
+      "publicKey": "09570b7bfd315220d580a070b21b385d5d0e8bbcc54bc15362da07566620edc701d5f7cb964acec2521f4fe3a6710fda6a97e1b1f07fd93a0d5866d3ab5c74a95a74e715afa12168f1d65b828dc0386a3a0f620fd0b33341dc5abc7820750d419ed2b18f151362c6b3957e49a30782e94d81ba684f799d1df961a86d528eff8a66b358c6e5f3d3ba51aa8d064b6d6fcc59db",
+      "leafScript": "4c93a709570b7bfd315220d580a070b21b385d5d0e8bbcc54bc15362da07566620edc701d5f7cb964acec2521f4fe3a6710fda6a97e1b1f07fd93a0d5866d3ab5c74a95a74e715afa12168f1d65b828dc0386a3a0f620fd0b33341dc5abc7820750d419ed2b18f151362c6b3957e49a30782e94d81ba684f799d1df961a86d528eff8a66b358c6e5f3d3ba51aa8d064b6d6fcc59dbac",
+      "scriptPubKey": "5220830dc5bae4829060af4a30fdc02dd33ade5c7bc26a5e6e76af589e0eb80f153f",
+      "address": "bcrt1zsvxutwhys2gxpt62xr7uqtwn8t09c77zdf0xua40tz0qawq0z5ls70k2lc"
+    },
+    {
+      "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "seed": "878386efb78845b3355bd15ea4d39ef97d179cb712b77d5c12b6be415fffeffe5f377ba02bf3f8544ab800b955e51fbff09828f682052a20faa6addbbddfb096",
+      "secp256k1SecretKey": "62c7245dbdd691ca4d7a749de6d273e2a22c6868ba2375b10468693bbc9f806d",
+      "secp521r1SecretKey": "016104ff2a78fd65c8c643a08aa499390d1a7add60f2627ad71715b3dd04520b1eb39315481e8c1fcdc928b8ad6402155ff6dbd8bfb7c5418d026cacf09fddcca9dc",
+      "shrincsSeed": "34bedcaea87473aa6d93bcf5f3ae82f2298e623c7b420fa86a909c3dc957df28cb2488015729d57d003e166d073b6c0d",
+      "shrincsSecretKey": "34bedcaea87473aa6d93bcf5f3ae82f2298e623c7b420fa86a909c3dc957df28cb2488015729d57d003e166d073b6c0dea4f0e11b713d7538a14ff0a79169263000191c0736d9ad070418a9165060d9e184a",
+      "publicKey": "280c53ee64fb8e4885aa41334c02d254ec6ee0d347286a974f14baa955003b8001755998a6a954b48f4687d809e5bd6d0627bc2c207a5496ed7644400ee00e76f72fc9cc22f2a71e9400e313c62ca1c37c592857ca10eccb41d44e7c361411aa1457cb2488015729d57d003e166d073b6c0dea4f0e11b713d7538a14ff0a7916926391c0736d9ad070418a9165060d9e184a",
+      "leafScript": "4c93a7280c53ee64fb8e4885aa41334c02d254ec6ee0d347286a974f14baa955003b8001755998a6a954b48f4687d809e5bd6d0627bc2c207a5496ed7644400ee00e76f72fc9cc22f2a71e9400e313c62ca1c37c592857ca10eccb41d44e7c361411aa1457cb2488015729d57d003e166d073b6c0dea4f0e11b713d7538a14ff0a7916926391c0736d9ad070418a9165060d9e184aac",
+      "scriptPubKey": "52201dc0ae2c2fea1a24048f5bb558860c9b61349c28b6a6e3a79c881d9314631fec",
+      "address": "bcrt1zrhq2utp0agdzgpy0tw643psvndsnf8pgk6nw8fuu3qwex9rrrlkqfaj0le"
+    },
+    {
+      "mnemonic": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "seed": "b6a6d8921942dd9806607ebc2750416b289adea669198769f2e15ed926c3aa92bf88ece232317b4ea463e84b0fcd3b53577812ee449ccc448eb45e6f544e25b6",
+      "secp256k1SecretKey": "aad5270fb35621d5d1f8b60613d2f79d575ef94fb942a9a0c7203679865338a6",
+      "secp521r1SecretKey": "01e4f82853ce7ba1b0da79edb7c5a7ea30ce0f3a02aa2e2b01179779de0052616000d37792b1634ff75bfd9a1886383d1856ee6e5dd28d72081c8ece987995e1db1c",
+      "shrincsSeed": "d0d0e6a3039635fac51b18c53396e8458eb8541771e1595a58ad74accec7efc2caebe256738456b93648647a26dcb35a",
+      "shrincsSecretKey": "d0d0e6a3039635fac51b18c53396e8458eb8541771e1595a58ad74accec7efc2caebe256738456b93648647a26dcb35acc1d7ed9086a7cb6700b9897ddc89c1c00017873d14ec744b7c807c62afcd2fee5e9",
+      "publicKey": "733e1dd5e1a6e30373d9c89348e235567d413d7deeb34bb8b6bfe393ee841f62009f6481f44e3d68b8514ce63ab9d07951a77a10ab4337b9ebaf2c2d5a4563b848fdeea2ea99a9782cd746e4de823c57e0feb17d77ae226a4d65593a27d8da43e74dcaebe256738456b93648647a26dcb35acc1d7ed9086a7cb6700b9897ddc89c1c7873d14ec744b7c807c62afcd2fee5e9",
+      "leafScript": "4c93a7733e1dd5e1a6e30373d9c89348e235567d413d7deeb34bb8b6bfe393ee841f62009f6481f44e3d68b8514ce63ab9d07951a77a10ab4337b9ebaf2c2d5a4563b848fdeea2ea99a9782cd746e4de823c57e0feb17d77ae226a4d65593a27d8da43e74dcaebe256738456b93648647a26dcb35acc1d7ed9086a7cb6700b9897ddc89c1c7873d14ec744b7c807c62afcd2fee5e9ac",
+      "scriptPubKey": "522001760d42d255448dc08c42ae8f7f72e4e03471693beefd00177a46276f3b6624",
+      "address": "bcrt1zq9mq6skj24zgmsyvg2hg7lmjunsrgutf80h06qqh0frzwmemvcjqh2j47m"
+    }
+  ]
+}

@@ -8,7 +8,8 @@ import { PasswordWallet, PasswordWalletDeps } from '../password-wallet/password-
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { WalletError, isWalletError } from '../util/errors';
 import { normalizeEmail } from './email-address';
-import { EmailPasswordPrompt, emailPasswordConfirmer } from './email-confirmation';
+import { EmailPasswordPrompt, emailPasswordConfirmer, emailSparkSendConfirmer } from './email-confirmation';
+import type { ConfirmableSparkSend, SparkTransactionConfirmer } from '../spark/device/spark-send-confirmation';
 import { deriveEmailCredentials, deriveEmailLoginProof } from './email-keys';
 
 /**
@@ -202,5 +203,18 @@ export class EmailPasswordWallet {
     askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
   }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
     return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
+  }
+
+  /**
+   * The gate of `SparkDeviceSession` (`confirmTransaction`) for an e-mail session of this account
+   * (`emailSparkSendConfirmer` with this instance's `api` and `argon2id`): the password, checked on the device, signs
+   * the one-time challenge of `spark/send/:id/confirm/begin` with the account's confirmation key.
+   */
+  sparkSendConfirmer(input: {
+    wallet: PasswordWallet;
+    token: string;
+    askPassword: EmailPasswordPrompt<ConfirmableSparkSend>;
+  }): SparkTransactionConfirmer {
+    return emailSparkSendConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
   }
 }

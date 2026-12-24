@@ -4,22 +4,26 @@ import type {
   WalletChainId,
   WalletCredential,
   WalletFamilies,
+  WalletNetworkAvailability,
   WalletRevokeFinishRequest,
   WalletRevokeFinishResponse,
   WalletBitcoinBlockchain,
   WalletSeedPasswordBeginResponse,
   WalletSessionResponse,
+  WalletSparkSendConfirmationBeginResponse,
   WalletTransactionConfirmation,
   WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
-import { ApiException, isWalletFeatureDisabled } from '@dfx.swiss/core';
+import { ApiException, hasWalletNetworks, isWalletFeatureDisabled, walletNetworkAvailability } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
-import type { BitcoinNetwork, WalletEnv } from '../config/environment';
-import { bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
-import { KeyRing } from '../derivation/keyring';
+import type { BitcoinNetwork, SparkNetwork, WalletEnv } from '../config/environment';
+import { checkSparkNetwork, sparkNetworkOfAddress } from '../config/spark-network';
+import { WALLET_API_BITCOIN_BLOCKCHAINS, bitcoinNetworkOf, walletApiBitcoinNetwork } from '../config/wallet-api';
+import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
+import { encodeSparkAddress } from '../derivation/spark-keys';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { CredentialCache } from '../passkey/credential-cache';
 import type {
@@ -36,6 +40,12 @@ import {
   signSparkIdentityProof,
   withSparkIdentityProof,
 } from '../spark/device/spark-identity-proof';
+import {
+  checkSparkSendConfirmationChallenge,
+  PasskeyDeclinedError,
+  SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
+} from '../spark/device/spark-send-confirmation';
+import type { SparkTransactionConfirmer } from '../spark/device/spark-send-confirmation';
 import { base64UrlDecode, base64UrlEncode, bytesToHex, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import type { WalletState } from './passkey-auth';
@@ -47,7 +57,10 @@ export interface WalletApiAuthDeps {
   ceremonies: PasskeyCeremonies;
   env: WalletEnv;
   cache?: CredentialCache;
-  /** Overrides the network; default {@link walletApiBitcoinNetwork} (`regtest` outside PRD). */
+  /**
+   * Overrides the network, e.g. `walletApiBitcoinNetworkForMode(env, settings.networkMode)` (Mutinynet in testnet
+   * mode); default {@link walletApiBitcoinNetwork} (mainnet in DEV, STG and PRD, regtest on a LOC build).
+   */
   bitcoinNetwork?: BitcoinNetwork;
   /** Environments that may use regtest; default `DEFAULT_REGTEST_ENVS`. */
   regtestEnvs?: readonly WalletEnv[];
@@ -66,6 +79,11 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
    */
   credentialId: string;
   families: WalletFamilies;
+  /**
+   * The availability of every wallet network that `GET /wallet/config` reports (`walletNetworkAvailability`); absent
+   * when wallet-api sends no `networks` table (an older wallet-api).
+   */
+  networks?: WalletNetworkAvailability;
   keys?: KeyRing;
   state: WalletState;
   /** The addresses wallet-api holds for the account after the flow. */
@@ -83,7 +101,10 @@ export interface WalletApiAuthResult extends WalletSessionResponse {
 export interface RecoveryExport {
   /** The 12 recovery words in order. */
   words: string[];
-  /** Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on PRD, `bcrt1q…` elsewhere. */
+  /**
+   * Bitcoin receive index 0 (BIP84) of this seed on the wallet's network: `bc1q…` on mainnet, `tb1q…` on Mutinynet,
+   * `bcrt1q…` on a LOC build's regtest.
+   */
   firstAddress: string;
   /**
    * True when this device cached a seed check address for the passkey that was used (it opened a wallet here before)
@@ -100,9 +121,19 @@ export interface RecoveryExport {
  * families `GET /wallet/config` turns on are registered: with Bitcoin only, neither an EVM nor a Spark address or
  * proof is sent. A disabled family is derived only to check a stored address of it against the seed: on login,
  * on a recovered registration and in `syncAddresses`, and only when wallet-api holds an address of that family.
+ *
+ * When `GET /wallet/config` carries a `networks` table, an address is registered only while the network it belongs to
+ * is exactly `true` there, besides its family: the Bitcoin address of a ring only on the wallet-api network of that
+ * ring's own `bitcoinNetwork` (`Bitcoin`, `BitcoinMutinynet`, `BitcoinTestnet4` or `BitcoinRegtest`; another network of
+ * the family being on does not count), the EVM address only on `Ethereum`, the Spark identity on `Spark` or
+ * `Lightning` (the Lightning address of the wallet lives on that identity). Nothing falls back to another network. With
+ * only `Waystone` on, no address is written and the sign-in still opens the wallet. Without the table (an older
+ * wallet-api) the families alone decide, as before.
  */
 export class WalletApiAuth {
-  private familiesRequest?: Promise<WalletFamilies>;
+  private configRequest?: Promise<LoadedConfig>;
+  /** `sparkNetwork` of the config loaded last, as wallet-api sent it; checked where a Spark address is derived. */
+  private configuredSparkNetwork: unknown;
 
   constructor(private readonly deps: WalletApiAuthDeps) {}
 
@@ -113,14 +144,83 @@ export class WalletApiAuth {
 
   /** The families of `GET /wallet/config`, loaded once; a failed load is retried on the next call. */
   families(refresh = false): Promise<WalletFamilies> {
-    if (refresh || !this.familiesRequest) {
-      const request = this.deps.api.config().then((config) => normalizeFamilies(config?.families));
-      request.catch(() => {
-        if (this.familiesRequest === request) this.familiesRequest = undefined;
+    return this.config(refresh).then(({ families }) => families);
+  }
+
+  /**
+   * The availability of every wallet network of `GET /wallet/config` (`walletNetworkAvailability` of
+   * `@dfx.swiss/core`), loaded once with {@link families}; undefined when wallet-api sends no `networks` table.
+   */
+  networks(refresh = false): Promise<WalletNetworkAvailability | undefined> {
+    return this.config(refresh).then(({ networks }) => networks);
+  }
+
+  /**
+   * The Spark network of `GET /wallet/config` (loaded once, with the families), checked for this environment: the
+   * `network` of a `SparkDeviceSession`, and the network of the Spark address this wallet registers. A wallet-api
+   * that does not send `sparkNetwork` yet is mainnet. Rejects with `invalid-network` for an unknown value and with
+   * `network-not-allowed` for `regtest` where the environment does not allow it (never on PRD).
+   */
+  sparkNetwork(refresh = false): Promise<SparkNetwork> {
+    return this.config(refresh).then(({ sparkNetwork }) => this.checkedSparkNetwork(sparkNetwork));
+  }
+
+  private config(refresh: boolean): Promise<LoadedConfig> {
+    if (refresh || !this.configRequest) {
+      const request = this.deps.api.config().then((config): LoadedConfig => {
+        this.configuredSparkNetwork = config?.sparkNetwork;
+        return {
+          families: normalizeFamilies(config?.families),
+          sparkNetwork: config?.sparkNetwork,
+          ...(hasWalletNetworks(config) ? { networks: walletNetworkAvailability(config) } : {}),
+        };
       });
-      this.familiesRequest = request;
+      request.catch(() => {
+        if (this.configRequest === request) this.configRequest = undefined;
+      });
+      this.configRequest = request;
     }
-    return this.familiesRequest;
+    return this.configRequest;
+  }
+
+  /**
+   * The config of a sign-in: the families, the networks and the Spark network, checked. A sign-in fails closed on a
+   * Spark network this device refuses (`invalid-network` for an unknown value, `network-not-allowed` for regtest where
+   * the environment does not allow it), also while the spark family is off: it never goes on without Spark instead.
+   */
+  private async signInConfig(): Promise<{
+    families: WalletFamilies;
+    networks?: WalletNetworkAvailability;
+    sparkNetwork: SparkNetwork;
+  }> {
+    const { families, networks, sparkNetwork } = await this.config(false);
+    return { families, ...(networks ? { networks } : {}), sparkNetwork: this.checkedSparkNetwork(sparkNetwork) };
+  }
+
+  private checkedSparkNetwork(network: unknown): SparkNetwork {
+    return checkSparkNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
+  }
+
+  /**
+   * The Spark address of this seed on the network of the loaded config: `spark1…` on mainnet, `sparkrt1…` on regtest.
+   * Throws when the config names a network this environment may not use; nothing is derived for it.
+   */
+  private sparkAddress(keys: KeyRing): string {
+    const network = this.checkedSparkNetwork(this.configuredSparkNetwork);
+    return encodeSparkAddress(keys.sparkIdentity().publicKey, network);
+  }
+
+  /**
+   * The Spark address of this seed on `network` (the identity key is the same on every network). Undefined when the
+   * network cannot be used here (`network-not-allowed` for regtest where the environment does not admit it: always
+   * on PRD, on DEV and STG unless `regtestEnvs` names them), as {@link bitcoinReceive0}.
+   */
+  private sparkAddressOn(keys: KeyRing, network: SparkNetwork): string | undefined {
+    try {
+      return encodeSparkAddress(keys.sparkIdentity().publicKey, this.checkedSparkNetwork(network));
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -142,7 +242,11 @@ export class WalletApiAuth {
   async register(params?: { walletName?: string; allowPassword?: boolean }): Promise<WalletApiAuthResult> {
     const walletName = params?.walletName === undefined ? undefined : normalizeWalletName(params.walletName);
     // In parallel: the WebAuthn call must still run inside the user gesture's activation window.
-    const [families, options] = await Promise.all([this.families(), this.deps.api.registerBegin()]);
+    const [{ families, networks, sparkNetwork }, options] = await Promise.all([
+      this.signInConfig(),
+      this.deps.api.registerBegin(),
+    ]);
+    const reported = networks ? { networks } : {};
     this.checkRpId(options.rpId);
     if (options.rp?.id !== undefined) this.checkRpId(options.rp.id);
 
@@ -181,9 +285,11 @@ export class WalletApiAuth {
 
     const credentialId = base64UrlEncode(created.credentialId);
     // A password account: no seed on this device yet; the caller sets it up with PasswordWallet.create.
-    if (created.prfOutput === undefined) return { ...session, credentialId, families, state: 'locked', addresses: [] };
+    if (created.prfOutput === undefined) {
+      return { ...session, credentialId, families, ...reported, state: 'locked', addresses: [] };
+    }
 
-    const keys = this.keysFromPrf(created.prfOutput);
+    const keys = this.keysFromPrf(created.prfOutput, sparkNetwork);
     const slotKey = await this.slotKeyOf(created.prfSecond, session.accountId, created.credentialId);
     // A recovered registration may be a session of an existing account: read what it holds first and, as in
     // login(), refuse to register anything when it holds an address of another seed.
@@ -191,12 +297,22 @@ export class WalletApiAuth {
     if (recovered) {
       stored = await this.deps.api.addresses(session.token);
       if (this.foreignAddress(stored, keys)) {
-        return { ...session, credentialId, families, keys, state: 'seed-mismatch', addresses: stored };
+        return { ...session, credentialId, families, ...reported, keys, state: 'seed-mismatch', addresses: stored };
       }
     }
-    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
+    const registrable = registrableFamilies(families, networks, keys.bitcoinNetwork);
+    const sync = await this.trySync(session.token, keys, registrable, stored, session.accountId);
     this.cacheCredential(created.credentialId, keys, families);
-    return { ...session, credentialId, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
+    return {
+      ...session,
+      credentialId,
+      families,
+      ...reported,
+      keys,
+      state: 'unlocked',
+      ...sync,
+      ...(slotKey ? { slotKey } : {}),
+    };
   }
 
   /**
@@ -212,20 +328,26 @@ export class WalletApiAuth {
    * or cached. 403 `WalletFeatureDisabled` or 404 from that route means a `prf` account.
    */
   async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
-    const familiesRequest = this.families();
-    familiesRequest.catch(() => undefined);
+    const configRequest = this.signInConfig();
+    configRequest.catch(() => undefined);
     const { session: answer, assertion } = await this.authenticate(credentialId, false, true);
-    const session = { ...answer, credentialId: base64UrlEncode(assertion.credentialId) };
-    let families: WalletFamilies;
+    let config: Awaited<typeof configRequest>;
     try {
-      families = await familiesRequest;
+      config = await configRequest;
     } catch (error) {
       wipeBytes(assertion.prfOutput, assertion.prfSecond);
       throw error;
     }
+    const { families, networks, sparkNetwork } = config;
+    const session = {
+      ...answer,
+      credentialId: base64UrlEncode(assertion.credentialId),
+      families,
+      ...(networks ? { networks } : {}),
+    };
     if (!assertion.prfOutput) {
       wipeBytes(assertion.prfSecond);
-      return { ...session, families, state: 'locked', addresses: [] };
+      return { ...session, state: 'locked', addresses: [] };
     }
     // A passkey may give PRF output in one browser and none in another: a password account stays locked whatever
     // this assertion gave, so no seed of the PRF output is derived, registered or cached for it.
@@ -238,18 +360,19 @@ export class WalletApiAuth {
     }
     if (password) {
       wipeBytes(assertion.prfOutput, assertion.prfSecond);
-      return { ...session, families, state: 'locked', addresses: [] };
+      return { ...session, state: 'locked', addresses: [] };
     }
 
-    const keys = this.keysFromPrf(assertion.prfOutput);
+    const keys = this.keysFromPrf(assertion.prfOutput, sparkNetwork);
     const slotKey = await this.slotKeyOf(assertion.prfSecond, session.accountId, assertion.credentialId);
     const stored = await this.deps.api.addresses(session.token);
     if (this.foreignAddress(stored, keys)) {
-      return { ...session, families, keys, state: 'seed-mismatch', addresses: stored };
+      return { ...session, keys, state: 'seed-mismatch', addresses: stored };
     }
-    const sync = await this.trySync(session.token, keys, families, stored, session.accountId);
+    const registrable = registrableFamilies(families, networks, keys.bitcoinNetwork);
+    const sync = await this.trySync(session.token, keys, registrable, stored, session.accountId);
     this.cacheCredential(assertion.credentialId, keys, families, assertion.backupEligible);
-    return { ...session, families, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
+    return { ...session, keys, state: 'unlocked', ...sync, ...(slotKey ? { slotKey } : {}) };
   }
 
   /**
@@ -270,7 +393,16 @@ export class WalletApiAuth {
       return { state: 'locked' };
     }
 
-    const keys = this.keysFromPrf(assertion.prfOutput);
+    // The ring carries the Spark network of wallet-api's config (loaded once per page load): without a network this
+    // device accepts, nothing is derived.
+    let sparkNetwork: SparkNetwork;
+    try {
+      sparkNetwork = await this.sparkNetwork();
+    } catch (error) {
+      wipeBytes(assertion.prfOutput, assertion.prfSecond);
+      throw error;
+    }
+    const keys = this.keysFromPrf(assertion.prfOutput, sparkNetwork);
     const state = this.matchesSeedCheck(keys, entry.seedCheckAddress) ? 'unlocked' : 'seed-mismatch';
     const slotKey =
       state === 'unlocked' && walletAccountId
@@ -288,6 +420,10 @@ export class WalletApiAuth {
    * `accountId` is the wallet account of the session (`accountId` of the login or registration answer); a Spark
    * address is stored only with it, because the proof of the Spark identity names the account
    * (`spark-account-missing` otherwise). Without the spark family it is not used.
+   *
+   * With a `networks` table in `GET /wallet/config`, each address also needs its own network there (see the class): the
+   * Bitcoin address is the one of `keys.bitcoinNetwork` (also a ring of `KeyRing.withBitcoinNetwork`) and is registered
+   * only while exactly that network is `true`.
    */
   async syncAddresses(
     token: string,
@@ -295,14 +431,15 @@ export class WalletApiAuth {
     families?: WalletFamilies,
     accountId?: string,
   ): Promise<WalletAddress[]> {
-    const configured = await this.families();
-    const enabled: WalletFamilies = families
+    const { families: configured, networks } = await this.config(false);
+    const narrowed: WalletFamilies = families
       ? {
           bitcoin: configured.bitcoin && families.bitcoin === true,
           spark: configured.spark && families.spark === true,
           evm: configured.evm && families.evm === true,
         }
       : configured;
+    const enabled = registrableFamilies(narrowed, networks, keys.bitcoinNetwork);
     const current = await this.deps.api.addresses(token);
     if (this.foreignAddress(current, keys)) {
       throw new WalletError('seed-mismatch', 'wallet-api holds an address of another seed for this account');
@@ -449,6 +586,79 @@ export class WalletApiAuth {
     return { challengeId: options.challengeId, response };
   }
 
+  /**
+   * The passkey confirmation of Spark sends (wallet-api feature `transactionPasskeyConfirmation`), for
+   * `SparkDeviceSession`'s `confirmTransaction`: the same ceremony as {@link transactionConfirmation} (the session's
+   * passkey, pinned to `credentialId`, user verification, no PRF extension; the same for a PRF and a password session),
+   * split in two so the prompt opens inside the confirming click. The gate fetches
+   * `POST spark/send/:id/confirm/begin` before the user is asked and checks it before any ceremony
+   * ({@link checkSparkSendConfirmationChallenge}): the answer must be of `kind` `passkey` (or name none), name this
+   * send, and its challenge must be bound to exactly the send the device shows. 403 `WalletFeatureDisabled` answers
+   * `undefined` (no passkey asked; wallet-api decides at the confirmation). The answer's `confirm()` contains no `await`
+   * before `navigator.credentials.get` and checks the page's user activation (`PasskeyCeremonies.assert`). Without a
+   * `credentialId` it is `credential-required` before anything is sent.
+   */
+  sparkSendConfirmer(token: string, credentialId: Uint8Array, now: () => number = Date.now): SparkTransactionConfirmer {
+    requireCredential(credentialId);
+    const pinned = new Uint8Array(credentialId);
+    return async (send) => {
+      const fetchedAt = now();
+      let options: WalletSparkSendConfirmationBeginResponse;
+      try {
+        options = await this.deps.api.sparkConfirmSendBegin(send.id, token);
+      } catch (error) {
+        if (isWalletFeatureDisabled(error)) return undefined;
+        throw error;
+      }
+      if (options.rpId !== undefined) this.checkRpId(options.rpId);
+      const challenge = checkSparkSendConfirmationChallenge(options, send);
+      const allowed = (options.allowCredentials ?? []).map((credential) => credential.id);
+      if (allowed.length > 0 && !allowed.includes(base64UrlEncode(pinned))) {
+        throw new WalletError('credential-mismatch', 'The passkey of this session cannot confirm for this account');
+      }
+      const expiresAt = fetchedAt + SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS;
+      let used = false;
+      return {
+        expiresAt,
+        confirm: (): Promise<WalletTransactionConfirmation> => {
+          if (used) {
+            return Promise.reject(new WalletError('passkey-challenge-used', 'A challenge opens one passkey prompt'));
+          }
+          used = true;
+          if (now() >= expiresAt) {
+            return Promise.reject(
+              new WalletError('passkey-challenge-expired', 'The challenge of the passkey prompt has run out'),
+            );
+          }
+          let ceremony: ReturnType<PasskeyCeremonies['assert']>;
+          try {
+            // No `await` before this call: it opens the prompt inside the click.
+            ceremony = this.deps.ceremonies.assert({ challenge, credentialId: pinned, withoutPrf: true });
+          } catch (error) {
+            return Promise.reject(new PasskeyDeclinedError(error));
+          }
+          return ceremony.then(
+            (assertion) => {
+              wipeBytes(assertion.prfOutput, assertion.prfSecond);
+              if (!equalBytes(assertion.credentialId, pinned)) {
+                throw new PasskeyDeclinedError(
+                  new WalletError(
+                    'credential-mismatch',
+                    'The authenticator returned a passkey this account cannot use',
+                  ),
+                );
+              }
+              return { challengeId: options.challengeId, response: assertion.assertion };
+            },
+            (error: unknown) => {
+              throw new PasskeyDeclinedError(error);
+            },
+          );
+        },
+      };
+    };
+  }
+
   /** The 12 words behind a fresh local ceremony; wallet-api is not involved. */
   async exportMnemonic(credentialId?: Uint8Array): Promise<string[]> {
     const active = this.deps.cache?.list().filter((entry) => entry.state === 'active') ?? [];
@@ -586,7 +796,7 @@ export class WalletApiAuth {
     keys: KeyRing,
     families: WalletFamilies,
     stored: WalletAddress[],
-    accountId: string | undefined,
+    accountId: string,
   ): Promise<{ addresses: WalletAddress[]; addressSyncError?: unknown }> {
     const progress = [...stored];
     try {
@@ -662,7 +872,7 @@ export class WalletApiAuth {
     const addresses: WalletUpsertAddressRequest[] = [];
     if (families.bitcoin) addresses.push({ chain: 'bitcoin', address: keys.bitcoinAddress(0, 0).address });
     if (families.evm) addresses.push({ chain: 'ethereum', address: keys.evm(0).address });
-    if (families.spark) addresses.push({ chain: 'spark', address: keys.sparkIdentity().address });
+    if (families.spark) addresses.push({ chain: 'spark', address: this.sparkAddress(keys) });
     return addresses;
   }
 
@@ -670,14 +880,15 @@ export class WalletApiAuth {
    * A stored address that does not belong to this seed: a Bitcoin address that is not receive index 0 of the
    * network its prefix names (`bc1`/`tb1`/`bcrt1`, on any network, not only this wallet's), a Bitcoin address with
    * an unknown prefix or of a network this environment may not derive (both a hard mismatch), or another EVM
-   * account 0 / Spark identity. Every family is checked, whether or not `wallet/config` enables it: a disabled
+   * account 0 / Spark identity (a Spark address is compared on the network its prefix names, `spark1`/`sparkrt1`,
+   * with the same two hard mismatches). Every family is checked, whether or not `wallet/config` enables it: a disabled
    * family's key is derived only for this comparison (and only when wallet-api holds an address of it), never
    * registered. Each key is derived at most once; a ring derived for another network is wiped afterwards.
    */
   private foreignAddress(stored: WalletAddress[], keys: KeyRing): WalletAddress | undefined {
     const bitcoin = new Map<BitcoinNetwork, string | undefined>();
     let evm: string | undefined;
-    let spark: string | undefined;
+    const spark = new Map<SparkNetwork, string | undefined>();
     return stored.find((entry) => {
       switch (entry.chain) {
         case 'bitcoin': {
@@ -690,9 +901,13 @@ export class WalletApiAuth {
         case 'ethereum':
           evm ??= keys.evm(0).address;
           return !seedCheck(evm, entry.address);
-        case 'spark':
-          spark ??= keys.sparkIdentity().address;
-          return entry.address !== spark;
+        case 'spark': {
+          const network = sparkNetworkOfAddress(entry.address);
+          if (!network) return true;
+          if (!spark.has(network)) spark.set(network, this.sparkAddressOn(keys, network));
+          const own = spark.get(network);
+          return own === undefined || entry.address !== own;
+        }
         default:
           return false;
       }
@@ -700,43 +915,37 @@ export class WalletApiAuth {
   }
 
   /**
-   * Bitcoin receive index 0 of this seed on `network`: from `keys` on its own network, otherwise from a ring
-   * derived for that network (gated by env / regtestEnvs) and wiped right after. Undefined when the network
-   * cannot be derived here (e.g. `network-not-allowed` for regtest on PRD).
+   * Bitcoin receive index 0 of this seed on `network` (`seedCheckBitcoinAddress`): a regtest address is compared in
+   * every environment but PRD, so the regtest addresses DEV and STG accounts registered stay the seed's own. Undefined
+   * when the network cannot be compared here (regtest on PRD).
    */
   private bitcoinReceive0(keys: KeyRing, network: BitcoinNetwork): string | undefined {
-    if (network === keys.bitcoinNetwork) return keys.bitcoinAddress(0, 0).address;
-    let ring: KeyRing | undefined;
-    try {
-      ring = keys.forBitcoinNetwork(network, { env: this.deps.env, regtestEnvs: this.deps.regtestEnvs });
-      return ring.bitcoinAddress(0, 0).address;
-    } catch {
-      return undefined;
-    } finally {
-      ring?.wipe();
-    }
+    return seedCheckBitcoinAddress(keys, network, this.deps.env);
   }
 
   /**
    * The seed check address of an enabled family, preferring Bitcoin receive index 0, then EVM account 0, then the
-   * Spark identity. Undefined when no family is enabled; nothing is derived then.
+   * Spark identity on the network of the config. Undefined when no family is enabled.
    */
   private seedCheckAddress(keys: KeyRing, families: WalletFamilies): string | undefined {
     if (families.bitcoin) return keys.bitcoinAddress(0, 0).address;
     if (families.evm) return keys.evm(0).address;
-    if (families.spark) return keys.sparkIdentity().address;
-    return undefined;
+    return families.spark ? this.sparkAddress(keys) : undefined;
   }
 
   /**
    * The cache holds Bitcoin receive index 0, EVM account 0 (`0x…`, also older entries) or the Spark identity
-   * (`spark1…`), whichever family was enabled first; only that family is derived. A cached Bitcoin address is
-   * compared on the network its prefix names (as in {@link foreignAddress}), also when that is not the wallet's
-   * own network; an unknown prefix or a network that cannot be derived here does not match.
+   * (`spark1…`, on regtest `sparkrt1…`), whichever family was enabled first; only that family is derived. A cached
+   * Bitcoin or Spark address is compared on the network its prefix names (as in {@link foreignAddress}), also when
+   * that is not the wallet's own network; an unknown prefix or a network that cannot be derived here does not match.
    */
   private matchesSeedCheck(keys: KeyRing, expected: string): boolean {
     if (/^0x/i.test(expected)) return seedCheck(keys.evm(0).address, expected);
-    if (/^spark1/i.test(expected)) return expected === keys.sparkIdentity().address;
+    const sparkNetwork = sparkNetworkOfAddress(expected);
+    if (sparkNetwork) {
+      const own = this.sparkAddressOn(keys, sparkNetwork);
+      return own !== undefined && expected === own;
+    }
     const network = bitcoinNetworkOf(expected);
     if (!network) return false;
     const own = this.bitcoinReceive0(keys, network);
@@ -780,9 +989,11 @@ export class WalletApiAuth {
     }
   }
 
-  private keysFromPrf(prfOutput: Uint8Array): KeyRing {
+  /** The ring of a PRF output, on the wallet's Bitcoin network and `sparkNetwork` (already checked; default mainnet). */
+  private keysFromPrf(prfOutput: Uint8Array, sparkNetwork?: SparkNetwork): KeyRing {
     return KeyRing.fromMnemonic(mnemonicFromPrfV1(prfOutput), {
       bitcoinNetwork: this.bitcoinNetwork,
+      sparkNetwork,
       env: this.deps.env,
       regtestEnvs: this.deps.regtestEnvs,
     });
@@ -829,8 +1040,34 @@ export class WalletApiAuth {
   }
 }
 
+/** The families, the Spark network and, from a wallet-api that sends the table, the networks of one config load. */
+interface LoadedConfig {
+  families: WalletFamilies;
+  /** As wallet-api sent it; absent on a server before the field. */
+  sparkNetwork: unknown;
+  networks?: WalletNetworkAvailability;
+}
+
 function normalizeFamilies(families: Partial<WalletFamilies> | undefined): WalletFamilies {
   return { bitcoin: families?.bitcoin === true, spark: families?.spark === true, evm: families?.evm === true };
+}
+
+/**
+ * The families whose address of a ring on `bitcoinNetwork` may be registered: `families` as they are without a networks
+ * table; with one, each family also needs the network of its address to be on (Bitcoin: the wallet-api network of
+ * exactly `bitcoinNetwork`; EVM: `Ethereum`; Spark: `Spark` or `Lightning`, which both use the Spark identity).
+ */
+function registrableFamilies(
+  families: WalletFamilies,
+  networks: WalletNetworkAvailability | undefined,
+  bitcoinNetwork: BitcoinNetwork,
+): WalletFamilies {
+  if (!networks) return families;
+  return {
+    bitcoin: families.bitcoin && networks[WALLET_API_BITCOIN_BLOCKCHAINS[bitcoinNetwork]] === true,
+    spark: families.spark && (networks.Spark === true || networks.Lightning === true),
+    evm: families.evm && networks.Ethereum === true,
+  };
 }
 
 /**

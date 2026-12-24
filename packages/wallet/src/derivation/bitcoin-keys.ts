@@ -14,34 +14,38 @@ export const BITCOIN_COIN_TYPE: Readonly<Record<BitcoinNetwork, number>> = Objec
   mainnet: 0,
   testnet4: 1,
   regtest: 1,
+  mutinynet: 1,
 });
 
 const TESTNET_BIP32_VERSIONS: Readonly<Versions> = Object.freeze({ private: 0x04358394, public: 0x043587cf });
 
-/** BIP-32 serialization versions (xpub/xprv; tpub/tprv on testnet4 and regtest). */
+/** BIP-32 serialization versions (xpub/xprv; tpub/tprv on the test networks). */
 export const BITCOIN_BIP32_VERSIONS: Readonly<Record<BitcoinNetwork, Readonly<Versions>>> = Object.freeze({
   mainnet: Object.freeze({ private: 0x0488ade4, public: 0x0488b21e }),
   testnet4: TESTNET_BIP32_VERSIONS,
   regtest: TESTNET_BIP32_VERSIONS,
+  mutinynet: TESTNET_BIP32_VERSIONS,
 });
 
-/** Segwit address HRP per network (BIP-173; `bcrt` is the HRP of Bitcoin Core's regtest). */
+/** Segwit address HRP per network (BIP-173; `bcrt` is the HRP of Bitcoin Core's regtest, signets use `tb`). */
 export const BITCOIN_HRP: Readonly<Record<BitcoinNetwork, string>> = Object.freeze({
   mainnet: 'bc',
   testnet4: 'tb',
   regtest: 'bcrt',
+  mutinynet: 'tb',
 });
 
-/** Base58 address and WIF versions per network (regtest shares the testnet values). */
+/** Base58 address and WIF versions per network (regtest and Mutinynet share the testnet values). */
 export const BITCOIN_BASE58_VERSIONS: Readonly<
   Record<BitcoinNetwork, Readonly<{ pubKeyHash: number; scriptHash: number; wif: number }>>
 > = Object.freeze({
   mainnet: Object.freeze({ pubKeyHash: 0x00, scriptHash: 0x05, wif: 0x80 }),
   testnet4: Object.freeze({ pubKeyHash: 0x6f, scriptHash: 0xc4, wif: 0xef }),
   regtest: Object.freeze({ pubKeyHash: 0x6f, scriptHash: 0xc4, wif: 0xef }),
+  mutinynet: Object.freeze({ pubKeyHash: 0x6f, scriptHash: 0xc4, wif: 0xef }),
 });
 
-/** BIP-84 account 0: `m/84'/0'/0'` on mainnet, `m/84'/1'/0'` on testnet4 and regtest. */
+/** BIP-84 account 0: `m/84'/0'/0'` on mainnet, `m/84'/1'/0'` on testnet4, regtest and Mutinynet. */
 export function bitcoinAccountPath(network: BitcoinNetwork): string {
   return `m/84'/${coinType(network)}'/0'`;
 }
@@ -56,7 +60,7 @@ export function hash160(data: Uint8Array): Uint8Array {
   return ripemd160(sha256(data));
 }
 
-/** Native segwit v0 P2WPKH address (`bc1q…` / `tb1q…` / `bcrt1q…`) of a compressed public key. */
+/** Native segwit v0 P2WPKH address (`bc1q…` / `tb1q…` on testnet4 and Mutinynet / `bcrt1q…`) of a compressed public key. */
 export function p2wpkhAddress(publicKey: Uint8Array, network: BitcoinNetwork): string {
   if (!isBytes(publicKey) || publicKey.length !== 33 || (publicKey[0] !== 0x02 && publicKey[0] !== 0x03)) {
     throw new WalletError('invalid-public-key', 'P2WPKH needs a 33-byte compressed public key');

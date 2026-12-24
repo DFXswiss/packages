@@ -34,8 +34,10 @@ export type P2mrSpendError =
   | 'missing-signature'
   | 'invalid-hash-type'
   | 'invalid-signature'
-  // Offline Waystone demo only: a key-type flag the demo does not know.
-  | 'unknown-key-flag';
+  // Offline Waystone demo and Waystone v2: a key-type flag the leaf does not know.
+  | 'unknown-key-flag'
+  // Waystone v2 only: a witness other than exactly `[signature, script, c3]`.
+  | 'invalid-witness-structure';
 
 export type P2mrSpendCheck =
   | { valid: true; leafVersion: number; merkleRoot: Uint8Array }

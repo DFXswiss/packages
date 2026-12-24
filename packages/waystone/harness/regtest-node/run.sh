@@ -48,7 +48,8 @@ build() {
   cmake -S "${SRC}" -B "${SRC}/build" -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
     -DBUILD_FUZZ_BINARY=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF \
     -DBUILD_KERNEL_LIB=OFF
-  cmake --build "${SRC}/build" -j"$(nproc)" --target bitcoind bitcoin-cli
+  # WAYSTONE_BUILD_JOBS limits the parallel jobs, e.g. 1 on a host with 2 GiB of memory (default: every core).
+  cmake --build "${SRC}/build" -j"${WAYSTONE_BUILD_JOBS:-$(nproc)}" --target bitcoind bitcoin-cli
   echo "${PATCH_SHA256}" > "${CORE_DIR}/patch.sha256"
 }
 
@@ -87,6 +88,40 @@ run_phase() {
   teardown
 }
 
+# History (optional, WAYSTONE_HISTORY_BIN = the bin directory of a build of the previous patch): that node makes a chain
+# with the demo spends (0xa1/0xa3) of the earlier network, then this build revalidates every block of it from scratch
+# (-reindex, verifychain level 4) and must reach the same tip. Waystone v2 only adds the key 0xa7, so history stays valid.
+run_history() {
+  local old="$1" tip height
+  DATADIR="$(mktemp -d /tmp/dfx-waystone-history.XXXXXX)"
+  RPC_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+  local flags=(-regtest -datadir="${DATADIR}" -waystoneexperimental=1 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0
+    -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="${RPC_PORT}" -printtoconsole=0)
+  local cli=("${BIN}/bitcoin-cli" -regtest -datadir="${DATADIR}" -rpcport="${RPC_PORT}")
+  "${old}/bitcoind" "${flags[@]}" &
+  PID=$!
+  for _ in $(seq 1 60); do "${cli[@]}" getblockcount >/dev/null 2>&1 && break; sleep 0.5; done
+  "${old}/bitcoind" -version | head -n 1
+  RPC_PORT="${RPC_PORT}" DATADIR="${DATADIR}" PHASE=history-v1 EVIDENCE="${EVIDENCE_DIR}/history-v1.json" \
+    node "${HERE}/scenario.mjs" >/dev/null
+  tip="$("${cli[@]}" getbestblockhash)"
+  height="$("${cli[@]}" getblockcount)"
+  "${cli[@]}" stop >/dev/null
+  wait "${PID}" || true
+  "${BIN}/bitcoind" "${flags[@]}" -reindex &
+  PID=$!
+  for _ in $(seq 1 240); do
+    [[ "$("${cli[@]}" getblockcount 2>/dev/null || echo -1)" == "${height}" ]] && break
+    sleep 0.5
+  done
+  [[ "$("${cli[@]}" getbestblockhash)" == "${tip}" ]] || { echo "history: the tip differs after -reindex" >&2; exit 1; }
+  [[ "$("${cli[@]}" verifychain 4 0)" == "true" ]] || { echo "history: verifychain failed" >&2; exit 1; }
+  echo "{\"phase\":\"history\",\"previousNode\":\"$("${old}/bitcoind" -version | head -n 1)\",\"height\":${height},\"tip\":\"${tip}\",\"reindexedTip\":\"${tip}\",\"verifychain\":true}" \
+    > "${EVIDENCE_DIR}/history.json"
+  echo "== history: ${height} blocks of the previous node revalidated by this build (-reindex, verifychain 4), tip ${tip}"
+  teardown
+}
+
 build
 if [[ "${1:-}" == "build" ]]; then
   # Only the build (used by ../explorer/run-explorer.sh); no node is started.
@@ -99,4 +134,5 @@ EVIDENCE_DIR="${WAYSTONE_EVIDENCE_DIR:-$(mktemp -d /tmp/dfx-waystone-evidence.XX
 mkdir -p "${EVIDENCE_DIR}"
 run_phase enforced 1
 run_phase vanilla 0
+if [[ -n "${WAYSTONE_HISTORY_BIN:-}" ]]; then run_history "${WAYSTONE_HISTORY_BIN}"; fi
 echo "== evidence in ${EVIDENCE_DIR}"

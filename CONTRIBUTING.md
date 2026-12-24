@@ -145,6 +145,23 @@ one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an ent
 finding in `src/hardware/` counts as usual, and `KNOWN_VIOLATIONS` is not touched. Details:
 [packages/wallet/README.md](packages/wallet/README.md#hardware-wallets).
 
+**Exception for scan to pay (owner decisions D1 and D2 of 2026-12-17).** Two requests of the device itself are
+allowed besides wallet-api, both only for a Lightning payment the user scanned and both through the `get` the app
+passes (`lnurlDirectCheck: { get }`); the package itself still calls no network global, so the check above is
+unchanged:
+
+- **D1, the direct check:** "after the user's yes the device fetches the invoice from the DFX API itself, host from
+  its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
+  `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
+- **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; extended on 21.12.:
+  the pay request comes from the scanned host, the invoice from its callback; a callback on another host
+  must be a public name over https on the default port, a local host of `loc` only on the pay request's own origin).
+
+Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
+package that pays exactly the invoice it checked. Details:
+[packages/wallet/README.md](packages/wallet/README.md#wallet-client-rule-binding).
+
 Everything else that reaches the network or runs code the check cannot read is for the
 review to reject. That is, among others: the global object or one of the names above
 passed on under another name (`const g = globalThis; g.fetch()`, `const st = setTimeout`),
@@ -156,15 +173,16 @@ import, not each call).
 
 Wallet data (balances, history, prices, fees, the blocklist) never comes through the DFX
 API; the DFX login for buy and sell in the app is the only exception and does not cover
-it. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api,
+it. Spark has no exception besides D1 and D2 above: the Breez SDK runs in the sync service of wallet-api,
 and the device only signs, through wallet-api (the Spark switch of `walletFamilies` in
 `src/config/environments/<env>.ts` of wallet-api, received as `families.spark` of `GET /v1/wallet/config`).
 `spark/loader.ts` stays a known violation (C7) because it still imports the SDK module for
 the device's local signers; those open no connection, which
 `packages/wallet/src/__tests__/spark/spark-real-sdk.test.ts` proves with the real SDK.
-LNURL and Lightning-address lookups go through
-wallet-api, which answers from its database; only its sync service contacts the LNURL
-servers. Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
+A lookup of a payment link of the DFX API goes through
+wallet-api, which answers from its database; only its sync service contacts the DFX API
+for it, and the device checks the invoice once more itself (D1 above). A Lightning address
+or LNURL-pay of another host is fetched by the device itself (D2 above). Every path segment a caller passes to `WalletApiUrl` is encoded, and a `.` or
 `..` segment is refused, so no call leaves `<api>/v1/wallet/`.
 
 ## Password wallets are equal to PRF wallets
@@ -312,8 +330,8 @@ DFXswiss/app.
 
    - The payload of a password wallet's seed (`password-wallet/password-wallet.ts:91-129`): the UTF-8 JSON
      `{ t: 'wallet-seed', v: 1, mnemonic, createdAt }`, 12 English words.
-   - The derivation paths (`derivation/bitcoin-keys.ts:12-17`, `:44-47`; `derivation/evm-keys.ts:9-13`;
-     `derivation/keyring.ts:99-103`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4 and regtest)
+   - The derivation paths (`derivation/bitcoin-keys.ts:12-18`, `:48-51`; `derivation/evm-keys.ts:9-13`;
+     `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
 
@@ -343,7 +361,8 @@ Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile
 This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
-says; the app may override the list), so it stays outside this rule. The switches the packages follow are
+says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
+override the list), so it stays outside this rule. The switches the packages follow are
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
@@ -447,9 +466,9 @@ review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from th
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
-request needs no author local-CI report, and the required GitHub check of
+request needs no `local_ci` record, and the required GitHub check of
 `lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. An author report that is posted anyway runs the same four Lerna tasks that job runs at full scope,
+stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, and the
@@ -519,7 +538,7 @@ rule below is met, required GitHub jobs are green, and the PR is mergeable.
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
 phase 2), a maintainer with write access approves them once the review
-comments for the current head exist.
+records for the current head exist.
 
 Two reviews are required before Ready. One review is enough only when the
 pull request opener is listed in one_review_authors in the trusted
@@ -527,12 +546,15 @@ pull request opener is listed in one_review_authors in the trusted
 or an empty list keeps two reviews required. An entry that exists only on
 the pull request head does not count.
 
-The newest well-formed second review comment that covers the current head
-blocks the merge when its `blocks_merge` is true and it counts at least one
-defect: `agent/approval` stays red and the Hub's merge conditions are not met;
-a newer well-formed second review with `blocks_merge` false clears that. Post
-the review comments on the current head before asking a maintainer to approve
-held fork runs: with them the review rule is met.
+A review counts only as a review record: the operation `review.verdict` of
+agent.dfx.swiss with its clear half, stored by the Hub; a review comment
+counts for nothing. The second review record of the current head blocks the
+merge when it holds at least one merge blocker: `agent/approval` stays red and
+the Hub's merge conditions are not met; a head has one review record per
+review, so a new head with a second review record without a merge blocker
+clears that. Give the review records for the current
+head before asking a maintainer to approve held fork runs: with them the
+review rule is met.
 
 #### Default CI budget
 
@@ -561,6 +583,16 @@ workflows from the YAML and fails on a chain over the budget or a run without a 
 
 A bound is the longest run seen, not a proof of a maximum. The job timeouts stop a slower run as a failure; a runner
 that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's control.
+
+The chains above are estimates. The evidence for one real push to `develop` or `main`, or one pull request update, is
+its count with `packages/wallet/src/__tests__/ci-workflows/runner-seconds.js`: list every automatic run of the event
+and its follow-ups (match event, branch, pull request head and time, not only the commit) with the run's ID, attempt,
+status and conclusion, save each run's first-attempt jobs with
+`gh api --paginate --slurp "repos/DFXswiss/packages/actions/runs/<run>/attempts/1/jobs?per_page=100" > <run>.json`,
+name them in an event file and run the script with it. It adds each assigned job ID once from start to end and exits
+0 only for `pass`; `over`, `unknown`, `partial` (a run or job not completed) and `blocked` (a required check of the
+head held without a result, such as the release head after a beta publish until PR CI is started by hand) are no pass.
+Retries and runs started by hand are listed apart. The mean runtime of `docs/ci-workflows.md` is no budget evidence.
 
 ### Test and review protocol
 

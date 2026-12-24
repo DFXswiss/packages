@@ -148,7 +148,7 @@ function setup(keyType: WaystoneLiveKeyType, extra: Partial<WaystoneLiveWalletOp
       })),
       hashType: 1,
       keyVersion: flag,
-      feeSats: p.feeSats as 1000,
+      feeSats: p.feeSats,
       changeSats: p.changeSats,
       expiresAt: '2026-12-18T00:05:00.000Z',
     };
@@ -169,6 +169,7 @@ function setup(keyType: WaystoneLiveKeyType, extra: Partial<WaystoneLiveWalletOp
   const wallet = new WaystoneLiveWallet({
     api,
     env: 'dev',
+    regtestEnvs: ['dev'],
     config: ON,
     keyType,
     randomSecp256k1Key: () => k1,
@@ -498,7 +499,7 @@ describe('WaystoneLiveWallet', () => {
   it('calls the real WalletApi client and maps its errors', async () => {
     const request = jest.fn().mockRejectedValue(new ApiException(403, 'Off', 'WalletFeatureDisabled'));
     const api = new WalletApi({ request } as unknown as DfxHttpClient);
-    const wallet = new WaystoneLiveWallet({ api, env: 'stg', config: ON, keyType: 'secp521r1' });
+    const wallet = new WaystoneLiveWallet({ api, env: 'stg', regtestEnvs: ['stg'], config: ON, keyType: 'secp521r1' });
     expect((await failure(() => wallet.address())).code).toBe('waystone-feature-disabled');
     expect(request.mock.calls[0][0]).toMatchObject({ url: 'wallet/waystone/regtest/live/address', method: 'POST' });
     wallet.dispose();
@@ -552,6 +553,7 @@ describe('WaystoneLiveWallet', () => {
           new WaystoneLiveWallet({
             api: setup('secp521r1').api,
             env: 'dev',
+            regtestEnvs: ['dev'],
             config: ON,
             keyType: 'secp256k1+secp521r1',
             randomSecp256k1Key: () => new Uint8Array(31).fill(1),
@@ -586,10 +588,19 @@ describe('WaystoneLiveWallet', () => {
       ['absent', { families, features: {} }],
       ['without features (older wallet-api)', { families }],
       ['not loaded', undefined],
+      ['on, with the Waystone network off', { ...ON, networks: { Waystone: false, BitcoinRegtest: true } }],
+      ['on, with a malformed networks table', { ...ON, networks: null as unknown as WalletConfig['networks'] }],
     ] as [string, WalletConfig | undefined][])('while the switch waystoneRegtest is %s', (_name, config) => {
       const random = make();
       expect(
-        refusal({ api: {} as WaystoneLiveApi, env: 'dev', config, keyType: 'secp521r1', randomSecp521r1Key: random }),
+        refusal({
+          api: {} as WaystoneLiveApi,
+          env: 'dev',
+          regtestEnvs: ['dev'],
+          config,
+          keyType: 'secp521r1',
+          randomSecp521r1Key: random,
+        }),
       ).toBe('waystone-feature-disabled');
       expect(random).not.toHaveBeenCalled();
     });
@@ -613,6 +624,7 @@ describe('WaystoneLiveWallet', () => {
         refusal({
           api: {} as WaystoneLiveApi,
           env: 'dev',
+          regtestEnvs: ['dev'],
           config: ON,
           keyType: 'shrincs' as WaystoneLiveKeyType,
           randomSecp521r1Key: random,

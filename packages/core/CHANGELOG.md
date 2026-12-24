@@ -3,6 +3,70 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.6...@dfx.swiss/core@2.0.0-beta.7) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.5...@dfx.swiss/core@2.0.0-beta.6) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.4...@dfx.swiss/core@2.0.0-beta.5) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.4](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.3...@dfx.swiss/core@2.0.0-beta.4) (2026-12-22)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.3](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.2...@dfx.swiss/core@2.0.0-beta.3) (2026-12-22)
+
+### Features
+
+- **core:** sell address check result Pending ([#373](https://github.com/DFXswiss/packages/issues/373)) ([b64a8db](https://github.com/DFXswiss/packages/commit/b64a8db36c7bf9e96a994d4def58a217fc47eaf2))
+
+# [2.0.0-beta.2](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.1...@dfx.swiss/core@2.0.0-beta.2) (2026-12-21)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.0...@dfx.swiss/core@2.0.0-beta.1) (2026-12-21)
+
+### Bug Fixes
+
+- **wallet:** never unbind, refuse, renew, decline or overwrite a Spark send this device signed ([0145bb7](https://github.com/DFXswiss/packages/commit/0145bb7ed08bb1c7e21ba76c944079c47d48805d))
+
+### Features
+
+- **core,react:** wallet-api contracts of Spark scan to pay and of the Spark send confirmation ([3c75bec](https://github.com/DFXswiss/packages/commit/3c75bec9698d76d4dab63e828f6fa260c06a5cde))
+
+# [2.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.7...@dfx.swiss/core@2.0.0-beta.0) (2026-12-20)
+
+- feat(wallet)!: Mutinynet network, hosted network mapping and KeyRing sibling, with typed wallet settings in core (#393) ([e66e501](https://github.com/DFXswiss/packages/commit/e66e501c978da6208bd5ac69b2dbf933ae668b82)), closes [#393](https://github.com/DFXswiss/packages/issues/393)
+
+### BREAKING CHANGES
+
+- @dfx.swiss/wallet: walletApiBitcoinNetwork answers mainnet on DEV and STG (testnet mode:
+  walletApiBitcoinNetworkForMode gives Mutinynet), DEFAULT_REGTEST_ENVS is ['loc'] and BitcoinNetwork has the member
+  'mutinynet'. An app that derives regtest on DEV or STG, the Waystone wallets included, passes regtestEnvs naming that
+  environment.
+
+- test(wallet): cover bitcoin-keys and chain-registry fully and drop their coverage exemptions
+
+Both files gain the Mutinynet rows, so they meet the coverage bar of touched files: bitcoin-keys.test.ts and
+chain-registry.test.ts cover every line and branch, and both entries leave coverage-exemptions.js.
+
+- docs(wallet): describe regtest as LOC by default in the Esplora client and KeyRing.forBitcoinNetwork
+
+# [1.2.0-beta.7](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.6...@dfx.swiss/core@1.2.0-beta.7) (2026-12-20)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [1.2.0-beta.6](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.5...@dfx.swiss/core@1.2.0-beta.6) (2026-12-20)
+
+### Features
+
+- **waystone:** triple-only Waystone v2 wallet (secp256k1 + P-521 + SHRINCS) ([#392](https://github.com/DFXswiss/packages/issues/392)) ([4c0cea8](https://github.com/DFXswiss/packages/commit/4c0cea840b215d567d26e7cd11602d7ddb4d919b))
+
 # [1.2.0-beta.5](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@1.2.0-beta.4...@dfx.swiss/core@1.2.0-beta.5) (2026-12-19)
 
 **Note:** Version bump only for package @dfx.swiss/core

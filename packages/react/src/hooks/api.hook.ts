@@ -1,7 +1,9 @@
 import { Utils, retryAfterSeconds } from '@dfx.swiss/core';
+import jwtDecode from 'jwt-decode';
 import { useCallback, useMemo } from 'react';
 import { useAuthContext } from '../contexts/auth.context';
 import { ApiError, ApiException } from '../definitions/error';
+import { Jwt } from '../definitions/jwt';
 
 export interface ApiInterface {
   defaultUrl: string;
@@ -33,6 +35,23 @@ export interface CallConfig {
 }
 
 const OWN_HEADERS = ['authorization', 'content-type'];
+
+function accountOf(token: string | undefined): number | undefined {
+  try {
+    return jwtDecode<Jwt>(token as string).account;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a call refused with 401 may go out again with the current token: only for the account it was made for (a
+ * refreshed session of it), never for an account that signed in meanwhile, and never when either token names none.
+ */
+function sameAccount(refused: string | undefined, current: string): boolean {
+  const account = accountOf(refused);
+  return account !== undefined && account === accountOf(current);
+}
 
 function extraHeaders(headers: Record<string, string> | undefined): Record<string, string> {
   return Object.fromEntries(
@@ -111,6 +130,7 @@ export function useApi(): ApiInterface {
                 typeof body?.replacedBy === 'string' ? body.replacedBy : undefined,
                 // wallet-api's refusals to wait: whole seconds until the request may be sent again.
                 retryAfterSeconds(body?.retryAfter),
+                typeof body?.sendId === 'string' ? body.sendId : undefined,
               );
             });
         });
@@ -127,8 +147,8 @@ export function useApi(): ApiInterface {
           const currentToken = getAuthToken();
           if (config.token === currentToken) {
             setAuthToken(undefined);
-          } else if (currentToken) {
-            // Use named function to avoid stale closure
+          } else if (currentToken && sameAccount(config.token, currentToken)) {
+            // a refreshed session of the account the call was made for; use named function to avoid stale closure
             return callApi<T>({
               ...config,
               token: currentToken,

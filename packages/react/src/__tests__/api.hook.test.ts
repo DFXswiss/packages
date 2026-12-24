@@ -18,6 +18,12 @@ import { CallConfig, useApi as useApiFromRoot } from '../index';
 const typedThroughRoot: Pick<CallConfig, 'headers'> = { headers: { 'Idempotency-Key': 'typed-through-root-01' } };
 void typedThroughRoot;
 
+// The stored session and its refresh, as the API issues them: JWTs of the same account.
+const jwtOf = (claims: Record<string, unknown>) =>
+  `header.${Buffer.from(JSON.stringify(claims)).toString('base64').replace(/=+$/, '')}.signature`;
+const storedSession = jwtOf({ account: 7, exp: 1 });
+const refreshedSession = jwtOf({ account: 7, exp: 2 });
+
 describe('useApi', () => {
   const originalFetch = globalThis.fetch;
   const mockFetch = jest.fn();
@@ -79,7 +85,7 @@ describe('useApi', () => {
   });
 
   it('retries a 401 request once with the new token when the session was refreshed in the meantime', async () => {
-    mockGetAuthToken.mockReturnValueOnce('stored-session').mockReturnValue('refreshed-session');
+    mockGetAuthToken.mockReturnValueOnce(storedSession).mockReturnValue(refreshedSession);
     mockFetch
       .mockResolvedValueOnce({
         ok: false,
@@ -95,8 +101,8 @@ describe('useApi', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
     const firstInit = mockFetch.mock.calls[0][1] as RequestInit;
     const retryInit = mockFetch.mock.calls[1][1] as RequestInit;
-    expect((firstInit.headers as Record<string, string>).Authorization).toBe('Bearer stored-session');
-    expect((retryInit.headers as Record<string, string>).Authorization).toBe('Bearer refreshed-session');
+    expect((firstInit.headers as Record<string, string>).Authorization).toBe(`Bearer ${storedSession}`);
+    expect((retryInit.headers as Record<string, string>).Authorization).toBe(`Bearer ${refreshedSession}`);
     expect(mockSetAuthToken).not.toHaveBeenCalled();
   });
 
@@ -159,7 +165,7 @@ describe('useApi', () => {
     });
 
     it('keeps the headers of the call when a 401 is retried with the refreshed token', async () => {
-      mockGetAuthToken.mockReturnValueOnce('stored-session').mockReturnValue('refreshed-session');
+      mockGetAuthToken.mockReturnValueOnce(storedSession).mockReturnValue(refreshedSession);
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 401,
@@ -178,7 +184,7 @@ describe('useApi', () => {
       expect(mockFetch).toHaveBeenCalledTimes(2);
       const retryInit = mockFetch.mock.calls[1][1] as RequestInit;
       expect((retryInit.headers as Record<string, string>)['Idempotency-Key']).toBe('same-key-0123456789');
-      expect((retryInit.headers as Record<string, string>).Authorization).toBe('Bearer refreshed-session');
+      expect((retryInit.headers as Record<string, string>).Authorization).toBe(`Bearer ${refreshedSession}`);
     });
   });
 });
