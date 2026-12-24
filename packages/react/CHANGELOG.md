@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.9...@dfx.swiss/react@2.0.0-beta.10) (2026-12-24)
+
+### Features
+
+- **core,react:** three-level TIN setting per country and person type ([#359](https://github.com/DFXswiss/packages/issues/359)) ([196df71](https://github.com/DFXswiss/packages/commit/196df718d07def271de4514bd7c611c7d8f2fb74))
+
+### BREAKING CHANGES
+
+- **core,react:** Country.tinRequired is removed; read Country.tinIndividual or Country.tinEntity instead.
+
+- feat(core,react): add the TaxResidenceNeeded transaction and AML reason
+
+The API answers TaxResidenceNeeded as the reason of a transaction held until the tax self-certification is submitted. TransactionFailureReason and AmlReason now carry it.
+
 # [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.8...@dfx.swiss/react@2.0.0-beta.9) (2026-12-24)
 
 ### Bug Fixes
