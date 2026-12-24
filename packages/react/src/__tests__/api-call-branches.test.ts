@@ -288,11 +288,40 @@ describe('useApi 401 handling', () => {
     expect(mockSetAuthToken).toHaveBeenCalledWith(undefined);
   });
 
-  it('retries with a refreshed session', async () => {
-    mockGetAuthToken.mockReturnValueOnce('old').mockReturnValue('new');
+  // A session token as the API issues it: a JWT whose claims name the account.
+  const token = (claims: Record<string, unknown>) =>
+    `header.${Buffer.from(JSON.stringify(claims)).toString('base64').replace(/=+$/, '')}.signature`;
+
+  it('retries with a refreshed session of the same account', async () => {
+    const refreshed = token({ account: 1, exp: 2 });
+    mockGetAuthToken.mockReturnValueOnce(token({ account: 1, exp: 1 })).mockReturnValue(refreshed);
     mockFetch.mockResolvedValueOnce(unauthorized());
     await expect(useApi().call({ url: 'a', method: 'GET' })).resolves.toEqual({ result: 1 });
-    expect(lastCall()[1].headers.Authorization).toBe('Bearer new');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(lastCall()[1].headers.Authorization).toBe(`Bearer ${refreshed}`);
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
+  // The request was made for one account; a session of another account that signed in meanwhile never receives it.
+  it.each([
+    ['another account signed in meanwhile', token({ account: 1 }), token({ account: 2 })],
+    ['the refused token names no account', token({ user: 1 }), token({ user: 1, exp: 2 })],
+    ['the current token names no account', token({ account: 1 }), token({ user: 1 })],
+    ['the refused token is no JWT', 'old', token({ account: 1 })],
+    ['the current token is no JWT', token({ account: 1 }), 'new'],
+  ])('does not send the call again when %s', async (_, refused, current) => {
+    mockGetAuthToken.mockReturnValueOnce(refused).mockReturnValue(current);
+    mockFetch.mockResolvedValueOnce(unauthorized());
+    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 401 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('does not send a call made without a session again with a session that started meanwhile', async () => {
+    mockGetAuthToken.mockReturnValueOnce(undefined).mockReturnValue(token({ account: 1 }));
+    mockFetch.mockResolvedValueOnce(unauthorized());
+    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 401 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockSetAuthToken).not.toHaveBeenCalled();
   });
 
