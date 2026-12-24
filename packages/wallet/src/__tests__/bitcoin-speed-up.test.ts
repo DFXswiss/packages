@@ -1878,9 +1878,10 @@ describe.each([
     ).rejects.toBe(cancelled);
     expect(rejected.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', rejected.out.prepareId, 'session');
     expect(rejected.bitcoinSubmit).not.toHaveBeenCalled();
-    // The PSBT changed from inside the gate, after the device computed the txid it confirms: the signature goes only
-    // through sign() and takeConfirmation, so no key signs, the speed-up is released and nothing is submitted (the
-    // replacement of an outgoing payment and the child that pays for a parent).
+    // The PSBT of the caller's object changed from inside the gate, after the device computed the txid it confirms: the
+    // device's re-check before the signature finds it changed (`prepare-changed`; it signs only the copy it showed for
+    // review, see bitcoin-send-before-sign.test.ts), so no key signs, the speed-up is released and nothing is submitted
+    // (the replacement of an outgoing payment and the child that pays for a parent).
     for (const direction of ['outgoing', 'incoming'] as const) {
       const swapped = fakeApi(ring);
       const target = direction === 'outgoing' ? out : { direction, txid: parentTxid() };
@@ -1901,7 +1902,7 @@ describe.each([
       const signPsbt = jest.spyOn(psbtSigning, 'signBitcoinPsbt');
       try {
         await expect(gated(swapped, swap).speedUp(target, review, options)).rejects.toMatchObject({
-          code: 'confirmation-required',
+          code: 'prepare-changed',
         });
         expect(swap).toHaveBeenCalledTimes(1);
         expect(signPsbt).not.toHaveBeenCalled();

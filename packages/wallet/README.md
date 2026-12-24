@@ -1963,6 +1963,32 @@ submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
 (`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
+**Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
+change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
+shown it (its `prepare` frozen) and use only that copy for the gate, the check below, the signature and the submit; the
+caller's object is only compared with it. After the review (before any ceremony) and again right before the signature,
+in the same tick, they refuse to sign:
+
+- `send-cancelled` when the payment was released meanwhile (`cancel(prepareId)`, for example when the customer leaves
+  the page during the review, the ceremony or the check); it is not released a second time;
+- `prepare-changed` when the caller's `prepared.prepare` is no longer the one shown (same `prepareId`, `txid`,
+  `expiresAt` and PSBT text; a PSBT that is no string counts as changed);
+- `prepare-expired` when `now` is no longer before its `expiresAt` (an unreadable expiry counts as expired).
+
+This re-check runs always, also without the option below. A refusal signs nothing (no key or signer sees the PSBT) and
+releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
+
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). With it, the three flows also await the
+caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
+`prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
+replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
+a throw refuse as well (fail closed): the prepare is released and `sign-check-refused` is thrown (a throw is its
+`cause`). The check can only refuse. A check that never settles is the caller's responsibility: the package sets no
+time limit, nothing is signed while it waits, and the prepare's coins stay reserved on wallet-api until `cancel()` or its
+expiry; once the check settles, the re-check above still refuses an expired prepare. `submit()` of a signed transaction
+(a `BitcoinSubmitError` resubmitted after a lost answer) runs neither the re-check nor the check, so a kept payment is
+always submitted again.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
