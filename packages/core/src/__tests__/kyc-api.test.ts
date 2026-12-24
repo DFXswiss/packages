@@ -1,5 +1,6 @@
 import {
   AccountType,
+  AmlReason,
   ControllingPersonRole,
   DfxApiClient,
   KycStepCancelable,
@@ -15,6 +16,7 @@ import {
   TaxTinRequirement,
   TfaLevel,
   TransactionError,
+  TransactionFailureReason,
   buildKycUrl,
   isStepDone,
 } from '../index';
@@ -492,5 +494,10 @@ describe('KYC definitions', () => {
 
   it('mirrors the quote error of a missing tax self-certification', () => {
     expect(TransactionError.TAX_RESIDENCE_REQUIRED).toBe('TaxResidenceRequired');
+  });
+
+  it('mirrors the reason of a transaction held for a missing tax self-certification', () => {
+    expect(TransactionFailureReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
+    expect(AmlReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
   });
 });

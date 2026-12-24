@@ -12,6 +12,7 @@ jest.mock('../contexts/auth.context', () => ({
 
 import {
   AccountType,
+  AmlReason,
   ControllingPersonRole,
   KycStepName,
   KycStepStatus,
@@ -20,6 +21,7 @@ import {
   TaxEntityType,
   TaxTinRequirement,
   TfaLevel,
+  TransactionFailureReason,
   useKyc,
 } from '../index';
 import type { KycStepBase, KycTaxResidenceData, KycTaxResidenceInfo } from '../index';
@@ -287,5 +289,10 @@ describe('useKyc', () => {
 
   it('exports the TIN rule of a country with the values of the API', () => {
     expect(Object.values(TaxTinRequirement)).toEqual(['Required', 'Optional', 'NotIssued']);
+  });
+
+  it('exports the reason of a transaction held for a missing tax self-certification', () => {
+    expect(TransactionFailureReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
+    expect(AmlReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
   });
 });
