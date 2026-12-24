@@ -432,7 +432,10 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
       },
       gate: 'passkey',
     });
-    await expect(context.run('send')).rejects.toMatchObject({ code: 'sign-check-refused', cause: expect.any(TypeError) });
+    await expect(context.run('send')).rejects.toMatchObject({
+      code: 'sign-check-refused',
+      cause: expect.any(TypeError),
+    });
     expectNothingSigned(context);
   });
 

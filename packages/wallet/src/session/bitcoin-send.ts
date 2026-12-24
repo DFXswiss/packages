@@ -294,13 +294,11 @@ interface BitcoinSendCommonOptions<C extends WalletSubmitConfirmation = WalletTr
    */
   confirmTransaction?: TransactionConfirmer<C>;
   /**
-   * The check between the passkey confirmation and the signature ({@link BeforeSignCheck}): `send()`,
-   * `cancelPayment()` and `speedUp()` await it after `confirm` and the passkey gate and before they sign, and then
-   * check themselves that the prepared transaction is unexpired (`now` before its `expiresAt`) and still exactly the
-   * one the customer confirmed (same `prepareId`, `txid`, `expiresAt` and PSBT text). A refusal signs nothing, releases
-   * the confirmed prepare and throws `sign-check-refused` (the check said no or threw, the throw as `cause`),
-   * `prepare-expired` or `prepare-changed`. `submit()` of a signed transaction runs no check. Without it, nothing
-   * changes.
+   * The caller's check between the passkey confirmation and the signature ({@link BeforeSignCheck}): `send()`,
+   * `cancelPayment()` and `speedUp()` await it after `confirm` and the passkey gate and before they sign. A refusal (the
+   * check said no or threw, the throw as `cause`) signs nothing, releases the confirmed prepare and throws
+   * `sign-check-refused`. The device's own re-check of the prepare (`prepare-changed`, `prepare-expired`, see
+   * `confirmSignSubmit`) runs with and without it. `submit()` of a signed transaction runs no check.
    */
   beforeSign?: BeforeSignCheck;
 }
@@ -362,6 +360,12 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * mark, and a later run replaces it, so the success of a run whose payment was released meanwhile is never recorded.
    */
   private readonly pendingGates = new Map<string, object>();
+  /**
+   * The runs of `confirmSignSubmit` that have not signed yet, `prepareId` → the run's mark. {@link cancel} removes the
+   * mark, and a later run replaces it, so a payment released during its review, its ceremony or the check before its
+   * signature is never signed.
+   */
+  private readonly pendingSigns = new Map<string, object>();
   private readonly accountKeys: BitcoinAccountKeys;
 
   constructor(private readonly options: BitcoinSendOptions<C>) {
@@ -468,9 +472,11 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    */
   cancel(prepareId: string): Promise<void> {
     // A released payment is never signed: an unused success of its passkey gate goes with it, and a gate still running
-    // for it loses its mark, so its success is never recorded.
+    // for it loses its mark, so its success is never recorded; a `send()`, `cancelPayment()` or `speedUp()` that has not
+    // signed it yet loses its mark as well and signs nothing (`send-cancelled`).
     this.confirmedPayments.delete(prepareId);
     this.pendingGates.delete(prepareId);
+    this.pendingSigns.delete(prepareId);
     return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);
   }
 
@@ -752,7 +758,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     return this.confirmSignSubmit(
       prepared,
       confirm,
-      () => (this.options.keys ? this.sign(prepared) : this.signAsync(prepared)),
+      (payment) => (this.options.keys ? this.sign(payment) : this.signAsync(payment)),
       'The payment was not confirmed',
     );
   }
@@ -760,8 +766,11 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   /**
    * The one confirmation point of every transaction this class signs (`send`, `cancelPayment`, `speedUp`): `confirm`
    * with the verified `prepared` (the app shows it; `true` signs, anything else declines) → the passkey gate
-   * ({@link transactionConfirmation}, with `confirmTransaction` only) → the check before the signature
-   * ({@link checkBeforeSign}, with `beforeSign` only) → `sign` → `submit`. A
+   * ({@link transactionConfirmation}, with `confirmTransaction` only) → the caller's check (`beforeSign`, when given) →
+   * `sign` → `submit`. After the review and again right before the signature the device re-checks the prepare
+   * ({@link signRefusal}, always): released meanwhile (`send-cancelled`, nothing released twice), changed
+   * (`prepare-changed`) or expired (`prepare-expired`) refuses and signs nothing. Gate, check, signature and submit use
+   * a frozen copy of what `confirm` was shown, so nothing can change what is signed after it was checked. A
    * decline throws `WalletError('send-cancelled', declined)`; a decline, a throwing `confirm` and a failed signature
    * release the prepare on wallet-api first, so its coins are free at once and nothing can be submitted. Once signed, a
    * failure of the submit is a {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with
@@ -770,89 +779,119 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   private async confirmSignSubmit<P extends SubmittableBitcoinPayment>(
     prepared: P,
     confirm: (prepared: P) => boolean | Promise<boolean>,
-    sign: () => SignedBitcoinTransaction | Promise<SignedBitcoinTransaction>,
+    sign: (payment: P) => SignedBitcoinTransaction | Promise<SignedBitcoinTransaction>,
     declined: string,
   ): Promise<WalletBitcoinSubmitResponse & { prepared: P; signed: SignedBitcoinTransaction }> {
-    const check = this.options.beforeSign;
-    // With a check before the signature: the prepared transaction as the customer is shown it, to which the signature
-    // stays bound however long the review and the ceremony take.
-    const signCheck = check ? { check, prepare: { ...prepared.prepare } } : undefined;
-    let confirmed: boolean;
+    // The transaction as the customer is shown it. The gate, the check, the signature and the submit use this copy,
+    // which nothing outside can change; the caller's object is only compared with it.
+    const payment = { ...prepared, prepare: Object.freeze({ ...prepared.prepare }) } as P;
+    const { prepareId } = payment.prepare;
+    // The mark of this run: `cancel(prepareId)` removes it, so a payment released before its signature is never signed.
+    const mark = {};
+    this.pendingSigns.set(prepareId, mark);
     try {
-      confirmed = (await confirm(prepared)) === true;
-    } catch (error) {
-      await this.release(prepared.prepare.prepareId);
-      throw error;
+      let confirmed: boolean;
+      try {
+        confirmed = (await confirm(prepared)) === true;
+      } catch (error) {
+        await this.release(prepareId);
+        throw error;
+      }
+      if (!confirmed) {
+        // Declined: nothing is signed, and its coins are free again at once.
+        await this.release(prepareId);
+        throw new WalletError('send-cancelled', declined);
+      }
+      // Released, changed or expired during the review: no ceremony for it.
+      await this.refuseToSign(this.signRefusal(prepared, payment, mark), prepareId);
+      // The passkey gate, after the review and before the signature, for a payment, a cancellation and a speed-up alike
+      // (each is a transaction of its own and needs its own confirmation): a rejection released it, nothing is signed.
+      const confirmation = await this.transactionConfirmation(payment);
+      // The ceremony can take long (the customer looks for the passkey): the transaction may have ended meanwhile.
+      const check = this.options.beforeSign;
+      if (check) {
+        let refused: WalletError | undefined;
+        try {
+          if ((await check(payment as unknown as Parameters<BeforeSignCheck>[0])) !== true) {
+            refused = new WalletError('sign-check-refused', 'The transaction is no longer valid: nothing was signed');
+          }
+        } catch (error) {
+          // Fail closed: a check that cannot tell refuses.
+          refused = new WalletError('sign-check-refused', 'The transaction could not be checked: nothing was signed', {
+            cause: error,
+          });
+        }
+        // A payment released while the check ran is `send-cancelled` below, without a second release.
+        if (refused && this.pendingSigns.get(prepareId) === mark) {
+          await this.release(prepareId);
+          throw refused;
+        }
+      }
+      // Read in the same tick as the signature starts: nothing can release or change it in between.
+      const refusal = this.signRefusal(prepared, payment, mark);
+      if (refusal) await this.refuseToSign(refusal, prepareId);
+      let signed: SignedBitcoinTransaction;
+      try {
+        signed = await sign(payment);
+      } catch (error) {
+        // Not signed (for example `txid-mismatch`): nothing can be submitted, so its coins are released as well.
+        await this.release(prepareId);
+        throw error;
+      }
+      const result = confirmation
+        ? await this.submit(payment, signed, { confirmation })
+        : await this.submit(payment, signed);
+      return { ...result, prepared: payment, signed };
+    } finally {
+      if (this.pendingSigns.get(prepareId) === mark) this.pendingSigns.delete(prepareId);
     }
-    if (!confirmed) {
-      // Declined: nothing is signed, and its coins are free again at once.
-      await this.release(prepared.prepare.prepareId);
-      throw new WalletError('send-cancelled', declined);
-    }
-    // The passkey gate, after the review and before the signature, for a payment, a cancellation and a speed-up alike
-    // (each is a transaction of its own and needs its own confirmation): a rejection released it, nothing is signed.
-    const confirmation = await this.transactionConfirmation(prepared);
-    // The ceremony can take long (the customer looks for the passkey): the transaction may have ended or changed
-    // meanwhile. A refusal released it, nothing is signed.
-    if (signCheck) await this.checkBeforeSign(prepared, signCheck);
-    let signed: SignedBitcoinTransaction;
-    try {
-      signed = await sign();
-    } catch (error) {
-      // Not signed (for example `txid-mismatch`): nothing can be submitted, so its coins are released as well.
-      await this.release(prepared.prepare.prepareId);
-      throw error;
-    }
-    const result = confirmation
-      ? await this.submit(prepared, signed, { confirmation })
-      : await this.submit(prepared, signed);
-    return { ...result, prepared, signed };
   }
 
   /**
-   * The check between the passkey confirmation and the signature ({@link BitcoinSendCommonOptions.beforeSign}): the
-   * caller's check must answer `true`, and the prepared transaction must still be exactly the one confirmed (`prepare`)
-   * and unexpired. Otherwise the confirmed prepare is released on wallet-api and a `WalletError` is thrown:
-   * `sign-check-refused`, `prepare-changed` or `prepare-expired`.
+   * Why `payment` (the copy shown for review) may not be signed now, read synchronously: released since its run began
+   * (`send-cancelled`, already released), the caller's `prepared.prepare` no longer the one shown (same `prepareId`,
+   * `txid`, `expiresAt` and PSBT text; a PSBT that is no string counts as changed: `prepare-changed`), or `now` not
+   * before its `expiresAt` (`prepare-expired`). `undefined` when it may be signed.
    */
-  private async checkBeforeSign(
+  private signRefusal(
     prepared: SubmittableBitcoinPayment,
-    { check, prepare }: { check: BeforeSignCheck; prepare: SubmittableBitcoinPayment['prepare'] },
+    payment: SubmittableBitcoinPayment,
+    mark: object,
+  ): { error: WalletError; release: boolean } | undefined {
+    const shown = payment.prepare;
+    if (this.pendingSigns.get(shown.prepareId) !== mark) {
+      return {
+        error: new WalletError('send-cancelled', 'The payment was released before its signature'),
+        release: false,
+      };
+    }
+    const current = prepared.prepare;
+    if (
+      typeof current.psbt !== 'string' ||
+      current.psbt !== shown.psbt ||
+      current.prepareId !== shown.prepareId ||
+      current.txid !== shown.txid ||
+      current.expiresAt !== shown.expiresAt
+    ) {
+      const error = new WalletError('prepare-changed', 'The prepared transaction changed after its review');
+      return { error, release: true };
+    }
+    if (!((this.options.now ?? Date.now)() < Date.parse(shown.expiresAt))) {
+      const error = new WalletError('prepare-expired', 'The prepared transaction expired before its signature');
+      return { error, release: true };
+    }
+    return undefined;
+  }
+
+  /** Throws the refusal, after releasing the prepare shown for review when it was not released already. */
+  private async refuseToSign(
+    refusal: { error: WalletError; release: boolean } | undefined,
+    prepareId: string,
   ): Promise<void> {
-    let refusal: WalletError | undefined;
-    try {
-      if ((await check(prepared as Parameters<BeforeSignCheck>[0])) !== true) {
-        refusal = new WalletError('sign-check-refused', 'The transaction is no longer valid: nothing was signed');
-      }
-    } catch (error) {
-      // Fail closed: a check that cannot tell refuses.
-      refusal = new WalletError('sign-check-refused', 'The transaction could not be checked: nothing was signed', {
-        cause: error,
-      });
-    }
-    if (!refusal) {
-      const current = prepared.prepare;
-      const now = (this.options.now ?? Date.now)();
-      if (
-        typeof current.psbt !== 'string' ||
-        current.psbt !== prepare.psbt ||
-        current.prepareId !== prepare.prepareId ||
-        current.txid !== prepare.txid ||
-        current.expiresAt !== prepare.expiresAt
-      ) {
-        refusal = new WalletError(
-          'prepare-changed',
-          'The prepared transaction changed after its confirmation: nothing was signed',
-        );
-      } else if (!(now < Date.parse(prepare.expiresAt))) {
-        refusal = new WalletError('prepare-expired', 'The prepared transaction expired before its signature');
-      }
-    }
-    if (refusal) {
-      // The prepare the customer confirmed, not one that took its place.
-      await this.release(prepare.prepareId);
-      throw refusal;
-    }
+    if (!refusal) return;
+    // The prepare the customer was shown, not one that took its place.
+    if (refusal.release) await this.release(prepareId);
+    throw refusal.error;
   }
 
   /**
@@ -902,7 +941,12 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       throw new WalletError('confirm-required', 'cancelPayment() needs a confirm callback that shows the fee');
     }
     const prepared = await this.prepareCancel(txid, options);
-    return this.confirmSignSubmit(prepared, confirm, () => this.sign(prepared), 'The cancellation was not confirmed');
+    return this.confirmSignSubmit(
+      prepared,
+      confirm,
+      (payment) => this.sign(payment),
+      'The cancellation was not confirmed',
+    );
   }
 
   /**
@@ -990,7 +1034,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       throw new WalletError('confirm-required', 'speedUp() needs a confirm callback that shows the fee');
     }
     const prepared = await this.prepareSpeedUp(target, options);
-    return this.confirmSignSubmit(prepared, confirm, () => this.sign(prepared), 'The speed-up was not confirmed');
+    return this.confirmSignSubmit(prepared, confirm, (payment) => this.sign(payment), 'The speed-up was not confirmed');
   }
 }
 

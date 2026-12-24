@@ -278,7 +278,8 @@ describe('BitcoinSend', () => {
   it('prepares on the server, verifies, signs on the device and submits the raw transaction', async () => {
     const prepare = serverPrepare();
     const api = fakeApi(prepare);
-    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'wallet-token' });
+    // A clock before the fixture's expiry: the device refuses to sign an expired prepare.
+    const send = new BitcoinSend({ api: api as unknown as WalletApi, keys: ring(), token: 'wallet-token', now: NOW });
     const confirm = jest.fn(() => true);
 
     const result = await send.send(PARAMS, confirm);
@@ -705,8 +706,13 @@ describe('BitcoinSend', () => {
 
   it('does not retry after the prepare expired', async () => {
     const api = fakeApi(serverPrepare());
-    api.bitcoinSubmit.mockRejectedValue(new ApiException(0, 'Network error'));
-    const send = sender(api, { now: () => Date.parse('2026-11-28T00:10:00.000Z') });
+    // Signed a moment before the expiry (the device signs no expired prepare); the first attempt's answer is lost at it.
+    let clock = Date.parse('2026-11-28T00:09:59.999Z');
+    api.bitcoinSubmit.mockImplementation(async () => {
+      clock = Date.parse('2026-11-28T00:10:00.000Z');
+      throw new ApiException(0, 'Network error');
+    });
+    const send = sender(api, { now: () => clock });
     const error = await submitError(send.send(PARAMS, CONFIRM));
     expect(error.code).toBe('submit-unknown');
     expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
