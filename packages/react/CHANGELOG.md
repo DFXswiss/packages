@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.8...@dfx.swiss/react@2.0.0-beta.9) (2026-12-24)
+
+### Bug Fixes
+
+- **react:** resend a call refused with 401 only with a token of the same account ([#404](https://github.com/DFXswiss/packages/issues/404)) ([fd45b88](https://github.com/DFXswiss/packages/commit/fd45b885316c08b037f53e45707f90cf2608eaf9))
+
 # [2.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.7...@dfx.swiss/react@2.0.0-beta.8) (2026-12-22)
 
 **Note:** Version bump only for package @dfx.swiss/react
