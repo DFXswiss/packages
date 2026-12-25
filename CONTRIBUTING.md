@@ -356,7 +356,7 @@ DFXswiss/app.
 
 ## Switching a feature on or off is a one-line change
 
-Owner rule (2026-12-14), verbatim: "schalter änderungen müssen mit einer zeile code vorgenommen werden können!"
+Switching a feature on or off takes exactly one line of code per environment.
 
 This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
