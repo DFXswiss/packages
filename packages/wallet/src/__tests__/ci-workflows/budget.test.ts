@@ -160,7 +160,7 @@ describe('the event rules of pr.yaml', () => {
   it('uses one and the same code condition in the concurrency group, the job name and the job if', () => {
     const cond = /^\$\{\{ (.*) \}\}$/.exec(job.if)?.[1] as string;
     expect(cond).toBeTruthy();
-    expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}`);
+    expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}\${{ '' }}`);
     expect(doc.concurrency.group).toBe(
       `pr-ci-\${{ (${cond}) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}`,
     );
@@ -202,10 +202,11 @@ describe('the event rules of pr.yaml', () => {
       expect(conditionValue(job.if, c)).toBe(false);
       expect(render(job.name, c)).not.toBe('Lint, build and test');
     }
-    // GitHub does not evaluate the name of a skipped job and shows its expression (run 50345102459): that text is not
-    // the required name either.
+    // GitHub does not evaluate the name of a skipped job and shows its expression: that text is not the required name
+    // either. A name of one expression is shown without its marks (run 50345102459), and the Hub, which knows a run
+    // without a result by them, counts it as red. So the name has two expressions, which GitHub shows with their marks.
     expect(job.name).not.toBe('Lint, build and test');
-    expect(String(job.name).replace(/^\$\{\{\s*|\s*\}\}$/g, '')).not.toBe('Lint, build and test');
+    expect(String(job.name).match(/\$\{\{/g)).toHaveLength(2);
   });
 });
 

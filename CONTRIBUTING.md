@@ -487,10 +487,9 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Pull request into `develop`: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no
   workflow follows it there: 5 minutes. A new event of the same pull request cancels the older
   `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 8
-  minutes, no concurrency group, then `auto-release-pr.yaml` (1) and the source check it starts (1): 11
-  minutes at the job limits, under four by the longest runs so far. This is the one exception to the ten
-  minutes: a lower limit could end a publish halfway. `storybook.yml` (disabled on GitHub, so it starts
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 6
+  minutes, no concurrency group, then `auto-release-pr.yaml` (1) and the source check it starts (1): 9
+  minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
   run of the branch and starts the source check of a pull request it opened (1): 3 minutes. A push to
   `develop` also updates the open release pull request into `staging`: `release-source.yml` (1 minute)
@@ -499,12 +498,14 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   above. On the open release pull request into `main`: `release-source.yml` (1) and `release-gate.yml` (1).
 - Pull request event without a code change (an edit of title or text, a label other than
   `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
-  required check (GitHub shows the unevaluated name expression of a skipped job), in a concurrency
+  required check (GitHub shows the unevaluated name expression of a skipped job, `${{` included, by
+  which the Hub of agent.dfx.swiss leaves the run out), in a concurrency
   group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
   head's code event (opened, synchronize, reopened, a change of the base, adding or removing
   `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
-  dispatches on `main`: gate 1 and publish 8 minutes, 9 minutes.
+  dispatches on `main`: gate 1 and publish 6 minutes, then `auto-release-pr.yaml` (1) and the source
+  checks it starts (1): 9 minutes.
 - Comment: `release-gate.yml` (3 minutes) when the comment holds a release record, else its job is skipped.
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
   below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
@@ -518,7 +519,7 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 `pull_request` runs of such a head until a person approves them. No release waits for either:
 
 - After every run of `Publish packages`, `auto-release-pr.yaml` starts the source check for the head of
-  an open release pull request that has none.
+  an open release pull request that has none, and again for one whose ancestry the stable release broke.
 - The merge into `staging` starts `pr.yaml` on the staging head, versions included, and the release gate
   reads that run. Merge as a person or an App; a merge with `GITHUB_TOKEN` starts nothing.
 - `develop-head-ci.yml` checks the head of `develop` at minutes 7 and 37 of every hour and dispatches
@@ -621,7 +622,7 @@ applies on top of every rule above; it replaces and weakens none. This repositor
 The path is `develop` -> `staging` -> `main`, built as in DFXswiss/agent:
 
 - **Release pull requests** are opened by `auto-release-pr.yaml` and by nobody else, as drafts, and follow their head
-  branch. `staging` -> `main` stays a draft until a person sets it ready; only a person merges it. Merge both with a
+  branch. Whoever merges `develop` -> `staging` sets it ready first. `staging` -> `main` stays a draft until a person sets it ready; only a person merges it. Merge both with a
   merge commit.
 - **Source check** (`release-source.yml`, `release source branch`): fails every pull request into `staging` or `main`
   that is no release pull request of the automation, and one whose branches do not have exactly one merge base or
@@ -715,7 +716,7 @@ branches or none:
   base.
 - The stable version commit reaches `staging` with the next `develop -> staging` release. Until then the source check
   refuses a `staging -> main` release, because `main` holds a commit that `staging` lacks: merge `develop -> staging`
-  first.
+  first. The automation runs the check of an open one again, and passes while `staging` has nothing to release.
 - The beta run stops when `main` has a commit, other than a merge commit, that `develop` lacks. Merge `main` into
   `develop` through a pull request first.
 

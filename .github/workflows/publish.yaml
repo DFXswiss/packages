@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   # GitHub-hosted runners only (npm trusted publishing accepts no self-hosted runner). Gate and publish end within
-  # 1 + 8 = 9 minutes; there is no concurrency group, so a push run never waits for another one. Its pushes use
+  # 1 + 6 = 7 minutes; there is no concurrency group, so a push run never waits for another one. Its pushes use
   # GITHUB_TOKEN and start no push run. auto-release-pr.yaml follows each run (workflow_run) and gives the pushed head
   # its source check; the version commit gets its PR CI run with the push to staging, the sync commit of a stable
   # release from develop-head-ci.yml.
@@ -46,7 +46,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # longest run so far 146 s with the gate; with the automation (1) and the source check (1) the chain stays at 9
+    timeout-minutes: 6
     permissions:
       # pushes the release commit, the tags and the sync commit
       contents: write

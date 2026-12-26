@@ -531,4 +531,40 @@ describe('auto-release-pr.yaml', () => {
     expect([done.code, done.log]).toEqual([1, []]);
     expect(done.output).toContain('The release step failed for: staging->main');
   });
+
+  it('passes after a stable release while staging has nothing to release', () => {
+    const repo = repository();
+    repo.commit('develop', 'one');
+    repo.release();
+    repo.commit('main', 'Publish stable');
+    repo.merge('main', 'develop');
+    const done = release(repo, { open: { 'develop:staging': open() } });
+    expect(done).toMatchObject({ code: 0, log: [] });
+    expect(done.output).toContain('staging -> main: nothing to release');
+  });
+
+  it('runs the source check of an open staging -> main again when a stable release moved main', () => {
+    const repo = repository();
+    repo.commit('develop', 'one');
+    repo.release();
+    repo.commit('develop', 'two');
+    repo.merge('develop', 'staging');
+    const state = {
+      open: { 'staging:main': open(), 'develop:staging': open() },
+      get: { [SOURCE]: { workflow_runs: [{ conclusion: 'success' }] } },
+    };
+    expect(release(repo, state, 'workflow_run')).toMatchObject({ code: 0, log: [] });
+    repo.commit('main', 'Publish stable');
+    // a push checks nothing again: the run of publish.yaml that moved main does
+    expect(release(repo, state)).toMatchObject({ code: 1, log: [] });
+    expect(release(repo, state, 'workflow_run')).toMatchObject({ code: 1, log: [started('staging', '5')] });
+  });
+
+  it('keeps the chain of a push to develop through publish.yaml under ten minutes at the job limits', () => {
+    const limits = ['publish.yaml', 'auto-release-pr.yaml', 'release-source.yml'].flatMap((file) =>
+      Object.values<any>(workflow(file).jobs).map((job) => job['timeout-minutes'] as number),
+    );
+    expect(limits).toHaveLength(4);
+    expect(limits.reduce((sum, minutes) => sum + minutes, 0)).toBeLessThan(10);
+  });
 });
