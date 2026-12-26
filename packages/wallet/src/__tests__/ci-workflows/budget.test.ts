@@ -28,7 +28,7 @@ describe('the default CI budget of the real repository', () => {
 
   it('totals per branch and change', () => {
     expect(totals(repoFiles())).toEqual([
-      ['feature', 'push to a pull request into develop', 360],
+      ['feature', 'push to a pull request into develop', 354],
       ['feature', 'other pull request event', 0],
       ['feature', 'comment on a pull request', 127],
       ['develop', 'push', 354 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
@@ -186,8 +186,9 @@ describe('the event rules of pr.yaml', () => {
   it('tests every package once: the wallet in its own part, every other package in the part packages', () => {
     const run = (part: string) =>
       doc.jobs[part].steps.find((s: { name?: string }) => s.name === 'Run tests')?.run as string;
+    const lines = (part: string) => run(part).split('\n');
     for (const mode of ['full', 'changed']) {
-      const line = (part: string) => run(part).split('\n').find((l) => l.trim().startsWith(`${mode})`)) as string;
+      const line = (part: string) => lines(part).find((l) => l.trim().startsWith(`${mode})`)) as string;
       expect(line('packages')).toContain('npx lerna run test --no-sort --ignore @dfx.swiss/wallet');
       expect(line('wallet')).toContain('npx lerna run test --scope @dfx.swiss/wallet');
       for (const part of parts) expect(line(part).includes('--since "origin/$BASE"')).toBe(mode === 'changed');
