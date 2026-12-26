@@ -15,10 +15,12 @@ export { useSupportChatContext } from './contexts/support.context';
 
 // Hooks
 export { useApiSession } from './hooks/api-session.hook';
-export { useApi, CallConfig, ResponseType } from './hooks/api.hook';
+export { useApi, ResponseType } from './hooks/api.hook';
+export type { CallConfig } from './hooks/api.hook';
 export { useAsset } from './hooks/asset.hook';
 export { useAuth } from './hooks/auth.hook';
-export { useBankAccount, CreateBankAccount, UpdateBankAccount } from './hooks/bank-account.hook';
+export { useBankAccount } from './hooks/bank-account.hook';
+export type { CreateBankAccount, UpdateBankAccount } from './hooks/bank-account.hook';
 export { useBank } from './hooks/bank.hook';
 export { useBlockchain } from './hooks/blockchain.hook';
 export { useBuy } from './hooks/buy.hook';
