@@ -193,16 +193,7 @@ jobs:
       # The tests run after the build and may read its dist/ (react's type check of its tests reads the declarations of
       # @dfx.swiss/core there), so they need no topological order: --no-sort. --concurrency 6: the test scripts of all
       # six packages that have one start at once. With Lerna's default of one task per core, @dfx.swiss/wallet, by far
-      # the longest suite, waited for a free slot.
-      - name: Measure the runner (temporary)
-        run: |
-          set -euo pipefail
-          echo "::notice title=runner::nproc=$(nproc) $(lscpu | grep -m1 'Model name' | tr -s ' ') mem=$(free -g | awk '/Mem/{print $2}')G"
-          B='const {sha256}=require("@noble/hashes/sha2");const d=new Uint8Array(64);let n=0;const e=Date.now()+3000;while(Date.now()<e){for(let i=0;i<1000;i++)sha256(d);n++}console.log(n)'
-          one=$(node -e "$B")
-          for i in 1 2 3 4; do node -e "$B" > /tmp/bench$i & done; wait
-          echo "::notice title=bench::single=$one parallel4=$(cat /tmp/bench1 /tmp/bench2 /tmp/bench3 /tmp/bench4 | awk '{s+=$1} END {print s}')"
-
+      # the longest suite, waited for a free slot. Its Jest keeps its default number of workers.
       - name: Run tests
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -210,21 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$MODE" in
-            full)
-              start=$(date +%s)
-              npx lerna run test --no-sort --concurrency 6 -- --json --outputFile=jest-times.json 2>&1 | while IFS= read -r l; do echo "$(( $(date +%s) - start )) $l"; done | tee /tmp/test.log
-              echo "::notice title=tests::$(grep -E 'nx run|Time:|> (jest|tsc)' /tmp/test.log | sed 's/\x1b\[[0-9;]*m//g' | tr -s ' ' | paste -sd'|' | cut -c1-900)"
-              node -e '
-                const r = require("./packages/wallet/jest-times.json");
-                const t0 = r.startTime;
-                const f = r.testResults.map((t) => [(t.endTime - t.startTime) / 1000, (t.startTime - t0) / 1000, t.name.split("/src/")[1]]);
-                const sum = f.reduce((s, x) => s + x[0], 0);
-                const top = f.sort((a, b) => b[0] - a[0]).slice(0, 14).map((x) => x[0].toFixed(1) + "@" + x[1].toFixed(0) + " " + x[2].replace("__tests__/", "")).join(" | ");
-                const last = f.sort((a, b) => b[1] + b[0] - a[1] - a[0]).slice(0, 4).map((x) => x[2].replace("__tests__/", "") + " ends " + (x[1] + x[0]).toFixed(0)).join(" | ");
-                console.log("::notice title=wallet files::sum " + sum.toFixed(0) + " s | " + top);
-                console.log("::notice title=wallet tail::" + last);
-              '
-              ;;
+            full) npx lerna run test --no-sort --concurrency 6 ;;
             changed) npx lerna run test --no-sort --concurrency 6 --since "origin/$BASE" ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
