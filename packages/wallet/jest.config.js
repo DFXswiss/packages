@@ -13,6 +13,9 @@ const missing = exemptions.filter((file) => !fs.existsSync(path.join(__dirname, 
 if (missing.length) throw new Error(`coverage-exemptions.js names missing files: ${missing.join(', ')}`);
 
 module.exports = {
+  // In CI (GitHub sets CI=true) the longest suite of the test step takes every core instead of Jest's default of all
+  // but one: the other packages' tests end long before it. Locally Jest's default stays.
+  ...(process.env.CI === 'true' ? { maxWorkers: '100%' } : {}),
   preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
