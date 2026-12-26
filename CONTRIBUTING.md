@@ -54,7 +54,7 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop`, `workflow_dispatch`, paths
+`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
@@ -487,9 +487,9 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Pull request into `develop`: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no
   workflow follows it there: 5 minutes. A new event of the same pull request cancels the older
   `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 6
-  minutes, no concurrency group, then `auto-release-pr.yaml` (1) and the source check it starts (1): 9
-  minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 5
+  minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
+  push, and 1) and the source check it starts (1): 9 minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
   run of the branch and starts the source check of a pull request it opened (1): 3 minutes. A push to
   `develop` also updates the open release pull request into `staging`: `release-source.yml` (1 minute)
@@ -504,8 +504,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   head's code event (opened, synchronize, reopened, a change of the base, adding or removing
   `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
-  dispatches on `main`: gate 1 and publish 6 minutes, then `auto-release-pr.yaml` (1) and the source
-  checks it starts (1): 9 minutes.
+  dispatches on `main`: gate 1 and publish 5 minutes, then `auto-release-pr.yaml` (a wait of at most 1,
+  and 1) and the source checks it starts (1): 9 minutes.
 - Comment: `release-gate.yml` (3 minutes) when the comment holds a release record, else its job is skipped.
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
   below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
@@ -580,7 +580,8 @@ workflows from the YAML and fails on a chain over the budget or a run without a 
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
 - Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
   release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 562 s.
+  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 562 s. While an
+  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 587 s.
 - Push to `staging`: `pr.yaml` 316 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
   `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 506 s.
 - Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
