@@ -53,6 +53,54 @@ describe('keyring wipe', () => {
   });
 });
 
+// The ring remembers the addresses it derived and the encoded account xpub (public data only).
+describe('keyring address and xpub cache', () => {
+  it('hands out copies: changing a returned public key leaves the next answer unchanged', () => {
+    const ring = unlocked();
+    const first = ring.bitcoinAddress(1, 7);
+    const original = first.publicKey.slice();
+    first.publicKey.fill(0);
+    const second = ring.bitcoinAddress(1, 7);
+    expect(second.publicKey).toEqual(original);
+    expect(second.publicKey).not.toBe(first.publicKey);
+    second.publicKey[0] ^= 0xff;
+    expect(ring.bitcoinAddress(1, 7).publicKey).toEqual(original);
+  });
+
+  it('answers a repeated call as the first one and as a fresh ring of the same seed', () => {
+    const ring = unlocked();
+    const fresh = unlocked();
+    for (const [chain, index] of [
+      [0, 0],
+      [0, 5],
+      [1, 0],
+      [1, 5],
+    ] as const) {
+      const first = ring.bitcoinAddress(chain, index);
+      const again = ring.bitcoinAddress(chain, index);
+      expect(again).toEqual(first);
+      expect(fresh.bitcoinAddress(chain, index)).toEqual(first);
+    }
+    // receive and change of the same index are different keys
+    expect(ring.bitcoinAddress(0, 5).address).not.toBe(ring.bitcoinAddress(1, 5).address);
+    const account = ring.bitcoinAccount();
+    expect(ring.bitcoinAccount()).toEqual(account);
+    expect(unlocked().bitcoinAccount()).toEqual(account);
+    expect(account.xpub).toMatch(/^xpub/);
+  });
+
+  it('throws keyring-wiped after wipe() also with a filled cache', () => {
+    const ring = unlocked();
+    ring.bitcoinAddress(0, 0);
+    ring.bitcoinAddress(1, 3);
+    ring.bitcoinAccount();
+    ring.wipe();
+    expectWalletError(() => ring.bitcoinAddress(0, 0), 'keyring-wiped');
+    expectWalletError(() => ring.bitcoinAddress(1, 3), 'keyring-wiped');
+    expectWalletError(() => ring.bitcoinAccount(), 'keyring-wiped');
+  });
+});
+
 describe('withPrivateKey', () => {
   it('signs with the Spark identity key and the signature verifies', () => {
     const ring = unlocked();

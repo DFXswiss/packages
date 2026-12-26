@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.15...@dfx.swiss/wallet@2.0.0-beta.16) (2026-12-26)
+
+### Performance Improvements
+
+- **wallet), chore(ci:** make the full PR CI run finish well inside its time limit ([#408](https://github.com/DFXswiss/packages/issues/408)) ([f7264dc](https://github.com/DFXswiss/packages/commit/f7264dc05d9541e00868d617aa27f84c5b368383))
+
+# [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.14...@dfx.swiss/wallet@2.0.0-beta.15) (2026-12-26)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [2.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.13...@dfx.swiss/wallet@2.0.0-beta.14) (2026-12-26)
 
 ### Features

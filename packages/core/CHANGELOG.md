@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.9...@dfx.swiss/core@2.0.0-beta.10) (2026-12-26)
+
+### Performance Improvements
+
+- **wallet), chore(ci:** make the full PR CI run finish well inside its time limit ([#408](https://github.com/DFXswiss/packages/issues/408)) ([f7264dc](https://github.com/DFXswiss/packages/commit/f7264dc05d9541e00868d617aa27f84c5b368383))
+
 # [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.8...@dfx.swiss/core@2.0.0-beta.9) (2026-12-26)
 
 **Note:** Version bump only for package @dfx.swiss/core
