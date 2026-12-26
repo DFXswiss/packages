@@ -214,6 +214,8 @@ jobs:
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
 
+      # --concurrency 6: the test scripts of all six packages that have one start at once. With Lerna's default of one
+      # task per core, @dfx.swiss/wallet, by far the longest suite, waited for a free slot.
       - name: Run tests
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -221,8 +223,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$MODE" in
-            full) npx lerna run test --no-sort ;;
-            changed) npx lerna run test --no-sort --since "origin/$BASE" ;;
+            full) npx lerna run test --no-sort --concurrency 6 ;;
+            changed) npx lerna run test --no-sort --concurrency 6 --since "origin/$BASE" ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
 
