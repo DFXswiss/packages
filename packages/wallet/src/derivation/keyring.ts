@@ -88,6 +88,8 @@ interface PublicNodes {
   evmChain: HDKey;
   fingerprint: string;
   spark?: SparkIdentityInfo;
+  /** The account's extended public key once encoded: every PSBT description and check reads it (`bitcoinAccount`). */
+  bitcoinXpub?: string;
   /**
    * The public key and address of every receive (0) and change (1) index derived so far, by index. Public data only,
    * dropped with the nodes on `wipe`; it spares the elliptic curve arithmetic of deriving the same index again, which
@@ -216,9 +218,11 @@ export class KeyRing implements BitcoinAccountKeys {
 
   bitcoinAccount(): BitcoinAccountInfo {
     const nodes = this.publicNodes();
+    // Base58Check of the serialized node, the same text on every call.
+    nodes.bitcoinXpub ??= nodes.bitcoinAccount.publicExtendedKey;
     return {
       path: bitcoinAccountPath(this.bitcoinNetwork),
-      xpub: nodes.bitcoinAccount.publicExtendedKey,
+      xpub: nodes.bitcoinXpub,
       fingerprint: nodes.fingerprint,
     };
   }
