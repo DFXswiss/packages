@@ -473,8 +473,17 @@ export function checkNetwork(network: unknown, gate?: BitcoinNetworkGate): Bitco
   return network;
 }
 
+// The public node of `node`, built from its fields: the same node as HDKey.fromExtendedKey(node.publicExtendedKey)
+// without encoding and decoding the extended key in Base58Check.
 function neutered(node: HDKey): HDKey {
-  const publicNode = HDKey.fromExtendedKey(node.publicExtendedKey, node.versions);
+  const publicNode = new HDKey({
+    versions: node.versions,
+    depth: node.depth,
+    index: node.index,
+    parentFingerprint: node.parentFingerprint,
+    chainCode: (node.chainCode as Uint8Array).slice(),
+    publicKey: (node.publicKey as Uint8Array).slice(),
+  });
   node.wipePrivateData();
   return publicNode;
 }
