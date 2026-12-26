@@ -54,17 +54,17 @@
     {
       "workflow": ".github/workflows/auto-release-pr.yaml",
       "job": "create-release-pr",
-      "reason": "Housekeeping bot that opens the develop to main release pull request. Not author CI."
+      "reason": "Housekeeping bot that opens the release pull requests develop to staging and staging to main and starts their source check. Not author CI."
     },
     {
-      "workflow": ".github/workflows/auto-release-pr.yaml",
+      "workflow": ".github/workflows/release-source.yml",
+      "job": "source",
+      "reason": "Policy check of the release pull requests (branches, author, ancestry). Not a code or test suite."
+    },
+    {
+      "workflow": ".github/workflows/release-gate.yml",
       "job": "gate",
-      "reason": "The same check only skips opening the release pull request. Not author CI."
-    },
-    {
-      "workflow": ".github/workflows/main-from-develop.yml",
-      "job": "only-develop",
-      "reason": "Main-branch ancestry policy (head must be this repo's develop). External policy gate, not a code or test suite."
+      "reason": "Judges the release pull request staging to main from the runs and records at its head. Runs no code of the repository and no test."
     },
     {
       "workflow": ".github/workflows/develop-head-ci.yml",

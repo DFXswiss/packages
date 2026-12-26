@@ -1,11 +1,11 @@
 name: PR CI
 
 on:
-  # Pull requests into develop only. A pull request into main always has develop of this repository as its head
-  # (main-from-develop.yml), and every head of develop gets its full run from the push below on the same commit, so a
-  # pull_request run of the release pull request would repeat that run. The release pull request takes its required
-  # check `Lint, build and test` from the push run of its head, or from a run of PR CI that a person starts on develop
-  # (workflow_dispatch) for a head that publish.yaml pushed with GITHUB_TOKEN (CONTRIBUTING.md, "GitHub Actions").
+  # Pull requests into develop only. A pull request into staging or main is a release pull request of the automation
+  # (release-source.yml), and its head gets its full run from the push below on the same commit, so a pull_request run
+  # would repeat it. The release gate of staging -> main (release-gate.yml) reads the push run of the staging head, or
+  # one a person starts on staging (workflow_dispatch). The merge into staging is pushed by a person or an App, so it
+  # always starts that run, also when it brings a version commit that publish.yaml pushed with GITHUB_TOKEN.
   pull_request:
     branches:
       - develop
@@ -20,6 +20,7 @@ on:
   push:
     branches:
       - develop
+      - staging
   workflow_dispatch:
 
 # Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and the token
@@ -48,11 +49,12 @@ jobs:
   build:
     # The required check `Lint, build and test` on a code event; on every other event the job is skipped under
     # another name (GitHub shows the unevaluated expression as the name of a skipped job), so a skipped check never
-    # stands in for the result of the head (see concurrency above).
-    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}
+    # stands in for the result of the head (see concurrency above). The empty second expression keeps the expression
+    # marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a result, not a red check.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-288 s); no workflow follows it via workflow_run, so the chain ends within 5 minutes.
+    # 5 minutes (runs so far 71-288 s). Only a run on staging has a follow-up: the release gate, at most 3 minutes.
     timeout-minutes: 5
     steps:
       - name: Checkout

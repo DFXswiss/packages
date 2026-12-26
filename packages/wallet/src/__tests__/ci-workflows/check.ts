@@ -30,15 +30,15 @@
 // - anything but the table is in the file.
 //
 // Live settings, no part of the repository, read from the GitHub REST API on 2026-12-17: GET /repos/DFXswiss/packages
-// (default_branch develop), GET /repos/DFXswiss/packages/branches (main and develop exist, staging does not) and
-// GET /repos/DFXswiss/packages/actions/workflows (storybook.yml is disabled_manually; no GitHub-managed workflow and no
-// registration without a file has a run that counts).
+// (default_branch develop) and GET /repos/DFXswiss/packages/actions/workflows (storybook.yml is disabled_manually; no
+// GitHub-managed workflow and no registration without a file has a run that counts). The branches main, staging and
+// develop exist, staging since 2026-12-26.
 import { createHash } from 'crypto';
 
 export const NONE = '—';
 export const DEFAULT_BRANCH = 'develop';
 export const BRANCHES = ['main', 'staging', 'develop'] as const;
-export const EXISTING_BRANCHES = new Set(['main', 'develop']);
+export const EXISTING_BRANCHES = new Set(['main', 'staging', 'develop']);
 export const DISABLED = new Set(['storybook.yml']);
 // Events whose runs GitHub ends with startup_failure (no job runs), so they start nothing that does work, per file.
 // None today: the only entry was the pull_request_target of the retired a38-guard.yml.
@@ -77,11 +77,12 @@ export const DYNAMIC: Record<string, Dynamic> = {};
 
 // The canonical branch cells and the digest (digestOf) of every workflow file.
 export const WORKFLOWS: Record<string, Entry> = {
-  'auto-release-pr.yaml': { ...cells(NONE, NONE, 'push'), digest: 'a26eddee81b7a363' },
+  'auto-release-pr.yaml': { ...cells(NONE, 'push', 'push + CI run'), digest: 'c93c6f16606ade54' },
   'develop-head-ci.yml': { ...cells(NONE, NONE, 'schedule'), digest: '914bb6731c737d57' },
-  'main-from-develop.yml': { ...cells('PR', NONE, NONE), digest: '839d69e54206e107' },
-  'pr.yaml': { ...cells(NONE, NONE, 'push + PR + dispatch'), digest: 'a606eca7c430daff' },
+  'pr.yaml': { ...cells(NONE, 'push', 'push + PR + dispatch'), digest: 'f99a6088dc4385f6' },
   'publish.yaml': { ...cells(NONE, NONE, 'push'), digest: '4f38274c876cde1b' },
+  'release-gate.yml': { ...cells('PR', NONE, 'schedule + comment + CI run'), digest: '26c336399c28acd4' },
+  'release-source.yml': { ...cells('PR', 'PR + dispatch', 'dispatch'), digest: '81d18e36306a67ed' },
   'storybook.yml': { ...cells(NONE, NONE, NONE), digest: '3b9c38c5a776e03a' },
 };
 
