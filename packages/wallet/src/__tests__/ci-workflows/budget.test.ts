@@ -30,10 +30,12 @@ describe('the default CI budget of the real repository', () => {
     expect(totals(repoFiles())).toEqual([
       ['feature', 'push to a pull request into develop', 360],
       ['feature', 'other pull request event', 0],
-      ['feature', 'comment on a pull request', 0],
-      ['develop', 'push', 360 + 146 + 21 + 5 + 0 + 8],
+      ['feature', 'comment on a pull request', 127],
+      ['develop', 'push', 354 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
+      ['staging', 'push', 354 + 21 + 17 + 25 + 127],
+      ['staging', 'pull request event of the release pull request', 25],
       ['main', 'push', 0],
-      ['main', 'pull request event of the release pull request', 5],
+      ['main', 'pull request event of the release pull request', 17 + 25],
     ]);
   });
 
@@ -41,10 +43,14 @@ describe('the default CI budget of the real repository', () => {
     const files = repoFiles();
     expect(startingOn(files, 'develop', 'PR')).toEqual(['pr.yaml']);
     expect(startingOn(files, 'develop', 'push')).toEqual(['auto-release-pr.yaml', 'pr.yaml', 'publish.yaml']);
-    expect(startingOn(files, 'main', 'PR')).toEqual(['main-from-develop.yml']);
+    expect(startingOn(files, 'staging', 'push')).toEqual(['auto-release-pr.yaml', 'pr.yaml']);
+    expect(startingOn(files, 'staging', 'PR')).toEqual(['release-source.yml']);
+    expect(startingOn(files, 'main', 'PR')).toEqual(['release-gate.yml', 'release-source.yml']);
     expect(startingOn(files, 'main', 'push')).toEqual([]);
-    expect(followUpsOf(files, 'PR CI')).toEqual([]);
-    expect(startingOn(files, 'develop', 'comment')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'develop')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'staging')).toEqual(['release-gate.yml']);
+    expect(followUpsOf(files, 'Publish packages', 'develop')).toEqual(['auto-release-pr.yaml']);
+    expect(startingOn(files, 'develop', 'comment')).toEqual(['release-gate.yml']);
   });
 });
 
@@ -74,17 +80,17 @@ describe('the default CI budget at the limit and over it', () => {
     expect(chainTotal(chain([{ key: 'a', count: 0, why: '' }]), bounds).errors).toEqual(['c: a counts 0 times']);
   });
 
-  it('fails the push to develop as it was: the release pull request repeated the full PR CI run', () => {
+  it('fails the push to develop when the release pull request repeats the full PR CI run', () => {
     const files = repoFiles();
     const pr = files['pr.yaml'];
     const before: Files = {
       ...files,
-      'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['main', 'develop'] } } },
+      'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['staging', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(360 + 146 + 21 + 360 + 5 + 0 + 8);
+    expect(chainTotal(develop).total).toBe(600 + 354);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(/^develop \/ push .*: 900 s, over the budget of 600 s$/),
+      expect.stringMatching(/^develop \/ push .*: 954 s, over the budget of 600 s$/),
     ]);
   });
 
@@ -148,14 +154,14 @@ describe('the event rules of pr.yaml', () => {
       'labeled',
       'unlabeled',
     ]);
-    expect(doc.on.push.branches).toEqual(['develop']);
+    expect(doc.on.push.branches).toEqual(['develop', 'staging']);
     expect('workflow_dispatch' in doc.on).toBe(true);
   });
 
   it('uses one and the same code condition in the concurrency group, the job name and the if of every job', () => {
     const cond = /^\$\{\{ always\(\) && \((.*)\) \}\}$/.exec(job.if)?.[1] as string;
     expect(cond).toBeTruthy();
-    expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}`);
+    expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}\${{ '' }}`);
     expect(doc.concurrency.group).toBe(
       `pr-ci-\${{ (${cond}) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}`,
     );
@@ -224,10 +230,11 @@ describe('the event rules of pr.yaml', () => {
       expect(conditionValue(job.if, c)).toBe(false);
       expect(render(job.name, c)).not.toBe('Lint, build and test');
     }
-    // GitHub does not evaluate the name of a skipped job and shows its expression (run 50345102459): that text is not
-    // the required name either.
+    // GitHub does not evaluate the name of a skipped job and shows its expression: that text is not the required name
+    // either. A name of one expression is shown without its marks (run 50345102459), and the Hub, which knows a run
+    // without a result by them, counts it as red. So the name has two expressions, which GitHub shows with their marks.
     expect(job.name).not.toBe('Lint, build and test');
-    expect(String(job.name).replace(/^\$\{\{\s*|\s*\}\}$/g, '')).not.toBe('Lint, build and test');
+    expect(String(job.name).match(/\$\{\{/g)).toHaveLength(2);
   });
 });
 
