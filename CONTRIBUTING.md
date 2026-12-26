@@ -392,8 +392,7 @@ never need a change here.
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
 `*.test.ts` (see `packages/core/src/__tests__/`). Every package defines a `test` script; add or
 extend tests when you change or add functionality. ts-jest only transpiles each test file (`isolatedModules` in
-every package's `tsconfig.test.json`), because a type check per file and Jest worker cost most of the test time.
-`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/bip322-multisig` type-check their sources and tests once in
+every package's `tsconfig.test.json`). `@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/bip322-multisig` type-check their sources and tests once in
 their `test` script (`tsc -p tsconfig.test.json --noEmit --isolatedModules false`) before Jest runs;
 `@dfx.swiss/wallet` and `@dfx.swiss/waystone` type-check their sources in `npm run build`, their tests are not
 type-checked. PR CI runs lint, the format check and the tests of all packages at once (`lerna run --no-sort`); only
