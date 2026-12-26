@@ -180,10 +180,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # The part `packages` checks the lock file; here it only installs.
+      # The part `packages` checks that the lock file matches the manifests; here npm ci installs it as it is, without
+      # resolving the tree again (a lock file that does not match fails here as well).
       - name: Install packages
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
 
       - name: Determine scope
         id: scope
