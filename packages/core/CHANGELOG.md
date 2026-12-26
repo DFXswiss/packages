@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.9](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.8...@dfx.swiss/core@2.0.0-beta.9) (2026-12-26)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
 # [2.0.0-beta.8](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.7...@dfx.swiss/core@2.0.0-beta.8) (2026-12-24)
 
 ### Features
