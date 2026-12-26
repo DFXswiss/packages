@@ -93,7 +93,9 @@ interface PublicNodes {
   /**
    * The public key and address of every receive (0) and change (1) index derived so far, by index. Public data only,
    * dropped with the nodes on `wipe`; it spares the elliptic curve arithmetic of deriving the same index again, which
-   * every search for an own address (`findBitcoinKey`, up to 2 x `BITCOIN_ADDRESS_SCAN` indexes) repeats.
+   * every search for an own address (`findBitcoinKey`, up to 2 x `BITCOIN_ADDRESS_SCAN` indexes) repeats. Not bounded:
+   * an entry (a few hundred bytes) exists only for an index a caller derived, and deriving it costs far more time than keeping
+   * it costs memory; the longest search allowed (2 x 10,000 indexes) keeps a few MB until the ring is locked.
    */
   bitcoinAddresses: [Map<number, DerivedAddress>, Map<number, DerivedAddress>];
 }

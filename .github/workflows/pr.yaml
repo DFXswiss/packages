@@ -174,10 +174,11 @@ jobs:
           git fetch --quiet origin "$BASE"
           node scripts/coverage-exemptions-only-shrink.mjs "origin/$BASE"
 
-      # Lint, the format check and the build run as one Lerna run, so that the tasks of the three overlap instead of each
-      # waiting for the slowest package of the one before. Lerna keeps the topological order of each script: tsc -b
-      # needs the declarations of the packages a package depends on (lint and the format check, which read only
-      # sources, wait for them as well, which costs little).
+      # Lint and the format check read only sources, so they run as one Lerna run whose tasks start without waiting for
+      # each other (--no-sort). The build runs after it as a run of the single script build, which Lerna keeps in the
+      # order of the dependencies: tsc -b of a package builds the packages it references, and two builds of the same
+      # package at once would write its dist/ together. Lerna keeps that order only for a run of a single script; a run
+      # of several scripts (lint,build) starts every task at once. Either run failing fails the step (set -e).
       - name: Lint, check formatting and build
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -185,10 +186,12 @@ jobs:
         run: |
           set -euo pipefail
           case "$MODE" in
-            full) npx lerna run lint,format:check,build ;;
-            changed) npx lerna run lint,format:check,build --since "origin/$BASE" ;;
+            full) since=() ;;
+            changed) since=(--since "origin/$BASE") ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
+          npx lerna run lint,format:check --no-sort "${since[@]}"
+          npx lerna run build "${since[@]}"
 
       # The tests run after the build and may read its dist/ (react's type check of its tests reads the declarations of
       # @dfx.swiss/core there), so they need no topological order: --no-sort. --concurrency 6: the test scripts of all

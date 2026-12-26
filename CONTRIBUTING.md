@@ -395,10 +395,13 @@ extend tests when you change or add functionality. ts-jest only transpiles each 
 `tsconfig.test.json` of every package that uses ts-jest). `@dfx.swiss/core`, `@dfx.swiss/react` and
 `@dfx.swiss/bip322-multisig` type-check their sources and tests once in their `test` script
 (`tsc -p tsconfig.test.json --noEmit --isolatedModules false`) before Jest runs; `@dfx.swiss/wallet` and
-`@dfx.swiss/waystone` type-check their sources in `npm run build`, their tests are not type-checked. In PR CI lint,
-the format check and the build of the selected packages (`--since` in a reduced run) run as one Lerna run in the order
-of the dependencies (`lerna run lint,format:check,build`); after it the tests of all selected packages start at once,
-without that order (`lerna run test --no-sort --concurrency 6`), and Jest keeps its default number of workers.
+`@dfx.swiss/waystone` type-check their sources in `npm run build`, their tests are not type-checked. In PR CI lint
+and the format check of the selected packages (`--since` in a reduced run) run as one Lerna run without the order of
+the dependencies (`lerna run lint,format:check --no-sort`); then the build runs alone, in the order of the
+dependencies (`lerna run build`). Lerna 9 keeps that order only for a run of a single script: a run of several
+scripts starts every task at once, so the build never shares a run with another script. After the build the tests of
+all selected packages start at once, without that order (`lerna run test --no-sort --concurrency 6`), and Jest keeps
+its default number of workers.
 
 `@dfx.swiss/react-components` runs component tests (`*.test.tsx`) in jsdom with React 18, on the Jest 27 that its
 `react-scripts` dependency installs, with babel-jest instead of ts-jest (a second Jest would add a whole nested Jest
@@ -416,9 +419,10 @@ The lock file installs React 18 and its types as dev dependencies, which `npx le
 `npx lerna run test` use. `bash scripts/check-react-19.sh` switches both workspaces to React 19 and its types,
 checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
 resolve the root's React, 17 through Storybook), builds both packages and runs the tests of `@dfx.swiss/react`
-without caches, with exact React 19 versions; at the end it restores the manifests, the lock file and
-`node_modules` and cleans `dist/`. PR CI runs it as its last step
-(`Build and test the React packages on React 19`). Code in these packages compiles with both majors' types:
+without caches, with exact React 19 versions; at the end it restores the manifests and the lock file and, outside
+GitHub Actions (locally and in the A38 local job), also `node_modules`, and cleans `dist/`. PR CI runs it as its last
+step (`Build and test the React packages on React 19`); there the runner ends with the job, so the script restores
+only the files and leaves `node_modules` on React 19. Code in these packages compiles with both majors' types:
 import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
 `src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.
 
