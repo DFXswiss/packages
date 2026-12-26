@@ -8,7 +8,16 @@ import {
   useState,
   type JSX,
 } from 'react';
-import { ApiKey, PhoneCallTime, UpdateUser, User, UserAddress, UserStatus } from '../definitions/user';
+import {
+  ApiKey,
+  ApiKeyInfo,
+  ApiKeyType,
+  PhoneCallTime,
+  UpdateUser,
+  User,
+  UserAddress,
+  UserStatus,
+} from '../definitions/user';
 import { useUser } from '../hooks/user.hook';
 import { useApiSession } from '../hooks/api-session.hook';
 import { useAuthContext } from './auth.context';
@@ -41,6 +50,13 @@ interface UserInterface {
   keyCT?: string;
   generateKeyCT: (types?: TransactionFilterKey[]) => Promise<ApiKey | undefined>;
   deleteKeyCT: () => Promise<void>;
+  /** Every history key of the account: the account key first, then the key of each wallet address, oldest first. */
+  getKeysCT: () => Promise<ApiKeyInfo[] | undefined>;
+  /**
+   * Deletes exactly the chosen key of `getKeysCT`, then reloads the user if the session is unchanged; a failed reload
+   * does not fail the delete.
+   */
+  deleteChosenKeyCT: (key: ApiKeyInfo) => Promise<void>;
   updateFilterCT: (types?: TransactionFilterKey[]) => Promise<void>;
   updateCallSettings: (preferredPhoneTimes?: PhoneCallTime[], acceptCall?: boolean) => Promise<void>;
 }
@@ -67,6 +83,9 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     deleteUserAccount,
     generateCTApiKey,
     deleteCTApiKey,
+    getCTApiKeys,
+    deleteCTAccountApiKey,
+    deleteCTWalletApiKey,
     updateCTApiFilter,
     updateCallSettings: updateCallSettingsApi,
   } = useUser();
@@ -266,6 +285,52 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
       .finally(() => setIsUserUpdating(false));
   }, [user, deleteCTApiKey, getUser]);
 
+  const getKeysCT = useCallback(async (): Promise<ApiKeyInfo[] | undefined> => {
+    if (!user) return;
+
+    return getCTApiKeys();
+  }, [user, getCTApiKeys]);
+
+  const deleteChosenKeyCT = useCallback(
+    async (key: ApiKeyInfo): Promise<void> => {
+      if (!user) return;
+      let deleteKey: () => Promise<void>;
+      switch (key.type) {
+        case ApiKeyType.ACCOUNT:
+          deleteKey = () => deleteCTAccountApiKey();
+          break;
+        case ApiKeyType.WALLET: {
+          const address = key.address;
+          if (!address) throw new Error('Wallet key without an address');
+          deleteKey = () => deleteCTWalletApiKey(address);
+          break;
+        }
+        default:
+          throw new Error(`Unknown key type: ${key.type}`);
+      }
+
+      // A reload that lands after a sign-out or a switch of the session must not write this user into it.
+      const token = getAuthToken();
+
+      setIsUserUpdating(true);
+      try {
+        await deleteKey();
+        // A reload under another session would fetch that session's user.
+        if (getAuthToken() !== token) return;
+        // The key is deleted. The reload replaces the user, from which keyCT and filterCT are read; a failed reload does
+        // not fail the delete.
+        await getUser()
+          .then((reloaded) => {
+            if (getAuthToken() === token) setUser(reloaded);
+          })
+          .catch(() => undefined);
+      } finally {
+        setIsUserUpdating(false);
+      }
+    },
+    [user, getAuthToken, deleteCTAccountApiKey, deleteCTWalletApiKey, getUser],
+  );
+
   const updateFilterCT = useCallback(
     async (types?: TransactionFilterKey[]): Promise<void> => {
       if (!user) return;
@@ -319,6 +384,8 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
       keyCT: user?.apiKeyCT ?? user?.activeAddress?.apiKeyCT,
       generateKeyCT,
       deleteKeyCT,
+      getKeysCT,
+      deleteChosenKeyCT,
       updateFilterCT,
       updateCallSettings,
     };
@@ -341,6 +408,8 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     reloadUser,
     generateKeyCT,
     deleteKeyCT,
+    getKeysCT,
+    deleteChosenKeyCT,
     updateFilterCT,
     updateCallSettings,
   ]);

@@ -14,6 +14,7 @@ export const UserUrl = {
   verifyMail: 'user/mail/verify',
   addresses: 'user/addresses',
   apiKey: 'user/apiKey',
+  apiKeys: 'user/apiKeys',
   apiFilter: 'user/apiFilter',
   changeAddress: 'user/change',
   reactivate: 'user/reactivate',
@@ -128,6 +129,26 @@ export interface UpdateUser {
 export interface ApiKey {
   key: string;
   secret: string;
+}
+
+export enum ApiKeyType {
+  ACCOUNT = 'Account',
+  WALLET = 'Wallet',
+}
+
+/** One stored history API key of the account, without its secret. */
+export interface ApiKeyInfo {
+  /** The key of the account, or the old key of one wallet address. */
+  type: ApiKeyType;
+  key: string;
+  /** The wallet address of a wallet key. */
+  address?: string;
+  /** The label of the wallet address of a wallet key. */
+  label?: string;
+  /** Absent when the key has no filter. */
+  filter?: TransactionFilterKey[];
+  /** Absent when no use was recorded. */
+  lastUsed?: Date;
 }
 
 export interface UserAddressInfo {

@@ -1,5 +1,14 @@
 import { useMemo } from 'react';
-import { ApiKey, PhoneCallTime, Referral, UpdateUser, User, UserProfile, UserUrl } from '../definitions/user';
+import {
+  ApiKey,
+  ApiKeyInfo,
+  PhoneCallTime,
+  Referral,
+  UpdateUser,
+  User,
+  UserProfile,
+  UserUrl,
+} from '../definitions/user';
 import { useApi } from './api.hook';
 import { SignIn } from '../definitions/auth';
 import { TransactionFilter, TransactionFilterKey } from '../definitions/transaction';
@@ -19,6 +28,9 @@ export interface UserInterface {
   addSpecialCode: (code: string) => Promise<void>;
   generateCTApiKey: (types?: TransactionFilterKey[]) => Promise<ApiKey>;
   deleteCTApiKey: () => Promise<void>;
+  getCTApiKeys: () => Promise<ApiKeyInfo[]>;
+  deleteCTAccountApiKey: () => Promise<void>;
+  deleteCTWalletApiKey: (address: string) => Promise<void>;
   updateCTApiFilter: (types?: TransactionFilterKey[]) => Promise<TransactionFilter[]>;
   updateCallSettings: (preferredPhoneTimes?: PhoneCallTime[], acceptCall?: boolean) => Promise<User | undefined>;
 }
@@ -122,6 +134,18 @@ export function useUser(): UserInterface {
     return call<void>({ url: `${UserUrl.apiKey}/CT`, method: 'DELETE' });
   }
 
+  async function getCTApiKeys(): Promise<ApiKeyInfo[]> {
+    return call<ApiKeyInfo[]>({ url: `${UserUrl.apiKeys}/CT`, method: 'GET' });
+  }
+
+  async function deleteCTAccountApiKey(): Promise<void> {
+    return call<void>({ url: `${UserUrl.apiKeys}/CT/account`, method: 'DELETE' });
+  }
+
+  async function deleteCTWalletApiKey(address: string): Promise<void> {
+    return call<void>({ url: `${UserUrl.apiKeys}/CT/addresses/${encodeURIComponent(address)}`, method: 'DELETE' });
+  }
+
   async function updateCTApiFilter(types?: TransactionFilterKey[]): Promise<TransactionFilter[]> {
     return call<TransactionFilter[]>({
       url: `${UserUrl.apiFilter}/CT${toHistoryQuery(types)}`,
@@ -157,6 +181,9 @@ export function useUser(): UserInterface {
       addSpecialCode,
       generateCTApiKey,
       deleteCTApiKey,
+      getCTApiKeys,
+      deleteCTAccountApiKey,
+      deleteCTWalletApiKey,
       updateCTApiFilter,
       updateCallSettings,
     }),

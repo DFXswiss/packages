@@ -157,6 +157,7 @@ export {
   UserStatus,
   PhoneCallTime,
   PhoneCallStatus,
+  ApiKeyType,
 } from './definitions';
 
 export type {
@@ -392,6 +393,7 @@ export type {
   User,
   UpdateUser,
   ApiKey,
+  ApiKeyInfo,
   UserAddressInfo,
   UserProfile,
 } from './definitions';

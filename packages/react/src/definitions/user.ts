@@ -1,4 +1,4 @@
-export { UserUrl, UserStatus, PhoneCallTime, PhoneCallStatus } from '@dfx.swiss/core';
+export { UserUrl, UserStatus, PhoneCallTime, PhoneCallStatus, ApiKeyType } from '@dfx.swiss/core';
 
 export type {
   VolumeInformation,
@@ -10,6 +10,7 @@ export type {
   User,
   UpdateUser,
   ApiKey,
+  ApiKeyInfo,
   UserAddressInfo,
   UserProfile,
 } from '@dfx.swiss/core';
