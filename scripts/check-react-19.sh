@@ -57,5 +57,6 @@ done
 # Without the Nx cache: a cached React 18 result must not stand in for the React 19 build or test.
 npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components
 npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies --skip-nx-cache
-# --no-cache: ts-jest must type-check the tests against the React 19 types, not reuse a React 18 transform.
+# The `test` script type-checks the sources and tests with tsc against the React 19 types before Jest runs;
+# --no-cache: ts-jest must not reuse a transform of the React 18 run.
 EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react --skip-nx-cache -- --no-cache
