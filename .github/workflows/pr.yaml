@@ -30,12 +30,12 @@ permissions:
 
 # Code events: every push, dispatch, pull request opened, synchronized or reopened, a base change (edited with
 # changes.base) and adding or removing the label ci:full. Every other pull request event (an edit of title or text,
-# another label, ready for review) changes neither the commit nor the scope of the run: its run skips the job, under
-# a name that is not the required check, in a concurrency group of its own. So it neither repeats nor cancels the run
-# of the head, and GitHub concludes it skipped; the required check stays the one of the head's code run. The same
-# condition stands in the concurrency group and in the job's name and if; GitHub
-# allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks that the three
-# agree and what each event starts.
+# another label, ready for review) changes neither the commit nor the scope of the run: its run skips every job, the
+# required one under a name that is not the required check, in a concurrency group of its own. So it neither repeats
+# nor cancels the run of the head, and GitHub concludes it skipped; the required check stays the one of the head's code
+# run. The same condition stands in the concurrency group, in the name and if of the job `build` and in the if of each
+# of its parts; GitHub allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks
+# that they agree and what each event starts.
 # A new code event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of
 # its own, so such a run neither waits nor is cancelled.
 concurrency:
@@ -45,16 +45,16 @@ concurrency:
 env:
   NODE_VERSION: "24.x"
 
+# Two parts run at the same time on two runners: `packages` (lock file and manifests, lint, format check, build, the
+# tests of every package but @dfx.swiss/wallet, React 19) and `wallet` (the tests of @dfx.swiss/wallet, the longest
+# suite). In one job all of it took up to 248 s on the slower runners (CONTRIBUTING.md, "GitHub Actions"). The job
+# `build` alone carries the required check `Lint, build and test` and is green only when both parts succeeded.
 jobs:
-  build:
-    # The required check `Lint, build and test` on a code event; on every other event the job is skipped under
-    # another name (GitHub shows the unevaluated expression as the name of a skipped job), so a skipped check never
-    # stands in for the result of the head (see concurrency above). The empty second expression keeps the expression
-    # marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a result, not a red check.
-    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
+  packages:
+    name: Packages (lint, build, tests without wallet)
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
-    # 5 minutes (runs so far 71-288 s). Only a run on staging has a follow-up: the release gate, at most 3 minutes.
+    # 5 minutes, then the job `build`. Only a run on staging has a follow-up: the release gate, at most 3 minutes.
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -90,79 +90,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-
-          finish() { echo "mode=$1" >> "$GITHUB_OUTPUT"; exit 0; }
-
-          if [[ "$EVENT_NAME" != 'pull_request' ]]; then
-            echo 'Full run: not a pull request.'
-            finish full
-          fi
-
-          # Exact ci:full via jq on GITHUB_EVENT_PATH (not GitHub contains()).
-          # rc 0 = full, 1 = no label, >=2 = fail the step.
-          rc=0
-          jq -e 'any(.pull_request.labels[]?; .name == "ci:full")' "$GITHUB_EVENT_PATH" >/dev/null || rc=$?
-          if (( rc >= 2 )); then
-            echo "::error::jq failed while reading pull request labels (exit $rc)."
-            exit 1
-          fi
-          if (( rc == 0 )); then
-            echo 'Full run: pull request has the ci:full label.'
-            finish full
-          fi
-
-          git fetch --quiet origin "$BASE"
-          diff_all=$(git diff --no-renames --name-only "origin/$BASE...HEAD")
-
-          # Unsafe paths → full. grep rc 0/1/>=2 like api-pr.yaml.
-          # Use a herestring, not a pipe (pipefail + grep -q early-exit can SIGPIPE).
-          rc=0
-          grep -qv '^[A-Za-z0-9._/-]*$' <<< "$diff_all" || rc=$?
-          if (( rc >= 2 )); then
-            echo "::error::grep failed while validating changed paths (exit $rc)."
-            exit 1
-          fi
-          if (( rc == 0 )); then
-            echo 'Full run: a changed path contains characters outside the safe set A-Za-z0-9._/-.'
-            finish full
-          fi
-
-          # Infrastructure → full. Root-level only:
-          #   lerna.json, package.json, package-lock.json, tsconfig*.json (root),
-          #   .eslintrc.json, .prettierrc, any path under .github/workflows/, and
-          #   scripts/coverage-exemptions-processor.js (part of the Jest config of core, react and wallet)
-          # Do NOT treat packages/*/package.json as infrastructure.
-          rc=0
-          infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+|scripts/coverage-exemptions-processor\.js)$' <<< "$diff_all") || rc=$?
-          if (( rc >= 2 )); then
-            echo "::error::grep failed while matching infrastructure paths (exit $rc)."
-            exit 1
-          fi
-          if (( rc == 0 )); then
-            echo 'Full run: the PR touches infrastructure:'
-            echo "$infra"
-            finish full
-          fi
-
-          # Any deleted path under packages/ → full (--diff-filter=D).
-          # --no-renames is already used above, so a rename is delete+add and hits this too.
-          rc=0
-          deleted=$(git diff --no-renames --name-only --diff-filter=D "origin/$BASE...HEAD")
-          deleted_pkg=$(grep -E '^packages/' <<< "$deleted") || rc=$?
-          if (( rc >= 2 )); then
-            echo "::error::grep failed while matching deleted files under packages/ (exit $rc)."
-            exit 1
-          fi
-          if (( rc == 0 )); then
-            echo 'Full run: the PR deletes files under packages/:'
-            echo "$deleted_pkg"
-            finish full
-          fi
-
-          echo 'Reduced run: Lerna tasks for packages changed since the merge base.'
-          finish changed
+        run: bash scripts/pr-ci-scope.sh
 
       # Needs the PR base, so it runs here and not in the Lerna tasks; CONTRIBUTING.md, "Coverage gate".
       - name: Check that coverage exemptions only shrink
@@ -178,7 +106,8 @@ jobs:
       # each other (--no-sort). The build runs after it as a run of the single script build, which Lerna keeps in the
       # order of the dependencies: tsc -b of a package builds the packages it references, and two builds of the same
       # package at once would write its dist/ together. Lerna keeps that order only for a run of a single script; a run
-      # of several scripts (lint,build) starts every task at once. Either run failing fails the step (set -e).
+      # of several scripts (lint,build) starts every task at once. Either run failing fails the step (set -e). All
+      # three include @dfx.swiss/wallet; only its tests run in the part `wallet`.
       - name: Lint, check formatting and build
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -194,9 +123,9 @@ jobs:
           npx lerna run build "${since[@]}"
 
       # The tests run after the build and may read its dist/ (react's type check of its tests reads the declarations of
-      # @dfx.swiss/core there), so they need no topological order: --no-sort. --concurrency 6: the test scripts of all
-      # six packages that have one start at once. With Lerna's default of one task per core, @dfx.swiss/wallet, by far
-      # the longest suite, waited for a free slot. Its Jest keeps its default number of workers.
+      # @dfx.swiss/core there), so they need no topological order: --no-sort. --concurrency 5: the test scripts of the
+      # five packages tested here start at once instead of one per core. The tests of @dfx.swiss/wallet run in the part
+      # `wallet`.
       - name: Run tests
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -204,13 +133,87 @@ jobs:
         run: |
           set -euo pipefail
           case "$MODE" in
-            full) npx lerna run test --no-sort --concurrency 6 ;;
-            changed) npx lerna run test --no-sort --concurrency 6 --since "origin/$BASE" ;;
+            full) npx lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet ;;
+            changed) npx lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet --since "origin/$BASE" ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
 
       # @dfx.swiss/react and @dfx.swiss/react-components accept React 18 and 19 as peers. The steps above build and
       # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
-      # Keep it the last step: in CI the script leaves node_modules on React 19 instead of installing the tree again.
+      # Keep it the last step: on GitHub Actions the script leaves node_modules on React 19 instead of installing the
+      # tree again.
       - name: Build and test the React packages on React 19
         run: bash scripts/check-react-19.sh
+
+  wallet:
+    name: Wallet tests
+    if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
+    runs-on: ubuntu-latest
+    # 5 minutes, as the part `packages`.
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Use Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # The part `packages` checks that the lock file matches the manifests; here npm ci installs it as it is, without
+      # resolving the tree again (a lock file that does not match fails here as well).
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund
+
+      - name: Determine scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: bash scripts/pr-ci-scope.sh
+
+      # Jest maps @dfx.swiss/core and @dfx.swiss/waystone to their sources (packages/wallet/jest.config.js), so the
+      # tests need no build. A reduced run tests the wallet only when it or a package it depends on changed (Lerna's
+      # --since includes the dependents); otherwise Lerna finds no package, runs nothing and the step ends green, as the
+      # test step of a reduced run in one job did. Jest keeps its default number of workers.
+      - name: Run tests
+        env:
+          MODE: ${{ steps.scope.outputs.mode }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            full) npx lerna run test --scope @dfx.swiss/wallet ;;
+            changed) npx lerna run test --scope @dfx.swiss/wallet --since "origin/$BASE" ;;
+            *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
+          esac
+
+  build:
+    # The required check `Lint, build and test` on a code event: it runs after both parts whatever they gave
+    # (always()) and is green only when both succeeded, so a failed, cancelled or skipped part makes it red. On every
+    # other event it is skipped under another name (GitHub shows the unevaluated expression as the name of a skipped
+    # job), so a skipped check never stands in for the result of the head (see concurrency above). The empty second
+    # expression keeps the expression marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a
+    # result, not a red check.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
+    needs: [packages, wallet]
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Require every part
+        env:
+          PACKAGES: ${{ needs.packages.result }}
+          WALLET: ${{ needs.wallet.result }}
+        run: |
+          set -euo pipefail
+          echo "packages: $PACKAGES, wallet: $WALLET"
+          if [[ "$PACKAGES" != 'success' || "$WALLET" != 'success' ]]; then
+            echo '::error::Every part must succeed: a failed, cancelled or skipped part fails Lint, build and test.'
+            exit 1
+          fi

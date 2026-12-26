@@ -57,7 +57,7 @@ develop PRs run those tasks only for packages changed since the merge base
 `ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope, and
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
 and any deleted file
 under `packages/` also trigger a full run.
@@ -400,8 +400,12 @@ and the format check of the selected packages (`--since` in a reduced run) run a
 the dependencies (`lerna run lint,format:check --no-sort`); then the build runs alone, in the order of the
 dependencies (`lerna run build`). Lerna 9 keeps that order only for a run of a single script: a run of several
 scripts starts every task at once, so the build never shares a run with another script. After the build the tests of
-all selected packages start at once, without that order (`lerna run test --no-sort --concurrency 6`), and Jest keeps
-its default number of workers.
+the selected packages but `@dfx.swiss/wallet` start at once, without that order
+(`lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet`). The tests of `@dfx.swiss/wallet`, the longest
+suite, run at the same time in a part of their own on a second runner (`lerna run test --scope @dfx.swiss/wallet`,
+with `--since` in a reduced run, which then runs nothing when neither the wallet nor a package it depends on changed);
+its Jest maps `@dfx.swiss/core` and `@dfx.swiss/waystone` to their sources, so that part builds nothing. Jest keeps its
+default number of workers.
 
 `@dfx.swiss/react-components` runs component tests (`*.test.tsx`) in jsdom with React 18, on the Jest 27 that its
 `react-scripts` dependency installs, with babel-jest instead of ts-jest (a second Jest would add a whole nested Jest
@@ -430,7 +434,7 @@ import `JSX` from `react` instead of the global namespace, and give `useRef` its
 
 `@dfx.swiss/core`, `@dfx.swiss/react`, `@dfx.swiss/wallet` and `@dfx.swiss/waystone` (no exemption list) require **100 % statements,
 branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
-CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
+CI (`npx lerna run test` in the two parts of PR CI, which `Lint, build and test` requires) and locally with `npm test`; a run fails
 when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
 and is meant for quick local iteration only.
 
@@ -474,15 +478,16 @@ approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`.
 review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
-(check name `Lint, build and test`). A38 does not replace that GitHub check.
+(check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
+succeeded). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
 request needs no `local_ci` record, and the required GitHub check of
 `lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that job runs at full scope,
+stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that the two parts run together at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, the source check and the
-gate of the release pull requests are excluded. Two steps of that job run only in GitHub: `Check
+gate of the release pull requests are excluded. Two steps of the part `packages` run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
@@ -494,20 +499,21 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request into `develop`: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no
-  workflow follows it there: 5 minutes. A new event of the same pull request cancels the older
-  `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 5
+- Pull request into `develop`: `pr.yaml`, two parts at the same time (`packages` and `wallet`, 5 minutes each), then
+  `build` (`Lint, build and test`, 1 minute): 6 minutes. In one job the same work took 71-288 s; for the two parts see
+  "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
+  run, so it never waits.
+- Push to `develop`: `pr.yaml` (6, a group per commit, no wait): 6 minutes. `publish.yaml`: gate 1 and publish 5
   minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
   push, and 1) and the source check it starts (1): 9 minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
   run of the branch and starts the source check of a pull request it opened (1): 3 minutes. A push to
   `develop` also updates the open release pull request into `staging`: `release-source.yml` (1 minute)
   runs on it, and `pr.yaml` does not, because the push run above already tests the same commit.
-- Push to `staging`: `pr.yaml` (5), then `release-gate.yml` (3): 8 minutes. `auto-release-pr.yaml` as
+- Push to `staging`: `pr.yaml` (6), then `release-gate.yml` (3): 9 minutes. `auto-release-pr.yaml` as
   above. On the open release pull request into `main`: `release-source.yml` (1) and `release-gate.yml` (1).
 - Pull request event without a code change (an edit of title or text, a label other than
-  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
+  `ci:full`, ready for review): the `pr.yaml` run skips its jobs (0 s), the required one under a name that is not the
   required check (GitHub shows the unevaluated name expression of a skipped job, `${{` included, by
   which the Hub of agent.dfx.swiss leaves the run out), in a concurrency
   group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
@@ -519,7 +525,7 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Comment: `release-gate.yml` (3 minutes) when the comment holds a release record, else its job is skipped.
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
   below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
-  within 5 minutes.
+  within 6 minutes.
 - Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
   run it dispatches) and the hourly run of `release-gate.yml` (3 minutes).
 
@@ -585,15 +591,16 @@ The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
-- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 308 s, its
+  jobs `packages`, `wallet` and `build` summed (derived from the parts until runs of the two-part form are seen).
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
-- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
+- Push to `develop`: `pr.yaml` 308 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
   release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 562 s. While an
-  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 587 s.
-- Push to `staging`: `pr.yaml` 316 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
-  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 506 s.
+  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 554 s. While an
+  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 579 s.
+- Push to `staging`: `pr.yaml` 308 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
+  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 498 s.
 - Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
 - By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`) with its follow-ups, the
   hourly `release-gate.yml` and the `pr.yaml` run that `develop-head-ci.yml` dispatches for a head without a run (the
