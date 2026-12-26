@@ -11,13 +11,12 @@
 //   with the post steps. One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past
 //   the job's timeout. A job that hangs on GitHub's side is not bounded by this repository; it is named here and in
 //   CONTRIBUTING.md, not hidden. Since pull request 408 the same work runs in two parts on two runners (`packages`,
-//   `wallet`) and the job `build` checks both. No run of that form was measured yet, so the bound is derived, not
-//   seen: the 316 s of the one job (the parts do the same work, the wallet tests on another runner), plus what the
-//   second part repeats, set-up, checkout, Node.js and install (at most 14 + 19 s in jobs 160590050719 and
-//   160601168039 of 2026-12-26), its scope step (under 1 s there) and the job `build`, which only compares two
-//   results (4 s, estimated: no such job was measured yet): 354 s. With it the push to develop reaches the budget of
-//   600 s exactly, without a margin. Replace it with the longest run seen once runs of the two parts are measured; a
-//   longer one fails the budget test and needs a change of the chain, not of the bound.
+//   `wallet`) and the job `build` checks both. Run 51960566900 of 2026-12-26 (head 13d88530): each part still ran
+//   210 s after both started and the whole run ended within 228 s, read from the check states of the head, not from
+//   the run usage page. So the two parts take at least 2 x 210 = 420 s, the job `build` not counted. This bound is a
+//   lower bound of one run, not the longest seen: it makes the push to develop and to staging go over the budget, and
+//   the budget test fails until the work of the two parts shrinks. Replace it with the longest run of the usage page
+//   once the parts fit.
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
@@ -42,9 +41,8 @@ export type Bound = { seconds: number; evidence: string };
 // Keys: a workflow file, or `<file>#<event>` where one workflow's runs differ by event.
 export const BOUNDS: Record<string, Bound> = {
   'pr.yaml': {
-    seconds: 354,
-    evidence:
-      'derived: run 50294697300 (316 s, longest of 200 one-job runs) + 33 s set-up and install of the second part (jobs 160590050719, 160601168039) + 1 s scope + 4 s job build (estimated)',
+    seconds: 420,
+    evidence: 'run 51960566900: two parts of at least 210 s each (check states, lower bound; job build not counted)',
   },
   'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose only job is skipped runs no job' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },

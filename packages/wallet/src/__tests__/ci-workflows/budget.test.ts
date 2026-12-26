@@ -28,11 +28,11 @@ describe('the default CI budget of the real repository', () => {
 
   it('totals per branch and change', () => {
     expect(totals(repoFiles())).toEqual([
-      ['feature', 'push to a pull request into develop', 354],
+      ['feature', 'push to a pull request into develop', 420],
       ['feature', 'other pull request event', 0],
       ['feature', 'comment on a pull request', 127],
-      ['develop', 'push', 354 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
-      ['staging', 'push', 354 + 21 + 17 + 25 + 127],
+      ['develop', 'push', 420 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
+      ['staging', 'push', 420 + 21 + 17 + 25 + 127],
       ['staging', 'pull request event of the release pull request', 25],
       ['main', 'push', 0],
       ['main', 'pull request event of the release pull request', 17 + 25],
@@ -88,9 +88,9 @@ describe('the default CI budget at the limit and over it', () => {
       'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['staging', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(600 + 354);
+    expect(chainTotal(develop).total).toBe(666 + 420);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(/^develop \/ push .*: 954 s, over the budget of 600 s$/),
+      expect.stringMatching(/^develop \/ push .*: 1086 s, over the budget of 600 s$/),
     ]);
   });
 
