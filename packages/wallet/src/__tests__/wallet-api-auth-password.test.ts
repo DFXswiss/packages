@@ -446,6 +446,41 @@ describe('WalletApiAuth.seedPasswordAssertion', () => {
   });
 });
 
+describe('WalletApiAuth.login without user activation', () => {
+  it.each([
+    ['a prf account', 'prf', 'unlocked'],
+    ['a password account', 'password', 'locked'],
+  ])('signs in to %s when the caller asks for it, and not otherwise', async (_label, seedProtection, state) => {
+    const { api, credentials, flow } = setup({ activation: false });
+    api.walletSeed.mockResolvedValue({ seedProtection, walletSeed: null });
+
+    for (const refused of [flow.login(), flow.login(undefined, {}), flow.login(CREDENTIAL_ID)]) {
+      await expect(refused).rejects.toMatchObject({ code: 'user-activation-missing' });
+    }
+    await expect(flow.login(undefined, { withoutUserActivation: false })).rejects.toMatchObject({
+      code: 'user-activation-missing',
+    });
+    expect(credentials.got).toHaveLength(0);
+
+    credentials.getQueue.push(fakeCredential({ first: PRF }));
+    await expect(flow.login(undefined, { withoutUserActivation: true })).resolves.toMatchObject({ state });
+    expect(credentials.got).toHaveLength(1);
+  });
+
+  it("passes on the browser's own refusal", async () => {
+    const { credentials, flow } = setup({ activation: false });
+    const refusal = Object.assign(new Error('The operation is not allowed'), { name: 'NotAllowedError' });
+    jest.spyOn(credentials, 'get').mockRejectedValue(refusal);
+    await expect(flow.login(undefined, { withoutUserActivation: true })).rejects.toBe(refusal);
+  });
+
+  it('never registers a passkey without user activation', async () => {
+    const { credentials, flow } = setup({ activation: false });
+    await expect(flow.register({ allowPassword: true })).rejects.toMatchObject({ code: 'user-activation-missing' });
+    expect(credentials.created).toHaveLength(0);
+  });
+});
+
 describe('WalletApiAuth.login of a password account', () => {
   it('stays locked when the passkey gives PRF output, and derives, registers and caches nothing', async () => {
     const { api, credentials, cache, flow } = setup();
