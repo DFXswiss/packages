@@ -57,7 +57,8 @@ develop PRs run those tasks only for packages changed since the merge base
 `ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope, and
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
+`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet, and
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
 and any deleted file
 under `packages/` also trigger a full run.
@@ -402,8 +403,11 @@ dependencies (`lerna run build`). Lerna 9 keeps that order only for a run of a s
 scripts starts every task at once, so the build never shares a run with another script. After the build the tests of
 the selected packages but `@dfx.swiss/wallet` start at once, without that order
 (`lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet`). The tests of `@dfx.swiss/wallet`, the longest
-suite, run at the same time in a part of their own on a second runner (`lerna run test --scope @dfx.swiss/wallet`,
-with `--since` in a reduced run, which then runs nothing when neither the wallet nor a package it depends on changed);
+suite, run at the same time in a part of their own on a second runner (`lerna run test --scope @dfx.swiss/wallet`). A
+reduced run tests the wallet exactly when `lerna run test --since` of the whole workspace selects it, that is when the
+wallet or a package it depends on (`@dfx.swiss/core`, `@dfx.swiss/waystone`) changed, and otherwise ends that part
+green without a test; `scripts/pr-ci-selected.sh` decides it on the whole workspace, because `--scope` together with
+`--since` applies `--since` to the scoped package alone and never selects the wallet for a change in core;
 its Jest maps `@dfx.swiss/core` and `@dfx.swiss/waystone` to their sources, so that part builds nothing. Jest keeps its
 default number of workers.
 

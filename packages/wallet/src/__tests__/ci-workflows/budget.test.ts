@@ -209,10 +209,13 @@ describe('the event rules of pr.yaml', () => {
           .split('\n')
           .find((l) => l.trim().startsWith(`${mode})`)) as string;
       expect(line('packages')).toContain('npx lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet');
-      expect(line('wallet')).toContain('npx lerna run test --scope @dfx.swiss/wallet');
-      for (const part of parts)
-        expect([part, line(part).includes('--since "origin/$BASE"')]).toEqual([part, mode === 'changed']);
+      expect(line('packages').includes('--since "origin/$BASE"')).toBe(mode === 'changed');
     }
+    // The wallet: in full mode always; in changed mode when pr-ci-selected.sh selects it (./pr-ci-selected.test.ts).
+    const wallet = run('wallet');
+    expect(wallet).toMatch(/^ *full\) npx lerna run test --scope @dfx\.swiss\/wallet ;;$/m);
+    expect(wallet.match(/npx lerna run test --scope @dfx\.swiss\/wallet ;;/g)).toHaveLength(2);
+    expect(wallet).toContain('bash scripts/pr-ci-selected.sh @dfx.swiss/wallet "origin/$BASE"');
     // Lint, the format check and the build cover every package, the wallet included; the build runs alone, sorted.
     const build = doc.jobs.packages.steps.find((s: { name?: string }) => s.name === 'Lint, check formatting and build');
     expect(build.run).toContain('npx lerna run lint,format:check --no-sort "${since[@]}"');

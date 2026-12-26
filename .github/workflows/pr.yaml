@@ -125,7 +125,8 @@ jobs:
       # The tests run after the build and may read its dist/ (react's type check of its tests reads the declarations of
       # @dfx.swiss/core there), so they need no topological order: --no-sort. --concurrency 5: the test scripts of the
       # five packages tested here start at once instead of one per core. The tests of @dfx.swiss/wallet run in the part
-      # `wallet`.
+      # `wallet`. With --since, --ignore takes out only the wallet: every other package
+      # is selected as by --since alone, since no package depends on the wallet.
       - name: Run tests
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -178,9 +179,12 @@ jobs:
         run: bash scripts/pr-ci-scope.sh
 
       # Jest maps @dfx.swiss/core and @dfx.swiss/waystone to their sources (packages/wallet/jest.config.js), so the
-      # tests need no build. A reduced run tests the wallet only when it or a package it depends on changed (Lerna's
-      # --since includes the dependents); otherwise Lerna finds no package, runs nothing and the step ends green, as the
-      # test step of a reduced run in one job did. Jest keeps its default number of workers.
+      # tests need no build. A reduced run tests the wallet exactly when the one job's `lerna run test --since` selected
+      # it: when it changed or a package it depends on (@dfx.swiss/core, @dfx.swiss/waystone) changed.
+      # scripts/pr-ci-selected.sh decides that on the whole workspace (0 selected, 1 not selected, 2 Lerna or jq
+      # failed), never with --scope together with --since: Lerna applies --since only to the packages a --scope leaves,
+      # so it would never select the wallet for a change in core. Not selected, the step logs it and ends green; a
+      # failure of the decision fails the step. Jest keeps its default number of workers.
       - name: Run tests
         env:
           MODE: ${{ steps.scope.outputs.mode }}
@@ -189,13 +193,23 @@ jobs:
           set -euo pipefail
           case "$MODE" in
             full) npx lerna run test --scope @dfx.swiss/wallet ;;
-            changed) npx lerna run test --scope @dfx.swiss/wallet --since "origin/$BASE" ;;
+            changed)
+              rc=0
+              bash scripts/pr-ci-selected.sh @dfx.swiss/wallet "origin/$BASE" || rc=$?
+              case "$rc" in
+                0) npx lerna run test --scope @dfx.swiss/wallet ;;
+                1) ;;
+                *) exit 1 ;;
+              esac
+              ;;
             *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
           esac
 
   build:
     # The required check `Lint, build and test` on a code event: it runs after both parts whatever they gave
-    # (always()) and is green only when both succeeded, so a failed, cancelled or skipped part makes it red. On every
+    # (always()) and is green only when both succeeded, so a failed, cancelled or skipped part makes it red. On purpose
+    # also when a newer code event cancels the run: always() runs this job then as well, and the replaced head shows a
+    # red `Lint, build and test` instead of a cancelled one; the newer run gives the check of the new head. On every
     # other event it is skipped under another name (GitHub shows the unevaluated expression as the name of a skipped
     # job), so a skipped check never stands in for the result of the head (see concurrency above). The empty second
     # expression keeps the expression marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a
