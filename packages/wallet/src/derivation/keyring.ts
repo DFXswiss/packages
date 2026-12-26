@@ -88,6 +88,17 @@ interface PublicNodes {
   evmChain: HDKey;
   fingerprint: string;
   spark?: SparkIdentityInfo;
+  /**
+   * The public key and address of every receive (0) and change (1) index derived so far, by index. Public data only,
+   * dropped with the nodes on `wipe`; it spares the elliptic curve arithmetic of deriving the same index again, which
+   * every search for an own address (`findBitcoinKey`, up to 2 x `BITCOIN_ADDRESS_SCAN` indexes) repeats.
+   */
+  bitcoinAddresses: [Map<number, DerivedAddress>, Map<number, DerivedAddress>];
+}
+
+interface DerivedAddress {
+  address: string;
+  publicKey: Uint8Array;
 }
 
 // Secrets live outside the instance, so nothing reachable from a KeyRing object exposes key material.
@@ -117,6 +128,7 @@ export class KeyRing implements BitcoinAccountKeys {
       bitcoinChains: [bitcoinAccount.deriveChild(0), bitcoinAccount.deriveChild(1)],
       evmChain: neutered(secret.master.derive("m/44'/60'/0'/0")),
       fingerprint: secret.master.fingerprint.toString(16).padStart(8, '0'),
+      bitcoinAddresses: [new Map(), new Map()],
     };
   }
 
@@ -216,11 +228,18 @@ export class KeyRing implements BitcoinAccountKeys {
     checkChain(chain);
     checkIndex(index);
     const nodes = this.publicNodes();
-    const publicKey = publicKeyOf(nodes.bitcoinChains[chain].deriveChild(index));
+    const derived = nodes.bitcoinAddresses[chain];
+    let entry = derived.get(index);
+    if (!entry) {
+      const publicKey = publicKeyOf(nodes.bitcoinChains[chain].deriveChild(index));
+      entry = { address: p2wpkhAddress(publicKey, this.bitcoinNetwork), publicKey };
+      derived.set(index, entry);
+    }
+    // A copy: what a caller does with the key never changes the next answer.
     return {
       path: bitcoinAddressPath(this.bitcoinNetwork, chain, index),
-      address: p2wpkhAddress(publicKey, this.bitcoinNetwork),
-      publicKey,
+      address: entry.address,
+      publicKey: entry.publicKey.slice(),
     };
   }
 
