@@ -1,5 +1,6 @@
 export const AuthUrl = {
   signMessage: 'auth/signMessage',
+  challenge: 'auth/challenge',
   auth: 'auth',
   signIn: 'auth/signIn',
   signUp: 'auth/signUp',
@@ -24,6 +25,10 @@ export interface SignMessage {
   challenge?: string;
   /** Expiry of `challenge` (ISO date); request a new one after it. */
   challengeExpiryDate?: string;
+}
+
+export interface CompanyChallenge {
+  challenge: string;
 }
 
 export interface SignIn {

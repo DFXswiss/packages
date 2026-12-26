@@ -1,6 +1,6 @@
 import { SignIn } from '../definitions/auth';
 import { PhoneCallTime } from '../definitions/user';
-import { User, UserUrl, UpdateUser, Referral, ApiKey, UserProfile } from '../definitions/user';
+import { User, UserUrl, UpdateUser, Referral, ApiKey, ApiKeyInfo, UserProfile } from '../definitions/user';
 import { TransactionFilter } from '../definitions/transaction';
 import { Utils } from '../utils';
 import { DfxHttpClient, SpecialHandling } from './DfxHttpClient';
@@ -82,8 +82,25 @@ export class UserApi {
     return this.http.request<ApiKey>({ url: `${UserUrl.apiKey}/${type}${query}`, method: 'POST' });
   }
 
+  // Deletes the key the user response shows: the account key, otherwise the key of the signed-in address.
   async deleteApiKey(type: string): Promise<void> {
     return this.http.request({ url: `${UserUrl.apiKey}/${type}`, method: 'DELETE' });
+  }
+
+  // Every stored key of the account: the account key first, then the key of each wallet address, oldest first.
+  async getApiKeys(type: string): Promise<ApiKeyInfo[]> {
+    return this.http.request<ApiKeyInfo[]>({ url: `${UserUrl.apiKeys}/${type}`, method: 'GET' });
+  }
+
+  async deleteAccountApiKey(type: string): Promise<void> {
+    return this.http.request({ url: `${UserUrl.apiKeys}/${type}/account`, method: 'DELETE' });
+  }
+
+  async deleteWalletApiKey(type: string, address: string): Promise<void> {
+    return this.http.request({
+      url: `${UserUrl.apiKeys}/${type}/addresses/${encodeURIComponent(address)}`,
+      method: 'DELETE',
+    });
   }
 
   async updateApiFilter(type: string, filter: Record<string, boolean>): Promise<TransactionFilter[]> {

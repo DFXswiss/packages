@@ -26,6 +26,7 @@ export { useCountry } from './hooks/country.hook';
 export { useCustody } from './hooks/custody.hook';
 export { useFiat } from './hooks/fiat.hook';
 export { usePaymentRoutes } from './hooks/payment-routes.hook';
+export { useRecommendation } from './hooks/recommendation.hook';
 export { useSettings } from './hooks/settings.hook';
 export { useTransaction } from './hooks/transaction.hook';
 export { useLanguage } from './hooks/language.hook';
@@ -35,6 +36,8 @@ export { useUser } from './hooks/user.hook';
 export { useSwap } from './hooks/swap.hook';
 export { usePasskey } from './hooks/passkey.hook';
 export type { PasskeyInterface } from './hooks/passkey.hook';
+export { useKycClient } from './hooks/kyc-client.hook';
+export type { KycClientInterface } from './hooks/kyc-client.hook';
 export { useWalletApi } from './hooks/wallet-api.hook';
 export type { WalletApiInterface } from './hooks/wallet-api.hook';
 export { useChain } from './hooks/chain.hook';
@@ -81,7 +84,7 @@ export {
   isUnrecognizedPersonalIbanSelector,
   toPersonalIbanProviderRequest,
 } from './definitions/buy';
-export { Country, CountryUrl } from './definitions/country';
+export { Country, CountryUrl, TaxTinRequirement } from './definitions/country';
 export {
   CustodyUrl,
   LegacyCustodyAccountId,
@@ -175,8 +178,17 @@ export {
   PaymentLinkHistoryPayment,
   PaymentLinkPaymentQuery,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   hasPaymentQuote,
 } from './definitions/route';
+export {
+  Recommendation,
+  CreateRecommendation,
+  RecommendationUrl,
+  RecommendationStatus,
+  RecommendationType,
+  RecommendationMethod,
+} from './definitions/recommendation';
 export { InfoBanner, SettingsUrl } from './definitions/settings';
 export { PriceStep } from './definitions/price-step';
 export { Language, LanguageUrl } from './definitions/language';
@@ -258,6 +270,18 @@ export {
   isStepDone,
   buildKycUrl,
 } from './definitions/kyc';
+export { KycClientUrl } from './definitions/kyc-client';
+export type {
+  ClientPayment,
+  ClientPaymentQuery,
+  PaymentSummary,
+  PaymentSummaryQuery,
+  PaymentSummaryBreakdown,
+  PaymentSummaryBucket,
+  PaymentSummaryCurrency,
+  PaymentSummaryDays,
+  PaymentSummaryGranularity,
+} from './definitions/kyc-client';
 export {
   Sell,
   SellPaymentInfo,
@@ -288,6 +312,8 @@ export {
   UserUrl,
   UpdateUser,
   ApiKey,
+  ApiKeyType,
+  ApiKeyInfo,
 } from './definitions/user';
 export { PasskeyUrl, passkeyWalletUrl } from './definitions/passkey';
 export type {
@@ -303,9 +329,27 @@ export {
   isConfirmationKeyMissing,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
+  isWalletNetworkEnabled,
+  isWalletNetworkId,
+  hasWalletNetworks,
+  walletNetworkAvailability,
+  enabledWalletNetworks,
+  WALLET_NETWORK_IDS,
+  normalizeWalletSettings,
+  WALLET_DISPLAY_CURRENCIES,
+  WALLET_NETWORK_MODES,
   walletApiRefusal,
+  WALLET_SPARK_SEND_SIZE_ERROR_CODES,
+  WALLET_SPARK_STATE_SIZE_ERROR_CODES,
+  sparkSendSizeError,
+  sparkStateSizeError,
+  WALLET_SPARK_SEND_SWAP_ERROR_CODES,
+  WALLET_SPARK_STATE_SIGN_ERROR_CODES,
+  sparkSendSwapError,
+  sparkStateSignError,
   walletQuery,
   walletReceiptQuery,
+  walletSettingsBody,
 } from './definitions/wallet-api';
 export type {
   WalletDisplayCurrency,
@@ -313,8 +357,32 @@ export type {
   WalletFeatures,
   WalletHistoryId,
   WalletNameRequest,
+  WalletNetworkMode,
   WalletSettings,
   WalletSettingsRequest,
+  WalletSettingsUpdate,
+  WalletWaystoneKeyType,
+  WalletWaystoneLeaf,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLiveFaucetEntry,
+  WalletWaystoneLiveInput,
+  WalletWaystoneLivePayment,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystoneLiveUtxo,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystonePrevout,
+  WalletWaystoneUnsupported,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
+  WalletWaystoneWelcomeGrant,
+  WalletWaystoneWelcomeGrantStatus,
   WalletCoinTrackingQuery,
   WalletCoinTrackingScope,
   WalletDfxLink,
@@ -324,6 +392,7 @@ export type {
   WalletFiatBalanceCurrency,
   WalletFiatBalances,
   WalletFiatMovement,
+  WalletHistorySparkPayment,
   WalletFiatMovementType,
   WalletHistoryAssetLeg,
   WalletHistoryChainTransaction,
@@ -457,15 +526,99 @@ export type {
   WalletConfig,
   WalletCredential,
   WalletFamilies,
+  WalletConfigNetworks,
+  WalletNetworkAvailability,
+  WalletNetworkId,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletSessionReloadSecret,
+  WalletSparkLightningAddress,
+  WalletDestination,
+  WalletDestinationFamily,
+  WalletDestinationAmountSource,
+  WalletDestinationKind,
+  WalletDestinationRequest,
+  WalletSparkAmountFiat,
+  WalletSparkCreateReceiveRequest,
+  WalletSparkNetwork,
+  WalletSparkPayment,
+  WalletSparkPaymentDirection,
+  WalletSparkPaymentKind,
+  WalletSparkPaymentStatus,
+  WalletSparkPayments,
+  WalletSparkPaymentsQuery,
+  WalletSparkRate,
+  WalletSparkReceive,
+  WalletSparkSend,
+  WalletLnurlLookupStatus,
+  WalletLnurlOfferInvoice,
+  WalletLnurlOffer,
+  WalletLnurlLookup,
+  WalletLnurlCreateLookupRequest,
+  WalletSparkSendLnurl,
+  WalletSparkSendKind,
+  WalletSparkSendSizeErrorCode,
+  WalletSparkStateSizeErrorCode,
+  WalletSparkSendSwap,
+  WalletSparkSendSwapErrorCode,
+  WalletSparkStateSignErrorCode,
+  WalletSparkSendStatus,
+  WalletSparkSends,
+  WalletSparkSendsQuery,
+  WalletSparkBalanceFiat,
+  WalletSparkState,
   WalletUpsertAddressRequest,
 } from './definitions/wallet-api';
+export type {
+  SparkWalletDestination,
+  SparkWalletPreparedSend,
+  SparkWalletLnurlShown,
+  SparkWalletSendDecision,
+  SparkWalletSendOptions,
+  SparkWalletSendOutcome,
+  SparkWalletSendProgress,
+  SparkWalletSendRequest,
+  SparkWalletSendResult,
+  SparkWalletSendStage,
+  SparkWalletSession,
+  SparkWalletSessionState,
+  SparkWalletSessionStatus,
+  SparkWalletStopReason,
+  WalletPaymentApproval,
+  SparkWalletFollowReceiveOptions,
+  SparkWalletReceiveOutcome,
+  SparkWalletReceiveResult,
+  SparkWalletSendResume,
+} from './definitions/spark-wallet';
+export { sparkSendRequestOfDestination, sparkSendRequestOfSend, sparkSendResume } from './definitions/spark-wallet';
+export {
+  SparkWalletStore,
+  SPARK_WALLET_REFRESH_MS,
+  SPARK_WALLET_PAYMENTS_LIMIT,
+  SPARK_WALLET_PAYMENTS_MAX_LIMIT,
+  SPARK_WALLET_PAYMENTS_MAX_OFFSET,
+} from './spark-wallet/spark-wallet.store';
+export type {
+  SparkWalletStoreOptions,
+  SparkWalletState,
+  SparkWalletSessionView,
+  SparkWalletBalance,
+  SparkWalletPaymentsView,
+  SparkWalletReceiving,
+  SparkWalletDestinationCheck,
+  SparkWalletSending,
+  SparkWalletSendsView,
+  SparkWalletFailure,
+} from './spark-wallet/spark-wallet.store';
+export { useSparkWallet } from './hooks/spark-wallet.hook';
+export type { SparkWalletInterface, UseSparkWalletOptions } from './hooks/spark-wallet.hook';
+export { SparkWalletContextProvider, useSparkWalletContext } from './contexts/spark-wallet.context';
+export type { SparkWalletContextProviderProps } from './contexts/spark-wallet.context';
 export { ChainUrl } from './definitions/chain';
 export type { ChainCapabilities, ChainFamily, ChainInfo, EvmFeeModel, NativeAssetInfo } from './definitions/chain';
 export {
   SignIn,
+  CompanyChallenge,
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,

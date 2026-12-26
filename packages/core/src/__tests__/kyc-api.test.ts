@@ -1,5 +1,6 @@
 import {
   AccountType,
+  AmlReason,
   ControllingPersonRole,
   DfxApiClient,
   KycStepCancelable,
@@ -12,8 +13,10 @@ import {
   TaxEntityCriteria,
   TaxEntityCriterion,
   TaxEntityType,
+  TaxTinRequirement,
   TfaLevel,
   TransactionError,
+  TransactionFailureReason,
   buildKycUrl,
   isStepDone,
 } from '../index';
@@ -294,6 +297,7 @@ describe('client.kyc through the package root', () => {
     } else {
       expect(init.headers.Authorization).toBeUndefined();
       expect(init.headers['x-kyc-code']).toBe(CODE);
+      expect(init.redirect).toBe('error');
     }
     expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(
       body === undefined ? undefined : JSON.parse(JSON.stringify(body)),
@@ -326,6 +330,81 @@ describe('client.kyc through the package root', () => {
       statusCode: 400,
       message: 'taxResidences.1.tin is required for DE',
     });
+  });
+
+  it('returns the TIN rule of each country for the tax residences', async () => {
+    const country = (id: number, symbol: string, tin: Partial<Country>): Country => ({
+      id,
+      symbol,
+      name: symbol,
+      locationAllowed: true,
+      kycAllowed: true,
+      nationalityAllowed: true,
+      bankAllowed: true,
+      cardAllowed: true,
+      cryptoAllowed: true,
+      kycOrganizationAllowed: true,
+      tinIndividual: TaxTinRequirement.NOT_ISSUED,
+      tinEntity: TaxTinRequirement.NOT_ISSUED,
+      tinFormat: null,
+      tinFormatDescription: null,
+      ...tin,
+    });
+    const countries: Country[] = [
+      country(276, 'DE', {
+        tinIndividual: TaxTinRequirement.REQUIRED,
+        tinEntity: TaxTinRequirement.OPTIONAL,
+        tinFormat: '^\\d{11}$',
+        tinFormatDescription: '11 digits',
+      }),
+      country(40, 'AT', { tinIndividual: TaxTinRequirement.OPTIONAL, tinEntity: TaxTinRequirement.REQUIRED }),
+      country(41, 'CH', {}),
+    ];
+    const { client, fetchFn } = createClient(countries);
+
+    const result = await client.country.list();
+
+    expect(fetchFn.mock.calls[0][0]).toBe(`${API}/country`);
+    expect(result.map(({ symbol, tinIndividual, tinEntity }) => [symbol, tinIndividual, tinEntity])).toEqual([
+      ['DE', 'Required', 'Optional'],
+      ['AT', 'Optional', 'Required'],
+      ['CH', 'NotIssued', 'NotIssued'],
+    ]);
+  });
+
+  it('sends a TIN, "no TIN received" or neither per tax residence', async () => {
+    const data: KycTaxResidenceData = {
+      taxResidences: [
+        { country: { id: 276 }, tin: '12345678901' },
+        { country: { id: 40 }, noTin: true },
+        { country: { id: 41 } },
+      ],
+      birthday: '1990-04-01',
+      confirmed: true,
+    };
+    const { client, fetchFn } = createClient({});
+
+    await client.kyc.setTaxResidenceData(CODE, TAX_URL, data);
+
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body).taxResidences).toEqual([
+      { country: { id: 276 }, tin: '12345678901' },
+      { country: { id: 40 }, noTin: true },
+      { country: { id: 41 } },
+    ]);
+  });
+
+  it.each([
+    ['a foreign host', 'https://evil.example/v2/kyc/data/contact/1'],
+    ['a look-alike host', 'https://api.dfx.swiss.evil.example/v2/kyc/data/contact/1'],
+    ['another scheme', 'http://api.dfx.swiss/v2/kyc/data/contact/1'],
+    ['an unparsable URL', 'not a url'],
+  ])('never sends the KYC code to %s', async (_name, stepUrl) => {
+    const { client, fetchFn } = createClient();
+
+    await expect(client.kyc.setContactData(CODE, stepUrl, { mail: 'a@b.c' })).rejects.toThrow(
+      'Refusing to send KYC credentials to a non-API origin',
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it('builds the KYC URLs from the API URL of the client', () => {
@@ -410,9 +489,15 @@ describe('KYC definitions', () => {
       'ArrangementOther',
     ]);
     expect([MaxTaxResidences, MaxControllingPersons, MaxTinLength]).toEqual([10, 20, 64]);
+    expect(Object.values(TaxTinRequirement)).toEqual(['Required', 'Optional', 'NotIssued']);
   });
 
   it('mirrors the quote error of a missing tax self-certification', () => {
     expect(TransactionError.TAX_RESIDENCE_REQUIRED).toBe('TaxResidenceRequired');
+  });
+
+  it('mirrors the reason of a transaction held for a missing tax self-certification', () => {
+    expect(TransactionFailureReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
+    expect(AmlReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
   });
 });

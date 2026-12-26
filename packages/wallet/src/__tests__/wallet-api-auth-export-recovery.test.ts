@@ -11,8 +11,8 @@ const PRF = hexToBytes(fixture.vectors[0].prfOutput);
 const CREDENTIAL_ID = new Uint8Array([9, 9, 9]);
 const OTHER_ID = new Uint8Array([7, 7]);
 
-const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
-const OTHER = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+const OTHER = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
 const OWN_REGTEST = OWN.bitcoinAddress(0, 0).address;
 const OWN_MAINNET = OWN.forBitcoinNetwork('mainnet').bitcoinAddress(0, 0).address;
 
@@ -88,7 +88,7 @@ function unreachableApi(): Record<string, jest.Mock> {
   };
 }
 
-function setup(env: WalletEnv = 'stg', withCache = true) {
+function setup(env: WalletEnv = 'loc', withCache = true) {
   const api = unreachableApi();
   const credentials = new FakeCredentials();
   const win = {
@@ -132,14 +132,14 @@ describe('WalletApiAuth.exportRecovery', () => {
     expect(result.firstAddress).toMatch(/^bcrt1q/);
     expectNoApiCall(api);
     const options = requestOptions(credentials);
-    expect(options.rpId).toBe('stg-app.dfx.swiss');
+    expect(options.rpId).toBe('localhost');
     expect(options.allowCredentials).toBeUndefined();
     expect(new Uint8Array(options.challenge as ArrayBuffer)).toHaveLength(32);
     expect(wipe).toHaveBeenCalled();
   });
 
   it('works without a credential cache at all', async () => {
-    const { api, credentials, flow } = setup('stg', false);
+    const { api, credentials, flow } = setup('loc', false);
     credentials.nextGet = fakeCredential(PRF);
 
     await expect(flow.exportRecovery()).resolves.toMatchObject({ firstAddress: OWN_REGTEST, seedChecked: false });
@@ -274,7 +274,7 @@ describe('WalletApiAuth.exportMnemonic after the shared export ceremony', () => 
   });
 
   it('asks for any passkey without a cache', async () => {
-    const { credentials, flow } = setup('stg', false);
+    const { credentials, flow } = setup('loc', false);
     credentials.nextGet = fakeCredential(PRF);
 
     await expect(flow.exportMnemonic()).resolves.toHaveLength(12);

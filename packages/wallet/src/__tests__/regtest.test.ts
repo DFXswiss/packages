@@ -26,7 +26,7 @@ const REGTEST = {
   change1: { path: "m/84'/1'/0'/1/1", address: 'bcrt1qkwgskuzmmwwvqajnyr7yp9hgvh5y45kg984qvy' },
 };
 
-const DEV = { env: 'dev' as const };
+const LOC = { env: 'loc' as const };
 
 function expectWalletError(run: () => unknown, code: string): void {
   try {
@@ -51,11 +51,12 @@ describe('Bitcoin regtest network constants', () => {
 });
 
 describe('regtest gate (D28)', () => {
-  it('enables DEV, STG and LOC by default and never PRD', () => {
-    expect(DEFAULT_REGTEST_ENVS).toEqual(['dev', 'stg', 'loc']);
-    expect(isRegtestAllowed('dev')).toBe(true);
-    expect(isRegtestAllowed('stg')).toBe(true);
+  it('enables only LOC by default, a hosted test environment only by an explicit list, and never PRD', () => {
+    expect(DEFAULT_REGTEST_ENVS).toEqual(['loc']);
+    expect(isRegtestAllowed('dev')).toBe(false);
+    expect(isRegtestAllowed('stg')).toBe(false);
     expect(isRegtestAllowed('loc')).toBe(true);
+    expect(isRegtestAllowed('dev', ['dev'])).toBe(true);
     expect(isRegtestAllowed('stg', ['dev'])).toBe(false);
     expect(isRegtestAllowed('prd')).toBe(false);
     expect(isRegtestAllowed('prd', ['prd', 'dev', 'stg', 'loc'])).toBe(false);
@@ -76,7 +77,9 @@ describe('regtest gate (D28)', () => {
     const testnet = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'testnet4' });
     expectWalletError(() => testnet.forBitcoinNetwork('regtest'), 'network-not-allowed');
     expectWalletError(() => testnet.forBitcoinNetwork('regtest', { env: 'prd' }), 'network-not-allowed');
-    expect(testnet.forBitcoinNetwork('regtest', { env: 'stg' }).bitcoinNetwork).toBe('regtest');
+    expectWalletError(() => testnet.forBitcoinNetwork('regtest', { env: 'stg' }), 'network-not-allowed');
+    expect(testnet.forBitcoinNetwork('regtest', { env: 'stg', regtestEnvs: ['stg'] }).bitcoinNetwork).toBe('regtest');
+    expect(testnet.forBitcoinNetwork('regtest', LOC).bitcoinNetwork).toBe('regtest');
   });
 
   it('does not gate mainnet and testnet4', () => {
@@ -87,7 +90,7 @@ describe('regtest gate (D28)', () => {
 
 describe('regtest derivation', () => {
   it("derives m/84'/1'/0' with bcrt1q addresses (independent vectors)", () => {
-    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...DEV });
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...LOC });
     expect(ring.bitcoinAccount()).toEqual({
       path: REGTEST.accountPath,
       xpub: REGTEST.xpub,
@@ -104,7 +107,7 @@ describe('regtest derivation', () => {
 
   it('shares keys and the tpub with testnet4, only the HRP differs', () => {
     for (const vector of fixture.vectors) {
-      const regtest = KeyRing.fromMnemonic(vector.mnemonic, { bitcoinNetwork: 'regtest', ...DEV });
+      const regtest = KeyRing.fromMnemonic(vector.mnemonic, { bitcoinNetwork: 'regtest', ...LOC });
       expect(regtest.bitcoinAccount().xpub).toBe(vector.bitcoin.testnet4.xpub);
       for (const [chain, list] of [
         [0, vector.bitcoin.testnet4.receive],
@@ -123,22 +126,22 @@ describe('regtest derivation', () => {
 
   it('derives the regtest ring from an unlocked ring and wipes independently', () => {
     const testnet = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'testnet4' });
-    const regtest = testnet.forBitcoinNetwork('regtest', DEV);
+    const regtest = testnet.forBitcoinNetwork('regtest', LOC);
     expect(regtest.bitcoinAddress(0, 0).address).toBe(REGTEST.receive0.address);
     expect(regtest.evm(0).address).toBe(testnet.evm(0).address);
     regtest.wipe();
     expect(regtest.wiped).toBe(true);
     expect(testnet.bitcoinAddress(0, 0).address.startsWith('tb1q')).toBe(true);
-    expect(testnet.forBitcoinNetwork('regtest', DEV).bitcoinAddress(0, 0).address).toBe(REGTEST.receive0.address);
+    expect(testnet.forBitcoinNetwork('regtest', LOC).bitcoinAddress(0, 0).address).toBe(REGTEST.receive0.address);
   });
 
   it('keeps the public data network', () => {
-    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...DEV });
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...LOC });
     expect(seedPublicData(ring).bitcoin).toMatchObject({ network: 'regtest', receive0: REGTEST.receive0.address });
   });
 
   it('finds own addresses on the regtest ring only', () => {
-    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...DEV });
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', ...LOC });
     expect(findBitcoinKey(ring, REGTEST.change1.address)).toMatchObject({ chain: 1, index: 1 });
     expect(findBitcoinKey(ring, REGTEST.receive0.address.toUpperCase())).toMatchObject({ chain: 0, index: 0 });
     expect(findBitcoinKey(ring, 'tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl')).toBeUndefined();
@@ -160,9 +163,9 @@ describe('ChainRegistry regtest', () => {
       ({ blockchain, family: 'Bitcoin', isTestnet: true, walletSupported: true }) as never;
     const registry = ChainRegistry.fromApi([chain('BitcoinTestnet4'), chain('BitcoinRegtest')]);
     expect(registry.bitcoin('dev').blockchain).toBe('BitcoinTestnet4');
-    expect(registry.bitcoin('dev', 'regtest').blockchain).toBe('BitcoinRegtest');
+    expect(registry.bitcoin('loc', 'regtest').blockchain).toBe('BitcoinRegtest');
     expectWalletError(
-      () => ChainRegistry.fromApi([chain('BitcoinTestnet4')]).bitcoin('dev', 'regtest'),
+      () => ChainRegistry.fromApi([chain('BitcoinTestnet4')]).bitcoin('loc', 'regtest'),
       'chain-unavailable',
     );
   });
@@ -174,7 +177,8 @@ describe('ChainRegistry regtest', () => {
     expectWalletError(() => registry.bitcoin('prd', 'regtest'), 'network-not-allowed');
     expectWalletError(() => registry.bitcoin('prd', 'regtest', ['prd']), 'network-not-allowed');
     expectWalletError(() => registry.bitcoin('stg', 'regtest', ['dev']), 'network-not-allowed');
-    expect(registry.bitcoin('stg', 'regtest').blockchain).toBe('BitcoinRegtest');
+    expectWalletError(() => registry.bitcoin('stg', 'regtest'), 'network-not-allowed');
+    expect(registry.bitcoin('loc', 'regtest').blockchain).toBe('BitcoinRegtest');
     expect(registry.bitcoin('prd').blockchain).toBe('Bitcoin');
   });
 });

@@ -38,6 +38,12 @@ describe('SellApi checkAddress', () => {
   });
 
   it('uses the API result values', () => {
-    expect(Object.values(SellAddressCheckResult)).toEqual(['Ok', 'LikelyReturn', 'Unknown']);
+    expect(Object.values(SellAddressCheckResult)).toEqual(['Ok', 'LikelyReturn', 'Unknown', 'Pending']);
+  });
+
+  it('exports the Pending result through the package root', async () => {
+    const { SellAddressCheckResult: rootResult } = await import('../index');
+
+    expect(rootResult.PENDING).toBe('Pending');
   });
 });

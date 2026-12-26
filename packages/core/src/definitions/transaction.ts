@@ -109,6 +109,8 @@ export enum TransactionFailureReason {
   PHONE_VERIFICATION_NEEDED = 'PhoneVerificationNeeded',
   BANK_RELEASE_PENDING = 'BankReleasePending',
   INPUT_NOT_CONFIRMED = 'InputNotConfirmed',
+  // held until the tax self-certification (KYC step TaxResidence) is submitted
+  TAX_RESIDENCE_NEEDED = 'TaxResidenceNeeded',
 }
 
 export enum ExportType {

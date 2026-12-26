@@ -73,7 +73,7 @@ describe('bitcoinAccountDescriptor', () => {
   });
 
   it('builds the regtest descriptors like testnet4', () => {
-    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'dev' });
+    const ring = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
     expect(bitcoinAccountDescriptor(ring).receive).toBe(`wpkh([73c5da0a/84h/1h/0h]${TESTNET_TPUB}/0/*)#evh9fu0w`);
   });
 
@@ -164,7 +164,7 @@ describe('bitcoinSegwitAccountKey', () => {
 
   it('gives the vpub on test networks', () => {
     expect(bitcoinSegwitAccountKey(KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'testnet4' }))).toBe(TESTNET_VPUB);
-    expect(bitcoinSegwitAccountKey(KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'dev' }))).toBe(
+    expect(bitcoinSegwitAccountKey(KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' }))).toBe(
       TESTNET_VPUB,
     );
   });

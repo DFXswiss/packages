@@ -91,11 +91,28 @@ these modules. See
 
 The one exception of the rule is the DFX login for buy and sell in the app. It does not cover wallet data: balances,
 history, prices, fees, and the blocklist never come through the DFX API, so `DfxData`, `PricePolicy`, and `Blocklists`
-stay violations. There is no exception for Spark: the Breez SDK runs in the sync service of wallet-api, and the
-device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
+stay violations. Spark has no exception besides scan to pay (below): the Breez SDK runs in the sync service of
+wallet-api, and the device only signs and talks only to wallet-api (see [Spark device signer](#spark-device-signer)). The device still
 imports the SDK module for its local signers (`defaultExternalSigners`), so `spark/loader.ts` stays listed; those
 signers only compute and open no connection, which `src/__tests__/spark/spark-real-sdk.test.ts` proves with the real
 SDK (every network path replaced by a failing spy).
+
+**Exception for scan to pay (owner decisions D1 and D2 of 2026-12-17).** Two requests of the device itself are
+allowed besides wallet-api, both only for a Lightning payment the user scanned and both through the `get` the app
+passes (`lnurlDirectCheck: { get }`); the package itself still calls no network global, so the check above is
+unchanged:
+
+- **D1, the direct check:** "after the user's yes the device fetches the invoice from the DFX API itself, host from
+  its own fixed list, host and link id from the scanned text, signs only on exact match" (`checkSparkLnurlDirect` in
+  `spark/device/spark-lnurl-check.ts`; the host list is `SPARK_LNURL_DIRECT_HOSTS` of the package, never a server answer).
+- **D2, Lightning addresses and LNURL-pay of any host:** "the device fetches pay request and invoice from the scanned
+  host and pays exactly that invoice" (`fetchSparkLnurlPayRequest` and `fetchSparkLnurlInvoice`; extended on 21.12.:
+  the pay request comes from the scanned host, the invoice from its callback; a callback on another host
+  must be a public name over https on the default port, a local host of `loc` only on the pay request's own origin).
+
+Neither request carries wallet data, a key or a session token, and neither answer is trusted: the device signs only a
+package that pays exactly the invoice it checked. Details:
+[Scan to pay](#scan-to-pay) below.
 
 ## Installation
 
@@ -104,7 +121,7 @@ npm install @dfx.swiss/wallet
 ```
 
 The package ships ES2020 ES modules for browsers and needs no Node polyfills. It depends on Breez SDK Spark
-(`@breeztech/breez-sdk-spark`, pinned to `0.27.2`) but loads it only on first use and only behind the Spark switch,
+(`@breeztech/breez-sdk-spark`, pinned to `0.28.3`) but loads it only on first use and only behind the Spark switch,
 through the dynamic import in `src/spark/loader.ts`, and uses only its local signers; it does not depend on
 WalletConnect. The package declares `exports`: `@dfx.swiss/wallet`, `@dfx.swiss/wallet/hardware` and one subpath per
 hardware signer (section [Hardware wallets](#hardware-wallets); their device SDKs are optional peer dependencies), and
@@ -117,8 +134,10 @@ declarations; other files below `dist/` (source maps) are not exported. Deep imp
 The Breez SDK Spark does not run on the device. It runs in the sync service of wallet-api, one instance per wallet,
 with proxy signers (wallet-api `docs/spark-spike.md`). Every signer call of the SDK becomes a sign request in
 wallet-api's database; the device reads it through wallet-api, checks it, signs locally and writes the answer back.
-**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`). It is always on
-mainnet (D28). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
+**The device only signs and talks only to wallet-api** (`/v1/wallet/spark/*` through `WalletApi`), besides the two
+requests of scan to pay that the owner decided (D1 and D2, section [Wallet client rule](#wallet-client-rule-binding)). Its Spark network
+follows wallet-api (`sparkNetwork` of `GET /v1/wallet/config`, see [Spark network](#spark-network)): mainnet, or
+regtest where the build admits it (LOC by default, never production). The mnemonic and every private key stay on the device; DFX sees the Spark balance and history in its
 own database, as it does for Bitcoin. This holds for Spark unchanged; the only seed that leaves the device is an imported
 seed, and only as ciphertext (section "Imported seeds").
 
@@ -129,70 +148,1329 @@ seed, and only as ciphertext (section "Imported seeds").
   (`src/__tests__/spark/spark-switch.test.ts`). The loader is internal: the package exports no function that loads
   the SDK past the switch.
 - **Signer, no connection:** `SparkDeviceSigner` creates the SDK's local signers with
-  `defaultExternalSigners(keys.mnemonic(), null, 'mainnet', 1)`; the SDK identity must equal `keys.sparkIdentity()`
-  (account 1, `m/8797555'/1'/0'`), otherwise `spark-identity-mismatch`. The signers only compute and open no
-  connection: `src/__tests__/spark/spark-real-sdk.test.ts` runs the real SDK 0.27.2 with `fetch`, `WebSocket`,
+  `defaultExternalSigners(keys.mnemonic(), null, network, 1)`; the SDK identity must equal `keys.sparkIdentity()`
+  (account 1, `m/8797555'/1'/0'`, the same key on every network), otherwise `spark-identity-mismatch`. The signers only compute and open no
+  connection: `src/__tests__/spark/spark-real-sdk.test.ts` runs the real SDK 0.28.3 with `fetch`, `WebSocket`,
   `XMLHttpRequest`, `EventSource` and `net.Socket.connect` replaced by failing spies and checks the identity and
   signatures of a known-answer mnemonic. The SDK connect of the former on-device `SparkWallet` (#275) is removed.
   In the browser, starting the SDK's WebAssembly loads its `.wasm` file from the app's own build (the bundler's asset
   URL); no other request is made.
+- **Identity proof (spike 9):** wallet-api binds a Spark identity to an account only when the device proves that it
+  holds the identity key. Before its Spark address is stored (`PUT addresses`, purpose `address`, in `WalletApiAuth`)
+  and before every session start (`PUT spark/session`, purpose `session`) the device asks for a challenge
+  (`POST spark/identity-challenge`), builds the message itself, the title `DFX wallet: prove Spark identity` and the
+  lines `purpose`, `account`, `identity` and `challenge`, joined with line feeds, and signs only when wallet-api's
+  `message` is exactly that text for its own account, the purpose of the step it is in and its own identity key
+  (`spark-identity-challenge-invalid` otherwise, nothing is signed). The account is `accountId` of the device's own
+  login or registration answer, passed to the session as `accountId`; it is never taken from the challenge answer, and
+  without it nothing is asked (`spark-account-missing`). The signature is made by the key ring alone
+  (`signSparkIdentityProof(keys, message)`, `@noble/curves`; owner decision of 2026-12-11: the variant with fewer
+  moving parts and no network access from the device): ECDSA secp256k1 over SHA-256 of the UTF-8 text with the
+  identity key, 64 bytes `r || s` as 128 hex characters. These are the very bytes the `signMessage` of the Breez
+  SDK's Spark signer answers for the same key and text; `spark-real-sdk.test.ts` pins that equality with the real
+  SDK 0.28.3 and a known answer. So neither the login nor the proof of a session start loads the SDK's WebAssembly
+  for it; login, registration and the session sign with this one function. It signs nothing but a proof (bytes that do not begin with the title line are refused,
+  `spark-identity-message-invalid`), and the signature is verified on the device before it is sent
+  (`sparkIdentitySignatureHex`). `challenge`
+  and `signature` go with the request. A proof wallet-api refuses as invalid (403 `SparkIdentityProofInvalid`: the
+  challenge expired after 120 s, was replaced by another tab, or was used) is repeated once with a fresh challenge,
+  never in a loop. The session then stops with a reason the app can show: `identity-proof-invalid`,
+  `identity-proof-required` (400 `SparkIdentityProofRequired`), `identity-in-use` (409 `SparkIdentityInUse`: another
+  account holds a live session on the identity), `identity-challenge-invalid` or `account-missing`; for the address
+  the same codes are the `addressSyncError` of `login()` and `register()`. This flow is the only place where the
+  device signs that message: it is its own foreground flow and never comes through a sign request (see the policy
+  below). Mainnet and regtest behave the same: neither the key nor the message names a network.
 - **Session:** `SparkDeviceSession.connect(keys)` opens the signer, announces the session (`PUT session` with the
-  identity public key), then long-polls `GET sign-requests?waitSeconds=25` (the poll is also the heartbeat), decides
+  identity public key and the proof above), then long-polls `GET sign-requests?waitSeconds=25` (the poll is also the heartbeat), decides
   each request with `decideSignRequest`, signs or refuses, and answers (`POST sign-requests/:id/answer` or
   `/refusal`). It pauses while the page is hidden or offline and stops for good when the key ring is wiped (lock,
   pending requests are refused with `locked`), when wallet-api answers that Spark is off, the identity does not
   match or the wallet session is invalid; every stop or pause ends the session (`DELETE session`) and frees the
-  signer. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
+  signer. With the signer the session forgets what the user started or confirmed with it: the receives, the sends
+  and their signed packages, the open claims and the leaves of sign requests. Nothing of them is bound to the signer
+  that follows, which may be the one of another key ring (`connect(otherKeys)` on the same object): after a
+  `disconnect`, a new `connect` or a pause, a sign request of an earlier `receive` or `send` job is refused with
+  `policy`. A `send()` or `receive()` call that is still running when the session is started for another key ring
+  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet: a send checks
+  the key ring again directly before the user's yes binds it (for a leaf swap and for a package) and directly before
+  its package is signed, after every request in between, so neither a swap nor a package is signed by the signer of
+  another key ring; after a pause
+  with the same key ring a send that waits for the user goes on, and the user's yes binds it then. Other errors back off from 2 s to 60 s with ±20 % jitter. The newest `connect`/`disconnect` call wins. Call
   `disconnect()` when the wallet locks; otherwise the session notices the wiped key ring at its next round.
+- **Parallel public keys:** the requests of one poll are handled in the order they arrive, one at a time, except the
+  public keys of leaves (`getPublicKeyForLeaf` of the Spark signer, in every job but `address`): they are answered
+  beside the others, at most `SPARK_PARALLEL_KEY_ANSWERS` (4) at once, and no other request waits for them. Such a
+  request reads only the binding of its job; it changes no claim, hash, held leaf, binding or signer state, so its
+  answer and the decisions of the other requests do not depend on each other. Each gets every check of the loop
+  (arguments, job binding, expiry, answers too large before, closed requests), and right before its answer is sent
+  the session checks that it still runs: after `disconnect`, a new `connect` or a stop nothing is sent, and after a
+  lock the request is refused with `locked`. The round ends only when all its key answers have ended. A key answer
+  that failed ends the round like any failed answer, after the other key answers: no further request is handled in
+  that round, the session is announced again, and what was not answered comes again with the next poll.
 - **Policy (spike 6.2):** every sign request names the job of the sync service that caused it. The device signs
+  `signAuthenticationChallenge` only for job `session` and only for a login challenge of this identity
+  ([Login challenge rule](#login-challenge-rule)), `prepareClaim` only for `claim` and for a `send` the user
+  confirmed on this device (whose leaf swap with the SSP ends with the claim of the leaves that come back),
+  `prepareLightningReceive`
+  only for a BOLT11 `receive` the user started on this device,
+  `prepareTransfer` only as a leaf swap inside a send the user confirmed together with that swap, of exactly the
+  value the confirmation showed, to the pinned SSP identity, once per confirmation, and `signFrost` never in the job `session` and only for a hash the device computed itself in the
+  same job ([FROST rule](#frost-rule); a `receive` or `send` job must be one of this device), or for the renewal of
+  a leaf whose every transaction the device built itself and found to stay with the wallet's own key
+  ([Renewal rule](#renewal-rule)). `signLeafRefundSpend` is always refused.
+  **A send is bound at the user's confirmation, not at its creation:** from `POST send` until `confirm` answered
+  `true` (and the passkey answered, where it is required) the device knows the send but answers only public keys in
+  its job; `prepareTransfer`, `prepareClaim`, `signFrost` and `signMessage` are refused with
+  `policy` (reason `unconfirmed-send`), at once and without holding the request back. The same holds while the user
+  asked for a current package with `'renew'`, and after a decline the send is unknown again. So a leaf swap with the
+  SSP is signed only inside a send the user confirmed with it ("A send that needs a leaf swap" below): a sync
+  service that swaps while it prepares a send, before the user saw it, gets no signature for that swap, and neither
+  does one that asks for a swap in a send whose confirmation named none.
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. The complete list of what the identity
+  key signs, and the table of every method the device answers, are in
+  [What the device signs](#what-the-device-signs). `signMessage` signs one message only: the
+  claim message the device built itself, once, in the job the claim was prepared in; every other message, and so
+  every DFX login text, is refused. The rule with the format of the message is its own section,
+  [Claim signature rule](#claim-signature-rule). It always
+  refuses the static-deposit methods (`getStaticDepositPublicKey`,
+  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
+  watchtower recovery, the token methods and `signSparkInvoice` (a signature of the identity key over 32 bytes of the
+  request, see [What the device signs](#what-the-device-signs)), and every call of the Breez signer (its allow-list of derivation paths is
+  empty and never contains `m`, the identity key). No sign request yields an identity proof: `signMessage`,
+  `signAuthenticationChallenge` and the `userStatement` of `prepareStaticDepositClaim`, `startStaticDepositRefund` and
+  `startWatchtowerExitRecovery` sign given bytes with the identity key in the proof's scheme, so each of them is
+  refused (`policy`) when its bytes contain the title `DFX wallet: prove Spark identity` anywhere, and when its bytes
+  are neither a `Uint8Array` nor an array of integers 0 to 255 and so cannot be checked; this is decided before
+  anything else about the method, also for the four that are refused anyway. Every `signFrost` job must carry the flag `adaptorV2` and the
+  key to sign with (`derivation` with a `type`) that SDK 0.28.3 requires (`invalid-request` otherwise: the SDK's
+  signer cannot read a job without them). The SDK signer's
+  synchronous questions `isRemote` and `supportsAdaptorV2` are answered by the sync service itself and are no sign
+  requests (`unknown-method`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`, `answer-too-large`. A refusal never
+  signs.
+- **Deny by default (owner decision of 2026-12-11: what is not needed is refused):** a `signFrost` request is
+  refused with `policy` when any of its jobs
+  - carries `adaptorV2: true` (reason `adaptor-v2`). The sync service's proxy signer answers `supportsAdaptorV2()`
+    with false and the SDK sets the flag only for a signer that answers true, so no legitimate job carries it;
+  - signs with another key than a leaf signing key (reason `frost-derivation`): only the derivation
+    `{ type: 'signingLeaf', leafId: { id } }` is signed. `staticDeposit` belongs to static deposits, which are never
+    signed here. `identity` and `htlcPreimage` are refused as well: in the SDK source of tag 0.28.3 (commit
+    `a2732768`) every FROST job a flow builds (operator login needs none; deposit claim, transfer and claim, Lightning
+    receive, Spark-address receive, BOLT11 send, Spark-address send, leaf swap with the SSP, renewal) uses
+    `FrostDerivation::SigningLeaf`, no flow builds an `Identity` or `HtlcPreimage` job, and the SDK's own local signer
+    refuses both (`spark_signer_adapter.rs`). A derivation type this client does not know is refused too.
+- **A signer call never hangs the session (same decision):** every call of the SDK's signer runs with a time limit
+  (`SparkDeviceSigner.call`, `SPARK_SIGNER_CALL_TIMEOUT_MS` = 10 s; a signer call only computes and takes
+  milliseconds). For a sign request the limit is the smaller of that and the time left until the request expires
+  less `SPARK_SIGN_ANSWER_MARGIN_MS` (2 s) for the answer to travel, so the device answers before wallet-api gives
+  up (its sync service waits 60 s for a signature and 30 s for the operator login). A call that does not answer in
+  time ends as a refused sign request (`invalid-request`; the refusal codes of wallet-api have no code of its own
+  for it) and the session goes on with the next request. A request that has less than the margin left, or no
+  readable expiry, is refused without calling the signer. What a timed-out call answers later is dropped inside the
+  signer and never sent. The same limit holds for the device's own calls: the signature of a confirmed send (the
+  send fails with `spark-signer-timeout`, is closed with `invalid-request`, and a late signature is not posted), the
+  identity proof of the session start and the identity check when the signer opens (both are tried again with the
+  usual back-off).
+- **An answer that is too large is posted once (owner decision of 2026-12-14):** wallet-api answers 413
+  `SparkAnswerTooLarge` when the answer of a sign request or the signature of a send is too large (a proxy in front
+  of it answers 413 without that code; `isSparkAnswerTooLarge` reads both). It stored nothing, and the same bytes
+  never fit, so the device never posts them a second time:
+  - a sign request is refused once instead, with the refusal code `answer-too-large` (the `signRequest` event carries
+    it as `code`), so that the job waiting for it ends now and not at its expiry. The session keeps running: no
+    back-off, no new session start. If that refusal does not arrive, only the refusal is sent again when the request
+    is handed out again; the signer is not called and the answer not posted. A `prepareClaim` whose answer was too
+    large allows no `signMessage`;
+  - a send is not ended by it: a 413 on the posted signature of a package is not trusted to mean that wallet-api
+    stored nothing (section "Passkey confirmation of a Spark send"), so the send is only followed, its signed mark holds
+    and it is neither renewed nor refused; wallet-api ends it (`answer-too-large` below, or `expired`).
+- **What wallet-api makes of it, for an app to show:** the size of what a device signs grows with the leaves it
+  covers, and wallet-api asks a device to sign for at most 48 leaves at once. A send that cannot be signed for its
+  size ends `failed` with `send.errorCode` `leaf-limit` (more than 48 leaves: no sign request was made) or
+  `answer-too-large` (the device refused after a 413); `sparkSendSizeError(send)` of `@dfx.swiss/core` reads it, and
+  `send()` answers such a send as `{ outcome: 'failed', mayPayAgain: true }` with the send. An incoming transfer that
+  cannot be claimed for its size leaves `wallet.errorCode` of `state()` at `claim-leaf-limit` or
+  `claim-answer-too-large` until a later sync claims (`sparkStateSizeError(state)`). The types are
+  `WalletSparkSendSizeErrorCode` and `WalletSparkStateSizeErrorCode`. Paying the same amount again as it is does not
+  help in either case; a smaller amount may.
   `signAuthenticationChallenge` only for job `session`, `prepareClaim` only for `claim`, `prepareLightningReceive`
   (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
   `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
   `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
-  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. It always refuses `signMessage` (no
-  message format is allowed yet, so never a DFX login text), the static-deposit methods (`getStaticDepositPublicKey`,
-  `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
-  watchtower recovery and token methods, and every call of the Breez signer (its allow-list of derivation paths is
-  empty and never contains `m`, the identity key). Refusal codes: `policy`, `unknown-method`, `invalid-request`,
-  `locked`. A refusal never signs.
+  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. `signMessage` is signed only in the job
+  `address`, for the Lightning address below; it refuses every other message. It always refuses the static-deposit
+  methods (`getStaticDepositPublicKey`, `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds:
+  they would reveal the deposit secret), watchtower recovery and token methods, and every call of the Breez signer
+  (its allow-list of derivation paths is empty and never contains `m`, the identity key). On every call that signs
+  bytes the caller chooses with the identity key (`signMessage`, `signAuthenticationChallenge` and the `userStatement`
+  of `prepareStaticDepositClaim`, `startStaticDepositRefund` and `startWatchtowerExitRecovery`) it refuses, under every
+  job, bytes with the title of wallet-api's Spark identity proof and a DFX login text, and on all of them but
+  `signMessage` every message form of the LNURL server (`isLnurlServerMessage`: bytes that start with `breez-lnurl:`,
+  and the forms from before `v2`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`. A refusal
+  never signs.
+- **Lightning address (wallet-api `docs/lightning-address.md`):** the wallet's own address `<name>@<domain>`. The
+  domain is pinned per environment in the client (`LIGHTNING_ADDRESS_DOMAINS`, chosen by the `env` option of
+  `SparkDeviceSession`); an environment without one signs no register message and shows no address. The name is the
+  first 16 lower-case hex characters of SHA-256 over `dfx-lightning-address:v1`, LF, the domain, LF, the identity
+  public key (`lightningAddressName`, known-answer vectors in `src/__tests__/fixtures/lightning-address-v1.json`).
+  The sync service of wallet-api registers it; a sign request of the job `address` names the row that
+  `GET spark/lightning-address` answers `pending` with its `id`, and the device signs only the register message of its
+  own name on that domain: exactly the six LF-separated fields `breez-lnurl:v2`, `register`, the domain, the name, the
+  SHA-256 hex of `Pay to <name>@<domain>` and a timestamp within 600 s of the device clock
+  (`checkLightningAddressRegister`). `lightningAddress()` reads the address (`WalletApi.sparkLightningAddress`) and
+  answers `off`, `pending`, `failed` with wallet-api's code, or `registered` only when the address equals the device's
+  own derivation (otherwise `failed` with `address-mismatch`); it keeps the result (`lightningAddressState`) and emits
+  `lightningAddress` when it changes, with `undefined` when `disconnect` forgets it. The route answers 403
+  `WalletFeatureDisabled` while wallet-api's feature `lightningAddress` is off, or `WalletFamilyDisabled` while the
+  spark family is off; both read as `off`. A read without an answer for 10 s ends with `spark-timeout`, one with an
+  unreadable answer with `spark-answer-invalid`. When the row of a sign request cannot be read, the request is neither
+  signed nor refused: it is tried again until it expires.
 - **Wire format:** SDK values travel as JSON; a `Uint8Array` is `{ "$bytes": "<lower-case hex>" }`, a `bigint`
-  `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`).
-- **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats?, description? })` creates the receive and
-  waits (up to 60 s) for its payment request. Only receives started this way get their signatures.
-- **Sending (spike 6.1):** `send({ destination, amountSats?, maxTotalSats }, confirm)` reads the destination on the
-  device (`parseSparkDestination`: plain mainnet Spark address or mainnet BOLT11 invoice, the two destinations
-  wallet-api accepts; Lightning addresses, LNURL strings, Bitcoin addresses, Spark invoices and BIP-21 URIs are
-  refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
+  `{ "$bigint": "<decimal>" }` (`encodeSparkJson`, `decodeSparkJson`). An object with a key `__proto__`,
+  `constructor` or `prototype` is refused in both directions (`spark-codec-invalid`; a sign request with one is
+  refused with `invalid-request`): assigned to a plain object, `__proto__` would become its prototype, and a check
+  of the request would read fields the request does not own.
+- **Receiving:** `receive({ method: 'bolt11' | 'sparkAddress', amountSats? | amountFiat?, description? })` creates the receive and
+  waits (up to 60 s) for its payment request. Only a BOLT11 receive started this way gets its preimage shares
+  (`prepareLightningReceive`); a Spark-address receive needs no signature of the device, its address is derived from
+  the identity public key. Each `prepareLightningReceive` makes a fresh preimage on the device, so one receive gets
+  at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) of them: the SDK asks once, and two more cover a repeat of the sync
+  service after an answer that did not reach it or a signer that did not answer in time. A call counts before the
+  signer is asked, whatever it then answers; a request the policy refuses counts nothing. Beyond the bound the
+  request is refused (`receive-prepared`), and so the payment hashes kept for a receive stay bounded as well
+  (`spark-dishonest-server-receive-bound.test.ts`).
+  **The payment request is shown only when it is this wallet's own.** wallet-api hands it over, and whoever pays it
+  pays the wallet it names, so `receive()` checks it on the device before it answers and throws
+  `SparkReceiveMismatchError` (code `spark-receive-mismatch`, with `mismatch`) otherwise; the app shows nothing
+  then, and the device signs nothing more for that receive:
+  - `bolt11`: the invoice is one of the session's network (`payment-request` otherwise); its payment hash, read on
+    the device from the tagged field `p` (`decodeBolt11`, `bolt11PaymentHash`: exactly one `p` of 52 words, in fields
+    that fill the invoice), is one the device's own signer made for this very receive in its
+    `prepareLightningReceive` answer (`payment-hash` otherwise: an invoice of another hash, an invoice shown without
+    the device having been asked, the hash of another receive); and its amount is exactly the `amountSats` the user
+    asked for, compared in millisatoshis, or none when the user gave none (`amount`). The preimage of that hash is
+    made on the device and split for the operators, so a payment to it can only be claimed by this wallet. The
+    signature of the invoice, its description and its expiry are not checked;
+  - `bolt11` asked for in fiat (`amountFiat` instead of `amountSats`; refused with `spark-amount-invalid` before
+    wallet-api is asked when it is malformed, comes with `amountSats`, or with `sparkAddress`): wallet-api converts the
+    amount with its current price. The answer must carry the fiat amount the user entered, a price of its currency
+    (`rate`) and `amountSats` that are that amount at that price, rounded up as wallet-api does (`checkSparkFiatQuote`,
+    the check of a send in fiat; `fiat` otherwise), and the invoice must ask for exactly those `amountSats`
+    (`amount`). The device cannot know the market price: it checks that amount, price and sats fit together, and the
+    app shows all three. It needs no key of its own, so a password session gets it exactly as a PRF session;
+  - `sparkAddress`: the payment request is the Spark address of this wallet's identity key on the session's network
+    (`address` otherwise).
+
+  `followReceive` of a receive this session checked hands on no row that shows another payment request than the
+  checked one (`payment-request`). A receive of an earlier page load, or of the session before a `disconnect` or a
+  pause, has no payment hash on the device any more (nothing is stored): its rows are read as wallet-api answers
+  them, so an app shows the payment request from the answer of `receive()` and not from a later read. The answer
+  carries `invoiceExpiresAt`, `paid` (`false`, then `true`; `null` for a Spark address), `paidAt` and `paymentId`.
+  `followReceive(id, { intervalMs?, stopped?, onUpdate? })` reads `GET receive/:id` every 5 s
+  (`SPARK_RECEIVE_FOLLOW_MS`; wallet-api stores a payment with its sync every 30 s) and answers
+  `{ receive, outcome }`: `paid`; `expired` once the invoice ran out and a read 60 s later
+  (`SPARK_RECEIVE_FOLLOW_GRACE_MS`) still shows it unpaid; `stopped` when `stopped()` says so; `none` for what cannot
+  be followed (a Spark address, a receive that is not ready, a wallet-api without `paid`). It reads nothing while the
+  page is hidden or offline, as the session does.
+
+- **Sending (spike 6.1):** `send({ destination, amountSats? | amountFiat?, maxTotalSats?, clientRequestId? }, confirm,
+{ onProgress? })` reads the destination on the
+  device (`parseSparkDestination`: plain Spark address or BOLT11 invoice of the session's network, the two
+  destinations wallet-api accepts; a destination of the other network, Lightning addresses, LNURL strings, Bitcoin
+  addresses, Spark invoices and BIP-21 URIs are refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
   package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
   of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
-  client
-  (`SPARK_SSP_IDENTITY_PUBLIC_KEY`, from `defaultConfig('mainnet')` of SDK 0.27.2); a BOLT11 amount is read from the
-  invoice on the device (`decodeBolt11`), an amount-less invoice takes the amount the user entered; amount plus fee
-  stay within `maxTotalSats`; the package has not expired. Then `confirm` shows amount and fee, the device signs
+  client for the session's network
+  (`SPARK_NETWORKS[network].sspIdentityPublicKey`, from `defaultConfig(network)` of SDK 0.28.3); a BOLT11 amount is read from the
+  invoice on the device (`decodeBolt11`), an amount-less invoice takes the amount the user entered, a Spark address
+  exactly the requested `amountSats`; a send to a Spark address has no fee (`fee` otherwise: every leaf of such a
+  transfer goes to the receiver, so a "fee" would be more money for the receiver, and SDK 0.28.3 builds such a package
+  with a fee of 0, `build_spark_package`); amount plus fee stay within `maxTotalSats` when the caller gave one; the
+  package has not expired. Then `confirm` shows amount, fee and total, the device signs
   `package.prepareTransfer` and posts the signature. A mismatch throws `SparkSendMismatchError`; nothing is signed.
+- **What binds the total:** `maxTotalSats` is optional on every send. Without it the bound is what the user confirms:
+  `confirm` gets `amountSat`, `feeSat` and `totalSat` of the prepared package, and the device signs only that package;
+  a package renewed after the yes is never signed with a higher fee (next point). The amount is checked on the device as
+  above, and so is the fee of a send to a Spark address, which must be 0. The fee of a Lightning payment is not:
+  without `maxTotalSats` the fee is whatever wallet-api prepared, the package applies no limit
+  of its own, and the user's confirmation of the shown fee is its only guard. So the screen must show the fee and the
+  total before `confirm` answers `true`. With `maxTotalSats` a total above it is refused (`total`) before the user is
+  asked.
   A prepared send the device does not sign (mismatch, declined, signing failed) is closed at once with
   `POST send/:id/refusal` (`policy`, `user-declined` or `invalid-request`), so it no longer counts as open.
-  What the device cannot check is the value of each leaf (the package names leaves by id only): a dishonest server
-  could move more value than confirmed, but only to the confirmed receiver or the SSP.
+  **The package comes with its sign context** (`signContext` of the send, `WalletSparkSignContext` of
+  `@dfx.swiss/core`): for every leaf the package gives away its node transaction, its direct transaction, the
+  sequence of its refund and its verifying key. Before the user is asked, the device rebuilds the refunds of these
+  leaves ([FROST rule](#frost-rule)) and checks that the leaves are worth exactly `amountSat + feeSat`, by the
+  values in the node transactions whose hashes it will sign. A package without a context the device can read, with
+  the data of other leaves, or with leaves worth more or less is not signed and not shown (`SparkSighashError`, code
+  `spark-sighash-mismatch`, with `mismatch`; the send is closed with `policy`). A BOLT11 invoice whose payment hash
+  the device cannot read beyond doubt is not paid (`SparkSendMismatchError` `payment-hash`).
+- **A send that needs a leaf swap (wallet-api `docs/spark-spike.md`, 6.4):** when the wallet's leaves do not add up
+  to amount plus fee, wallet-api answers the send as `prepared` **without a package**: `package` and `signContext`
+  are `null`, and `amountSat`, `feeSat` and `swap: { sats, confirmedAt: null }` are set (`WalletSparkSendSwap` of
+  `@dfx.swiss/core`). `swap.sats` is the value of the leaves that go to the service provider, which sends leaves of
+  the same total back in the denominations the payment needs. `send()` treats such a row as a swap to confirm:
+  1. **Checked before the user is asked** (`checkSparkSwapSend`): the amount is the one the user entered or the
+     invoice carries, for an amount in fiat the quote fits (`checkSparkFiatQuote`), a send to a Spark address has no
+     fee, amount plus fee stay within `maxTotalSats`, and `swap.sats` is whole sats above zero
+     (`SparkSendMismatchError`: `amount`, `fee`, `total`, `fiat`, `rate`, `amount-invalid`, `swap`). A swap above `SPARK_SWAP_MAX_SATS` (1 000 000 sats) is refused here, before
+     the question, with `SparkSwapTooLargeError` (code `spark-swap-too-large`, with `swapSats` and `maxSwapSats`; its
+     message is the sentence `SPARK_SWAP_TOO_LARGE_MESSAGE` for the user). The send is closed with `policy`.
+  2. **One confirmation.** `confirm` gets `amountSat`, `feeSat`, `totalSat` and `swapSats` (`null` for a send
+     without a swap). The screen must show all of them: with the yes the user trusts the service provider with up
+     to `swapSats` in this payment. The passkey confirmation (wallet-api's `transactionPasskeyConfirmation`) applies to
+     this confirmation exactly once: the challenge is prepared before the step is offered, `approval.approve()` opens
+     the prompt in the click, and wallet-api takes the assertion of that click with the confirmation of the swap.
+  3. **After the yes** the device binds the send for one swap of exactly `swapSats` and one package of exactly
+     `amountSat + feeSat`, and calls `POST send/:id/confirm` (`sparkConfirmSend`, with the assertion while wallet-api asks for one; repeating it changes
+     nothing at wallet-api, so a lost answer is asked again, `SPARK_SEND_CREATE_ATTEMPTS` times). 410
+     `SparkRequestExpired`: the send is renewed, and what is prepared then needs a new confirmation. Stage
+     `swapping`: the sync service runs the swap as sign requests of the send (`prepareTransfer` with the `swap`
+     context, then the claim of the leaves that come back), and `send()` reads the send every second, for up to
+     `timeoutMs` (default `SPARK_SEND_PREPARE_TIMEOUT_MS`), until the package is stored or the send is final.
+  4. **The package** that follows is checked like every package (`checkSparkSend`, its sign context, its value) and
+     signed **without a second question** when its amount and fee are the confirmed ones. Any other package is
+     refused, not offered again: `SparkSwapChangedError` (code `spark-swap-changed`, with the confirmed and the new
+     amount and fee; the send is closed with `policy`).
+  5. **One swap and one package per confirmation.** A renewal of the send (it ran out during the swap, or its
+     package ran out before or after the signature) ends the yes: what is prepared next is shown and confirmed
+     again, also with the same amount and fee. A row that shows a swap to confirm again is a new question, and the
+     yes before it covers nothing of it. A swap wallet-api calls confirmed (`swap.confirmedAt`) that this session did
+     not confirm is only waited for; the device answers none of its sign requests and asks before it signs the
+     package.
+
+  A send that failed on the way carries wallet-api's `errorCode`: `sign-context`, `package-value`, `swap-cap`,
+  `swap-not-minimal`, `swap-changed`, `swap-incomplete` or `swap-interrupted`
+  (`WalletSparkSendSwapErrorCode`, `sparkSendSwapError(send)` of `@dfx.swiss/core`); `send()` answers it as
+  `{ outcome: 'failed', mayPayAgain: true }`. With `swap-interrupted` the outcome of the swap is unknown and the
+  payment was not sent; what the swap moved comes back with a later sync and is claimed in the same session ([Held
+  leaf rule](#held-leaf-rule)). The wallet state carries `claim-sign-context` while a claim had no leaf
+  data to hand over (`sparkStateSignError(state)`).
+
+- **The cap of a swap and what it costs (owner decision of 2026-12-15: the cap stays at 1 000 000 sats, with the
+  minimal-set rule):** a swap gives away whole leaves, and no leaf the payment does not need. So **a wallet whose
+  only leaf that covers a payment is worth more than 1 000 000 sats cannot make that payment** until the cap
+  changes: wallet-api ends the send `failed` with `swap-cap`, or the device refuses it with `spark-swap-too-large`.
+  Typical case: a wallet funded by one large deposit (one leaf of, say, 5 000 000 sats) that wants to pay 20 000
+  sats. An app maps both codes to one text (`SPARK_SWAP_TOO_LARGE_MESSAGE` is a ready sentence); a smaller wallet
+  balance per leaf, or a change of the cap, are the ways out, and neither is the user's to take on the confirm
+  screen.
+- **The confirmed fee is binding (owner decision Q5 of 2026-12-14):** what is signed carries exactly the amount and
+  the fee the user confirmed. The device signs only a package whose `amountSat` and `feeSat` are the ones `confirm`
+  showed. When a package has to be prepared again after the user's yes (it ran out while they decided, or on its way:
+  410 `SparkRequestExpired`) and the new one costs more, the send is rejected with `SparkFeeIncreasedError` (code
+  `spark-fee-increased`, with `confirmedFeeSat` and `feeSat`): nothing is signed for it, the user is not asked a
+  second time, and the send is closed (`POST send/:id/refusal`, `policy`). There is no cap and no tolerance: one sat
+  more is rejected. A lower fee is not signed silently either: the existing rule shows and confirms it again, and the
+  fee confirmed last is the one that binds from then on. A package the user asked for with `'renew'` is not confirmed
+  yet and is shown with whatever it costs. For Bitcoin (`BitcoinSend`) the same holds by construction: `confirm`
+  shows amount and fee read from the PSBT on this device, exactly that PSBT is signed (the signed transaction must
+  have its txid), `send()` prepares once, and a transaction that is not the one shown, dearer or cheaper, is refused
+  with `confirmed-payment-changed` before the key signs; a fee that no longer holds is a new `send()` with a new
+  review.
+- **One payment intent, one send:** every send carries a `clientRequestId` (a UUID). The caller makes it once per
+  payment intent, or the session does and reports it with the first `onProgress`; wallet-api answers the same id with
+  the same destination and amount with the same send, in whatever state it is. So a lost answer is asked again with
+  the same id (the session does that itself, `SPARK_SEND_CREATE_ATTEMPTS` times), and a `send` repeated with the id
+  after a failure or a reload takes the send up where it stands: prepared again, checked and confirmed while it is
+  unsigned, only followed once it is signed. It is never signed twice.
+- **Two ends wallet-api defines, each with its own code:**
+  - **429 on `POST send`:** creating a send takes from the budget of the destination check (60 requests per account
+    and minute for both together). The request after the last one answers 429 `DestinationRateLimited`, and `send`
+    throws `SparkSendRateLimitedError` (code `spark-send-rate-limited`, `retryable` true, wallet-api's `userMessage`
+    when it sends one, and the `clientRequestId` of the intent). wallet-api stored nothing and nothing was signed;
+    the session does not repeat the request. The same intent can be sent again a little later with the same id.
+  - **A send that is no longer stored:** wallet-api removes a send 30 days after it became final (`published`,
+    `failed`, `refused`, `expired`); a send that is not final is never removed. After that `GET send/:id` and the
+    other routes of the send answer 404 `SparkRequestNotFound`, and `readSend`, `followSend`, `renewSend` and
+    `declineSend` throw `SparkSendGoneError` (code `spark-send-gone`, `gone` the id). It is never an open payment;
+    the payment of a published send stays in `payments()`. Its `clientRequestId` is free again from then on: a
+    request with it stores a new send. So repeat a payment intent only while its send is known (an answer of this
+    session, or a row of `sends()`), never an id kept for more than 30 days.
+- **Amount in fiat:** with `amountFiat: { amount: '10.50', currency: 'chf' | 'eur' | 'usd' }` instead of `amountSats`
+  wallet-api converts once at its current price. The sats exist only when the send is prepared, so the device checks
+  the quote then (`checkSparkFiatQuote`: the send carries the fiat amount the user entered, a price of that currency,
+  and sats that are this amount at this price, rounded up; mismatch `fiat` or `rate`) and `confirm` gets
+  `amountSat`, `feeSat`, `totalSat`, `amountFiat` and `rate`. The user confirms the sats: the device signs only a
+  package with exactly the amount and fee it showed, never a total above it, and not above `maxTotalSats` when one
+  was given. An invoice with its own amount takes no fiat amount.
+- **Confirmation:** `confirm(prepared, approval)` is the confirmation of a send. It answers `true` (sign),
+  `false` (decline) or `'renew'` (ask wallet-api for a current package and confirm that one). The handler of the
+  confirming click calls `approval.approve()` first: while wallet-api asks for the passkey
+  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs only after
+  wallet-api took the assertion (stage `verifying`), see
+  [Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send).
+- **Renewal:** a package that ran out before the signature (before or while the user decided, or when the confirmation
+  arrives: 410 `SparkRequestExpired`), a send that expired unsigned, and an unsigned send that already holds the invoice (409
+  `SparkInvoiceSendOpen` with `sendId`) are renewed with `POST send/:id/renew` and go through prepare, check and
+  confirm again, at most `SPARK_SEND_MAX_RENEWALS` times (`spark-send-expired` then). Rule, once the user has
+  confirmed and the device has signed nothing yet: a renewed package with exactly the confirmed amount and fee is
+  signed without a second question (while wallet-api asks for the passkey it is confirmed again, for its own
+  passkey prompt); one with a higher fee is rejected (see "The confirmed fee is binding"); one with a lower fee or
+  another amount is shown and confirmed again.
+- **One signed package per confirmation:** a yes of the user signs one package, and a package that has left the
+  device is the only one of its `send()`. When wallet-api answers the posted signature with 410 `SparkRequestExpired`,
+  the device treats it like a lost answer: wallet-api may hold the package and may have collected the shares of its
+  refunds meanwhile, so nothing is renewed and nothing is signed again in that `send()`; the send is only followed
+  (a package that really ran out ends `expired`), and the signed mark of the payment holds. The device signs a package
+  only while a yes for that send stands (`spark-send-unconfirmed` otherwise, for example for a send declined between
+  the yes and the signature). What the user confirmed is kept in the memory of the session only: the app stores no
+  wallet data on the device. The rule holds without storage, because a confirmation is never restored, only given:
+  after a reload (a new `SparkDeviceSession`), and after `disconnect()`, a pause or a stop of the session, the device
+  knows no send, answers no signing request of any send job, and signs a package only inside a `send()` call, which
+  asks the user before every package it signs. A send signed before a reload is only followed.
+- **When nothing is renewed:** nothing is renewed once wallet-api holds a signature or may hold one
+  (the answer of the signature was lost, or it answered 410 after the signature): such a send is only followed. An invoice whose send is already signed
+  throws `SparkSendOpenError` with its `sendId`.
+- **Following:** after the signature `send` reads the send (`GET send/:id`, every second, up to
+  `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
+  `refused`, `expired` (not paid, a new payment may be made); `unknown` (wallet-api could not tell whether the payment
+  went out and settles it later: it must not be paid again); `pending` (signed, still on its way when the wait
+  ended). `readSend(id)` reads a send, `followSend(id)` follows one to its end, both for example after a reload;
+  `renewSend(id)` renews one by id. They only read or renew: a send of an earlier page load is not bound to the new
+  session, so the device still refuses sign requests of it.
+- **Open sends after a reload (owner decision of 2026-12-11: wallet-api lists open payments, the client keeps no
+  storage of its own as the source of truth):** `sends({ open? })` reads `GET sends`: the sends that are not final
+  and, without `open: true`, those that became final in the last 24 hours, newest first. `sparkSendResume(row)` of
+  `@dfx.swiss/core` names what to do with each row:
+  - `follow` (`signed`, `publishing`, `unknown`, any row with `signedAt`): `followSend(row.id)`. It is only read; it
+    is never signed, renewed, declined or paid again while it is not final.
+  - `takeUp` (`requested`, `prepared` with a `clientRequestId`): `send(sparkSendRequestOfSend(row), confirm)`. The row
+    carries everything `send()` needs: `destination`, the amount as it was entered (`amountFiat`, else `amountSats`;
+    none for an invoice without a stored amount) and `clientRequestId`, which makes wallet-api answer the same send.
+    It is prepared, checked and confirmed again like a new one. `maxTotalSats` is not stored and not needed (the
+    confirmation binds the total).
+  - `declineOnly`: an unsigned row without `clientRequestId` (a send made without one) cannot be taken up through
+    `send()`; decline it or let it expire.
+  - `declineSend(id)` closes a prepared send as refused with `user-declined` (409 `SparkRequestClosed` from
+    wallet-api for a send that is not `prepared`).
+  - **A signed send after a reload, as it is today:** the new session did not confirm it, so it is not bound to that
+    session, and a sign request the sync service still makes for it (job `send` with its id) is refused with
+    `policy`. Following only reads. The sign policy is unchanged by this; whether such a send still needs a device
+    signature after its transfer signature is a question for the sync service.
+- **History:** `payments({ offset?, limit? })` reads `GET payments`, the history list of the wallet, and answers it
+  unchanged (`WalletSparkPayments` of `@dfx.swiss/core`): `{ payments: [{ id, direction: 'in' | 'out', kind:
+'lightning' | 'spark', status: 'pending' | 'completed' | 'failed', amountSats, feeSats, time, invoice, address,
+description }] }`, newest first, every field always present (`invoice`, `address` and `description` are `null`
+  where there is none). `offset` 0 to 10000 (default 0), `limit` 1 to 100 (default 20); a page shorter than `limit`
+  is the last one. The device derives nothing from it. `paymentId` of a send and of a paid receive is the `id` of its
+  payment in this list, and the payment of a published send stays here after wallet-api removed the send itself.
+- **For a screen:** `SparkDeviceSession` implements `SparkWalletSession` of `@dfx.swiss/core`, the shape
+  `useSparkWallet` of `@dfx.swiss/react` takes; neither package imports the other.
 - **Reports:** a failed SDK load throws `SparkSdkUnavailableError` with only the kind of the cause (`causeKind`), never
   the original error. Sign request outcomes (`signRequest` event) carry id, job, method and refusal code only.
 
 ```typescript
 import { DfxApiClient } from '@dfx.swiss/core';
-import { SparkDeviceSession } from '@dfx.swiss/wallet';
+import { SparkDeviceSession, sparkNetworkOf } from '@dfx.swiss/wallet';
 
 const api = new DfxApiClient({ apiUrl }).wallet; // after WalletApiAuth login
-const { families } = await api.config();
-const spark = new SparkDeviceSession({ enabled: families.spark, api, token });
+const config = await api.config();
+// `regtestEnvs` only where a DEV or STG build runs on regtest; LOC admits regtest by default, PRD never.
+const network = sparkNetworkOf(config, { env, regtestEnvs }); // 'mainnet' | 'regtest'; throws for refused regtest
+// `accountId` and `token` are those of the WalletApiAuth login: the session proves its Spark identity for that account.
+const spark = new SparkDeviceSession({
+  enabled: config.families.spark,
+  api,
+  token,
+  accountId,
+  network,
+  env,
+  regtestEnvs,
+});
 await spark.connect(keys); // stays `stopped`/`disabled` while families.spark is false
 
 const { wallet } = await spark.state(); // balance from wallet-api's database
 const invoice = await spark.receive({ method: 'bolt11', amountSats: 1000 });
-await spark.send({ destination, amountSats: 1000, maxTotalSats: 1010 }, (prepared) =>
-  confirmOnScreen(prepared.amountSat, prepared.feeSat),
+const result = await spark.send(
+  { destination, amountFiat: { amount: '10.50', currency: 'chf' }, clientRequestId }, // or amountSats; maxTotalSats is an optional bound
+  (prepared) => confirmOnScreen(prepared.amountSat, prepared.feeSat, prepared.amountFiat, prepared.rate),
+  { onProgress: ({ stage, sendId }) => showStage(stage, sendId) },
 );
+if (!result.final) await spark.followSend(result.send.id); // `unknown` and `pending` are never paid again
 await spark.disconnect();
 ```
+
+### Claim signature rule
+
+Owner decision of 2026-12-14, binding: **the device signs only the claim message it built itself, and rejects
+everything else.** This section is the rule. Its tests are two files: `src/__tests__/spark/spark-claim-rule.test.ts`
+(the rule end to end, through the real session, policy and rule) and `src/__tests__/spark/spark-claim-payload.test.ts`
+(which requests and answers give a message at all: the shape rejections and the size limit). The operator pins have
+their own file, `spark-operators.test.ts`, and the facts about the SDK's signer are shown with the real SDK in
+`spark-real-sdk.test.ts`. The code is `SparkClaimRule` (`src/spark/device/spark-claim-rule.ts`),
+`sparkClaimSigningPayload` (`spark-claim-payload.ts`), `checkSparkClaimRequest` (`spark-operators.ts`), the
+`prepareClaim` and `signMessage` branches of `decideSignRequest` (`spark-sign-policy.ts`) and `handle` of
+`SparkDeviceSession`.
+
+**Why a rule.** `signMessage` signs given bytes with the Spark identity key (ECDSA over SHA-256). It is the one
+signer call that could sign anything: a login text, a statement, a message for another service. Breez SDK Spark 0.28.3
+needs it for exactly one thing: it ends every claim of a transfer with a signature over the signing payload of the
+claim package, which the operators check. Without that signature nothing is received.
+
+**The rule.** The device never signs a message because a sign request carries it. It reads the message for two
+things only: to compare it, byte for byte, with a message it built itself, and (before anything else, for every call
+that signs given bytes) to refuse bytes that contain the title of the identity proof.
+
+1. **Which `prepareClaim` the device answers.** Only in the job `claim`, and in a `send` this device started (the
+   leaf swap of a send ends with the claim of the leaves that come back), and only when the request
+   - has the shape of the SDK's request: a transfer id as a lower-case UUID, the sender's identity key as bytes, at
+     least one leaf with its node id, sender signature and key ciphertext as bytes (`invalid-request` otherwise);
+   - names exactly the pinned operators: the pinned number of recipients, each pinned operator once, each with its
+     pinned id, identifier and public key (`policy` otherwise), and the pinned threshold (`policy` otherwise).
+     See "Pinned operators" below for why.
+2. **The open claim.** When the device has answered such a `prepareClaim`, it builds the message of that claim
+   itself, from the request it answered and from its own answer, and keeps it as the _open claim_ of that transfer,
+   together with the job it was prepared in. There is one open claim per transfer: a new `prepareClaim` for the same
+   transfer replaces it (the older message can no longer be signed, whatever job it was prepared in). The older
+   claim is closed as soon as the newer request is decided, not only when it is answered: a `prepareClaim` the
+   device refuses, one its signer fails and one whose answer gives no message close it as well. Only a request that
+   is held back while this device is still creating the send it names is not decided yet. The claim is opened after
+   the signer has answered and is still the session's: an answer that arrives after the signer was closed opens
+   nothing.
+3. **Which `signMessage` the device signs.** Only when all of this holds:
+   - its bytes are the open claim of a transfer: equal in every byte and in length, nothing before, between or
+     after (`policy` otherwise);
+   - it comes in the job the claim was prepared in: `claim`, which has no reference, or the same send, `send` with
+     the id of that send, which must be a send of this device. Another kind of job, a send of another device and a
+     claim prepared in another job are refused with `policy`; a job reference that does not fit its job (`claim` with
+     a reference, `send` without one) with `invalid-request`;
+   - the call has exactly one argument (`invalid-request` otherwise), and it is bytes (`policy` otherwise).
+4. **Once.** The open claim is used up before the signer is called. The same message again is refused, also when the
+   signer failed or the answer with the signature did not reach wallet-api. A new signature needs a new
+   `prepareClaim` answered by the device. That is also what the SDK does: it tries a failed claim again up to five
+   times, and every attempt prepares the claim and asks for its signature anew (`claim_transfer_with_retries` and
+   `prepare_claim_package` in `crates/spark/src/services/transfer.rs` of the SDK, tag 0.28.3, commit `a2732768`), so a
+   transfer whose message was signed can be prepared and signed again; what cannot happen is two signed messages
+   from one prepared claim, or a signature for a message that a newer one replaced.
+5. **Open claims end with their signer and their session.** They live in the session object, and the session
+   starts with a new, empty rule whenever it closes its signer (`disconnect`; `connect`, which disconnects first,
+   also with another key ring on the same object; a pause while the page is hidden or offline; a stop) and whenever
+   a round failed and the session is announced again with the signer kept. A claim prepared with one signer, key
+   ring or announced session is never signed with another.
+
+**What is not checked, and cannot be.** The transfer id and the leaves of a `prepareClaim` are the server's word. The
+device talks to no operator, so it knows no transfer before it is asked to claim it and cannot tell a real transfer
+id from another one; "the claim message the device built itself" therefore means a message for the transfer the
+server named. What bounds a wrong one: a leaf key is usable only if its ciphertext was encrypted to this wallet's
+identity key (the signer decrypts it with that key), the shares of its tweak go to the pinned operators only, and the
+signature is over a message that names that transfer id and those packages and nothing else. The sender's signature
+of a leaf is not checked by the SDK's signer either.
+
+**Pinned operators.** `prepareClaim`, `prepareTransfer` and `prepareLightningReceive` take `operatorRecipients`
+(`{ id, identifier, publicKey }` per operator) and a `threshold` from their request. The signer of SDK 0.28.3 splits a
+secret with that threshold (the key tweak of each leaf, or the preimage of a Lightning receive) and encrypts one
+share to each public key it is given. It checks none of it: any keys, any number of recipients and any threshold are
+answered, which `spark-real-sdk.test.ts` shows with the real signer (a key made up in the test decrypts the package of
+a claim). In the SDK the values come from its own configuration; on the device they arrive from the server. So the
+device pins the operator set per network, `SPARK_NETWORKS[network].operators` (`{ threshold, operators: [{ id,
+identifier, identityPublicKey }] }`), read from `defaultConfig(network).sparkConfig` of SDK 0.28.3 and compared with
+the installed SDK by the same test: three operators with threshold 2, the same for mainnet and regtest. All three
+calls are answered only for exactly that set and threshold (`checkSparkOperatorRecipients`), as sign requests and for
+the transfer the device signs for its own send (`checkSparkSend`, mismatch `operators`). No server can name other
+operators: a network whose operators are not the pinned ones (a local one of its own) gets no claim, transfer or
+Lightning receive signed.
+
+**The message**, every field in order; every length is 8 bytes, big-endian:
+
+| #   | Field              | Bytes       | Source                                                                                                                 |
+| --- | ------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1   | tag                | 32          | constant: SHA-256 of the words `spark`, `claim`, `signing payload`, each with its length before it (`2c808446…b808de`) |
+| 2   | tag                | 32          | the same constant again                                                                                                |
+| 3   | length of field 4  | 8           | 16                                                                                                                     |
+| 4   | transfer id        | 16          | `transferId` of the `prepareClaim` request the device answered, a lower-case UUID, as its 16 bytes                     |
+| 5   | length of field 6  | 8           | 8                                                                                                                      |
+| 6   | operator count     | 8           | number of `operatorPackages` in the device's own answer (at least 1)                                                   |
+|     |                    |             | then fields 7 to 10 once per operator, sorted by field 8                                                               |
+| 7   | length of field 8  | 8           | 64                                                                                                                     |
+| 8   | operator id        | 64          | `operatorIdentifier.bytes` of the answer (32 bytes, each operator once) as lower-case hex text                         |
+| 9   | length of field 10 | 8           | length of the package                                                                                                  |
+| 10  | encrypted package  | as answered | `encryptedPackage` of the answer                                                                                       |
+
+A request or answer of another shape (no UUID, no package, an identifier that is not 32 bytes, an operator twice,
+values that are no bytes) gives no message and opens no claim; `spark-claim-payload.test.ts` pins each of them. So
+does an answer whose message would be longer than 512 KiB (`SPARK_MAX_ANSWER_BYTES`), counted over the whole message
+(tags, transfer id, count, and per operator its identifier, the lengths and the package), as the proxy signer of the
+sync service counts it: that is the limit wallet-api stores an answer up to, so packages beyond it never reached
+wallet-api and no claim for them needs a signature. The message carries no amount and no network of its own: the amount of a claim is in its leaves, and other
+leaves give other packages (field 10); open claims belong to one session, which has one network and one signer. At
+most `SPARK_MAX_OPEN_CLAIMS` (16) transfers have an open claim; beyond that the one prepared longest ago is dropped
+and then never signed (preparing a transfer again makes it the newest). The proxy signer of wallet-api's sync service
+keeps the same number. A `prepareClaim` whose answer wallet-api did not take (413) opens none.
+
+**The tests** (`spark-claim-rule.test.ts`) run the real session, policy and rule; only wallet-api and the SDK's signer
+are fakes, and the expected message is built in the test with Node's own primitives. They cover: the message of a
+real claim recorded from SDK 0.28.3; every field changed in turn, left out, or with another length; another transfer
+id; another amount (the packages of other leaves); operators in another order, one missing, one more; an extra field,
+a trailing byte, the message twice, every proper prefix of the message and the message with more bytes after it; a
+second use; the message of another claim; the claim of one job in another job, of one send in another send, in a
+send of another device and in the jobs `session` and `receive`; a transfer prepared again (the older message), many
+times, and across jobs; a `prepareClaim` with another operator key, identifier, id, count or threshold, or of another
+shape; a reconnect, a second key ring on the same session object, a pause and a failed round; another session and
+another network.
+
+Each test must fail when the rule is loosened, not only when it is removed. Measured on this code (six test files:
+`spark-claim-rule`, `spark-claim-payload`, `spark-operators`, `spark-sign-policy`, `spark-device-session-too-large` and
+`spark-real-sdk`, 519 tests; red tests per loosened version, each applied alone):
+
+| Loosened version                                                                                | Red tests    |
+| ----------------------------------------------------------------------------------------------- | ------------ |
+| compare only a prefix: the message is the start of an open claim                                | 5            |
+| compare only a prefix: the message starts with an open claim                                    | 4            |
+| compare only the first 80 bytes (tags and transfer id)                                          | 25           |
+| skip a field of the built message: second tag / transfer id / operator count                    | 50 / 51 / 50 |
+| skip a field: operator ids / encrypted packages / length prefixes                               | 51 / 51 / 51 |
+| do not sort the operators                                                                       | 2            |
+| allow reuse: the session does not use the claim up / using up does nothing                      | 5 / 6        |
+| allow reuse: the claim is used up only after the signer answered                                | 1            |
+| accept any job: the rule does not compare the job / compares only its kind                      | 5 / 1        |
+| accept any job: the policy does not check the kind of job / does not bind the job               | 6 / 6        |
+| accept any job: all three checks of the job removed together                                    | 21           |
+| open a claim in any job                                                                         | 1            |
+| accept every `signMessage`                                                                      | 74           |
+| open a claim for a `prepareClaim` the device refused                                            | 14           |
+| operators: do not compare the public key / the identifier / the id                              | 14 / 2 / 3   |
+| operators: do not compare the number of recipients                                              | 3            |
+| operators: do not compare the threshold                                                         | 18           |
+| operators: do not check them for `prepareClaim` / `prepareTransfer` / `prepareLightningReceive` | 27 / 6 / 4   |
+| operators: do not check them for the transfer of the device's own send                          | 5            |
+| operators: take a server's set outside a local build / on mainnet                               | 6 / 2        |
+| claim request: do not check its shape (transfer id, sender, leaves)                             | 16           |
+| keep open claims when the signer is closed / when a round failed                                | 3 / 1        |
+| one per transfer: keep the older message open next to the newer one                             | 7            |
+| one per transfer: do not close the open claim first when the transfer is prepared again         | 3            |
+| bound: do not drop the oldest claim / keep 50 instead of 16                                     | 2 / 1        |
+| size: build a message for packages beyond 512 KiB                                               | 2            |
+
+No loosened version passes all tests.
+
+### Login challenge rule
+
+**The device signs with `signAuthenticationChallenge` only a login challenge of a Spark operator or of the SSP, in
+its one encoding, issued to the identity key of its own session, with a timestamp of now. Everything else is refused
+with `policy`.** The code is `sparkLoginChallengeRefusal` (`src/spark/device/spark-login-challenge.ts`) and the
+`signAuthenticationChallenge` branch of `decideSignRequest`; the tests are
+`src/__tests__/spark/spark-login-challenge.test.ts`, and `spark-real-sdk.test.ts` for the real signer.
+
+**Why a rule.** `signAuthenticationChallenge` signs the bytes it is given with the Spark identity key, ECDSA over
+SHA-256: the scheme of `signMessage` and of the identity proof. Whoever chooses the bytes chooses what the identity
+key signs, and a sign request comes from the server. Breez SDK Spark 0.28.3 calls it in exactly two places:
+
+- **Login at a Spark operator** (`crates/spark/src/operator/rpc/auth.rs` of the SDK): the SDK asks `get_challenge`
+  and signs the protobuf encoding of `protected_challenge.challenge`, the message `spark_authn.Challenge`
+  (`protos/spark_authn.proto` of buildonspark/spark, commit `467d3893`). The operator verifies the signature over
+  `proto.Marshal` of the same message and refuses another version and a challenge older than its timeout
+  (`spark/so/grpc/spark_authn_server.go`).
+- **Login at the service provider** (`crates/spark/src/ssp/auth.rs`): the SDK signs the bytes of the SSP's
+  `protected_challenge` as they came, the message `ssp_authn.ProtectedChallenge`
+  (`crates/spark/protos/ssp/ssp_authn.proto` of the SDK).
+
+**The two forms.** Numbers are protobuf varints in their shortest form; `T` is the timestamp, 5 bytes today.
+
+An operator challenge, 72 bytes plus `T`:
+
+| Bytes (hex)  | Field           | Value                                                             |
+| ------------ | --------------- | ----------------------------------------------------------------- |
+| `08 01`      | 1, `version`    | the number 1                                                      |
+| `10` `T`     | 2, `timestamp`  | Unix time in seconds, at most 300 seconds from the device's clock |
+| `1a 20` + 32 | 3, `nonce`      | 32 bytes of the operator's choice                                 |
+| `22 21` + 33 | 4, `public_key` | the identity public key of this session, compressed, 33 bytes     |
+
+An SSP challenge, 113 bytes plus `T`:
+
+| Bytes (hex)     | Field                         | Value                                                             |
+| --------------- | ----------------------------- | ----------------------------------------------------------------- |
+| `08 01`         | 1, `version`                  | the number 1                                                      |
+| `52` `L`        | 10, `challenge`               | `L`, one byte: the length of the next four rows (74 plus `T`)     |
+| `08 01`         | 1, `version` of the challenge | the number 1                                                      |
+| `50` `T`        | 10, `timestamp`               | Unix time in seconds, at most 300 seconds from the device's clock |
+| `a2 01 20` + 32 | 20, `nonce`                   | 32 bytes of the SSP's choice                                      |
+| `f2 01 21` + 33 | 30, `public_key`              | the identity public key of this session, compressed, 33 bytes     |
+| `a2 01 20` + 32 | 20, `server_hmac`             | 32 bytes of the SSP's choice (its HMAC over the challenge)        |
+
+The fields come in exactly this order, each once, with nothing before, between or after them. Refused: another
+field, order, version or length, a number that is not in its shortest form or is zero, a public key that is not
+compressed, a missing or an extra byte (reason `login-challenge`); a challenge issued to another public key than
+the one of this session's signer, compared as its 33 bytes (`login-identity`); a timestamp more than
+`SPARK_LOGIN_CHALLENGE_MAX_SKEW_SECONDS` (300) from the device's clock, earlier or later (`login-stale`); any
+challenge in another job than `session` (`wrong-job`). The refusal code of all of them is `policy`. The parser is
+written out in this package, without a protobuf library, and accepts the same bytes as the proxy signer of
+wallet-api's sync service (`src/sync/spark/login-challenge.ts` there), which applies the rule before it writes a
+sign request; both are tested against the same captured challenges.
+
+**The window.** The operators accept a challenge for 60 seconds, and the proxy signer forwards one only within 120
+seconds of its own clock. Both judge by clocks that are kept right; the clock of the device is the user's. A device
+that refuses a login for its own wrong clock has no Spark at all, so the device allows five minutes either way, the
+usual allowance for a client clock. The window is not what makes a signed challenge harmless (an operator refuses an
+old one itself, and the form below does that work); it removes the server's choice of the timestamp bytes beyond
+these seconds and refuses a challenge kept from another day. A device whose clock is off by more than five minutes
+refuses every login until the clock is set.
+
+**Why such bytes are nothing else.** In a challenge the device signs, a server chooses the nonce, 32 bytes, in the
+SSP form the HMAC, 32 more, and the second within the window. Every other bit is fixed by the form, the identity key
+and the clock (`spark-login-challenge.test.ts` changes every bit of both forms in turn). The bytes begin with `08 01`
+and name the wallet's own key, and so they are none of the other messages a Spark identity key signs or a service
+verifies:
+
+| Message                                  | Begins with                                 | Length                   | A challenge (77 or 118 bytes, begins `08 01`) |
+| ---------------------------------------- | ------------------------------------------- | ------------------------ | --------------------------------------------- |
+| claim message (Claim signature rule)     | the 32-byte tag `2c 80 84 46 …`, twice      | at least 184 bytes       | other first byte, shorter                     |
+| identity proof                           | the text `DFX wallet: prove Spark identity` | text                     | other first byte; `08` and `01` are no text   |
+| LNURL statement of a Breez LNURL server  | `breez-lnurl:`, or a name, `transfer:`, …   | text                     | other first byte; `08` and `01` are no text   |
+| DFX login text                           | `By_signing_this_message,…` or `[env]_By_…` | text                     | other first byte; `08` and `01` are no text   |
+| transfer payload (leaf id, transfer id…) | the text of a UUID (hex digits)             | 72 bytes plus ciphertext | other first byte                              |
+
+A signed challenge opens a session of this wallet at the operator or the SSP that issued it and nothing else; such a
+session moves no funds without the transfer signatures the other rules guard. What the device cannot check is who
+issued a challenge: the HMAC is the issuer's own, and the nonce is random.
+
+**The tests.** `spark-login-challenge.test.ts` runs the policy and, for the inputs a review got signed before this
+rule, the real session: a claim message forged for a made-up transfer, an LNURL registration, a DFX login text, a
+legacy `transfer:` text and bytes shaped like a transfer payload are refused and the signer is not called. The
+fixture `src/__tests__/fixtures/spark-login-challenge.json` holds what SDK 0.28.3 asked its signer to sign at one
+login on the hosted Spark regtest (three operators and the SSP; a fresh wallet without funds) and the two SSP
+challenges the SDK pins in its source; each is accepted for the identity it was issued to at its time, and refused
+for another identity or another time. Every field of both forms is changed, left out, doubled, moved, given another
+length or a longer encoding; a field, a byte before and a byte after are added; every proper prefix is tried.
+`spark-real-sdk.test.ts` lets the real signer sign an accepted challenge and verifies the signature with
+`@noble/curves`.
+
+### FROST rule
+
+**The device gives a FROST share (`signFrost`) only for a hash it computed itself in the same job, each hash once,
+and never in the job `session`. `signLeafRefundSpend` is refused.** Everything else is refused with `policy` (deny
+by default). The code is `spark-refund-tx.ts` (the transactions and their hashes), `sparkExpectedSighashes` and
+`SparkSighashRule` (`src/spark/device/spark-sighash-rule.ts`), the `signFrost` branch of `decideSignRequest`, and
+`handle`, `send`, `packageRefunds` and `requestRefunds` of `SparkDeviceSession`; the tests are
+`src/__tests__/spark/spark-refund-tx.test.ts`, `spark-sighash-rule.test.ts`,
+`spark-dishonest-server-sighash.test.ts` and, for the leaf swap, `spark-device-session-swap.test.ts` and
+`spark-dishonest-server-swap.test.ts`.
+
+**Why a rule.** A FROST job carries 32 bytes to sign, the key to sign with and no transaction. A device that signs
+the bytes because a request names them signs whatever the sync service asks for: the refund of a leaf to a key of
+the server, or the HTLC of a Lightning payment for an invoice the user never saw. So the device does not take the
+hash from the request. It builds the transaction behind it itself and signs only on equality of all 32 bytes.
+
+**What the device builds.** Every FROST job of SDK 0.28.3 that moves a leaf signs the BIP341 signature hash
+(key path, `SIGHASH_DEFAULT`) of a refund transaction: version 3, one input (output 0 of the leaf's node
+transaction, or of its direct transaction), one output plus, for the cpfp variant, the pay-to-anchor output. The
+device rebuilds each of them byte for byte as the SDK does (`create_refund_txs`, `create_lightning_htlc_refund_txs`,
+`sighash_from_tx`; `crates/spark/src/utils/transactions.rs`, `utils/htlc_transactions.rs`, `core/constants.rs`,
+`bitcoin/service.rs` at tag 0.28.3, commit `a2732768`), in the three variants the SDK signs:
+
+| Variant          | Spends                             | Sequence            | Pays                                  |
+| ---------------- | ---------------------------------- | ------------------- | ------------------------------------- |
+| `cpfp`           | output 0 of the node transaction   | the cpfp sequence   | the whole value, and the anchor       |
+| `direct`         | output 0 of the direct transaction | the direct sequence | the value less 955 sats (if above it) |
+| `directFromCpfp` | output 0 of the node transaction   | the direct sequence | the value less 955 sats (if above it) |
+
+The sequences count from the sequence of the leaf's refund as it is: a transfer goes one step of 100 blocks down
+(direct: 50 blocks above), a Lightning payment 70 and 85 blocks above that step, a claim keeps the step it stands
+on. `fixtures/spark-refund-vectors.json` holds transactions and hashes recorded from the SDK's own builders at tag
+0.28.3 (plain and HTLC refunds, all three variants, mainnet and regtest, with and without a direct transaction,
+values at the fee boundary, and 88 sequences); `spark-refund-tx.test.ts` compares every byte. The generator is an
+external test module, not part of this package and not run in CI: appended to `crates/spark/src/utils/transactions.rs`
+of the SDK at that tag, it is kept on the branch `test/spark-mutation-sets-and-kat-generators` of this repository; the
+fixture's `provenance` names the commit and the commands.
+
+**Where the data comes from: the sign context.** The device needs the bytes of each leaf, and the sync service
+hands them over (`WalletSparkSignContext` of `@dfx.swiss/core`, read strictly with `decodeWalletSparkSignContext`:
+one shape, nothing corrected, nothing ignored):
+
+| Field            | Type                            | Source (the `TreeNode` of the leaf in the SDK)             |
+| ---------------- | ------------------------------- | ---------------------------------------------------------- |
+| `purpose`        | `'send'`, `'swap'` or `'claim'` | which request the context belongs to                       |
+| `leaves[]`       | 1 to 48 entries, each leaf once | the leaves the request names, no other                     |
+| `leafId`         | string                          | `id`: the id the signing key is derived from               |
+| `nodeTx`         | lower-case hex                  | `node_tx`, raw                                             |
+| `directTx`       | lower-case hex, optional        | `direct_tx`, raw; absent for a leaf without one            |
+| `refundSequence` | unsigned 32-bit number          | `refund_tx.input[0].sequence`, as it is before the request |
+| `verifyingKey`   | lower-case hex, 33 bytes        | `verifying_public_key`                                     |
+
+It travels as `signContext` of a send (purpose `send`, with the package), and as `request.context` of a
+`prepareTransfer` (purpose `swap`) and of a `prepareClaim` (purpose `claim`) sign request, next to `args`. A
+`signFrost` request carries none, with one exception: the renewal of leaves, whose context (purpose `renew`,
+`WalletSparkRenewContext`) travels on the `signFrost` request itself ([Renewal rule](#renewal-rule)). Without a
+context the device can read, it does not sign: it fails closed.
+
+The device trusts none of it. Each node and direct transaction must have exactly one input and pay the taproot
+script of the leaf's verifying key (so the verifying key of a FROST job is the key of the output its hash spends).
+Nothing proves that the bytes are those of a real leaf, and nothing has to: the hash commits to the outpoint, to the
+value and to the script of the spent output, so a share over a hash built from false data fits no existing output.
+The value the device reads from the bytes it hashed is the value that moves, or nothing moves.
+
+The value rules read the value of the node transaction, and the direct refund spends the direct transaction. So the
+direct transaction must be the twin of the node transaction, as the SDK builds both (`create_node_txs`): it spends
+the same outpoint (txid and vout) as the node transaction, and its output 0 pays the node transaction's value less
+the fee of a direct transaction (`maybe_apply_fee`, "The fee" under [Renewal rule](#renewal-rule)); otherwise the
+request is refused with `direct-tx` (`checkSparkDirectTx`). Without this a sync service could name a made-up node
+transaction worth exactly what the user confirmed next to the real direct transaction of a much larger leaf, and
+the device would sign the direct refund of that leaf, past the value rule, the cap and the minimal set of a swap.
+Every pair of node and direct transaction in the SDK's vectors is such a twin, and both spend one output, so only one
+of them can confirm and the direct one is worth no more. The renewal applies the same check to the leaf it renews.
+`spark-dishonest-server-direct-tx.test.ts` runs it against a dishonest sync service, with the real SDK's signer.
+
+Each leaf of a `prepareTransfer` (the package of a send, a leaf swap) names two ids: `nodeId`, the leaf whose key
+the signer tweaks away to the receiver, and `signingKey.derivedFrom`, the id the key it is held under is derived
+from, by which the device finds the leaf's data in the context and checks its value and its refunds. Both must be the
+same id (`sparkTransferLeafKeysBound`), otherwise the request is refused with `leaf-key`: a leaf whose ids differ
+would give away another leaf than the one the device checked. SDK 0.28.3 sends and swaps only leaves held under the
+key of their own node id (`leaves_to_send` and `with_node_id_keys`, `crates/spark`), so no honest transfer is refused.
+
+**What the refunds pay, and when the device expects them.** The output script is never taken from a request:
+
+| The device                                                                                     | Refunds it builds, per leaf                                                                                                                                                             | Further checks                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| signs the package of a send to a Spark address, after the user's yes                           | pay the identity key inside the confirmed address                                                                                                                                       | the leaves of the context are exactly those of the package; their values add up to exactly `amountSat + feeSat`                                                         |
+| signs the package of a Lightning send, after the user's yes                                    | pay the HTLC of the payment hash the device decodes from the confirmed invoice: the pinned SSP takes it with the preimage, the wallet's own identity key gets it back after 2160 blocks | the same; an invoice without exactly one payment hash is not paid                                                                                                       |
+| answers a `prepareTransfer` sign request: a leaf swap inside a send the user confirmed with it | pay the pinned SSP; only the cpfp refund may be signed with an adaptor                                                                                                                  | once per confirmation; the leaves are worth exactly the swap value the user confirmed; no leaf the confirmed total does not need; at most `SPARK_SWAP_MAX_SATS` (below) |
+| answers a `prepareClaim` sign request (jobs `claim`, confirmed `send`)                         | pay the wallet's own key of the leaf, which the signer derives from the leaf id (`getPublicKeyForLeaf`)                                                                                 | the leaves of the context are exactly those of the claim; [Held leaf rule](#held-leaf-rule)                                                                             |
+
+The hashes of these refunds are the expected set of the job (`claim`, or `send` with the id of that send). `signFrost`
+answers a call only when every job of it names a leaf, a hash and a verifying key of one entry of that set, with an
+adaptor only where the entry allows one, and no entry twice. One job that is not expected refuses the call. The
+entries are used up before the signer is called: each hash is signed once.
+
+- Hashes count from the moment the signer has answered the request that named the leaves (for a package: signed
+  it). A request the device refused, one its signer failed and one whose answer wallet-api did not take (413) expect
+  nothing.
+- The hashes of sign requests end with the signer and with the announced session. The hashes of a package come from
+  the user's confirmation and stay while the send is bound: until the signer is freed, the send is declined or its
+  package ran out.
+- A `receive` job names no leaf: nothing is signed for a leaf in it.
+- Bounds: `SPARK_MAX_JOB_SIGHASHES` (4096) hashes per job and `SPARK_MAX_SIGHASH_JOBS` (64) jobs; beyond them the
+  oldest is dropped and then refused.
+
+**The leaf swap.** When the wallet has no leaves of the right values, the SDK swaps leaves with the SSP
+(`swap_leaves`, `crates/spark/src/services/swap.rs`): it transfers leaves to the SSP, which transfers leaves of the
+same total back. The device answers the `prepareTransfer` of a swap only in the job of a send the user confirmed
+together with its swap ("A send that needs a leaf swap" above), once per yes, to the pinned SSP and the pinned
+operators, and only when
+
+- the yes named a swap: a send the user confirmed as a package gets none (`swap-unconfirmed`),
+- the leaves are worth exactly the value the confirmation showed, by the node transactions whose hashes the device
+  signs: one sat more or less is another swap (`swap-value`),
+- no leaf is given away that the confirmed total (`amountSat + feeSat`) does not need: without its smallest leaf
+  the others do not reach that total (`swap-not-minimal`), and
+- the leaves are worth at most `SPARK_SWAP_MAX_SATS` (1 000 000 sats) together (`swap-cap`; a larger value is not
+  even shown to the user).
+
+Nothing lets the device, or the operators, enforce that the SSP returns the full value, so what the swap gives away
+is what a dishonest sync service and a dishonest SSP can take together inside a confirmed send. The rules bound it,
+and the user has seen and confirmed that value. A swap the device refused uses the confirmation not up; one its
+signer was asked for does, whatever became of it. No other job moves leaves away: a `prepareTransfer` in the jobs `session`, `claim` and `receive` is refused
+(`wrong-job`), so the SDK's leaf optimization outside a payment gets no signature.
+
+**What this refuses in real flows of SDK 0.28.3.**
+
+- **A leaf swap before the user's yes, or one the yes did not name.** A sync service that swaps while it prepares
+  a send gets no signature; the swap has to follow the confirmation of the send with its value (wallet-api stores
+  such a send without a package and swaps after `POST send/:id/confirm`).
+- **A swap of another value than the one shown.** A sync service whose leaves changed between the prepared send and
+  the swap gets no signature for the new swap; wallet-api ends such a send with `swap-changed` itself.
+- **A send that needs a swap of more than 1 000 000 sats, or whose swap gives away a leaf it does not need.** The
+  first is the wallet whose only fitting leaf is larger than the cap: it cannot pay until the cap changes ("The cap
+  of a swap and what it costs" above).
+- **A second swap in one send.** When the leaves still do not add up after the one swap of a confirmation, the send
+  fails (`swap-incomplete`); a new payment asks again.
+- **A timelock renewal the device cannot rebuild.** The SDK renews a leaf whose refund timelock runs low, or which
+  came back from a failed Lightning payment (`timelock_manager.rs`), with `signFrost` jobs over new node
+  transactions and refunds. The device signs the four kinds of SDK 0.28.3 under the
+  [Renewal rule](#renewal-rule); a renewal without its context, of another kind or shape, or in a send the user has
+  not confirmed is refused, and such a leaf stays unspendable (not lost) until it is renewed. The list is in that
+  section ("What stays refused").
+- **The refund fee ladder** (`sign_refund_ladder`): `signLeafRefundSpend` is refused; the SDK keeps the anchored
+  refund then. The ladder of a renewed direct node transaction stays off as well ([Renewal rule](#renewal-rule)).
+- **An update of the SDK or of the operators that changes a refund by one byte.** The device then computes other
+  hashes and refuses every share: it fails closed, and the vectors show it before a release.
+
+### Renewal rule
+
+Owner decision D of 2026-12-15, binding: **the device signs the renewal of a leaf only when it has itself built
+every transaction of it, with the builder of the refund hashes, and each of them stays with the wallet's own key: no
+other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. Each hash is signed
+once. No confirmation of the user is needed. Everything else stays refused.** The code is `buildSparkRenewal` and
+`sparkRenewalSighashes` (`src/spark/device/spark-renewal.ts`), `buildSparkNodeTxs` (`spark-refund-tx.ts`),
+`decodeWalletSparkRenewContext` of `@dfx.swiss/core`, and `handle` and `renewalHashes` of `SparkDeviceSession`; the
+tests are `src/__tests__/spark/spark-renewal.test.ts` (every byte against the SDK), `spark-renewal-rule.test.ts` and
+`spark-dishonest-server-renewal.test.ts`.
+
+**Why a rule.** Breez SDK Spark 0.28.3 renews a leaf whose refund timelock is at or below 100 blocks, and every leaf
+that came back from a failed Lightning payment (status `Returned`; `TreeNode::needs_renewal`). Until then the leaf is
+unspendable. A renewal makes no `prepareTransfer` and no `prepareClaim`: it is one `signFrost` call per leaf over
+new node transactions and new refunds (`crates/spark/src/services/timelock_manager.rs`, tag 0.28.3, commit
+`a2732768`). A FROST job carries 32 bytes and no transaction, so the device does here what it does for a refund: it
+builds the transactions itself and signs on equality only.
+
+**The four kinds.** The SDK takes one of four arms for a leaf (`RenewalArm::for_leaf`); the device builds all four:
+
+| Kind (`renew_leaf` job)                 | When the SDK takes it                                     | Transactions, each one FROST job, in the SDK's order                                                                                                                              |
+| --------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refund` (`RenewRefundTimelock`)        | the default: the node transaction's timelock is above 100 | node and direct node on output 0 of the parent, one step of 100 blocks lower (direct: 50 above); cpfp, direct and direct-from-cpfp refund on them at 2000 and 2050                |
+| `node` (`RenewNodeTimelock`)            | the node transaction's timelock is 1 to 100               | split node and direct split node on output 0 of the parent at 0 and 50; node and direct node on the split node at 2000 and 2050; the three refunds on them at 2000 and 2050       |
+| `zero` (`RenewNodeZeroTimelock`)        | the node transaction's timelock is 0                      | node and direct node on output 0 of the leaf's own node transaction at 0 and 50; cpfp and direct-from-cpfp refund on the node at 2000 and 2050 (the SDK signs no direct refund)   |
+| `decrement` (`DecrementRefundTimelock`) | a returned leaf whose refund timelock is above 300        | no node transaction; the refunds the leaf has, on its node and direct transaction as they are, at the step of 100 blocks at or below one step lower (direct: 50 above), flag kept |
+
+Every node transaction spends output 0 of the transaction it builds on and pays **the script of that output**, the
+taproot script of the leaf's verifying key; a cpfp transaction pays the whole value and carries the anchor, a direct
+one pays the value less the fee. Every refund pays **the wallet's own key of the leaf**: the taproot script of the
+public key the device's own signer derives for the leaf id (`getPublicKeyForLeaf`). No field of a request names that
+key. `fixtures/spark-renewal-vectors.json` holds 35 leaves with the arm the SDK took for each and every transaction
+and hash of its renewal, recorded from the SDK's own builders at tag 0.28.3 (an external test module, not part of
+this package and not run in CI, kept on the branch `test/spark-mutation-sets-and-kat-generators` of this repository and
+appended to `timelock_manager.rs`: `RenewalArm::for_leaf`, `decrement_refund_signing_jobs`, and the builder calls of
+`renew_refund`, `renew_node` and `renew_zero_timelock` in their order; the fixture's `provenance` names the commit);
+`spark-renewal.test.ts` compares every byte.
+
+**The fee.** A direct transaction leaves 955 sats to the miner: `DEFAULT_FEE_SATS`, which is `ESTIMATED_TX_SIZE`
+(191) times `DEFAULT_FEE_RATE` (5) in `crates/spark/src/utils/transactions.rs`. `maybe_apply_fee` takes it off only
+when the value is above 955 sats, else the direct transaction pays the whole value. It applies to the direct node,
+the direct split node, the direct refund and the direct-from-cpfp refund, once each (a direct refund on a direct
+node pays 1910 sats less than the leaf is worth), and never to a cpfp transaction. `SPARK_DIRECT_FEE_SATS` pins it.
+No other value leaves a renewal.
+
+**The context.** A renewal has no request of its own that names its leaves, so the sync service hands the data over
+on the `signFrost` sign request: `request.context` next to `request.args`
+(`WalletSparkRenewContext` of `@dfx.swiss/core`, read strictly with `decodeWalletSparkRenewContext`). A `signFrost`
+request with a context is a renewal and nothing else; one without is judged by the [FROST rule](#frost-rule).
+
+| Field            | Type                                          | Source (the `TreeNode` of the leaf in the SDK, before the renewal)                                         |
+| ---------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `purpose`        | `'renew'`                                     | fixed                                                                                                      |
+| `leaves[]`       | 1 to 48 entries, each leaf once               | the leaves whose FROST jobs the request carries                                                            |
+| `leafId`         | string                                        | the id the signing key is derived from (`LeafSigningKey.derived_from`): `derivation.leafId.id` of the jobs |
+| `kind`           | `'refund'`, `'node'`, `'zero'`, `'decrement'` | `RenewalArm::for_leaf(leaf)`                                                                               |
+| `nodeTx`         | lower-case hex                                | `node_tx`, raw                                                                                             |
+| `directTx`       | lower-case hex, optional                      | `direct_tx`, raw; absent for a leaf without one                                                            |
+| `refundSequence` | unsigned 32-bit number                        | `refund_tx.input[0].sequence`                                                                              |
+| `verifyingKey`   | lower-case hex, 33 bytes                      | `verifying_public_key`                                                                                     |
+| `parentNodeTx`   | lower-case hex; for `refund` and `node` only  | `node_tx` of the node `parent_node_id` names, raw; absent for `zero` and `decrement`                       |
+
+**What the device checks before it signs one hash**, from the bytes alone (`SparkSighashError` otherwise; the
+request is refused with `policy`):
+
+- the context is readable: one shape, nothing corrected, nothing ignored (`context`);
+- the leaf's node transaction, and its direct transaction when one is named, has exactly one input and pays the
+  taproot script of the verifying key (`transaction`, `leaf-script`), and the direct transaction is the twin of the
+  node transaction: the same outpoint, the node's value less the fee (`direct-tx`);
+- for `refund` and `node`: the parent's node transaction has one input, its output 0 pays that same script
+  (`leaf-script`), the leaf's node transaction spends exactly that output (`renew-parent`), and both are worth the
+  same, so the renewed leaf keeps its value (`renew-value`);
+- the timelocks are Spark sequences, the low 16 bits with or without the Spark flag (`sequence`), and the kind is
+  the one the SDK takes for them (`renew-kind`). So a node transaction's timelock only moves as the SDK moves it:
+  one step of 100 blocks down, never below 1 that way; to 0 on a split node; or back to 2000 on a new node above
+  one at 0. A refund is reset to 2000, or, in a decrement, goes down to the next step, never below 200;
+- its own signer answers a public key for the leaf (`renew-own-key`);
+- every FROST job of the request is the hash of one of the transactions the device built, for the leaf id the key
+  is derived from and for the leaf's verifying key, without an adaptor, no hash twice (`renew-hash`), and none the
+  device's signer has signed five times already (`renew-replay`; "A bounded repeat" below);
+- the request comes in a sync (job `claim`) or in the job of a send this device started or took up (`renew-job`;
+  a receive and the session job get none). In a send it is answered also before the user's confirmation, the one
+  request besides the public keys that is: SDK 0.28.3 renews the leaves it selects for a package while it prepares
+  it (`select_leaves_for_package`, `renew_leaves_timelocks`), before the user sees the package, and a renewal moves
+  nothing. Refused there, the send could not be prepared at all once a leaf of it was due (a leaf passed on 18 times,
+  whose refund timelock is 100, is renewed with the kind `zero` in the next send).
+
+**Live vectors.** `spark-renewal-live-vectors.json` holds renewals the SDK made on a local Spark network (the
+Full-Stack harness's operators and SSP; the SDK as wallet-api runs it, npm `@breeztech/breez-sdk-spark` 0.28.3 with a
+remote signer): two wallets passed one leaf of 4,096 sats back and forth, and after 18 and after 37 transfers the
+receiving wallet renewed it with the kind `zero`, once without and once with a direct transaction. Each vector holds
+the leaf as the wallet held it, the wallet's own public key of the leaf, the four hashes the SDK asked its signer for
+and the transactions the SDK stored afterwards; `spark-renewal.test.ts` builds them all byte for byte. The kinds
+`refund`, `node` and `decrement` did not occur there and have no live vector.
+
+**How the device ties a renewal to its own key, and what it cannot know.** The device talks to no operator, so
+nothing tells it which leaves exist or that the operators hold the other half of a key; a context is the server's
+word. What it knows by itself is its own key of a leaf id: `k`, which its signer derives, and its public key `K`.
+The verifying key of a leaf the wallet holds is `V = K + S`, with `S` the operators' share (the SDK's test leaves are
+built so: `create_test_leaf_held_under`). The device cannot check that equation: `S` would come from the server,
+and for any `V` and `K` a fitting `S` exists. It ties the renewal to its key in the two ways that need no trust:
+
+1. **It signs with `k` only, and only transactions that stay with `V` or go to `K`.** The share of a FROST job is
+   made with the key of the leaf id the job names, which must be the leaf of the context; the job's verifying key
+   must be the context's, and the device checks that it is the key of every output a node transaction spends and
+   pays. Refunds pay `K`. So whatever the server states, a signature that comes of it moves no value to anyone but
+   the holders of `V` (where it was) and the wallet's own key.
+2. **A leaf that is not the wallet's yields nothing.** For a `V` that is not built on `K` the operators hold no
+   share that completes a share made with `k`: no signature results. And the refunds of such a leaf as its owner's
+   SDK builds them pay the owner's key, not `K`: the device does not sign them, so it cannot be used to re-sign the
+   refunds of another wallet's leaf to that wallet or to anyone else.
+
+What is not refused, and cannot be: a context that names a leaf id of the wallet with the transactions and the
+verifying key of a leaf that is not the wallet's. The device then gives shares, made with its own key, for node
+transactions that pay that leaf's own script and for refunds that pay the wallet itself. They complete no signature
+and move nothing.
+
+**A bounded repeat.** The SDK tries a renewal the operators did not take again on its next pass, with the same
+transactions, so the same hashes are asked for again. The device signs the same hash of a renewal up to
+`SPARK_RENEWAL_MAX_SIGNATURES` (5) times per signer, the number of attempts the SDK makes for a claim, and refuses
+a sixth (`renew-replay`). A repeat is no shortcut: the request is built and checked anew from its context each
+time, and a hash is never signed for having been signed before. Signing it again weakens nothing. The transaction
+is the same one, which pays the leaf's own script or the wallet's own key; the signer draws fresh nonces for every
+share (`spark-dishonest-server-renewal.test.ts` shows it with the real signer: no commitment comes twice), and a
+FROST share binds its nonces to the message and to the commitments of all signers, so several shares over one
+message say nothing about the key and complete nothing but signatures of that one transaction. The bound only keeps
+a sync service from asking without end. A hash is counted before the signer is called, by leaf and hash, also when
+the signer failed or wallet-api did not take the answer. The count belongs to one signer: it ends when the signer is
+freed (`disconnect`, a new `connect`, a pause while the page is hidden or offline, a stop) and survives a failed
+round. `SPARK_MAX_RENEWED_SIGHASHES` (4096) hashes are counted; beyond them the one signed longest ago is
+forgotten. Within one request no hash comes twice.
+
+**What stays refused.**
+
+- A `signFrost` request with a context the device cannot read, of another purpose, or with one job that is no hash
+  of the renewal it built: the whole request.
+- A kind the SDK does not take for the timelocks of the leaf, and any kind a later SDK adds.
+- A leaf whose node transaction does not spend output 0 of the parent it names, a parent or node with more than one
+  input, a parent of another value than the leaf, and timelocks that are no Spark sequences.
+- A renewal in the job `session`, in a receive, and in a send the user has not confirmed. The SDK renews the leaves
+  it reserves for a payment before the user is asked; when the sync before did not renew them already, that send
+  fails and works after the next sync.
+- A share with an adaptor, with another derivation than the leaf's signing key, or for another verifying key.
+- A hash its signer has signed five times, until the signer is opened anew.
+- **The fee ladder.** With the ladder on, the SDK signs further versions of the renewed direct node transaction
+  with higher fees (`DirectNodeLadderRung` jobs of `renew_refund`, `direct_node_ladder_txs`), which pay less than
+  955 sats under the leaf's value to the leaf's script; the device builds none of them, and `signLeafRefundSpend`
+  stays refused. It stays off: the SDK itself keeps `fee_ladder_enabled` false for a remote signer
+  (`finalize_spark_wallet_config`, `crates/breez-sdk/core/src/sdk_builder.rs`: asking for it with a remote signer is
+  an error), so the sync service's instance asks for no rung. What it means: the transactions a watchtower can
+  broadcast for a leaf while the user is offline, the direct node transaction and the direct refunds, carry the
+  fixed fee of 955 sats and cannot be raised; in a mempool that asks for more they may not confirm in time. The
+  user's own exit, the cpfp transactions with their anchor, is not affected.
+
+### Held leaf rule
+
+**The device prepares no claim (`prepareClaim`) that names a leaf it knows the wallet to hold.** Such a request is
+refused with `policy` (reason `held-leaf`). The code is `SparkHeldLeafRule`
+(`src/spark/device/spark-held-leaf-rule.ts`), the `prepareClaim` branch of `decideSignRequest`, and `handle` and
+`send` of `SparkDeviceSession`; the tests are `src/__tests__/spark/spark-held-leaf-rule.test.ts`.
+
+**Why a rule.** `prepareClaim` takes a leaf id and a key ciphertext from the request. The SDK's signer opens the
+ciphertext and hands the pinned operators the shares of "that key minus the wallet's own key for the leaf id"
+(`prepare_claim`, `crates/spark/src/signer/spark_signer_adapter.rs` of SDK 0.28.3). For a leaf that comes in, the own
+key is new. For a leaf the wallet holds, it is the key the leaf is held under: a forged claim that names such a leaf,
+with a key ciphertext the forger made (anyone can encrypt to the wallet's identity key), makes the device send out
+shares of a value that gives the leaf key to whoever collects a threshold of them.
+
+**What the device can know by itself.** The device stores no wallet data and talks to no operator. The list of leaves
+wallet-api could give is the word of the party the rule is to bind, and a leaf carries nothing the device could check
+its ownership with: the claim request names it by id only, and the same id is a leaf that comes in or a leaf that is
+held. What the device does know is what passed through its own signer since `connect`:
+
+| The signer answered                                                                                                                                                                           | The device knows                                                                          | A claim that names the leaf                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a `prepareClaim` (by `nodeId` of each leaf)                                                                                                                                                   | the wallet holds the leaf since then                                                      | is answered only when it is that claim again: the same transfer id, key ciphertext and sender signature for the leaf (the SDK repeats a claim that did not go through); refused otherwise |
+| a `prepareTransfer` of a confirmed send that went out: its package, once wallet-api took the signature (or the answer was lost), or a leaf swap (by `nodeId` and by `signingKey.derivedFrom`) | the device gave the leaf away: the wallet holds it no longer, and the leaf leaves the set | is answered like the claim of any leaf that comes in                                                                                                                                      |
+
+The set holds only the leaves the wallet holds: a leaf leaves it when the device signed it away, and only the leaves of
+that transfer leave it. A package that wallet-api did not take (it ran out, its answer was too large, or the account
+asks for the passkey first) went nowhere, and its leaves stay held. A request that names one leaf twice with different
+bytes is refused as well. A leaf counts from the moment the signer answered, so a request the device refused or its
+signer failed teaches nothing.
+
+**A leaf that comes back.** A leaf the device signed away can come back to the wallet in the same session: a leaf swap
+an operator outage interrupted, which the service provider hands back, or a payment back from another wallet. It comes
+with a new transfer, and its claim is prepared at once (owner decision of 2026-12-16); until then the sats of such a
+leaf stayed unclaimed until the wallet was opened again.
+
+**Its limits.** The memory lasts for one `connect` (a pause and a failed round keep it; `SPARK_MAX_HELD_LEAVES`, 8192,
+leaves, the one known longest is dropped first). A leaf the wallet held before this `connect` is not known, and for it
+the rule does not bind: there is no check of it that does not trust the server. Nor does it bind for a leaf whose
+transfer the device signed and the operators did not take: the device cannot tell that from a transfer that went
+through. What the forged claim yields then goes to the pinned operators only, encrypted to their keys
+(`checkSparkClaimRequest`), so it needs the operator threshold to be used.
+
+### What the device signs
+
+**The identity key** signs exactly four things, and nothing else:
+
+| #   | What                                                                    | Where                                                                                            | Rule                                                                                                       |
+| --- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| a   | the claim message the device built itself                               | sign request `signMessage`, jobs `claim` and `send`                                              | [Claim signature rule](#claim-signature-rule)                                                              |
+| b   | a validated login challenge of an operator or the SSP, of this identity | sign request `signAuthenticationChallenge`, job `session`                                        | [Login challenge rule](#login-challenge-rule)                                                              |
+| c   | the device's own identity proof                                         | the device's foreground flow (`signSparkIdentityProof`), never a sign request                    | "Identity proof" above                                                                                     |
+| d   | the signatures inside the transfer packages it built                    | inside `prepareTransfer`: the SDK's signer signs the package it builds (`transferUserSignature`) | only inside a confirmed send: its package, or the leaf swap with the pinned SSP the user confirmed with it |
+
+In (d) the signed bytes are built by the SDK's signer itself (`prepare_transfer`,
+`crates/spark/src/signer/spark_signer_adapter.rs` of SDK 0.28.3): per leaf the leaf id, the transfer id and the
+ciphertext of the new key it just encrypted for the receiver, and once the tagged payload of the key packages it
+just encrypted for the operators. No request carries them.
+Every other call that could sign with the identity key is refused: the static-deposit and watchtower calls with a
+`userStatement`, the token calls, `signSparkInvoice`, a FROST job with the derivation `identity`, and every call of
+the Breez signer, whose root is the identity key.
+
+`signSparkInvoice` is refused in every job, also for a receive the user started. It is a BIP340 signature of the
+identity key over 32 bytes the request brings (`invoiceHash`), the operation of `prepareTokenTransaction`: the
+device cannot tell the hash of a Spark invoice from the hash of a token transaction or of a token allowance, and
+operators take such a signature as the owner's authorization of those. No flow of the wallet needs it. A
+Spark-address receive (`receive({ method: 'sparkAddress' })`) answers the plain address, which SDK 0.28.3 derives
+from the identity public key without a signer call (`receive_payment`, `ReceivePaymentMethod::SparkAddress`,
+`crates/breez-sdk/core/src/sdk/payments/receive.rs`); the SDK asks for the signature only when it creates a Spark
+invoice (`ReceivePaymentMethod::SparkInvoice`, `create_spark_invoice`), which wallet-api does not offer.
+
+**Every signer method the device answers, and what it checks.** A method not listed is refused: the static-deposit
+methods, watchtower recovery, `prepareTokenTransaction`, `signSparkInvoice`, `signLeafRefundSpend` and the whole Breez
+signer with `policy`, an unknown method with `unknown-method`. Every request must name a known job, and a `receive`
+or `send` job must be one this device started (`policy` otherwise). In the job of a send the user has not confirmed
+yet, only the two public-key methods and the renewal of a leaf (`signFrost` with a renewal context) are answered;
+`send` in the table below means a send the user confirmed, except for a renewal.
+
+| Method                        | Jobs                             | What the device checks before the signer is called                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | What it cannot check                                                         |
+| ----------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `getIdentityPublicKey`        | all                              | no argument                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
+| `getPublicKeyForLeaf`         | all                              | one leaf id                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
+| `signAuthenticationChallenge` | `session`                        | the bytes are a login challenge in its one encoding, issued to this session's identity key, with a timestamp within 300 s of the device clock; no identity-proof title                                                                                                                                                                                                                                                                                                                                               | who issued the challenge                                                     |
+| `signMessage`                 | `claim`, `send`                  | the bytes equal the open claim the device built itself, in the job it was prepared in, once                                                                                                                                                                                                                                                                                                                                                                                                                          | whether the transfer exists                                                  |
+| `prepareClaim`                | `claim`, `send`                  | the shape of the request; exactly the pinned operators and threshold; no leaf the device knows the wallet to hold ([Held leaf rule](#held-leaf-rule)); a sign context for exactly its leaves, from which the device builds refunds to the wallet's own keys                                                                                                                                                                                                                                                          | the transfer id, leaves held before this `connect`, that the leaves exist    |
+| `prepareTransfer`             | `send`                           | the receiver is the pinned SSP of the session's network; exactly the pinned operators and threshold; a confirmation of the user that named a swap, and one swap per confirmation; a sign context for exactly its leaves; leaves worth exactly the confirmed swap value, a minimal set of at most `SPARK_SWAP_MAX_SATS` ([FROST rule](#frost-rule))                                                                                                                                                                   | that the SSP returns the value                                               |
+| `prepareLightningReceive`     | `receive` (BOLT11, started here) | exactly the pinned operators and threshold; at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) calls of the signer per receive                                                                                                                                                                                                                                                                                                                                                                                             | nothing is signed; a preimage is split                                       |
+| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a transaction of the renewal the device built from that context, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it signed before ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
+
+For `signFrost` the job `receive` is listed because the job is not refused as such; no request of a receive names a
+leaf, so nothing is signed there. The transfer of a send the user confirmed is not a sign request: the device signs
+`package.prepareTransfer` itself after `checkSparkSend`, the check of its sign context and the confirmation
+("Sending" above).
+
+**What remains, and who would have to work together.** With these rules a dishonest sync service alone gets nothing
+it can move funds with: every share signs a transaction the device built for the confirmed receiver, for the
+confirmed invoice or for the wallet itself, and every key share goes to the pinned operators. What the device cannot
+check:
+
+- **The operator threshold.** A user share alone signs nothing; a FROST signature needs the operators' shares, and
+  the operators hold their half of every leaf key. The sync service together with the pinned threshold of operators
+  (and a receiver) can move any leaf. This is the trust of Spark itself and holds for an honest client as well. That
+  the operators validate each refund against the request (the receiver's key, the payment hash) and release a
+  Lightning transfer only for the preimage was read in their source, not tested against a live operator.
+- **The SSP, for the value of a swap.** Inside a send the user confirmed with its leaf swap, the sync service and
+  the SSP together can keep what the swap gives away: exactly the value the user was shown and confirmed, at most
+  `SPARK_SWAP_MAX_SATS`, and no leaf the payment does not need. The operators do not compare the two values of a
+  swap.
+- **The server holds an operator session.** The device signs the login challenges of the operators and the SSP for
+  the sync service ([Login challenge rule](#login-challenge-rule)). With that session the server reads the wallet's
+  leaves and transfers (privacy) and can cancel or withhold transfers; it moves no funds without the signatures
+  above.
+- **Fake receipts and refusal of service.** Balances, the history and the state of a send are the server's word. A
+  forged claim costs nothing (its refunds pay the wallet itself) but can show a receipt that did not happen, and the
+  server can refuse to prepare, submit or claim anything.
+- **An update of the SDK.** The rebuild is byte-exact. When an SDK or operator update changes a refund transaction,
+  the device computes other hashes and refuses every share until its builders follow: it fails closed.
+
+### Scan to pay
+
+A scanned LNURL-pay, Lightning address or OpenCryptoPay link (a DFX payment link) is resolved by the sync service of
+wallet-api at a listed host (`WalletApi.lnurlCreateLookup`, `lnurlLookup`, `lnurlRenewLookup`; wallet-api
+`docs/spark-scan-to-pay.md`). The app pays a lookup resolved to an invoice with `send({ lookupId, scanned }, confirm)`;
+the request names no destination and no amount, the invoice fixes both. Before anything is created the device reads
+the lookup and checks its offer itself (`checkSparkLnurlOffer`, `spark-lnurl-check.ts`), and refuses with
+`SparkLnurlMismatchError` unless:
+
+- the invoice is a BOLT11 invoice of the session's network (`lnurl-network`, `lnurl-invoice`), decoded on the device;
+- its amount is whole sats and the amount of the offer (`lnurl-amount`): the sats the user confirms are the invoice's;
+- its description hash is the SHA-256 of the offer's metadata (`lnurl-description`); the confirmation shows the
+  `text/plain` entry of that metadata as `lnurl.description` of the prepared send, so the merchant and amount text the
+  user reads is the one the invoice commits to;
+- it carries exactly one payment hash, the one the offer names (`lnurl-payment-hash`);
+- neither the invoice nor the offer's quote has run out (`lnurl-expired`); `lnurl.expiresAt` is the earlier of the
+  two.
+
+**What the confirmation shows.** Only fields the device verified, never wallet-api's word: the
+invoice's sats (the headline), the bound description, and `host`, the host of the scanned text (`scanned`), never the
+offer's `host`. `merchant` (the payee, `displayName` only) and `fiat` are read from the bound description, and only
+where it is the DFX API's text of a payment link, `<payee> - <CCY> <amount>` (`DFX_PAYMENT_TEXT`, for example
+`Coffeeshop - CHF 4.5`), of a scanned link the device reads as the DFX API's of its `env` (`sparkLnurlDirectHost`);
+otherwise both are `null`, whatever the offer's `merchant` and `fiat` say. The offer's `recipientName` is never shown.
+
+The quote id of the direct check (D1) is wallet-api's (`offer.quote.id`), and so is the amount, the invoice's sats
+the user confirmed. Neither needs the device's trust: the DFX API answers the callback of the scanned link with the
+invoice of that quote for that amount, and the device signs only when that invoice is exactly the one it is about to
+pay (`lnurl-direct`). A quote id or amount wallet-api made up gets no invoice or another one from the DFX API, and
+nothing is signed; the DFX API binds the payment of the link to its own quote, whose amount and currency are the text
+the invoice's description hash binds. The sats stay the headline of the confirmation.
+
+The send is bound to this invoice: wallet-api must prepare the send of this lookup with exactly this invoice as its
+destination and in its stored offer (`lnurl-send`), the package must pay it (`target`, as every send) and its refunds
+are the HTLC of its payment hash, so the package can pay nothing else. Before the user is asked and again before the
+signature the device checks the send and the expiry once more: a quote that ran out while the user decided signs
+nothing, and the prepared send is refused.
+
+**The direct check (owner decision D1 of 17.12.).** All of the above is checked against data that came through the
+sync service. A dishonest sync service can make an invoice of its own with the genuine amount and the description hash
+of the genuine metadata and put its payment hash into the offer: every check above passes. Only the direct check
+closes this: after the user's yes and before the signature the device asks the DFX API itself for the invoice of the
+scanned link (`GET <origin>/v1/lnurlp/cb/<id>?amount=<msat>&quote=<quote id>`, origin and id read from `scanned`, never
+from a server answer) and signs only exactly the invoice it gets (`lnurl-direct`). The host must be the DFX API of the
+session's `env` on this package's own list (`SPARK_LNURL_DIRECT_HOSTS`: `prd` `api.dfx.swiss`, `stg`
+`stg.api.dfx.swiss`, `dev` `dev.api.dfx.swiss`; https, default port; `loc` has none and takes the local hosts
+`SPARK_LNURL_LOCAL_HOSTS` over http or https, in `loc` only). The request is the app's: `lnurlDirectCheck: { get }`
+of `SparkDeviceSession`, the app's `fetch`; this package makes no network call itself. It is the second exception to
+rule 8 of wallet-api's REVIEW.md. The compact `plp` form names no id and is refused by the direct check.
+
+The direct check is required for every send of a lookup: without `get` the send ends with `spark-lnurl-unreachable`
+(`SparkLnurlUnreachableError`) before anything is created; with `get`, a request that gives no answer (offline, a
+server whose CORS blocks the request, a 4xx) ends the same way after the yes, unsigned. Lookups are links of the DFX
+API only: a lookup that is no OpenCryptoPay link is checked at the DFX API's pay request and callback of the scanned
+link, and a lookup whose scanned text names another server is refused (`lnurl-direct`) without asking that server.
+
+**A Lightning address or an LNURL-pay of any other server (owner decision D2 of 17.12.).** The device fetches the
+invoice itself, and that fetch is the invoice that is paid; wallet-api neither resolves nor fetches anything for it
+(its destination answer only classifies the scanned text). The order:
+
+1. `fetchSparkLnurlPayRequest(scanned, { get }, env)` reads the pay request URL from `scanned` itself
+   (`sparkLnurlPayRequestUrl`: a Lightning address as `https://<domain>/.well-known/lnurlp/<user>` (LUD-16), an LNURL,
+   an `lnurlp://` URI as https, a link or BIP-21 URI with one of them in `lightning`), asks only a server of
+   `sparkLnurlServerHost` (https, the default port, no user info, a public name: no IP literal, not `localhost`, no
+   local suffix), and requires a pay request (`tag` `payRequest`) whose callback passes the same `sparkLnurlServerHost`
+   rule, on the pay request's origin or on another host (LUD-06 allows any callback URL, and Wallet of Satoshi answers
+   on `walletofsatoshi.com` with a callback on `livingroomofsatoshi.com`; owner decision of 21.12.; a local host of
+   `loc` only on the pay request's own origin), metadata with exactly one `text/plain` entry, and a range of at least
+   one whole sat. The app shows its description, host, address and `minSats`..`maxSats`.
+2. The user enters the amount; `fetchSparkLnurlInvoice(payRequest, amountSats, { get }, { env, network })` asks the
+   callback with only that amount (no comment, no payer data) and checks the invoice at once
+   (`checkSparkLnurlInvoice`): a BOLT11 invoice of the session's network, for exactly the amount, with a description
+   hash equal to the SHA-256 of the metadata, one payment hash, and an expiry that has not passed.
+3. `send({ lnurlInvoice }, confirm)` with exactly that answer (`SparkWalletLnurlInvoice` of `@dfx.swiss/core`), and
+   nothing else of the payment (no lookup, destination or amount). The session checks the invoice again before
+   anything is created, so an invoice, amount or metadata changed on the way is refused; it hands exactly that BOLT11
+   to wallet-api as the destination; the prepared send must have it as its destination and be no send of a lookup
+   (`lnurl-send`), and the package must pay it (`target`). Both are checked before the user is asked and again before
+   the signature, with the invoice's expiry. The confirmation shows `lnurl` with an empty `lookupId`, `kind`
+   `lightningAddress` or `lnurlPay`, the `address`, the metadata's description and the host. No further request is
+   made: the invoice already is the device's own.
+
+OpenCryptoPay stays a lookup with the direct check above: the DFX API answers the same open invoice for a quote, so
+the device's request after the yes compares with the invoice the sync service read, and the quote, fiat amount and
+merchant of the offer come with it. The reversed order would be no simpler there (the quote handling of the sync
+service would move to the device) and no safer.
+
+**The hosts are the package's own.** The hosts the device asks are this package's own list per `env`
+(`SPARK_LNURL_DIRECT_HOSTS`, `SPARK_LNURL_LOCAL_HOSTS`) and the public-name rule of `sparkLnurlServerHost`, never a
+list of the app: `SparkLnurlDirectCheck` has `get` only; pass `lnurlDirectCheck: { get }` and the session's `env`.
+
+**Accepted limit of the host rule.** `sparkLnurlServerHost` judges the name only. A public name that resolves to a
+private or loopback address (for example a wildcard DNS name of an IP address) passes it: the browser then sends the
+device's `GET` to that address. The browser can resolve names, the page cannot, so the device has no cheap way to
+check the address; the request is a plain CORS `GET` without cookies, login or payer data, its answer is used only
+for the payment the user confirms, and a reply that is no pay request or no matching invoice pays nothing. It is an
+accepted limit; wallet-api itself sends no request there.
+
+**Scanning contacts the third-party server before the confirmation.** For a Lightning address or
+an LNURL-pay of another server (D2) the device asks the scanned server for its pay request as soon as the code is
+scanned, before the user confirms anything, and its callback for the invoice once the amount is entered, as other
+LNURL wallets do. The callback may be on the scanned host or on another host the pay request names (a public
+https name on the default port; a local host of `loc` only on the pay request's own origin). The scanned server therefore learns that someone scanned its code, and when: the IP
+address of the device, the time, and the browser's usual request headers (no cookies, no login, no payer data); the
+callback host learns the same and the amount. The user does not choose either server beyond scanning the code. The name-based host filter (`sparkLnurlServerHost`, above) is the only
+filter before that request: it refuses IP literals, `localhost`, local suffixes and other ports, but not a public name
+that resolves to a private address, and it does not judge whether the server is honest; only the checks of the invoice
+do (amount, description hash, network, expiry).
+
+### Scanned destination
+
+wallet-api's destination answer (`POST /wallet/destination`) says what a scanned, pasted or typed text is. The device
+does not take that answer's word for it: it reads the scanned text itself and pays only what it read
+(`spark-scanned-destination.ts`).
+
+- `readSparkScannedDestination(text, { env, bitcoinNetwork })` reads, without any server, a BOLT11 invoice or a Spark
+  address (of either Spark network), an LNURL-pay or a Lightning address by the rules of wallet-api's LNURL reader
+  (`readSparkLnurlTarget`; `resolver` `service` for the DFX API host of `env`, `device` for a public third-party
+  server), a Bitcoin address, or a BIP-21 URI with its address, `amount` and readable `lightning` value. Everything
+  else is `SparkDestinationMismatchError` `unreadable`.
+- `bindSparkScannedDestination(text, answer, options)` requires the answer to name exactly what the device read: the
+  same kind, invoice, Spark address, pay request and Lightning address, the same Bitcoin address (by its output
+  script), the amount of the invoice or the URI and no other, and for an LNURL the `resolver` of the device's host
+  rules; of a BIP-21 URI the address or the readable `lightning` value. It answers what is paid (`paid`,
+  `uriAmountSats`), and the app shows that receiver in full and chooses the path by it: an LNURL-pay or a Lightning
+  address only through a lookup of the DFX API with the direct check (D1) or the device's own fetch (D2), never as a
+  plain destination.
+- Inside the signer: `send({ destination, scanned })` (`sendDestination` of `useSparkWallet` passes the scanned text)
+  runs `checkSparkScannedSend` before anything is created: the destination must be the invoice or Spark address the
+  device reads in `scanned` (or the `lightning` value of a scanned BIP-21 URI), never a text it reads as an LNURL or a
+  Lightning address, and the amount of a BIP-21 URI is the amount sent. An amount of wallet-api's answer
+  (`amountFromCode` of the request) goes only when the scanned text names that amount itself. A mismatch is
+  `spark-destination-mismatch`; nothing is created, asked or signed.
+- Every send is bound to an input this device holds: `scanned` (scanned, pasted or typed text), a lookup with its
+  `scanned` text, or an invoice the device fetched itself (`lnurlInvoice`). Anything else is `spark-send-unbound`
+  (`SparkSendUnboundError`) before anything is created.
+- Resume: with `sendRecords` (a `KeyValueStore` of the device, for example `createDefaultKeyValueStore()`) the session
+  stores the bound request of every send under its `clientRequestId`, in a namespace of the wallet's Spark identity,
+  before the send is created. A send taken up again (a request without a device-held input, as `sparkSendRequestOfSend`
+  builds it from wallet-api's row) runs as that record, never with the row's destination or amount; the lookup and
+  the fetched invoice are checked again as at the start. `sends()` lists an unsigned send without a record (another
+  device, a reload in a fresh profile, a send wallet-api made up) without its request id, so `sparkSendResume` answers
+  `declineOnly`: it can be declined, or paid by scanning the code again.
+- One payment, one signed package: before the device signs a package of a send, it marks the
+  send's record signed (`signedAt`, `sendId`) and waits until the store holds it; a store that fails ends the send
+  unsigned. The session also keeps the mark in memory for the page load, so it holds without `sendRecords` too. A send
+  marked signed is never taken up again: `send` with its `clientRequestId` ends with `spark-send-signed`
+  (`SparkSendSignedError`) before anything is created or asked, also when the request carries the scanned text again
+  ("Try again" in the same page load) and whatever wallet-api lists (`unknown`, `publishing`, or the same payment as
+  `prepared` with a new send id). `sends()` lists such a row without its request id and with `deviceSigned: true`:
+  decline-only, and the app warns that the earlier payment may still complete. A new payment needs a new scan (a new
+  request id); the app says that the earlier one may still complete. What is signed is only followed
+  (`followSend`, `readSend`). The mark holds by request id and by send id: a send taken over from another request id
+  (`SparkInvoiceSendOpen`) is refused as well, before it is renewed, confirmed or signed.
+- One send, one send id: a send is worked on under exactly the id wallet-api created (or the device took up) for it.
+  An answer of a renewal, a read or a confirmation that names another send ends the send unsigned, refused
+  (`spark-send-mismatch`, `mismatch` `send`), so no other send is ever confirmed or signed on the user's yes. The yes is
+  used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
+  no leaf swap and no new yes of the same send.
+- Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
+  it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
+  record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
+  wallet-api lists. After that week a signed send that wallet-api still lists unsigned is decline-only without the
+  `deviceSigned` warning (its invoice has long run out). `forgetSparkSendRecords(store)` removes the records of every
+  wallet on the device (an index `spark-send-records` names the wallets); the app calls it at the sign-out and when
+  the user switches to another passkey on the device, not at the idle lock, after which the same wallet resumes.
+
+### Spark network
+
+The Spark network is not compiled into the app: the device follows wallet-api, whose sync service runs the SDK.
+`GET /v1/wallet/config` names it in `sparkNetwork` (`'mainnet'` or `'regtest'`, type `WalletSparkNetwork` of
+`@dfx.swiss/core`), also while the spark family is off; a wallet-api that does not send the field yet is on mainnet.
+
+- **One table:** `SPARK_NETWORKS[network]` is `{ sdkNetwork, sspIdentityPublicKey, addressHrp, bolt11Hrp }` and the
+  only place that pins what differs: the SDK network of the signers, the SSP identity (read from
+  `defaultConfig(network)` of SDK 0.28.3; `spark-real-sdk.test.ts` compares both keys with the installed SDK), the
+  address prefix (`spark1…`, on regtest `sparkrt1…`, 70 characters) and the invoice prefix (`lnbc…`, `lnbcrt…`).
+- **From the config to the session:** `sparkNetworkOf(config, { env, regtestEnvs? })` reads and checks the field
+  (`WalletApiAuth.sparkNetwork()` does the same with the config it already loaded); pass the result as `network` of
+  `SparkDeviceSession`, together with `env` and `regtestEnvs`. Without `network` a session is on mainnet, as before.
+- **Regtest never in production:** `regtest` is allowed exactly where Bitcoin regtest is (`isRegtestAllowed`: LOC
+  by default, a DEV or STG build only where it names itself in `regtestEnvs`, never PRD, and not without an `env`).
+  So an app whose DEV or STG wallet-api names regtest passes `regtestEnvs` with that environment. `sparkNetworkOf`,
+  `checkSparkNetwork`, the constructor of `SparkDeviceSession` and `SparkDeviceSigner.open` throw
+  `network-not-allowed` otherwise, and `invalid-network` for any value that is not one of the two names (also `null`
+  or another spelling); nothing is loaded, derived or sent then. So a production build never signs on a test network,
+  whatever a server answers.
+- **One network per session:** a session reads only destinations of its network (`parseSparkDestination(text,
+network)`), checks a prepared package against it (`checkSparkSend(..., { network })`: mismatch `network` for a
+  confirmed destination of the other network, `receiver` for a Lightning transfer to the SSP of the other network)
+  and signs a leaf swap only to the SSP of its network (`decideSignRequest` with `network` in its context).
+- **The SSP is pinned per network:** the session signs Lightning transfers and leaf swaps only to the SSP of
+  `SPARK_NETWORKS[network]`; no server can name another one.
+- **Address:** the identity key is the same on every network; only the prefix of its address differs.
+  `encodeSparkAddress(publicKey, network)` and `decodeSparkAddress(address, network)` take the network (default
+  mainnet; an address of the other network is refused). `WalletApiAuth` registers the Spark address of the config's
+  network and compares a stored or cached Spark address on the network its prefix names, as it does for Bitcoin; an
+  address of a network this environment may not use counts as another seed. The regtest address of every vector of
+  the known-answer fixture is in `fixtures/spark-regtest-addresses.json`, not in the frozen fixture
+  `derivation-v1.json`; it was made with the Spark SDK and the Breez SDK on regtest by an external generator
+  (`scripts/kat/generate.mjs` on the branch `test/spark-mutation-sets-and-kat-generators`, not run in CI).
+- **The key ring carries the network (owner decision of 2026-12-11):** like `bitcoinNetwork`, a `KeyRing` has a
+  `sparkNetwork` (option `sparkNetwork` of `KeyRing.fromMnemonic` and `fromImportedSeed`, default mainnet; `regtest`
+  is gated by `env` and `regtestEnvs` exactly as Bitcoin regtest, `network-not-allowed` or `invalid-network` otherwise).
+  `keys.sparkIdentity().address`, `seedPublicData(keys).spark.address` and so everything an app shows are of that
+  network; the identity key and every mainnet known-answer value are unchanged. `keys.forSparkNetwork(network, gate)`
+  gives a ring of the same seed on another Spark network, `forBitcoinNetwork` keeps the Spark network. The rings
+  `WalletApiAuth` answers (`login`, `register`, `unlock`) are on the Spark network of wallet-api's config. The DFX
+  login with a Spark address stays on mainnet: `LoginAutoSigner` and the deprecated `PasskeyAuth` use the mainnet
+  address of the identity, whatever network the ring is on.
+- **A refused network fails the sign-in (owner decision of 2026-12-11, fail closed):** when wallet-api's config names
+  a Spark network this device refuses (an unknown value, or `regtest` where the environment does not allow it),
+  `login()` and `register()` reject with `invalid-network` or `network-not-allowed` instead of going on without
+  Spark, also while the spark family is off. `register()` fails before the passkey is created; `login()` fails after
+  the passkey prompt (the prompt must start inside the user's click) and before anything is derived from the PRF
+  output, read, registered or cached. `unlock()` reads the same config (loaded once per page load) and fails the same
+  way; `exportRecovery()` calls nothing and is not affected.
 
 ## Watch-only descriptor
 
@@ -223,12 +1501,17 @@ and the networks follow from it and are compiled-in constants:
 | `stg`       | `stg-app.dfx.swiss` | `[stg]_`             | testnet4 | testnets   | mainnet |
 | `loc`       | `localhost`         | `[loc]_`             | testnet4 | testnets   | mainnet |
 
+The Spark column is the network of a wallet-api that names none. Outside PRD wallet-api may name regtest in its
+config, and the device follows it where the build admits regtest (LOC by default, DEV or STG through `regtestEnvs`;
+section [Spark network](#spark-network)); PRD is always mainnet.
+
 DEV and STG are not subdomains of the PRD RP ID `app.dfx.swiss`: a page may run a ceremony for any registrable
 parent of its own host, so code served below `app.dfx.swiss` could request the PRF output of a PRD passkey.
 
-The Bitcoin column is the receive and change network. Linking a Bitcoin address, and the Bitcoin login
-address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies only a mainnet address,
-so a testnet receive address cannot be linked.
+The Bitcoin column is the receive and change network of the DFX API passkey path (`PasskeyAuth`). Linking a Bitcoin
+address, and the Bitcoin login address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies
+only a mainnet address, so a testnet receive address cannot be linked. The wallet-api wallet does not use this column;
+its network follows the next section.
 
 ```typescript
 import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
@@ -238,12 +1521,59 @@ SIGN_MESSAGE_PREFIX.dev; // '[dev]_'
 WALLET_NETWORKS.dev.bitcoin; // 'testnet4'
 ```
 
+## Network of the wallet-api wallet: Mainnet and Mutinynet
+
+DEV, STG and PRD use the same networks. The wallet's network follows the account's network mode
+(`WalletSettings.networkMode` of `@dfx.swiss/core`, `testnet` only with `expertMode`):
+
+| Environment | `mainnet` mode | `testnet` mode |
+| ----------- | -------------- | -------------- |
+| `prd`       | mainnet        | mutinynet      |
+| `stg`       | mainnet        | mutinynet      |
+| `dev`       | mainnet        | mutinynet      |
+| `loc`       | regtest¹       | mutinynet      |
+
+¹ testnet4 when the app passes a `regtestEnvs` list without `loc`.
+
+A hosted environment never gets regtest or testnet4 here, whatever `regtestEnvs` says. Mutinynet is the public custom
+signet of [mutinynet.com](https://mutinynet.com); `MUTINYNET` holds its identity (signet challenge, block time of 30 s,
+checkpoint height 2 000 000), its wallet-api blockchain is `BitcoinMutinynet`. It uses the testnet HRP `tb`, BIP-84 coin
+type `1'` (`m/84'/1'/0'`, the path testnet4 and regtest use as well) and tpub. A seed therefore has the same `tb1q…`
+addresses on Mutinynet and testnet4, and the v1 derivations of mainnet, testnet4 and regtest stay as they are. Signet
+signs with the standard segwit v0 signature hash, so `signBitcoinPsbt`, `BitcoinSend` and the hardware signers sign a
+Mutinynet payment as on every other network (Trezor coin `test`, BitBox02 `tbtc`, Ledger app "Bitcoin Test").
+
+```typescript
+import { walletApiBitcoinNetworkForMode } from '@dfx.swiss/wallet';
+
+const settings = await api.walletSettings(token); // { currency, expertMode, networkMode }
+const network = walletApiBitcoinNetworkForMode(env, settings.networkMode); // 'mainnet' or 'mutinynet'
+// The ring of the session is the mainnet ring; the testnet mode takes a sibling of the same seed.
+const ring = network === keys.bitcoinNetwork ? keys : keys.withBitcoinNetwork(network);
+const send = new BitcoinSend({ api, keys: ring, token }); // wallet-api blockchain BitcoinMutinynet
+```
+
+`keys.withBitcoinNetwork(network, gate?)` derives a sibling ring of the same seed for another Bitcoin network, without
+the seed being entered again. Its EVM and Spark keys (and so Lightning on Spark) are the ring's own. The sibling is
+bound to the ring it was made from: wiping that ring wipes every sibling made from it (and theirs), so no copy of the
+key material outlives the ring the user locked; wiping a sibling wipes only the sibling. It passes the same network
+gate as a new ring (regtest only where `isRegtestAllowed` admits it). `keys.forBitcoinNetwork` still makes an
+independent ring that the caller wipes itself. Both work alike for the ring of a PRF, a password and an e-mail session
+and for an imported seed; neither needs a key of the session.
+
+A `tb1` address names testnet4 or Mutinynet; the prefix alone cannot tell. `bitcoinNetworkOf(address)` answers
+`testnet4` for it; `bitcoinNetworkOf(address, expected)` answers `expected` (e.g. `'mutinynet'`, the ring's
+network) whenever the prefix allows it, and `bitcoinNetworksOf(address)` lists every candidate. The package has no
+explorer links; an app builds them from `MUTINYNET.url` (`/tx/<txid>`, `/address/<address>`).
+
 ## Bitcoin regtest (test builds only)
 
-A non-production build can use a local Bitcoin regtest chain next to its testnet4 account: HRP `bcrt`, coin type
-`1'`, BIP-84 paths `m/84'/1'/0'/0/i` and `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Test networks
-are allowed on DEV and STG, never in a production build, so regtest is gated per environment: PRD is always
-refused; DEV, STG and LOC are enabled by default, and an app build may narrow that list with `regtestEnvs`.
+A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`, BIP-84 paths `m/84'/1'/0'/0/i` and
+`m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
+is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
+build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
+regtest experiment of its own (the Waystone wallets below run on DEV's regtest node and need `regtestEnvs` naming
+`dev`); the network of the wallet-api wallet is never regtest in a hosted environment.
 
 The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
 through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
@@ -252,7 +1582,7 @@ through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey
 import { DfxApiClient } from '@dfx.swiss/core';
 import { EsploraClient, buildBitcoinSendPsbt, signBitcoinMessageBip322, signBitcoinPsbt } from '@dfx.swiss/wallet';
 
-const regtest = keys.forBitcoinNetwork('regtest', { env }); // throws 'network-not-allowed' on PRD
+const regtest = keys.forBitcoinNetwork('regtest', { env, regtestEnvs }); // throws 'network-not-allowed' on PRD
 // Deprecated route. STG: the backend forward walletData/esplora/BitcoinRegtest (deprecated, being removed);
 // DEV/LOC: a configured Esplora endpoint.
 const esplora =
@@ -282,25 +1612,174 @@ history and broadcasts through the backend Esplora forward (`walletData/esplora/
 DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
-`Bitcoin` on PRD, `BitcoinRegtest` on DEV, STG and LOC. PRD has no regtest at all.
+`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no regtest at
+all.
+
+## Waystone / P2MR regtest experiment
+
+An experiment with the output type of the Waystone proposal
+([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
+BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
+wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
+environment that admits regtest; PRD is refused in code whatever the lists say.
+
+What it does (`WaystoneRegtestExperiment.run()`):
+
+1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
+   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
+   a PRF session run it alike.
+2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
+   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
+   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
+3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
+   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
+4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
+   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
+   it.
+
+`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
+demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
+consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
+reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
+in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
+makes no request.
+
+`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
+(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
+`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
+regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
+CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
+wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
+`/v1/wallet/waystone/regtest/live/*`):
+
+- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
+  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
+  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
+  `waystone-live-address-mismatch`;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
+  node's state; amounts in sats);
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
+  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
+  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
+  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
+  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
+  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
+  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
+`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
+`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
+also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
+`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
+`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
+The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
+`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
+`WaystoneLiveErrorCode` are exported from the package root. It never sends `stableAddress`, so a disposable address
+gets no welcome grant.
+
+`WaystoneSharedWallet({ api, keys, env, regtestEnvs, config, confirmPayment, keyType })` is the wallet's own, stable
+identity on the same shared DEV network (version `WAYSTONE_SHARED_VERSION`, `waystone-shared/v1`): one key type
+(`secp521r1`) and one P2MR address per wallet. Its key comes from the unlocked `KeyRing`'s BIP-39 seed by
+`WAYSTONE_SHARED_V1` (HKDF-SHA-512 with salt `dfx.swiss/waystone-shared/hkdf/v1` and info `regtest|secp521r1|0`, 128
+bytes, reduced to a P-521 scalar with `mapHashToField` of `@noble/curves`; vectors in
+`src/__tests__/fixtures/waystone-shared-v1.json`, frozen like the other derivations), so the address is the same after a
+lock and unlock, a reload and a recovery of the same wallet, differs from wallet to wallet, and is independent of every
+key of the ring's chains. The secret key exists only while a payment is signed and is wiped right after; the object keeps
+the public key, the address and the ring. It refuses to be made outside `WAYSTONE_SHARED_ENVS` (`dev` only) or where
+regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the switch `waystoneRegtest` is off
+(`waystone-feature-disabled`), for another key type (`waystone-shared-key-type`), without `api` or `confirmPayment`
+(`waystone-request-failed`) and for a wiped ring (`waystone-shared-locked`). Once the ring is wiped (the lock) or after
+`dispose()` every call fails with `waystone-shared-locked`.
+
+- `address()` registers the address with `stableAddress: true` (wallet-api creates a new account's once-only welcome
+  grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
+  on every open of the wallet;
+- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
+- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
+  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
+  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
+  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+  `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
+  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
+  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
+  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
+  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
+  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
+confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
+  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
+  `waystone-shared-txid-mismatch`. There is no faucet call.
+
+Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
+`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
+
+`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
+identity of the DFX test network v2 on the shared DEV network (version `WAYSTONE_TRIPLE_VERSION`, `waystone-triple/v2`),
+the one the app uses in place of `WaystoneSharedWallet`: one key type only, `secp256k1+secp521r1+shrincs` (flag 0xa7 of
+`@dfx.swiss/waystone`, all three signatures required), one P2MR address of a single leaf per wallet. There is no
+key-type option (another type given anyway is `waystone-triple-key-type`) and no path to the keys of version 1, whatever
+wallet-api holds for the account; coins of the version 1 address stay there. Its three keys come from the ring's BIP-39
+seed by `WAYSTONE_TRIPLE_V2`, beside the frozen version 1: HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2`
+and one info per key (`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the
+first two reduced to scalars with `mapHashToField`, the third the 48-byte SHRINCS seed (vectors computed independently
+by `scripts/waystone-triple-v2-kat.py` in `src/__tests__/fixtures/waystone-triple-v2.json`). `open()` is asynchronous
+because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`; it refuses as the constructor of
+`WaystoneSharedWallet` does (codes `waystone-triple-*`), `waystone-triple-shrincs-unavailable` when the module does not
+instantiate, `waystone-triple-locked` when the ring is wiped meanwhile and `waystone-triple-aborted` when `signal`
+aborts; nothing is derived then. Every secret (the three keys, the SHRINCS seed and secret key) exists only during one
+synchronous call and is wiped right after; the object keeps the public keys, the address, the module and the ring.
+
+`address()`, `account()` and `send()` work as for `WaystoneSharedWallet`, with these differences: `address()` registers
+the key type `secp256k1+secp521r1+shrincs` and the 146-byte public key (secp256k1 || secp521r1 || SHRINCS);
+`account()` also refuses an account of another key type; `send()` accepts a prepare of at most 8 inputs whose fee is
+at most max(1000 sats, 2 sat/vB (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size,
+`waystoneTripleSignedVsize`), signs every input with all three keys, checks every witness with the node's rules and
+that the txid is unchanged, and only then submits. The payment confirmation is the same gate, with `version`
+`waystone-triple/v2`. A PRF session and a password session open the same ring and get the same identity; no key of the
+secrets slot is needed. Its codes are `WaystoneTripleErrorCode`.
+
+All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
+([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
+(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
+
+Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
+`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
 
 ## Passkey wallet on wallet-api
 
 `WalletApiAuth` runs register, login, unlock and revoke against wallet-api (`/v1/wallet/*` on the DFX API host).
 The WebAuthn options come from the server; the credential goes back with PRF results stripped; the seed is derived
 from the PRF output on the device. Only the families `GET /v1/wallet/config` turns on are registered (no address or
-proof of a family that is off is sent). On login, every stored address wallet-api holds is checked
+proof of a family that is off is sent). When the config carries the `networks` table (`WalletConfig.networks` of
+`@dfx.swiss/core`, read with `isWalletNetworkEnabled`), each address also needs its own network to be exactly `true`:
+the Bitcoin address of a ring only on the wallet-api network of that ring's `bitcoinNetwork` (no fallback to another
+Bitcoin network), the EVM address on `Ethereum`, the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
+the sign-in opens the wallet and writes no address. The result's `networks` holds the table as read. Without the table
+(an older wallet-api) the families decide alone. The Waystone wallets run only while `Waystone` is `true` as well
+whenever the table is there. The table holds the effective values of wallet-api's per-network switches; the packages
+have no switch or network list of their own, so switching a network there needs no change here. While the Spark
+address is registered, it is stored with the proof of its identity (section [Spark device signer](#spark-device-signer),
+"Identity proof"): the key ring signs it, nothing of the Breez SDK is loaded for a sign-in, and
+`syncAddresses(token, keys, families, accountId)` needs the account id of the session for it. On login, every stored address wallet-api holds is checked
 against the seed, whether or not its family is on: a stored address of another seed is a seed mismatch and
 nothing is registered, so the account's stored addresses (`passkey_address`) never belong to two seeds. Imported seeds
 add the descriptors and addresses of further seeds to the account, kept apart per import (`importId`); they never write
 to the stored addresses, and the seed check stays limited to them. A stored Bitcoin address is compared
-with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, `bcrt1` regtest),
+with this seed's receive index 0 on the network its prefix names (`bc1` mainnet, `tb1` testnet4, whose receive
+addresses are those of Mutinynet, `bcrt1` regtest),
 also when that is not the wallet's own network; an unknown prefix, or a network this environment may not derive
 (regtest on PRD), is a seed mismatch as well. The same rule applies to the cached seed check address of `unlock()`
 and `exportMnemonic()`. When `register()` recovers a finish whose answer was lost (or a 409
 `PasskeyCredentialAlreadyRegistered`) by logging in, it reads the account's stored addresses first and returns
-`seed-mismatch` without registering anything when one belongs to another seed. Outside PRD the Bitcoin network is regtest
-(`walletApiBitcoinNetwork`), on PRD mainnet. The wallet-api token is a wallet session, not a DFX customer session.
+`seed-mismatch` without registering anything when one belongs to another seed. The Bitcoin network is
+`walletApiBitcoinNetwork` (mainnet on DEV, STG and PRD, regtest on LOC) unless the app passes `bitcoinNetwork`, e.g.
+`walletApiBitcoinNetworkForMode(env, settings.networkMode)`. The wallet-api token is a wallet session, not a DFX customer session.
 
 `revoke(token, credentialId?, { confirmLast })` revokes a passkey of the account. wallet-api revokes the last active
 passkey of an account only with `confirmLast: true`; without it `revoke()` throws a `WalletError` with code
@@ -484,6 +1963,32 @@ submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
 (`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
+**Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
+change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
+shown it (its `prepare` frozen) and use only that copy for the gate, the check below, the signature and the submit; the
+caller's object is only compared with it. After the review (before any ceremony) and again right before the signature,
+in the same tick, they refuse to sign:
+
+- `send-cancelled` when the payment was released meanwhile (`cancel(prepareId)`, for example when the customer leaves
+  the page during the review, the ceremony or the check); it is not released a second time;
+- `prepare-changed` when the caller's `prepared.prepare` is no longer the one shown (same `prepareId`, `txid`,
+  `expiresAt` and PSBT text; a PSBT that is no string counts as changed);
+- `prepare-expired` when `now` is no longer before its `expiresAt` (an unreadable expiry counts as expired).
+
+This re-check runs always, also without the option below. A refusal signs nothing (no key or signer sees the PSBT) and
+releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
+
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). With it, the three flows also await the
+caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
+`prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
+replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
+a throw refuse as well (fail closed): the prepare is released and `sign-check-refused` is thrown (a throw is its
+`cause`). The check can only refuse. A check that never settles is the caller's responsibility: the package sets no
+time limit, nothing is signed while it waits, and the prepare's coins stay reserved on wallet-api until `cancel()` or its
+expiry; once the check settles, the re-check above still refuses an expired prepare. `submit()` of a signed transaction
+(a `BitcoinSubmitError` resubmitted after a lost answer) runs neither the re-check nor the check, so a kept payment is
+always submitted again.
+
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
 same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
@@ -557,12 +2062,14 @@ refusal (wallet-api README, "Transaction confirmation"). When the feature is swi
 only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
 publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
-`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`), and
+`src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
+`address`), and
 runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
 `prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
 started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
-`receive` or `send` job only when it names a receive or send of this device. Within any bound job, also `session` and
-`claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
+`receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
+wallet-api answers `pending`, and it signs only the register message of the device's own Lightning address.
+Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
 for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
 jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
 that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
@@ -611,7 +2118,7 @@ const auth = new WalletApiAuth({ api: api.wallet, ceremonies: new PasskeyCeremon
 const { token, keys, state } = await auth.login(); // or auth.register()
 if (state !== 'unlocked' || !keys) throw new Error(state);
 
-const send = new BitcoinSend({ api: api.wallet, keys, token }); // BitcoinRegtest on STG
+const send = new BitcoinSend({ api: api.wallet, keys, token }); // Bitcoin (mainnet) on STG
 const own = [keys.bitcoinAddress(0, 0).address];
 try {
   const { txid } = await send.send(
@@ -630,6 +2137,66 @@ try {
   else throw error;
 }
 ```
+
+### Passkey confirmation of a Spark send
+
+wallet-api's feature `transactionPasskeyConfirmation` (its only switch) confirms every transaction with the passkey: a
+Bitcoin or Ultra payment through `BitcoinSend`'s `confirmTransaction` (above), and a Spark or Lightning send through
+`SparkDeviceSession`'s `confirmTransaction`, built by `WalletApiAuth.sparkSendConfirmer` for the passkey of the session
+(the same ceremony for a PRF and a password session). An e-mail account has no passkey: its session gets
+`EmailPasswordWallet.sparkSendConfirmer` (or `emailSparkSendConfirmer`), which confirms exactly like the e-mail
+confirmation of a Bitcoin payment: the begin of the send must be of `kind` `password` with the `keyParameters` of the
+account's Ed25519 key, the click asks the wallet password, which is checked on the device, and its key signs the
+challenge bound to the send (`{ challengeId, signature }`). wallet-api enforces it: while the feature is on it takes the
+user's confirmation of a prepared send (`POST spark/send/:id/confirm`) only with a fresh confirmation of the account's
+kind for exactly that send, and it stores no signature of a package whose amount and fee were not confirmed that way.
+
+```typescript
+import { SparkDeviceSession } from '@dfx.swiss/wallet';
+
+const confirmTransaction = auth.sparkSendConfirmer(token, credentialId); // WalletApiAuth of the login
+const spark = new SparkDeviceSession({ enabled, api: api.wallet, token, accountId, network, env, confirmTransaction });
+
+await spark.send(request, (prepared, approval) => {
+  showReview(prepared, { passkey: approval.passkeyRequired });
+  return new Promise<boolean>((resolve) => {
+    confirmButton.onclick = () => {
+      approval.approve(); // FIRST statement of the click handler, nothing awaited before it: opens the passkey prompt
+      resolve(true);
+    };
+    declineButton.onclick = () => resolve(false);
+  });
+});
+```
+
+- **Bound to what is shown.** Before `confirm` is called the gate fetches `POST spark/send/:id/confirm/begin` and checks
+  it before any ceremony (`checkSparkSendConfirmationChallenge`): `kind` `passkey` (or none), this send, and a challenge
+  of 64 bytes whose last 32 are `sparkSendConfirmationDigest` of the send the device shows: SHA-256 of
+  `dfx-wallet-spark-send-confirmation:v1`, the send id, the request id, the destination as stored, the amount, the fee
+  and the sats of a leaf swap, one per line. 403 `WalletFeatureDisabled` means no passkey is asked
+  (`approval.passkeyRequired` false).
+- **The prompt starts in the click.** `approval.approve()` is synchronous: when it returns, `navigator.credentials.get`
+  has been called (`PasskeyCeremonies.assert`, which checks the page's user activation). A `true` without it while
+  `passkeyRequired` ends with `passkey-not-started`; a prompt that gives nothing with `PasskeyDeclinedError`. While the
+  confirm step is open the challenge is fetched again every 240 s (`SPARK_CONFIRMATION_REFRESH_MS`); a challenge lives
+  300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt.
+- **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
+  `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
+  `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
+  400 `TransactionConfirmationInvalid` (another passkey, a used challenge, another send, a fee that changed) and every
+  other refusal of the confirmation end the send unsigned and refused. 403 `TransactionConfirmationRequired` of the
+  confirmation (no gate, or the feature was switched on meanwhile) ends it with `SparkConfirmationRestartError`
+  (`transaction-confirmation-restart`): nothing was signed, and the app starts the payment again as a new intent. Once
+  the signed package has been posted, no refusal is trusted to say that wallet-api stored nothing: a 403, a 413
+  `SparkAnswerTooLarge`, a 410 and every other refusal or a lost answer leave the send to be followed only. Its leaves
+  count as given away, the signed mark of the payment holds, nothing is renewed, refused or started anew, and the
+  passkey is never asked after a signature.
+- **One assertion per confirmation.** While the feature is on, a renewed package is confirmed again with a fresh
+  challenge, also with the same amount and fee. The package that follows a confirmed leaf swap with exactly the
+  confirmed amount and fee is signed without a second question: wallet-api took that confirmation with the swap.
+- **E-mail accounts** (begin `kind` `password`) are refused by the passkey gate (`confirmation-mismatch`); their
+  session confirms with `emailSparkSendConfirmer` (`EmailPasswordWallet.sparkSendConfirmer`) instead, with the wallet
+  password, as described above.
 
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.
@@ -695,11 +2262,11 @@ await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address
 
 What each device does:
 
-| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4 and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
-| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+| Device   | SDK (peer dependency)                                                              | Transport                                                                                                                 | Networks (app / coin)                                                                                 | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
+| Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
+| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.
@@ -791,6 +2358,9 @@ A passkey without PRF output cannot derive the seed. Such an account registers w
   account is `locked` as well, also when the passkey gives PRF output in this browser: with PRF output `login()` reads
   `GET /v1/wallet/seed` first (403 `WalletFeatureDisabled` or 404 means `prf`) and wipes the output of a `password`
   account without deriving, registering or caching anything. `PasswordWallet.state()` tells whether its seed is stored.
+  Once the password opened the ring, the app registers its addresses with
+  `syncAddresses(token, keys, undefined, accountId)` and the session's `accountId`, so that the Spark address carries
+  the proof of its identity as after a PRF login.
 - `WalletApiAuth.seedPasswordAssertion(options, credentialId?)` is the `assert` of `changePassword`: one assertion on
   the options of `POST /v1/wallet/seed/password/begin`, pinned to the only allowed passkey, PRF output wiped and PRF
   results stripped; another passkey than the options allow is `credential-mismatch`. It needs no fresh user activation,
@@ -861,7 +2431,7 @@ password wallet's seed in exactly the same envelope, and only the sign-in is new
 the app decides whether it offers the login.
 
 - The login proof: `loginProof = HKDF-SHA-256(Argon2id(password, authSalt, authKdf), salt = empty, info =
-  "dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
+"dfx-wallet-email-login-v1")`, 32 bytes, base64url (`deriveEmailLoginProof`). Argon2id is the one of the password
   wallet (the same `Argon2idFunction`, the password in Unicode NFKC as UTF-8, the floor of 64 MiB, 3 passes, a 16-byte
   salt and parallelism 1; parameters below it are refused with `kdf-too-weak`, also when wallet-api's prelogin answers
   them). `authKdf` has its own random salt, drawn anew at registration and at every password change, so the proof is
@@ -876,7 +2446,7 @@ the app decides whether it offers the login.
   an unknown address, and any other stored value would tell that an account exists.
   - `register({ email, password, walletName? })` refuses a password shorter than `PASSWORD_MIN_LENGTH` (`weak-password`),
     an invalid address or wallet name before any request, sends `POST /v1/wallet/email/register` `{ email, kdf,
-    loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
+loginProof, confirmPublicKey, walletName? }` and sets up the seed with `PasswordWallet.create(password)`
     (`POST /v1/wallet/seed`).
     409 `EmailTaken` stands as `ApiException`. When the seed set-up fails after the account was made, the session is
     signed out (`POST /v1/wallet/logout`) and the error stands; `login` with the same password finishes the set-up.
@@ -900,7 +2470,9 @@ the app decides whether it offers the login.
     the account.
   - Both answer `{ token, accountId, wallet, keys }`: the wallet session, the unlocked `PasswordWallet` of the account
     and its `KeyRing`, the same objects as after a passkey sign-in of a password account and `create`/`unlock`. The app
-    registers the addresses (`WalletApiAuth.syncAddresses(token, keys)`) and uses `wallet` as before: `lock()`,
+    registers the addresses (`WalletApiAuth.syncAddresses(token, keys, undefined, accountId)`, with the `accountId` of
+    the answer: while wallet-api's spark family is on, the Spark address is stored only with the proof of its identity,
+    which names the account) and uses `wallet` as before: `lock()`,
     `unlock(password)`, `slotKey()` for `ImportedWallets` and `WalletManagement`, the device unlock, the recovery words.
   - `changePassword({ wallet, email, currentPassword, newPassword })` re-wraps every passphrase slot of the account as
     `PasswordWallet.changePassword` does (`PasswordWallet.changePasswordWith`; a wrong current password fails with
@@ -942,6 +2514,7 @@ the app decides whether it offers the login.
 
     A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
     private key are wiped once the signature is made.
+
   - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
     `ApiException` before it asks for the password, nothing is signed and the payment is released;
     `isConfirmationKeyMissing(error)` of `@dfx.swiss/core` tells the app to ask the user to sign in again, which sends

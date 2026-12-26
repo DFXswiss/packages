@@ -1,0 +1,27 @@
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "tests": {
+      "paths": [
+        "packages/core/src/__tests__/**/*.test.ts",
+        "packages/react/src/__tests__/**/*.test.ts",
+        "packages/react/src/__tests__/**/*.test.tsx",
+        "packages/react-components/src/__tests__/**/*.test.ts",
+        "packages/react-components/src/__tests__/**/*.test.tsx"
+      ],
+      "except": [
+        "**/*.config.*",
+        "**/*setup*",
+        "**/*Setup*",
+        "packages/core/src/__tests__/wallet-api-base-url.test.ts",
+        "packages/core/src/__tests__/utils.test.ts",
+        "packages/core/src/__tests__/kyc-api.test.ts",
+        "packages/core/src/__tests__/wallet-api.test.ts",
+        "packages/react/src/__tests__/kyc.hook.test.ts",
+        "packages/react/src/__tests__/wallet-api.hook.test.ts",
+        "packages/react/src/__tests__/api.hook.test.ts",
+        "packages/react/src/__tests__/react-major.test.ts"
+      ]
+    }
+  }
+}

@@ -55,7 +55,7 @@ async function setup(slotKey?: SecretSlotKey | null, network: BitcoinNetwork = '
       api: server.api,
       blockchain: network === 'regtest' ? 'BitcoinRegtest' : 'BitcoinTestnet4',
       bitcoinNetwork: network,
-      env: 'dev',
+      env: 'loc',
       now: () => new Date('2026-12-08T00:00:00.000Z'),
     },
     { token: 'wallet-token', walletAccountId: ACCOUNT, slotKey: key },

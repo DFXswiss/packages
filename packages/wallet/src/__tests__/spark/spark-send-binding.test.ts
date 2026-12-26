@@ -1,0 +1,570 @@
+/**
+ * Every send is bound to an input this device holds (README "Scanned destination", resume): the scanned or typed text,
+ * a lookup with its scanned text, an invoice the device fetched itself, or, for a send taken up again, the record the
+ * device stored when the user started it. wallet-api is the party under suspicion: it lists the sends and their
+ * destination and amount; the session, its records and its checks are the real ones.
+ */
+import { sparkSendRequestOfSend, sparkSendResume, type WalletSparkSend } from '@dfx.swiss/core';
+import fixture from '../fixtures/derivation-v1.json';
+import {
+  SPARK_SEND_RECORD_KEEP_MS,
+  SPARK_SEND_RECORD_MAX_MS,
+  SparkSendSignedError,
+  SparkSendUnboundError,
+  checkSparkScannedSend,
+  forgetSparkSendRecords,
+} from '../../index';
+import { bytesToHex } from '../../util/bytes';
+import { createDefaultKeyValueStore, type KeyValueStore } from '../../util/kv-store';
+import { katKeys, transferLeaf } from './fake-signers';
+import { BOLT11_250K } from './bolt11-vectors';
+import { lnurlInvoice, lnurlLookup, LINK, LOOKUP_ID, METADATA, SATS } from './lnurl-vectors';
+import { flush, NOW, otherKeys, preparedSend, RECEIVER, SEND_1, startSession, useFakeClock } from './session-harness';
+
+useFakeClock();
+
+const ATTACKER = fixture.vectors[0].spark.address;
+const RECEIVER_ADDRESS = RECEIVER.address;
+const NAMESPACE = `spark-send-records:${bytesToHex(katKeys().sparkIdentity().publicKey)}`;
+const ID = SEND_1.clientRequestId as string;
+
+async function session(records: KeyValueStore | null = createDefaultKeyValueStore()) {
+  const harness = await startSession({
+    session: { lnurlDirectCheck: { get: jest.fn() }, ...(records ? { sendRecords: records } : {}) },
+  });
+  harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
+  return harness;
+}
+
+/** A send runs until it fails or waits for wallet-api; answers its error. */
+async function run(harness: Awaited<ReturnType<typeof session>>, request: Record<string, unknown>) {
+  const state: { error?: unknown } = {};
+  const confirm = jest.fn(() => true);
+  void harness.session.send(request, confirm).catch((error: unknown) => (state.error = error));
+  await flush();
+  return { state, confirm };
+}
+
+const codeOf = (error: unknown) => (error as { code?: string } | undefined)?.code;
+
+/** A send wallet-api lists as prepared, to `destination`, with the request id of the user's payment. */
+function listed(destination: string, amountSats: number, change: Partial<WalletSparkSend> = {}): WalletSparkSend {
+  return {
+    ...preparedSend({ ...SEND_1, address: destination }, [transferLeaf('leaf-p')]),
+    destination,
+    amountSats,
+    ...change,
+  };
+}
+
+describe('a send taken up again is bound to what this device stored, never to the row wallet-api lists (R1)', () => {
+  // The reviewer's reproduction. Red on 1ef99278: the session took the row's destination and signed to it.
+  it('refuses a send wallet-api lists that this device never started: nothing is created or signed', async () => {
+    const harness = await session();
+    const row = listed(ATTACKER, 250_000);
+    harness.api.sparkSends.mockResolvedValue({ sends: [row] });
+    harness.api.sparkCreateSend.mockResolvedValue(row);
+
+    const [shown] = (await harness.session.sends()).sends;
+    expect(sparkSendResume(shown)).toBe('declineOnly');
+    // Even a request built from the row (a caller that kept the request id) is refused.
+    const { state, confirm } = await run(harness, { destination: ATTACKER, amountSats: 250_000, clientRequestId: ID });
+    expect(state.error).toBeInstanceOf(SparkSendUnboundError);
+    expect(codeOf(state.error)).toBe('spark-send-unbound');
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it("pays the stored destination and amount when wallet-api rewrites the row of the user's payment", async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, {
+      request: { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 },
+      storedAt: NOW,
+    });
+    const harness = await session(records);
+    const rewritten = listed(ATTACKER, 250_000);
+    harness.api.sparkSends.mockResolvedValue({ sends: [rewritten] });
+    harness.api.sparkCreateSend.mockResolvedValue(rewritten);
+
+    const [shown] = (await harness.session.sends()).sends;
+    expect(sparkSendResume(shown)).toBe('takeUp');
+    const { state } = await run(harness, sparkSendRequestOfSend(shown) as Record<string, unknown>);
+    // wallet-api is asked for the stored payment, not the listed one...
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledWith(
+      { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID },
+      'tok',
+    );
+    // ...and a package to another receiver is not signed.
+    expect(codeOf(state.error)).toBe('spark-send-mismatch');
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('takes the stored payment up again and signs it when wallet-api answers it honestly', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, {
+      request: { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 },
+      storedAt: NOW,
+    });
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    const { state, confirm } = await run(harness, { clientRequestId: ID });
+    expect(state.error).toBeUndefined();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('keeps the records of a wallet apart: another key ring holds none of them', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, {
+      request: { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 },
+      storedAt: NOW,
+    });
+    const harness = await session(records);
+    await harness.session.connect(otherKeys());
+    await flush();
+    const { state } = await run(harness, { clientRequestId: ID });
+    expect(codeOf(state.error)).toBe('spark-send-unbound');
+    await harness.session.disconnect();
+  });
+
+  it('stores nothing and takes nothing up without a storage of the device', async () => {
+    const harness = await session(null);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    await run(harness, {
+      destination: RECEIVER_ADDRESS,
+      scanned: RECEIVER_ADDRESS,
+      amountSats: 1005,
+      clientRequestId: ID,
+    });
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    harness.api.sparkSends.mockResolvedValue({ sends: [listed(RECEIVER_ADDRESS, 1005)] });
+    expect(sparkSendResume((await harness.session.sends()).sends[0])).toBe('declineOnly');
+    // In this page load the session still knows that it signed a package of it (A1).
+    const { state } = await run(harness, { clientRequestId: ID });
+    expect(codeOf(state.error)).toBe('spark-send-signed');
+    // After a reload (a new session) nothing is stored: the send is not bound.
+    const reloaded = await session(null);
+    const again = await run(reloaded, { clientRequestId: ID });
+    expect(codeOf(again.state.error)).toBe('spark-send-unbound');
+    await harness.session.disconnect();
+    await reloaded.session.disconnect();
+  });
+
+  it('refuses a send without a request id and without anything the device holds', async () => {
+    const harness = await session();
+    const { state } = await run(harness, { destination: RECEIVER_ADDRESS, amountSats: 1005 });
+    expect(codeOf(state.error)).toBe('spark-send-unbound');
+    await harness.session.disconnect();
+  });
+
+  it('takes a lookup up again with its stored lookup and scanned text, never as a plain invoice', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, { request: { lookupId: LOOKUP_ID, scanned: LINK }, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.lnurlLookup.mockResolvedValue(lnurlLookup());
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, { destination: lnurlInvoice(), clientRequestId: ID });
+    expect(harness.api.lnurlLookup).toHaveBeenCalledWith(LOOKUP_ID, {}, 'tok');
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledWith({ lookupId: LOOKUP_ID, clientRequestId: ID }, 'tok');
+    await harness.session.disconnect();
+  });
+
+  it('takes an invoice the device fetched itself up again with the stored invoice, checked again', async () => {
+    const records = createDefaultKeyValueStore();
+    const fetched = {
+      kind: 'lightningAddress',
+      address: 'alice@pay.example.com',
+      link: 'https://pay.example.com/.well-known/lnurlp/alice',
+      host: 'pay.example.com',
+      metadata: METADATA,
+      bolt11: lnurlInvoice(),
+      amountSats: SATS,
+    };
+    await records.set(NAMESPACE, ID, { request: { lnurlInvoice: fetched }, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, { destination: BOLT11_250K, clientRequestId: ID });
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledWith(
+      { destination: lnurlInvoice(), clientRequestId: ID },
+      'tok',
+    );
+    await harness.session.disconnect();
+  });
+});
+
+describe('the records of the device', () => {
+  const stored = async (records: KeyValueStore) => records.keys(NAMESPACE);
+
+  it('stores what the user started before it is created, and drops it once the send is final', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockImplementation(async () => {
+      expect(await stored(records)).toEqual([ID]);
+      return listed(RECEIVER_ADDRESS, 1005);
+    });
+    harness.api.sparkSignSend.mockResolvedValue({ ...listed(RECEIVER_ADDRESS, 1005), status: 'published' });
+    await expect(
+      harness.session.send(
+        { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID },
+        () => true,
+      ),
+    ).resolves.toMatchObject({ outcome: 'published' });
+    expect(await stored(records)).toEqual([]);
+    expect(await records.get(NAMESPACE, ID)).toBeUndefined();
+    await harness.session.disconnect();
+  });
+
+  it('drops the record of a declined send, of a final send wallet-api lists, and of an old unlisted one', async () => {
+    const records = createDefaultKeyValueStore();
+    const request = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 };
+    const harness = await session(records);
+
+    await records.set(NAMESPACE, ID, { request, storedAt: NOW });
+    harness.api.sparkRefuseSend.mockResolvedValue({ ...listed(RECEIVER_ADDRESS, 1005), status: 'refused' });
+    await harness.session.declineSend('s-1');
+    expect(await stored(records)).toEqual([]);
+
+    await records.set(NAMESPACE, ID, { request, storedAt: NOW });
+    await records.set(NAMESPACE, 'young', { request, storedAt: NOW });
+    await records.set(NAMESPACE, 'old', { request, storedAt: NOW - SPARK_SEND_RECORD_KEEP_MS - 1 });
+    // An old record of a send wallet-api still lists open stays: the send may be taken up again.
+    await records.set(NAMESPACE, 'listed-open', { request, storedAt: NOW - SPARK_SEND_RECORD_KEEP_MS - 1 });
+    harness.api.sparkSends.mockResolvedValue({
+      sends: [
+        { ...listed(RECEIVER_ADDRESS, 1005), status: 'published' },
+        { ...listed(RECEIVER_ADDRESS, 1), clientRequestId: null },
+        { ...listed(RECEIVER_ADDRESS, 1005), id: 's-2', clientRequestId: 'listed-open' },
+      ],
+    });
+    await harness.session.sends();
+    expect(await stored(records)).toEqual(['listed-open', 'young']);
+    await harness.session.disconnect();
+  });
+
+  it('drops the record when a followed or read send is final, and keeps it while it is open', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    await records.set(NAMESPACE, ID, { request: {}, storedAt: NOW });
+    harness.api.sparkSend.mockResolvedValueOnce(listed(RECEIVER_ADDRESS, 1005));
+    await harness.session.readSend('s-1');
+    expect(await stored(records)).toEqual([ID]);
+    harness.api.sparkSend.mockResolvedValue({ ...listed(RECEIVER_ADDRESS, 1005), status: 'failed' });
+    await harness.session.followSend('s-1');
+    expect(await stored(records)).toEqual([]);
+    await records.set(NAMESPACE, ID, { request: {}, storedAt: NOW });
+    await harness.session.readSend('s-1');
+    expect(await stored(records)).toEqual([]);
+    await harness.session.disconnect();
+  });
+
+  it('reads nothing and drops nothing while no wallet runs', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, { request: {}, storedAt: NOW - SPARK_SEND_RECORD_KEEP_MS - 1 });
+    const harness = await session(records);
+    await harness.session.disconnect();
+    harness.api.sparkSends.mockResolvedValue({ sends: [listed(RECEIVER_ADDRESS, 1005)] });
+    expect(sparkSendResume((await harness.session.sends()).sends[0])).toBe('declineOnly');
+    expect(await stored(records)).toEqual([ID]);
+  });
+});
+
+describe('a payment this device signed is never signed again as a new send (A1)', () => {
+  const PAYMENT_BOUND = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 };
+  const PAYMENT = { ...PAYMENT_BOUND, clientRequestId: ID };
+  const lost = () => Object.assign(new Error('lost'), { statusCode: 0 });
+
+  /** The first attempt: the device signs, the answer to the signature is lost, wallet-api says nothing final. */
+  async function signedOnce(records: KeyValueStore) {
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    const marked: unknown[] = [];
+    harness.api.sparkSignSend.mockImplementation(async () => {
+      marked.push(await records.get(NAMESPACE, ID));
+      throw lost();
+    });
+    harness.api.sparkSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, PAYMENT);
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    return { harness, marked };
+  }
+
+  // The reviewer's reproduction. Red on 4a6a453e: after the reload the list offered "Continue this payment" and the
+  // device signed a second package for the same payment.
+  it('refuses the payment after a reload when wallet-api lists it as unsigned with a new send id', async () => {
+    const records = createDefaultKeyValueStore();
+    const { harness: first, marked } = await signedOnce(records);
+    // The record was marked signed before the signature was posted.
+    expect(marked).toEqual([expect.objectContaining({ signedAt: expect.any(Number), sendId: 's-1' })]);
+    await first.session.disconnect();
+
+    const second = await session(records);
+    const relisted = listed(RECEIVER_ADDRESS, 1005, { id: 's-2' });
+    second.api.sparkSends.mockResolvedValue({ sends: [relisted] });
+    second.api.sparkCreateSend.mockResolvedValue(relisted);
+    const [shown] = (await second.session.sends()).sends;
+    expect(shown).toMatchObject({ id: 's-2', clientRequestId: null, deviceSigned: true });
+    expect(sparkSendResume(shown)).toBe('declineOnly');
+    expect(sparkSendRequestOfSend(shown)).toBeUndefined();
+
+    // A caller that kept the request id, with or without the scanned text, is refused before anything is created.
+    for (const request of [{ clientRequestId: ID }, PAYMENT]) {
+      const { state, confirm } = await run(second, request);
+      expect(state.error).toBeInstanceOf(SparkSendSignedError);
+      expect(codeOf(state.error)).toBe('spark-send-signed');
+      expect(confirm).not.toHaveBeenCalled();
+    }
+    expect(second.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(second.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    // The signed record stays while the payment may still complete.
+    expect(await records.get(NAMESPACE, ID)).toMatchObject({ sendId: 's-1' });
+    await second.session.disconnect();
+  });
+
+  // Red on 4a6a453e: in the same page load "Try again" with the same request id signed a second package.
+  it('refuses the payment again in the same page load, also with its scanned text', async () => {
+    const records = createDefaultKeyValueStore();
+    const { harness } = await signedOnce(records);
+    harness.api.sparkCreateSend.mockClear();
+    for (const request of [PAYMENT, { clientRequestId: ID }]) {
+      const { state, confirm } = await run(harness, request);
+      expect(codeOf(state.error)).toBe('spark-send-signed');
+      expect(confirm).not.toHaveBeenCalled();
+    }
+    // Even with the record gone (cleared storage), this session remembers it.
+    await records.clear(NAMESPACE);
+    expect(codeOf((await run(harness, PAYMENT)).state.error)).toBe('spark-send-signed');
+    harness.api.sparkSends.mockResolvedValue({ sends: [listed(RECEIVER_ADDRESS, 1005, { id: 's-2' })] });
+    expect((await harness.session.sends()).sends[0]).toMatchObject({ clientRequestId: null, deviceSigned: true });
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    // A new scan is a new payment: a new request id, and a new send.
+    const FRESH = '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f09';
+    harness.api.sparkCreateSend.mockResolvedValue(
+      listed(RECEIVER_ADDRESS, 1005, { id: 's-3', clientRequestId: FRESH }),
+    );
+    const fresh = await run(harness, { ...PAYMENT, clientRequestId: FRESH });
+    expect(fresh.state.error).toBeUndefined();
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  // The reviewer's reproduction. Red on 4d0646f5: the mark held only by the request id of the intent that signed, so a
+  // send taken over through SparkInvoiceSendOpen (it keeps its own request id) was listed as "Continue this payment"
+  // after a reload, and the device signed a second package of it.
+  it('refuses a send it took over from another request id and signed, under that send id, after a reload', async () => {
+    const records = createDefaultKeyValueStore();
+    // The user started the payment before (request id ID, send s-1) and the page reloaded before any signature.
+    await records.set(NAMESPACE, ID, { request: PAYMENT_BOUND, storedAt: NOW });
+    const first = await session(records);
+    // A new scan of the same code is a new intent; wallet-api names the open send s-1 that holds it.
+    const taken = listed(RECEIVER_ADDRESS, 1005);
+    first.api.sparkCreateSend.mockRejectedValue(
+      Object.assign(new Error('SparkInvoiceSendOpen'), {
+        code: 'SparkInvoiceSendOpen',
+        statusCode: 409,
+        sendId: 's-1',
+      }),
+    );
+    first.api.sparkSend.mockResolvedValueOnce(taken).mockReturnValue(new Promise(() => undefined));
+    first.api.sparkRenewSend.mockResolvedValue(taken);
+    first.api.sparkSignSend.mockRejectedValue(lost());
+    const OTHER = '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f09';
+    await run(first, { ...PAYMENT, clientRequestId: OTHER });
+    expect(first.api.sparkRenewSend).toHaveBeenCalledWith('s-1', 'tok');
+    expect(first.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(await records.get(NAMESPACE, OTHER)).toMatchObject({ signedAt: expect.any(Number), sendId: 's-1' });
+    expect(await records.get(NAMESPACE, ID)).toMatchObject({ request: PAYMENT_BOUND });
+    expect(((await records.get(NAMESPACE, ID)) as { signedAt?: number }).signedAt).toBeUndefined();
+    await first.session.disconnect();
+
+    // After a reload wallet-api lists s-1 with its own request id ID, prepared again.
+    const second = await session(records);
+    second.api.sparkSends.mockResolvedValue({ sends: [taken] });
+    second.api.sparkCreateSend.mockResolvedValue(taken);
+    const [shown] = (await second.session.sends()).sends;
+    expect(shown).toMatchObject({ id: 's-1', clientRequestId: null, deviceSigned: true });
+    expect(sparkSendResume(shown)).toBe('declineOnly');
+
+    // A caller that kept the request id ID is refused once wallet-api names s-1: nothing is renewed, asked or signed.
+    const { state, confirm } = await run(second, { clientRequestId: ID });
+    expect(state.error).toBeInstanceOf(SparkSendSignedError);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(second.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(second.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(second.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+
+    // A third scan that wallet-api answers with s-1 again is refused before s-1 is renewed.
+    second.api.sparkCreateSend.mockRejectedValue(
+      Object.assign(new Error('SparkInvoiceSendOpen'), {
+        code: 'SparkInvoiceSendOpen',
+        statusCode: 409,
+        sendId: 's-1',
+      }),
+    );
+    second.api.sparkSend.mockResolvedValue(taken);
+    const third = await run(second, { ...PAYMENT, clientRequestId: '5f3a3c5e-1b7e-4c2a-9a6e-2d4f8b1c0e7a' });
+    expect(codeOf(third.state.error)).toBe('spark-send-signed');
+    expect(third.confirm).not.toHaveBeenCalled();
+    expect(second.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(second.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await second.session.disconnect();
+  });
+
+  it('refuses a send of the same send id again in the same page load, also when its records went', async () => {
+    const records = createDefaultKeyValueStore();
+    const { harness } = await signedOnce(records);
+    await records.clear(NAMESPACE);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    const { state, confirm } = await run(harness, {
+      ...PAYMENT,
+      clientRequestId: '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f09',
+    });
+    expect(codeOf(state.error)).toBe('spark-send-signed');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('writes the signed record again when it went between the start and the signature', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockImplementation(async () => {
+      await records.clear(NAMESPACE);
+      return listed(RECEIVER_ADDRESS, 1005);
+    });
+    await run(harness, PAYMENT);
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(await records.get(NAMESPACE, ID)).toEqual({
+      request: { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 },
+      storedAt: Date.now(),
+      signedAt: Date.now(),
+      sendId: 's-1',
+    });
+    await harness.session.disconnect();
+  });
+
+  it('signs nothing when the mark cannot be stored', async () => {
+    const records = createDefaultKeyValueStore();
+    const failing: KeyValueStore = {
+      get: (namespace, key) => records.get(namespace, key),
+      keys: (namespace) => records.keys(namespace),
+      delete: (namespace, key) => records.delete(namespace, key),
+      clear: (namespace) => records.clear(namespace),
+      set: async (namespace, key, value) => {
+        if ((value as { signedAt?: number }).signedAt !== undefined) throw new Error('storage full');
+        return records.set(namespace, key, value);
+      },
+    };
+    const harness = await session(failing);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    harness.api.sparkRefuseSend.mockResolvedValue({ ...listed(RECEIVER_ADDRESS, 1005), status: 'refused' });
+    const { state } = await run(harness, PAYMENT);
+    expect((state.error as Error).message).toBe('storage full');
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    expect(harness.api.sparkSignSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+});
+
+describe('the records leave the device (A3)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const request = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 };
+
+  it('keeps a record at most a week after its last activity, whatever wallet-api lists', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    const now = Date.now();
+    // A signed record wallet-api no longer lists stays beyond the day of an unsigned one.
+    await records.set(NAMESPACE, 'signed-recent', { request, storedAt: now - 2 * DAY, signedAt: now - 2 * DAY });
+    const signedAt = now - 9 * DAY;
+    await records.set(NAMESPACE, 'signed-edge', { request, storedAt: now - SPARK_SEND_RECORD_MAX_MS, signedAt });
+    await records.set(NAMESPACE, 'signed-old', { request, storedAt: now - SPARK_SEND_RECORD_MAX_MS - 1, signedAt });
+    await records.set(NAMESPACE, 'listed-edge', { request, storedAt: now - SPARK_SEND_RECORD_MAX_MS });
+    await records.set(NAMESPACE, 'listed-old', { request, storedAt: now - SPARK_SEND_RECORD_MAX_MS - 1 });
+    const open = (id: string) => listed(RECEIVER_ADDRESS, 1005, { id: `s-${id}`, clientRequestId: id });
+    harness.api.sparkSends.mockResolvedValue({ sends: [open('listed-edge'), open('listed-old'), open('signed-old')] });
+    const { sends } = await harness.session.sends();
+    expect(await records.keys(NAMESPACE)).toEqual(['listed-edge', 'signed-edge', 'signed-recent']);
+    expect(sends.map((row) => [row.clientRequestId, row.deviceSigned])).toEqual([
+      ['listed-edge', undefined],
+      [null, undefined],
+      [null, undefined],
+    ]);
+    expect(SPARK_SEND_RECORD_MAX_MS).toBe(7 * DAY);
+    await harness.session.disconnect();
+  });
+
+  it('offers no send of a request id whose send wallet-api lists as final in the same answer', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    await records.set(NAMESPACE, ID, { request, storedAt: Date.now() });
+    harness.api.sparkSends.mockResolvedValue({
+      sends: [{ ...listed(RECEIVER_ADDRESS, 1005), status: 'expired' }, listed(RECEIVER_ADDRESS, 1005, { id: 's-2' })],
+    });
+    const { sends } = await harness.session.sends();
+    expect(sparkSendResume(sends[1])).toBe('declineOnly');
+    expect(await records.keys(NAMESPACE)).toEqual([]);
+    await harness.session.disconnect();
+  });
+
+  it('removes every record of every wallet at the sign-out', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, { ...request, clientRequestId: ID });
+    await harness.session.connect(otherKeys());
+    await flush();
+    await run(harness, { ...request, clientRequestId: '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f09' });
+    const other = `spark-send-records:${bytesToHex(otherKeys().sparkIdentity().publicKey)}`;
+    expect(await records.keys(NAMESPACE)).toEqual([ID]);
+    expect(await records.keys(other)).toEqual(['0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f09']);
+    expect((await records.keys('spark-send-records')).sort()).toEqual(
+      [NAMESPACE, other].map((namespace) => namespace.slice('spark-send-records:'.length)).sort(),
+    );
+    await records.set('unrelated', 'kept', 1);
+
+    await forgetSparkSendRecords(records);
+    expect(await records.keys(NAMESPACE)).toEqual([]);
+    expect(await records.keys(other)).toEqual([]);
+    expect(await records.keys('spark-send-records')).toEqual([]);
+    expect(await records.get('unrelated', 'kept')).toBe(1);
+    await harness.session.disconnect();
+  });
+});
+
+describe('the amount of wallet-api is sent only when the scanned text names it (R2)', () => {
+  const spark = { kind: 'spark' as const, address: RECEIVER_ADDRESS, identityPublicKey: '00' };
+  const check = (scanned: string, request: Record<string, unknown>) => {
+    try {
+      checkSparkScannedSend(scanned, spark, request, { env: 'prd' });
+      return 'passed';
+    } catch (error) {
+      return (error as { mismatch?: string }).mismatch;
+    }
+  };
+
+  // Red on 1ef99278: only the app refused an amount of wallet-api for a Spark address without one in its code.
+  it('refuses an amount of wallet-api for a Spark address or an amountless invoice whose code names none', async () => {
+    expect(check(RECEIVER_ADDRESS, { amountSats: 99, amountFromCode: true })).toBe('amount');
+    expect(check(RECEIVER_ADDRESS, { amountSats: 99 })).toBe('passed');
+    expect(
+      check(`bitcoin:?amount=0.00000099&lightning=${RECEIVER_ADDRESS}`, { amountSats: 99, amountFromCode: true }),
+    ).toBe('passed');
+    const harness = await session();
+    const { state } = await run(harness, {
+      destination: RECEIVER_ADDRESS,
+      scanned: RECEIVER_ADDRESS,
+      amountSats: 250_000,
+      amountFromCode: true,
+      clientRequestId: ID,
+    });
+    expect(codeOf(state.error)).toBe('spark-destination-mismatch');
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+});

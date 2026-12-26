@@ -13,9 +13,7 @@
  * The comment on each entry names the gap at the time it was listed (open follow-up towards 100 % repo-wide).
  */
 module.exports = [
-  'src/derivation/bitcoin-keys.ts', // lines 62, 89, 96-97 and several branches uncovered
   'src/derivation/evm-keys.ts', // lines 18, 27 (error/fallback branches) uncovered
-  'src/derivation/keyring.ts', // line 255 and some branches uncovered
   'src/derivation/v1.ts', // one branch (line 67) uncovered
   'src/passkey/ceremony-gate.ts', // lines 38-39 and one function uncovered
   'src/passkey/credential-cache.ts', // lines 32, 104-107; about half of the branches uncovered
@@ -23,7 +21,6 @@ module.exports = [
   'src/passkey/platform.ts', // lines 162, 181 and some branches uncovered
   'src/passkey/webauthn-json.ts', // input-shape branches (lines 25-50, 83, 89-104) uncovered
   'src/providers/blocklist.ts', // line 33 (one function) uncovered
-  'src/providers/chain-registry.ts', // lines 43, 79 uncovered
   'src/providers/dfx-data.ts', // line 30 and one function uncovered
   'src/providers/price.ts', // line 58 (one function) uncovered
   'src/session/idle-lock.ts', // lines 83-84 and some branches uncovered
