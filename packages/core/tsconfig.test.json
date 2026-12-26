@@ -6,6 +6,7 @@
     "types": ["jest"],
     "esModuleInterop": true,
     "resolveJsonModule": true,
+    "isolatedModules": true,
     "strict": false,
     "skipLibCheck": true
   },

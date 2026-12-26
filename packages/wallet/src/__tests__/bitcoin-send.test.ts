@@ -40,8 +40,12 @@ const TOTAL_INPUT = 65_000;
 /** Before the fixture's `expiresAt`. */
 const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
+// One ring for the whole file: nothing here wipes it or derives a sibling, and the checks and the sends only read it.
+// Deriving a ring from its words runs PBKDF2 with 2048 rounds of SHA-512, which every call would repeat.
+const RING = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
+
 function ring(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
+  return RING;
 }
 
 /** A PRF session: the ring derived from the PRF output of its passkey. */

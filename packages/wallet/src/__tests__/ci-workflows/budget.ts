@@ -6,10 +6,18 @@
 //
 // Bounds: the longest job run time of one run attempt seen in the GitHub Actions run usage pages (Run time per job) of
 // DFXswiss/packages, read on 2026-12-18 between 16:40 and 17:10 UTC:
-// - pr.yaml: the newest 200 runs of every status (run ids 49662225884 to 50340927028). The bound is the longest code
-//   run, 316 s (50294697300); runs that reached the job's timeout of 5 minutes show 300 to 316 s with the post steps.
-//   One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past the job's timeout. A job
-//   that hangs on GitHub's side is not bounded by this repository; it is named here and in CONTRIBUTING.md, not hidden.
+// - pr.yaml: the newest 200 runs of every status (run ids 49662225884 to 50340927028), when the workflow had one job:
+//   its longest code run was 316 s (50294697300); runs that reached the job's timeout of 5 minutes show 300 to 316 s
+//   with the post steps. One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past
+//   the job's timeout. A job that hangs on GitHub's side is not bounded by this repository; it is named here and in
+//   CONTRIBUTING.md, not hidden. Since pull request 408 a run has three jobs: the parts `packages` and `wallet` at the
+//   same time on two runners, then `build`, and its bound is the sum of the three, read from the run usage pages on
+//   2026-12-26 at 18:05 UTC: runs 51985824503 (push of head 4a03f269: packages 99 s, wallet 106 s, build 3 s, 208 s),
+//   51986151168 (ci:full added: 112 + 97 + 3 = 212 s) and 51986442526 (ci:full removed: 110 + 127 + 3 = 240 s), then
+//   51987022163 (head 2d1d2e7c: 105 + 89 + 2 = 196 s) and, read at 18:25 UTC, 51989005717 (head 78443224, a slower
+//   runner for packages: 160 + 96 + 3 = 259 s) and, read at 18:30 UTC, 51989655539 (head 758fd6f0, a slower runner for
+//   wallet: 124 + 147 + 3 = 274 s) and, read after it ended, 51990316407 (head f33162c6: 104 + 113 + 3 = 220 s). The
+//   bound is the longest of these seven runs, 274 s; a longer sum replaces it.
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
@@ -33,8 +41,11 @@ export type Bound = { seconds: number; evidence: string };
 
 // Keys: a workflow file, or `<file>#<event>` where one workflow's runs differ by event.
 export const BOUNDS: Record<string, Bound> = {
-  'pr.yaml': { seconds: 316, evidence: 'run 50294697300 (longest of 200 runs)' },
-  'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose only job is skipped runs no job' },
+  'pr.yaml': {
+    seconds: 274,
+    evidence: 'run 51989655539: packages 124 s + wallet 147 s + build 3 s (longest of 7 runs of the two-part form)',
+  },
+  'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose jobs are all skipped runs no job' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
   'auto-release-pr.yaml': { seconds: 21, evidence: 'run 49511094441 (longest of 50 runs)' },
   'auto-release-pr.yaml#workflow_run': { seconds: 21, evidence: 'the same job as on a push' },

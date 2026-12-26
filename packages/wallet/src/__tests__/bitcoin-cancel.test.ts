@@ -42,8 +42,12 @@ const FUND2 = fundingTransaction([{ script: bitcoinOutputScript(RECEIVE1, 'regte
   seed: 0x44,
 });
 
+// One ring for the whole file: nothing here wipes it or derives a sibling, and the checks and the sends only read it.
+// Deriving a ring from its words runs PBKDF2 with 2048 rounds of SHA-512, which every call would repeat.
+const RING = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
+
 function ring(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
+  return RING;
 }
 
 interface CancelOptions {
