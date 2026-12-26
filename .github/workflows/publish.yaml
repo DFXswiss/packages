@@ -20,8 +20,9 @@ permissions:
 jobs:
   # GitHub-hosted runners only (npm trusted publishing accepts no self-hosted runner). Gate and publish end within
   # 1 + 8 = 9 minutes; there is no concurrency group, so a push run never waits for another one. Its pushes use
-  # GITHUB_TOKEN and start no follow-up run, so the chain ends here; develop-head-ci.yml (schedule) gives the
-  # release commit its PR CI run.
+  # GITHUB_TOKEN and start no push run. auto-release-pr.yaml follows each run (workflow_run) and gives the pushed head
+  # its source check; the version commit gets its PR CI run with the push to staging, the sync commit of a stable
+  # release from develop-head-ci.yml.
   gate:
     name: Skip the release sync commit
     runs-on: ubuntu-latest
@@ -173,6 +174,8 @@ jobs:
               npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes --no-push
             fi
           fi
+          # keeps develop -> staging at one merge base when staging took a newer release before this one was published
+          bash scripts/record-staging-in-develop.sh
           git push --atomic --follow-tags origin main develop
 
           git checkout main

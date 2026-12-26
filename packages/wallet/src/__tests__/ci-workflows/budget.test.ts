@@ -30,10 +30,12 @@ describe('the default CI budget of the real repository', () => {
     expect(totals(repoFiles())).toEqual([
       ['feature', 'push to a pull request into develop', 316],
       ['feature', 'other pull request event', 0],
-      ['feature', 'comment on a pull request', 0],
-      ['develop', 'push', 316 + 146 + 21 + 5 + 0 + 8],
+      ['feature', 'comment on a pull request', 127],
+      ['develop', 'push', 316 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
+      ['staging', 'push', 316 + 21 + 17 + 25 + 127],
+      ['staging', 'pull request event of the release pull request', 25],
       ['main', 'push', 0],
-      ['main', 'pull request event of the release pull request', 5],
+      ['main', 'pull request event of the release pull request', 17 + 25],
     ]);
   });
 
@@ -41,10 +43,14 @@ describe('the default CI budget of the real repository', () => {
     const files = repoFiles();
     expect(startingOn(files, 'develop', 'PR')).toEqual(['pr.yaml']);
     expect(startingOn(files, 'develop', 'push')).toEqual(['auto-release-pr.yaml', 'pr.yaml', 'publish.yaml']);
-    expect(startingOn(files, 'main', 'PR')).toEqual(['main-from-develop.yml']);
+    expect(startingOn(files, 'staging', 'push')).toEqual(['auto-release-pr.yaml', 'pr.yaml']);
+    expect(startingOn(files, 'staging', 'PR')).toEqual(['release-source.yml']);
+    expect(startingOn(files, 'main', 'PR')).toEqual(['release-gate.yml', 'release-source.yml']);
     expect(startingOn(files, 'main', 'push')).toEqual([]);
-    expect(followUpsOf(files, 'PR CI')).toEqual([]);
-    expect(startingOn(files, 'develop', 'comment')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'develop')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'staging')).toEqual(['release-gate.yml']);
+    expect(followUpsOf(files, 'Publish packages', 'develop')).toEqual(['auto-release-pr.yaml']);
+    expect(startingOn(files, 'develop', 'comment')).toEqual(['release-gate.yml']);
   });
 });
 
@@ -74,17 +80,17 @@ describe('the default CI budget at the limit and over it', () => {
     expect(chainTotal(chain([{ key: 'a', count: 0, why: '' }]), bounds).errors).toEqual(['c: a counts 0 times']);
   });
 
-  it('fails the push to develop as it was: the release pull request repeated the full PR CI run', () => {
+  it('fails the push to develop when the release pull request repeats the full PR CI run', () => {
     const files = repoFiles();
     const pr = files['pr.yaml'];
     const before: Files = {
       ...files,
-      'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['main', 'develop'] } } },
+      'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['staging', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(316 + 146 + 21 + 316 + 5 + 0 + 8);
+    expect(chainTotal(develop).total).toBe(562 + 316);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(/^develop \/ push .*: 812 s, over the budget of 600 s$/),
+      expect.stringMatching(/^develop \/ push .*: 878 s, over the budget of 600 s$/),
     ]);
   });
 
@@ -147,7 +153,7 @@ describe('the event rules of pr.yaml', () => {
       'labeled',
       'unlabeled',
     ]);
-    expect(doc.on.push.branches).toEqual(['develop']);
+    expect(doc.on.push.branches).toEqual(['develop', 'staging']);
     expect('workflow_dispatch' in doc.on).toBe(true);
   });
 

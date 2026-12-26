@@ -1,97 +1,162 @@
 name: Auto Release PR
 
+# The release automation, built as auto-release-pr.yaml of DFXswiss/agent: it keeps one draft release pull request open
+# per pair of PAIRS while the head branch has commits its base lacks. Nobody else opens them: release-source.yml fails
+# every pull request into staging or main that has other branches or another author than this workflow's token.
+# Before it looks at a pair, it runs the ancestry check of scripts/release-ancestry.sh. When that fails, the run fails
+# with the offending commits and the repair, after the other pair.
+#
+# GitHub holds the `pull_request` runs of a pull request this token opened and of a head it pushed until a person
+# approves them. So the job starts the source check itself: a dispatch of release-source.yml on the head branch, right
+# after it opened a pull request, and after every run of publish.yaml (workflow_run) when the head of an open release
+# pull request - the version commit `Publish`, or the sync of a stable release - has no run of the check. A push by a
+# person or an App needs no dispatch for an open pull request: its own `pull_request` run checks the head.
 on:
   push:
-    branches: [develop]
+    branches: [develop, staging]
+  workflow_run:
+    workflows: [Publish packages]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: auto-release-pr
+  group: auto-release-pr-${{ github.ref }}
   cancel-in-progress: false
 
-# A run queues behind the previous one: gate 1 + create 3 minutes, so wait and run end within 4 + 4 = 8 minutes.
 jobs:
-  gate:
-    name: Skip the release sync commit
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
-        run: |
-          first=${HEAD_MESSAGE%%$'\n'*}
-          if [ "$EVENT_NAME" = "push" ] && [ "$first" = "chore: sync main into develop after release" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
   create-release-pr:
     name: Create Release PR
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: github.repository == 'DFXswiss/packages'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # the job takes seconds; a run queues at most behind the previous one of its branch
+    timeout-minutes: 1
     permissions:
+      # starts the source check
+      actions: write
       contents: read
       # opens the release pull request
       pull-requests: write
+    env:
+      # head:base, in the order of the release path
+      PAIRS: 'develop:staging staging:main'
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Fetch main branch
-        run: git fetch origin main
-
-      - name: Check for existing PR
-        id: check-pr
-        run: |
-          PR_COUNT=$(gh pr list --base main --head develop --state open --json number --jq 'length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
-          echo "::notice::Open PRs from develop to main: $PR_COUNT"
+      - name: Open the missing release pull requests
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for differences
-        id: check-diff
-        if: steps.check-pr.outputs.pr_exists == 'false'
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
-          DIFF_COUNT=$(git rev-list --count origin/main..origin/develop)
-          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
-          echo "commit_count=$DIFF_COUNT" >> "$GITHUB_OUTPUT"
-          echo "::notice::Commits ahead of main: $DIFF_COUNT"
-
-      - name: Create Release PR
-        if: steps.check-pr.outputs.pr_exists == 'false' && steps.check-diff.outputs.has_changes == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_COUNT: ${{ steps.check-diff.outputs.commit_count }}
-        run: |
-          printf '%s\n' \
-            "## Automatic Release PR" \
-            "" \
-            "This PR was automatically created after changes were pushed to develop." \
-            "" \
-            "**Commits:** ${COMMIT_COUNT} new commit(s)" \
-            "" \
-            "### Checklist" \
-            "- [ ] Review all changes" \
-            "- [ ] Verify CI passes" \
-            "- [ ] Approve and merge when ready for production" \
-            > /tmp/pr-body.md
-
-          gh pr create \
-            --base main \
-            --head develop \
-            --title "Release: develop -> main" \
-            --body-file /tmp/pr-body.md
+          set -euo pipefail
+          # the commit graph of every branch without trees and files: what the ancestry check and the count read
+          git init --quiet .
+          git remote add origin "https://github.com/${REPO}.git"
+          git fetch --quiet --no-tags --filter=tree:0 origin '+refs/heads/*:refs/remotes/origin/*'
+          # the ancestry script of the commit this run is for (its tree and blob on demand)
+          git show "${SHA}:scripts/release-ancestry.sh" > "$RUNNER_TEMP/release-ancestry.sh"
+          # "<number> <head sha>" of the open release pull request; a fork's branch of the same name is none
+          open_release() {
+            gh pr list --repo "$REPO" --base "$2" --head "$1" --state open --json number,headRefOid,isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0] // empty | "\(.number) \(.headRefOid)"'
+          }
+          # the dispatches name their branch literally: packages/wallet/src/__tests__/ci-workflows/check.ts reads them
+          start_source_check() {
+            case "$1" in
+              develop) gh workflow run release-source.yml --repo "$REPO" --ref develop -f pr="$2" ;;
+              staging) gh workflow run release-source.yml --repo "$REPO" --ref staging -f pr="$2" ;;
+              *) return 1 ;;
+            esac
+          }
+          failed=""
+          for pair in $PAIRS; do
+            head="${pair%%:*}"
+            base="${pair##*:}"
+            if ! git rev-parse --verify --quiet "origin/$head" >/dev/null ||
+              ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
+              echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # also with a release pull request already open: a push to its head updates it
+            if ! bash "$RUNNER_TEMP/release-ancestry.sh" "$base" "origin/$base" "origin/$head"; then
+              echo "::error::$head -> $base: the ancestry check failed; the release pull request is not opened, and an open one stays blocked until the history is repaired (see above)."
+              failed="$failed $head->$base"
+              continue
+            fi
+            open=$(open_release "$head" "$base")
+            if [ -n "$open" ]; then
+              number="${open%% *}"
+              sha="${open##* }"
+              echo "$head -> $base: the release pull request #$number is open"
+              if [ "$EVENT" = push ]; then continue; fi
+              # a held run (action_required) runs no job and gives no result
+              runs=$(gh api "repos/$REPO/actions/workflows/release-source.yml/runs?head_sha=$sha&per_page=100" \
+                --jq '[.workflow_runs[] | select(.conclusion != "action_required")] | length')
+              if [ "$runs" -gt 0 ]; then
+                echo "$head -> $base: the source check of $sha has a run"
+                continue
+              fi
+            else
+              ahead=$(git rev-list --count "origin/$base..origin/$head")
+              if [ "$ahead" -eq 0 ]; then
+                echo "$head -> $base: nothing to release"
+                continue
+              fi
+              if [ "$base" = main ]; then
+                effect="Merging it publishes nothing: a person starts the stable npm release on main by hand."
+              else
+                effect="Merging it publishes nothing: staging has no npm channel of its own."
+              fi
+              printf '%s\n' \
+                "## Automatic Release PR" \
+                "" \
+                "The release automation opened this pull request after changes were pushed to $head." \
+                "It is the only path from $head onto $base." \
+                "$effect" \
+                "" \
+                "**Commits when opened:** ${ahead}" \
+                "" \
+                "### Checklist" \
+                "- [ ] Review all changes" \
+                "- [ ] Verify CI passes" \
+                "- [ ] Merge with a merge commit, never with a squash or a rebase" \
+                > "$RUNNER_TEMP/pr-body.md"
+              if ! url=$(gh pr create \
+                --repo "$REPO" \
+                --draft \
+                --base "$base" \
+                --head "$head" \
+                --title "Release: $head -> $base" \
+                --body-file "$RUNNER_TEMP/pr-body.md"); then
+                # the run of the other branch opened it in the same seconds: then it is open, and this run passes
+                if [ -n "$(open_release "$head" "$base")" ]; then
+                  echo "$head -> $base: the release pull request is open (opened by a parallel run)"
+                  continue
+                fi
+                echo "::error::$head -> $base: the release pull request could not be opened (see above)."
+                failed="$failed $head->$base"
+                continue
+              fi
+              echo "$head -> $base: opened $url"
+              number="${url##*/}"
+            fi
+            case "$number" in
+              '' | *[!0-9]*)
+                echo "::error::$head -> $base: no pull request number in '$number'; start the source check by hand."
+                failed="$failed $head->$base"
+                continue
+                ;;
+            esac
+            if start_source_check "$head" "$number"; then
+              echo "$head -> $base: started the source check of #$number"
+            else
+              echo "::error::$head -> $base: the source check of #$number could not be started; start it by hand: Actions -> Release source branch -> Run workflow on $head with pr $number"
+              failed="$failed $head->$base"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::The release step failed for:$failed (see above)"
+            exit 1
+          fi

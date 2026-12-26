@@ -13,16 +13,19 @@
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
-// - main-from-develop.yml: 41 successful runs of the newest 50, longest 5 s (50285604471). Runs of a head pushed with
-//   GITHUB_TOKEN wait for approval (action_required) and run no job.
 // - develop-head-ci.yml: 19 successful runs, longest 8 s (49528299685).
 // - storybook.yml: disabled on GitHub (./check DISABLED), no run and no bound: enabling it fails the budget test until
 //   it is measured.
-// No workflow follows PR CI through workflow_run and none runs on a comment (the guard workflow is retired, ./check
-// RETIRED); a new one fails the budget test until it has a bound here (`<file>#workflow_run`, `<file>#issue_comment`).
+// - release-source.yml and release-gate.yml have not run here yet. Their bounds are the longest runs of the workflows of
+//   DFXswiss/agent they are built from, in its larger repository: 20 samples each, in its tests/platform/ci_workflows.py
+//   (cutoff 2026-12-17T22:14:17Z). The first runs here replace them. The bound of auto-release-pr.yaml is of its former
+//   jobs, which checked out the whole repository. Runs of a head pushed with GITHUB_TOKEN wait for approval
+//   (action_required) and run no job.
+// A workflow that follows another one (workflow_run) or runs on a comment has a bound of its own
+// (`<file>#workflow_run`, `<file>#issue_comment`); a new one fails the budget test until it has.
 // A bound is the longest run seen, not a proof of a maximum: runner speed varies and a run's work depends on its
 // change. A workflow without a bound fails; it never counts as 0.
-import { DISABLED, Files, NOT_STARTING, expectedLabels } from './check';
+import { DISABLED, Files, NOT_STARTING, expectedLabels, matchesBranch } from './check';
 
 export const BUDGET_SECONDS = 600;
 
@@ -34,8 +37,12 @@ export const BOUNDS: Record<string, Bound> = {
   'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose only job is skipped runs no job' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
   'auto-release-pr.yaml': { seconds: 21, evidence: 'run 49511094441 (longest of 50 runs)' },
-  'main-from-develop.yml': { seconds: 5, evidence: 'run 50285604471 (longest of 41 runs)' },
-  'main-from-develop.yml#held': { seconds: 0, evidence: 'a run of a GITHUB_TOKEN head waits for approval' },
+  'auto-release-pr.yaml#workflow_run': { seconds: 21, evidence: 'the same job as on a push' },
+  'release-source.yml': { seconds: 25, evidence: 'DFXswiss/agent run 50134232927 (longest of 20 runs)' },
+  'release-source.yml#held': { seconds: 0, evidence: 'a run of a GITHUB_TOKEN head waits for approval' },
+  'release-gate.yml': { seconds: 17, evidence: 'DFXswiss/agent run 50164277637 (longest of 3 pull_request runs)' },
+  'release-gate.yml#workflow_run': { seconds: 127, evidence: 'DFXswiss/agent run 50134306799 (longest of 16 runs)' },
+  'release-gate.yml#issue_comment': { seconds: 127, evidence: 'the same job as after a PR CI run' },
   'develop-head-ci.yml': { seconds: 8, evidence: 'run 49528299685 (longest of 19 runs)' },
 };
 
@@ -76,14 +83,14 @@ export function startingOn(files: Files, branch: string, label: string): string[
     .sort();
 }
 
-// The workflows that a completed run of `name` starts through workflow_run.
-export function followUpsOf(files: Files, name: string): string[] {
+// The workflows that a completed run of `name` on `branch` (its head branch) starts through workflow_run.
+export function followUpsOf(files: Files, name: string, branch: string): string[] {
   return Object.entries(files)
     .filter(([file, doc]) => {
       if (DISABLED.has(file)) return false;
       const on = doc.on && typeof doc.on === 'object' && !Array.isArray(doc.on) ? doc.on : {};
       const workflows = on.workflow_run?.workflows;
-      return Array.isArray(workflows) && workflows.includes(name);
+      return Array.isArray(workflows) && workflows.includes(name) && matchesBranch(on.workflow_run, branch);
     })
     .map(([file]) => file)
     .sort();
@@ -91,16 +98,17 @@ export function followUpsOf(files: Files, name: string): string[] {
 
 // The chains of one change per branch for the repository's workflows. Feature branches have no push trigger of their
 // own; their pull requests into develop start the runs. A push to develop also updates the open release pull request
-// into main, so the runs on a pull request into main belong to that push.
+// into staging, and a push to staging the one into main, so the runs on those pull requests belong to the push.
 export function chains(files: Files): Chain[] {
   const prCi = files['pr.yaml']?.name ?? 'pr.yaml';
-  const guardRun = (n: number): Item[] =>
+  const publish = files['publish.yaml']?.name ?? 'publish.yaml';
+  const followUps = (name: string, branch: string, n = 1): Item[] =>
     n === 0
       ? []
-      : followUpsOf(files, prCi).map((file) => ({
+      : followUpsOf(files, name, branch).map((file) => ({
           key: `${file}#workflow_run`,
           count: n,
-          why: `after each ${prCi} run`,
+          why: `after each ${name} run`,
         }));
   // Events a workflow has but GitHub ends at startup (NOT_STARTING): each still counts, with its own bound.
   const notStarting = (event: string): Item[] =>
@@ -113,6 +121,8 @@ export function chains(files: Files): Chain[] {
   }));
   const prIntoDevelop = startingOn(files, 'develop', 'PR');
   const pushDevelop = startingOn(files, 'develop', 'push');
+  const prIntoStaging = startingOn(files, 'staging', 'PR');
+  const pushStaging = startingOn(files, 'staging', 'push');
   const prIntoMain = startingOn(files, 'main', 'PR');
   const pushMain = startingOn(files, 'main', 'push');
   const prRuns = (list: string[]) => list.filter((f) => f === 'pr.yaml').length;
@@ -124,7 +134,7 @@ export function chains(files: Files): Chain[] {
       items: [
         ...plain(prIntoDevelop, 'pull_request into develop'),
         ...notStarting('pull_request_target'),
-        ...guardRun(prRuns(prIntoDevelop)),
+        ...followUps(prCi, 'feature', prRuns(prIntoDevelop)),
       ],
     },
     {
@@ -133,7 +143,7 @@ export function chains(files: Files): Chain[] {
       items: [
         { key: 'pr.yaml#skipped', why: 'the job is skipped (no code change)' },
         ...notStarting('pull_request_target'),
-        ...guardRun(1),
+        ...followUps(prCi, 'feature'),
       ],
     },
     {
@@ -146,11 +156,27 @@ export function chains(files: Files): Chain[] {
       change: 'push (merge of a pull request), with the open release pull request and the beta release commit',
       items: [
         ...plain(pushDevelop, 'push to develop'),
-        ...plain(prIntoMain, 'synchronize of the release pull request into main'),
-        ...guardRun(prRuns(pushDevelop) + prRuns(prIntoMain)),
-        { key: 'main-from-develop.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
+        ...plain(prIntoStaging, 'synchronize of the release pull request into staging'),
+        ...followUps(prCi, 'develop', prRuns(pushDevelop) + prRuns(prIntoStaging)),
+        { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
+        ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
+        { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
         { key: 'develop-head-ci.yml', why: 'next schedule: no dispatch for the beta release commit' },
       ],
+    },
+    {
+      branch: 'staging',
+      change: 'push (merge of the release pull request), with the open release pull request into main',
+      items: [
+        ...plain(pushStaging, 'push to staging'),
+        ...plain(prIntoMain, 'synchronize of the release pull request into main'),
+        ...followUps(prCi, 'staging', prRuns(pushStaging) + prRuns(prIntoMain)),
+      ],
+    },
+    {
+      branch: 'staging',
+      change: 'pull request event of the release pull request (edit, reopen)',
+      items: plain(prIntoStaging, 'pull_request into staging'),
     },
     {
       branch: 'main',
@@ -159,8 +185,8 @@ export function chains(files: Files): Chain[] {
     },
     {
       branch: 'main',
-      change: 'pull request event of the release pull request (edit, label, reopen)',
-      items: [...plain(prIntoMain, 'pull_request into main'), ...guardRun(prRuns(prIntoMain))],
+      change: 'pull request event of the release pull request (edit, reopen)',
+      items: [...plain(prIntoMain, 'pull_request into main'), ...followUps(prCi, 'staging', prRuns(prIntoMain))],
     },
   ];
 }

@@ -8,7 +8,9 @@
 // are not counted twice. The table shows the arithmetic mean of a list, rounded to the nearest second (formatMean); a
 // list without a sample shows `—`. Registrations without a file and runs of no workflow file are left out.
 //
-// Counts (n): auto-release-pr.yaml 20, develop-head-ci.yml 16, main-from-develop.yml 20, pr.yaml 20, publish.yaml 20, storybook.yml 0.
+// Counts (n): auto-release-pr.yaml 20, develop-head-ci.yml 16, pr.yaml 20, publish.yaml 20, release-gate.yml 0,
+// release-source.yml 0, storybook.yml 0. release-gate.yml and release-source.yml have not run yet; the samples of
+// auto-release-pr.yaml are of its former jobs, which checked out the whole repository.
 //
 // Limits: the samples are few for rarely run workflows (n below 20), runner speed varies, and a run's work depends on
 // its change (the Lerna `--since` scope of pr.yaml), so the mean is no limit and no estimate of one run. A new
@@ -56,28 +58,6 @@ export const MEASUREMENTS: Record<string, Sample[]> = {
     [48621424833, 'schedule', 6],
     [48465257881, 'schedule', 3],
   ],
-  'main-from-develop.yml': [
-    [49797821402, 'pull_request', 2],
-    [49797801354, 'pull_request', 2],
-    [49771234834, 'pull_request', 2],
-    [49756918317, 'pull_request', 3],
-    [49674048780, 'pull_request', 2],
-    [49660459340, 'pull_request', 3],
-    [49456315304, 'pull_request', 2],
-    [49454624257, 'pull_request', 3],
-    [49436249315, 'pull_request', 2],
-    [49426983653, 'pull_request', 3],
-    [49262983412, 'pull_request', 3],
-    [49010862089, 'pull_request', 4],
-    [49009841722, 'pull_request', 2],
-    [49008306001, 'pull_request', 4],
-    [49006451080, 'pull_request', 3],
-    [49006161527, 'pull_request', 3],
-    [49004422435, 'pull_request', 2],
-    [48980488076, 'pull_request', 2],
-    [48979838469, 'pull_request', 2],
-    [48979788090, 'pull_request', 3],
-  ],
   'pr.yaml': [
     [50169380815, 'pull_request', 253],
     [50169366046, 'push', 224],
@@ -122,5 +102,7 @@ export const MEASUREMENTS: Record<string, Sample[]> = {
     [49467665000, 'push', 64],
     [49458639756, 'push', 140],
   ],
+  'release-gate.yml': [],
+  'release-source.yml': [],
   'storybook.yml': [],
 };
