@@ -79,7 +79,7 @@ export const DYNAMIC: Record<string, Dynamic> = {};
 export const WORKFLOWS: Record<string, Entry> = {
   'auto-release-pr.yaml': { ...cells(NONE, 'push', 'push + CI run'), digest: 'c93c6f16606ade54' },
   'develop-head-ci.yml': { ...cells(NONE, NONE, 'schedule'), digest: '914bb6731c737d57' },
-  'pr.yaml': { ...cells(NONE, 'push', 'push + PR + dispatch'), digest: '410fc6497a69da90' },
+  'pr.yaml': { ...cells(NONE, 'push', 'push + PR + dispatch'), digest: 'f99a6088dc4385f6' },
   'publish.yaml': { ...cells(NONE, NONE, 'push'), digest: '4f38274c876cde1b' },
   'release-gate.yml': { ...cells('PR', NONE, 'schedule + comment + CI run'), digest: '26c336399c28acd4' },
   'release-source.yml': { ...cells('PR', 'PR + dispatch', 'dispatch'), digest: '81d18e36306a67ed' },

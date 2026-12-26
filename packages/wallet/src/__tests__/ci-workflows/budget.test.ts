@@ -28,11 +28,11 @@ describe('the default CI budget of the real repository', () => {
 
   it('totals per branch and change', () => {
     expect(totals(repoFiles())).toEqual([
-      ['feature', 'push to a pull request into develop', 420],
+      ['feature', 'push to a pull request into develop', 316],
       ['feature', 'other pull request event', 0],
       ['feature', 'comment on a pull request', 127],
-      ['develop', 'push', 420 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
-      ['staging', 'push', 420 + 21 + 17 + 25 + 127],
+      ['develop', 'push', 316 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
+      ['staging', 'push', 316 + 21 + 17 + 25 + 127],
       ['staging', 'pull request event of the release pull request', 25],
       ['main', 'push', 0],
       ['main', 'pull request event of the release pull request', 17 + 25],
@@ -88,9 +88,9 @@ describe('the default CI budget at the limit and over it', () => {
       'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['staging', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(666 + 420);
+    expect(chainTotal(develop).total).toBe(562 + 316);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(/^develop \/ push .*: 1086 s, over the budget of 600 s$/),
+      expect.stringMatching(/^develop \/ push .*: 878 s, over the budget of 600 s$/),
     ]);
   });
 
@@ -133,7 +133,6 @@ const pull = (action: string, extra: Record<string, unknown> = {}) =>
 describe('the event rules of pr.yaml', () => {
   const doc = load(readFileSync(join(DIR, 'pr.yaml'), 'utf8')) as any;
   const job = doc.jobs.build;
-  const parts = Object.keys(doc.jobs).filter((id) => id !== 'build');
   const outcome = (c: Context) => ({
     runs: conditionValue(job.if, c),
     name: render(job.name, c),
@@ -158,41 +157,13 @@ describe('the event rules of pr.yaml', () => {
     expect('workflow_dispatch' in doc.on).toBe(true);
   });
 
-  it('uses one and the same code condition in the concurrency group, the job name and the if of every job', () => {
-    const cond = /^\$\{\{ always\(\) && \((.*)\) \}\}$/.exec(job.if)?.[1] as string;
+  it('uses one and the same code condition in the concurrency group, the job name and the job if', () => {
+    const cond = /^\$\{\{ (.*) \}\}$/.exec(job.if)?.[1] as string;
     expect(cond).toBeTruthy();
     expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}\${{ '' }}`);
     expect(doc.concurrency.group).toBe(
       `pr-ci-\${{ (${cond}) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}`,
     );
-    for (const part of parts) expect([part, doc.jobs[part].if]).toEqual([part, `\${{ ${cond} }}`]);
-  });
-
-  it('gives the required check to the job build alone, which needs every part to succeed', () => {
-    expect(parts).toEqual(['packages', 'wallet']);
-    expect(job.needs).toEqual(parts);
-    for (const part of parts) {
-      expect(String(doc.jobs[part].name)).not.toContain('Lint, build and test');
-      expect(doc.jobs[part]['timeout-minutes']).toBeLessThanOrEqual(5);
-    }
-    expect(job['timeout-minutes']).toBeLessThanOrEqual(5);
-    const [step] = job.steps;
-    expect(job.steps).toHaveLength(1);
-    expect(step.env).toEqual({ PACKAGES: '${{ needs.packages.result }}', WALLET: '${{ needs.wallet.result }}' });
-    expect(step.run).toContain(`if [[ "$PACKAGES" != 'success' || "$WALLET" != 'success' ]]; then`);
-    expect(step.run).toContain('exit 1');
-  });
-
-  it('tests every package once: the wallet in its own part, every other package in the part packages', () => {
-    const run = (part: string) =>
-      doc.jobs[part].steps.find((s: { name?: string }) => s.name === 'Run tests')?.run as string;
-    const lines = (part: string) => run(part).split('\n');
-    for (const mode of ['full', 'changed']) {
-      const line = (part: string) => lines(part).find((l) => l.trim().startsWith(`${mode})`)) as string;
-      expect(line('packages')).toContain('npx lerna run test --no-sort --ignore @dfx.swiss/wallet');
-      expect(line('wallet')).toContain('npx lerna run test --scope @dfx.swiss/wallet');
-      for (const part of parts) expect(line(part).includes('--since "origin/$BASE"')).toBe(mode === 'changed');
-    }
   });
 
   it('runs the required check on every push, dispatch and code event of a pull request', () => {
@@ -261,9 +232,6 @@ describe('expression', () => {
   it('formats, finds and renders', () => {
     expect(evaluate("format('{0}-{1}', 'a', 42)", {})).toBe('a-42');
     expect(evaluate("contains('Hello', 'ELL')", {})).toBe(true);
-    expect(evaluate("always() && 'a' == 'b'", {})).toBe(false);
-    expect(evaluate('always()', {})).toBe(true);
-    expect(() => evaluate("always('x')", {})).toThrow('always() takes no argument');
     expect(render("x-${{ 'a' }}-${{ 1 }}", {})).toBe('x-a-1');
     expect(render("${{ 'a' == 'a' }}", {})).toBe(true);
     expect(conditionValue("'a' == 'b'", {})).toBe(false);

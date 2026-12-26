@@ -1,6 +1,6 @@
 // A small evaluator of GitHub Actions expressions, enough for the conditions of .github/workflows/pr.yaml: context
 // paths (github.event.action), quoted texts, numbers, true, false, null, !, ==, !=, &&, || and parentheses, and the
-// functions format(), contains() and always(). It follows the rules of GitHub's expression syntax: texts compare ignoring case,
+// functions format() and contains(). It follows the rules of GitHub's expression syntax: texts compare ignoring case,
 // values of different types compare as numbers (null 0, a boolean 0 or 1, a text its number or NaN, an object or array
 // NaN), && and || return one of their operands, and false, 0, '', null and NaN are falsy. Anything else throws, so a
 // condition the evaluator cannot read fails its test instead of passing it.
@@ -66,12 +66,6 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
     Array.isArray(haystack)
       ? haystack.some((item) => looseEqual(item, needle))
       : text(haystack).toLowerCase().includes(text(needle).toLowerCase()),
-  // The status function of a job condition: true whatever the jobs it needs gave, also when they failed or the run
-  // was cancelled.
-  always: (args) => {
-    if (args.length) throw new Error('always() takes no argument');
-    return true;
-  },
 };
 
 function lookup(path: string, ctx: Context): unknown {

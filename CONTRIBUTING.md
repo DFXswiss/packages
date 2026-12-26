@@ -474,11 +474,11 @@ This is a **public** repository. GitHub-hosted runners still execute PR CI
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
 request needs no `local_ci` record, and the required GitHub check of
 `lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks its two parts run at full scope,
+stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that job runs at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, the source check and the
-gate of the release pull requests are excluded. Two steps of the part `packages` run only in GitHub: `Check
+gate of the release pull requests are excluded. Two steps of that job run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
@@ -490,24 +490,17 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request into `develop`: `pr.yaml` runs two parts at the same time, each with a 5-minute timeout: `packages`
-  (lock file and manifests, lint, format check, build, the tests of every package but `@dfx.swiss/wallet`, React 19)
-  and `wallet` (the tests of `@dfx.swiss/wallet`, 4678 tests). The job `build` alone is the required check `Lint,
-  build and test` (1 minute): it runs after both whatever they gave and is green only when both succeeded, so a
-  failed, cancelled or skipped part makes it red. On one runner all of it took 221 s in one run (job 160601168039)
-  and reached the 5-minute timeout in others (runs 51954441637 and 51955371159, every test passed). In two parts each
-  part took 210 to 228 s (run 51960566900), so the split does not yet shorten a part to well under the timeout and
-  costs more runner time than one job (see "Default CI budget"). No workflow
-  follows it there: 5 minutes and the job `build`. A new event of the same pull request cancels the older `pr.yaml`
-  run, so it never waits.
-- Push to `develop`: `pr.yaml` (as above, a group per commit, no wait): 5 minutes and the job `build`. `publish.yaml`: gate 1 and publish 6
+- Pull request into `develop`: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no
+  workflow follows it there: 5 minutes. A new event of the same pull request cancels the older
+  `pr.yaml` run, so it never waits.
+- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 6
   minutes, no concurrency group, then `auto-release-pr.yaml` (1) and the source check it starts (1): 9
   minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
   run of the branch and starts the source check of a pull request it opened (1): 3 minutes. A push to
   `develop` also updates the open release pull request into `staging`: `release-source.yml` (1 minute)
   runs on it, and `pr.yaml` does not, because the push run above already tests the same commit.
-- Push to `staging`: `pr.yaml` (5 and the job `build`), then `release-gate.yml` (3): 9 minutes. `auto-release-pr.yaml` as
+- Push to `staging`: `pr.yaml` (5), then `release-gate.yml` (3): 8 minutes. `auto-release-pr.yaml` as
   above. On the open release pull request into `main`: `release-source.yml` (1) and `release-gate.yml` (1).
 - Pull request event without a code change (an edit of title or text, a label other than
   `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
@@ -521,8 +514,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   checks it starts (1): 9 minutes.
 - Comment: `release-gate.yml` (3 minutes) when the comment holds a release record, else its job is skipped.
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
-  below); it is not part of the chain of the event that held it. From the approval, the parts of `pr.yaml` end
-  within 5 minutes, then the job `build`.
+  below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
+  within 5 minutes.
 - Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
   run it dispatches) and the hourly run of `release-gate.yml` (3 minutes).
 
@@ -588,18 +581,14 @@ The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
-- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 420 s, its
-  two parts added (at least 210 s each in run 51960566900, a lower bound; see `budget.ts`).
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
-- Push to `develop`: `pr.yaml` 420 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
+- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
   release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 666 s, over
-  the budget of 600 s.
-- Push to `staging`: `pr.yaml` 420 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
-  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 610 s, over
-  the budget of 600 s.
-- The budget test fails on these two chains until the work of the two parts of `pr.yaml` shrinks.
+  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 562 s.
+- Push to `staging`: `pr.yaml` 316 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
+  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 506 s.
 - Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
 - By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`) with its follow-ups, the
   hourly `release-gate.yml` and the `pr.yaml` run that `develop-head-ci.yml` dispatches for a head without a run (the
