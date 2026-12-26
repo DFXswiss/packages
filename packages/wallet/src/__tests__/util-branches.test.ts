@@ -100,11 +100,13 @@ describe('environment guards', () => {
 });
 
 describe('walletApiBitcoinNetwork', () => {
-  it('uses mainnet on PRD, regtest where allowed and the environment network otherwise', () => {
+  it('uses mainnet on DEV, STG and PRD, regtest on LOC where allowed and testnet4 there otherwise', () => {
     expect(walletApiBitcoinNetwork('prd')).toBe('mainnet');
     expect(walletApiBitcoinNetwork('prd', ['prd'])).toBe('mainnet');
-    expect(walletApiBitcoinNetwork('dev')).toBe('regtest');
-    expect(walletApiBitcoinNetwork('stg', ['dev'])).toBe('testnet4');
+    expect(walletApiBitcoinNetwork('dev')).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('dev', ['dev'])).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('stg', ['dev'])).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('loc')).toBe('regtest');
     expect(walletApiBitcoinNetwork('loc', [])).toBe('testnet4');
   });
 
@@ -113,6 +115,7 @@ describe('walletApiBitcoinNetwork', () => {
       mainnet: 'Bitcoin',
       testnet4: 'BitcoinTestnet4',
       regtest: 'BitcoinRegtest',
+      mutinynet: 'BitcoinMutinynet',
     });
     expect(Object.isFrozen(WALLET_API_BITCOIN_BLOCKCHAINS)).toBe(true);
   });

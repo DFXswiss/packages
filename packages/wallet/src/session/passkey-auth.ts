@@ -7,6 +7,7 @@ import type { CreatedSeedPasskey, PasskeyCeremonies, PendingSeedPasskey } from '
 import { base64UrlDecode, base64UrlEncode, equalBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { KeyRing, withPrivateKey } from '../derivation/keyring';
+import { encodeSparkAddress } from '../derivation/spark-keys';
 import { seedPublicData } from '../derivation/public-data';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { seedCheck } from '../derivation/seed-check';
@@ -344,8 +345,9 @@ export class PasskeyAuth {
       const local = new Map<string, { family: PasskeyAddress['family']; path: string }>();
       const bitcoin = login.ring.bitcoinAddress(0, 0);
       local.set(bitcoin.address.toLowerCase(), { family: 'Bitcoin', path: bitcoin.path });
+      // The DFX backend holds the mainnet Spark address, whatever Spark network the ring is on.
       const spark = login.ring.sparkIdentity();
-      local.set(spark.address.toLowerCase(), { family: 'Spark', path: spark.path });
+      local.set(encodeSparkAddress(spark.publicKey).toLowerCase(), { family: 'Spark', path: spark.path });
       for (let index = 0; index < 100; index++) {
         const account = login.ring.evm(index);
         local.set(account.address.toLowerCase(), { family: 'Evm', path: account.path });
@@ -397,7 +399,7 @@ export class PasskeyAuth {
   } {
     const signer = new LoginAutoSigner(keys, this.deps.env);
     const address = keys.evm(0).address;
-    const sparkAddress = keys.sparkIdentity().address;
+    const sparkAddress = encodeSparkAddress(keys.sparkIdentity().publicKey);
     return {
       address,
       signature: signer.sign('evm', address, buildLoginMessage(this.deps.env, address)),

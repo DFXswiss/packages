@@ -43,7 +43,7 @@ const FUND2 = fundingTransaction([{ script: bitcoinOutputScript(RECEIVE1, 'regte
 });
 
 function ring(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'stg' });
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 }
 
 interface CancelOptions {

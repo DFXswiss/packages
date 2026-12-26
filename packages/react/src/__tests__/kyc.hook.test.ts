@@ -12,13 +12,16 @@ jest.mock('../contexts/auth.context', () => ({
 
 import {
   AccountType,
+  AmlReason,
   ControllingPersonRole,
   KycStepName,
   KycStepStatus,
   KycStepType,
   TaxEntityCriterion,
   TaxEntityType,
+  TaxTinRequirement,
   TfaLevel,
+  TransactionFailureReason,
   useKyc,
 } from '../index';
 import type { KycStepBase, KycTaxResidenceData, KycTaxResidenceInfo } from '../index';
@@ -54,7 +57,11 @@ afterAll(() => {
 });
 
 const individual: KycTaxResidenceData = {
-  taxResidences: [{ country: { id: 41 } }, { country: { id: 276 }, tin: '12345678901' }],
+  taxResidences: [
+    { country: { id: 41 } },
+    { country: { id: 276 }, tin: '12345678901' },
+    { country: { id: 40 }, noTin: true },
+  ],
   birthday: '1990-04-01',
   confirmed: true,
 };
@@ -225,6 +232,7 @@ describe('useKyc', () => {
     expect(calledUrl).toBe(expectedUrl);
     expect(init.method).toBe(method);
     expect(headers(init)).toEqual({ 'Content-Type': 'application/json', 'x-kyc-code': CODE });
+    expect(init.redirect).toBe('error');
     expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toEqual(body);
   });
 
@@ -261,9 +269,30 @@ describe('useKyc', () => {
     await expect(useKyc().setTaxResidenceData(CODE, TAX_URL, individual)).rejects.toEqual(body);
   });
 
+  it.each([
+    ['a foreign host', 'https://evil.example/v2/kyc/data/contact/1'],
+    ['a look-alike host', 'https://api.dfx.swiss.evil.example/v2/kyc/data/contact/1'],
+    ['another scheme', 'http://api.dfx.swiss/v2/kyc/data/contact/1'],
+    ['an unparsable URL', 'not a url'],
+  ])('never sends the KYC code to %s', async (_name, stepUrl) => {
+    await expect(useKyc().setContactData(CODE, stepUrl, { mail: 'a@b.c' })).rejects.toThrow(
+      'Refusing to send KYC credentials to a non-API origin',
+    );
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('answers undefined for a successful call without a JSON body', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.reject(new Error('empty')) });
 
     await expect(useKyc().cancelStep(CODE, TAX_URL)).resolves.toBeUndefined();
+  });
+
+  it('exports the TIN rule of a country with the values of the API', () => {
+    expect(Object.values(TaxTinRequirement)).toEqual(['Required', 'Optional', 'NotIssued']);
+  });
+
+  it('exports the reason of a transaction held for a missing tax self-certification', () => {
+    expect(TransactionFailureReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
+    expect(AmlReason.TAX_RESIDENCE_NEEDED).toBe('TaxResidenceNeeded');
   });
 });

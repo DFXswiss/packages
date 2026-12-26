@@ -27,7 +27,7 @@ const OFFICIAL = {
 };
 
 function regtestRing(): KeyRing {
-  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'dev' });
+  return KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
 }
 
 describe('BIP-322 message hash', () => {

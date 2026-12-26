@@ -51,4 +51,6 @@ export enum AmlReason {
   NAME_TOO_SHORT = 'NameTooShort',
   ASSET_INPUT_NOT_ALLOWED = 'AssetInputNotAllowed',
   MANUAL_CHECK_EXTERNAL_ACCOUNT_PHONE = 'ManualCheckExternalAccountPhone',
+  // the tax self-certification (KYC step TaxResidence) is missing
+  TAX_RESIDENCE_NEEDED = 'TaxResidenceNeeded',
 }

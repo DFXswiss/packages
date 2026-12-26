@@ -1,0 +1,21 @@
+{
+  "enterprise": "waystone",
+  "branding": {
+    "name": "waystone",
+    "title": "waystone.info",
+    "header_img": "/resources/waystone-logo.svg",
+    "footer_img": "/resources/waystone-logo.svg",
+    "rounded_corner": false
+  },
+  "dashboard": {
+    "widgets": [
+      { "component": "fees", "mobileOrder": 1 },
+      { "component": "difficulty", "mobileOrder": 2 },
+      { "component": "blocks", "mobileOrder": 3 },
+      { "component": "transactions", "mobileOrder": 4 },
+      { "component": "incoming", "mobileOrder": 5 },
+      { "component": "replacements", "mobileOrder": 6 },
+      { "component": "goggles", "mobileOrder": 7 }
+    ]
+  }
+}

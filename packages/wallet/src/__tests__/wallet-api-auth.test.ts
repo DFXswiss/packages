@@ -11,6 +11,7 @@ import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
 import * as bytes from '../util/bytes';
 import { isWalletError as isPublicWalletError } from '../index';
+import { FAKE_CHALLENGE, identityChallenges } from './spark/fake-signers';
 
 const RP_ID = 'stg-app.dfx.swiss';
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
@@ -18,8 +19,8 @@ const OTHER_PRF = hexToBytes(fixture.vectors[1].prfOutput);
 const CREDENTIAL_ID = new Uint8Array([9, 9, 9]);
 const USER_HANDLE = 'MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAw';
 
-const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
-const OTHER = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'stg' });
+const OWN = KeyRing.fromMnemonic(fixture.vectors[0].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+const OTHER = KeyRing.fromMnemonic(fixture.vectors[1].mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
 const OWN_BITCOIN = OWN.bitcoinAddress(0, 0).address;
 const OTHER_BITCOIN = OTHER.bitcoinAddress(0, 0).address;
 
@@ -120,9 +121,11 @@ function fakeApi(families: WalletFamilies, stored: WalletAddress[] = []) {
     authenticateFinish: jest.fn(async () => ({ token: 'login-token', accountId: 'account-1' })),
     walletSeed: jest.fn(async () => ({ seedProtection: 'prf', walletSeed: null })),
     addresses: jest.fn(async () => stored.slice()),
-    upsertAddress: jest.fn(async (request: WalletAddress) => {
-      stored.push(request);
-      return { ...request };
+    sparkIdentityChallenge: identityChallenges('account-1'),
+    // As wallet-api: the stored address is chain and address; a proof is checked and not stored.
+    upsertAddress: jest.fn(async ({ chain, address }: WalletAddress) => {
+      stored.push({ chain, address });
+      return { chain, address };
     }),
     revokeBegin: jest.fn(async () => ({
       challenge: 'C'.repeat(64),
@@ -135,6 +138,14 @@ function fakeApi(families: WalletFamilies, stored: WalletAddress[] = []) {
   };
 }
 
+/** The Spark address as it is stored: with the proof of its identity (a challenge and its signature). */
+const SPARK_WITH_PROOF = {
+  chain: 'spark',
+  address: fixture.vectors[0].spark.address,
+  challenge: FAKE_CHALLENGE,
+  signature: expect.stringMatching(/^[0-9a-f]{128}$/),
+};
+
 const BITCOIN_ONLY: WalletFamilies = { bitcoin: true, spark: false, evm: false };
 const ALL: WalletFamilies = { bitcoin: true, spark: true, evm: true };
 
@@ -146,7 +157,7 @@ function setup(families = BITCOIN_ONLY, stored: WalletAddress[] = []) {
   const flow = new WalletApiAuth({
     api: api as unknown as WalletApi,
     ceremonies: new PasskeyCeremonies('stg', credentials, win),
-    env: 'stg',
+    env: 'loc',
     cache,
   });
   return { api, credentials, cache, flow, signalUnknown: win.signalUnknown };
@@ -296,16 +307,19 @@ describe('slot key of the imported seeds (M-03 part B)', () => {
 });
 
 describe('network', () => {
-  it('uses regtest outside PRD and maps the wallet-api blockchains', () => {
+  it('uses mainnet in DEV, STG and PRD, regtest on LOC, and maps the wallet-api blockchains', () => {
     expect(walletApiBitcoinNetwork('prd')).toBe('mainnet');
-    expect(walletApiBitcoinNetwork('stg')).toBe('regtest');
-    expect(walletApiBitcoinNetwork('dev')).toBe('regtest');
-    expect(walletApiBitcoinNetwork('stg', ['dev'])).toBe('testnet4');
+    expect(walletApiBitcoinNetwork('stg')).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('dev')).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('loc')).toBe('regtest');
+    expect(walletApiBitcoinNetwork('stg', ['stg'])).toBe('mainnet');
+    expect(walletApiBitcoinNetwork('loc', ['dev'])).toBe('testnet4');
     expect(walletApiBitcoinNetwork('prd', ['prd'])).toBe('mainnet');
     expect(WALLET_API_BITCOIN_BLOCKCHAINS).toEqual({
       mainnet: 'Bitcoin',
       testnet4: 'BitcoinTestnet4',
       regtest: 'BitcoinRegtest',
+      mutinynet: 'BitcoinMutinynet',
     });
     expect(OWN_BITCOIN.startsWith('bcrt1q')).toBe(true);
   });
@@ -418,8 +432,13 @@ describe('WalletApiAuth.register', () => {
     expect(api.upsertAddress.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       { chain: 'bitcoin', address: OWN_BITCOIN },
       { chain: 'ethereum', address: fixture.vectors[0].evm[0].address },
-      { chain: 'spark', address: fixture.vectors[0].spark.address },
+      SPARK_WITH_PROOF,
     ]);
+    // The proof is for this account and the purpose `address`.
+    expect(api.sparkIdentityChallenge).toHaveBeenCalledWith(
+      { identityPublicKey: fixture.vectors[0].spark.identityPublicKey, purpose: 'address' },
+      'register-token',
+    );
   });
 
   it('drops the new credential when register/finish rejects it', async () => {
@@ -543,7 +562,7 @@ describe('WalletApiAuth.register', () => {
     // Bitcoin is held already: only EVM and Spark are registered.
     expect(api.upsertAddress.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       { chain: 'ethereum', address: fixture.vectors[0].evm[0].address },
-      { chain: 'spark', address: fixture.vectors[0].spark.address },
+      SPARK_WITH_PROOF,
     ]);
     expect(result.addresses).toEqual([
       { chain: 'bitcoin', address: OWN_BITCOIN },
@@ -660,7 +679,7 @@ describe('WalletApiAuth.register', () => {
     const flow = new WalletApiAuth({
       api: api as unknown as WalletApi,
       ceremonies: new PasskeyCeremonies('stg', credentials, win),
-      env: 'stg',
+      env: 'loc',
     });
     const hosted = await fakeApi(BITCOIN_ONLY).registerBegin();
     api.registerBegin.mockResolvedValueOnce({ ...hosted, rpId: 'localhost', rp: { ...hosted.rp, id: 'localhost' } });
@@ -979,12 +998,12 @@ describe('WalletApiAuth.syncAddresses', () => {
   it('registers the missing addresses of this seed after reading the server state', async () => {
     const { api, flow } = setup(ALL, [{ chain: 'bitcoin', address: OWN_BITCOIN }]);
 
-    const result = await flow.syncAddresses('wallet-token', OWN);
+    const result = await flow.syncAddresses('wallet-token', OWN, undefined, 'account-1');
 
     expect(api.addresses).toHaveBeenCalledWith('wallet-token');
     expect(api.upsertAddress.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       { chain: 'ethereum', address: fixture.vectors[0].evm[0].address },
-      { chain: 'spark', address: fixture.vectors[0].spark.address },
+      SPARK_WITH_PROOF,
     ]);
     expect(result).toEqual([
       { chain: 'bitcoin', address: OWN_BITCOIN },

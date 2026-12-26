@@ -1,9 +1,13 @@
-import { AuthApi } from '../client/AuthApi';
-import { DfxHttpClient } from '../client/DfxHttpClient';
-import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
-import { ApiException } from '../definitions/error';
-import { TfaLevel } from '../definitions/kyc';
-import { DfxApiClient } from '../index';
+import {
+  AccountMergeReason,
+  AccountMergeStatus,
+  ApiException,
+  AuthApi,
+  AuthWalletType,
+  DfxApiClient,
+  DfxHttpClient,
+  TfaLevel,
+} from '../index';
 import type { AuthenticateParams, SignMessage } from '../index';
 
 // A client built through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
@@ -207,6 +211,48 @@ describe('AuthApi', () => {
 
       expect(requests()[0].body).not.toHaveProperty('challenge');
       expect(requests()[1].body).not.toHaveProperty('challenge');
+    });
+
+    it('returns the company challenge for an encoded address without a session token', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { challenge: 'challenge-uuid' } }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.getCompanyChallenge('company address&key')).resolves.toBe('challenge-uuid');
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'auth/challenge?address=company%20address%26key',
+        method: 'GET',
+        token: false,
+      });
+    });
+
+    it('signs a company in without adding an undefined key', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { accessToken: 'company-token' } }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.signInCompany('company-address', 'company-signature')).resolves.toEqual({
+        accessToken: 'company-token',
+      });
+      expect(mockHttp.request.mock.calls[0][0]).toStrictEqual({
+        url: 'auth/signIn',
+        method: 'POST',
+        data: { address: 'company-address', signature: 'company-signature' },
+        token: false,
+      });
+    });
+
+    it('signs a company in with its key', async () => {
+      const mockHttp = createMockHttpClient([{ resolve: { accessToken: 'company-token' } }]);
+      const api = new AuthApi(mockHttp);
+
+      await expect(api.signInCompany('company-address', 'company-signature', 'company-key')).resolves.toEqual({
+        accessToken: 'company-token',
+      });
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'auth/signIn',
+        method: 'POST',
+        data: { address: 'company-address', signature: 'company-signature', key: 'company-key' },
+        token: false,
+      });
     });
 
     it('signs in without a session token', async () => {

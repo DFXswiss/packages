@@ -33,6 +33,8 @@ export interface ApiError {
   max?: number;
   /** wallet-api `PaymentSpedUp`: the txid of the speed-up that is in a block instead. Absent otherwise. */
   replacedBy?: string;
+  /** wallet-api `SparkInvoiceSendOpen`: the send that holds the invoice. Absent otherwise. */
+  sendId?: string;
   /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
@@ -59,6 +61,7 @@ export class ApiException extends Error implements ApiError {
     public readonly max?: number,
     public readonly replacedBy?: string,
     public readonly retryAfter?: number,
+    public readonly sendId?: string,
   ) {
     super(message);
     this.name = 'ApiException';

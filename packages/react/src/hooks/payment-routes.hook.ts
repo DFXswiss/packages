@@ -9,8 +9,10 @@ import {
   PaymentLinkConfig,
   PaymentLinkHistory,
   PaymentLinkHistoryQuery,
+  PaymentLinkInvoicePaymentQuery,
   PaymentLinkMerchantInfo,
   PaymentLinkPaymentQuery,
+  PaymentLinkPayResponse,
   PaymentLinkPos,
   PaymentLinksUrl,
   PaymentRoute,
@@ -54,6 +56,7 @@ export interface PaymentRoutesInterface {
   ) => Promise<PaymentLink>;
   deletePaymentRoute: (id: number, type: PaymentRouteType) => Promise<PaymentRoute>;
   getPaymentRecipient: (route: string) => Promise<Sell>;
+  getInvoicePayment: (params: PaymentLinkInvoicePaymentQuery) => Promise<PaymentLinkPayResponse>;
   getPaymentMerchantInfo: (route: string) => Promise<PaymentLinkMerchantInfo>;
   getPaymentStickers: (
     route: string,
@@ -212,6 +215,19 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
     [call],
   );
 
+  const getInvoicePayment = useCallback(
+    async (params: PaymentLinkInvoicePaymentQuery): Promise<PaymentLinkPayResponse> => {
+      const query = Utils.buildQuery({ ...params });
+
+      return call<PaymentLinkPayResponse>({
+        url: `${PaymentLinksUrl.payment}${query}`,
+        method: 'GET',
+        token: false,
+      });
+    },
+    [call],
+  );
+
   const getPaymentMerchantInfo = useCallback(
     async (route: string): Promise<PaymentLinkMerchantInfo> => {
       const query = Utils.buildQuery({ route });
@@ -303,6 +319,7 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
       cancelPaymentLinkPayment,
       deletePaymentRoute,
       getPaymentRecipient,
+      getInvoicePayment,
       getPaymentMerchantInfo,
       getPaymentStickers,
       createPosLink,
@@ -324,6 +341,7 @@ export function usePaymentRoutes(): PaymentRoutesInterface {
       cancelPaymentLinkPayment,
       deletePaymentRoute,
       getPaymentRecipient,
+      getInvoicePayment,
       getPaymentMerchantInfo,
       getPaymentStickers,
       createPosLink,

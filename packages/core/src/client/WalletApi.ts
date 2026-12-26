@@ -25,7 +25,9 @@ import {
   WalletSeedRequest,
   WalletSeedState,
   WalletSettings,
-  WalletSettingsRequest,
+  WalletSettingsUpdate,
+  normalizeWalletSettings,
+  walletSettingsBody,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
@@ -74,6 +76,8 @@ import {
   WalletBtcValue,
   WalletConfig,
   WalletCredential,
+  WalletDestination,
+  WalletDestinationRequest,
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEncryptedSlot,
@@ -93,16 +97,37 @@ import {
   WalletSparkAnswerRequest,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
+  WalletLnurlCreateLookupRequest,
+  WalletLnurlLookup,
+  WalletSparkIdentityChallenge,
+  WalletSparkIdentityChallengeRequest,
+  WalletSparkLightningAddress,
   WalletSparkPayments,
   WalletSparkPaymentsQuery,
   WalletSparkReceive,
   WalletSparkRefusalRequest,
   WalletSparkSend,
+  WalletSparkSendConfirmRequest,
+  WalletSparkSendConfirmationBeginResponse,
   WalletSparkSendSignatureRequest,
+  WalletSparkSends,
+  WalletSparkSendsQuery,
   WalletSparkSignRequests,
   WalletSparkStartSessionRequest,
   WalletSparkState,
   WalletUpsertAddressRequest,
+  WalletWaystoneLiveAccount,
+  WalletWaystoneLiveAddress,
+  WalletWaystoneLiveAddressRequest,
+  WalletWaystoneLiveFaucet,
+  WalletWaystoneLivePrepare,
+  WalletWaystoneLivePrepareRequest,
+  WalletWaystoneLiveSubmit,
+  WalletWaystoneLiveSubmitRequest,
+  WalletWaystonePrepare,
+  WalletWaystonePrepareRequest,
+  WalletWaystoneVerify,
+  WalletWaystoneVerifyRequest,
 } from '../definitions/wallet-api';
 import { Utils } from '../utils';
 import { DfxHttpClient, RequestConfig, ResponseType } from './DfxHttpClient';
@@ -579,14 +604,72 @@ export class WalletApi {
 
   // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
 
-  /** The settings of the account, its display currency (`CHF` until it is changed). */
+  /**
+   * The settings of the account: display currency, expert mode and network mode (`CHF`, false and `mainnet` until they
+   * are changed; an older wallet-api's answer without `expertMode` and `networkMode` gets these defaults).
+   */
   async walletSettings(token?: string): Promise<WalletSettings> {
-    return this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token);
+    return normalizeWalletSettings(await this.sessionCall({ url: WalletApiUrl.settings, method: 'GET' }, token));
   }
 
-  /** Changes the display currency and answers the settings after the change. 400 `CurrencyInvalid`. */
-  async saveWalletSettings(request: WalletSettingsRequest, token?: string): Promise<WalletSettings> {
-    return this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data: request }, token);
+  /**
+   * Changes the settings `update` names (at least one; it posts exactly those, the others stay) and answers the
+   * settings after the change. An update that names none is refused with `SettingsEmpty` before anything is sent. 400
+   * `CurrencyInvalid`, `ExpertModeInvalid`, `NetworkModeInvalid`, `NetworkModeRequiresExpertMode`, `SettingsEmpty`; 429
+   * `WalletSettingsRateLimited`.
+   */
+  async saveWalletSettings(update: WalletSettingsUpdate, token?: string): Promise<WalletSettings> {
+    const data = walletSettingsBody(update);
+    return normalizeWalletSettings(await this.sessionCall({ url: WalletApiUrl.settings, method: 'POST', data }, token));
+  }
+
+  // --- Waystone regtest experiment (bearer; switch `waystoneRegtest`) ------------------------------------------
+
+  /** The P2MR output and the unsigned synthetic spend for a disposable key of the device. Regtest only, no broadcast. */
+  async waystoneRegtestPrepare(request: WalletWaystonePrepareRequest, token?: string): Promise<WalletWaystonePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
+  }
+
+  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Registers the device's P2MR address on the live regtest path: of a disposable demo key, or with `stableAddress: true`
+   * the wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   */
+  async waystoneLiveAddress(
+    request: WalletWaystoneLiveAddressRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveAddress> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAddress, method: 'POST', data: request }, token);
+  }
+
+  /** Asks wallet-api's regtest faucet for coins to the registered address (budgeted); answers the queued request. */
+  async waystoneLiveFaucet(token?: string): Promise<WalletWaystoneLiveFaucet> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveFaucet, method: 'POST' }, token);
+  }
+
+  /** The registered address, its coins on the regtest node, the faucet budget and the payments. */
+  async waystoneLiveAccount(token?: string): Promise<WalletWaystoneLiveAccount> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveAccount, method: 'GET' }, token);
+  }
+
+  /** Prepares a payment from the registered address; the device checks and signs it. */
+  async waystoneLivePrepare(
+    request: WalletWaystoneLivePrepareRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLivePrepare> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLivePrepare, method: 'POST', data: request }, token);
+  }
+
+  /** Submits the signed transaction of a prepare to wallet-api's regtest node. */
+  async waystoneLiveSubmit(
+    request: WalletWaystoneLiveSubmitRequest,
+    token?: string,
+  ): Promise<WalletWaystoneLiveSubmit> {
+    return this.sessionCall({ url: WalletApiUrl.waystoneLiveSubmit, method: 'POST', data: request }, token);
   }
 
   // --- DFX account link and merged history (bearer; switch `dfxHistory`) ----------------------------------------
@@ -689,6 +772,17 @@ export class WalletApi {
 
   // --- Spark (bearer; the SDK runs in the sync service, the device signs) ----------------------------------
 
+  /**
+   * A challenge for the proof that the device holds the key of a Spark identity; its signature goes with
+   * `upsertAddress` (purpose `address`) or `sparkStartSession` (purpose `session`).
+   */
+  async sparkIdentityChallenge(
+    request: WalletSparkIdentityChallengeRequest,
+    token?: string,
+  ): Promise<WalletSparkIdentityChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.sparkIdentityChallenge, method: 'POST', data: request }, token);
+  }
+
   async sparkStartSession(request: WalletSparkStartSessionRequest, token?: string): Promise<WalletSparkState> {
     return this.sessionCall({ url: WalletApiUrl.sparkSession, method: 'PUT', data: request }, token);
   }
@@ -733,8 +827,37 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.sparkReceive(id), method: 'GET' }, token);
   }
 
+  // --- LNURL lookups of scan to pay (bearer; 403 `LookupDisabled` while the lookup is off) ---------------------
+
+  /** Writes a lookup of what was scanned; the sync service of wallet-api resolves it at a listed host. */
+  async lnurlCreateLookup(request: WalletLnurlCreateLookupRequest, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookups, method: 'POST', data: request }, token);
+  }
+
+  /** The lookup `id`; with `waitSeconds` (0 to 20) wallet-api waits while it is pending. */
+  async lnurlLookup(id: string, query: { waitSeconds?: number } = {}, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookup(id, query.waitSeconds), method: 'GET' }, token);
+  }
+
+  /** Looks the target of the lookup `id` up again with the amount the user saw (its quote or invoice ran out). */
+  async lnurlRenewLookup(id: string, token?: string): Promise<WalletLnurlLookup> {
+    return this.sessionCall({ url: WalletApiUrl.lnurlLookupRenew(id), method: 'POST' }, token);
+  }
+
   async sparkCreateSend(request: WalletSparkCreateSendRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSends, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The sends of the account that are not final and, unless `open` is true, those that became final in the last 24
+   * hours, newest first. What a reloaded app resumes from: it stores no unfinished payment itself.
+   */
+  async sparkSends(query: WalletSparkSendsQuery = {}, token?: string): Promise<WalletSparkSends> {
+    const { open } = query;
+    return this.sessionCall(
+      { url: `${WalletApiUrl.sparkSendList}${Utils.buildQuery({ open })}`, method: 'GET' },
+      token,
+    );
   }
 
   async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
@@ -748,6 +871,59 @@ export class WalletApi {
   /** Closes a prepared send this device will not sign (the user declined, or the package failed the check). */
   async sparkRefuseSend(id: string, request: WalletSparkRefusalRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSendRefusal(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Sends a prepared send the device has not signed (or an expired one that was never signed) back to be prepared
+   * again; it is `requested` then and gets a new package. A signed send is never renewed (409 `SparkRequestClosed`).
+   */
+  async sparkRenewSend(id: string, token?: string): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendRenew(id), method: 'POST' }, token);
+  }
+
+  /**
+   * The user confirmed a prepared send: a send that waits for its leaf swap (`swap` of the send, no package yet) is
+   * swapped once by the sync service, which then stores the package the device signs; while wallet-api's feature
+   * `transactionPasskeyConfirmation` is on, every prepared send is confirmed this way with `confirmation` before the
+   * device signs anything ({@link WalletSparkSendConfirmRequest}). Repeating it for a confirmed send changes nothing.
+   * 409 `SparkRequestClosed` for a send with nothing to confirm, 410 `SparkRequestExpired` for one that ran out before.
+   */
+  async sparkConfirmSend(
+    id: string,
+    request: WalletSparkSendConfirmRequest = {},
+    token?: string,
+  ): Promise<WalletSparkSend> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendConfirm(id), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Begins the passkey confirmation of one prepared Spark send (`POST spark/send/:id/confirm/begin`, 200, feature
+   * `transactionPasskeyConfirmation`, 403 `WalletFeatureDisabled` while it is off): WebAuthn request options whose
+   * challenge is bound to this send, its amount, fee and leaf swap, the account and the session (its format: the type
+   * of the answer). A client checks the challenge against the send it shows before the ceremony
+   * (`WalletApiAuth.sparkSendConfirmer` of `@dfx.swiss/wallet` does). The assertion goes to `sparkConfirmSend`.
+   */
+  async sparkConfirmSendBegin(id: string, token?: string): Promise<WalletSparkSendConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.sparkSendConfirmBegin(id), method: 'POST' }, token);
+  }
+
+  // --- Destination (bearer; switch `destinationCheck`) ------------------------------------------------------
+
+  /**
+   * What the text of a QR code, a paste or a manual entry is and which family pays it. wallet-api decodes the text
+   * and reaches no other service; the answer's `normalized` is what the send routes take.
+   */
+  async destination(request: WalletDestinationRequest, token?: string): Promise<WalletDestination> {
+    return this.sessionCall({ url: WalletApiUrl.destination, method: 'POST', data: request }, token);
+  }
+
+  /**
+   * The wallet's own Lightning address as wallet-api keeps it (403 `WalletFamilyDisabled` while the spark family is off,
+   * `WalletFeatureDisabled` while the feature `lightningAddress` is off). Show a `registered` address only when it equals
+   * the device's own derivation (`SparkDeviceSession.lightningAddress` of `@dfx.swiss/wallet` does that).
+   */
+  async sparkLightningAddress(token?: string): Promise<WalletSparkLightningAddress> {
+    return this.sessionCall({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }, token);
   }
 
   // ----------------------------------------------------------------------------------------------------------

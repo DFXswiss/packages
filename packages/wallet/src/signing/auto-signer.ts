@@ -2,6 +2,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import type { WalletEnv } from '../config/environment';
 import { KeyRing, withPrivateKey } from '../derivation/keyring';
+import { encodeSparkAddress } from '../derivation/spark-keys';
 import { bytesToHex, concatBytes, utf8ToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { buildLoginMessage } from './login-messages';
@@ -83,7 +84,8 @@ export class LoginAutoSigner {
   }
 
   private signSpark(address: string, message: string): string {
-    if (this.keys.sparkIdentity().address !== address) {
+    // The DFX login knows the Spark identity by its mainnet address, whatever Spark network the ring is on.
+    if (encodeSparkAddress(this.keys.sparkIdentity().publicKey) !== address) {
       throw new LoginMessageMismatchError(`${address} is not the Spark address of this wallet`);
     }
     return withPrivateKey(this.keys, { family: 'spark' }, (privateKey) => signSparkLogin(message, privateKey));

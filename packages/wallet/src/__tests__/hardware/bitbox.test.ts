@@ -64,7 +64,7 @@ describe('BitBox02Signer', () => {
     expect(fake.connectAuto).toHaveBeenCalledWith(onClose);
     expect(onPairingCode).toHaveBeenCalledWith('ABCD EFGH');
     expect(fake.paired.btcXpub).toHaveBeenCalledWith('rbtc', "m/84'/1'/0'", 'tpub', false);
-    expect(BITBOX_COINS).toEqual({ mainnet: 'btc', testnet4: 'tbtc', regtest: 'rbtc' });
+    expect(BITBOX_COINS).toEqual({ mainnet: 'btc', testnet4: 'tbtc', regtest: 'rbtc', mutinynet: 'tbtc' });
   });
 
   it('skips the code of a known pairing and works without a pairing callback', async () => {

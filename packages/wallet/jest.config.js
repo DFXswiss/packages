@@ -24,6 +24,7 @@ module.exports = {
   // Workspace package ships ESM dist; map to TS source so ts-jest can compile it.
   moduleNameMapper: {
     '^@dfx.swiss/core$': '<rootDir>/../core/src/index.ts',
+    '^@dfx.swiss/waystone$': '<rootDir>/../waystone/src/index.ts',
   },
   // Every source file counts, also files no test imports. `index.ts` and `hardware/index.ts` (the subpath export
   // `@dfx.swiss/wallet/hardware`) only re-export.

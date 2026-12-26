@@ -19,12 +19,12 @@ import { FOREIGN_SCRIPT, fundingTransaction } from '../bitcoin-funding';
  */
 
 export const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-export const GATE = { env: 'stg' as const };
+export const GATE = { env: 'loc' as const };
 export const DESTINATION = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
 export const NOW = () => Date.parse('2026-11-28T00:00:00.000Z');
 
 export const ring = (network: BitcoinNetwork = 'regtest') =>
-  KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: network, env: 'stg' });
+  KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: network, env: 'loc' });
 export const RING = ring();
 export const ACCOUNT = BitcoinWatchAccount.fromKeyRing(RING);
 export const INFO = RING.bitcoinAccount();
