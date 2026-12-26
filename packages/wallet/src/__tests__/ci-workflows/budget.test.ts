@@ -32,6 +32,7 @@ describe('the default CI budget of the real repository', () => {
       ['feature', 'other pull request event', 0],
       ['feature', 'comment on a pull request', 127],
       ['develop', 'push', 316 + 146 + 21 + 25 + 0 + 21 + 25 + 8],
+      ['develop', 'push while the ancestry of the open release pull request into main is broken', 562 + 25],
       ['staging', 'push', 316 + 21 + 17 + 25 + 127],
       ['staging', 'pull request event of the release pull request', 25],
       ['main', 'push', 0],
@@ -91,6 +92,15 @@ describe('the default CI budget at the limit and over it', () => {
     expect(chainTotal(develop).total).toBe(562 + 316);
     expect(checkBudget([develop])).toEqual([
       expect.stringMatching(/^develop \/ push .*: 878 s, over the budget of 600 s$/),
+    ]);
+  });
+
+  it('fails the push under a broken ancestry alone when a publish takes 14 seconds longer', () => {
+    const publish = BOUNDS['publish.yaml'];
+    const withPublish = (seconds: number) => ({ ...BOUNDS, 'publish.yaml': { ...publish, seconds } });
+    expect(checkBudget(chains(repoFiles()), withPublish(publish.seconds + 13))).toEqual([]);
+    expect(checkBudget(chains(repoFiles()), withPublish(publish.seconds + 14))).toEqual([
+      expect.stringMatching(/^develop \/ push while the ancestry .*: 601 s, over the budget of 600 s$/),
     ]);
   });
 
