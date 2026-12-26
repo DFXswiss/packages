@@ -13,9 +13,9 @@
 //   CONTRIBUTING.md, not hidden. Since pull request 408 a run has three jobs: the parts `packages` and `wallet` at the
 //   same time on two runners, then `build`, and its bound is the sum of the three, read from the run usage pages on
 //   2026-12-26 at 18:05 UTC: runs 51985824503 (push of head 4a03f269: packages 99 s, wallet 106 s, build 3 s, 208 s),
-//   51986151168 (ci:full added: 112 + 97 + 3 = 212 s) and 51986442526 (ci:full removed: 110 + 127 + 3 = 240 s). The
-//   bound is the longest, 240 s; the one job of the same work took up to 248 s on its own, so a slower runner can
-//   bring a longer sum, which then replaces this bound.
+//   51986151168 (ci:full added: 112 + 97 + 3 = 212 s) and 51986442526 (ci:full removed: 110 + 127 + 3 = 240 s), then
+//   51987022163 (head 2d1d2e7c: 105 + 89 + 2 = 196 s) and, read at 18:25 UTC, 51989005717 (head 78443224, a slower
+//   runner for packages: 160 + 96 + 3 = 259 s). The bound is the longest, 259 s; a longer sum replaces it.
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
@@ -40,8 +40,8 @@ export type Bound = { seconds: number; evidence: string };
 // Keys: a workflow file, or `<file>#<event>` where one workflow's runs differ by event.
 export const BOUNDS: Record<string, Bound> = {
   'pr.yaml': {
-    seconds: 240,
-    evidence: 'run 51986442526: packages 110 s + wallet 127 s + build 3 s (longest of 3 runs of the two-part form)',
+    seconds: 259,
+    evidence: 'run 51989005717: packages 160 s + wallet 96 s + build 3 s (longest of 5 runs of the two-part form)',
   },
   'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose jobs are all skipped runs no job' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
