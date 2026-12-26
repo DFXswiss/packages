@@ -21,7 +21,7 @@ function repoFiles(): Files {
 const totals = (files: Files) => chains(files).map((c) => [c.branch, c.change.split(' (')[0], chainTotal(c).total]);
 
 // The bound of a PR CI run, its jobs summed (./budget.ts).
-const PR_CI = 308;
+const PR_CI = 240;
 
 describe('the default CI budget of the real repository', () => {
   it('keeps every chain of every branch within 600 seconds', () => {

@@ -591,16 +591,17 @@ The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
-- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 308 s, its
-  jobs `packages`, `wallet` and `build` summed (derived from the parts until runs of the two-part form are seen).
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 240 s, its
+  jobs `packages`, `wallet` and `build` summed (the longest of the first three runs of the two-part form, which ended
+  within 116-134 s of their start).
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
-- Push to `develop`: `pr.yaml` 308 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
+- Push to `develop`: `pr.yaml` 240 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
   release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 554 s. While an
-  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 579 s.
-- Push to `staging`: `pr.yaml` 308 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
-  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 498 s.
+  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 486 s. While an
+  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 511 s.
+- Push to `staging`: `pr.yaml` 240 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
+  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 430 s.
 - Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
 - By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`) with its follow-ups, the
   hourly `release-gate.yml` and the `pr.yaml` run that `develop-head-ci.yml` dispatches for a head without a run (the

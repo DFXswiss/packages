@@ -11,10 +11,11 @@
 //   with the post steps. One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past
 //   the job's timeout. A job that hangs on GitHub's side is not bounded by this repository; it is named here and in
 //   CONTRIBUTING.md, not hidden. Since pull request 408 a run has three jobs: the parts `packages` and `wallet` at the
-//   same time on two runners, then `build`, and its bound is the sum of the three. DERIVED, not yet seen: `packages`
-//   145 s (its job in run 51960566900, the same steps), `wallet` 158 s (npm ci 24 s in that run's wallet job, about
-//   11 s for checkout, Node and scope, and the wallet's Jest time of 123 s in run 51973620648), `build` 5 s. The first runs
-//   of this form replace it with the longest sum seen.
+//   same time on two runners, then `build`, and its bound is the sum of the three, read from the run usage pages on
+//   2026-12-26 at 18:05 UTC: runs 51985824503 (push of head 4a03f269: packages 99 s, wallet 106 s, build 3 s, 208 s),
+//   51986151168 (ci:full added: 112 + 97 + 3 = 212 s) and 51986442526 (ci:full removed: 110 + 127 + 3 = 240 s). The
+//   bound is the longest, 240 s; the one job of the same work took up to 248 s on its own, so a slower runner can
+//   bring a longer sum, which then replaces this bound.
 // - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
 //   49797808673).
 // - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
@@ -39,8 +40,8 @@ export type Bound = { seconds: number; evidence: string };
 // Keys: a workflow file, or `<file>#<event>` where one workflow's runs differ by event.
 export const BOUNDS: Record<string, Bound> = {
   'pr.yaml': {
-    seconds: 308,
-    evidence: 'derived from parts measured on pull request 408: packages 145 s, wallet 158 s, build 5 s',
+    seconds: 240,
+    evidence: 'run 51986442526: packages 110 s + wallet 127 s + build 3 s (longest of 3 runs of the two-part form)',
   },
   'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose jobs are all skipped runs no job' },
   'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
