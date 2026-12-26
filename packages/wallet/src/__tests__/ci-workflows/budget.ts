@@ -127,6 +127,15 @@ export function chains(files: Files): Chain[] {
   const pushMain = startingOn(files, 'main', 'push');
   const prRuns = (list: string[]) => list.filter((f) => f === 'pr.yaml').length;
   const plain = (list: string[], why: string): Item[] => list.map((key) => ({ key, why }));
+  const developPush: Item[] = [
+    ...plain(pushDevelop, 'push to develop'),
+    ...plain(prIntoStaging, 'synchronize of the release pull request into staging'),
+    ...followUps(prCi, 'develop', prRuns(pushDevelop) + prRuns(prIntoStaging)),
+    { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
+    ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
+    { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
+    { key: 'develop-head-ci.yml', why: 'next schedule: no dispatch for the beta release commit' },
+  ];
   return [
     {
       branch: 'feature',
@@ -154,14 +163,14 @@ export function chains(files: Files): Chain[] {
     {
       branch: 'develop',
       change: 'push (merge of a pull request), with the open release pull request and the beta release commit',
+      items: developPush,
+    },
+    {
+      branch: 'develop',
+      change: 'push while the ancestry of the open release pull request into main is broken (stable release under it)',
       items: [
-        ...plain(pushDevelop, 'push to develop'),
-        ...plain(prIntoStaging, 'synchronize of the release pull request into staging'),
-        ...followUps(prCi, 'develop', prRuns(pushDevelop) + prRuns(prIntoStaging)),
-        { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
-        ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
-        { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
-        { key: 'develop-head-ci.yml', why: 'next schedule: no dispatch for the beta release commit' },
+        ...developPush,
+        { key: 'release-source.yml', why: 'dispatched again for the release pull request into main' },
       ],
     },
     {

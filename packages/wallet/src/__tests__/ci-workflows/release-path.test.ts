@@ -565,6 +565,10 @@ describe('auto-release-pr.yaml', () => {
       Object.values<any>(workflow(file).jobs).map((job) => job['timeout-minutes'] as number),
     );
     expect(limits).toHaveLength(4);
-    expect(limits.reduce((sum, minutes) => sum + minutes, 0)).toBeLessThan(10);
+    // the automation's run after publish.yaml shares the group of its push run on develop, so it can wait for that run
+    const automation = workflow('auto-release-pr.yaml');
+    expect(automation.concurrency.group).toBe('auto-release-pr-${{ github.ref }}');
+    const wait = automation.jobs['create-release-pr']['timeout-minutes'] as number;
+    expect(limits.reduce((sum, minutes) => sum + minutes, wait)).toBeLessThan(10);
   });
 });

@@ -499,6 +499,40 @@ describe('guards', () => {
     });
   });
 
+  it('asserts without user activation only when the caller asks for it, and keeps every other guard', async () => {
+    const credentials = new FakeCredentials();
+    credentials.nextGet = assertionCredential({ prf: PRF_A });
+    const navigator = { userAgent: 'TestBrowser/1.0', userActivation: { isActive: false } };
+    const instance = ceremonies(credentials, fakeWindow({ navigator }));
+
+    await expect(instance.assert({ withoutUserActivation: false })).rejects.toMatchObject({
+      code: 'user-activation-missing',
+    });
+    expect(credentials.got).toHaveLength(0);
+    const assertion = await instance.assert({ withoutUserActivation: true });
+    expect(new Uint8Array(assertion.prfOutput!)).toEqual(PRF_A);
+    expect(credentials.got).toHaveLength(1);
+    expect(credentials.got[0].publicKey?.userVerification).toBe('required');
+
+    const foreign = fakeWindow({ navigator, location: { hostname: 'evil.example' } });
+    await expect(ceremonies(credentials, foreign).assert({ withoutUserActivation: true })).rejects.toMatchObject({
+      code: 'wrong-origin',
+    });
+    const embedded = fakeWindow({ navigator, top: {} });
+    await expect(ceremonies(credentials, embedded).assert({ withoutUserActivation: true })).rejects.toMatchObject({
+      code: 'embedded-context',
+    });
+  });
+
+  it('refuses to create a passkey without user activation', async () => {
+    const credentials = new FakeCredentials();
+    const win = fakeWindow({ navigator: { userAgent: 'TestBrowser/1.0', userActivation: { isActive: false } } });
+    await expect(
+      ceremonies(credentials, win).createCredential({ challenge: new Uint8Array(32) }),
+    ).rejects.toMatchObject({ code: 'user-activation-missing' });
+    expect(credentials.created).toHaveLength(0);
+  });
+
   it('runs a STG or DEV ceremony from localhost against the RP ID localhost', async () => {
     for (const env of ['stg', 'dev'] as const) {
       const credentials = new FakeCredentials();
