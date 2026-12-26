@@ -172,9 +172,10 @@ jobs:
           git fetch --quiet origin "$BASE"
           node scripts/coverage-exemptions-only-shrink.mjs "origin/$BASE"
 
-      # Lint, format check and tests read only the sources of each package (Jest maps the workspace packages to their
-      # src/), so they run with --no-sort: all packages at once instead of waiting for the packages they depend on.
-      # The build keeps Lerna's topological order, because tsc -b needs the declarations of its dependencies.
+      # Lint and the format check read only sources; the tests run after "Build code" and may read its dist/ (react's
+      # type check of its tests reads the declarations of @dfx.swiss/core there). So none of the three needs the
+      # topological order: they run with --no-sort and do not wait for the packages they depend on. The build keeps
+      # Lerna's topological order, because tsc -b needs the declarations of its dependencies.
       - name: Run linter
         env:
           MODE: ${{ steps.scope.outputs.mode }}
