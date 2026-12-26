@@ -30,12 +30,12 @@ permissions:
 
 # Code events: every push, dispatch, pull request opened, synchronized or reopened, a base change (edited with
 # changes.base) and adding or removing the label ci:full. Every other pull request event (an edit of title or text,
-# another label, ready for review) changes neither the commit nor the scope of the run: its run skips every job, the
-# required one under a name that is not the required check, in a concurrency group of its own. So it neither repeats
-# nor cancels the run of the head, and GitHub concludes it skipped; the required check stays the one of the head's code
-# run. The same condition stands in the concurrency group, in the name and if of the job `build` and in the if of each
-# of its parts; GitHub allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks
-# that they agree and what each event starts.
+# another label, ready for review) changes neither the commit nor the scope of the run: its run skips every job, each
+# under a name that is no check of a code run (the unevaluated name expression with its marks), in a concurrency group
+# of its own. So it neither repeats nor cancels the run of the head, and GitHub concludes it skipped; the checks of the
+# head stay those of its code run. The same condition stands in the concurrency group and in the name and if of every
+# job; GitHub allows no shared variable there. packages/wallet/src/__tests__/ci-workflows/budget.test.ts checks that
+# they agree and what each event starts.
 # A new code event of the same pull request cancels the older run. Every pushed or dispatched commit has a group of
 # its own, so such a run neither waits nor is cancelled.
 concurrency:
@@ -51,7 +51,8 @@ env:
 # `build` alone carries the required check `Lint, build and test` and is green only when both parts succeeded.
 jobs:
   packages:
-    name: Packages (lint, build, tests without wallet)
+    # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Packages (lint, build, tests without wallet)' || 'Not repeated (no code change)' }}${{ '' }}
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
     # 5 minutes, then the job `build`. Only a run on staging has a follow-up: the release gate, at most 3 minutes.
@@ -147,7 +148,8 @@ jobs:
         run: bash scripts/check-react-19.sh
 
   wallet:
-    name: Wallet tests
+    # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Wallet tests' || 'Not repeated (no code change)' }}${{ '' }}
     if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
     runs-on: ubuntu-latest
     # 5 minutes, as the part `packages`.
@@ -213,7 +215,7 @@ jobs:
     # other event it is skipped under another name (GitHub shows the unevaluated expression as the name of a skipped
     # job), so a skipped check never stands in for the result of the head (see concurrency above). The empty second
     # expression keeps the expression marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a
-    # result, not a red check.
+    # result, not a red check. Both parts are named the same way, so no skipped part carries its plain name either.
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
     needs: [packages, wallet]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) }}

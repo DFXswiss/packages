@@ -1,7 +1,7 @@
 // scripts/pr-ci-selected.sh decides whether a reduced PR CI run selects a package, as the one job's `lerna run --since`
 // did: the package changed or a package it depends on did. It runs here with the Lerna of this repository on a small
-// workspace in a temporary git repository (core and waystone, the wallet that depends on both, and an unrelated
-// package). Needs bash, git and jq, as the GitHub-hosted runner has them.
+// workspace in a temporary git repository (core and waystone, the wallet that depends on both, an unrelated package
+// and a private one that depends on core). Needs bash, git and jq, as the GitHub-hosted runner has them.
 import { spawnSync } from 'child_process';
 import {
   appendFileSync,
@@ -44,22 +44,22 @@ function git(...args: string[]) {
   if (done.code !== 0) throw new Error(`git ${args.join(' ')}: ${done.output}`);
 }
 
-function pkg(name: string, dependencies: string[] = []) {
+function pkg(name: string, dependencies: string[] = [], isPrivate = false) {
   mkdirSync(join(dir, 'packages', name, 'src'), { recursive: true });
   const deps = Object.fromEntries(dependencies.map((d) => [`@x/${d}`, '1.0.0']));
   writeFileSync(
     join(dir, 'packages', name, 'package.json'),
-    JSON.stringify({ name: `@x/${name}`, version: '1.0.0', dependencies: deps }),
+    JSON.stringify({ name: `@x/${name}`, version: '1.0.0', private: isPrivate, dependencies: deps }),
   );
   writeFileSync(join(dir, 'packages', name, 'src', 'index.ts'), 'export {};\n');
 }
 
-// A commit on its own branch from main that changes one file; returns what the script answers for the wallet.
-function change(file: string) {
+// A commit on its own branch from main that changes one file; returns what the script answers for the package.
+function change(file: string, name = '@x/wallet') {
   git('checkout', '--quiet', '-B', 'change', 'main');
   appendFileSync(join(dir, file), '// changed\n');
   git('commit', '--quiet', '-am', `change ${file}`);
-  return run('bash', [SCRIPT, '@x/wallet', 'main']);
+  return run('bash', [SCRIPT, name, 'main']);
 }
 
 beforeAll(() => {
@@ -72,6 +72,8 @@ beforeAll(() => {
   pkg('waystone');
   pkg('other');
   pkg('wallet', ['core', 'waystone']);
+  // a private package as `lerna run` selects it, though `lerna ls` without --all leaves it out
+  pkg('vault', ['core'], true);
   // the Lerna of this repository
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
   git('init', '--quiet', '--initial-branch=main');
@@ -101,11 +103,22 @@ describe('pr-ci-selected.sh', () => {
     }
   });
 
+  it('selects a private package as `lerna run --since` does', () => {
+    for (const file of ['packages/core/src/index.ts', 'packages/vault/src/index.ts']) {
+      const done = change(file, '@x/vault');
+      expect([file, done.code]).toEqual([file, 0]);
+      expect(done.output).toContain('@x/vault is selected');
+    }
+    expect(change('packages/waystone/src/index.ts', '@x/vault').code).toBe(1);
+    // a change of the private package selects nothing else
+    expect(change('packages/vault/src/index.ts').code).toBe(1);
+  });
+
   it('fails, never "not selected", when Lerna fails or it is called wrongly', () => {
     git('checkout', '--quiet', 'main');
     const done = run('bash', [SCRIPT, '@x/wallet', 'no-such-ref']);
     expect(done.code).toBe(2);
-    expect(done.output).toContain('::error::lerna ls --since no-such-ref failed');
+    expect(done.output).toContain('::error::lerna ls --all --since no-such-ref failed');
     expect(run('bash', [SCRIPT, '@x/wallet']).code).toBe(2);
   });
 });

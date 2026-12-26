@@ -174,14 +174,31 @@ describe('the event rules of pr.yaml', () => {
     expect('workflow_dispatch' in doc.on).toBe(true);
   });
 
-  it('uses one and the same code condition in the concurrency group, the job name and the if of every job', () => {
+  // The name each job has on a code event.
+  const NAMES: Record<string, string> = {
+    packages: 'Packages (lint, build, tests without wallet)',
+    wallet: 'Wallet tests',
+    build: 'Lint, build and test',
+  };
+  const named = (cond: string, name: string) =>
+    `\${{ (${cond}) && '${name}' || 'Not repeated (no code change)' }}\${{ '' }}`;
+
+  it('uses one and the same code condition in the concurrency group, the name and the if of every job', () => {
     const cond = /^\$\{\{ always\(\) && \((.*)\) \}\}$/.exec(job.if)?.[1] as string;
     expect(cond).toBeTruthy();
-    expect(job.name).toBe(`\${{ (${cond}) && 'Lint, build and test' || 'Not repeated (no code change)' }}\${{ '' }}`);
+    expect(Object.keys(doc.jobs)).toEqual(Object.keys(NAMES));
+    for (const id of Object.keys(NAMES)) expect([id, doc.jobs[id].name]).toEqual([id, named(cond, NAMES[id])]);
     expect(doc.concurrency.group).toBe(
       `pr-ci-\${{ (${cond}) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}`,
     );
     for (const part of parts) expect([part, doc.jobs[part].if]).toEqual([part, `\${{ ${cond} }}`]);
+  });
+
+  it('gives every job its exact name on a code event', () => {
+    const base = { changes: { base: { ref: { from: 'main' } } } };
+    const events = [ctx('push'), ctx('workflow_dispatch'), pull('opened'), pull('synchronize'), pull('edited', base)];
+    for (const c of [...events, pull('labeled', { label: { name: 'ci:full' } })])
+      for (const id of Object.keys(NAMES)) expect([id, render(doc.jobs[id].name, c)]).toEqual([id, NAMES[id]]);
   });
 
   it('gives the required check to the job build alone, which needs every part to succeed', () => {
@@ -189,6 +206,7 @@ describe('the event rules of pr.yaml', () => {
     expect(job.needs).toEqual(parts);
     for (const part of parts) {
       expect(String(doc.jobs[part].name)).not.toContain('Lint, build and test');
+      expect(NAMES[part]).not.toBe(NAMES.build);
       expect(doc.jobs[part]['timeout-minutes']).toBeLessThanOrEqual(5);
     }
     expect(job['timeout-minutes']).toBeLessThanOrEqual(5);
@@ -264,6 +282,24 @@ describe('the event rules of pr.yaml', () => {
     // without a result by them, counts it as red. So the name has two expressions, which GitHub shows with their marks.
     expect(job.name).not.toBe('Lint, build and test');
     expect(String(job.name).match(/\$\{\{/g)).toHaveLength(2);
+  });
+
+  it('skips every job of a run without a code change under its expression, never under a plain name', () => {
+    // A skipped part under its plain name stands beside the success of the head's code run under the same name, and
+    // the Hub, which reads the newest check run of a name, counts it as not passed. So every job carries the marks.
+    for (const c of [pull('edited'), pull('labeled', { label: { name: 'ci' } }), pull('ready_for_review')]) {
+      for (const id of Object.keys(doc.jobs)) {
+        expect([id, conditionValue(doc.jobs[id].if, c)]).toEqual([id, false]);
+        expect([id, render(doc.jobs[id].name, c)]).toEqual([id, 'Not repeated (no code change)']);
+      }
+    }
+    const plain = Object.values(NAMES);
+    for (const id of Object.keys(doc.jobs)) {
+      const name = String(doc.jobs[id].name);
+      expect([id, name.match(/\$\{\{/g)?.length]).toEqual([id, 2]);
+      expect([id, name.endsWith("}}${{ '' }}")]).toEqual([id, true]);
+      expect([id, plain.includes(name)]).toEqual([id, false]);
+    }
   });
 });
 

@@ -437,7 +437,7 @@ import `JSX` from `react` instead of the global namespace, and give `useRef` its
 ### Coverage gate
 
 `@dfx.swiss/core`, `@dfx.swiss/react`, `@dfx.swiss/wallet` and `@dfx.swiss/waystone` (no exemption list) require **100 % statements,
-branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
+branches, functions and lines**. Their `test` scripts run `jest --coverage`, so the gate runs in
 CI (`npx lerna run test` in the two parts of PR CI, which `Lint, build and test` requires) and locally with `npm test`; a run fails
 when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
 and is meant for quick local iteration only.
@@ -517,11 +517,11 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Push to `staging`: `pr.yaml` (6), then `release-gate.yml` (3): 9 minutes. `auto-release-pr.yaml` as
   above. On the open release pull request into `main`: `release-source.yml` (1) and `release-gate.yml` (1).
 - Pull request event without a code change (an edit of title or text, a label other than
-  `ci:full`, ready for review): the `pr.yaml` run skips its jobs (0 s), the required one under a name that is not the
-  required check (GitHub shows the unevaluated name expression of a skipped job, `${{` included, by
-  which the Hub of agent.dfx.swiss leaves the run out), in a concurrency
-  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
-  head's code event (opened, synchronize, reopened, a change of the base, adding or removing
+  `ci:full`, ready for review): the `pr.yaml` run skips its jobs (0 s), each under a name that is none of the checks
+  of a code run: the required one and both parts carry a name expression, and GitHub shows the unevaluated expression
+  of a skipped job, `${{` included, by which the Hub of agent.dfx.swiss leaves the run out. It runs in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test`
+  and the checks of both parts stay those of the head's code event (opened, synchronize, reopened, a change of the base, adding or removing
   `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
   dispatches on `main`: gate 1 and publish 5 minutes, then `auto-release-pr.yaml` (a wait of at most 1,
@@ -596,7 +596,7 @@ The chains of one change per branch, with the longest job run time seen per run
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
 - Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 274 s, its
-  jobs `packages`, `wallet` and `build` summed (the longest of the first six runs of the two-part form, which ended
+  jobs `packages`, `wallet` and `build` summed (the longest of the seven runs of the two-part form so far, which ended
   within 116-167 s of their start).
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
