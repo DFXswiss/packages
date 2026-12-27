@@ -624,6 +624,8 @@ export {
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
+  KeyPairChallenge,
+  InviteConfig,
   AuthUrl,
   AuthWalletType,
   SignMessage,
