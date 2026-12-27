@@ -507,7 +507,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   `build` (`Lint, build and test`, 1 minute): 6 minutes. In one job the same work took 71-288 s; for the two parts see
   "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
   run, so it never waits.
-- Push to `develop`: `pr.yaml` (6, a group per commit, no wait): 6 minutes. `publish.yaml`: gate 1 and publish 5
+- Push to `develop`: `pr.yaml` (6, a group per commit, no wait), then `develop-head-ci.yml` (a wait of at most 1, and 1),
+  which also runs after `publish.yaml`: 8 minutes. `publish.yaml`: gate 1 and publish 5
   minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
   push, and 1) and the source check it starts (1): 9 minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
@@ -530,7 +531,7 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
   below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
   within 6 minutes.
-- Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
+- Not a pull request or push run: `develop-head-ci.yml` (schedule, 1 minute, plus the `pr.yaml`
   run it dispatches) and the hourly run of `release-gate.yml` (3 minutes).
 
 `pr.yaml` runs on no pull request into `staging` or `main`: the head of a release pull request has the
@@ -542,10 +543,37 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   an open release pull request that has none, and again for one whose ancestry the stable release broke.
 - The merge into `staging` starts `pr.yaml` on the staging head, versions included, and the release gate
   reads that run. Merge as a person or an App; a merge with `GITHUB_TOKEN` starts nothing.
-- `develop-head-ci.yml` checks the head of `develop` at minutes 7 and 37 of every hour and dispatches
-  `pr.yaml` when it has no run, except for the beta release commit: it only changes versions and
-  changelogs of the commit before it, which its push run tested, and a second full run would take every
-  push to `develop` over the default CI budget.
+- `develop-head-ci.yml` gives such a head of `develop` its result of the light checks (next section).
+
+#### Light checks on every head
+
+`Lint, build and test` is the one name of the light checks. A red one shows on the feature pull request and on
+`develop`, never first on a release pull request:
+
+- **Pull request into `develop`:** the check run of its `pull_request` run, reduced to the changed packages (`--since`)
+  or whole (see "Build & Test").
+- **`develop` after a merge:** the check run of the push run, always whole. Every commit has a concurrency group of its
+  own, so a later push never replaces or cancels it.
+- **The beta release commit (`Publish`):** a commit status. A second whole run would take every push to `develop` over the
+  default CI budget. So `scripts/version-commit.mjs` proves that the commit changes nothing but versions, the ranges
+  between the packages and changelogs, and that its manifests and `package-lock.json` agree, and
+  `develop-head-ci.yml` posts the result of the push run of the commit before it: `pending` while that run is on, then
+  its result. It does so after every run of `PR CI` and `Publish packages` on `develop`. When the proof fails, the commit
+  gets a whole run.
+- **A run started by hand or by the automation (`workflow_dispatch`):** a commit status, `pending` first and the result
+  last, because GitHub does not count the check run of a dispatched run for a pull request.
+- **`develop` -> `staging`:** no run of its own; its head is the head of `develop` with the result above. The merge runs
+  the checks whole on `staging`, and the release gate reads that run.
+
+When the head of `develop` is red, cancelled or without a result:
+
+1. Its push run failed for a reason outside the code: re-run it (`gh run rerun <run> --failed`). The check run is
+   renewed, and so is the status of a beta release commit on top of it.
+2. It has no run: `gh workflow run develop-head-ci.yml --ref develop` finds out what the head needs, posts the status or
+   starts a whole run. The schedule does the same at minutes 7 and 37 of every hour.
+3. A whole run at any time: `gh workflow run pr.yaml --ref develop`; its result is the commit status.
+
+An older commit of `develop` keeps the result it has; only the current head is looked after.
 
 Pull requests get no secret: `pr.yaml`, `release-source.yml` and `release-gate.yml` read none, and their checkouts
 keep no credentials. The token of a run from a fork is read-only. Every workflow but `release-gate.yml`, which has
@@ -596,24 +624,25 @@ The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
-- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 274 s, its
-  jobs `packages`, `wallet` and `build` summed (the longest of the seven runs of the two-part form so far, which ended
-  within 116-167 s of their start).
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 322 s, its
+  jobs `start`, `packages`, `wallet` and `build` summed (from the longest of 26 runs).
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
-- Push to `develop`: `pr.yaml` 274 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
-  release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 520 s. While an
-  open `staging -> main` has a broken ancestry, its repeated source check adds 25 s: 545 s.
-- Push to `staging`: `pr.yaml` 274 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
-  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 464 s.
-- Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
+- Push to `develop`: `pr.yaml` 322 s, `publish.yaml` 152 s, `auto-release-pr.yaml` 11 s, `release-source.yml` on the
+  release pull request into `staging` 13 s, `develop-head-ci.yml` after `pr.yaml` and after `publish.yaml` 13 s each, then
+  for the beta release commit of `publish.yaml` its held runs 0 s, `auto-release-pr.yaml` 11 s and the source check it
+  starts 13 s, and the next scheduled `develop-head-ci.yml` 8 s: 556 s. While an open `staging -> main` has a broken
+  ancestry, its repeated source check adds 13 s: 569 s.
+- Push to `staging`: `pr.yaml` 322 s, `auto-release-pr.yaml` 11 s, on the release pull request into `main`
+  `release-source.yml` 13 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 490 s.
+- Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 13 s, into `main` 30 s.
 - By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`) with its follow-ups, the
   hourly `release-gate.yml` and the `pr.yaml` run that `develop-head-ci.yml` dispatches for a head without a run (the
   sync commit of a stable release).
 
-A bound is the longest run seen, not a proof of a maximum; `release-source.yml` and `release-gate.yml` carry the longest
-runs of the workflows of DFXswiss/agent they are built from until they have run here. The job timeouts stop a slower
+A bound is the longest run seen, not a proof of a maximum; `release-gate.yml` carries the longest
+runs of the workflow of DFXswiss/agent it is built from, and `develop-head-ci.yml` after another run carries that of
+`release-source.yml`, which does the same kind of work. The job timeouts stop a slower
 run as a failure; a runner that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's
 control.
 

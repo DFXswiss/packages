@@ -21,7 +21,10 @@ function repoFiles(): Files {
 const totals = (files: Files) => chains(files).map((c) => [c.branch, c.change.split(' (')[0], chainTotal(c).total]);
 
 // The bound of a PR CI run, its jobs summed (./budget.ts).
-const PR_CI = 274;
+const PR_CI = 322;
+// What a push to develop runs besides PR CI: publish.yaml, auto-release-pr.yaml and the source check on the push, the
+// same two again and develop-head-ci.yml after publish.yaml, develop-head-ci.yml after PR CI and on its next schedule.
+const REST = 152 + 11 + 13 + 11 + 13 + 13 + 13 + 8;
 
 describe('the default CI budget of the real repository', () => {
   it('keeps every chain of every branch within 600 seconds', () => {
@@ -35,12 +38,12 @@ describe('the default CI budget of the real repository', () => {
       ['feature', 'push to a pull request into develop', PR_CI],
       ['feature', 'other pull request event', 0],
       ['feature', 'comment on a pull request', 127],
-      ['develop', 'push', PR_CI + 146 + 21 + 25 + 0 + 21 + 25 + 8],
-      ['develop', 'push while the ancestry of the open release pull request into main is broken', PR_CI + 246 + 25],
-      ['staging', 'push', PR_CI + 21 + 17 + 25 + 127],
-      ['staging', 'pull request event of the release pull request', 25],
+      ['develop', 'push', PR_CI + REST],
+      ['develop', 'push while the ancestry of the open release pull request into main is broken', PR_CI + REST + 13],
+      ['staging', 'push', PR_CI + 11 + 17 + 13 + 127],
+      ['staging', 'pull request event of the release pull request', 13],
       ['main', 'push', 0],
-      ['main', 'pull request event of the release pull request', 17 + 25],
+      ['main', 'pull request event of the release pull request', 17 + 13],
     ]);
   });
 
@@ -52,9 +55,10 @@ describe('the default CI budget of the real repository', () => {
     expect(startingOn(files, 'staging', 'PR')).toEqual(['release-source.yml']);
     expect(startingOn(files, 'main', 'PR')).toEqual(['release-gate.yml', 'release-source.yml']);
     expect(startingOn(files, 'main', 'push')).toEqual([]);
-    expect(followUpsOf(files, 'PR CI', 'develop')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'feature')).toEqual([]);
+    expect(followUpsOf(files, 'PR CI', 'develop')).toEqual(['develop-head-ci.yml']);
     expect(followUpsOf(files, 'PR CI', 'staging')).toEqual(['release-gate.yml']);
-    expect(followUpsOf(files, 'Publish packages', 'develop')).toEqual(['auto-release-pr.yaml']);
+    expect(followUpsOf(files, 'Publish packages', 'develop')).toEqual(['auto-release-pr.yaml', 'develop-head-ci.yml']);
     expect(startingOn(files, 'develop', 'comment')).toEqual(['release-gate.yml']);
   });
 });
@@ -93,16 +97,18 @@ describe('the default CI budget at the limit and over it', () => {
       'pr.yaml': { ...pr, on: { ...pr.on, pull_request: { ...pr.on.pull_request, branches: ['staging', 'develop'] } } },
     };
     const develop = chains(before).find((c) => c.branch === 'develop') as Chain;
-    expect(chainTotal(develop).total).toBe(2 * PR_CI + 246);
+    // the second run also starts develop-head-ci.yml once more
+    const total = 2 * PR_CI + REST + 13;
+    expect(chainTotal(develop).total).toBe(total);
     expect(checkBudget([develop])).toEqual([
-      expect.stringMatching(new RegExp(`^develop / push .*: ${2 * PR_CI + 246} s, over the budget of 600 s$`)),
+      expect.stringMatching(new RegExp(`^develop / push .*: ${total} s, over the budget of 600 s$`)),
     ]);
   });
 
   it('fails the push under a broken ancestry alone when a publish takes one second more than that chain leaves', () => {
     const publish = BOUNDS['publish.yaml'];
     const withPublish = (seconds: number) => ({ ...BOUNDS, 'publish.yaml': { ...publish, seconds } });
-    const left = BUDGET_SECONDS - (PR_CI + 246 + 25);
+    const left = BUDGET_SECONDS - (PR_CI + REST + 13);
     expect(left).toBeGreaterThanOrEqual(0);
     expect(checkBudget(chains(repoFiles()), withPublish(publish.seconds + left))).toEqual([]);
     expect(checkBudget(chains(repoFiles()), withPublish(publish.seconds + left + 1))).toEqual([
@@ -149,7 +155,7 @@ const pull = (action: string, extra: Record<string, unknown> = {}) =>
 describe('the event rules of pr.yaml', () => {
   const doc = load(readFileSync(join(DIR, 'pr.yaml'), 'utf8')) as any;
   const job = doc.jobs.build;
-  const parts = Object.keys(doc.jobs).filter((id) => id !== 'build');
+  const parts = Object.keys(doc.jobs).filter((id) => id !== 'build' && id !== 'start');
   const outcome = (c: Context) => ({
     runs: conditionValue(job.if, c),
     name: render(job.name, c),
@@ -176,6 +182,7 @@ describe('the event rules of pr.yaml', () => {
 
   // The name each job has on a code event.
   const NAMES: Record<string, string> = {
+    start: 'Start',
     packages: 'Packages (lint, build, tests without wallet)',
     wallet: 'Wallet tests',
     build: 'Lint, build and test',
@@ -191,7 +198,7 @@ describe('the event rules of pr.yaml', () => {
     expect(doc.concurrency.group).toBe(
       `pr-ci-\${{ (${cond}) && format('{0}-{1}', github.event_name, github.event.pull_request.number || github.sha) || format('meta-{0}', github.run_id) }}`,
     );
-    for (const part of parts) expect([part, doc.jobs[part].if]).toEqual([part, `\${{ ${cond} }}`]);
+    for (const id of ['start', ...parts]) expect([id, doc.jobs[id].if]).toEqual([id, `\${{ ${cond} }}`]);
   });
 
   it('gives every job its exact name on a code event', () => {
@@ -203,7 +210,7 @@ describe('the event rules of pr.yaml', () => {
 
   it('gives the required check to the job build alone, which needs every part to succeed', () => {
     expect(parts).toEqual(['packages', 'wallet']);
-    expect(job.needs).toEqual(parts);
+    expect(job.needs).toEqual(['start', ...parts]);
     for (const part of parts) {
       expect(String(doc.jobs[part].name)).not.toContain('Lint, build and test');
       expect(NAMES[part]).not.toBe(NAMES.build);
@@ -211,11 +218,27 @@ describe('the event rules of pr.yaml', () => {
     }
     expect(job['timeout-minutes']).toBeLessThanOrEqual(5);
     const [step] = job.steps;
-    expect(job.steps).toHaveLength(1);
     expect(step.env).toEqual({ PACKAGES: '${{ needs.packages.result }}', WALLET: '${{ needs.wallet.result }}' });
     expect(step.run).toContain('set -euo pipefail');
     expect(step.run).toContain(`if [[ "$PACKAGES" != 'success' || "$WALLET" != 'success' ]]; then`);
     expect(step.run).toContain('exit 1');
+  });
+
+  it('reports a dispatched run alone as a commit status, from jobs that run no code of the commit', () => {
+    const posts = (id: string) =>
+      doc.jobs[id].steps.filter((s: { run?: string }) => /repos\/\$GITHUB_REPOSITORY\/statuses/.test(s.run ?? ''));
+    expect(Object.keys(doc.jobs).filter((id) => posts(id).length > 0)).toEqual(['start', 'build']);
+    for (const id of ['start', 'build']) {
+      expect([id, doc.jobs[id].permissions]).toEqual([id, { statuses: 'write' }]);
+      expect(doc.jobs[id].steps.some((s: { uses?: string }) => s.uses)).toBe(false);
+      const [post] = posts(id);
+      expect(doc.jobs[id].steps.indexOf(post)).toBe(doc.jobs[id].steps.length - 1);
+      expect(post.env.CONTEXT).toBe(NAMES.build);
+    }
+    expect(doc.permissions).toEqual({ contents: 'read' });
+    for (const part of parts) expect([part, doc.jobs[part].permissions]).toEqual([part, undefined]);
+    expect(posts('start')[0].if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(posts('build')[0].if).toBe("always() && github.event_name == 'workflow_dispatch'");
   });
 
   it('tests every package once: the wallet in its own part, every other package in the part packages', () => {

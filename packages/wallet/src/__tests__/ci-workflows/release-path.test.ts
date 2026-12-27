@@ -462,6 +462,233 @@ describe('the ancestry of the release path', () => {
   });
 });
 
+describe('version-commit.mjs', () => {
+  type Tree = Record<string, unknown>;
+  const lockOf = (core: string, react: string, extra: object = {}) => ({
+    lockfileVersion: 2,
+    packages: {
+      'packages/core': { name: '@dfx.swiss/core', version: core },
+      'packages/react': { name: '@dfx.swiss/react', version: react, dependencies: { '@dfx.swiss/core': `^${core}` } },
+      ...extra,
+    },
+    dependencies: {
+      '@dfx.swiss/react': { version: 'file:packages/react', requires: { '@dfx.swiss/core': `^${core}` } },
+    },
+  });
+  const tree = (core: string, react: string): Tree => ({
+    'package-lock.json': lockOf(core, react),
+    'packages/core/package.json': { name: '@dfx.swiss/core', version: core, scripts: { build: 'tsc' } },
+    'packages/react/package.json': {
+      name: '@dfx.swiss/react',
+      version: react,
+      dependencies: { '@dfx.swiss/core': `^${core}`, other: '^1.0.0' },
+    },
+  });
+  // Commits a tree before and the changes of a version commit after it, and runs the script on the second commit.
+  function prove(changes: Tree) {
+    const repo = join(dir, 'versions');
+    mkdirSync(repo);
+    const git = (...args: string[]) => expect(run('git', args, repo).code).toBe(0);
+    const write = (files: Tree) => {
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(join(repo, file, '..'), { recursive: true });
+        writeFileSync(join(repo, file), typeof content === 'string' ? content : JSON.stringify(content));
+      }
+      git('add', '.');
+      git('commit', '--quiet', '-m', 'x');
+    };
+    git('init', '--quiet');
+    write({ ...tree('1.0.0-beta.0', '2.0.0-beta.0'), 'packages/core/src/a.ts': 'a' });
+    write(changes);
+    return run(process.execPath, [join(ROOT, 'scripts', 'version-commit.mjs'), 'HEAD'], repo);
+  }
+  const next = tree('1.0.0-beta.1', '2.0.0-beta.1');
+  const manifest = next['packages/core/package.json'] as object;
+
+  it('passes new versions, the ranges on them and changelogs, a first one included', () => {
+    const done = prove({ ...next, 'packages/core/CHANGELOG.md': 'new' });
+    expect([done.code, done.output]).toEqual([0, expect.stringContaining('changes only versions and changelogs')]);
+  });
+
+  it.each<[string, Tree, string]>([
+    ['a source file', { 'packages/core/src/a.ts': 'b' }, 'src/a.ts (M) is no file of a version commit'],
+    ['a workflow', { '.github/workflows/x.yml': 'x' }, 'x.yml (A) is no file of a version commit'],
+    [
+      'another field of a manifest',
+      { 'packages/core/package.json': { ...manifest, scripts: { build: 'x' } } },
+      'packages/core/package.json changes more than versions',
+    ],
+    [
+      'another entry of the lock file',
+      { 'package-lock.json': lockOf('1.0.0-beta.1', '2.0.0-beta.1', { 'node_modules/evil': { version: '1.0.0' } }) },
+      'package-lock.json changes more than versions',
+    ],
+    [
+      'a lock file that was not renewed',
+      { 'package-lock.json': lockOf('1.0.0-beta.0', '2.0.0-beta.0') },
+      'package-lock.json does not match packages/core/package.json',
+    ],
+    [
+      'a range on an older version',
+      { 'packages/react/package.json': tree('1.0.0-beta.0', '2.0.0-beta.1')['packages/react/package.json'] },
+      'does not name the current version 1.0.0-beta.1',
+    ],
+  ])('refuses %s', (_name, changes, text) => {
+    const done = prove({ ...next, 'packages/core/CHANGELOG.md': 'new', ...changes });
+    expect(done.code).toBe(1);
+    expect(done.output).toContain(text);
+  });
+
+  it('refuses a merge commit', () => {
+    const repo = repository();
+    repo.commit('develop', 'one');
+    repo.merge('develop', 'staging');
+    const done = run(process.execPath, [join(ROOT, 'scripts', 'version-commit.mjs'), 'HEAD'], repo.repo);
+    expect([done.code, done.output]).toEqual([1, expect.stringContaining('has 2 parents, not one')]);
+  });
+});
+
+describe('develop-head-ci.yml', () => {
+  const API = `repos/${REPO}`;
+  const FIND = 'Find what the head of develop needs';
+  const POST = 'Post the result of the commit before, or start PR CI';
+  const DISPATCH = { dispatch: 'pr.yaml', ref: 'develop' };
+  const find = (message: string, runs = 0, parents = 1, event = 'workflow_run') =>
+    step(
+      'develop-head-ci.yml',
+      FIND,
+      {
+        get: {
+          [`${API}/branches/develop`]: { commit: { sha: HEAD } },
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${HEAD}&per_page=1`]: { total_count: runs },
+          [`${API}/commits/${HEAD}`]: { commit: { message }, parents: Array(parents).fill({ sha: OTHER }) },
+        },
+      },
+      { EVENT: event },
+    );
+  const post = (runs: object[], pure = 'true', statuses: object[] = []) =>
+    step(
+      'develop-head-ci.yml',
+      POST,
+      {
+        get: {
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${OTHER}&per_page=100`]: { workflow_runs: runs },
+          [`${API}/commits/${HEAD}/status?per_page=100`]: { statuses },
+        },
+      },
+      { CONTEXT: 'Lint, build and test', SHA: HEAD, PARENT: OTHER, PURE: pure },
+    );
+  const prCi = (extra: object = {}) => ({
+    id: 50,
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success',
+    html_url: 'https://example.com/run/50',
+    ...extra,
+  });
+
+  it('leaves a head with a PR CI run alone', () => {
+    expect(find('Publish\n\n - a@1', 1)).toMatchObject({ code: 0, result: `sha=${HEAD}\n` });
+  });
+
+  it('takes only a commit named Publish on one parent for a version commit', () => {
+    expect(find('Publish\n\n - a@1').result).toBe(`sha=${HEAD}\nparent=${OTHER}\n`);
+    expect(find('Publish it', 0, 1, 'schedule').result).toBe(`sha=${HEAD}\nwhole=true\n`);
+    expect(find('Publish', 0, 2, 'schedule').result).toBe(`sha=${HEAD}\nwhole=true\n`);
+    // after another run a missing run may only be new: the schedule starts one
+    expect(find('chore: sync main into develop after release', 0, 2).result).toBe(`sha=${HEAD}\n`);
+  });
+
+  it.each([
+    ['success', [prCi()]],
+    ['pending', [prCi({ status: 'in_progress', conclusion: null })]],
+    ['failure', [prCi({ conclusion: 'failure' })]],
+    ['failure', [prCi({ conclusion: 'cancelled' })]],
+    ['failure', [prCi({ id: 49 }), prCi({ conclusion: 'failure' })]],
+    ['success', [prCi({ id: 60, event: 'pull_request', conclusion: 'failure' }), prCi()]],
+  ])('posts %s from the newest whole run of the commit before', (state, runs) => {
+    const done = post(runs);
+    expect(done.code).toBe(0);
+    expect(done.log).toEqual([
+      expect.objectContaining({
+        post: `${API}/statuses/${HEAD}`,
+        state,
+        context: 'Lint, build and test',
+        target_url: 'https://example.com/run/50',
+      }),
+    ]);
+    expect(done.log[0].description.length).toBeLessThanOrEqual(140);
+    const { context, description } = done.log[0];
+    expect(post(runs, 'true', [{ context, state, description }]).log).toEqual([]);
+  });
+
+  it('starts a whole run when the commit is no pure version commit, or the commit before has no whole run', () => {
+    expect(post([prCi()], '').log).toEqual([DISPATCH]);
+    expect(post([]).log).toEqual([DISPATCH]);
+    expect(post([prCi({ event: 'pull_request' })]).log).toEqual([DISPATCH]);
+  });
+
+  it('posts under the name of the required check of PR CI, and runs the proof without a token', () => {
+    const steps = workflow('develop-head-ci.yml').jobs.dispatch.steps as any[];
+    const context = steps.find((s) => s.name === POST).env.CONTEXT;
+    expect(workflow('pr.yaml').jobs.build.name).toContain(`'${context}'`);
+    const proof = steps.find((s) => s.id === 'proof');
+    expect(proof.run).toContain('node scripts/version-commit.mjs "$SHA"');
+    expect(proof.env).toEqual({ SHA: '${{ steps.head.outputs.sha }}' });
+    expect(steps.find((s) => s.uses).with['persist-credentials']).toBe(false);
+  });
+
+  it('runs after PR CI and publish.yaml on develop, not after a pull request', () => {
+    const doc = workflow('develop-head-ci.yml');
+    expect(doc.on.workflow_run).toEqual({
+      workflows: [workflow('pr.yaml').name, workflow('publish.yaml').name],
+      types: ['completed'],
+      branches: ['develop'],
+    });
+    const starts = (event: string, full_name = REPO) =>
+      conditionValue(doc.jobs.dispatch.if, {
+        github: {
+          event_name: 'workflow_run',
+          repository: REPO,
+          event: { workflow_run: { event, head_repository: { full_name } } },
+        },
+      });
+    expect([starts('push'), starts('workflow_dispatch')]).toEqual([true, true]);
+    expect([starts('pull_request'), starts('push', 'someone/packages')]).toEqual([false, false]);
+    expect(conditionValue(doc.jobs.dispatch.if, { github: { event_name: 'schedule' } })).toBe(true);
+  });
+});
+
+describe('the commit status of a dispatched PR CI run', () => {
+  const BUILD = 'Report the result of a dispatched run as a commit status';
+  it.each([
+    ['success', 'success'],
+    ['failure', 'failure'],
+    ['cancelled', 'error'],
+    ['', 'error'],
+  ])('reports the job status "%s" as %s', (result, state) => {
+    const script = workflow('pr.yaml').jobs.build.steps.find((s: any) => s.name === BUILD).run;
+    const files = { FAKE_STATE: join(dir, 'state'), FAKE_LOG: join(dir, 'log') };
+    writeFileSync(files.FAKE_STATE, '{}');
+    writeFileSync(files.FAKE_LOG, '');
+    const env = {
+      ...files,
+      GITHUB_REPOSITORY: REPO,
+      GITHUB_SHA: HEAD,
+      GITHUB_RUN_ID: '9',
+      GITHUB_SERVER_URL: 'https://x',
+    };
+    const done = run('bash', ['-e', '-c', script], dir, { ...env, CONTEXT: 'Lint, build and test', RESULT: result });
+    expect(done.code).toBe(0);
+    expect(JSON.parse(readFileSync(files.FAKE_LOG, 'utf8'))).toMatchObject({
+      post: `repos/${REPO}/statuses/${HEAD}`,
+      state,
+      context: 'Lint, build and test',
+      target_url: `https://x/${REPO}/actions/runs/9`,
+    });
+  });
+});
+
 describe('auto-release-pr.yaml', () => {
   const SOURCE = `repos/${REPO}/actions/workflows/release-source.yml/runs?head_sha=${HEAD}&per_page=100`;
   const open = (extra: object = {}) => [{ number: 5, headRefOid: HEAD, isCrossRepository: false, ...extra }];

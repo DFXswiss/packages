@@ -23,8 +23,12 @@ on:
       - staging
   workflow_dispatch:
 
-# Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and the token
-# is read-only. Keep every run under ten minutes; make a slow step faster instead of raising timeout-minutes.
+# A dispatched run also reports as the commit status `Lint, build and test` on the commit it tests: GitHub does not
+# evaluate the check run of a dispatched run for a pull request. The job `start` posts it pending, the job `build` its
+# result. A push or pull_request run posts none; its check run counts.
+#
+# Runs on GitHub-hosted runners only. Pull requests from forks get no secret: this workflow reads none, and their token
+# is read-only. Only the jobs `start` and `build`, which run no code of the commit, may write commit statuses. Keep every run under ten minutes; make a slow step faster instead of raising timeout-minutes.
 permissions:
   contents: read
 
@@ -48,8 +52,32 @@ env:
 # Two parts run at the same time on two runners: `packages` (lock file and manifests, lint, format check, build, the
 # tests of every package but @dfx.swiss/wallet, React 19) and `wallet` (the tests of @dfx.swiss/wallet, the longest
 # suite). In one job all of it took up to 248 s on the slower runners (CONTRIBUTING.md, "GitHub Actions"). The job
-# `build` alone carries the required check `Lint, build and test` and is green only when both parts succeeded.
+# `build` alone carries the required check `Lint, build and test` and is green only when both parts succeeded. The job
+# `start` beside them holds the first status of a dispatched run. It runs on every code event, since the release gate
+# takes a skipped job of a run for a failed one.
 jobs:
+  start:
+    # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Start' || 'Not repeated (no code change)' }}${{ '' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions:
+      # the pending commit status of a dispatched run
+      statuses: write
+    steps:
+      # a status that is not posted only warns: the result decides
+      - name: Report the start of a dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: Lint, build and test
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="$CONTEXT" \
+            -f description=running -f target_url="$url" > /dev/null ||
+            echo "::warning::the pending commit status ${CONTEXT} was not posted"
+
   packages:
     # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Packages (lint, build, tests without wallet)' || 'Not repeated (no code change)' }}${{ '' }}
@@ -217,10 +245,14 @@ jobs:
     # expression keeps the expression marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a
     # result, not a red check. Both parts are named the same way, so no skipped part carries its plain name either.
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
-    needs: [packages, wallet]
+    # `start` only for the order: the result of a dispatched run is posted after its pending status
+    needs: [start, packages, wallet]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
+    permissions:
+      # the result of a dispatched run as a commit status
+      statuses: write
     steps:
       - name: Require every part
         env:
@@ -233,3 +265,28 @@ jobs:
             echo '::error::Every part must succeed: a failed, cancelled or skipped part fails Lint, build and test.'
             exit 1
           fi
+
+      # as the last step of release-source.yml; a failed post fails the job
+      - name: Report the result of a dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: Lint, build and test
+          RESULT: ${{ job.status }}
+        run: |
+          case "$RESULT" in
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted"
+          exit 1
