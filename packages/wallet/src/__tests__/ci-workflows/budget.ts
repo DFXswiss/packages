@@ -23,8 +23,10 @@
 // - publish.yaml: the newest 50 runs on 2026-12-27 (49756904708 to 52123989680), longest 152 s (gate and publish,
 //   50261102155).
 // - auto-release-pr.yaml: the 19 runs of its present job until 2026-12-27, longest 11 s (51952002181).
-// - develop-head-ci.yml: 19 successful runs, longest 8 s (49528299685). Its run after PR CI or publish.yaml came later
-//   and has no sample yet: its bound is the longest run of release-source.yml, which does the same kind of work.
+// - develop-head-ci.yml: until 2026-12-27 it only dispatched, longest of 19 successful runs 8 s (49528299685). Since then
+//   it also checks out the version commit of a beta release and posts its status, on every trigger: the first two such
+//   runs, of version commit a9fd4706, took 8 s (52178714582) and 10 s (52178806396). Two samples are few, so its bound
+//   stays the longest run of release-source.yml, which does the same kind of work.
 // - storybook.yml: disabled on GitHub (./check DISABLED), no run and no bound: enabling it fails the budget test until
 //   it is measured.
 // - release-source.yml: 18 runs here until 2026-12-27, longest 13 s (52030967808).
@@ -56,10 +58,11 @@ export const BOUNDS: Record<string, Bound> = {
   'release-gate.yml': { seconds: 17, evidence: 'DFXswiss/agent run 50164277637 (longest of 3 pull_request runs)' },
   'release-gate.yml#workflow_run': { seconds: 127, evidence: 'DFXswiss/agent run 50134306799 (longest of 16 runs)' },
   'release-gate.yml#issue_comment': { seconds: 127, evidence: 'the same job as after a PR CI run' },
-  'develop-head-ci.yml': { seconds: 8, evidence: 'run 49528299685 (longest of 19 runs)' },
+  'develop-head-ci.yml': { seconds: 13, evidence: 'the same job as after another run' },
   'develop-head-ci.yml#workflow_run': {
     seconds: 13,
-    evidence: 'the longest run of release-source.yml, which has the same steps (reads, a checkout, a check of commits)',
+    evidence:
+      'the longest run of release-source.yml, which has the same steps; its own runs 52178714582 and 52178806396: 8, 10 s',
   },
 };
 
@@ -151,6 +154,7 @@ export function chains(files: Files): Chain[] {
     { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
     ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
     { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
+    // It dispatches pr.yaml only when the push itself got no run, so a push never has two whole runs (./budget.test.ts).
     { key: 'develop-head-ci.yml', why: 'next schedule: a status, no dispatch, for the beta release commit' },
   ];
   return [

@@ -5,8 +5,8 @@
 // gives the commit the result of its parent only when this script passes.
 //
 // Usage: node scripts/version-commit.mjs <commit>   (in a checkout that holds the commit and its parent)
-// Exit 0: a pure version commit; anything else: not one (with the reasons), or the script broke. The caller then starts a
-// whole PR CI run on the commit instead.
+// Exit 0: a pure version commit; anything else: not one (with the reasons), or the script broke. The caller then asks for
+// a whole PR CI run on the commit instead.
 import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -39,8 +39,8 @@ for (let i = 0; i + 1 < changes.length; i += 2) {
   if (!plain || !known) problems.push(`${file} (${status}) is no file of a version commit`);
 }
 
-const files = git('ls-tree', '-r', '--name-only', commit, 'packages/')
-  .split('\n')
+const files = git('ls-tree', '-r', '-z', '--name-only', commit, 'packages/')
+  .split('\0')
   .filter((file) => MANIFEST.test(file));
 const workspaces = files.map((file) => ({
   file,
@@ -113,6 +113,12 @@ for (const { file, dir, now } of workspaces) {
     !isDeepStrictEqual(internal(locked), internal(now))
   ) {
     problems.push(`package-lock.json does not match ${file}`);
+  }
+  // the older `dependencies` section names the ranges of every field in one list
+  for (const [name, range] of Object.entries(lock.dependencies?.[now.name]?.requires ?? {})) {
+    if (versions.has(name) && !FIELDS.some((field) => now[field]?.[name] === range)) {
+      problems.push(`package-lock.json requires ${name} ${range} for ${now.name}, which ${file} does not name`);
+    }
   }
 }
 

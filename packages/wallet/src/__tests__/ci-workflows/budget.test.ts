@@ -24,7 +24,7 @@ const totals = (files: Files) => chains(files).map((c) => [c.branch, c.change.sp
 const PR_CI = 322;
 // What a push to develop runs besides PR CI: publish.yaml, auto-release-pr.yaml and the source check on the push, the
 // same two again and develop-head-ci.yml after publish.yaml, develop-head-ci.yml after PR CI and on its next schedule.
-const REST = 152 + 11 + 13 + 11 + 13 + 13 + 13 + 8;
+const REST = 152 + 11 + 13 + 11 + 13 + 13 + 13 + 13;
 
 describe('the default CI budget of the real repository', () => {
   it('keeps every chain of every branch within 600 seconds', () => {
@@ -102,6 +102,16 @@ describe('the default CI budget at the limit and over it', () => {
     expect(chainTotal(develop).total).toBe(total);
     expect(checkBudget([develop])).toEqual([
       expect.stringMatching(new RegExp(`^develop / push .*: ${total} s, over the budget of 600 s$`)),
+    ]);
+  });
+
+  it('has no room for a whole run of the beta release commit, so develop-head-ci.yml starts none beside the push run', () => {
+    // ./release-path.test.ts checks the script: a commit whose proof fails gets a red status and no dispatch
+    const develop = chains(repoFiles()).find((c) => c.branch === 'develop') as Chain;
+    const second = { key: 'pr.yaml', why: 'dispatched for a commit whose proof failed' };
+    expect(checkBudget([develop])).toEqual([]);
+    expect(checkBudget([{ ...develop, items: [...develop.items, second] }])).toEqual([
+      expect.stringContaining(`${2 * PR_CI + REST} s, over the budget of 600 s`),
     ]);
   });
 
@@ -218,7 +228,11 @@ describe('the event rules of pr.yaml', () => {
     }
     expect(job['timeout-minutes']).toBeLessThanOrEqual(5);
     const [step] = job.steps;
-    expect(step.env).toEqual({ PACKAGES: '${{ needs.packages.result }}', WALLET: '${{ needs.wallet.result }}' });
+    expect(step.env).toEqual({
+      PACKAGES: '${{ needs.packages.result }}',
+      WALLET: '${{ needs.wallet.result }}',
+      START: '${{ needs.start.result }}',
+    });
     expect(step.run).toContain('set -euo pipefail');
     expect(step.run).toContain(`if [[ "$PACKAGES" != 'success' || "$WALLET" != 'success' ]]; then`);
     expect(step.run).toContain('exit 1');

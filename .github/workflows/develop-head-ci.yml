@@ -5,7 +5,9 @@
 #   push to develop over the default CI budget of 600 seconds (CONTRIBUTING.md, "Default CI budget"). So this workflow
 #   proves with scripts/version-commit.mjs that the commit holds nothing else and that its manifests and lock file agree,
 #   and posts the result of that push run on it as the commit status `Lint, build and test`: pending while the run is on,
-#   then its result. When the proof fails, or the commit before has no run, the commit gets a whole run of its own.
+#   then its result. When the proof fails, the status is red and asks for a whole run by hand: started from here it would
+#   be the second whole run of the same push, over that budget. When the commit before has no run, the commit gets the
+#   whole run that push never had.
 # - The sync commit of a stable release that a person started, or a head whose run is missing for another reason: it gets
 #   a whole PR CI run (workflow_dispatch is the one event GITHUB_TOKEN may start), which posts that status itself.
 # It runs after every run of PR CI and of Publish packages on develop, whichever ends last, so a re-run of the push run
@@ -83,17 +85,20 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # without a token: the only step that runs code of the repository
+      # without a token: the only step that runs code of the repository, and the copy of the commit before, which had its
+      # own run, so the commit cannot change the script that judges it
       - name: Prove that the commit changes only versions and changelogs
         id: proof
         if: steps.head.outputs.parent != ''
         env:
           SHA: ${{ steps.head.outputs.sha }}
+          PARENT: ${{ steps.head.outputs.parent }}
         run: |
-          if node scripts/version-commit.mjs "$SHA"; then
+          if git show "$PARENT:scripts/version-commit.mjs" > "$RUNNER_TEMP/version-commit.mjs" &&
+            node "$RUNNER_TEMP/version-commit.mjs" "$SHA"; then
             echo "pure=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::develop $SHA is no pure version commit, so it gets a whole PR CI run (see above)."
+            echo "::warning::develop $SHA is not proven to be a pure version commit (see above): start PR CI by hand."
           fi
 
       - name: Post the result of the commit before, or start PR CI
@@ -107,28 +112,34 @@ jobs:
           PURE: ${{ steps.proof.outputs.pure }}
         run: |
           set -euo pipefail
-          run=""
-          if [ "$PURE" = true ]; then
-            # the newest run that tested the whole commit; a pull_request run may be a reduced one
-            run=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$PARENT&per_page=100" \
-              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.id) // empty | "\(.status) \(.conclusion) \(.html_url)"')
-          fi
-          if [ -z "$run" ]; then
-            echo "develop $SHA has no result of PR CI: dispatching a run."
-            gh workflow run pr.yaml --repo "$REPO" --ref develop
-            exit 0
-          fi
-          read -r status conclusion url <<< "$run"
-          if [ "$status" != completed ]; then
-            state=pending description="PR CI still runs on ${PARENT:0:7}; this commit changes only versions and changelogs"
-          elif [ "$conclusion" = success ]; then
-            state=success description="passed on ${PARENT:0:7}; this commit changes only versions and changelogs"
+          if [ -n "$PARENT" ] && [ "$PURE" != true ]; then
+            # the page with the button that starts the run; a link that changes would post the status on every schedule
+            url="https://github.com/$REPO/actions/workflows/pr.yaml"
+            state=failure description="no proven version commit: start PR CI on develop by hand (CONTRIBUTING.md, Light checks on every head)"
           else
-            state=failure description="PR CI on ${PARENT:0:7} ended: $conclusion; re-run it"
+            run=""
+            if [ -n "$PARENT" ]; then
+              # the newest run that tested the whole commit; a pull_request run may be a reduced one
+              run=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$PARENT&per_page=100" \
+                --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.id) // empty | "\(.status) \(.conclusion) \(.html_url)"')
+            fi
+            if [ -z "$run" ]; then
+              echo "develop $SHA has no result of PR CI: dispatching a run."
+              gh workflow run pr.yaml --repo "$REPO" --ref develop
+              exit 0
+            fi
+            read -r status conclusion url <<< "$run"
+            if [ "$status" != completed ]; then
+              state=pending description="PR CI still runs on ${PARENT:0:7}; this commit changes only versions and changelogs"
+            elif [ "$conclusion" = success ]; then
+              state=success description="passed on ${PARENT:0:7}; this commit changes only versions and changelogs"
+            else
+              state=failure description="PR CI on ${PARENT:0:7} ended: $conclusion; re-run it"
+            fi
           fi
           echo "develop $SHA: $state - $description"
           have=$(gh api "repos/$REPO/commits/$SHA/status?per_page=100" \
-            --jq '.statuses[] | select(.context == "Lint, build and test") | "\(.state) \(.description)"')
-          if [ "$have" = "$state $description" ]; then exit 0; fi
+            --jq '.statuses[] | select(.context == "Lint, build and test") | "\(.state) \(.target_url) \(.description)"')
+          if [ "$have" = "$state $url $description" ]; then exit 0; fi
           gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" -f context="$CONTEXT" \
             -f description="$description" -f target_url="$url" > /dev/null
