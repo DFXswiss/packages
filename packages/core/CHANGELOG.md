@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.10...@dfx.swiss/core@2.0.0-beta.11) (2026-12-27)
+
+- 01a2b31b - Remove Arweave from the blockchain enum of core (#417) ([1f74736](https://github.com/DFXswiss/packages/commit/1f74736ef10228154b548e4a99d417e060a69d3a)), closes [#417](https://github.com/DFXswiss/packages/issues/417)
+
+### BREAKING CHANGES
+
+- Blockchain.ARWEAVE is gone.
+
 # [2.0.0-beta.10](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.9...@dfx.swiss/core@2.0.0-beta.10) (2026-12-26)
 
 ### Performance Improvements
