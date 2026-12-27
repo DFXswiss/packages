@@ -355,7 +355,7 @@ DFXswiss/app.
 9. A pull request that changes anything listed in 5 to 8 other than by a new version beside it, or that changes a
    known-answer vector of v1, is rejected; reviews report it as a defect.
 
-## Switching a feature on or off is a one-line change
+## Feature switches
 
 The rules for feature switches are those of A38
 ([Feature switches](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#feature-switches)).
@@ -467,8 +467,8 @@ deviations of this repository.
 
 Local facts: the gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`; this repository
 runs no A38 guard workflow, and `lifecycle.auto_ready` is false. A change below `.github/workflows/` is never
-approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
-number of reviews and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
+approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability
+and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
@@ -577,15 +577,16 @@ request becomes Ready is defined by A38
 ([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)).
 
 GitHub holds fork runs from external contributors as `action_required`. Until
-the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
-phase 2), a maintainer with write access approves them once the review
+the Hub releases held runs (`release_held_runs` of the approval policy,
+[ADR-871](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+of DFXswiss/agent, phase 2), a maintainer with write access approves them once the review
 records for the current head exist.
 
 Which reviews a pull request needs and what counts as one is defined by A38
 ([Reviews and how long they stay valid](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#reviews-and-how-long-they-stay-valid)).
-Local fact: `one_review_authors` in `.github/pr-guard.json` on the default branch
-lists the openers whose pull requests need one review only; without an entry
-there, two are needed. Give the review records for the current
+Local fact: the reviews of this repository are records, so the list
+`one_review_authors` in `.github/pr-guard.json` waives no review
+([Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records)). Give the review records for the current
 head before asking a maintainer to approve held fork runs: with them the
 review rule is met. Whether a review stays valid at a new head is decided only by
 [the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).

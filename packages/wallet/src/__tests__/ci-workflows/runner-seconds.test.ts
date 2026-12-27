@@ -1,5 +1,6 @@
 // Job-level accounting of one CI event (./runner-seconds.js) and the measured push of develop (./measured-events.ts).
-// The tests read no GitHub API: fresh runs are evaluated with the script itself (CONTRIBUTING.md, "Default CI budget").
+// The tests read no GitHub API: fresh runs are evaluated with the script itself. The budget is the one of the A38 method
+// (CONTRIBUTING.md, "Default CI budget").
 import { LIMIT, evaluateEvent, jobsOf, limitOf, report, seconds } from './runner-seconds';
 import { MEASURED_EVENT, MeasuredJob } from './measured-events';
 
