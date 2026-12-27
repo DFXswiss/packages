@@ -66,7 +66,8 @@ jobs:
       # the pending commit status of a dispatched run
       statuses: write
     steps:
-      # a status that is not posted only warns: the result decides
+      # A failed post fails the job, and with it the result (job `build`): an older green status would stand on the commit
+      # while this run is on.
       - name: Report the start of a dispatched run as a commit status
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -74,9 +75,15 @@ jobs:
           CONTEXT: Lint, build and test
         run: |
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="$CONTEXT" \
-            -f description=running -f target_url="$url" > /dev/null ||
-            echo "::warning::the pending commit status ${CONTEXT} was not posted"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="$CONTEXT" \
+              -f description=running -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          echo "::error::the pending commit status ${CONTEXT} was not posted"
+          exit 1
 
   packages:
     # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
@@ -245,7 +252,7 @@ jobs:
     # expression keeps the expression marks in that shown name: by them the Hub of agent.dfx.swiss knows a run without a
     # result, not a red check. Both parts are named the same way, so no skipped part carries its plain name either.
     name: ${{ (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) && 'Lint, build and test' || 'Not repeated (no code change)' }}${{ '' }}
-    # `start` only for the order: the result of a dispatched run is posted after its pending status
+    # `start` for the order: the result of a dispatched run is posted after its pending status, which it needs
     needs: [start, packages, wallet]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null) || ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'ci:full')) }}
     runs-on: ubuntu-latest
@@ -258,11 +265,17 @@ jobs:
         env:
           PACKAGES: ${{ needs.packages.result }}
           WALLET: ${{ needs.wallet.result }}
+          START: ${{ needs.start.result }}
         run: |
           set -euo pipefail
-          echo "packages: $PACKAGES, wallet: $WALLET"
+          echo "packages: $PACKAGES, wallet: $WALLET, start: $START"
           if [[ "$PACKAGES" != 'success' || "$WALLET" != 'success' ]]; then
             echo '::error::Every part must succeed: a failed, cancelled or skipped part fails Lint, build and test.'
+            exit 1
+          fi
+          # a push or pull_request run posts no status, so `start` does nothing there
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$START" != 'success' ]]; then
+            echo '::error::The pending commit status of this dispatched run was not posted: start the run again.'
             exit 1
           fi
 

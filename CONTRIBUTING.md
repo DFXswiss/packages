@@ -58,8 +58,10 @@ develop PRs run those tasks only for packages changed since the merge base
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
-`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet, and
-`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
+`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
+`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
+`scripts/version-commit.mjs`, `scripts/release-ancestry.sh` and `scripts/record-staging-in-develop.sh`, which the
+wallet tests run),
 and any deleted file
 under `packages/` also trigger a full run.
 
@@ -546,8 +548,9 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   default CI budget. So `scripts/version-commit.mjs` proves that the commit changes nothing but versions, the ranges
   between the packages and changelogs, and that its manifests and `package-lock.json` agree, and
   `develop-head-ci.yml` posts the result of the push run of the commit before it: `pending` while that run is on, then
-  its result. It does so after every run of `PR CI` and `Publish packages` on `develop`. When the proof fails, the commit
-  gets a whole run.
+  its result. It does so after every run of `PR CI` and `Publish packages` on `develop`. When the proof fails, the
+  status is red and asks for a whole run by hand (step 3 below): an automatic one would be the second of the same push,
+  over the budget.
 - **A run started by hand or by the automation (`workflow_dispatch`):** a commit status, `pending` first and the result
   last, because GitHub does not count the check run of a dispatched run for a pull request.
 - **`develop` -> `staging`:** no run of its own; its head is the head of `develop` with the result above. The merge runs
@@ -556,7 +559,8 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
 When the head of `develop` is red, cancelled or without a result:
 
 1. Its push run failed for a reason outside the code: re-run it (`gh run rerun <run> --failed`). The check run is
-   renewed, and so is the status of a beta release commit on top of it.
+   renewed, and so is the status of a beta release commit on top of it, unless that commit has a `PR CI` run of its own
+   (step 3): then that run decides.
 2. It has no run: `gh workflow run develop-head-ci.yml --ref develop` finds out what the head needs, posts the status or
    starts a whole run. The schedule does the same at minutes 7 and 37 of every hour.
 3. A whole run at any time: `gh workflow run pr.yaml --ref develop`; its result is the commit status.
@@ -607,8 +611,8 @@ workflows from the YAML and fails on a chain over the budget or a run without a 
 - Push to `develop`: `pr.yaml` 322 s, `publish.yaml` 152 s, `auto-release-pr.yaml` 11 s, `release-source.yml` on the
   release pull request into `staging` 13 s, `develop-head-ci.yml` after `pr.yaml` and after `publish.yaml` 13 s each, then
   for the beta release commit of `publish.yaml` its held runs 0 s, `auto-release-pr.yaml` 11 s and the source check it
-  starts 13 s, and the next scheduled `develop-head-ci.yml` 8 s: 556 s. While an open `staging -> main` has a broken
-  ancestry, its repeated source check adds 13 s: 569 s.
+  starts 13 s, and the next scheduled `develop-head-ci.yml` 13 s: 561 s. While an open `staging -> main` has a broken
+  ancestry, its repeated source check adds 13 s: 574 s.
 - Push to `staging`: `pr.yaml` 322 s, `auto-release-pr.yaml` 11 s, on the release pull request into `main`
   `release-source.yml` 13 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 490 s.
 - Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 13 s, into `main` 30 s.
@@ -617,8 +621,8 @@ workflows from the YAML and fails on a chain over the budget or a run without a 
   sync commit of a stable release).
 
 A bound is the longest run seen, not a proof of a maximum; `release-gate.yml` carries the longest
-runs of the workflow of DFXswiss/agent it is built from, and `develop-head-ci.yml` after another run carries that of
-`release-source.yml`, which does the same kind of work. The job timeouts stop a slower
+runs of the workflow of DFXswiss/agent it is built from, and `develop-head-ci.yml` carries that of `release-source.yml`,
+which does the same kind of work (its own first two runs on a version commit took 8 and 10 s). The job timeouts stop a slower
 run as a failure; a runner that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's
 control.
 

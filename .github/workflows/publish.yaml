@@ -46,7 +46,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # longest run so far 146 s with the gate; with the automation (a wait of at most 1 behind its run of the push, and
+    # longest run so far 152 s with the gate; with the automation (a wait of at most 1 behind its run of the push, and
     # 1) and the source check (1) the chain stays at 9
     timeout-minutes: 5
     permissions:

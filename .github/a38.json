@@ -69,7 +69,7 @@
     {
       "workflow": ".github/workflows/develop-head-ci.yml",
       "job": "dispatch",
-      "reason": "Scheduled housekeeping that dispatches PR CI for a head of develop without a run. Runs no code of the repository and no test."
+      "reason": "Housekeeping after PR CI and Publish packages and on schedule: gives a version commit on develop the result of the commit before it, or dispatches PR CI for a head without a run. Its one script compares versions; no test suite."
     }
   ]
 }
