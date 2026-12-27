@@ -357,9 +357,10 @@ DFXswiss/app.
 
 ## Switching a feature on or off is a one-line change
 
-Switching a feature on or off takes exactly one line of code per environment.
+The rules for feature switches are those of A38
+([Feature switches](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#feature-switches)).
 
-This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
+Local facts: this repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
 says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
@@ -376,17 +377,6 @@ feature is shown only while its switch is `true`. The lookup switches (`lnurl`, 
 answered by the endpoint and the packages do not receive them either: they learn that a lookup is off from
 403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
 never need a change here.
-
-- Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
-  switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
-- Nothing else changes with it: no test, fixture, contract, snapshot or document.
-- Switching the same feature in several environments together is one such line per environment and nothing more.
-- Tests check the mechanism of the switches (structure of the file, behaviour with a switch they set themselves),
-  never the shipped value of a real switch.
-- Documents, comments and examples name the switch and point to the configuration file; they do not state which
-  environment has it on or off.
-- A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull
-  request of its own.
 
 ## Tests
 
@@ -471,23 +461,21 @@ origin/develop`). Each entry must name an existing file with runtime
 
 ## A38
 
-This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
-at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The gate of the Hub of agent.dfx.swiss judges A38, not a
-workflow of this repository: its check run `agent/approval` turns green only when every A38 rule holds on the current
-head. Draft and Ready are the author's; nothing sets Ready automatically (`lifecycle.auto_ready` is false)
-([ADR-871](https://github.com/DFXswiss/agent/blob/c048c1e6491d39f8014e64a710b0dc295666914a/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
-section 7, phase 3). This repository runs no A38 guard workflow. A change below `.github/workflows/` is never
+This repository works by the A38 method, which is defined only in DFXswiss/agent:
+[docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md). This document keeps the local facts and
+deviations of this repository.
+
+Local facts: the gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`; this repository
+runs no A38 guard workflow, and `lifecycle.auto_ready` is false. A change below `.github/workflows/` is never
 approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
-review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
+number of reviews and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
 succeeded). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
 request needs no `local_ci` record, and the required GitHub check of
-`lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that the two parts run together at full scope,
+`lifecycle.required_checks` must be green. A `local_ci` record that is given anyway covers the same four Lerna tasks that the two parts run together at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, the source check and the
@@ -584,41 +572,29 @@ on a comment and after `pr.yaml` with a token that may write commit statuses; it
 out nothing and runs no code of a pull request. Every action from outside this repository is pinned to a
 full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. Ready does not start CI. Draft and
-Ready are the author's: the author marks the pull request Ready when the review
-rule below is met, required GitHub jobs are green, and the PR is mergeable.
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. When a pull
+request becomes Ready is defined by A38
+([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)).
 
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
 phase 2), a maintainer with write access approves them once the review
 records for the current head exist.
 
-Two reviews are required before Ready. One review is enough only when the
-pull request opener is listed in one_review_authors in the trusted
-.github/pr-guard.json on the default branch. A missing file, a missing key,
-or an empty list keeps two reviews required. An entry that exists only on
-the pull request head does not count.
-
-A review counts only as a review record: the operation `review.verdict` of
-agent.dfx.swiss with its clear half, stored by the Hub; a review comment
-counts for nothing. The second review record of the current head blocks the
-merge when it holds at least one merge blocker: `agent/approval` stays red and
-the Hub's merge conditions are not met; a head has one review record per
-review, so a new head with a second review record without a merge blocker
-clears that. Give the review records for the current
+Which reviews a pull request needs and what counts as one is defined by A38
+([Reviews and how long they stay valid](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#reviews-and-how-long-they-stay-valid)).
+Local fact: `one_review_authors` in `.github/pr-guard.json` on the default branch
+lists the openers whose pull requests need one review only; without an entry
+there, two are needed. Give the review records for the current
 head before asking a maintainer to approve held fork runs: with them the
 review rule is met. Whether a review stays valid at a new head is decided only by
 [the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
 
 #### Default CI budget
 
-All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
-total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
-time does not count.
-
-Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
-Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
-manually triggered workflows. Required checks remain required even when run manually.
+The budget of the automatic checks is the A38 rule
+([Start and budget of the checks](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
+The rest of this section holds local facts.
 
 The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
@@ -658,25 +634,28 @@ Retries and runs started by hand are listed apart. The mean runtime of `docs/ci-
 
 ### Test and review protocol
 
-The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
-([ADR-1065](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/platform/adr/1065-a38-test-and-review-protocol.md))
-applies on top of every rule above; it replaces and weakens none. This repository's row:
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#test-and-review-protocol)
+applies. Local facts, this repository's row:
 
 - Branches `develop`, `staging` and `main`.
 - Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
-  infrastructure changes and deleted files. Deviation, stated openly: the repository has no gate after Review 1;
-  `PR CI` runs on every code event of a pull request into `develop` (see "GitHub Actions"), before Review 1.
+  infrastructure changes and deleted files.
+- Local deviation from A38
+  ([Start and budget of the checks](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)):
+  the checks of this repository start before Review 1. It has no gate after Review 1; `PR CI` runs on every code event
+  of a pull request into `develop` (see "GitHub Actions").
 - Heavy suites: none.
 - Release pull request `develop` -> `staging`: the source check (`release source branch`).
 - Release pull request `staging` -> `main`: the source check and the release gate (below).
 
 ### Release path
 
-The path is `develop` -> `staging` -> `main`, built as in DFXswiss/agent:
+The path and who merges its pull requests are defined by A38
+([Branch flow](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#branch-flow),
+[Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)). Local facts:
 
-- **Release pull requests** are opened by `auto-release-pr.yaml` and by nobody else, as drafts, and follow their head
-  branch. Whoever merges `develop` -> `staging` sets it ready first. `staging` -> `main` stays a draft until a person sets it ready; only a person merges it. Merge both with a
-  merge commit.
+- **Release pull requests** are opened by `auto-release-pr.yaml`, as drafts, and follow their head branch. Whoever
+  merges `develop` -> `staging` sets it ready first; `staging` -> `main` stays a draft until a person sets it ready.
 - **Source check** (`release-source.yml`, `release source branch`): fails every pull request into `staging` or `main`
   that is no release pull request of the automation, and one whose branches do not have exactly one merge base or
   whose `main` holds a commit that `staging` lacks (`scripts/release-ancestry.sh`, which prints the repair).
@@ -698,11 +677,9 @@ No merge into `staging` or `main` publishes to npm (see "Stable release by hand"
 
 ## Git & pull requests
 
-- Branch off **`develop`**; open pull requests against **`develop`**. `staging`
-  and `main`, the released state, are updated only through the automatic release PRs
-  `develop -> staging` and `staging -> main` (see "Release path").
-- CI rejects every other pull request into `staging` or `main` (check name
-  `release source branch`).
+- The branch flow is the one of A38 ([Branch flow](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#branch-flow)).
+  Local facts: `main` is the released state, and CI rejects every pull request into `staging` or `main` that is no
+  release pull request (check name `release source branch`, see "Release path").
 - **Branch names** are prefixed by type, e.g. `feat/…`, `fix/…`, `chore/…`,
   `docs/…` (existing history also uses `feature/…`).
 - **Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)**,
