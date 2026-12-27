@@ -5,6 +5,8 @@ import {
   AccountMergePreview,
   AuthUrl,
   AuthWalletType,
+  InviteConfig,
+  KeyPairChallenge,
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
@@ -60,6 +62,11 @@ export interface AuthInterface {
     wallet?: string,
   ) => Promise<MailLoginCode>;
   signInWithMailCode: (secret: string, code: string) => Promise<SignIn>;
+  /** What the API offers before a sign-in, among it the key pair login (`keyPairLogin`). */
+  getInviteConfig: () => Promise<InviteConfig>;
+  /** Requests a single-use challenge for an Ed25519 public key; sign its `message`. */
+  requestKeyPairChallenge: (publicKey: string) => Promise<KeyPairChallenge>;
+  signInWithKeyPair: (publicKey: string, challenge: string, signature: string) => Promise<SignIn>;
   check2fa: (level?: TfaLevel) => Promise<TfaSetup>;
   setup2fa: (level?: TfaLevel) => Promise<TfaSetup>;
   verify2fa: (token: string) => Promise<void>;
@@ -274,6 +281,29 @@ export function useAuth(): AuthInterface {
     [call],
   );
 
+  const getInviteConfig = useCallback(async (): Promise<InviteConfig> => {
+    return call({ url: AuthUrl.inviteConfig, method: 'GET', token: false });
+  }, [call]);
+
+  const requestKeyPairChallenge = useCallback(
+    async (publicKey: string): Promise<KeyPairChallenge> => {
+      return call({ url: AuthUrl.keyPairChallenge, method: 'POST', data: { publicKey }, token: false });
+    },
+    [call],
+  );
+
+  const signInWithKeyPair = useCallback(
+    async (publicKey: string, challenge: string, signature: string): Promise<SignIn> => {
+      return call({
+        url: AuthUrl.keyPair,
+        method: 'POST',
+        data: { publicKey, challenge, signature },
+        token: false,
+      });
+    },
+    [call],
+  );
+
   const check2fa = useCallback(
     async (level?: TfaLevel): Promise<TfaSetup> => {
       const url = level ? `${AuthUrl.tfa}?level=${level}` : AuthUrl.tfa;
@@ -339,6 +369,9 @@ export function useAuth(): AuthInterface {
       signInWithMail,
       requestMailLoginCode,
       signInWithMailCode,
+      getInviteConfig,
+      requestKeyPairChallenge,
+      signInWithKeyPair,
       check2fa,
       setup2fa,
       verify2fa,
@@ -357,6 +390,9 @@ export function useAuth(): AuthInterface {
       signInWithMail,
       requestMailLoginCode,
       signInWithMailCode,
+      getInviteConfig,
+      requestKeyPairChallenge,
+      signInWithKeyPair,
       check2fa,
       setup2fa,
       verify2fa,

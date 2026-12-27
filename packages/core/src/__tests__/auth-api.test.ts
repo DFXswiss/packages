@@ -8,7 +8,7 @@ import {
   DfxHttpClient,
   TfaLevel,
 } from '../index';
-import type { AuthenticateParams, SignMessage } from '../index';
+import type { AccountMergePreview, AuthenticateParams, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
 
 // A client built through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
 function createRootClient(responses: unknown[]) {
@@ -138,6 +138,48 @@ describe('AuthApi', () => {
         data: { secret: 'mail-login-secret', code: '123456' },
         token: false,
       });
+    });
+  });
+
+  describe('key pair login', () => {
+    it('reads the config, requests a challenge and signs in, each without the session token', async () => {
+      const config: InviteConfig = { invitation: true, pendingInvite: false, keyPairLogin: true };
+      const challenge: KeyPairChallenge = {
+        challenge: 'the-challenge',
+        message: 'DFX API key pair login\nchallenge: the-challenge',
+        expiry: '2027-01-01T00:05:00.000Z',
+      };
+      const { client, requests } = createRootClient([config, challenge, { accessToken: 'access-token' }]);
+      client.setToken('session-token');
+
+      await expect(client.auth.getInviteConfig()).resolves.toEqual(config);
+      await expect(client.auth.requestKeyPairChallenge('the-public-key')).resolves.toEqual(challenge);
+      await expect(client.auth.signInWithKeyPair('the-public-key', 'the-challenge', 'the-signature')).resolves.toEqual({
+        accessToken: 'access-token',
+      });
+
+      const headers = { 'Content-Type': 'application/json' };
+      expect(requests()).toEqual([
+        { url: 'https://api.dfx.swiss/v1/auth/invite/config', method: 'GET', headers, body: undefined },
+        {
+          url: 'https://api.dfx.swiss/v1/auth/keyPair/challenge',
+          method: 'POST',
+          headers,
+          body: { publicKey: 'the-public-key' },
+        },
+        {
+          url: 'https://api.dfx.swiss/v1/auth/keyPair',
+          method: 'POST',
+          headers,
+          body: { publicKey: 'the-public-key', challenge: 'the-challenge', signature: 'the-signature' },
+        },
+      ]);
+    });
+
+    it('returns the config of an API without the key pair login as it is', async () => {
+      const { client } = createRootClient([{ invitation: false, pendingInvite: false }]);
+
+      expect((await client.auth.getInviteConfig()).keyPairLogin).toBeUndefined();
     });
   });
 
@@ -371,11 +413,12 @@ describe('AuthApi', () => {
 
   describe('account merge', () => {
     it('loads the merge preview without a session token and encodes the code', async () => {
-      const response = {
+      const response: AccountMergePreview = {
         status: AccountMergeStatus.OPEN,
         reason: AccountMergeReason.MAIL,
         addresses: ['0x12***1234'],
         accountMail: 'mast***@example.com',
+        loginKey: true,
       };
       const mockHttp = createMockHttpClient([{ resolve: response }]);
       const api = new AuthApi(mockHttp);
