@@ -1,8 +1,10 @@
 name: Auto Release PR
 
-# The release automation, built as auto-release-pr.yaml of DFXswiss/agent: it keeps one draft release pull request open
-# per pair of PAIRS while the head branch has commits its base lacks. Nobody else opens them: release-source.yml fails
-# every pull request into staging or main that has other branches or another author than this workflow's token.
+# The release automation as the A38 method defines it
+# (https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#branch-flow), built as auto-release-pr.yaml of
+# DFXswiss/agent: it keeps one draft release pull request open per pair of PAIRS while the head branch has commits its
+# base lacks. release-source.yml fails every pull request into staging or main that has other branches or another author
+# than this workflow's token.
 # For a pair with something to release or an open pull request it runs the ancestry check of scripts/release-ancestry.sh.
 # When that fails, the run fails with the offending commits and the repair, after the other pair.
 #

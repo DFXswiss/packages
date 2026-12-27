@@ -23,6 +23,8 @@ export type {
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
+  KeyPairChallenge,
+  InviteConfig,
   AccountMergePreview,
   AccountMergeConfirmation,
 } from './auth';

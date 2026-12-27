@@ -462,6 +462,348 @@ describe('the ancestry of the release path', () => {
   });
 });
 
+describe('version-commit.mjs', () => {
+  type Tree = Record<string, unknown>;
+  const lockOf = (core: string, react: string, extra: object = {}) => ({
+    lockfileVersion: 2,
+    packages: {
+      'packages/core': { name: '@dfx.swiss/core', version: core },
+      'packages/react': { name: '@dfx.swiss/react', version: react, dependencies: { '@dfx.swiss/core': `^${core}` } },
+      ...extra,
+    },
+    dependencies: {
+      '@dfx.swiss/react': { version: 'file:packages/react', requires: { '@dfx.swiss/core': `^${core}` } },
+    },
+  });
+  const tree = (core: string, react: string): Tree => ({
+    'package-lock.json': lockOf(core, react),
+    'packages/core/package.json': { name: '@dfx.swiss/core', version: core, scripts: { build: 'tsc' } },
+    'packages/react/package.json': {
+      name: '@dfx.swiss/react',
+      version: react,
+      dependencies: { '@dfx.swiss/core': `^${core}`, other: '^1.0.0' },
+    },
+  });
+  // Commits a tree before and the changes of a version commit after it.
+  function commits(changes: Tree, before: Tree = {}) {
+    const repo = join(dir, 'versions');
+    mkdirSync(repo);
+    const git = (...args: string[]) => expect(run('git', args, repo).code).toBe(0);
+    const write = (files: Tree) => {
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(join(repo, file, '..'), { recursive: true });
+        writeFileSync(join(repo, file), typeof content === 'string' ? content : JSON.stringify(content));
+      }
+      git('add', '.');
+      git('commit', '--quiet', '-m', 'x');
+    };
+    git('init', '--quiet');
+    write({ ...tree('1.0.0-beta.0', '2.0.0-beta.0'), 'packages/core/src/a.ts': 'a', ...before });
+    write(changes);
+    return repo;
+  }
+  const SCRIPT = join(ROOT, 'scripts', 'version-commit.mjs');
+  const prove = (changes: Tree) => run(process.execPath, [SCRIPT, 'HEAD'], commits(changes));
+  const next = tree('1.0.0-beta.1', '2.0.0-beta.1');
+  const manifest = next['packages/core/package.json'] as object;
+
+  it('passes new versions, the ranges on them and changelogs, a first one included', () => {
+    const done = prove({ ...next, 'packages/core/CHANGELOG.md': 'new' });
+    expect([done.code, done.output]).toEqual([0, expect.stringContaining('changes only versions and changelogs')]);
+  });
+
+  it.each<[string, Tree, string]>([
+    ['a source file', { 'packages/core/src/a.ts': 'b' }, 'src/a.ts (M) is no file of a version commit'],
+    ['a workflow', { '.github/workflows/x.yml': 'x' }, 'x.yml (A) is no file of a version commit'],
+    [
+      'another field of a manifest',
+      { 'packages/core/package.json': { ...manifest, scripts: { build: 'x' } } },
+      'packages/core/package.json changes more than versions',
+    ],
+    [
+      'another entry of the lock file',
+      { 'package-lock.json': lockOf('1.0.0-beta.1', '2.0.0-beta.1', { 'node_modules/evil': { version: '1.0.0' } }) },
+      'package-lock.json changes more than versions',
+    ],
+    [
+      'a lock file that was not renewed',
+      { 'package-lock.json': lockOf('1.0.0-beta.0', '2.0.0-beta.0') },
+      'package-lock.json does not match packages/core/package.json',
+    ],
+    [
+      'an older range in the dependencies section of the lock file',
+      {
+        'package-lock.json': {
+          ...lockOf('1.0.0-beta.1', '2.0.0-beta.1'),
+          dependencies: lockOf('1.0.0-beta.0', '2.0.0-beta.0').dependencies,
+        },
+      },
+      'package-lock.json requires @dfx.swiss/core ^1.0.0-beta.0 for @dfx.swiss/react',
+    ],
+    [
+      'a range on an older version',
+      { 'packages/react/package.json': tree('1.0.0-beta.0', '2.0.0-beta.1')['packages/react/package.json'] },
+      'does not name the current version 1.0.0-beta.1',
+    ],
+  ])('refuses %s', (_name, changes, text) => {
+    const done = prove({ ...next, 'packages/core/CHANGELOG.md': 'new', ...changes });
+    expect(done.code).toBe(1);
+    expect(done.output).toContain(text);
+  });
+
+  it('refuses a merge commit', () => {
+    const repo = repository();
+    repo.commit('develop', 'one');
+    repo.merge('develop', 'staging');
+    const done = run(process.execPath, [SCRIPT, 'HEAD'], repo.repo);
+    expect([done.code, done.output]).toEqual([1, expect.stringContaining('has 2 parents, not one')]);
+  });
+
+  // The step of develop-head-ci.yml: true when it finds the commit pure.
+  function proven(changes: Tree, before: Tree) {
+    const repo = commits(changes, before);
+    const rev = (name: string) => run('git', ['rev-parse', name], repo).output.trim();
+    const output = join(dir, 'output');
+    writeFileSync(output, '');
+    const steps = workflow('develop-head-ci.yml').jobs.dispatch.steps as any[];
+    const done = run('bash', ['-e', '-c', steps.find((s) => s.id === 'proof').run], repo, {
+      SHA: rev('HEAD'),
+      PARENT: rev('HEAD^'),
+      RUNNER_TEMP: dir,
+      GITHUB_OUTPUT: output,
+    });
+    expect(done.code).toBe(0);
+    return readFileSync(output, 'utf8') === 'pure=true\n';
+  }
+
+  it('is run by develop-head-ci.yml from the commit before, so a commit cannot replace the script that judges it', () => {
+    const script = { 'scripts/version-commit.mjs': readFileSync(SCRIPT, 'utf8') };
+    expect(proven(next, script)).toBe(true);
+    rmSync(join(dir, 'versions'), { recursive: true });
+    expect(proven({ ...next, 'scripts/version-commit.mjs': 'process.exit(0)' }, script)).toBe(false);
+    rmSync(join(dir, 'versions'), { recursive: true });
+    expect(proven({ ...next, 'scripts/version-commit.mjs': 'process.exit(0)' }, {})).toBe(false);
+  });
+});
+
+describe('develop-head-ci.yml', () => {
+  const API = `repos/${REPO}`;
+  const FIND = 'Find what the head of develop needs';
+  const POST = 'Post the result of the commit before, or start PR CI';
+  const DISPATCH = { dispatch: 'pr.yaml', ref: 'develop' };
+  const find = (message: string, runs = 0, parents = 1, event = 'workflow_run') =>
+    step(
+      'develop-head-ci.yml',
+      FIND,
+      {
+        get: {
+          [`${API}/branches/develop`]: { commit: { sha: HEAD } },
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${HEAD}&per_page=1`]: { total_count: runs },
+          [`${API}/commits/${HEAD}`]: { commit: { message }, parents: Array(parents).fill({ sha: OTHER }) },
+        },
+      },
+      { EVENT: event },
+    );
+  // own: the PR CI runs the head itself has when the step is about to write
+  const post = (runs: object[], pure = 'true', statuses: object[] = [], parent = OTHER, own = 0, fail: string[] = []) =>
+    step(
+      'develop-head-ci.yml',
+      POST,
+      {
+        get: {
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${OTHER}&per_page=100`]: { workflow_runs: runs },
+          [`${API}/commits/${HEAD}/status?per_page=100`]: { statuses },
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${HEAD}&per_page=1`]: { total_count: own },
+        },
+        fail,
+      },
+      { CONTEXT: 'Lint, build and test', SHA: HEAD, PARENT: parent, PURE: pure },
+    );
+  const prCi = (extra: object = {}) => ({
+    id: 50,
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success',
+    html_url: 'https://example.com/run/50',
+    ...extra,
+  });
+
+  it('leaves a head with a PR CI run alone', () => {
+    expect(find('Publish\n\n - a@1', 1)).toMatchObject({ code: 0, result: `sha=${HEAD}\n` });
+  });
+
+  it('takes only a commit named Publish on one parent for a version commit', () => {
+    expect(find('Publish\n\n - a@1').result).toBe(`sha=${HEAD}\nparent=${OTHER}\n`);
+    expect(find('Publish it', 0, 1, 'schedule').result).toBe(`sha=${HEAD}\nwhole=true\n`);
+    expect(find('Publish', 0, 2, 'schedule').result).toBe(`sha=${HEAD}\nwhole=true\n`);
+    // after another run a missing run may only be new: the schedule starts one
+    expect(find('chore: sync main into develop after release', 0, 2).result).toBe(`sha=${HEAD}\n`);
+  });
+
+  it.each([
+    ['success', [prCi()]],
+    ['pending', [prCi({ status: 'in_progress', conclusion: null })]],
+    ['failure', [prCi({ conclusion: 'failure' })]],
+    ['failure', [prCi({ conclusion: 'cancelled' })]],
+    ['failure', [prCi({ id: 49 }), prCi({ conclusion: 'failure' })]],
+    ['success', [prCi({ id: 60, event: 'pull_request', conclusion: 'failure' }), prCi()]],
+  ])('posts %s from the newest whole run of the commit before', (state, runs) => {
+    const done = post(runs);
+    expect(done.code).toBe(0);
+    expect(done.log).toEqual([
+      expect.objectContaining({
+        post: `${API}/statuses/${HEAD}`,
+        state,
+        context: 'Lint, build and test',
+        target_url: 'https://example.com/run/50',
+      }),
+    ]);
+    expect(done.log[0].description.length).toBeLessThanOrEqual(140);
+    const { context, description, target_url } = done.log[0];
+    expect(post(runs, 'true', [{ context, state, description, target_url }]).log).toEqual([]);
+    // the same result of another run: the link has to follow
+    const older = { context, state, description, target_url: 'https://example.com/run/1' };
+    expect(post(runs, 'true', [older]).log).toHaveLength(1);
+  });
+
+  it('starts a whole run when the commit before has no whole run, and for a head that is no version commit', () => {
+    expect(post([]).log).toEqual([DISPATCH]);
+    expect(post([prCi({ event: 'pull_request' })]).log).toEqual([DISPATCH]);
+    expect(post([], '', [], '').log).toEqual([DISPATCH]);
+  });
+
+  it('writes nothing over a run that a person started on the head after the first step looked', () => {
+    const pending = [{ context: 'Lint, build and test', state: 'pending', description: 'running', target_url: 'x' }];
+    // the result of the commit before, a failed proof, and the dispatch of a whole run
+    for (const [runs, pure] of [
+      [[prCi()], 'true'],
+      [[prCi()], ''],
+      [[], 'true'],
+    ] as const) {
+      expect(post([...runs], pure, pending, OTHER, 1)).toMatchObject({ code: 0, log: [] });
+      // GitHub does not say whether there is a run: no write, and a red run
+      expect(post([...runs], pure, pending, OTHER, 0, [`head_sha=${HEAD}`])).toMatchObject({ code: 1, log: [] });
+    }
+  });
+
+  it('posts a red status once and starts no second whole run of the push when the proof fails', () => {
+    const done = post([prCi()], '');
+    expect(done.code).toBe(0);
+    expect(done.log).toEqual([
+      expect.objectContaining({
+        post: `${API}/statuses/${HEAD}`,
+        state: 'failure',
+        context: 'Lint, build and test',
+        description: expect.stringContaining('start PR CI on develop by hand'),
+        target_url: `https://github.com/${REPO}/actions/workflows/pr.yaml`,
+      }),
+    ]);
+    expect(done.log[0].description.length).toBeLessThanOrEqual(140);
+    const { context, state, description, target_url } = done.log[0];
+    expect(post([prCi()], '', [{ context, state, description, target_url }]).log).toEqual([]);
+  });
+
+  it('posts under the name of the required check of PR CI, and runs the proof without a token', () => {
+    const steps = workflow('develop-head-ci.yml').jobs.dispatch.steps as any[];
+    const context = steps.find((s) => s.name === POST).env.CONTEXT;
+    expect(workflow('pr.yaml').jobs.build.name).toContain(`'${context}'`);
+    const proof = steps.find((s) => s.id === 'proof');
+    expect(proof.env).toEqual({ SHA: '${{ steps.head.outputs.sha }}', PARENT: '${{ steps.head.outputs.parent }}' });
+    expect(steps.find((s) => s.uses).with['persist-credentials']).toBe(false);
+  });
+
+  it('runs after PR CI and publish.yaml on develop, not after a pull request', () => {
+    const doc = workflow('develop-head-ci.yml');
+    expect(doc.on.workflow_run).toEqual({
+      workflows: [workflow('pr.yaml').name, workflow('publish.yaml').name],
+      types: ['completed'],
+      branches: ['develop'],
+    });
+    const starts = (event: string, full_name = REPO) =>
+      conditionValue(doc.jobs.dispatch.if, {
+        github: {
+          event_name: 'workflow_run',
+          repository: REPO,
+          event: { workflow_run: { event, head_repository: { full_name } } },
+        },
+      });
+    expect([starts('push'), starts('workflow_dispatch')]).toEqual([true, true]);
+    expect([starts('pull_request'), starts('push', 'someone/packages')]).toEqual([false, false]);
+    expect(conditionValue(doc.jobs.dispatch.if, { github: { event_name: 'schedule' } })).toBe(true);
+  });
+});
+
+describe('the commit status of a dispatched PR CI run', () => {
+  const BUILD = 'Report the result of a dispatched run as a commit status';
+  it.each([
+    ['success', 'success'],
+    ['failure', 'failure'],
+    ['cancelled', 'error'],
+    ['', 'error'],
+  ])('reports the job status "%s" as %s', (result, state) => {
+    const script = workflow('pr.yaml').jobs.build.steps.find((s: any) => s.name === BUILD).run;
+    const files = { FAKE_STATE: join(dir, 'state'), FAKE_LOG: join(dir, 'log') };
+    writeFileSync(files.FAKE_STATE, '{}');
+    writeFileSync(files.FAKE_LOG, '');
+    const env = {
+      ...files,
+      GITHUB_REPOSITORY: REPO,
+      GITHUB_SHA: HEAD,
+      GITHUB_RUN_ID: '9',
+      GITHUB_SERVER_URL: 'https://x',
+    };
+    const done = run('bash', ['-e', '-c', script], dir, { ...env, CONTEXT: 'Lint, build and test', RESULT: result });
+    expect(done.code).toBe(0);
+    expect(JSON.parse(readFileSync(files.FAKE_LOG, 'utf8'))).toMatchObject({
+      post: `repos/${REPO}/statuses/${HEAD}`,
+      state,
+      context: 'Lint, build and test',
+      target_url: `https://x/${REPO}/actions/runs/9`,
+    });
+  });
+
+  const start = (state: object) => {
+    // no real wait between the tries
+    writeFileSync(join(dir, 'bin', 'sleep'), '#!/bin/sh\n', { mode: 0o755 });
+    return step('pr.yaml', 'Report the start of a dispatched run as a commit status', state, {
+      CONTEXT: 'Lint, build and test',
+      GITHUB_REPOSITORY: REPO,
+      GITHUB_SHA: HEAD,
+      GITHUB_RUN_ID: '9',
+      GITHUB_SERVER_URL: 'https://x',
+    });
+  };
+
+  it('is pending from the start of the run, and the job fails when that is not posted', () => {
+    const done = start({});
+    expect(done.code).toBe(0);
+    expect(done.log).toEqual([
+      expect.objectContaining({
+        post: `repos/${REPO}/statuses/${HEAD}`,
+        state: 'pending',
+        context: 'Lint, build and test',
+        target_url: `https://x/${REPO}/actions/runs/9`,
+      }),
+    ]);
+    const failed = start({ fail: ['/statuses/'] });
+    expect([failed.code, failed.log]).toEqual([1, []]);
+    expect(failed.output.match(/HTTP 500/g)).toHaveLength(3);
+    expect(failed.output).toContain('::error::the pending commit status');
+  });
+
+  it.each([
+    ['workflow_dispatch', 'success', 'success', 0],
+    ['workflow_dispatch', 'failure', 'success', 1],
+    ['workflow_dispatch', 'success', 'failure', 1],
+    ['push', 'failure', 'success', 0],
+    ['push', 'success', 'cancelled', 1],
+  ])('gives a %s run with start %s and wallet %s the exit code %s', (event, started, wallet, code) => {
+    const script = workflow('pr.yaml').jobs.build.steps[0].run;
+    const env = { GITHUB_EVENT_NAME: event, START: started, PACKAGES: 'success', WALLET: wallet };
+    expect(run('bash', ['-e', '-c', script], dir, env).code).toBe(code);
+  });
+});
+
 describe('auto-release-pr.yaml', () => {
   const SOURCE = `repos/${REPO}/actions/workflows/release-source.yml/runs?head_sha=${HEAD}&per_page=100`;
   const open = (extra: object = {}) => [{ number: 5, headRefOid: HEAD, isCrossRepository: false, ...extra }];
@@ -565,6 +907,10 @@ describe('auto-release-pr.yaml', () => {
       Object.values<any>(workflow(file).jobs).map((job) => job['timeout-minutes'] as number),
     );
     expect(limits).toHaveLength(4);
-    expect(limits.reduce((sum, minutes) => sum + minutes, 0)).toBeLessThan(10);
+    // the automation's run after publish.yaml shares the group of its push run on develop, so it can wait for that run
+    const automation = workflow('auto-release-pr.yaml');
+    expect(automation.concurrency.group).toBe('auto-release-pr-${{ github.ref }}');
+    const wait = automation.jobs['create-release-pr']['timeout-minutes'] as number;
+    expect(limits.reduce((sum, minutes) => sum + minutes, wait)).toBeLessThan(10);
   });
 });

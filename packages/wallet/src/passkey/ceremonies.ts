@@ -267,11 +267,14 @@ export class PasskeyCeremonies {
 
   /** A login assertion with PRF output when the authenticator provides it.
    * `continueCeremony` skips the user-activation check: only for a retry inside a ceremony that already ran create(),
-   * and for the step-up of a password change, which asks the passkey after its Argon2id derivations. */
+   * and for the step-up of a password change, which asks the passkey after its Argon2id derivations.
+   * `withoutUserActivation` skips it for a sign-in the page starts by itself (`WalletApiAuth.login`), never for a
+   * confirmation; the browser still decides whether its prompt needs a click. */
   async assert(input: {
     challenge?: Uint8Array;
     credentialId?: Uint8Array;
     continueCeremony?: boolean;
+    withoutUserActivation?: boolean;
     /** Also ask for the second PRF output (the imported seeds' slot key): login and unlock only. */
     withSlotKey?: boolean;
     /**
@@ -281,7 +284,7 @@ export class PasskeyCeremonies {
     withoutPrf?: boolean;
   }): Promise<SeedAssertion> {
     this.requireTopLevelOrigin();
-    if (!input.continueCeremony) this.requireActivation();
+    if (!input.continueCeremony && input.withoutUserActivation !== true) this.requireActivation();
     const withoutPrf = input.withoutPrf === true;
 
     const options: CredentialRequestOptions = {

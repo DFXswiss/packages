@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [0.2.2-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/bip322-multisig@0.2.1...@dfx.swiss/bip322-multisig@0.2.2-beta.0) (2026-12-26)
+
+### Performance Improvements
+
+- **wallet), chore(ci:** make the full PR CI run finish well inside its time limit ([#408](https://github.com/DFXswiss/packages/issues/408)) ([f7264dc](https://github.com/DFXswiss/packages/commit/f7264dc05d9541e00868d617aa27f84c5b368383))
+
 ## [0.2.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/bip322-multisig@0.2.1-beta.0...@dfx.swiss/bip322-multisig@0.2.1) (2026-09-14)
 
 **Note:** Version bump only for package @dfx.swiss/bip322-multisig

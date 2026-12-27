@@ -1,16 +1,25 @@
-# Gives the head of develop its PR CI run when no event started one.
-# Commits that publish.yaml pushes with GITHUB_TOKEN start no push run. This scheduled workflow dispatches PR CI for such
-# a head (workflow_dispatch is the one event GITHUB_TOKEN may start): the sync commit of a stable release that a person
-# started, or a head whose run is missing for another reason. It does not dispatch for the beta release commit
-# (`Publish`) that every push to develop gets from publish.yaml: that commit changes only versions and changelogs of the
-# commit before it, whose push run tested the code, and a full run of it would take the push to develop over the default
-# CI budget of 600 seconds (CONTRIBUTING.md, "Default CI budget"). No release waits for that run: the merge into staging
-# starts PR CI on the staging head, which the release gate reads (release-gate.yml). It runs on schedule or by hand,
-# never on a pull request or push.
+# Gives the head of develop its result of the light checks (`Lint, build and test`) when no event started PR CI on it.
+# Commits that publish.yaml pushes with GITHUB_TOKEN start no push run. There are two kinds:
+# - The beta release commit (`Publish`), which every push to develop that changes a package gets. It changes only versions
+#   and changelogs of the commit before it, whose push run ran every light check, and a second whole run would take the
+#   push to develop over the default CI budget of 600 seconds (CONTRIBUTING.md, "Default CI budget"). So this workflow
+#   proves with scripts/version-commit.mjs that the commit holds nothing else and that its manifests and lock file agree,
+#   and posts the result of that push run on it as the commit status `Lint, build and test`: pending while the run is on,
+#   then its result. When the proof fails, the status is red and asks for a whole run by hand: started from here it would
+#   be the second whole run of the same push, over that budget. When the commit before has no run, the commit gets the
+#   whole run that push never had.
+# - The sync commit of a stable release that a person started, or a head whose run is missing for another reason: it gets
+#   a whole PR CI run (workflow_dispatch is the one event GITHUB_TOKEN may start), which posts that status itself.
+# It runs after every run of PR CI and of Publish packages on develop, whichever ends last, so a re-run of the push run
+# renews the status as well; on schedule, for a dropped event and the second kind; and by hand. Never on a pull request.
 
 name: Develop head CI
 
 on:
+  workflow_run:
+    workflows: [PR CI, Publish packages]
+    types: [completed]
+    branches: [develop]
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
@@ -18,38 +27,132 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: develop-head-ci
-  cancel-in-progress: false
-
 jobs:
   dispatch:
     name: Run PR CI on the head of develop
+    # not after a pull request whose branch, for example of a fork, is named develop
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 1
+    # of the job, not of the workflow, so a skipped run never takes the place of a waiting one
+    concurrency:
+      group: develop-head-ci
+      cancel-in-progress: false
     permissions:
+      # starts PR CI
       actions: write
       contents: read
+      # the commit status of the beta release commit
+      statuses: write
     steps:
-      - name: Dispatch PR CI when the head has no run
+      - name: Find what the head of develop needs
+        id: head
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           head=$(gh api "repos/$REPO/branches/develop" --jq .commit.sha)
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
           runs=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$head&per_page=1" --jq .total_count)
           if [ "$runs" -gt 0 ]; then
             echo "develop $head already has $runs PR CI run(s)."
             exit 0
           fi
-          # The beta release commit of publish.yaml: Lerna's message `Publish` (then the list of versions), committed as
-          # DFX <info@dfx.swiss>.
-          release=$(gh api "repos/$REPO/commits/$head" \
-            --jq '(.commit.message | split("\n")[0]) == "Publish" and .commit.committer.email == "info@dfx.swiss"')
-          if [ "$release" = 'true' ]; then
-            echo "::notice::develop $head is the beta release commit of publish.yaml: no PR CI run here (default CI budget). The push to staging tests it."
-            exit 0
+          # The beta release commit of publish.yaml: Lerna's message `Publish` (then the list of versions) on one parent.
+          # A message proves nothing, scripts/version-commit.mjs does.
+          parent=$(gh api "repos/$REPO/commits/$head" \
+            --jq 'if (.commit.message | split("\n")[0]) == "Publish" and (.parents | length) == 1 then .parents[0].sha else "" end')
+          if [ -n "$parent" ]; then
+            echo "parent=$parent" >> "$GITHUB_OUTPUT"
+            echo "develop $head may be the beta release commit of $parent."
+          elif [ "$EVENT" = workflow_run ]; then
+            # a push that arrived a moment ago: GitHub may not list its own run yet
+            echo "develop $head has no PR CI run yet; the next schedule starts one if it still has none."
+          else
+            echo "whole=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "develop $head has no PR CI run: dispatching one."
-          gh workflow run pr.yaml --repo "$REPO" --ref develop
+
+      - name: Checkout
+        if: steps.head.outputs.parent != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.head.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      # without a token: the only step that runs code of the repository, and the copy of the commit before, which had its
+      # own run, so the commit cannot change the script that judges it
+      - name: Prove that the commit changes only versions and changelogs
+        id: proof
+        if: steps.head.outputs.parent != ''
+        env:
+          SHA: ${{ steps.head.outputs.sha }}
+          PARENT: ${{ steps.head.outputs.parent }}
+        run: |
+          if git show "$PARENT:scripts/version-commit.mjs" > "$RUNNER_TEMP/version-commit.mjs" &&
+            node "$RUNNER_TEMP/version-commit.mjs" "$SHA"; then
+            echo "pure=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::develop $SHA is not proven to be a pure version commit (see above): start PR CI by hand."
+          fi
+
+      - name: Post the result of the commit before, or start PR CI
+        if: steps.head.outputs.parent != '' || steps.head.outputs.whole == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CONTEXT: Lint, build and test
+          SHA: ${{ steps.head.outputs.sha }}
+          PARENT: ${{ steps.head.outputs.parent }}
+          PURE: ${{ steps.proof.outputs.pure }}
+        run: |
+          set -euo pipefail
+          # A person may have started PR CI on this head since the first step looked. That run posts the status of the head
+          # itself, so this one must not write over it. Asked as the last thing before a write: GitHub lists a run before
+          # its job `start` gets a runner and posts, so a run that is not listed here posts after this write.
+          stop_for_own_run() {
+            local runs
+            runs=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$SHA&per_page=1" --jq .total_count)
+            if [ "$runs" -gt 0 ]; then
+              echo "develop $SHA has a PR CI run of its own by now, which posts its result."
+              exit 0
+            fi
+          }
+          if [ -n "$PARENT" ] && [ "$PURE" != true ]; then
+            # the page with the button that starts the run; a link that changes would post the status on every schedule
+            url="https://github.com/$REPO/actions/workflows/pr.yaml"
+            state=failure description="no proven version commit: start PR CI on develop by hand (CONTRIBUTING.md, Light checks on every head)"
+          else
+            run=""
+            if [ -n "$PARENT" ]; then
+              # the newest run that tested the whole commit; a pull_request run may be a reduced one
+              run=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$PARENT&per_page=100" \
+                --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.id) // empty | "\(.status) \(.conclusion) \(.html_url)"')
+            fi
+            if [ -z "$run" ]; then
+              stop_for_own_run
+              echo "develop $SHA has no result of PR CI: dispatching a run."
+              gh workflow run pr.yaml --repo "$REPO" --ref develop
+              exit 0
+            fi
+            read -r status conclusion url <<< "$run"
+            if [ "$status" != completed ]; then
+              state=pending description="PR CI still runs on ${PARENT:0:7}; this commit changes only versions and changelogs"
+            elif [ "$conclusion" = success ]; then
+              state=success description="passed on ${PARENT:0:7}; this commit changes only versions and changelogs"
+            else
+              state=failure description="PR CI on ${PARENT:0:7} ended: $conclusion; re-run it"
+            fi
+          fi
+          echo "develop $SHA: $state - $description"
+          have=$(gh api "repos/$REPO/commits/$SHA/status?per_page=100" \
+            --jq '.statuses[] | select(.context == "Lint, build and test") | "\(.state) \(.target_url) \(.description)"')
+          if [ "$have" = "$state $url $description" ]; then exit 0; fi
+          stop_for_own_run
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" -f context="$CONTEXT" \
+            -f description="$description" -f target_url="$url" > /dev/null

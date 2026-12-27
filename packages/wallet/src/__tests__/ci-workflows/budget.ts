@@ -6,21 +6,33 @@
 //
 // Bounds: the longest job run time of one run attempt seen in the GitHub Actions run usage pages (Run time per job) of
 // DFXswiss/packages, read on 2026-12-18 between 16:40 and 17:10 UTC:
-// - pr.yaml: the newest 200 runs of every status (run ids 49662225884 to 50340927028). The bound is the longest code
-//   run, 316 s (50294697300); runs that reached the job's timeout of 5 minutes show 300 to 316 s with the post steps.
-//   One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past the job's timeout. A job
-//   that hangs on GitHub's side is not bounded by this repository; it is named here and in CONTRIBUTING.md, not hidden.
-// - publish.yaml: the newest 50 successful runs (48532359765 to 50292121705), push 48, longest 146 s (gate and publish,
-//   49797808673).
-// - auto-release-pr.yaml: 50 successful runs, longest 21 s (49511094441).
-// - develop-head-ci.yml: 19 successful runs, longest 8 s (49528299685).
+// - pr.yaml: the newest 200 runs of every status (run ids 49662225884 to 50340927028), when the workflow had one job:
+//   its longest code run was 316 s (50294697300); runs that reached the job's timeout of 5 minutes show 300 to 316 s
+//   with the post steps. One run, 50319085928 (pull request 380, cancelled), shows 1382 s: a runner that ran on past
+//   the job's timeout. A job that hangs on GitHub's side is not bounded by this repository; it is named here and in
+//   CONTRIBUTING.md, not hidden. Since pull request 408 a run has three jobs: the parts `packages` and `wallet` at the
+//   same time on two runners, then `build`, and its bound is the sum of the three, read from the run usage pages on
+//   2026-12-26 at 18:05 UTC: runs 51985824503 (push of head 4a03f269: packages 99 s, wallet 106 s, build 3 s, 208 s),
+//   51986151168 (ci:full added: 112 + 97 + 3 = 212 s) and 51986442526 (ci:full removed: 110 + 127 + 3 = 240 s), then
+//   51987022163 (head 2d1d2e7c: 105 + 89 + 2 = 196 s) and, read at 18:25 UTC, 51989005717 (head 78443224, a slower
+//   runner for packages: 160 + 96 + 3 = 259 s) and, read at 18:30 UTC, 51989655539 (head 758fd6f0, a slower runner for
+//   wallet: 124 + 147 + 3 = 274 s) and, read after it ended, 51990316407 (head f33162c6: 104 + 113 + 3 = 220 s). Read
+//   again on 2026-12-27 at 20:00 UTC, 26 runs of this form: the longest is 52118277965 (push of a merge to develop:
+//   166 + 150 + 3 = 319 s). The job `start` came after them, one short step like the job `build`: 3 s more. A longer sum
+//   replaces the bound.
+// - publish.yaml: the newest 50 runs on 2026-12-27 (49756904708 to 52123989680), longest 152 s (gate and publish,
+//   50261102155).
+// - auto-release-pr.yaml: the 19 runs of its present job until 2026-12-27, longest 11 s (51952002181).
+// - develop-head-ci.yml: until 2026-12-27 it only dispatched, longest of 19 successful runs 8 s (49528299685). Since then
+//   it also checks out the version commit of a beta release and posts its status, on every trigger: the first two such
+//   runs, of version commit a9fd4706, took 8 s (52178714582) and 10 s (52178806396). Two samples are few, so its bound
+//   stays the longest run of release-source.yml, which does the same kind of work.
 // - storybook.yml: disabled on GitHub (./check DISABLED), no run and no bound: enabling it fails the budget test until
 //   it is measured.
-// - release-source.yml and release-gate.yml have not run here yet. Their bounds are the longest runs of the workflows of
-//   DFXswiss/agent they are built from, in its larger repository: 20 samples each, in its tests/platform/ci_workflows.py
-//   (cutoff 2026-12-17T22:14:17Z). The first runs here replace them. The bound of auto-release-pr.yaml is of its former
-//   jobs, which checked out the whole repository. Runs of a head pushed with GITHUB_TOKEN wait for approval
-//   (action_required) and run no job.
+// - release-source.yml: 18 runs here until 2026-12-27, longest 13 s (52030967808).
+// - release-gate.yml: the longest runs of the workflow of DFXswiss/agent it is built from, in its larger repository: 20
+//   samples, in its tests/platform/ci_workflows.py (cutoff 2026-12-17T22:14:17Z). Runs of a head pushed with
+//   GITHUB_TOKEN wait for approval (action_required) and run no job.
 // A workflow that follows another one (workflow_run) or runs on a comment has a bound of its own
 // (`<file>#workflow_run`, `<file>#issue_comment`); a new one fails the budget test until it has.
 // A bound is the longest run seen, not a proof of a maximum: runner speed varies and a run's work depends on its
@@ -33,17 +45,25 @@ export type Bound = { seconds: number; evidence: string };
 
 // Keys: a workflow file, or `<file>#<event>` where one workflow's runs differ by event.
 export const BOUNDS: Record<string, Bound> = {
-  'pr.yaml': { seconds: 316, evidence: 'run 50294697300 (longest of 200 runs)' },
-  'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose only job is skipped runs no job' },
-  'publish.yaml': { seconds: 146, evidence: 'run 49797808673 (longest of 48 push runs)' },
-  'auto-release-pr.yaml': { seconds: 21, evidence: 'run 49511094441 (longest of 50 runs)' },
-  'auto-release-pr.yaml#workflow_run': { seconds: 21, evidence: 'the same job as on a push' },
-  'release-source.yml': { seconds: 25, evidence: 'DFXswiss/agent run 50134232927 (longest of 20 runs)' },
+  'pr.yaml': {
+    seconds: 322,
+    evidence: 'run 52118277965: packages 166 s + wallet 150 s + build 3 s (longest of 26 runs), and the job start 3 s',
+  },
+  'pr.yaml#skipped': { seconds: 0, evidence: 'a run whose jobs are all skipped runs no job' },
+  'publish.yaml': { seconds: 152, evidence: 'run 50261102155 (longest of the newest 50 runs)' },
+  'auto-release-pr.yaml': { seconds: 11, evidence: 'run 51952002181 (longest of the 19 runs of its present job)' },
+  'auto-release-pr.yaml#workflow_run': { seconds: 11, evidence: 'the same job as on a push' },
+  'release-source.yml': { seconds: 13, evidence: 'run 52030967808 (longest of 18 runs)' },
   'release-source.yml#held': { seconds: 0, evidence: 'a run of a GITHUB_TOKEN head waits for approval' },
   'release-gate.yml': { seconds: 17, evidence: 'DFXswiss/agent run 50164277637 (longest of 3 pull_request runs)' },
   'release-gate.yml#workflow_run': { seconds: 127, evidence: 'DFXswiss/agent run 50134306799 (longest of 16 runs)' },
   'release-gate.yml#issue_comment': { seconds: 127, evidence: 'the same job as after a PR CI run' },
-  'develop-head-ci.yml': { seconds: 8, evidence: 'run 49528299685 (longest of 19 runs)' },
+  'develop-head-ci.yml': { seconds: 13, evidence: 'the same job as after another run' },
+  'develop-head-ci.yml#workflow_run': {
+    seconds: 13,
+    evidence:
+      'the longest run of release-source.yml, which has the same steps; its own runs 52178714582 and 52178806396: 8, 10 s',
+  },
 };
 
 export type Item = { key: string; count?: number; why: string };
@@ -127,6 +147,16 @@ export function chains(files: Files): Chain[] {
   const pushMain = startingOn(files, 'main', 'push');
   const prRuns = (list: string[]) => list.filter((f) => f === 'pr.yaml').length;
   const plain = (list: string[], why: string): Item[] => list.map((key) => ({ key, why }));
+  const developPush: Item[] = [
+    ...plain(pushDevelop, 'push to develop'),
+    ...plain(prIntoStaging, 'synchronize of the release pull request into staging'),
+    ...followUps(prCi, 'develop', prRuns(pushDevelop) + prRuns(prIntoStaging)),
+    { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
+    ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
+    { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
+    // It dispatches pr.yaml only when the push itself got no run, so a push never has two whole runs (./budget.test.ts).
+    { key: 'develop-head-ci.yml', why: 'next schedule: a status, no dispatch, for the beta release commit' },
+  ];
   return [
     {
       branch: 'feature',
@@ -154,14 +184,14 @@ export function chains(files: Files): Chain[] {
     {
       branch: 'develop',
       change: 'push (merge of a pull request), with the open release pull request and the beta release commit',
+      items: developPush,
+    },
+    {
+      branch: 'develop',
+      change: 'push while the ancestry of the open release pull request into main is broken (stable release under it)',
       items: [
-        ...plain(pushDevelop, 'push to develop'),
-        ...plain(prIntoStaging, 'synchronize of the release pull request into staging'),
-        ...followUps(prCi, 'develop', prRuns(pushDevelop) + prRuns(prIntoStaging)),
-        { key: 'release-source.yml#held', why: 'release commit of publish.yaml (GITHUB_TOKEN): held' },
-        ...followUps(publish, 'develop', pushDevelop.filter((f) => f === 'publish.yaml').length),
-        { key: 'release-source.yml', why: 'dispatched by auto-release-pr.yaml for the release commit' },
-        { key: 'develop-head-ci.yml', why: 'next schedule: no dispatch for the beta release commit' },
+        ...developPush,
+        { key: 'release-source.yml', why: 'dispatched again for the release pull request into main' },
       ],
     },
     {

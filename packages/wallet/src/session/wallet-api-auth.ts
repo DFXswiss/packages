@@ -326,11 +326,22 @@ export class WalletApiAuth {
    * With PRF output the account's seed protection is read first (`GET wallet/seed`): a `password` account stays
    * `locked` (its seed opens with `PasswordWallet.unlock`), the PRF output is wiped and nothing is derived, registered
    * or cached. 403 `WalletFeatureDisabled` or 404 from that route means a `prf` account.
+   *
+   * The prompt needs a user activation of the page (`user-activation-missing` without one) unless the caller sets
+   * `options.withoutUserActivation`: a sign-in the page starts by itself, without a click. The browser then decides
+   * alone; one that wants a click rejects with `NotAllowedError`, exactly as for a prompt the user dismissed. Only this
+   * sign-in has the option: {@link register} and the confirmations of a payment take none.
    */
-  async login(credentialId?: Uint8Array): Promise<WalletApiAuthResult> {
+  async login(
+    credentialId?: Uint8Array,
+    options: { withoutUserActivation?: boolean } = {},
+  ): Promise<WalletApiAuthResult> {
     const configRequest = this.signInConfig();
     configRequest.catch(() => undefined);
-    const { session: answer, assertion } = await this.authenticate(credentialId, false, true);
+    const { session: answer, assertion } = await this.authenticate(credentialId, {
+      withSlotKey: true,
+      ...(options.withoutUserActivation === true ? { withoutUserActivation: true } : {}),
+    });
     let config: Awaited<typeof configRequest>;
     try {
       config = await configRequest;
@@ -729,19 +740,20 @@ export class WalletApiAuth {
     }
   }
 
-  /** `withSlotKey`: ask for the second PRF output too (a login that opens imported seeds). */
+  /**
+   * `prompt` goes to {@link PasskeyCeremonies.assert} as it is. `withSlotKey`: ask for the second PRF output too (a
+   * login that opens imported seeds).
+   */
   private async authenticate(
     credentialId: Uint8Array | undefined,
-    continueCeremony: boolean,
-    withSlotKey = false,
+    prompt: { continueCeremony?: true; withSlotKey?: true; withoutUserActivation?: true },
   ): Promise<{ session: WalletSessionResponse; assertion: SeedAssertion }> {
     const options = await this.deps.api.authenticateBegin(credentialId ? base64UrlEncode(credentialId) : undefined);
     if (options.rpId !== undefined) this.checkRpId(options.rpId);
     const assertion = await this.deps.ceremonies.assert({
       challenge: base64UrlDecode(options.challenge),
       credentialId,
-      continueCeremony,
-      ...(withSlotKey ? { withSlotKey } : {}),
+      ...prompt,
     });
     if (credentialId && !equalBytes(assertion.credentialId, credentialId)) {
       wipeBytes(assertion.prfOutput, assertion.prfSecond);
@@ -777,7 +789,7 @@ export class WalletApiAuth {
     }
     try {
       // The retry only proves the stored credential; the keys come from the registration's own tap.
-      const { session, assertion } = await this.authenticate(created.credentialId, true);
+      const { session, assertion } = await this.authenticate(created.credentialId, { continueCeremony: true });
       wipeBytes(assertion.prfOutput);
       return session;
     } catch (retryError) {

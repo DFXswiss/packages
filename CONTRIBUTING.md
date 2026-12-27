@@ -54,11 +54,14 @@ npm run clean          # remove dist/ and build info
 The same Lerna tasks used by CI can be run across all packages locally. In CI,
 develop PRs run those tasks only for packages changed since the merge base
 (`--since`). Apply the `ci:full` label to force a full run; adding or removing
-`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop`, `workflow_dispatch`, paths
+`ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, and
-`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads),
+`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
+`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
+`scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
+`scripts/version-commit.mjs`, `scripts/release-ancestry.sh` and `scripts/record-staging-in-develop.sh`, which the
+wallet tests run),
 and any deleted file
 under `packages/` also trigger a full run.
 
@@ -356,9 +359,10 @@ DFXswiss/app.
 
 ## Switching a feature on or off is a one-line change
 
-Switching a feature on or off takes exactly one line of code per environment.
+The rules for feature switches are those of A38
+([Feature switches](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#feature-switches)).
 
-This repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
+Local facts: this repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
 safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
 says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
@@ -376,23 +380,28 @@ answered by the endpoint and the packages do not receive them either: they learn
 403 `LookupDisabled` of its routes (`WalletApi.lnurl`, `ensAddress` and `ensName`). A switch change there must
 never need a change here.
 
-- Switching a feature on or off in an environment is a change of exactly one line of code: the line of that
-  switch for that environment in its versioned configuration file (for the switches above, wallet-api's).
-- Nothing else changes with it: no test, fixture, contract, snapshot or document.
-- Switching the same feature in several environments together is one such line per environment and nothing more.
-- Tests check the mechanism of the switches (structure of the file, behaviour with a switch they set themselves),
-  never the shipped value of a real switch.
-- Documents, comments and examples name the switch and point to the configuration file; they do not state which
-  environment has it on or off.
-- A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull
-  request of its own.
-
 ## Tests
 
 Tests use **Jest** with **ts-jest**. Test files live under `src/__tests__/` and match
 `*.test.ts` (see `packages/core/src/__tests__/`). Every package defines a `test` script; add or
-extend tests when you change or add functionality. `@dfx.swiss/wallet` tests only transpile
-(`isolatedModules`); its `npm run build` does the type checking.
+extend tests when you change or add functionality. ts-jest only transpiles each test file (`isolatedModules` in the
+`tsconfig.test.json` of every package that uses ts-jest). `@dfx.swiss/core`, `@dfx.swiss/react` and
+`@dfx.swiss/bip322-multisig` type-check their sources and tests once in their `test` script
+(`tsc -p tsconfig.test.json --noEmit --isolatedModules false`) before Jest runs; `@dfx.swiss/wallet` and
+`@dfx.swiss/waystone` type-check their sources in `npm run build`, their tests are not type-checked. In PR CI lint
+and the format check of the selected packages (`--since` in a reduced run) run as one Lerna run without the order of
+the dependencies (`lerna run lint,format:check --no-sort`); then the build runs alone, in the order of the
+dependencies (`lerna run build`). Lerna 9 keeps that order only for a run of a single script: a run of several
+scripts starts every task at once, so the build never shares a run with another script. After the build the tests of
+the selected packages but `@dfx.swiss/wallet` start at once, without that order
+(`lerna run test --no-sort --concurrency 5 --ignore @dfx.swiss/wallet`). The tests of `@dfx.swiss/wallet`, the longest
+suite, run at the same time in a part of their own on a second runner (`lerna run test --scope @dfx.swiss/wallet`). A
+reduced run tests the wallet exactly when `lerna run test --since` of the whole workspace selects it, that is when the
+wallet or a package it depends on (`@dfx.swiss/core`, `@dfx.swiss/waystone`) changed, and otherwise ends that part
+green without a test; `scripts/pr-ci-selected.sh` decides it on the whole workspace, because `--scope` together with
+`--since` applies `--since` to the scoped package alone and never selects the wallet for a change in core;
+its Jest maps `@dfx.swiss/core` and `@dfx.swiss/waystone` to their sources, so that part builds nothing. Jest keeps its
+default number of workers.
 
 `@dfx.swiss/react-components` runs component tests (`*.test.tsx`) in jsdom with React 18, on the Jest 27 that its
 `react-scripts` dependency installs, with babel-jest instead of ts-jest (a second Jest would add a whole nested Jest
@@ -410,17 +419,18 @@ The lock file installs React 18 and its types as dev dependencies, which `npx le
 `npx lerna run test` use. `bash scripts/check-react-19.sh` switches both workspaces to React 19 and its types,
 checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
 resolve the root's React, 17 through Storybook), builds both packages and runs the tests of `@dfx.swiss/react`
-without caches, with exact React 19 versions; at the end it restores the manifests, the lock file and
-`node_modules` and cleans `dist/`. PR CI runs it as its last step
-(`Build and test the React packages on React 19`). Code in these packages compiles with both majors' types:
+without caches, with exact React 19 versions; at the end it restores the manifests and the lock file and, outside
+GitHub Actions (locally and in the A38 local job), also `node_modules`, and cleans `dist/`. PR CI runs it as its last
+step (`Build and test the React packages on React 19`); there the runner ends with the job, so the script restores
+only the files and leaves `node_modules` on React 19. Code in these packages compiles with both majors' types:
 import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
 `src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.
 
 ### Coverage gate
 
 `@dfx.swiss/core`, `@dfx.swiss/react`, `@dfx.swiss/wallet` and `@dfx.swiss/waystone` (no exemption list) require **100 % statements,
-branches, functions and lines**. Their `test` script is `jest --coverage`, so the gate runs in
-CI (`npx lerna run test` in `Lint, build and test`) and locally with `npm test`; a run fails
+branches, functions and lines**. Their `test` scripts run `jest --coverage`, so the gate runs in
+CI (`npx lerna run test` in the two parts of PR CI, which `Lint, build and test` requires) and locally with `npm test`; a run fails
 when any gated file falls below 100 %. `npx jest <file>` without `--coverage` skips the gate
 and is meant for quick local iteration only.
 
@@ -453,26 +463,25 @@ origin/develop`). Each entry must name an existing file with runtime
 
 ## A38
 
-This repository requires A38 according to the canonical A38 standard in
-[DFXswiss/agent](https://github.com/DFXswiss/agent/blob/4893350b5f6317a3f04a7a2607b44e03187acc10/docs/a38.md)
-at commit `4893350b5f6317a3f04a7a2607b44e03187acc10`. The gate of the Hub of agent.dfx.swiss judges A38, not a
-workflow of this repository: its check run `agent/approval` turns green only when every A38 rule holds on the current
-head. Draft and Ready are the author's; nothing sets Ready automatically (`lifecycle.auto_ready` is false)
-([ADR-871](https://github.com/DFXswiss/agent/blob/c048c1e6491d39f8014e64a710b0dc295666914a/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
-section 7, phase 3). This repository runs no A38 guard workflow. A change below `.github/workflows/` is never
+This repository works by the A38 method, which is defined only in DFXswiss/agent:
+[docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md). This document keeps the local facts and
+deviations of this repository.
+
+Local facts: the gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`; this repository
+runs no A38 guard workflow, and `lifecycle.auto_ready` is false. A change below `.github/workflows/` is never
 approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability, the
-review rule and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
+number of reviews and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
-(check name `Lint, build and test`). A38 does not replace that GitHub check.
+(check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
+succeeded). A38 does not replace that GitHub check.
 The trusted `.github/pr-guard.json` sets `"public_ci_on_github": true`, so a pull
 request needs no `local_ci` record, and the required GitHub check of
-`lifecycle.required_checks` must be green. The reviews, the required check and a pull request without conflict
-stay required. A `local_ci` record that is given anyway covers the same four Lerna tasks that job runs at full scope,
+`lifecycle.required_checks` must be green. A `local_ci` record that is given anyway covers the same four Lerna tasks that the two parts run together at full scope,
 on Node 24, the major in `.github/workflows/pr.yaml`: `npx lerna run lint`,
 `npx lerna run format:check`, `npx lerna run build`, and `npx lerna run test`, followed by
 `bash scripts/check-react-19.sh`. Publish, Storybook deploy, the release bot, the source check and the
-gate of the release pull requests are excluded. Two steps of that job run only in GitHub: `Check
+gate of the release pull requests are excluded. Two steps of the part `packages` run only in GitHub: `Check
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
@@ -484,33 +493,35 @@ of a pull request, a comment or a push stays under ten minutes. A chain counts a
 follow-up runs it starts (`workflow_run`, dispatch) and every wait in a concurrency group are
 added. Make a slow step faster instead of raising its `timeout-minutes`:
 
-- Pull request into `develop`: `pr.yaml` (`Lint, build and test`, 5 minutes; runs so far 71-288 s); no
-  workflow follows it there: 5 minutes. A new event of the same pull request cancels the older
-  `pr.yaml` run, so it never waits.
-- Push to `develop`: `pr.yaml` (5, a group per commit, no wait): 5 minutes. `publish.yaml`: gate 1 and publish 6
-  minutes, no concurrency group, then `auto-release-pr.yaml` (1) and the source check it starts (1): 9
-  minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
+- Pull request into `develop`: `pr.yaml`, two parts at the same time (`packages` and `wallet`, 5 minutes each), then
+  `build` (`Lint, build and test`, 1 minute): 6 minutes. In one job the same work took 71-288 s; for the two parts see
+  "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
+  run, so it never waits.
+- Push to `develop`: `pr.yaml` (6, a group per commit, no wait), then `develop-head-ci.yml` (a wait of at most 1, and 1),
+  which also runs after `publish.yaml`: 8 minutes. `publish.yaml`: gate 1 and publish 5
+  minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
+  push, and 1) and the source check it starts (1): 9 minutes at the job limits, under four by the longest runs so far. `storybook.yml` (disabled on GitHub, so it starts
   nothing): 9 minutes; a newer push cancels the older deploy instead of queueing. `auto-release-pr.yaml` (1 minute) queues behind its own previous
   run of the branch and starts the source check of a pull request it opened (1): 3 minutes. A push to
   `develop` also updates the open release pull request into `staging`: `release-source.yml` (1 minute)
   runs on it, and `pr.yaml` does not, because the push run above already tests the same commit.
-- Push to `staging`: `pr.yaml` (5), then `release-gate.yml` (3): 8 minutes. `auto-release-pr.yaml` as
+- Push to `staging`: `pr.yaml` (6), then `release-gate.yml` (3): 9 minutes. `auto-release-pr.yaml` as
   above. On the open release pull request into `main`: `release-source.yml` (1) and `release-gate.yml` (1).
 - Pull request event without a code change (an edit of title or text, a label other than
-  `ci:full`, ready for review): the `pr.yaml` run skips its job (0 s) under a name that is not the
-  required check (GitHub shows the unevaluated name expression of a skipped job, `${{` included, by
-  which the Hub of agent.dfx.swiss leaves the run out), in a concurrency
-  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test` stays the one of the
-  head's code event (opened, synchronize, reopened, a change of the base, adding or removing
+  `ci:full`, ready for review): the `pr.yaml` run skips its jobs (0 s), each under a name that is none of the checks
+  of a code run: the required one and both parts carry a name expression, and GitHub shows the unevaluated expression
+  of a skipped job, `${{` included, by which the Hub of agent.dfx.swiss leaves the run out. It runs in a concurrency
+  group of its own, so it neither repeats nor cancels the run of the head. The required check `Lint, build and test`
+  and the checks of both parts stay those of the head's code event (opened, synchronize, reopened, a change of the base, adding or removing
   `ci:full`); GitHub concludes the newer run skipped.
 - Push to `main`: no `publish.yaml` run (see "Stable release by hand"). The stable release a person
-  dispatches on `main`: gate 1 and publish 6 minutes, then `auto-release-pr.yaml` (1) and the source
-  checks it starts (1): 9 minutes.
+  dispatches on `main`: gate 1 and publish 5 minutes, then `auto-release-pr.yaml` (a wait of at most 1,
+  and 1) and the source checks it starts (1): 9 minutes.
 - Comment: `release-gate.yml` (3 minutes) when the comment holds a release record, else its job is skipped.
 - Approved fork run: a held fork run starts when a maintainer with write access approves it (see
   below); it is not part of the chain of the event that held it. From the approval, `pr.yaml` ends
-  within 5 minutes.
-- Not a pull request or push run: `develop-head-ci.yml` (schedule, 2 minutes, plus the `pr.yaml`
+  within 6 minutes.
+- Not a pull request or push run: `develop-head-ci.yml` (schedule, 1 minute, plus the `pr.yaml`
   run it dispatches) and the hourly run of `release-gate.yml` (3 minutes).
 
 `pr.yaml` runs on no pull request into `staging` or `main`: the head of a release pull request has the
@@ -522,10 +533,39 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   an open release pull request that has none, and again for one whose ancestry the stable release broke.
 - The merge into `staging` starts `pr.yaml` on the staging head, versions included, and the release gate
   reads that run. Merge as a person or an App; a merge with `GITHUB_TOKEN` starts nothing.
-- `develop-head-ci.yml` checks the head of `develop` at minutes 7 and 37 of every hour and dispatches
-  `pr.yaml` when it has no run, except for the beta release commit: it only changes versions and
-  changelogs of the commit before it, which its push run tested, and a second full run would take every
-  push to `develop` over the default CI budget.
+- `develop-head-ci.yml` gives such a head of `develop` its result of the light checks (next section).
+
+#### Light checks on every head
+
+`Lint, build and test` is the one name of the light checks. A red one shows on the feature pull request and on
+`develop`, never first on a release pull request:
+
+- **Pull request into `develop`:** the check run of its `pull_request` run, reduced to the changed packages (`--since`)
+  or whole (see "Build & Test").
+- **`develop` after a merge:** the check run of the push run, always whole. Every commit has a concurrency group of its
+  own, so a later push never replaces or cancels it.
+- **The beta release commit (`Publish`):** a commit status. A second whole run would take every push to `develop` over the
+  default CI budget. So `scripts/version-commit.mjs` proves that the commit changes nothing but versions, the ranges
+  between the packages and changelogs, and that its manifests and `package-lock.json` agree, and
+  `develop-head-ci.yml` posts the result of the push run of the commit before it: `pending` while that run is on, then
+  its result. It does so after every run of `PR CI` and `Publish packages` on `develop`. When the proof fails, the
+  status is red and asks for a whole run by hand (step 3 below): an automatic one would be the second of the same push,
+  over the budget.
+- **A run started by hand or by the automation (`workflow_dispatch`):** a commit status, `pending` first and the result
+  last, because GitHub does not count the check run of a dispatched run for a pull request.
+- **`develop` -> `staging`:** no run of its own; its head is the head of `develop` with the result above. The merge runs
+  the checks whole on `staging`, and the release gate reads that run.
+
+When the head of `develop` is red, cancelled or without a result:
+
+1. Its push run failed for a reason outside the code: re-run it (`gh run rerun <run> --failed`). The check run is
+   renewed, and so is the status of a beta release commit on top of it, unless that commit has a `PR CI` run of its own
+   (step 3): then that run decides.
+2. It has no run: `gh workflow run develop-head-ci.yml --ref develop` finds out what the head needs, posts the status or
+   starts a whole run. The schedule does the same at minutes 7 and 37 of every hour.
+3. A whole run at any time: `gh workflow run pr.yaml --ref develop`; its result is the commit status.
+
+An older commit of `develop` keeps the result it has; only the current head is looked after.
 
 Pull requests get no secret: `pr.yaml`, `release-source.yml` and `release-gate.yml` read none, and their checkouts
 keep no credentials. The token of a run from a fork is read-only. Every workflow but `release-gate.yml`, which has
@@ -536,60 +576,53 @@ on a comment and after `pr.yaml` with a token that may write commit statuses; it
 out nothing and runs no code of a pull request. Every action from outside this repository is pinned to a
 full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. Ready does not start CI. Draft and
-Ready are the author's: the author marks the pull request Ready when the review
-rule below is met, required GitHub jobs are green, and the PR is mergeable.
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. When a pull
+request becomes Ready is defined by A38
+([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)).
 
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy, ADR-871
 phase 2), a maintainer with write access approves them once the review
 records for the current head exist.
 
-Two reviews are required before Ready. One review is enough only when the
-pull request opener is listed in one_review_authors in the trusted
-.github/pr-guard.json on the default branch. A missing file, a missing key,
-or an empty list keeps two reviews required. An entry that exists only on
-the pull request head does not count.
-
-A review counts only as a review record: the operation `review.verdict` of
-agent.dfx.swiss with its clear half, stored by the Hub; a review comment
-counts for nothing. The second review record of the current head blocks the
-merge when it holds at least one merge blocker: `agent/approval` stays red and
-the Hub's merge conditions are not met; a head has one review record per
-review, so a new head with a second review record without a merge blocker
-clears that. Give the review records for the current
+Which reviews a pull request needs and what counts as one is defined by A38
+([Reviews and how long they stay valid](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#reviews-and-how-long-they-stay-valid)).
+Local fact: `one_review_authors` in `.github/pr-guard.json` on the default branch
+lists the openers whose pull requests need one review only; without an entry
+there, two are needed. Give the review records for the current
 head before asking a maintainer to approve held fork runs: with them the
-review rule is met.
+review rule is met. Whether a review stays valid at a new head is decided only by
+[the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
 
 #### Default CI budget
 
-All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in
-total**. Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups. Queue
-time does not count.
-
-Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
-Prioritize fast checks that catch consequential failures and avoid duplicate work. Move all work beyond the budget to
-manually triggered workflows. Required checks remain required even when run manually.
+The budget of the automatic checks is the A38 rule
+([Start and budget of the checks](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
+The rest of this section holds local facts.
 
 The chains of one change per branch, with the longest job run time seen per run
 (`packages/wallet/src/__tests__/ci-workflows/budget.ts` names the runs and their evidence; its test reads the starting
 workflows from the YAML and fails on a chain over the budget or a run without a bound):
 
-- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 316 s.
+- Pull request into `develop`, code event (opened, synchronize, reopened, base change, `ci:full`): `pr.yaml` 322 s, its
+  jobs `start`, `packages`, `wallet` and `build` summed (from the longest of 26 runs).
 - Pull request into `develop`, any other event: the skipped `pr.yaml` run, 0 s.
 - Comment on a pull request: `release-gate.yml` 127 s when it holds a release record, else 0 s.
-- Push to `develop`: `pr.yaml` 316 s, `publish.yaml` 146 s, `auto-release-pr.yaml` 21 s, `release-source.yml` on the
-  release pull request into `staging` 25 s, then for the beta release commit of `publish.yaml` its held runs 0 s,
-  `auto-release-pr.yaml` 21 s and the source check it starts 25 s, and the next `develop-head-ci.yml` 8 s: 562 s.
-- Push to `staging`: `pr.yaml` 316 s, `auto-release-pr.yaml` 21 s, on the release pull request into `main`
-  `release-source.yml` 25 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 506 s.
-- Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 25 s, into `main` 42 s.
+- Push to `develop`: `pr.yaml` 322 s, `publish.yaml` 152 s, `auto-release-pr.yaml` 11 s, `release-source.yml` on the
+  release pull request into `staging` 13 s, `develop-head-ci.yml` after `pr.yaml` and after `publish.yaml` 13 s each, then
+  for the beta release commit of `publish.yaml` its held runs 0 s, `auto-release-pr.yaml` 11 s and the source check it
+  starts 13 s, and the next scheduled `develop-head-ci.yml` 13 s: 561 s. While an open `staging -> main` has a broken
+  ancestry, its repeated source check adds 13 s: 574 s.
+- Push to `staging`: `pr.yaml` 322 s, `auto-release-pr.yaml` 11 s, on the release pull request into `main`
+  `release-source.yml` 13 s and `release-gate.yml` 17 s, then `release-gate.yml` after `pr.yaml` 127 s: 490 s.
+- Push to `main`: no workflow. Pull request event of a release pull request: into `staging` 13 s, into `main` 30 s.
 - By hand or on schedule, outside the budget: the stable release (`publish.yaml` on `main`) with its follow-ups, the
   hourly `release-gate.yml` and the `pr.yaml` run that `develop-head-ci.yml` dispatches for a head without a run (the
   sync commit of a stable release).
 
-A bound is the longest run seen, not a proof of a maximum; `release-source.yml` and `release-gate.yml` carry the longest
-runs of the workflows of DFXswiss/agent they are built from until they have run here. The job timeouts stop a slower
+A bound is the longest run seen, not a proof of a maximum; `release-gate.yml` carries the longest
+runs of the workflow of DFXswiss/agent it is built from, and `develop-head-ci.yml` carries that of `release-source.yml`,
+which does the same kind of work (its own first two runs on a version commit took 8 and 10 s). The job timeouts stop a slower
 run as a failure; a runner that does not stop at its timeout (run 50319085928 ran 1382 s) is outside this repository's
 control.
 
@@ -605,25 +638,28 @@ Retries and runs started by hand are listed apart. The mean runtime of `docs/ci-
 
 ### Test and review protocol
 
-The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/a38.md#test-and-review-protocol)
-([ADR-1065](https://github.com/DFXswiss/agent/blob/0aa1b5915ff29d78df30b3527d74134fa2a34b08/docs/platform/adr/1065-a38-test-and-review-protocol.md))
-applies on top of every rule above; it replaces and weakens none. This repository's row:
+The A38 [test and review protocol](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#test-and-review-protocol)
+applies. Local facts, this repository's row:
 
 - Branches `develop`, `staging` and `main`.
 - Light checks of a feature pull request: `PR CI` (`pr.yaml`), Lerna `--since` the merge base; the whole run on
-  infrastructure changes and deleted files. Deviation, stated openly: the repository has no gate after Review 1;
-  `PR CI` runs on every code event of a pull request into `develop` (see "GitHub Actions"), before Review 1.
+  infrastructure changes and deleted files.
+- Local deviation from A38
+  ([Start and budget of the checks](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)):
+  the checks of this repository start before Review 1. It has no gate after Review 1; `PR CI` runs on every code event
+  of a pull request into `develop` (see "GitHub Actions").
 - Heavy suites: none.
 - Release pull request `develop` -> `staging`: the source check (`release source branch`).
 - Release pull request `staging` -> `main`: the source check and the release gate (below).
 
 ### Release path
 
-The path is `develop` -> `staging` -> `main`, built as in DFXswiss/agent:
+The path and who merges its pull requests are defined by A38
+([Branch flow](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#branch-flow),
+[Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)). Local facts:
 
-- **Release pull requests** are opened by `auto-release-pr.yaml` and by nobody else, as drafts, and follow their head
-  branch. Whoever merges `develop` -> `staging` sets it ready first. `staging` -> `main` stays a draft until a person sets it ready; only a person merges it. Merge both with a
-  merge commit.
+- **Release pull requests** are opened by `auto-release-pr.yaml`, as drafts, and follow their head branch. Whoever
+  merges `develop` -> `staging` sets it ready first; `staging` -> `main` stays a draft until a person sets it ready.
 - **Source check** (`release-source.yml`, `release source branch`): fails every pull request into `staging` or `main`
   that is no release pull request of the automation, and one whose branches do not have exactly one merge base or
   whose `main` holds a commit that `staging` lacks (`scripts/release-ancestry.sh`, which prints the repair).
@@ -645,11 +681,9 @@ No merge into `staging` or `main` publishes to npm (see "Stable release by hand"
 
 ## Git & pull requests
 
-- Branch off **`develop`**; open pull requests against **`develop`**. `staging`
-  and `main`, the released state, are updated only through the automatic release PRs
-  `develop -> staging` and `staging -> main` (see "Release path").
-- CI rejects every other pull request into `staging` or `main` (check name
-  `release source branch`).
+- The branch flow is the one of A38 ([Branch flow](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#branch-flow)).
+  Local facts: `main` is the released state, and CI rejects every pull request into `staging` or `main` that is no
+  release pull request (check name `release source branch`, see "Release path").
 - **Branch names** are prefixed by type, e.g. `feat/…`, `fix/…`, `chore/…`,
   `docs/…` (existing history also uses `feature/…`).
 - **Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)**,
@@ -665,6 +699,38 @@ CHANGE`, …) directly determines the version bump. Use `feat!:` or a
 
 - Keep PRs small and focused. Describe what changed and why; note any breaking change
   for downstream consumers.
+
+### Pull request text
+
+Every pull request text starts with a short summary in English and the same summary in German, at
+most four sentences per language. Both blocks are required, also in a draft and in a pull request
+that changes only Markdown. The full explanation goes in `<details>`. The `DE:` block is the one
+German text of a pull request; its title, its details and its commit messages are English.
+
+- `EN:` comes first, then a blank line, then `DE:`. Each label starts its line, once, in bold or
+  plain, with its text behind it or on the next line.
+- The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word
+  for word.
+- A pull request without both blocks is not ready. The task that owns the pull request adds a missing
+  block on the spot; it is no review finding, and it alone holds no merge.
+
+The same rule in the two lines the pull request text checks read:
+
+Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
+Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
+
+```
+**EN:** <what the change does, in plain sentences>
+
+**DE:** <the same in German>
+
+<details>
+<summary>Details</summary>
+
+Full explanation.
+
+</details>
+```
 
 ## Internal content belongs in DFXswiss/intern
 

@@ -5,8 +5,8 @@
 # `npx lerna run build` and `npx lerna run test` use. This script switches both workspaces to React 19 and its
 # types, checks that each workspace directory resolves exactly that React (third-party packages hoisted to the root
 # resolve the root's React, 17 through Storybook, as on develop), then builds and tests them. It changes the two
-# package.json files and package-lock.json while it runs; at the end it restores them and node_modules and cleans
-# dist/ of both packages.
+# package.json files and package-lock.json while it runs; at the end it restores them and, outside GitHub Actions,
+# node_modules and cleans dist/ of both packages.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,6 +19,10 @@ done
 restore() {
   for f in "${FILES[@]}"; do cp "$BACKUP/$f" "$f"; done
   rm -rf "$BACKUP"
+  # On a GitHub-hosted runner (GITHUB_ACTIONS=true) this script is the last step of its job, so the runner and its
+  # node_modules and dist/ go with it: a second install would only cost time. Keyed on GITHUB_ACTIONS, not CI: the
+  # A38 local job also sets CI=true, and it runs in the author's checkout, which must get its React 18 tree back.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then return; fi
   npm install --no-audit --no-fund >/dev/null
   # the React 19 build must not stay in dist/ as if it were the regular one
   npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components >/dev/null
@@ -57,5 +61,6 @@ done
 # Without the Nx cache: a cached React 18 result must not stand in for the React 19 build or test.
 npx lerna run clean --scope @dfx.swiss/react --scope @dfx.swiss/react-components
 npx lerna run build --scope @dfx.swiss/react --scope @dfx.swiss/react-components --include-dependencies --skip-nx-cache
-# --no-cache: ts-jest must type-check the tests against the React 19 types, not reuse a React 18 transform.
+# The `test` script type-checks the sources and tests with tsc against the React 19 types before Jest runs;
+# --no-cache: ts-jest must not reuse a transform of the React 18 run.
 EXPECTED_REACT_MAJOR=19 npx lerna run test --scope @dfx.swiss/react --skip-nx-cache -- --no-cache

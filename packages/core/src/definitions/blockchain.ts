@@ -17,7 +17,6 @@ export enum Blockchain {
   GNOSIS = 'Gnosis',
   HAQQ = 'Haqq',
   LIQUID = 'Liquid',
-  ARWEAVE = 'Arweave',
   CARDANO = 'Cardano',
   RAILGUN = 'Railgun',
   SOLANA = 'Solana',

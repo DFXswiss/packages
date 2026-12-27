@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.14...@dfx.swiss/react@2.0.0-beta.15) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [2.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.13...@dfx.swiss/react@2.0.0-beta.14) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [2.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.12...@dfx.swiss/react@2.0.0-beta.13) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
+# [2.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.11...@dfx.swiss/react@2.0.0-beta.12) (2026-12-26)
+
+### Performance Improvements
+
+- **wallet), chore(ci:** make the full PR CI run finish well inside its time limit ([#408](https://github.com/DFXswiss/packages/issues/408)) ([f7264dc](https://github.com/DFXswiss/packages/commit/f7264dc05d9541e00868d617aa27f84c5b368383))
+
 # [2.0.0-beta.11](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.10...@dfx.swiss/react@2.0.0-beta.11) (2026-12-26)
 
 **Note:** Version bump only for package @dfx.swiss/react

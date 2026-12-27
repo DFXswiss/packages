@@ -2138,6 +2138,20 @@ try {
 }
 ```
 
+### Sign-in without a click
+
+`login()` asks the passkey only inside a user activation of the page and throws `user-activation-missing` without one.
+A page that starts the sign-in by itself, for example when it opens, asks for it explicitly:
+
+```typescript
+await auth.login(undefined, { withoutUserActivation: true });
+```
+
+The browser then decides alone whether its prompt needs a click. One that refuses rejects with `NotAllowedError`, the
+same error as for a prompt the user dismissed, so the page cannot tell the two apart and offers a button that calls
+`login()` again. Only the sign-in has this option: `register()` and the confirmations of a payment take none. It is
+the same for a PRF account and a password account.
+
 ### Passkey confirmation of a Spark send
 
 wallet-api's feature `transactionPasskeyConfirmation` (its only switch) confirms every transaction with the passkey: a
