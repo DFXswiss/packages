@@ -579,7 +579,8 @@ the Hub's merge conditions are not met; a head has one review record per
 review, so a new head with a second review record without a merge blocker
 clears that. Give the review records for the current
 head before asking a maintainer to approve held fork runs: with them the
-review rule is met.
+review rule is met. Whether a review stays valid at a new head is decided only by
+[the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
 
 #### Default CI budget
 
