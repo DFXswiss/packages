@@ -604,7 +604,8 @@ describe('develop-head-ci.yml', () => {
       },
       { EVENT: event },
     );
-  const post = (runs: object[], pure = 'true', statuses: object[] = [], parent = OTHER) =>
+  // own: the PR CI runs the head itself has when the step is about to write
+  const post = (runs: object[], pure = 'true', statuses: object[] = [], parent = OTHER, own = 0, fail: string[] = []) =>
     step(
       'develop-head-ci.yml',
       POST,
@@ -612,7 +613,9 @@ describe('develop-head-ci.yml', () => {
         get: {
           [`${API}/actions/workflows/pr.yaml/runs?head_sha=${OTHER}&per_page=100`]: { workflow_runs: runs },
           [`${API}/commits/${HEAD}/status?per_page=100`]: { statuses },
+          [`${API}/actions/workflows/pr.yaml/runs?head_sha=${HEAD}&per_page=1`]: { total_count: own },
         },
+        fail,
       },
       { CONTEXT: 'Lint, build and test', SHA: HEAD, PARENT: parent, PURE: pure },
     );
@@ -667,6 +670,20 @@ describe('develop-head-ci.yml', () => {
     expect(post([]).log).toEqual([DISPATCH]);
     expect(post([prCi({ event: 'pull_request' })]).log).toEqual([DISPATCH]);
     expect(post([], '', [], '').log).toEqual([DISPATCH]);
+  });
+
+  it('writes nothing over a run that a person started on the head after the first step looked', () => {
+    const pending = [{ context: 'Lint, build and test', state: 'pending', description: 'running', target_url: 'x' }];
+    // the result of the commit before, a failed proof, and the dispatch of a whole run
+    for (const [runs, pure] of [
+      [[prCi()], 'true'],
+      [[prCi()], ''],
+      [[], 'true'],
+    ] as const) {
+      expect(post([...runs], pure, pending, OTHER, 1)).toMatchObject({ code: 0, log: [] });
+      // GitHub does not say whether there is a run: no write, and a red run
+      expect(post([...runs], pure, pending, OTHER, 0, [`head_sha=${HEAD}`])).toMatchObject({ code: 1, log: [] });
+    }
   });
 
   it('posts a red status once and starts no second whole run of the push when the proof fails', () => {

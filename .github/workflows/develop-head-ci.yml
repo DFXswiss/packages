@@ -112,6 +112,17 @@ jobs:
           PURE: ${{ steps.proof.outputs.pure }}
         run: |
           set -euo pipefail
+          # A person may have started PR CI on this head since the first step looked. That run posts the status of the head
+          # itself, so this one must not write over it. Asked as the last thing before a write: GitHub lists a run before
+          # its job `start` gets a runner and posts, so a run that is not listed here posts after this write.
+          stop_for_own_run() {
+            local runs
+            runs=$(gh api "repos/$REPO/actions/workflows/pr.yaml/runs?head_sha=$SHA&per_page=1" --jq .total_count)
+            if [ "$runs" -gt 0 ]; then
+              echo "develop $SHA has a PR CI run of its own by now, which posts its result."
+              exit 0
+            fi
+          }
           if [ -n "$PARENT" ] && [ "$PURE" != true ]; then
             # the page with the button that starts the run; a link that changes would post the status on every schedule
             url="https://github.com/$REPO/actions/workflows/pr.yaml"
@@ -124,6 +135,7 @@ jobs:
                 --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.id) // empty | "\(.status) \(.conclusion) \(.html_url)"')
             fi
             if [ -z "$run" ]; then
+              stop_for_own_run
               echo "develop $SHA has no result of PR CI: dispatching a run."
               gh workflow run pr.yaml --repo "$REPO" --ref develop
               exit 0
@@ -141,5 +153,6 @@ jobs:
           have=$(gh api "repos/$REPO/commits/$SHA/status?per_page=100" \
             --jq '.statuses[] | select(.context == "Lint, build and test") | "\(.state) \(.target_url) \(.description)"')
           if [ "$have" = "$state $url $description" ]; then exit 0; fi
+          stop_for_own_run
           gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" -f context="$CONTEXT" \
             -f description="$description" -f target_url="$url" > /dev/null
