@@ -1514,6 +1514,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     if (row.status === 'prepared') {
       call.refusing = true;
       for (let attempt = 1; ; attempt++) {
+        // Checked again before every attempt, after the wait for a lost answer: a session that ended or belongs to
+        // another key ring meanwhile refuses nothing and keeps the record.
+        if (this.keys !== keys) return;
         try {
           await this.options.api.sparkRefuseSend(row.id, { code: 'user-declined' }, this.options.token);
           break;
@@ -1523,6 +1526,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
       }
     }
+    if (this.keys !== keys) return;
     await this.dropRecordIf(call.clientRequestId, unsigned);
   }
 
