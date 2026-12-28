@@ -3,6 +3,54 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.22...@dfx.swiss/wallet@2.0.0-beta.23) (2026-12-28)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.21...@dfx.swiss/wallet@2.0.0-beta.22) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.20...@dfx.swiss/wallet@2.0.0-beta.21) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.19...@dfx.swiss/wallet@2.0.0-beta.20) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.18...@dfx.swiss/wallet@2.0.0-beta.19) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.17...@dfx.swiss/wallet@2.0.0-beta.18) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.16...@dfx.swiss/wallet@2.0.0-beta.17) (2026-12-27)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.15...@dfx.swiss/wallet@2.0.0-beta.16) (2026-12-26)
+
+### Performance Improvements
+
+- **wallet), chore(ci:** make the full PR CI run finish well inside its time limit ([#408](https://github.com/DFXswiss/packages/issues/408)) ([f7264dc](https://github.com/DFXswiss/packages/commit/f7264dc05d9541e00868d617aa27f84c5b368383))
+
+# [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.14...@dfx.swiss/wallet@2.0.0-beta.15) (2026-12-26)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.13...@dfx.swiss/wallet@2.0.0-beta.14) (2026-12-26)
+
+### Features
+
+- **wallet:** let the sign-in start without a click when the caller asks for it ([#410](https://github.com/DFXswiss/packages/issues/410)) ([94366d2](https://github.com/DFXswiss/packages/commit/94366d2b32facf65ef4760c6d290163d1f4d32e7))
+
+# [2.0.0-beta.13](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.12...@dfx.swiss/wallet@2.0.0-beta.13) (2026-12-26)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [2.0.0-beta.12](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.11...@dfx.swiss/wallet@2.0.0-beta.12) (2026-12-26)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

@@ -14,7 +14,7 @@ import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../defin
 import { TfaLevel } from '../definitions/kyc';
 // Through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
 import { useAuth } from '../index';
-import type { SignMessage } from '../index';
+import type { AccountMergePreview, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
 
 describe('useAuth', () => {
   beforeEach(() => {
@@ -57,6 +57,39 @@ describe('useAuth', () => {
       data: { secret: 'mail-login-secret', code: '123456' },
       token: false,
     });
+  });
+
+  it('reads the config, requests a key pair challenge and signs in, each without an authentication token', async () => {
+    const config: InviteConfig = { invitation: true, pendingInvite: false, keyPairLogin: true };
+    const challenge: KeyPairChallenge = {
+      challenge: 'the-challenge',
+      message: 'DFX API key pair login\nchallenge: the-challenge',
+      expiry: '2027-01-01T00:05:00.000Z',
+    };
+    mockCall
+      .mockResolvedValueOnce(config)
+      .mockResolvedValueOnce(challenge)
+      .mockResolvedValueOnce({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await expect(auth.getInviteConfig()).resolves.toEqual(config);
+    await expect(auth.requestKeyPairChallenge('the-public-key')).resolves.toEqual(challenge);
+    await expect(auth.signInWithKeyPair('the-public-key', 'the-challenge', 'the-signature')).resolves.toEqual({
+      accessToken: 'access-token',
+    });
+    expect(mockCall.mock.calls).toEqual([
+      [{ url: 'auth/invite/config', method: 'GET', token: false }],
+      [{ url: 'auth/keyPair/challenge', method: 'POST', data: { publicKey: 'the-public-key' }, token: false }],
+      [
+        {
+          url: 'auth/keyPair',
+          method: 'POST',
+          data: { publicKey: 'the-public-key', challenge: 'the-challenge', signature: 'the-signature' },
+          token: false,
+        },
+      ],
+    ]);
   });
 
   it('returns the sign message for an address', async () => {
@@ -271,11 +304,12 @@ describe('useAuth', () => {
   });
 
   it('loads the merge preview without an authentication token and encodes the code', async () => {
-    const preview = {
+    const preview: AccountMergePreview = {
       status: AccountMergeStatus.OPEN,
       reason: AccountMergeReason.IBAN,
       addresses: ['0x12***1234'],
       accountMail: 'mast***@example.com',
+      loginKey: true,
     };
     mockCall.mockResolvedValue(preview);
 

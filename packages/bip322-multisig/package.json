@@ -1,7 +1,7 @@
 {
   "private": false,
   "name": "@dfx.swiss/bip322-multisig",
-  "version": "0.2.1",
+  "version": "0.2.2-beta.0",
   "description": "Build and sign BIP-322 simple signatures for Bitcoin P2WSH multisig wallets via PSBT",
   "license": "MIT",
   "repository": {
@@ -26,7 +26,7 @@
   "scripts": {
     "build": "tsc -b ./tsconfig.build.json",
     "clean": "rm -rf ./dist/ && rm -rf ./tsconfig.build.tsbuildinfo",
-    "test": "jest",
+    "test": "tsc -p tsconfig.test.json --noEmit --isolatedModules false && jest",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
     "format": "prettier --write src",

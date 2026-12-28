@@ -63,13 +63,12 @@ describe('the real repository', () => {
       expect([file, digest]).toEqual([file, expect.stringMatching(/^[0-9a-f]{16}$/)]);
     expect([...BRANCHES]).toEqual(['main', 'staging', 'develop']);
     expect(DEFAULT_BRANCH).toBe('develop');
-    expect(EXISTING_BRANCHES.has('staging')).toBe(false);
+    expect(EXISTING_BRANCHES.has('staging')).toBe(true);
   });
 
-  it('manual-only, disabled workflows and the missing staging branch start nothing automatically', () => {
+  it('manual-only and disabled workflows start nothing automatically', () => {
     const files = repoFiles();
     for (const [file, doc] of Object.entries(files)) {
-      expect([file, WORKFLOWS[file].staging]).toEqual([file, NONE]);
       if (!isManualOnly(doc) && !DISABLED.has(file)) continue;
       for (const branch of BRANCHES) expect([file, branch, WORKFLOWS[file][branch]]).toEqual([file, branch, NONE]);
     }
@@ -80,9 +79,10 @@ describe('the real repository', () => {
     expect(counts).toEqual({
       'auto-release-pr.yaml': 20,
       'develop-head-ci.yml': 16,
-      'main-from-develop.yml': 20,
       'pr.yaml': 20,
       'publish.yaml': 20,
+      'release-gate.yml': 0,
+      'release-source.yml': 0,
       'storybook.yml': 0,
     });
     for (const [file, samples] of Object.entries(MEASUREMENTS)) {
@@ -146,7 +146,7 @@ const FILES: Files = {
 const NO = { main: NONE, staging: NONE, develop: NONE };
 const CELLS = {
   'build.yml': { main: 'PR', staging: NONE, develop: 'push + PR + dispatch' },
-  'gate.yml': { main: 'PR', staging: NONE, develop: 'PR + CI run' },
+  'gate.yml': { main: 'PR', staging: 'PR', develop: 'PR + CI run' },
   'cron.yml': { main: NONE, staging: NONE, develop: 'schedule' },
   'hand.yaml': NO,
   'storybook.yml': NO,
@@ -171,7 +171,7 @@ const OPTS = {
 };
 const ROW: Record<string, string> = {
   build: '| [Build](../.github/workflows/build.yml) | PR | — | push + PR + dispatch | 01:00 |',
-  gate: '| [Gate](../.github/workflows/gate.yml) | PR | — | PR + CI run | 00:02 |',
+  gate: '| [Gate](../.github/workflows/gate.yml) | PR | PR | PR + CI run | 00:02 |',
   cron: '| [Cron](../.github/workflows/cron.yml) | — | — | schedule | 00:00 |',
   hand: '| [Hand](../.github/workflows/hand.yaml) | — | — | — | — |',
   story: '| [Storybook](../.github/workflows/storybook.yml) | — | — | — | 60:00 |',
@@ -356,7 +356,8 @@ describe('checkEntry and expectedLabels', () => {
     };
     const files = { 'x.yml': doc };
     expect(expectedLabels('x.yml', files, 'main')).toEqual(['PR']);
-    expect(expectedLabels('x.yml', files, 'staging')).toEqual([]);
+    expect(expectedLabels('x.yml', files, 'staging')).toEqual(['push', 'PR']);
+    expect(expectedLabels('x.yml', files, 'gone')).toEqual([]);
     expect(expectedLabels('x.yml', files, 'develop')).toEqual(['push', 'PR', 'schedule', 'CI run']);
     expect(expectedLabels('x.yml', { 'x.yml': { on: 'push', jobs: { a: {} } } }, 'main')).toEqual(['push']);
     expect(expectedLabels('x.yml', { 'x.yml': { on: ['workflow_dispatch'], jobs: { a: {} } } }, 'develop')).toEqual([]);
@@ -417,8 +418,8 @@ describe('checkEntry and expectedLabels', () => {
     const files = { 'fail.yml': fail };
     const failEntry = (cells: Partial<Entry>, f: Files = files) =>
       checkEntry('fail.yml', f, { ...NO, ...cells, digest: digestOf(f['fail.yml']) } as Entry, notStarting);
-    expect(failEntry({ main: 'push', develop: 'push + schedule' })).toEqual([]);
-    const errors = failEntry({ main: 'push + PR', develop: 'push + PR + schedule' });
+    expect(failEntry({ main: 'push', staging: 'push', develop: 'push + schedule' })).toEqual([]);
+    const errors = failEntry({ main: 'push + PR', staging: 'push', develop: 'push + PR + schedule' });
     has(errors, 'fail.yml main: the YAML gives "push", the cell "push + PR"');
     has(errors, 'fail.yml develop: the YAML gives "push + schedule"');
     expect(expectedLabels('fail.yml', files, 'main', notStarting)).toEqual(['push']);
@@ -426,14 +427,17 @@ describe('checkEntry and expectedLabels', () => {
     expect(expectedLabels('fail.yml', files, 'main')).toEqual(['push', 'PR']);
     expect(expectedLabels('other.yml', { 'other.yml': fail }, 'main', notStarting)).toEqual(['push', 'PR']);
     const stale = { 'fail.yml': { on: { push: null }, jobs: { g: {} } } };
-    has(failEntry({ main: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
+    has(failEntry({ main: 'push', staging: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
     has(check(md(), FILES, MEAS, { ...OPTS, liveSettings: ['gone.yml'] }), 'names gone.yml, which is no workflow');
   });
 
   it('rejects an event outside the rules and a dispatch the checker cannot read', () => {
     for (const event of ['release', 'pull_request_review', 'workflow_call', 'merge_group', 'repository_dispatch']) {
       const files = { 'x.yml': { on: { [event]: null, push: null }, jobs: { a: {} } } };
-      has(entry('x.yml', { ...NO, main: 'push', develop: 'push' }, files), `x.yml: event ${event} is not covered`);
+      has(
+        entry('x.yml', { ...NO, main: 'push', staging: 'push', develop: 'push' }, files),
+        `x.yml: event ${event} is not covered`,
+      );
     }
     const files = (run: string, extra: Partial<Doc> = {}) => ({
       ...FILES,

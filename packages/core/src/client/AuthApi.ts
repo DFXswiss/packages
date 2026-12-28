@@ -6,6 +6,8 @@ import {
   LnurlAuth,
   LnurlAuthStatus,
   MailLoginCode,
+  KeyPairChallenge,
+  InviteConfig,
   AccountMergePreview,
   AccountMergeConfirmation,
   CompanyChallenge,
@@ -141,6 +143,37 @@ export class AuthApi {
       url: AuthUrl.signInWithMailCode,
       method: 'POST',
       data: { secret, code },
+      token: false,
+    });
+  }
+
+  /** What the API offers before a sign-in, among it the key pair login (`keyPairLogin`); needs no login. */
+  async getInviteConfig(): Promise<InviteConfig> {
+    return this.http.request<InviteConfig>({ url: AuthUrl.inviteConfig, method: 'GET', token: false });
+  }
+
+  /**
+   * Requests a single-use challenge for an Ed25519 public key (32 bytes, base64url without padding).
+   * Sign its `message` and pass its `challenge` with the signature to `signInWithKeyPair`.
+   */
+  async requestKeyPairChallenge(publicKey: string): Promise<KeyPairChallenge> {
+    return this.http.request<KeyPairChallenge>({
+      url: AuthUrl.keyPairChallenge,
+      method: 'POST',
+      data: { publicKey },
+      token: false,
+    });
+  }
+
+  /**
+   * Signs in with the signature of a challenge (64 bytes, base64url without padding). The first login with a key opens
+   * a new account.
+   */
+  async signInWithKeyPair(publicKey: string, challenge: string, signature: string): Promise<SignIn> {
+    return this.http.request<SignIn>({
+      url: AuthUrl.keyPair,
+      method: 'POST',
+      data: { publicKey, challenge, signature },
       token: false,
     });
   }

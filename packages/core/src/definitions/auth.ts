@@ -6,6 +6,9 @@ export const AuthUrl = {
   signUp: 'auth/signUp',
   signInWithMail: 'auth/mail',
   signInWithMailCode: 'auth/mail/code',
+  keyPair: 'auth/keyPair',
+  keyPairChallenge: 'auth/keyPair/challenge',
+  inviteConfig: 'auth/invite/config',
   tfa: 'auth/2fa',
   lnurl: 'lnurla',
   lnurlStatus: 'lnurla/status',
@@ -16,6 +19,26 @@ export const AuthUrl = {
 
 export interface MailLoginCode {
   secret: string;
+}
+
+/** Single-use challenge of the login with an Ed25519 key pair, bound to the public key it was requested for. */
+export interface KeyPairChallenge {
+  /** Random value to send back with the signature. */
+  challenge: string;
+  /** The exact text to sign with the private key: its UTF-8 bytes, without a line feed at the end. */
+  message: string;
+  /** Time after which the challenge is no longer accepted (ISO date). */
+  expiry: string;
+}
+
+/** What the API offers before a sign-in: its invitation switches and the key pair login. */
+export interface InviteConfig {
+  /** Invitation links are on: a sign-in may name an invitation wallet. */
+  invitation: boolean;
+  /** Pending invites are on. */
+  pendingInvite: boolean;
+  /** The API offers the login with a key pair; an API without it leaves the field out. */
+  keyPairLogin?: boolean;
 }
 
 export interface SignMessage {
@@ -68,6 +91,8 @@ export interface AccountMergePreview {
   addresses?: string[];
   /** Masked mail of the account the addresses are added to, left out when there is none. */
   accountMail?: string;
+  /** Whether a login key (key pair login) of one of the two accounts opens the merged account afterwards. */
+  loginKey?: boolean;
 }
 
 export interface AccountMergeConfirmation {

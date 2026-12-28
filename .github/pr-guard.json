@@ -3,7 +3,7 @@
   "public_ci_on_github": true,
   "a38": {
     "enforce": ["develop"],
-    "exclude": ["main"],
+    "exclude": ["staging", "main"],
     "default": "enforce"
   },
   "one_review_authors": [
@@ -18,7 +18,7 @@
     "enabled": false,
     "workflows": [
       ".github/workflows/pr.yaml",
-      ".github/workflows/main-from-develop.yml"
+      ".github/workflows/release-source.yml"
     ]
   },
   "lifecycle": {
