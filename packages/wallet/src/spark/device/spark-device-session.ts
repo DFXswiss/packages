@@ -1584,7 +1584,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     progress('creating');
     let row: WalletSparkSend;
     try {
-      row = await this.creatingRequest(() => this.createSend(destination, intent, lookup && request.lookupId, call, keys));
+      row = await this.creatingRequest(() =>
+        this.createSend(destination, intent, lookup && request.lookupId, call, keys),
+      );
     } catch (error) {
       if (!call.cancelled()) throw error;
       row = await this.cancelledCreate(call, error);

@@ -35,6 +35,9 @@ const RINGS: [string, () => KeyRing][] = [
 ];
 /** The ring of the `describe.each` that runs. */
 let ring: () => KeyRing = RINGS[0][1];
+/** The mnemonic of the ring that runs, and the other ring (another wallet unlocked on the same session). */
+const mnemonicOf = (keys: () => KeyRing) => (keys === RINGS[0][1] ? PRF_MNEMONIC : KAT_MNEMONIC);
+const otherRing = () => (ring === RINGS[0][1] ? RINGS[1][1] : RINGS[0][1]);
 
 /** The send of `shape`, prepared with a package the device can sign. */
 const prepared = (shape = SEND_1, change: Partial<WalletSparkSend> = {}) =>
@@ -77,7 +80,13 @@ async function start(session: Partial<SparkDeviceSessionOptions> = {}) {
   const keys = ring();
   const identity = bytesToHex(keys.sparkIdentity().publicKey);
   const signers = fakeSigners(identity);
-  const loader = { load: jest.fn(async () => ({ defaultExternalSigners: (): SdkExternalSigners => signers })) };
+  const otherSigners = fakeSigners(bytesToHex(otherRing()().sparkIdentity().publicKey));
+  const own = mnemonicOf(ring);
+  const loader = {
+    load: jest.fn(async () => ({
+      defaultExternalSigners: (mnemonic: string): SdkExternalSigners => (mnemonic === own ? signers : otherSigners),
+    })),
+  };
   const records = createDefaultKeyValueStore();
   const harness = await startSession({ keys, session: { loader, sendRecords: records, ...session } });
   expect(harness.session.sessionState).toEqual({ status: 'running', attempt: 0 });
@@ -736,8 +745,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
         expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
 
         // Another wallet is unlocked while the refusal of the cancelled send is still on its way.
-        const other = RINGS.map(([, keys]) => keys).find((keys) => keys !== ring) as () => KeyRing;
-        await h.reconnect(other());
+        await h.reconnect(otherRing()());
         expect(h.session.sessionState).toMatchObject({ status: 'running' });
         refusal.resolve({ ...requested(), status: 'refused' });
         await flush();
