@@ -2,7 +2,7 @@
 # Commits that publish.yaml pushes with GITHUB_TOKEN start no push run. There are two kinds:
 # - The beta release commit (`Publish`), which every push to develop that changes a package gets. It changes only versions
 #   and changelogs of the commit before it, whose push run ran every light check, and a second whole run would take the
-#   push to develop over the default CI budget of 600 seconds (CONTRIBUTING.md, "Default CI budget"). So this workflow
+#   push to develop over the CI budget of the A38 method (CONTRIBUTING.md, "Default CI budget"). So this workflow
 #   proves with scripts/version-commit.mjs that the commit holds nothing else and that its manifests and lock file agree,
 #   and posts the result of that push run on it as the commit status `Lint, build and test`: pending while the run is on,
 #   then its result. When the proof fails, the status is red and asks for a whole run by hand: started from here it would

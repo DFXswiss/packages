@@ -1,6 +1,6 @@
-// The default CI budget per branch (CONTRIBUTING.md, "Default CI budget"): all automatic CI that one push to a branch
-// or one pull request update starts, its automatic follow-ups included, runs at most BUDGET_SECONDS of job time. Jobs
-// count with their whole run time, parallel ones added, queue time not. A chain names every run one change starts; the
+// The CI budget of the A38 method (CONTRIBUTING.md, "Default CI budget") per branch, as this test counts it: the job
+// time of a chain, automatic follow-ups included, against BUDGET_SECONDS. Jobs count with their whole run time,
+// parallel ones added, queue time not. A chain names every run one change starts; the
 // workflows that start on the change are read from the YAML (./check, expectedLabels), so a new or changed trigger
 // fails ./budget.test.ts until its chain and bound are reviewed here.
 //

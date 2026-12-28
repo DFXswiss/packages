@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runner-seconds of one CI event (CONTRIBUTING.md, "Default CI budget"): the automatic runs that one push to develop
-// or main, or one update of a pull request into them, starts, with every automatic follow-up. It lives next to its
+// Counts the runner-seconds of one CI event for the budget of the A38 method (CONTRIBUTING.md, "Default CI budget"):
+// its automatic runs with every automatic follow-up. It lives next to its
 // test (./runner-seconds.test.ts), so PR CI runs that test whenever it changes.
 //
 // The count follows the jobs of each run's first attempt, as `gh api --paginate --slurp
