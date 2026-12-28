@@ -162,8 +162,8 @@ export interface SparkSendApprovalOptions {
   onPrompt?: (state: 'open' | 'closed') => void;
   /**
    * Called once, synchronously in the confirming click ({@link SparkSendApproval.approve}), also while no passkey is
-   * asked. With a passkey it runs after `navigator.credentials.get` was called, so it never delays the prompt. For work
-   * that may run beside the passkey step; it must not throw.
+   * asked. With a passkey it runs after the attempt to open the prompt, so it never delays the prompt; it also runs when
+   * no prompt opens (the challenge has run out). For work that may run beside the passkey step; it must not throw.
    */
   onApprove?: () => void;
 }

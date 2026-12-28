@@ -1521,7 +1521,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         onPrompt: (state) => {
           if (state === 'open') progress('verifying', sendId);
         },
-        // After the prompt was opened, in the same click: the direct check overlaps with the passkey step.
+        // After the attempt to open the prompt, in the same click: the direct check overlaps with the passkey step.
         onApprove: startDirect,
       });
     };

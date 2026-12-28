@@ -1305,7 +1305,8 @@ of `SparkDeviceSession`, the app's `fetch`; this package makes no network call i
 rule 8 of wallet-api's REVIEW.md. The compact `plp` form names no id and is refused by the direct check.
 
 **When it runs.** `approval.approve()` opens the passkey prompt first and then, in the same click, starts the request,
-so both run at the same time and the request delays no prompt. An app that answers yes without `approve()` while no
+so both run at the same time and the request delays no prompt. When no prompt opens because its challenge has run out,
+the request still starts, and the send ends unsigned with `passkey-challenge-expired`. An app that answers yes without `approve()` while no
 passkey is asked gets the request right after its yes. Nothing is asked while the payment is only shown, or when the
 user declines it. The device takes the answer, and then checks the expiry of the invoice and the quote again, directly
 before it confirms a leaf swap and before it signs the package; no answer, a failure or another invoice ends the send
