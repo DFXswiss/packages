@@ -193,8 +193,8 @@ seed, and only as ciphertext (section "Imported seeds").
   `policy`. A `send()` or `receive()` call that is still running when the session is started for another key ring
   ends with `spark-session-not-running` instead of binding its send or receive to the other wallet (a send the user
   already cancelled ends with `spark-session-not-running` while it is still `requested`, or `spark-send-cancelled`
-  once it is `prepared`; in either case it is neither bound to the other key ring, nor refused, nor signed): a send
-  checks
+  once it is `prepared`; in either case it is not bound to the other key ring and nothing is signed, no refusal is
+  posted after the session ended, and one already sent is neither withdrawn nor sent again): a send checks
   the key ring again directly before the user's yes binds it (for a leaf swap and for a package) and directly before
   its package is signed, after every request in between, so neither a swap nor a package is signed by the signer of
   another key ring; after a pause
@@ -608,8 +608,8 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   marked signed always stays), so a send that stays open is listed decline-only. The call ends with
   `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except when the session
   ends meanwhile (below): then it ends with `spark-session-not-running` while the send is still `requested`, or with
-  `spark-send-cancelled` once it is `prepared`; in either case it is neither bound to the other key ring, nor refused,
-  nor signed.
+  `spark-send-cancelled` once it is `prepared`; in either case it is not bound to the other key ring and nothing is
+  signed.
 - **The races:**
   - cancelled before the send is created: nothing is created and no record is stored;
   - the create answer is still on its way: the send it names is closed as soon as it is prepared;
@@ -622,9 +622,11 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   - the preparation runs out: a cancelled send is waited for up to `SPARK_SEND_CANCEL_CLOSE_MS` (5 minutes) from the
     cancel, beyond `timeoutMs`; then the call ends with `spark-timeout` and the send stays open at wallet-api until it
     expires there, listed decline-only;
-  - the session ends (`disconnect`, or `connect` for another key ring): the call stops waiting and closes nothing,
-    because the device can no longer read the records of this wallet that would name a package it signed; the record
-    stays, and the next session lists the send as open (take it up or decline it);
+  - the session ends (`disconnect`, or `connect` for another key ring): the call stops waiting and posts no refusal
+    from then on, while the send is still `requested` or once it is `prepared` and before its refusal was sent, because
+    the device can no longer read the records of this wallet that would name a package it signed; a refusal already
+    sent is neither withdrawn nor sent again. The record stays, and the next session lists the send as open (take it
+    up or decline it) only when no refusal reached wallet-api;
   - wallet-api answers the send as signed (for example signed by an earlier call of its request id): it is never refused,
     only followed, and the call answers its result.
 - **A new `send` while the cancelled one is closing** starts at once. Only a send of the same payment meets the
