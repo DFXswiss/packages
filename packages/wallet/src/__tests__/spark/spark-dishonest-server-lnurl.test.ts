@@ -9,10 +9,16 @@
  * wallet-api is the party under suspicion: every answer is scripted by the test; the session, its checks and its
  * policy are the real ones.
  */
-import type { SparkWalletLnurlInvoice, WalletLnurlOffer, WalletSparkSend } from '@dfx.swiss/core';
-import { fetchSparkLnurlInvoice, fetchSparkLnurlPayRequest } from '../../index';
+import type {
+  SparkWalletLnurlInvoice,
+  WalletLnurlOffer,
+  WalletPaymentApproval,
+  WalletSparkSend,
+  WalletTransactionConfirmation,
+} from '@dfx.swiss/core';
+import { fetchSparkLnurlInvoice, fetchSparkLnurlPayRequest, PasskeyDeclinedError } from '../../index';
 import type { SparkDeviceSessionOptions } from '../../index';
-import { transferLeaf } from './fake-signers';
+import { apiError, transferLeaf } from './fake-signers';
 import {
   CALLBACK,
   encodeLnurl,
@@ -84,9 +90,11 @@ async function sendLookup(
   options: {
     lookup?: ReturnType<typeof lnurlLookup>;
     row?: WalletSparkSend;
-    decide?: () => boolean | Promise<boolean>;
+    decide?: (prepared: unknown, approval: WalletPaymentApproval) => boolean | 'renew' | Promise<boolean | 'renew'>;
     request?: Record<string, unknown>;
     session?: Partial<SparkDeviceSessionOptions>;
+    /** Scripts further answers of wallet-api before the send starts. */
+    script?: (api: Harness['api']) => void;
     /** Runs while wallet-api creates the send, before the user is asked. */
     onCreate?: () => void;
     /** wallet-api's answer to the confirmation of a leaf swap. */
@@ -102,6 +110,7 @@ async function sendLookup(
   });
   harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
   if (options.confirmed) harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
+  options.script?.(harness.api);
   const confirm = jest.fn(options.decide ?? (() => true));
   const state: { error?: unknown; result?: unknown } = {};
   void harness.session
@@ -600,6 +609,310 @@ describe('the direct check (D1)', () => {
     expect(get).not.toHaveBeenCalled();
     expect(INVOICE_EXPIRES_AT).toBeGreaterThan(QUOTE_EXPIRES_AT);
     await harness.session.disconnect();
+  });
+});
+
+// The direct check runs beside the passkey step: the confirming click starts it, and its result is required where it was
+// before (a leaf swap is confirmed, the package is signed). An unhandled rejection in any of these fails the test (Jest).
+describe('the direct check (D1) during the confirmation', () => {
+  const ASSERTION: WalletTransactionConfirmation = {
+    challengeId: 'c',
+    response: { id: 'c' } as unknown as WalletTransactionConfirmation['response'],
+  };
+  const FORGED = lnurlInvoice({ paymentHash: 'ef'.repeat(32) });
+
+  /** A promise the test settles. */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  }
+
+  /**
+   * A session whose passkey prompts and direct checks the test settles itself: the n-th prompt is `prompts[n]`, the
+   * n-th request of the direct check `checks[n]`. `order` names each in the order it started.
+   */
+  function controlled() {
+    const order: string[] = [];
+    const prompts: ReturnType<typeof deferred<WalletTransactionConfirmation>>[] = [];
+    const checks: ReturnType<typeof deferred<unknown>>[] = [];
+    const get = jest.fn((_url: string) => {
+      order.push('check');
+      checks.push(deferred<unknown>());
+      return checks[checks.length - 1].promise;
+    });
+    const confirmTransaction = jest.fn(async () => ({
+      expiresAt: NOW + 300_000,
+      confirm: () => {
+        order.push('prompt');
+        prompts.push(deferred<WalletTransactionConfirmation>());
+        return prompts[prompts.length - 1].promise;
+      },
+    }));
+    return { order, prompts, checks, get, session: { lnurlDirectCheck: { get }, confirmTransaction } };
+  }
+
+  const click = (_prepared: unknown, approval: WalletPaymentApproval) => {
+    approval.approve();
+    return true;
+  };
+  const genuine = { pr: lnurlInvoice() };
+  const waiting = (confirmedAt: string | null = null): WalletSparkSend => ({
+    ...lnurlSend(),
+    package: null,
+    signContext: null,
+    target: null,
+    swap: { sats: 8000, confirmedAt },
+  });
+  const swap = { row: waiting(), confirmed: waiting(new Date(NOW).toISOString()) };
+
+  const signed = (harness: Harness) => harness.signers.sparkSigner.prepareTransfer.mock.calls.length;
+
+  it('starts in the click, after the prompt was opened, and signs once both have answered', async () => {
+    const run = controlled();
+    let inClick: string[] = [];
+    const { harness } = await sendLookup({
+      session: run.session,
+      decide: (_prepared, approval) => {
+        expect(run.order).toEqual([]);
+        approval.approve();
+        // Read on the very next line, in the same tick: the prompt came first.
+        inClick = [...run.order];
+        return true;
+      },
+    });
+    expect(inClick).toEqual(['prompt', 'check']);
+    run.checks[0].resolve(genuine);
+    await flush();
+    // The check alone confirms and signs nothing: the passkey is still open.
+    expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+    expect(signed(harness)).toBe(0);
+    run.prompts[0].resolve(ASSERTION);
+    await flush();
+    expect(signed(harness)).toBe(1);
+    expect(run.get).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('starts in the click as well while no passkey is asked', async () => {
+    const run = controlled();
+    const started: number[] = [];
+    const { harness } = await sendLookup({
+      session: { lnurlDirectCheck: { get: run.get } },
+      decide: (_prepared, approval) => {
+        started.push(run.get.mock.calls.length);
+        approval.approve();
+        started.push(run.get.mock.calls.length);
+        return true;
+      },
+    });
+    expect(started).toEqual([0, 1]);
+    expect(signed(harness)).toBe(0);
+    run.checks[0].resolve(genuine);
+    await flush();
+    expect(signed(harness)).toBe(1);
+    expect(run.get).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it.each([
+    ['another invoice', (check: ReturnType<typeof deferred<unknown>>) => check.resolve({ pr: FORGED }), 'lnurl-direct'],
+    ['a failure', (check: ReturnType<typeof deferred<unknown>>) => check.reject(new TypeError('offline')), undefined],
+  ])('signs and swaps nothing on %s, answered while the passkey prompt is open', async (_name, settle, expected) => {
+    for (const row of [undefined, swap.row]) {
+      const run = controlled();
+      const { harness, state } = await sendLookup({ session: run.session, decide: click, row });
+      settle(run.checks[0]);
+      await flush();
+      expect(state.error).toBeUndefined();
+      run.prompts[0].resolve(ASSERTION);
+      await flush();
+      expect(mismatch(state.error)).toBe(expected);
+      expect(codeOf(state.error)).toBe(expected ? 'spark-lnurl-mismatch' : 'spark-lnurl-unreachable');
+      if (row) expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+      expect(signed(harness)).toBe(0);
+      expect(harness.api.sparkSignSend).not.toHaveBeenCalled();
+      expect(harness.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+      await harness.session.disconnect();
+    }
+  });
+
+  it('waits for an answer that is slower than the passkey, and then judges it', async () => {
+    for (const [pr, count] of [
+      [lnurlInvoice(), 1],
+      [FORGED, 0],
+    ] as const) {
+      const run = controlled();
+      const { harness, state } = await sendLookup({ session: run.session, decide: click });
+      run.prompts[0].resolve(ASSERTION);
+      await flush();
+      expect(signed(harness)).toBe(0);
+      run.checks[0].resolve({ pr });
+      await flush();
+      expect(signed(harness)).toBe(count);
+      expect(mismatch(state.error)).toBe(count ? undefined : 'lnurl-direct');
+      await harness.session.disconnect();
+    }
+  });
+
+  it('signs nothing on a genuine answer once the quote ran out while the passkey prompt was open', async () => {
+    const run = controlled();
+    const { harness, state } = await sendLookup({ session: run.session, decide: click, row: swap.row });
+    run.checks[0].resolve(genuine);
+    await flush();
+    jest.setSystemTime(QUOTE_EXPIRES_AT);
+    run.prompts[0].resolve(ASSERTION);
+    await flush();
+    expect(mismatch(state.error)).toBe('lnurl-expired');
+    expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+    expect(signed(harness)).toBe(0);
+    await harness.session.disconnect();
+  });
+
+  it('confirms a leaf swap only on the answer, and asks anew for the package that follows it', async () => {
+    for (const [pr, count] of [
+      [lnurlInvoice(), 1],
+      [FORGED, 0],
+    ] as const) {
+      const run = controlled();
+      const { harness, confirm, state } = await sendLookup({
+        ...swap,
+        session: run.session,
+        decide: click,
+        script: (api) => api.sparkSend.mockResolvedValue(lnurlSend()),
+      });
+      run.prompts[0].resolve(ASSERTION);
+      await flush();
+      expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+      run.checks[0].resolve(genuine);
+      await flush();
+      expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);
+      expect(run.get).toHaveBeenCalledTimes(1);
+      // The sync service stored the package: the answer before the swap does not count for it.
+      await jest.advanceTimersByTimeAsync(1_000);
+      await flush();
+      expect(run.get).toHaveBeenCalledTimes(2);
+      expect(signed(harness)).toBe(0);
+      run.checks[1].resolve({ pr });
+      await flush();
+      expect(signed(harness)).toBe(count);
+      expect(mismatch(state.error)).toBe(count ? undefined : 'lnurl-direct');
+      expect(confirm).toHaveBeenCalledTimes(1);
+      await harness.session.disconnect();
+    }
+  });
+
+  it('gives a renewed payment a check of its own: the one of the click before never counts for it', async () => {
+    const run = controlled();
+    const { harness, confirm, state } = await sendLookup({
+      session: run.session,
+      decide: click,
+      // The package ran out before the confirmation arrived: it is prepared, shown and confirmed again.
+      script: (api) => {
+        api.sparkConfirmSend.mockRejectedValueOnce(apiError('SparkRequestExpired', 410));
+        api.sparkRenewSend.mockResolvedValue(lnurlSend());
+      },
+    });
+    run.checks[0].resolve(genuine);
+    run.prompts[0].resolve(ASSERTION);
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(run.order).toEqual(['prompt', 'check', 'prompt', 'check']);
+    run.prompts[1].resolve(ASSERTION);
+    await flush();
+    expect(signed(harness)).toBe(0);
+    run.checks[1].resolve({ pr: FORGED });
+    await flush();
+    expect(mismatch(state.error)).toBe('lnurl-direct');
+    expect(signed(harness)).toBe(0);
+    await harness.session.disconnect();
+  });
+
+  it('asks anew when the user asked for a current package after the click', async () => {
+    const run = controlled();
+    let asked = 0;
+    const { harness } = await sendLookup({
+      session: { lnurlDirectCheck: { get: run.get } },
+      decide: (_prepared, approval) => {
+        approval.approve();
+        return ++asked === 1 ? 'renew' : true;
+      },
+      script: (api) => api.sparkRenewSend.mockResolvedValue(lnurlSend()),
+    });
+    expect(run.get).toHaveBeenCalledTimes(2);
+    // The dropped check may fail: nobody reads it any more.
+    run.checks[0].reject(new TypeError('offline'));
+    await flush();
+    expect(signed(harness)).toBe(0);
+    run.checks[1].resolve(genuine);
+    await flush();
+    expect(signed(harness)).toBe(1);
+    await harness.session.disconnect();
+  });
+
+  it('asks anew for a renewed package that needs no second question', async () => {
+    const run = controlled();
+    const later = new Date(NOW + 800_000).toISOString();
+    const { harness, confirm } = await sendLookup({
+      session: { lnurlDirectCheck: { get: run.get } },
+      decide: click,
+      script: (api) => {
+        // The package runs out on the way of its confirmation; the quote still holds.
+        api.sparkConfirmSend.mockImplementationOnce(async () => {
+          jest.setSystemTime(NOW + 600_000);
+          return lnurlSend();
+        });
+        api.sparkRenewSend.mockResolvedValue(lnurlSend(lnurlInvoice(), { expiresAt: later }));
+      },
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(run.get).toHaveBeenCalledTimes(2);
+    run.checks[0].resolve(genuine);
+    await flush();
+    expect(signed(harness)).toBe(0);
+    run.checks[1].resolve(genuine);
+    await flush();
+    expect(signed(harness)).toBe(1);
+    await harness.session.disconnect();
+  });
+
+  it('ends as declined when the passkey is cancelled while the check runs, whatever the check answers then', async () => {
+    for (const early of [true, false]) {
+      const run = controlled();
+      const { harness, state } = await sendLookup({ session: run.session, decide: click });
+      const declined = new PasskeyDeclinedError(new Error('NotAllowedError'));
+      if (early) run.checks[0].reject(new TypeError('offline'));
+      await flush();
+      run.prompts[0].reject(declined);
+      await flush();
+      expect(state.error).toBe(declined);
+      run.checks[0].reject(new TypeError('offline'));
+      await flush();
+      expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+      expect(signed(harness)).toBe(0);
+      expect(harness.api.sparkRefuseSend).toHaveBeenCalledWith('s-1', { code: 'user-declined' }, 'tok');
+      await harness.session.disconnect();
+    }
+  });
+
+  it('asks nothing without a click: not while the payment is shown, declined, or answered without the prompt', async () => {
+    for (const [answer, code] of [
+      [new Promise<boolean>(() => undefined), undefined],
+      [false, 'spark-send-declined'],
+      [true, 'passkey-not-started'],
+    ] as const) {
+      const run = controlled();
+      const { harness, confirm, state } = await sendLookup({ session: run.session, decide: () => answer });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(codeOf(state.error)).toBe(code);
+      expect(run.get).not.toHaveBeenCalled();
+      expect(signed(harness)).toBe(0);
+      await harness.session.disconnect();
+    }
   });
 });
 

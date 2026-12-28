@@ -258,10 +258,10 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
   /** Makes the request id of a send that is given none; default `crypto.randomUUID()`. */
   uuid?: () => string;
   /**
-   * The direct check of a scanned link (README "Scan to pay", owner decision D1): a send of an LNURL lookup asks, after
-   * the user's yes, before a confirmed leaf swap and again before the signature, the DFX API of the package's own list
-   * for `env` for the invoice of the scanned link itself (`scanned` of the send request), and signs only exactly that
-   * invoice. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
+   * The direct check of a scanned link (README "Scan to pay", owner decision D1): a send of an LNURL lookup asks the
+   * DFX API of the package's own list for `env` for the invoice of the scanned link itself (`scanned` of the send
+   * request), from the confirming click on (beside the passkey step), and signs only exactly that invoice: the answer
+   * is required before a leaf swap is confirmed and before the signature, and the package after a swap is asked for anew. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
    * is fetched from the callback of the scanned server's pay request (that host or another public one) with
    * `fetchSparkLnurlInvoice` and sent as `lnurlInvoice` (D2), which needs no
    * direct check. This package never makes the request: `get` is the app's (its `fetch`).
@@ -1408,9 +1408,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     const lookup = request.lookupId === undefined ? undefined : await this.lnurlCheck(request);
     // The direct check (D1) is required for every send of a lookup, whatever wallet-api names as its id: without the
     // app's `get` the device cannot ask the DFX API, and nothing is created, asked or signed.
-    if (lookup && !this.options.lnurlDirectCheck) {
+    const directCheck = this.options.lnurlDirectCheck;
+    if (lookup && !directCheck) {
       throw new SparkLnurlUnreachableError();
     }
+    const { scanned } = request;
+    /** One request of the direct check, for exactly this lookup, its invoice and the scanned text of this call. */
+    const askDirect =
+      lookup && directCheck
+        ? () => checkSparkLnurlDirect(lookup, scanned, directCheck, this.options.env ?? 'prd')
+        : undefined;
     const lnurl = fetched ?? lookup;
     const destination = lnurl ? lnurl.destination : parseSparkDestination(request.destination as string, this.network);
     // A send of a scanned destination pays only what the device reads in the scanned text itself, whatever wallet-api's
@@ -1447,6 +1454,30 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (lookup) checkSparkLnurlSend(lookup, row);
       if (lnurl) checkSparkLnurlStillValid(lnurl, this.now());
     };
+    /**
+     * The direct check (D1) that runs beside the confirmation of what is shown now, until {@link passDirect} takes it or
+     * a renewal drops it: it counts once, and never for another preparation.
+     */
+    let direct: Promise<void> | undefined;
+    /** Starts the direct check in the confirming click; nothing is relied on before {@link passDirect}. Never throws. */
+    const startDirect = () => {
+      if (!askDirect || direct) return;
+      direct = askDirect();
+      // The outcome is read in `passDirect`; a payment that ends before leaves no unhandled rejection.
+      direct.catch(() => undefined);
+    };
+    /**
+     * Requires the direct check (D1), directly before a leaf swap is confirmed or the package is signed: the DFX API
+     * itself answered exactly this invoice, and the invoice and the quote have not run out since. Takes the check the
+     * click started, or asks now when none runs (the package that follows a leaf swap).
+     */
+    const passDirect = async () => {
+      if (!lookup || !askDirect) return;
+      const asked = direct ?? askDirect();
+      direct = undefined;
+      await asked;
+      checkSparkLnurlStillValid(lookup, this.now());
+    };
     let signedTransfer = false;
     /** This call set the signed mark of the send (it alone can: `refuseSignedHere`), whether or not it then signed. */
     let markedHere = false;
@@ -1454,6 +1485,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     /** The amount and fee the user said yes to; only a package with exactly these is signed. */
     let confirmed: ConfirmedSend | undefined;
     const renew = async (): Promise<WalletSparkSend> => {
+      // What is prepared next gets a direct check of its own.
+      direct = undefined;
       // A send this device signed a package of (another call of the same request id, or a stored record) is never
       // renewed: it is only followed. This call ends as signed, and the send keeps its binding.
       if (await this.signedByDevice(row.id)) throw new SparkSendSignedError();
@@ -1488,6 +1521,8 @@ export class SparkDeviceSession implements SparkWalletSession {
         onPrompt: (state) => {
           if (state === 'open') progress('verifying', sendId);
         },
+        // After the prompt was opened, in the same click: the direct check overlaps with the passkey step.
+        onApprove: startDirect,
       });
     };
     /**
@@ -1590,16 +1625,8 @@ export class SparkDeviceSession implements SparkWalletSession {
           this.requireSameKeys(keys);
           // The direct check (D1) before the swap, not only before the package's signature: a leaf swap is confirmed,
           // and its sign requests answered, only for an invoice the DFX API itself answers. Otherwise a dishonest
-          // wallet-api gets the wallet's leaves swapped for a payment the device then refuses.
-          if (lookup && this.options.lnurlDirectCheck) {
-            await checkSparkLnurlDirect(
-              lookup,
-              request.scanned,
-              this.options.lnurlDirectCheck,
-              this.options.env ?? 'prd',
-            );
-            checkSparkLnurlStillValid(lookup, this.now());
-          }
+          // wallet-api gets the wallet's leaves swapped for a payment the device then refuses. It runs since the click.
+          await passDirect();
           const { amountSat, feeSat, swapSats } = offered;
           // A send this device signed a package of before is never confirmed again, whichever payment says yes.
           await this.refuseSignedSend(row.id);
@@ -1709,6 +1736,9 @@ export class SparkDeviceSession implements SparkWalletSession {
           // wallet-api takes the user's confirmation of this package before anything is signed: with the assertion
           // while it asks for the passkey (403 `TransactionConfirmationRequired` without one, 400
           // `TransactionConfirmationInvalid` for one that is not bound to exactly this send as it is prepared now).
+          // The direct check runs beside this request where no click started it: an app that answered yes without
+          // `approve()` while no passkey is asked, and a renewed package that needs no second question.
+          startDirect();
           try {
             // The send is signed as the device checked it above; the answer of the confirmation changes nothing of it.
             // (An answer that names another send ends it, refused.)
@@ -1732,16 +1762,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
         const { transfer, expected } = signable;
         // The direct check (D1): the DFX API itself must answer exactly this invoice of the lookup. (A lookup without the
-        // app's `get` was refused before the user was asked.) An invoice the device fetched itself needs none.
-        if (lookup && this.options.lnurlDirectCheck) {
-          await checkSparkLnurlDirect(
-            lookup,
-            request.scanned,
-            this.options.lnurlDirectCheck,
-            this.options.env ?? 'prd',
-          );
-          checkSparkLnurlStillValid(lookup, this.now());
-        }
+        // app's `get` was refused before the user was asked.) An invoice the device fetched itself needs none. The check
+        // of the click is taken here; the package that follows a confirmed leaf swap gets a new one.
+        await passDirect();
         progress('signing', row.id);
         this.requireRunning();
         // A send this session marked as signed meanwhile (another call of the same request id) is only refused here:
