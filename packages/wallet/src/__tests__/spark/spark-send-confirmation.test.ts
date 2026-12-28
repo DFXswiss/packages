@@ -287,6 +287,32 @@ describe('SparkSendApproval', () => {
     expect(prompt.mock.calls).toEqual([['open'], ['closed']]);
   });
 
+  it('tells the click once, after the prompt was opened, also without a passkey, and never after close()', async () => {
+    const steps: string[] = [];
+    const onApprove = () => void steps.push('approved');
+    const prepared = preparedOf();
+    prepared.confirm.mockImplementation(() => {
+      steps.push('prompt');
+      return Promise.resolve(CONFIRMATION);
+    });
+    const withPasskey = await SparkSendApproval.open(async () => prepared, SEND, { onApprove });
+    expect(steps).toEqual([]);
+    withPasskey.approve();
+    withPasskey.approve();
+    expect(steps).toEqual(['prompt', 'approved']);
+    withPasskey.close();
+
+    const without = await SparkSendApproval.open(undefined, SEND, { onApprove });
+    without.approve();
+    without.approve();
+    expect(steps).toEqual(['prompt', 'approved', 'approved']);
+
+    const closed = await SparkSendApproval.open(undefined, SEND, { onApprove });
+    closed.close();
+    closed.approve();
+    expect(steps).toHaveLength(3);
+  });
+
   it('refuses a yes without approve(), and opens nothing after close()', async () => {
     const prepared = preparedOf();
     const approval = await SparkSendApproval.open(
