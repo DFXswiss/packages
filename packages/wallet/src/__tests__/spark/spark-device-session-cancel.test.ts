@@ -1,0 +1,647 @@
+/**
+ * Cancel before the yes (README "Cancel before the yes"): the user leaves a send while it is checked, prepared or
+ * shown. `confirm` is not asked after the cancel, nothing is confirmed or signed, and the send is closed as
+ * `user-declined` as soon as wallet-api has prepared it (it refuses only a prepared send), with its record removed as
+ * for a declined send. Each race of the cancel has its test: the create answer still on its way, a lost answer, the
+ * preparation failing or running out, the session ending, and a new send of the same payment while the cancelled one
+ * is still closing. From the user's yes on a cancel has no effect.
+ */
+import type { WalletSparkSend } from '@dfx.swiss/core';
+import {
+  SPARK_REQUEST_POLL_MS,
+  SPARK_SEND_CANCEL_CLOSE_MS,
+  SPARK_SEND_CREATE_ATTEMPTS,
+  SparkSendCancelledError,
+  WalletError,
+} from '../../index';
+import type { SparkDeviceSessionOptions, SparkSendDecision, SparkSendOptions } from '../../index';
+import { bytesToHex } from '../../util/bytes';
+import { createDefaultKeyValueStore, type KeyValueStore } from '../../util/kv-store';
+import { apiError, katKeys, transferLeaf } from './fake-signers';
+import { flush, preparedSend, SEND_1, SEND_2, startSession, useFakeClock } from './session-harness';
+
+useFakeClock();
+
+const NAMESPACE = `spark-send-records:${bytesToHex(katKeys().sparkIdentity().publicKey)}`;
+
+/** The send of `shape`, prepared with a package the device can sign. */
+const prepared = (shape = SEND_1, change: Partial<WalletSparkSend> = {}) =>
+  preparedSend(shape, [transferLeaf('leaf-p')], change);
+
+/** The send of `shape` as wallet-api answers it while the sync service still prepares it. */
+function requested(shape = SEND_1): WalletSparkSend {
+  return {
+    ...prepared(shape),
+    status: 'requested',
+    package: null,
+    signContext: null,
+    amountSat: null,
+    feeSat: null,
+    target: null,
+    expiresAt: null,
+  };
+}
+
+const lost = () => apiError('Network error', 0);
+
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+async function tick(ms = SPARK_REQUEST_POLL_MS): Promise<void> {
+  await jest.advanceTimersByTimeAsync(ms);
+  await flush();
+}
+
+async function start(session: Partial<SparkDeviceSessionOptions> = {}) {
+  const records = createDefaultKeyValueStore();
+  const harness = await startSession({ session: { sendRecords: records, ...session } });
+  return { ...harness, records };
+}
+
+type Harness = Awaited<ReturnType<typeof start>>;
+type Confirm = jest.Mock<SparkSendDecision | Promise<SparkSendDecision>, unknown[]>;
+
+/** A confirm step that never answers, as a screen the user left. */
+const unanswered = (): Confirm => jest.fn(() => new Promise<SparkSendDecision>(() => undefined));
+
+/**
+ * Starts a send to `row`'s destination with its request id and a cancel the test switches on (`cancel.now`); the end
+ * of the call is in `ended`.
+ */
+function startSend(h: Harness, row: WalletSparkSend, confirm: Confirm = unanswered(), options: SparkSendOptions = {}) {
+  const cancel = { now: false };
+  const ended: { error?: unknown; result?: unknown; done: boolean } = { done: false };
+  void h.session
+    .send(
+      {
+        destination: row.destination,
+        scanned: row.destination,
+        amountSats: row.amountSats as number,
+        clientRequestId: row.clientRequestId as string,
+      },
+      confirm,
+      { cancelled: () => cancel.now, ...options },
+    )
+    .then(
+      (result) => Object.assign(ended, { result, done: true }),
+      (error: unknown) => Object.assign(ended, { error, done: true }),
+    );
+  return { cancel, confirm, ended };
+}
+
+const record = (records: KeyValueStore, id = SEND_1.clientRequestId) => records.get(NAMESPACE, id);
+
+function expectNothingSigned(h: Harness): void {
+  expect(h.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+  expect(h.api.sparkConfirmSend).not.toHaveBeenCalled();
+  expect(h.api.sparkSignSend).not.toHaveBeenCalled();
+}
+
+/** A send that is cancelled while wallet-api prepares it, and then prepared: its refusal is on its way. */
+async function cancelledThenPrepared(h: Harness, confirm?: Confirm) {
+  h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+  h.api.sparkSend.mockResolvedValue(requested());
+  const sent = startSend(h, requested(), confirm);
+  await flush();
+  sent.cancel.now = true;
+  await tick();
+  h.api.sparkSend.mockResolvedValue(prepared());
+  await tick();
+  return sent;
+}
+
+describe('SparkDeviceSession.send: a cancel while the send is prepared', () => {
+  it('closes the send as user-declined once it is prepared, never asks the user and removes its record', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const { cancel, confirm, ended } = startSend(h, requested());
+    await flush();
+    expect(await record(h.records)).toBeDefined();
+
+    cancel.now = true;
+    await tick();
+    // wallet-api refuses only a prepared send: nothing is sent while it is requested.
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    h.api.sparkSend.mockResolvedValue(prepared());
+    await tick();
+
+    expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+    expect(confirm).not.toHaveBeenCalled();
+    expectNothingSigned(h);
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it('asks a read that did not arrive again while it waits to close the send', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    h.api.sparkSend.mockRejectedValueOnce(lost()).mockResolvedValue(prepared());
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    await tick();
+    await tick();
+
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+  });
+
+  it('ends on any other failed read without a refusal, and removes the record', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    const refusal = apiError('Unauthorized', 401);
+    h.api.sparkSend.mockRejectedValue(refusal);
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    await tick();
+
+    expect(ended.error).toBe(refusal);
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it('creates and stores nothing when the cancel comes before the send is created', async () => {
+    const h = await start();
+    const { cancel, ended } = startSend(h, requested());
+    cancel.now = true;
+    await flush();
+
+    expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
+    expect((ended.error as SparkSendCancelledError).sendId).toBeUndefined();
+    expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeUndefined();
+  });
+});
+
+describe('SparkDeviceSession.send: a cancel while the create answer is still on its way', () => {
+  it.each([
+    ['still requested', () => requested()],
+    ['already prepared', () => prepared()],
+  ])('closes the send the answer names (%s) as soon as it is prepared', async (_label, answer) => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    h.api.sparkSend.mockResolvedValue(prepared());
+    const { cancel, confirm, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    created.resolve(answer());
+    await tick();
+
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+    expect(confirm).not.toHaveBeenCalled();
+    expectNothingSigned(h);
+  });
+
+  it('only follows a send that wallet-api answers as signed: it is never refused', async () => {
+    const h = await start();
+    const signed = { ...prepared(), status: 'signed', signedAt: new Date().toISOString() };
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    h.api.sparkSend.mockResolvedValue({ ...signed, status: 'published' });
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    created.resolve(signed);
+    await tick();
+
+    expect(ended.result).toMatchObject({ outcome: 'published' });
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('SparkDeviceSession.send: a cancel and a lost create answer', () => {
+  it('does not post again, finds the send the lost answer stored by its request id, and closes it', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    // The first read of the list is lost too, the second does not name the send yet, the third does.
+    h.api.sparkSends
+      .mockRejectedValueOnce(lost())
+      .mockResolvedValueOnce({ sends: [prepared(SEND_2)] })
+      .mockResolvedValue({ sends: [prepared()] });
+    const { cancel, confirm, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    created.reject(lost());
+    for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+
+    expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkSends).toHaveBeenCalledWith({}, 'tok');
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+    expect(confirm).not.toHaveBeenCalled();
+    expectNothingSigned(h);
+  });
+
+  it('ends cancelled without a refusal when no send was stored, and removes the record', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    const cause = lost();
+    created.reject(cause);
+    for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+
+    expect(h.api.sparkSends).toHaveBeenCalledTimes(SPARK_SEND_CREATE_ATTEMPTS);
+    expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
+    expect(ended.error).toMatchObject({ cause });
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it('does not post again when the cancel comes while it waits to repeat a lost answer', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockRejectedValueOnce(lost());
+    h.api.sparkSends.mockResolvedValue({ sends: [prepared()] });
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    for (let i = 0; i < 3; i++) await tick();
+
+    expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+  });
+
+  it('ends cancelled on a refusal of the create, which stored nothing', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    const cause = apiError('SparkRequestIdConflict', 409);
+    created.reject(cause);
+    await flush();
+
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', cause });
+    expect(h.api.sparkSends).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it('takes up no other send of the destination for a cancelled payment (409 SparkInvoiceSendOpen)', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    created.reject(Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: 's-other' }));
+    await flush();
+
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(h.api.sparkSend).not.toHaveBeenCalled();
+    expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('SparkDeviceSession.send: the preparation of a cancelled send fails or runs out', () => {
+  it.each(['failed', 'refused', 'expired'])(
+    'closes nothing more for a send that ended %s, never prepares it again, and removes the record',
+    async (status) => {
+      const h = await start();
+      h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+      h.api.sparkSend.mockResolvedValue({ ...requested(), status });
+      const { cancel, ended } = startSend(h, requested());
+      await flush();
+      cancel.now = true;
+      await tick();
+
+      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+      expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(await record(h.records)).toBeUndefined();
+    },
+  );
+
+  it('waits beyond the time of the preparation, and gives up after SPARK_SEND_CANCEL_CLOSE_MS', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const { cancel, ended } = startSend(h, requested(), unanswered(), { timeoutMs: 5_000 });
+    await flush();
+    cancel.now = true;
+    await tick(10_000);
+    // The preparation took longer than the send waits for a package: a cancelled send is still waited for.
+    expect(ended.done).toBe(false);
+
+    await tick(SPARK_SEND_CANCEL_CLOSE_MS);
+    expect(ended.error).toBeInstanceOf(WalletError);
+    expect(ended.error).toMatchObject({ code: 'spark-timeout' });
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeUndefined();
+  });
+});
+
+describe('SparkDeviceSession.send: the refusal of a cancelled send', () => {
+  it('asks a refusal whose answer was lost again', async () => {
+    const h = await start();
+    h.api.sparkRefuseSend.mockRejectedValueOnce(lost()).mockResolvedValue({ status: 'refused' });
+    const { ended } = await cancelledThenPrepared(h);
+    await tick();
+
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(2);
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it.each([
+    ['every answer is lost', lost, SPARK_SEND_CREATE_ATTEMPTS],
+    ['wallet-api refuses it (the send is no longer prepared)', () => apiError('SparkRequestClosed', 409), 1],
+  ])('gives up when %s, and still removes the record', async (_label, error, calls) => {
+    const h = await start();
+    h.api.sparkRefuseSend.mockImplementation(async () => {
+      throw error();
+    });
+    const { ended } = await cancelledThenPrepared(h);
+    for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(calls);
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(await record(h.records)).toBeUndefined();
+  });
+});
+
+describe('SparkDeviceSession.send: a cancel while the user is asked', () => {
+  it.each([
+    ['false', false],
+    ['renew', 'renew' as const],
+    ['true, after the cancel', true],
+  ])('closes the send whatever the answer (%s), signs and renews nothing', async (_label, answer) => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
+    let sent!: ReturnType<typeof startSend>;
+    // The screen answers its confirm step when the user cancels (`false`); a cancel that stands wins over any answer.
+    const confirm: Confirm = jest.fn(() => {
+      sent.cancel.now = true;
+      return answer;
+    });
+    sent = startSend(h, requested(), confirm);
+    await flush();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(sent.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+    expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+    expectNothingSigned(h);
+    expect(await record(h.records)).toBeUndefined();
+  });
+
+  it('does not ask the user when the cancel comes while the confirm step is made ready', async () => {
+    let sent!: ReturnType<typeof startSend>;
+    const h = await start({
+      // The passkey gate is asked for this send before the confirm step is offered; the cancel comes meanwhile.
+      confirmTransaction: async () => {
+        sent.cancel.now = true;
+        return undefined;
+      },
+    });
+    h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
+    sent = startSend(h, requested());
+    await flush();
+
+    expect(sent.confirm).not.toHaveBeenCalled();
+    expect(sent.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+    expectNothingSigned(h);
+  });
+
+  it('has no effect from the yes on: the send is confirmed, signed and followed', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
+    h.api.sparkSignSend.mockResolvedValue({ ...prepared(), status: 'published' });
+    let sent!: ReturnType<typeof startSend>;
+    const confirm: Confirm = jest.fn(() => true);
+    // The cancel comes right after the yes, while wallet-api takes the confirmation.
+    h.api.sparkConfirmSend.mockImplementation(async () => {
+      sent.cancel.now = true;
+      return prepared();
+    });
+    sent = startSend(h, requested(), confirm);
+    await flush();
+    await tick();
+
+    expect(sent.ended.result).toMatchObject({ outcome: 'published' });
+    expect(h.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('SparkDeviceSession.send: the session ends while a cancelled send waits to be closed', () => {
+  it('stops waiting and closes nothing: the records of the wallet are not readable any more', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    await tick();
+    await h.session.disconnect();
+    await tick();
+    const reads = h.api.sparkSend.mock.calls.length;
+    await tick(10_000);
+
+    expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+    expect(h.api.sparkSend.mock.calls.length).toBe(reads);
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    // The record stays: the next session lists the send as open, to take up or to decline.
+    expect(await record(h.records)).toBeDefined();
+  });
+
+  it('does not refuse a send prepared while the session ended', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const { cancel, ended } = startSend(h, requested());
+    await flush();
+    cancel.now = true;
+    await tick();
+    h.api.sparkSend.mockImplementation(async () => {
+      void h.session.disconnect();
+      return prepared();
+    });
+    await tick();
+
+    expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeDefined();
+  });
+});
+
+describe('SparkDeviceSession.send: a new send while the cancelled one is closing', () => {
+  it('of the same request id takes the send over while it is still prepared: the cancelled call closes nothing', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValue(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const first = startSend(h, requested());
+    await flush();
+    first.cancel.now = true;
+    await tick();
+
+    const second = startSend(h, requested());
+    await flush();
+    await tick();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+    h.api.sparkSend.mockResolvedValue(prepared());
+    await tick();
+    // The new call asks the user for the same send; the cancelled one refused nothing and kept the record.
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(await record(h.records)).toBeDefined();
+    expect(second.ended.done).toBe(false);
+  });
+
+  it('of the same request id waits for a refusal on its way, then answers the closed send', async () => {
+    const h = await start();
+    const refusal = deferred<WalletSparkSend>();
+    h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+    const first = await cancelledThenPrepared(h);
+    expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+
+    h.api.sparkCreateSend.mockResolvedValue({ ...requested(), status: 'refused' });
+    const second = startSend(h, requested());
+    await flush();
+    expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+
+    refusal.resolve({ ...requested(), status: 'refused' });
+    await flush();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(2);
+    expect(second.ended.result).toMatchObject({ outcome: 'refused', mayPayAgain: true });
+    expect(second.confirm).not.toHaveBeenCalled();
+  });
+
+  it('of the same request id leaves the record alone when the cancelled call is still creating', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    h.api.sparkCreateSend.mockReturnValueOnce(created.promise).mockResolvedValue(requested());
+    h.api.sparkSend.mockResolvedValue(requested());
+    const first = startSend(h, requested());
+    await flush();
+    first.cancel.now = true;
+    const second = startSend(h, requested());
+    await flush();
+
+    created.reject(lost());
+    for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(await record(h.records)).toBeDefined();
+    expect(second.ended.done).toBe(false);
+  });
+
+  it('of the same request id takes nothing over from a call that is not cancelled', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValue(prepared());
+    const first = startSend(h, requested());
+    await flush();
+    const second = startSend(h, requested());
+    await flush();
+
+    expect(first.confirm).toHaveBeenCalledTimes(1);
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(first.ended.done).toBe(false);
+  });
+
+  it('of the same destination takes the send over from a cancelled call whose create answer is on its way', async () => {
+    const h = await start();
+    const created = deferred<WalletSparkSend>();
+    const rows = new Map<string, WalletSparkSend>([[SEND_1.id, requested()]]);
+    h.api.sparkSend.mockImplementation(async (id: string) => rows.get(id));
+    h.api.sparkCreateSend
+      .mockReturnValueOnce(created.promise)
+      .mockRejectedValueOnce(Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: SEND_1.id }));
+    const first = startSend(h, requested());
+    await flush();
+    first.cancel.now = true;
+    // The new call learns of the send from wallet-api before the cancelled call has its answer: it matches by request id.
+    const second = startSend(h, requested(SEND_2));
+    await flush();
+    created.resolve(requested());
+    await tick();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+    rows.set(SEND_1.id, prepared());
+    await tick();
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+  });
+
+  it('of the same destination takes over the send another send holds (409 SparkInvoiceSendOpen) while it is still prepared', async () => {
+    const h = await start();
+    const rows = new Map<string, WalletSparkSend>([[SEND_1.id, requested()]]);
+    h.api.sparkSend.mockImplementation(async (id: string) => rows.get(id));
+    h.api.sparkCreateSend
+      .mockResolvedValueOnce(requested())
+      .mockRejectedValueOnce(Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: SEND_1.id }));
+    const first = startSend(h, requested());
+    await flush();
+    first.cancel.now = true;
+    await tick();
+
+    const second = startSend(h, requested(SEND_2));
+    await flush();
+    await tick();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+    rows.set(SEND_1.id, prepared());
+    await tick();
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(second.confirm.mock.calls[0][0]).toMatchObject({ id: SEND_1.id });
+    expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+  });
+
+  it('of the same destination waits for a refusal on its way, then posts again and gets a new send', async () => {
+    const h = await start();
+    const refusal = deferred<WalletSparkSend>();
+    h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+    const first = await cancelledThenPrepared(h);
+
+    h.api.sparkCreateSend
+      .mockRejectedValueOnce(Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: SEND_1.id }))
+      .mockResolvedValueOnce(prepared(SEND_2));
+    const second = startSend(h, requested(SEND_2));
+    await flush();
+    expect(second.confirm).not.toHaveBeenCalled();
+
+    refusal.resolve({ ...requested(), status: 'refused' });
+    await flush();
+    expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+    expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(3);
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(second.confirm.mock.calls[0][0]).toMatchObject({ id: SEND_2.id });
+    expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+  });
+
+  it('that wallet-api answers with a send of its own starts at once and is not held by the cancelled one', async () => {
+    const h = await start();
+    h.api.sparkCreateSend.mockResolvedValueOnce(requested()).mockResolvedValueOnce(prepared(SEND_2));
+    h.api.sparkSend.mockResolvedValue(requested());
+    const first = startSend(h, requested());
+    await flush();
+    first.cancel.now = true;
+    await tick();
+
+    const second = startSend(h, requested(SEND_2));
+    await flush();
+    expect(second.confirm).toHaveBeenCalledTimes(1);
+    expect(first.ended.done).toBe(false);
+  });
+});

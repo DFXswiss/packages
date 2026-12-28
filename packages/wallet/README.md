@@ -590,6 +590,49 @@ if (!result.final) await spark.followSend(result.send.id); // `unknown` and `pen
 await spark.disconnect();
 ```
 
+### Cancel before the yes
+
+An app starts preparing a payment right after the scan, so the user may leave while the send is still checked or
+prepared. `send(request, confirm, { cancelled })` takes the user's cancel as a function the session asks at every step
+until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx.swiss/react` passes it for
+`cancelSend()` and for the unmount).
+
+- **What a cancel does:** once `cancelled()` answers `true`, `confirm` is not asked (a confirm step being made ready is
+  not offered; one that is asking counts as answered `false`, whatever it answers), nothing is confirmed at wallet-api
+  and nothing is signed. The call only closes its send: wallet-api refuses only a prepared send (`POST send/:id/refusal`;
+  `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
+  it as `user-declined` as soon as it is `prepared`. Its record on the device is removed as for a declined send (a record
+  marked signed always stays), so a send that stays open is listed decline-only. The call ends with
+  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created).
+- **The races:**
+  - cancelled before the send is created: nothing is created and no record is stored;
+  - the create answer is still on its way: the send it names is closed as soon as it is prepared;
+  - a lost create answer: the request is not posted again; the send the lost answer may have stored is looked up by its
+    request id in `GET sends` (`SPARK_SEND_CREATE_ATTEMPTS` reads, one second apart) and closed; no send there, or any
+    other refusal of the create: nothing was stored, the call ends;
+  - a lost read while it waits, and a lost answer of the refusal: asked again (the refusal
+    `SPARK_SEND_CREATE_ATTEMPTS` times); any other refusal ends the closing, the record goes all the same;
+  - the preparation fails, or the send is refused or expires meanwhile: it is closed already and never renewed;
+  - the preparation runs out: a cancelled send is waited for up to `SPARK_SEND_CANCEL_CLOSE_MS` (5 minutes) from the
+    cancel, beyond `timeoutMs`; then the call ends with `spark-timeout` and the send stays open at wallet-api until it
+    expires there, listed decline-only;
+  - the session ends (`disconnect`, or `connect` for another key ring): the call stops waiting and closes nothing,
+    because the device can no longer read the records of this wallet that would name a package it signed; the record
+    stays, and the next session lists the send as open (take it up or decline it);
+  - wallet-api answers the send as signed (for example signed by an earlier call of its request id): it is never refused,
+    only followed, and the call answers its result.
+- **A new `send` while the cancelled one is closing** starts at once. Only a send of the same payment meets the
+  cancelled one: the same request id (`resumeSend`, `retrySend`), or the same invoice, which wallet-api answers with 409
+  `SparkInvoiceSendOpen` naming the cancelled send. While that send still waits to be prepared, the new call takes it
+  over: the cancelled call ends without refusing it and leaves its binding and its record, and the new call prepares,
+  checks and confirms it like any send it takes up. Once its refusal is on its way, the new call waits for that one
+  request; the invoice is free then, and the new call posts again and gets a send of its own (for the same request id:
+  wallet-api answers the closed send, which ends `refused`, `mayPayAgain`). Any other send never waits for a cancelled
+  one.
+- **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
+  followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
+  signed, or may have signed, is never refused, only followed.
+
 ### Claim signature rule
 
 Owner decision of 2026-12-14, binding: **the device signs only the claim message it built itself, and rejects
