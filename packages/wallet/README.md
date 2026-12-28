@@ -191,7 +191,10 @@ seed, and only as ciphertext (section "Imported seeds").
   that follows, which may be the one of another key ring (`connect(otherKeys)` on the same object): after a
   `disconnect`, a new `connect` or a pause, a sign request of an earlier `receive` or `send` job is refused with
   `policy`. A `send()` or `receive()` call that is still running when the session is started for another key ring
-  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet: a send checks
+  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet (a send the user
+  already cancelled ends with `spark-session-not-running` while it is still `requested`, or `spark-send-cancelled`
+  once it is `prepared`; in either case it is neither bound to the other key ring, nor refused, nor signed): a send
+  checks
   the key ring again directly before the user's yes binds it (for a leaf swap and for a package) and directly before
   its package is signed, after every request in between, so neither a swap nor a package is signed by the signer of
   another key ring; after a pause
@@ -603,7 +606,10 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
   it as `user-declined` as soon as it is `prepared`. Its record on the device is removed as for a declined send (a record
   marked signed always stays), so a send that stays open is listed decline-only. The call ends with
-  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created).
+  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except when the session
+  ends meanwhile (below): then it ends with `spark-session-not-running` while the send is still `requested`, or with
+  `spark-send-cancelled` once it is `prepared`; in either case it is neither bound to the other key ring, nor refused,
+  nor signed.
 - **The races:**
   - cancelled before the send is created: nothing is created and no record is stored;
   - the create answer is still on its way: the send it names is closed as soon as it is prepared;
