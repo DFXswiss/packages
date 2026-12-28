@@ -463,7 +463,7 @@ origin/develop`). Each entry must name an existing file with runtime
 
 ## A38
 
-This repository works by the A38 method, which is defined only in DFXswiss/agent:
+This repository works by the A38 method, which is defined only in DFXswiss/agent and is binding here:
 [docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md). This document keeps the local facts and
 deviations of this repository.
 
