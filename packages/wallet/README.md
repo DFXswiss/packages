@@ -1295,14 +1295,24 @@ nothing, and the prepared send is refused.
 **The direct check (owner decision D1 of 17.12.).** All of the above is checked against data that came through the
 sync service. A dishonest sync service can make an invoice of its own with the genuine amount and the description hash
 of the genuine metadata and put its payment hash into the offer: every check above passes. Only the direct check
-closes this: after the user's yes and before the signature the device asks the DFX API itself for the invoice of the
-scanned link (`GET <origin>/v1/lnurlp/cb/<id>?amount=<msat>&quote=<quote id>`, origin and id read from `scanned`, never
+closes this: from the user's confirming click on and before the signature the device asks the DFX API itself for the
+invoice of the scanned link (`GET <origin>/v1/lnurlp/cb/<id>?amount=<msat>&quote=<quote id>`, origin and id read from `scanned`, never
 from a server answer) and signs only exactly the invoice it gets (`lnurl-direct`). The host must be the DFX API of the
 session's `env` on this package's own list (`SPARK_LNURL_DIRECT_HOSTS`: `prd` `api.dfx.swiss`, `stg`
 `stg.api.dfx.swiss`, `dev` `dev.api.dfx.swiss`; https, default port; `loc` has none and takes the local hosts
 `SPARK_LNURL_LOCAL_HOSTS` over http or https, in `loc` only). The request is the app's: `lnurlDirectCheck: { get }`
 of `SparkDeviceSession`, the app's `fetch`; this package makes no network call itself. It is the second exception to
 rule 8 of wallet-api's REVIEW.md. The compact `plp` form names no id and is refused by the direct check.
+
+**When it runs.** `approval.approve()` opens the passkey prompt first and then, in the same click, starts the request,
+so both run at the same time and the request delays no prompt. When no prompt opens because its challenge has run out,
+the request still starts, and the send ends unsigned with `passkey-challenge-expired`. An app that answers yes without `approve()` while no
+passkey is asked gets the request right after its yes. Nothing is asked while the payment is only shown, or when the
+user declines it. The device takes the answer, and then checks the expiry of the invoice and the quote again, directly
+before it confirms a leaf swap and before it signs the package; no answer, a failure or another invoice ends the send
+there, unsigned. One request counts once, for the lookup, scanned text and invoice of this send: a renewed package gets
+a new one, and so does the package that follows a leaf swap (asked right before its signature). When the passkey is
+declined, an answer that still arrives is dropped.
 
 The direct check is required for every send of a lookup: without `get` the send ends with `spark-lnurl-unreachable`
 (`SparkLnurlUnreachableError`) before anything is created; with `get`, a request that gives no answer (offline, a
@@ -2190,10 +2200,13 @@ await spark.send(request, (prepared, approval) => {
   and the sats of a leaf swap, one per line. 403 `WalletFeatureDisabled` means no passkey is asked
   (`approval.passkeyRequired` false).
 - **The prompt starts in the click.** `approval.approve()` is synchronous: when it returns, `navigator.credentials.get`
-  has been called (`PasskeyCeremonies.assert`, which checks the page's user activation). A `true` without it while
-  `passkeyRequired` ends with `passkey-not-started`; a prompt that gives nothing with `PasskeyDeclinedError`. While the
-  confirm step is open the challenge is fetched again every 240 s (`SPARK_CONFIRMATION_REFRESH_MS`); a challenge lives
-  300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt.
+  has been called (`PasskeyCeremonies.assert`, which checks the page's user activation), unless the challenge has run
+  out: then no prompt opens and the send ends unsigned with `passkey-challenge-expired`. A `true` without the call
+  while `passkeyRequired` ends with `passkey-not-started`; a prompt that gives nothing with `PasskeyDeclinedError`.
+  While the confirm step is open the challenge is fetched again every 240 s (`SPARK_CONFIRMATION_REFRESH_MS`); a
+  challenge lives 300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link
+  the same call then starts the direct check ([Scan to pay](#scan-to-pay)), also when no prompt opens or no passkey is
+  asked: call it in every click.
 - **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
