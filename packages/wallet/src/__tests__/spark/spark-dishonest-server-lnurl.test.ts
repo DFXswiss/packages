@@ -18,7 +18,11 @@ import type {
 } from '@dfx.swiss/core';
 import { fetchSparkLnurlInvoice, fetchSparkLnurlPayRequest, PasskeyDeclinedError } from '../../index';
 import type { SparkDeviceSessionOptions } from '../../index';
-import { apiError, transferLeaf } from './fake-signers';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
+import type { SdkExternalSigners } from '../../spark/sdk-types';
+import { bytesToHex } from '../../util/bytes';
+import { apiError, fakeSigners, KAT_MNEMONIC, transferLeaf } from './fake-signers';
 import {
   CALLBACK,
   encodeLnurl,
@@ -93,6 +97,8 @@ async function sendLookup(
     decide?: (prepared: unknown, approval: WalletPaymentApproval) => boolean | 'renew' | Promise<boolean | 'renew'>;
     request?: Record<string, unknown>;
     session?: Partial<SparkDeviceSessionOptions>;
+    /** The key ring of the session; default the known-answer wallet. */
+    keys?: KeyRing;
     /** Scripts further answers of wallet-api before the send starts. */
     script?: (api: Harness['api']) => void;
     /** Runs while wallet-api creates the send, before the user is asked. */
@@ -101,7 +107,10 @@ async function sendLookup(
     confirmed?: WalletSparkSend;
   } = {},
 ): Promise<{ harness: Harness; confirm: jest.Mock; state: { error?: unknown; result?: unknown } }> {
-  const harness = await startSession({ session: options.session ?? { lnurlDirectCheck: { get: honestDfx() } } });
+  const harness = await startSession({
+    keys: options.keys,
+    session: options.session ?? { lnurlDirectCheck: { get: honestDfx() } },
+  });
   harness.api.lnurlLookup.mockResolvedValue(options.lookup ?? lnurlLookup());
   const row = options.row ?? lnurlSend();
   harness.api.sparkCreateSend.mockImplementation(async () => {
@@ -741,19 +750,29 @@ describe('the direct check (D1) during the confirmation', () => {
     }
   });
 
-  it('waits for an answer that is slower than the passkey, and then judges it', async () => {
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+  it.each([
+    ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+    ['a password session', () => KeyRing.fromMnemonic(KAT_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+  ])('with %s: waits for an answer that is slower than the passkey, and then judges it', async (_session, ring) => {
     for (const [pr, count] of [
       [lnurlInvoice(), 1],
       [FORGED, 0],
     ] as const) {
       const run = controlled();
-      const { harness, state } = await sendLookup({ session: run.session, decide: click });
+      const keys = ring();
+      const signers = fakeSigners(bytesToHex(keys.sparkIdentity().publicKey));
+      const loader = { load: jest.fn(async () => ({ defaultExternalSigners: (): SdkExternalSigners => signers })) };
+      const { harness, state } = await sendLookup({ keys, session: { ...run.session, loader }, decide: click });
+      // The click started the check while the passkey prompt is still open.
+      expect(run.order).toEqual(['prompt', 'check']);
       run.prompts[0].resolve(ASSERTION);
       await flush();
-      expect(signed(harness)).toBe(0);
+      expect(signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
       run.checks[0].resolve({ pr });
       await flush();
-      expect(signed(harness)).toBe(count);
+      expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(count);
       expect(mismatch(state.error)).toBe(count ? undefined : 'lnurl-direct');
       await harness.session.disconnect();
     }
