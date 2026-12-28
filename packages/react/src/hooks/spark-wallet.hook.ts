@@ -63,7 +63,14 @@ export interface SparkWalletInterface extends SparkWalletState {
    * `sending.passkeyRequired`, the passkey prompt is open when it returns.
    */
   confirmSend: () => void;
+  /** While `confirming`: the user declines; `sending` ends `failed` with `spark-send-declined` once it is closed. */
   declineSend: () => void;
+  /**
+   * The user cancels the send before their yes, while `checking`, `preparing` or `confirming`: `sending` is `idle` at
+   * once, nothing is confirmed or signed, and the session closes the send as `user-declined` as soon as wallet-api has
+   * prepared it. From `confirmSend` on it does nothing.
+   */
+  cancelSend: () => void;
   /** While `confirming`: asks for a current package; it is shown and confirmed again. */
   renewSend: () => void;
   /** Repeats a failed send as the same payment intent (same request id), so it is never stored twice. */
@@ -77,8 +84,9 @@ export interface SparkWalletInterface extends SparkWalletState {
  * The Spark wallet of a screen. `session` is the device's Spark session, any object of the shape
  * `SparkWalletSession` (`SparkDeviceSession` of `@dfx.swiss/wallet` is one): the app creates and connects it, and
  * this package neither imports that package nor the Breez SDK. While the component is mounted the hook follows the
- * session and keeps balance and payments current; when it unmounts it stops both and declines a send that still
- * waits for the user. The session itself is not disconnected: it belongs to the app.
+ * session and keeps balance and payments current; when it unmounts it stops both, declines a send that still waits
+ * for the user and cancels one the user has not said yes to (`cancelSend`). The session itself is not disconnected: it
+ * belongs to the app.
  *
  * To share one wallet state between screens, use `SparkWalletContextProvider` and `useSparkWalletContext`.
  */
@@ -126,6 +134,7 @@ export function useSparkWallet(
       declineOpenSend: store.declineOpenSend,
       confirmSend: store.confirmSend,
       declineSend: store.declineSend,
+      cancelSend: store.cancelSend,
       renewSend: store.renewSend,
       retrySend: store.retrySend,
       followSend: store.followSend,

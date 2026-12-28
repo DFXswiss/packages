@@ -252,6 +252,14 @@ export interface SparkWalletSendOptions {
   /** How long to follow the payment after the signature. */
   followTimeoutMs?: number;
   onProgress?: (progress: SparkWalletSendProgress) => void;
+  /**
+   * The user's cancel before their yes: asked at every step of the send until `confirm` answers `true`, and never
+   * after that. Once it answers `true`, `confirm` is not asked (or is answered `false` where it is asking), nothing
+   * is confirmed or signed, and the send is closed as `user-declined` as soon as wallet-api has prepared it; the
+   * call ends with the code `spark-send-cancelled`. From the user's yes on it is no longer asked, so a send that is
+   * signed or may be signed is only followed.
+   */
+  cancelled?: () => boolean;
 }
 
 /**

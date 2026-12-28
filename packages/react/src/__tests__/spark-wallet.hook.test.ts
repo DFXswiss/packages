@@ -88,6 +88,7 @@ describe('useSparkWallet', () => {
       'declineOpenSend',
       'confirmSend',
       'declineSend',
+      'cancelSend',
       'renewSend',
       'retrySend',
       'followSend',
