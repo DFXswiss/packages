@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.23...@dfx.swiss/wallet@2.0.0-beta.24) (2026-12-28)
+
+### Features
+
+- **wallet:** run the direct check of a scanned payment during the confirmation ([#435](https://github.com/DFXswiss/packages/issues/435)) ([e5e782e](https://github.com/DFXswiss/packages/commit/e5e782e9c5e8f55eab1320c487a4c80832da304e))
+
 # [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.22...@dfx.swiss/wallet@2.0.0-beta.23) (2026-12-28)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
