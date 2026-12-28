@@ -2200,11 +2200,13 @@ await spark.send(request, (prepared, approval) => {
   and the sats of a leaf swap, one per line. 403 `WalletFeatureDisabled` means no passkey is asked
   (`approval.passkeyRequired` false).
 - **The prompt starts in the click.** `approval.approve()` is synchronous: when it returns, `navigator.credentials.get`
-  has been called (`PasskeyCeremonies.assert`, which checks the page's user activation). A `true` without it while
-  `passkeyRequired` ends with `passkey-not-started`; a prompt that gives nothing with `PasskeyDeclinedError`. While the
-  confirm step is open the challenge is fetched again every 240 s (`SPARK_CONFIRMATION_REFRESH_MS`); a challenge lives
-  300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link the same call
-  then starts the direct check ([Scan to pay](#scan-to-pay)), also while no passkey is asked: call it in every click.
+  has been called (`PasskeyCeremonies.assert`, which checks the page's user activation), unless the challenge has run
+  out: then no prompt opens and the send ends unsigned with `passkey-challenge-expired`. A `true` without the call
+  while `passkeyRequired` ends with `passkey-not-started`; a prompt that gives nothing with `PasskeyDeclinedError`.
+  While the confirm step is open the challenge is fetched again every 240 s (`SPARK_CONFIRMATION_REFRESH_MS`); a
+  challenge lives 300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link
+  the same call then starts the direct check ([Scan to pay](#scan-to-pay)), also when no prompt opens or no passkey is
+  asked: call it in every click.
 - **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.

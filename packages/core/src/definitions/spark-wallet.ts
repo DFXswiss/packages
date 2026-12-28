@@ -212,9 +212,11 @@ export interface WalletPaymentApproval {
   /**
    * Call it synchronously in the handler of the confirming click, before the callback answers yes. While
    * `passkeyRequired` it opens the passkey prompt at once: `navigator.credentials.get` has been called when
-   * `approve()` returns. While it is not, it opens nothing; call it all the same: for a scanned payment link it also
-   * starts the device's own check of the invoice. Only the first call counts. A yes without it is refused
-   * (`passkey-not-started`) while `passkeyRequired`, because the prompt could no longer start inside the gesture.
+   * `approve()` returns, unless the challenge has run out: then no prompt opens and the send ends unsigned with
+   * `passkey-challenge-expired`. While `passkeyRequired` is false, it opens nothing; call it all the same: for a
+   * scanned payment link it also starts the device's own check of the invoice, whether or not a prompt opens. Only the
+   * first call counts. A yes without the call is refused (`passkey-not-started`) while `passkeyRequired`, because
+   * the prompt could no longer start inside the gesture.
    */
   approve(): void;
 }

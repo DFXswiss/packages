@@ -204,8 +204,10 @@ export class SparkSendApproval implements WalletPaymentApproval {
   }
 
   /**
-   * Synchronous, for the click handler: while the passkey is required, the prompt is open when this returns. The prompt
-   * comes first; only then `onApprove` is told of the click. Only the first call before `close()` counts.
+   * Synchronous, for the click handler: while the passkey is required and its challenge has not run out, the prompt is
+   * open when this returns. A challenge that has run out opens no prompt, and the send ends unsigned with
+   * `passkey-challenge-expired`. The attempt to open the prompt comes first; only then `onApprove` is told of the
+   * click, in both cases. Only the first call before `close()` counts.
    */
   approve(): void {
     if (this.approved || this.closed) return;
