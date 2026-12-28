@@ -1435,17 +1435,21 @@ export class SparkDeviceSession implements SparkWalletSession {
     options: SparkSendOptions = {},
   ): Promise<SparkSendResult> {
     this.requireRunning();
+    // The key ring of this call, taken before any await: waiting for a cancelled call below can take as long as its
+    // refusal, and a session started for another wallet meanwhile ends this call instead of lending it its ring.
+    const keys = this.keys;
     const id = request.clientRequestId;
     // A cancelled call of the same request id removes the record once it has closed its send, and a request taken up
     // again runs as that record: it is bound before that call is waited for.
     const cancelledSame = [...this.sendCalls].some((other) => other.clientRequestId === id && other.cancelled());
     const early = cancelledSame ? await this.boundRequest(request) : undefined;
     if (id !== undefined) await this.takeOverCancelled((other) => other.clientRequestId === id);
+    this.requireSameKeys(keys);
     await this.refuseSigned(request.clientRequestId);
     const call = this.sendCall(options);
     try {
       return await this.settled(
-        await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call),
+        await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys),
       );
     } finally {
       this.sendCalls.delete(call);
@@ -1545,9 +1549,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     ) => SparkSendDecision | Promise<SparkSendDecision>,
     options: SparkSendOptions,
     call: SendCall,
+    keys: KeyRing | undefined,
   ): Promise<SparkSendResult> {
     this.requireRunning();
-    const keys = this.keys;
+    this.requireSameKeys(keys);
     // A send of a scanned link: the device reads the lookup and checks its invoice itself before anything is created.
     // A send of an invoice the device fetched itself from a third-party server (D2): checked again here, before anything
     // is created, and handed to wallet-api as exactly that invoice.
@@ -1579,7 +1584,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     progress('creating');
     let row: WalletSparkSend;
     try {
-      row = await this.creatingRequest(() => this.createSend(destination, intent, lookup && request.lookupId, call));
+      row = await this.creatingRequest(() => this.createSend(destination, intent, lookup && request.lookupId, call, keys));
     } catch (error) {
       if (!call.cancelled()) throw error;
       row = await this.cancelledCreate(call, error);
@@ -2128,6 +2133,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     intent: SendIntent,
     lookupId: string | undefined,
     call: SendCall,
+    keys: KeyRing | undefined,
   ): Promise<WalletSparkSend> {
     const { api, token } = this.options;
     const text = destinationText(destination);
@@ -2169,6 +2175,8 @@ export class SparkDeviceSession implements SparkWalletSession {
             (other) => other.sendId === open.id || other.clientRequestId === open.clientRequestId,
             call,
           );
+          // Nothing is posted again, nor taken up, for a session started for another wallet during that wait.
+          this.requireSameKeys(keys);
           if (closed) {
             attempt--;
             continue;

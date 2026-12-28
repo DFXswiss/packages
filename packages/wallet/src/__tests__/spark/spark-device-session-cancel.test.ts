@@ -717,6 +717,38 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['the same request id', () => requested(), 1],
+      ['the same destination', () => requested(SEND_2), 2],
+    ])(
+      'of %s ends spark-session-not-running when the session is started for another key ring while it waits',
+      async (_name, row, creates) => {
+        const h = await start();
+        const refusal = deferred<WalletSparkSend>();
+        h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+        await cancelledThenPrepared(h);
+
+        h.api.sparkCreateSend
+          .mockRejectedValueOnce(Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: SEND_1.id }))
+          .mockResolvedValue(prepared(SEND_2));
+        const second = startSend(h, row());
+        await flush();
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
+
+        // Another wallet is unlocked while the refusal of the cancelled send is still on its way.
+        const other = RINGS.map(([, keys]) => keys).find((keys) => keys !== ring) as () => KeyRing;
+        await h.reconnect(other());
+        expect(h.session.sessionState).toMatchObject({ status: 'running' });
+        refusal.resolve({ ...requested(), status: 'refused' });
+        await flush();
+
+        expect(second.ended.error).toMatchObject({ code: 'spark-session-not-running' });
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
+        expect(second.confirm).not.toHaveBeenCalled();
+        expectNothingSigned(h);
+      },
+    );
+
     it('that wallet-api answers with a send of its own starts at once and is not held by the cancelled one', async () => {
       const h = await start();
       h.api.sparkCreateSend.mockResolvedValueOnce(requested()).mockResolvedValueOnce(prepared(SEND_2));
