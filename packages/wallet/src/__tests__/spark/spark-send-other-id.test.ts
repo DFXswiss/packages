@@ -129,7 +129,8 @@ describe.each([
       id === 's-2' ? Promise.resolve(S1()) : new Promise(() => undefined),
     );
     const state = await payment2(harness);
-    expect(harness.api.sparkSend).toHaveBeenCalledWith('s-2', 'tok');
+    const query = { waitSeconds: 20, knownStatus: 'requested' };
+    expect(harness.api.sparkSend).toHaveBeenCalledWith('s-2', 'tok', query, expect.anything());
     refused(harness, state);
     await harness.session.disconnect();
   });

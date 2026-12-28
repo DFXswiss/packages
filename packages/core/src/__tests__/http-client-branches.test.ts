@@ -152,6 +152,20 @@ describe('DfxHttpClient', () => {
     });
   });
 
+  it('hands a signal to the request and turns its abort into status 0', async () => {
+    const fetchFn: FetchMock = jest.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const controller = new AbortController();
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal });
+    expect(lastInit(fetchFn).signal).toBe(controller.signal);
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
   it('turns error responses into ApiException', async () => {
     const fetchFn: FetchMock = jest.fn();
     const http = client(fetchFn);

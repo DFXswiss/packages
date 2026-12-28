@@ -3585,6 +3585,19 @@ export interface WalletSparkSendLnurl {
   offer: WalletLnurlOffer;
 }
 
+/**
+ * `GET /wallet/spark/send/:id?waitSeconds=0..20&knownStatus=` (bearer): with both a long poll. wallet-api answers as soon
+ * as the status of the send is not `knownStatus` (at once when it differs already) or the send changes under the same
+ * status, otherwise after `waitSeconds` with the send unchanged. With one of them alone it answers at once; a value
+ * outside its range is refused with 400. A wallet-api before the long poll ignores both and answers at once.
+ */
+export interface WalletSparkSendQuery {
+  /** Whole seconds, 0 to 20. */
+  waitSeconds?: number;
+  /** The status of the send as the client last read it. */
+  knownStatus?: WalletSparkSendStatus | string;
+}
+
 /** `GET /wallet/spark/sends?open=` (bearer). */
 export interface WalletSparkSendsQuery {
   /** `true`: only the sends that are not final. Absent or `false`: also those that became final in the last 24 hours. */

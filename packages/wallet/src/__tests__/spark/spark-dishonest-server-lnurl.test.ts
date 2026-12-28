@@ -101,7 +101,10 @@ async function sendLookup(
     return row;
   });
   harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
-  if (options.confirmed) harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
+  if (options.confirmed) {
+    harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
+    harness.api.sparkSend.mockResolvedValue(options.confirmed);
+  }
   const confirm = jest.fn(options.decide ?? (() => true));
   const state: { error?: unknown; result?: unknown } = {};
   void harness.session

@@ -109,6 +109,7 @@ import {
   WalletSparkSend,
   WalletSparkSendConfirmRequest,
   WalletSparkSendConfirmationBeginResponse,
+  WalletSparkSendQuery,
   WalletSparkSendSignatureRequest,
   WalletSparkSends,
   WalletSparkSendsQuery,
@@ -860,8 +861,19 @@ export class WalletApi {
     );
   }
 
-  async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
-    return this.sessionCall({ url: WalletApiUrl.sparkSend(id), method: 'GET' }, token);
+  /**
+   * The send `id`. With `query` a long poll: wallet-api answers as soon as the send changes, otherwise after
+   * `waitSeconds` with the send unchanged; one without this support answers at once. `signal` ends the request.
+   */
+  async sparkSend(
+    id: string,
+    token?: string,
+    query: WalletSparkSendQuery = {},
+    signal?: AbortSignal,
+  ): Promise<WalletSparkSend> {
+    const { waitSeconds, knownStatus } = query;
+    const url = `${WalletApiUrl.sparkSend(id)}${Utils.buildQuery({ waitSeconds, knownStatus })}`;
+    return this.sessionCall({ url, method: 'GET', ...(signal ? { signal } : {}) }, token);
   }
 
   async sparkSignSend(id: string, request: WalletSparkSendSignatureRequest, token?: string): Promise<WalletSparkSend> {

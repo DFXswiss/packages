@@ -425,8 +425,9 @@ seed, and only as ciphertext (section "Imported seeds").
      nothing at wallet-api, so a lost answer is asked again, `SPARK_SEND_CREATE_ATTEMPTS` times). 410
      `SparkRequestExpired`: the send is renewed, and what is prepared then needs a new confirmation. Stage
      `swapping`: the sync service runs the swap as sign requests of the send (`prepareTransfer` with the `swap`
-     context, then the claim of the leaves that come back), and `send()` reads the send every second, for up to
-     `timeoutMs` (default `SPARK_SEND_PREPARE_TIMEOUT_MS`), until the package is stored or the send is final.
+     context, then the claim of the leaves that come back), and `send()` waits for the next status ("Waiting for the
+     next status" below), for up to `timeoutMs` (default `SPARK_SEND_PREPARE_TIMEOUT_MS`), until the package is stored
+     or the send is final.
   4. **The package** that follows is checked like every package (`checkSparkSend`, its sign context, its value) and
      signed **without a second question** when its amount and fee are the confirmed ones. Any other package is
      refused, not offered again: `SparkSwapChangedError` (code `spark-swap-changed`, with the confirmed and the new
@@ -521,8 +522,27 @@ seed, and only as ciphertext (section "Imported seeds").
 - **When nothing is renewed:** nothing is renewed once wallet-api holds a signature or may hold one
   (the answer of the signature was lost, or it answered 410 after the signature): such a send is only followed. An invoice whose send is already signed
   throws `SparkSendOpenError` with its `sendId`.
-- **Following:** after the signature `send` reads the send (`GET send/:id`, every second, up to
-  `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
+- **Waiting for the next status:** while a send is prepared, swapped or followed, the device reads it with a long poll,
+  `GET send/:id?waitSeconds=20&knownStatus=<status>` (`SPARK_SEND_WAIT_SECONDS`): wallet-api answers as soon as the send
+  changes, otherwise after `waitSeconds` with the send unchanged. The first read is made at once. The reads run beside
+  the loop of the sign requests and hold nothing of it up, and every answer passes the same checks as before.
+  - **A wallet-api without the long poll** ignores both values and answers at once. After an early answer that shows
+    nothing new the device pauses for a second (`SPARK_REQUEST_POLL_MS`), so it reads once per second. An early answer
+    that shows a change (`status` or `updatedAt`) is followed at once, but never twice in a row.
+  - **After a pause** the first wait is one second long: wallet-api ends a wait for a change that keeps the status (the
+    package that follows a leaf swap) only when the change comes during the wait.
+  - **Lost answers:** a read without an answer counts as lost after `SPARK_SEND_READ_TIMEOUT_MS` (30 s, longer than the
+    wait). During a leaf swap and while following it is asked again after a second; during the preparation it ends the
+    call with its error. An answer lost while the page was hidden or offline is always asked again.
+  - **The deadlines hold:** a wait ends a second before `timeoutMs` or `followTimeoutMs` is over, and a read or a pause
+    still running then ends with it.
+  - **Offline** ends a waiting read, and nothing is read until the page is online again. **A hidden page** leaves the
+    read running; when the page is shown again, a new read replaces it.
+  - **The session stops** (`disconnect`, a new `connect`, a lock): a `send()` that waits for its preparation or its swap
+    ends with `spark-session-not-running` and refuses nothing, so the next session lists the send as open. A signed send
+    is still followed, because following only reads.
+- **Following:** after the signature `send` waits for the end of the send (up to `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and
+  answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
   `refused`, `expired` (not paid, a new payment may be made); `unknown` (wallet-api could not tell whether the payment
   went out and settles it later: it must not be paid again); `pending` (signed, still on its way when the wait
   ended). `readSend(id)` reads a send, `followSend(id)` follows one to its end, both for example after a reload;

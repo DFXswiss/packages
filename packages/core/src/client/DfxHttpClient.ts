@@ -23,6 +23,8 @@ export interface RequestConfig {
   headers?: Record<string, string>;
   redirect?: RequestRedirect;
   specialHandling?: SpecialHandling;
+  /** Ends the request when it is aborted; the call then rejects like a lost answer (`ApiException` with status 0). */
+  signal?: AbortSignal;
 }
 
 export interface DfxHttpClientConfig {
@@ -78,10 +80,10 @@ export class DfxHttpClient {
 
     let response: Response;
     try {
-      response = await this.fetchFn(
-        config.url,
-        this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
-      );
+      response = await this.fetchFn(config.url, {
+        ...this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
+        ...(config.signal ? { signal: config.signal } : {}),
+      });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       throw new ApiException(0, `Network error: ${message}`);

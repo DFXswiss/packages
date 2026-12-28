@@ -85,6 +85,7 @@ import {
   SparkSendConfirmation,
   SparkSendMismatchError,
 } from './spark-send-check';
+import { isLostAnswer, SPARK_REQUEST_POLL_MS, SparkSendWait } from './spark-send-wait';
 import { SPARK_CLAIM_JOBS, SparkClaimRule } from './spark-claim-rule';
 import { sparkRenewalSighashes } from './spark-renewal';
 import { SparkHeldLeafRule } from './spark-held-leaf-rule';
@@ -128,8 +129,7 @@ export const SPARK_RECEIVE_FOLLOW_MS = 5_000;
 export const SPARK_RECEIVE_FOLLOW_GRACE_MS = 60_000;
 /** Time kept free before a sign request expires, for its answer to reach wallet-api. */
 export const SPARK_SIGN_ANSWER_MARGIN_MS = 2_000;
-/** Interval at which a receive or send request is read again while the sync service works on it. */
-export const SPARK_REQUEST_POLL_MS = 1_000;
+export { SPARK_REQUEST_POLL_MS };
 /** How long `receive` waits for the payment request. */
 export const SPARK_RECEIVE_TIMEOUT_MS = 60_000;
 /** How long `send` waits for the prepared package. */
@@ -701,11 +701,6 @@ function destinationText(destination: SparkDestination): string {
   return destination.kind === 'bolt11' ? destination.invoice : destination.address;
 }
 
-/** The answer never arrived (`ApiException` with status 0): wallet-api may or may not have done what was asked. */
-function isLostAnswer(error: unknown): boolean {
-  return (error as { statusCode?: unknown } | null)?.statusCode === 0;
-}
-
 /**
  * wallet-api did not take the body because it is too large (413, `SparkAnswerTooLarge`; a proxy in front of it
  * answers 413 without that code). It stored nothing, and the same bytes will never fit: posting them again is
@@ -785,6 +780,8 @@ export class SparkDeviceSession implements SparkWalletSession {
   private renewed = new Map<string, number>();
   /** Sign requests whose answer wallet-api refused as too large (413) and whose refusal has not arrived yet. */
   private readonly tooLarge = new Map<string, true>();
+  /** Ends the waits of the sends that are being prepared or swapped; called when the session stops. */
+  private readonly sendWaits = new Set<() => void>();
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
@@ -874,6 +871,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.keys = undefined;
+    this.endSendWaits();
     // The address belongs to the identity of these keys; the next `connect` reads it again.
     this.addressFailures = 0;
     if (this.address) {
@@ -1450,6 +1448,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     let signedTransfer = false;
     /** This call set the signed mark of the send (it alone can: `refuseSignedHere`), whether or not it then signed. */
     let markedHere = false;
+    /** The session stopped while this call waited for the sync service: the send is left as it stands. */
+    let stoppedWaiting = false;
     let renewals = 0;
     /** The amount and fee the user said yes to; only a package with exactly these is signed. */
     let confirmed: ConfirmedSend | undefined;
@@ -1528,6 +1528,16 @@ export class SparkDeviceSession implements SparkWalletSession {
         if (!isSwapRunning(row)) progress('preparing', row.id);
         const deadline = this.now() + (options.timeoutMs ?? SPARK_SEND_PREPARE_TIMEOUT_MS);
         let swapping = false;
+        // While the swap runs, a read that did not arrive is asked again: the swap goes on either way.
+        const waiting = this.sendWait(
+          sendId,
+          deadline,
+          () => swapping,
+          (stop) => {
+            this.sendWaits.add(stop);
+            return () => this.sendWaits.delete(stop);
+          },
+        );
         // Waits while the sync service prepares the send, and while it carries out the leaf swap the user confirmed
         // and stores the package that follows it.
         while (row.status === 'requested' || isSwapRunning(row)) {
@@ -1536,13 +1546,13 @@ export class SparkDeviceSession implements SparkWalletSession {
             progress('swapping', row.id);
           }
           if (this.now() >= deadline) throw new WalletError('spark-timeout', 'The send was not prepared in time');
-          await wait(SPARK_REQUEST_POLL_MS);
-          try {
-            row = same(await api.sparkSend(row.id, token));
-          } catch (error) {
-            // While the swap runs, a read that did not arrive is asked again: the swap goes on either way.
-            if (!swapping || !isLostAnswer(error)) throw error;
+          // Nothing is read once the session stopped, also not when it stopped while the send was being created.
+          const next = this.keys === keys ? await waiting.next(row) : undefined;
+          if (waiting.stopped || this.keys !== keys) {
+            stoppedWaiting = true;
+            throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
           }
+          if (next) row = same(next.answer);
         }
         if (row.status !== 'prepared') {
           // Signed before (this request id was taken up again): never signed twice, only followed.
@@ -1805,7 +1815,9 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
         this.unbind(row.id, markedHere);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
-        if (row.status === 'prepared') await this.refuseSend(row.id, error);
+        // Not one whose leaf swap ran when the session stopped: a stop is no decision about the payment, and the next
+        // session lists the send as open (take it up or decline it).
+        if (row.status === 'prepared' && !stoppedWaiting) await this.refuseSend(row.id, error);
       }
       throw error;
     }
@@ -2181,18 +2193,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     started?.();
     const deadline = this.now() + timeoutMs;
     let row = first;
+    // A read that did not arrive is asked again; any other error ends the follow. Following only reads and needs no
+    // session, so a stop of the session does not end it.
+    const waiting = this.sendWait(first.id, deadline, () => true);
     for (;;) {
       const result = sparkSendResult(row);
-      const waiting = result.outcome === 'pending' || (signedHere && result.outcome === 'open');
-      if (!waiting) return result;
+      const onItsWay = result.outcome === 'pending' || (signedHere && result.outcome === 'open');
+      if (!onItsWay) return result;
       if (this.now() >= deadline) return { ...result, outcome: 'pending' };
-      await wait(SPARK_REQUEST_POLL_MS);
-      try {
-        row = await this.options.api.sparkSend(row.id, this.options.token);
-      } catch (error) {
-        // A read that did not arrive is asked again; any other answer ends the follow.
-        if (!isLostAnswer(error)) throw error;
-      }
+      const next = await waiting.next(row);
+      if (next) row = next.answer;
     }
   }
 
@@ -2574,6 +2584,7 @@ export class SparkDeviceSession implements SparkWalletSession {
   private async stop(generation: number, error: SparkDeviceStopReason): Promise<void> {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    this.endSendWaits();
     await this.release();
     if (generation !== this.generation) return;
     this.setState({ status: 'stopped', attempt: 0, error });
@@ -2588,6 +2599,32 @@ export class SparkDeviceSession implements SparkWalletSession {
     if (this.keys !== keys) {
       throw new WalletError('spark-session-not-running', 'The Spark session was ended or started again meanwhile');
     }
+  }
+
+  /** The session stopped for good: nothing more is prepared for a yes on this device, so no send waits for it. */
+  private endSendWaits(): void {
+    for (const end of [...this.sendWaits]) end();
+  }
+
+  /**
+   * Waits for the next status of a send with the long poll of `GET send/:id` (README "Waiting for the next status").
+   * Its reads run beside the loop of the sign requests and hold nothing of it up.
+   */
+  private sendWait(
+    id: string,
+    deadline: number,
+    retryLost: () => boolean,
+    onStop?: (stop: () => void) => () => void,
+  ): SparkSendWait {
+    const { api, token } = this.options;
+    return new SparkSendWait({
+      read: async (query, signal) => api.sparkSend(id, token, query, signal),
+      deadline,
+      now: this.now,
+      environment: this.environment,
+      retryLost,
+      onStop,
+    });
   }
 
   /** Frees the signer and ends the session at wallet-api (best effort); also used when pausing. */
