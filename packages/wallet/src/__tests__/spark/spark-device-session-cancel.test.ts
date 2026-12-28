@@ -76,8 +76,13 @@ const unanswered = (): Confirm => jest.fn(() => new Promise<SparkSendDecision>((
  * Starts a send to `row`'s destination with its request id and a cancel the test switches on (`cancel.now`); the end
  * of the call is in `ended`.
  */
-function startSend(h: Harness, row: WalletSparkSend, confirm: Confirm = unanswered(), options: SparkSendOptions = {}) {
-  const cancel = { now: false };
+function startSend(
+  h: Harness,
+  row: WalletSparkSend,
+  confirm: Confirm = unanswered(),
+  options: SparkSendOptions = {},
+  cancel = { now: false },
+) {
   const ended: { error?: unknown; result?: unknown; done: boolean } = { done: false };
   void h.session
     .send(
@@ -387,13 +392,13 @@ describe('SparkDeviceSession.send: a cancel while the user is asked', () => {
   ])('closes the send whatever the answer (%s), signs and renews nothing', async (_label, answer) => {
     const h = await start();
     h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
-    let sent!: ReturnType<typeof startSend>;
+    const cancel = { now: false };
     // The screen answers its confirm step when the user cancels (`false`); a cancel that stands wins over any answer.
     const confirm: Confirm = jest.fn(() => {
-      sent.cancel.now = true;
+      cancel.now = true;
       return answer;
     });
-    sent = startSend(h, requested(), confirm);
+    const sent = startSend(h, requested(), confirm, {}, cancel);
     await flush();
 
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -405,16 +410,16 @@ describe('SparkDeviceSession.send: a cancel while the user is asked', () => {
   });
 
   it('does not ask the user when the cancel comes while the confirm step is made ready', async () => {
-    let sent!: ReturnType<typeof startSend>;
+    const cancel = { now: false };
     const h = await start({
       // The passkey gate is asked for this send before the confirm step is offered; the cancel comes meanwhile.
       confirmTransaction: async () => {
-        sent.cancel.now = true;
+        cancel.now = true;
         return undefined;
       },
     });
     h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
-    sent = startSend(h, requested());
+    const sent = startSend(h, requested(), unanswered(), {}, cancel);
     await flush();
 
     expect(sent.confirm).not.toHaveBeenCalled();
@@ -427,14 +432,14 @@ describe('SparkDeviceSession.send: a cancel while the user is asked', () => {
     const h = await start();
     h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
     h.api.sparkSignSend.mockResolvedValue({ ...prepared(), status: 'published' });
-    let sent!: ReturnType<typeof startSend>;
+    const cancel = { now: false };
     const confirm: Confirm = jest.fn(() => true);
     // The cancel comes right after the yes, while wallet-api takes the confirmation.
     h.api.sparkConfirmSend.mockImplementation(async () => {
-      sent.cancel.now = true;
+      cancel.now = true;
       return prepared();
     });
-    sent = startSend(h, requested(), confirm);
+    const sent = startSend(h, requested(), confirm, {}, cancel);
     await flush();
     await tick();
 

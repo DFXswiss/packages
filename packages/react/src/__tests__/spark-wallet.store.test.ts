@@ -549,7 +549,10 @@ describe('SparkWalletStore: send', () => {
 
     const sending = store.send(REQUEST);
     expect(store.getSnapshot().sending).toEqual({ stage: 'checking', request: REQUEST });
-    expect(session.send).toHaveBeenCalledWith(REQUEST, expect.any(Function), { onProgress: expect.any(Function) });
+    expect(session.send).toHaveBeenCalledWith(REQUEST, expect.any(Function), {
+      onProgress: expect.any(Function),
+      cancelled: expect.any(Function),
+    });
 
     driven.progress('creating');
     expect(store.getSnapshot().sending).toEqual({ stage: 'checking', request: REQUEST, clientRequestId: REQUEST_ID });
