@@ -7,6 +7,7 @@
  * is still closing. From the user's yes on a cancel has no effect.
  */
 import type { WalletSparkSend } from '@dfx.swiss/core';
+import { sparkSendRequestOfSend } from '@dfx.swiss/core';
 import {
   SPARK_REQUEST_POLL_MS,
   SPARK_SEND_CANCEL_CLOSE_MS,
@@ -584,6 +585,35 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(2);
       expect(second.ended.result).toMatchObject({ outcome: 'refused', mayPayAgain: true });
       expect(second.confirm).not.toHaveBeenCalled();
+    });
+
+    it('taken up from the list (no scanned text) waits for a refusal on its way, then answers the closed send', async () => {
+      const h = await start();
+      const refusal = deferred<WalletSparkSend>();
+      h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+      const first = await cancelledThenPrepared(h);
+      expect(await record(h)).toBeDefined();
+
+      h.api.sparkCreateSend.mockResolvedValue({ ...requested(), status: 'refused' });
+      const request = sparkSendRequestOfSend(prepared());
+      expect(request).toBeDefined();
+      expect(request).not.toHaveProperty('scanned');
+      const ended: { error?: unknown; result?: unknown } = {};
+      const confirm = unanswered();
+      void h.session.send(request as NonNullable<typeof request>, confirm).then(
+        (result) => Object.assign(ended, { result }),
+        (error: unknown) => Object.assign(ended, { error }),
+      );
+      await flush();
+
+      // The cancelled call removes the record once its refusal is through; the new call bound it before it waited.
+      refusal.resolve({ ...requested(), status: 'refused' });
+      await flush();
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(ended.error).toBeUndefined();
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(2);
+      expect(ended.result).toMatchObject({ outcome: 'refused', mayPayAgain: true });
+      expect(confirm).not.toHaveBeenCalled();
     });
 
     it('of the same request id leaves the record alone when the cancelled call is still creating', async () => {

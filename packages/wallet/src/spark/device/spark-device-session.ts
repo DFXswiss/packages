@@ -1421,7 +1421,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    * Cancel before the yes (`options.cancelled`, README "Cancel before the yes"): once it answers `true`, `confirm` is
    * not asked, nothing is confirmed or signed, and the call only closes its send: refused as `user-declined` as soon as
    * wallet-api has prepared it (waited for up to {@link SPARK_SEND_CANCEL_CLOSE_MS}, never prepared again), its record
-   * removed as for a declined send; it ends with {@link SparkSendCancelledError}. A `send` of the same request id, or
+   * removed as for a declined send; it ends with {@link SparkSendCancelledError} (other ends: README "Cancel before the
+   * yes", "The races"). A `send` of the same request id, or
    * of the same invoice, that starts meanwhile takes the send over while it still waits to be closed, and waits for the
    * refusal once that is on its way.
    */
@@ -1435,11 +1436,17 @@ export class SparkDeviceSession implements SparkWalletSession {
   ): Promise<SparkSendResult> {
     this.requireRunning();
     const id = request.clientRequestId;
+    // A cancelled call of the same request id removes the record once it has closed its send, and a request taken up
+    // again runs as that record: it is bound before that call is waited for.
+    const cancelledSame = [...this.sendCalls].some((other) => other.clientRequestId === id && other.cancelled());
+    const early = cancelledSame ? await this.boundRequest(request) : undefined;
     if (id !== undefined) await this.takeOverCancelled((other) => other.clientRequestId === id);
     await this.refuseSigned(request.clientRequestId);
     const call = this.sendCall(options);
     try {
-      return await this.settled(await this.sendBound(await this.boundRequest(request), confirm, options, call));
+      return await this.settled(
+        await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call),
+      );
     } finally {
       this.sendCalls.delete(call);
       call.end();

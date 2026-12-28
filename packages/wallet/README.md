@@ -606,10 +606,11 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
   it as `user-declined` as soon as it is `prepared`. Its record on the device is removed as for a declined send (a record
   marked signed always stays), so a send that stays open is listed decline-only. The call ends with
-  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except when the session
-  ends meanwhile (below): then it ends with `spark-session-not-running` while the send is still `requested`, or with
-  `spark-send-cancelled` once it is `prepared`; in either case it is not bound to the other key ring and nothing is
-  signed.
+  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except as the races below
+  name: a read that fails other than with a lost answer ends with that error, a preparation that runs out with
+  `spark-timeout`, and a session that ends meanwhile with `spark-session-not-running` while the send is still
+  `requested`, or with `spark-send-cancelled` once it is `prepared`; in either case it is not bound to the other key
+  ring and nothing is signed.
 - **The races:**
   - cancelled before the send is created: nothing is created and no record is stored;
   - the create answer is still on its way: the send it names is closed as soon as it is prepared;
