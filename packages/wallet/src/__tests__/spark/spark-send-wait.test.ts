@@ -11,9 +11,12 @@ import {
   SPARK_SEND_READ_TIMEOUT_MS,
   SPARK_SEND_WAIT_SECONDS,
 } from '../../index';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
 import { SparkSendWait } from '../../spark/device/spark-send-wait';
 import type { SparkSendWaitOptions } from '../../spark/device/spark-send-wait';
-import { apiError, transferLeaf } from './fake-signers';
+import { bytesToHex } from '../../util/bytes';
+import { apiError, fakeLoader, fakeModule, fakeSigners, katKeys, transferLeaf } from './fake-signers';
 import {
   CLAIM,
   flush,
@@ -303,9 +306,16 @@ describe('SparkSendWait: the page and the session', () => {
 });
 
 /** A running session with one send whose reads `api` answers; `first` is wallet-api's answer to `POST send`. */
-async function session(api: ReturnType<typeof server>, first: WalletSparkSend, decide?: () => boolean) {
+async function session(
+  api: ReturnType<typeof server>,
+  first: WalletSparkSend,
+  decide?: () => boolean,
+  keys: KeyRing = katKeys(),
+) {
   const env = page();
-  const harness = await startSession({ session: { environment: env } });
+  const signers = fakeSigners(bytesToHex(keys.sparkIdentity().publicKey));
+  const loader = fakeLoader(fakeModule(signers));
+  const harness = { ...(await startSession({ keys, session: { environment: env, loader } })), signers };
   harness.api.sparkSend.mockImplementation((_id: string, _token: string, query = {}, signal?: AbortSignal) =>
     api.read(query, signal as AbortSignal),
   );
@@ -317,32 +327,35 @@ async function session(api: ReturnType<typeof server>, first: WalletSparkSend, d
 const running = (change: Partial<WalletSparkSend> = {}) => swapSend(SEND_1, 1000, change, SWAP_CONFIRMED_AT);
 
 describe('SparkDeviceSession: waiting for the next status', () => {
-  it.each(['new' as const, 'old' as const])(
-    'prepares, signs and follows at a wallet-api with the %s route',
-    async (kind) => {
-      const api = server(kind, row('requested'));
-      const { harness, confirm, ended } = await session(api, row('requested'), () => true);
-      await advance(1_500);
-      expect(confirm).not.toHaveBeenCalled();
-      api.state.row = row('prepared');
-      await advance(500);
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
-      await advance(1_500);
-      api.state.row = row('published');
-      await advance(1_000);
-      expect(ended.result).toMatchObject({ outcome: 'published' });
-      expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-      expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
-      // The new route takes one read per status, the old one a read per second.
-      expect(api.reads.map(({ query }) => query.knownStatus)).toEqual(
-        kind === 'new'
-          ? ['requested', 'signed']
-          : ['requested', 'requested', 'requested', 'signed', 'signed', 'signed'],
-      );
-      await harness.session.disconnect();
-    },
-  );
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+  const prfKeys = () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' });
+  it.each([
+    ['a PRF session', 'new' as const, prfKeys],
+    ['a PRF session', 'old' as const, prfKeys],
+    ['a password session', 'new' as const, katKeys],
+    ['a password session', 'old' as const, katKeys],
+  ])('prepares, signs and follows with %s at a wallet-api with the %s route', async (_session, kind, ring) => {
+    const api = server(kind, row('requested'));
+    const { harness, confirm, ended } = await session(api, row('requested'), () => true, ring());
+    await advance(1_500);
+    expect(confirm).not.toHaveBeenCalled();
+    api.state.row = row('prepared');
+    await advance(500);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
+    await advance(1_500);
+    api.state.row = row('published');
+    await advance(1_000);
+    expect(ended.result).toMatchObject({ outcome: 'published' });
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
+    // The new route takes one read per status, the old one a read per second.
+    expect(api.reads.map(({ query }) => query.knownStatus)).toEqual(
+      kind === 'new' ? ['requested', 'signed'] : ['requested', 'requested', 'requested', 'signed', 'signed', 'signed'],
+    );
+    await harness.session.disconnect();
+  });
 
   it('gets the package that follows a leaf swap, although its status stays prepared', async () => {
     const api = server('new', running());
@@ -467,25 +480,37 @@ describe('SparkDeviceSession: waiting for the next status', () => {
   });
 
   it.each([
-    ['created', 'sparkCreateSend' as const, row('requested')],
-    ['confirmed for its leaf swap', 'sparkConfirmSend' as const, running()],
-  ])('reads and refuses nothing for a send that was being %s when wallet-api stopped', async (_label, call, answer) => {
-    const harness = await startSession();
-    let respond: (send: WalletSparkSend) => void = () => undefined;
-    harness.api[call].mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (respond = resolve)));
-    const { ended } = await harness.openSend([swapSend(SEND_1, 1000)], () => true);
-    expect(harness.api[call]).toHaveBeenCalledTimes(1);
-    harness.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
-    await harness.idle();
-    expect(harness.session.sessionState).toMatchObject({ status: 'stopped', error: 'unauthorized' });
-    expect(ended).toEqual({});
-    respond(answer);
-    await advance(5_000);
-    expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
-    expect(harness.api.sparkSend).not.toHaveBeenCalled();
-    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
-    await harness.session.disconnect();
-  });
+    ['created', 'requested', 'sparkCreateSend' as const, row('requested'), row('requested')],
+    ['created', 'prepared', 'sparkCreateSend' as const, row('prepared'), row('prepared')],
+    ['created', 'expired', 'sparkCreateSend' as const, row('expired'), row('expired')],
+    ['renewed', 'prepared', 'sparkRenewSend' as const, row('expired'), row('prepared')],
+    ['confirmed for its leaf swap', 'swapping', 'sparkConfirmSend' as const, swapSend(SEND_1, 1000), running()],
+    ['confirmed for its leaf swap', 'prepared', 'sparkConfirmSend' as const, swapSend(SEND_1, 1000), row('prepared')],
+    ['confirmed for its package', 'prepared', 'sparkConfirmSend' as const, row('prepared'), row('prepared')],
+  ])(
+    'ends a send that was being %s (answer: %s) when wallet-api stopped the session, and refuses nothing',
+    async (_label, _answer, call, first, answer) => {
+      const harness = await startSession();
+      let respond: (send: WalletSparkSend) => void = () => undefined;
+      harness.api[call].mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (respond = resolve)));
+      const { confirm, ended } = await harness.openSend([first], () => true);
+      expect(harness.api[call]).toHaveBeenCalledTimes(1);
+      const asked = confirm.mock.calls.length;
+      const renewals = harness.api.sparkRenewSend.mock.calls.length;
+      harness.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
+      await harness.idle();
+      expect(harness.session.sessionState).toMatchObject({ status: 'stopped', error: 'unauthorized' });
+      expect(ended).toEqual({});
+      respond(answer);
+      await advance(5_000);
+      expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+      expect(confirm).toHaveBeenCalledTimes(asked);
+      expect(harness.api.sparkRenewSend).toHaveBeenCalledTimes(renewals);
+      expect(harness.api.sparkSend).not.toHaveBeenCalled();
+      expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+      await harness.session.disconnect();
+    },
+  );
 
   it('follows a signed send to its end after the session stopped, and signs nothing more', async () => {
     const api = server('new', row('signed'));

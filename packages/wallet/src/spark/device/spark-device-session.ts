@@ -1455,6 +1455,12 @@ export class SparkDeviceSession implements SparkWalletSession {
     let markedHere = false;
     /** The session stopped while this call waited for the sync service: the send is left as it stands. */
     let stoppedWaiting = false;
+    /** Ends the call, and refuses nothing, when the session stopped while it waited or an answer was on its way. */
+    const endIfStopped = () => {
+      if (!stopped()) return;
+      stoppedWaiting = true;
+      throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
+    };
     let renewals = 0;
     /** The amount and fee the user said yes to; only a package with exactly these is signed. */
     let confirmed: ConfirmedSend | undefined;
@@ -1554,10 +1560,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           // Nothing is read once the session stopped, also not when it stopped while the send was being created, renewed
           // or confirmed.
           const next = stopped() ? undefined : await waiting.next(row);
-          if (stopped()) {
-            stoppedWaiting = true;
-            throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
-          }
+          endIfStopped();
           if (next) row = same(next.answer);
         }
         if (row.status !== 'prepared') {
@@ -1566,6 +1569,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id));
           // Expired before any signature: wallet-api prepares it again.
           if (row.status === 'expired') {
+            endIfStopped();
             row = await renew();
             continue;
           }
@@ -1573,6 +1577,9 @@ export class SparkDeviceSession implements SparkWalletSession {
           this.unbind(row.id);
           return sparkSendResult(row);
         }
+        // Created, renewed or confirmed as prepared at once, without a wait above: the user of a stopped session is not
+        // asked.
+        endIfStopped();
 
         if (awaitsSwapConfirmation(row)) {
           // The send needs a leaf swap first and has no package yet: the user confirms amount, fee and the swap, and
@@ -1738,6 +1745,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             row = await renew();
             continue;
           }
+          endIfStopped();
         }
 
         // Checked again: the user may have taken long enough for the package to run out.
