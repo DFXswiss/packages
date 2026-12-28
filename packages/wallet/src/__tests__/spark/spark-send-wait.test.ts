@@ -466,6 +466,27 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     expect(api.reads).toHaveLength(0);
   });
 
+  it.each([
+    ['created', 'sparkCreateSend' as const, row('requested')],
+    ['confirmed for its leaf swap', 'sparkConfirmSend' as const, running()],
+  ])('reads and refuses nothing for a send that was being %s when wallet-api stopped', async (_label, call, answer) => {
+    const harness = await startSession();
+    let respond: (send: WalletSparkSend) => void = () => undefined;
+    harness.api[call].mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (respond = resolve)));
+    const { ended } = await harness.openSend([swapSend(SEND_1, 1000)], () => true);
+    expect(harness.api[call]).toHaveBeenCalledTimes(1);
+    harness.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
+    await harness.idle();
+    expect(harness.session.sessionState).toMatchObject({ status: 'stopped', error: 'unauthorized' });
+    expect(ended).toEqual({});
+    respond(answer);
+    await advance(5_000);
+    expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+    expect(harness.api.sparkSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
   it('follows a signed send to its end after the session stopped, and signs nothing more', async () => {
     const api = server('new', row('signed'));
     const { harness, ended } = await session(api, row('prepared'), () => true);

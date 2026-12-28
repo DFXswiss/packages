@@ -782,6 +782,8 @@ export class SparkDeviceSession implements SparkWalletSession {
   private readonly tooLarge = new Map<string, true>();
   /** Ends the waits of the sends that are being prepared or swapped; called when the session stops. */
   private readonly sendWaits = new Set<() => void>();
+  /** Counts the stops of the session, so a send also notices one that came while none of its waits was running. */
+  private sendStops = 0;
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
@@ -1399,6 +1401,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   ): Promise<SparkSendResult> {
     this.requireRunning();
     const keys = this.keys;
+    const stops = this.sendStops;
+    /** The session stopped since this call started, whatever the call was waiting for then. */
+    const stopped = () => this.sendStops !== stops;
     // A send of a scanned link: the device reads the lookup and checks its invoice itself before anything is created.
     // A send of an invoice the device fetched itself from a third-party server (D2): checked again here, before anything
     // is created, and handed to wallet-api as exactly that invoice.
@@ -1546,9 +1551,10 @@ export class SparkDeviceSession implements SparkWalletSession {
             progress('swapping', row.id);
           }
           if (this.now() >= deadline) throw new WalletError('spark-timeout', 'The send was not prepared in time');
-          // Nothing is read once the session stopped, also not when it stopped while the send was being created.
-          const next = this.keys === keys ? await waiting.next(row) : undefined;
-          if (waiting.stopped || this.keys !== keys) {
+          // Nothing is read once the session stopped, also not when it stopped while the send was being created, renewed
+          // or confirmed.
+          const next = stopped() ? undefined : await waiting.next(row);
+          if (stopped()) {
             stoppedWaiting = true;
             throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
           }
@@ -2603,6 +2609,7 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /** The session stopped for good: nothing more is prepared for a yes on this device, so no send waits for it. */
   private endSendWaits(): void {
+    this.sendStops++;
     for (const end of [...this.sendWaits]) end();
   }
 
