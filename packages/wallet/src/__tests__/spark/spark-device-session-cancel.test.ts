@@ -1084,6 +1084,41 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
     });
 
+    it('of the same destination whose renewal fails together with another take-up closes the send once', async () => {
+      const h = await start();
+      const rows = new Map<string, WalletSparkSend>([[SEND_1.id, requested()]]);
+      h.api.sparkSend.mockImplementation(async (id: string) => rows.get(id));
+      const renewedA = deferred<WalletSparkSend>();
+      const renewedB = deferred<WalletSparkSend>();
+      h.api.sparkRenewSend.mockReturnValueOnce(renewedA.promise).mockReturnValueOnce(renewedB.promise);
+      h.api.sparkCreateSend
+        .mockResolvedValueOnce(requested())
+        .mockRejectedValueOnce(invoiceOpen(SEND_1.id))
+        .mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+      const first = startSend(h, requested());
+      await flush();
+      first.cancel.now = true;
+      rows.set(SEND_1.id, prepared());
+      const a = startSend(h, requested(SEND_2));
+      await flush();
+      const b = startSend(h, requested(SEND_3));
+      await flush();
+      expect(h.api.sparkRenewSend).toHaveBeenCalledTimes(2);
+
+      // Both renewals are refused in the same turn (e.g. a shared token refresh that fails for both).
+      const refusalA = apiError('SparkInvoiceExpired', 410);
+      const refusalB = apiError('SparkInvoiceExpired', 410);
+      renewedA.reject(refusalA);
+      renewedB.reject(refusalB);
+      await tick();
+      await tick();
+      expect(a.ended.error).toBe(refusalA);
+      expect(b.ended.error).toBe(refusalB);
+      expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+      expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+      expectNothingSigned(h);
+    });
+
     it('of the same destination cancelled while a renewal is refused refuses the send as it was read', async () => {
       const h = await start();
       const renewed = deferred<WalletSparkSend>();

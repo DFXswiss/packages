@@ -646,7 +646,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   cancelled call still closes the send; a new call that took up a send through `SparkInvoiceSendOpen` and whose
   renewal of it fails closes it for the cancelled call, exactly as that call would have (no leaf renewal is signed, it
   waits while the send is `requested`, refuses it `user-declined` once prepared, unless the device signed it, and drops
-  the records), before it ends with that error; not when another call that is not cancelled holds the send. Once its
+  the records), and then ends as the cancelled call would, with that error in place of `spark-send-cancelled` (also
+  `spark-timeout`, `spark-session-not-running` or a failed read, and a send read again as signed is followed); not
+  when another call that is not cancelled holds the send and its renewal did not fail as well. Once its
   refusal is on its way (also when it set out during the new call's create), the new call waits for that one request,
   then posts again and gets the send as wallet-api holds it: a send of its own for the invoice, and for the same request id the closed send, which ends `refused`, `mayPayAgain`;
   when that refusal did not go through, the send is still `prepared` and is shown and confirmed like any send taken up.

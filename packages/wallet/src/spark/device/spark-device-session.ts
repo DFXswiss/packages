@@ -508,9 +508,12 @@ interface SendCall {
   handedOver: boolean;
   /**
    * The error that ended the renewal of a send this call took over from cancelled calls: the call closes that send for
-   * them as a cancelled call does (it counts as cancelled from then on) and ends with this error.
+   * them as a cancelled call does (it counts as cancelled from then on) and ends as a cancelled call ends, with this
+   * error in place of `SparkSendCancelledError`.
    */
   closesFor?: unknown;
+  /** Its renewal of a send it took up failed: it holds that send no longer, for another take-up whose renewal fails. */
+  renewalFailed?: boolean;
   /** Settles once the call has ended. */
   done: Promise<void>;
   end: () => void;
@@ -1459,7 +1462,8 @@ export class SparkDeviceSession implements SparkWalletSession {
         await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys),
       );
     } catch (error) {
-      // A call that closed a send for cancelled calls ends with the error of its renewal, not as cancelled.
+      // A call that closed a send for cancelled calls ends as a cancelled call ends (also `spark-timeout`,
+      // `spark-session-not-running` or a failed read), only with the error of its renewal instead of as cancelled.
       if (call.closesFor !== undefined && error instanceof SparkSendCancelledError) throw call.closesFor;
       throw error;
     } finally {
@@ -2321,10 +2325,13 @@ export class SparkDeviceSession implements SparkWalletSession {
             // refusal changed nothing: the send keeps the status it was read with, so a prepared one is refused.
             // Not cancelled, but the cancelled calls it took the send over from close nothing any more: the call closes
             // the send for them, in the same synchronous step (it counts as cancelled from here, so no leaf renewal of
-            // the send is signed), the way they would (`closesFor`), and then ends with this error. Not while another
-            // call that is not cancelled holds the send (another take-up of the invoice): it is that call's.
+            // the send is signed), the way they would (`closesFor`), and then ends as they would, with this error in
+            // place of `SparkSendCancelledError`. Not while another call that is not cancelled holds the send (another
+            // take-up of the invoice): it is that call's, unless that call's renewal failed too (marked here, so of
+            // two take-ups whose renewals fail together the later one closes the send).
+            call.renewalFailed = true;
             const heldElsewhere = [...this.sendCalls].some(
-              (other) => other !== call && other.sendId === open.id && !other.cancelled(),
+              (other) => other !== call && other.sendId === open.id && !other.cancelled() && !other.renewalFailed,
             );
             if (!call.cancelled() && marked.length > 0 && !heldElsewhere) call.closesFor = renewError;
             if (call.cancelled()) return isLostAnswer(renewError) ? { ...open, status: 'requested' } : open;
