@@ -239,6 +239,24 @@ describe('SparkWalletStore: unmount and declineSend', () => {
     await flush();
   });
 
+  it('is free for the next payment when started again before the cancelled call ended', async () => {
+    const h = setup();
+    void h.store.send(REQUEST);
+    h.progress(h.calls[0], 'preparing', 's-1');
+    h.store.dispose();
+    expect(h.store.getSnapshot().sending).toEqual({ stage: 'idle' });
+
+    // Mounted again (as React's strict mode does) while the session still closes the cancelled send.
+    h.store.start();
+    void h.store.send(OTHER);
+    expect(h.session.send).toHaveBeenCalledTimes(2);
+    expect(h.store.getSnapshot().sending).toEqual({ stage: 'checking', request: OTHER });
+    h.calls[0].fail(cancelledError());
+    await flush();
+    expect(h.store.getSnapshot().sending).toEqual({ stage: 'checking', request: OTHER });
+    h.store.dispose();
+  });
+
   it('declineSend still waits for the session and ends failed with spark-send-declined', async () => {
     const h = setup();
     const sending = h.store.send(REQUEST);

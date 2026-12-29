@@ -344,13 +344,18 @@ export class SparkWalletStore {
    * and keeps running. Results that arrive later change nothing.
    */
   dispose(): void {
+    if (this.run && !this.run.yes) this.run.cancelled = true;
+    this.answer(false);
+    // The cancelled send is detached as by `cancelSend`, so a store started again is free for the next payment.
+    if (this.run?.cancelled) {
+      this.run = undefined;
+      this.set({ sending: { stage: 'idle' } });
+    }
     this.active = false;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
-    if (this.run && !this.run.yes) this.run.cancelled = true;
-    this.answer(false);
   }
 
   private pageSize(): number {

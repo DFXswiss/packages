@@ -960,14 +960,17 @@ describe('SparkWalletStore: send', () => {
     const driven = drivenSend(fake);
     const sending = fake.store.send(REQUEST);
     const decision = driven.ask();
-    const confirming = fake.store.getSnapshot();
+    expect(fake.store.getSnapshot().sending).toMatchObject({ stage: 'confirming' });
 
     fake.store.dispose();
     await expect(decision).resolves.toBe(false);
+    // The send without a yes is cancelled and detached, as by `cancelSend`.
+    const gone = fake.store.getSnapshot();
+    expect(gone.sending).toEqual({ stage: 'idle' });
     driven.fail({ code: 'spark-send-declined' });
     await sending;
     // Nothing changes after the screen is gone.
-    expect(fake.store.getSnapshot()).toBe(confirming);
+    expect(fake.store.getSnapshot()).toBe(gone);
   });
 
   it('confirms nothing for a screen that went away before the package was prepared', async () => {
