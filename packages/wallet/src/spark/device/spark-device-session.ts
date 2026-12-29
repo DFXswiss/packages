@@ -1645,8 +1645,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
         if (next?.id === row.id) latest = next;
         // A session that ended while the send was still `requested` ends the call as the preparation wait does; once
-        // it was prepared, as cancelled. Nothing is refused or removed either way.
+        // it was prepared, as cancelled. Nothing is refused or removed either way. A send read as signed is followed.
         if (gone()) {
+          if (isSigned(latest)) return latest;
           if (latest.status === 'requested') {
             throw new WalletError(
               'spark-session-not-running',
@@ -1672,6 +1673,8 @@ export class SparkDeviceSession implements SparkWalletSession {
         await wait(SPARK_REQUEST_POLL_MS);
       }
     }
+    // A send wallet-api answers as signed (also a `prepared` row with `signedAt`) is never refused, only followed.
+    if (failure === undefined && isSigned(row)) return row;
     if (failure === undefined && row.status === 'prepared') {
       call.refusing = true;
       for (let attempt = 1; ; attempt++) {
@@ -2293,7 +2296,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           const signed = await this.closeCancelled(row, call, keys, leftToHolder || owedHere);
           // Read again as signed: never refused, only followed, with its binding.
           if (signed) {
-            this.know(signed.id);
+            if (this.keys === keys && this.generation === call.generation) this.know(signed.id);
             return await this.follow(signed, options.followTimeoutMs, () => progress('following', signed.id));
           }
         }

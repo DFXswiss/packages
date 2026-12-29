@@ -1919,6 +1919,45 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expectNothingSigned(h);
     });
 
+    it('follows a prepared and signed send the user cancels while asked: it is never refused, its record kept', async () => {
+      const h = await start();
+      const signed = { ...prepared(), signedAt: new Date().toISOString() };
+      h.api.sparkCreateSend.mockResolvedValueOnce(signed);
+      h.api.sparkSend.mockResolvedValue(signed);
+      const cancel = { now: false };
+      const confirm: Confirm = jest.fn(() => {
+        cancel.now = true;
+        return false;
+      });
+      const { ended } = startSend(h, requested(), confirm, {}, cancel);
+      await flush();
+      await tick();
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(ended.error).toBeUndefined();
+      expect(ended.result).toMatchObject({ send: { id: SEND_1.id } });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(await record(h)).toBeDefined();
+      expectNothingSigned(h);
+    });
+
+    it('follows a send read again as signed while the session ends: never reported as cancelled, nothing refused', async () => {
+      const h = await start();
+      const signed = { ...prepared(), status: 'signed', signedAt: new Date().toISOString() };
+      const read = deferred<WalletSparkSend>();
+      const { ended } = await readAgainAfterLostRenewal(h, () => h.api.sparkSend.mockReturnValueOnce(read.promise));
+      expect(ended.done).toBe(false);
+
+      await h.session.disconnect();
+      h.api.sparkSend.mockResolvedValue({ ...signed, status: 'published' });
+      read.resolve(signed);
+      await tick();
+
+      expect(ended.error).toBeUndefined();
+      expect(ended.result).toMatchObject({ outcome: 'published' });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    });
+
     it('ends with spark-timeout and removes the record when a send read again after a lost renewal answer stays requested', async () => {
       const h = await start();
       const { ended } = await readAgainAfterLostRenewal(h, () => h.api.sparkSend.mockResolvedValue(requested()));
