@@ -314,6 +314,40 @@ describe('BitBox02Signer', () => {
       await expect(bitbox.signPsbt(psbt, signContext(psbt))).resolves.toEqual(expect.any(String));
     });
 
+    it.each(['right after', 'right before'])(
+      'counts no signature that comes in %s the unplug: nothing is signed or submitted',
+      async (order) => {
+        const fake = fakeBitBox();
+        const bitbox = signer(fake);
+        const account = await bitbox.connect();
+        const signed = await bitbox.signPsbt(psbt, signContext(psbt));
+        // Both in one turn of the page, before any timer runs.
+        const unplugAndAnswer = (answer: () => void) => {
+          if (order === 'right before') answer();
+          fake.unplug();
+          if (order === 'right after') answer();
+        };
+        const held = pending<string>();
+        fake.paired.btcSignPSBT.mockReturnValueOnce(held.promise);
+        const signing = expect(bitbox.signPsbt(psbt, signContext(psbt))).rejects.toMatchObject(CLOSED);
+        unplugAndAnswer(() => held.resolve(signed));
+        await signing;
+
+        await bitbox.connect();
+        const late = pending<string>();
+        fake.paired.btcSignPSBT.mockReturnValueOnce(late.promise);
+        const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeWalletApi(prepareAnswer());
+        const send = new BitcoinSend({ api, account, signer: bitbox, now: NOW });
+        const paying = expect(send.send(SEND_PARAMS, () => true)).rejects.toMatchObject(CLOSED);
+        await turn();
+        expect(fake.paired.btcSignPSBT).toHaveBeenCalledTimes(3);
+        unplugAndAnswer(() => late.resolve(signed));
+        await paying;
+        expect(bitcoinSubmit).not.toHaveBeenCalled();
+        expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it('ends with the device error when the caller disconnects, and the device is closed', async () => {
       const fake = fakeBitBox();
       const onClose = jest.fn();
@@ -367,25 +401,113 @@ describe('BitBox02Signer', () => {
   });
 
   describe('the page handles of the browser', () => {
-    const handle = (change: Record<string, unknown> = {}) => ({
-      vendorId: 0x03eb,
-      productId: 0x2403,
-      opened: true,
-      close: jest.fn(async () => undefined),
-      ...change,
+    const handle = (change: Record<string, unknown> = {}) => {
+      const device = {
+        vendorId: 0x03eb,
+        productId: 0x2403,
+        opened: false,
+        close: jest.fn(async () => {
+          device.opened = false;
+        }),
+        ...change,
+      };
+      return device;
+    };
+    type Handle = ReturnType<typeof handle>;
+    /** The browser's `navigator` of a page that may use `devices`. */
+    const page = (devices: Handle[]) => ({ hid: { getDevices: async () => [...devices] } });
+
+    /**
+     * A BitBox02 whose library uses the handles as the real one does: it opens the first BitBox02 the page may use, or
+     * the one `choose` answers when there is none, and fails when that one is open already.
+     */
+    function hidBitBox(devices: Handle[], choose?: () => Promise<Handle>) {
+      const fake = fakeBitBox();
+      let opened: Handle | undefined;
+      fake.connectAuto.mockImplementation(async () => {
+        const [known] = devices.filter(({ vendorId, productId }) => vendorId === 0x03eb && productId === 0x2403);
+        const device = known ?? (await choose?.());
+        if (!device) throw { code: 'user-abort', message: 'no BitBox02 selected' };
+        if (device.opened) throw { code: 'webhid', message: 'failed to open HID device' };
+        device.opened = true;
+        opened = device;
+        return fake.unpaired;
+      });
+      fake.paired.close.mockImplementation(() => void opened?.close());
+      return fake;
+    }
+
+    it('closes the handle it opened and no other one', async () => {
+      const own = handle();
+      const others = [handle({ vendorId: 0x2c97 }), handle({ productId: 0x2402 })].map((other) =>
+        Object.assign(other, { opened: true }),
+      );
+      const second = handle({ opened: true });
+      const devices = [...others, own, second];
+      await withNavigator(page(devices), async () => {
+        const fake = hidBitBox(devices);
+        const bitbox = signer(fake);
+        await bitbox.connect();
+        expect(own.opened).toBe(true);
+        await bitbox.disconnect();
+        expect(own.opened).toBe(false);
+        // Given up during the pairing, when the library has no way to close it.
+        fake.unpaired.unlockAndPair.mockReturnValueOnce(new Promise(() => undefined));
+        const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        await turn();
+        expect(own.opened).toBe(true);
+        await bitbox.disconnect();
+        await connecting;
+        expect(own.opened).toBe(false);
+      });
+      for (const other of [...others, second]) expect(other.close).not.toHaveBeenCalled();
     });
 
-    it('closes the open handles of a BitBox02 only', async () => {
+    it('leaves the device of another signer alone when a second connection fails, is cancelled or given up', async () => {
+      const { psbt } = prepareAnswer();
       const own = handle();
-      const others = [handle({ vendorId: 0x2c97 }), handle({ productId: 0x2402 }), handle({ opened: false })];
-      await withNavigator({ hid: { getDevices: async () => [...others, own] } }, async () => {
-        const bitbox = signer(fakeBitBox());
-        await bitbox.connect();
-        expect(own.close).not.toHaveBeenCalled();
-        await bitbox.disconnect();
+      const devices = [own];
+      await withNavigator(page(devices), async () => {
+        const first = signer(hidBitBox(devices));
+        await first.connect();
+        const signs = async () => {
+          expect(own.close).not.toHaveBeenCalled();
+          expect(own.opened).toBe(true);
+          await expect(first.signPsbt(psbt, signContext(psbt))).resolves.toEqual(expect.any(String));
+        };
+
+        const second = hidBitBox(devices);
+        await expect(signer(second).connect()).rejects.toMatchObject({ code: 'hardware-device-error' });
+        await signs();
+        second.connectAuto.mockRejectedValueOnce({ code: 'user-abort', message: 'aborted' });
+        await expect(signer(second).connect()).rejects.toMatchObject({ code: 'hardware-not-selected' });
+        await signs();
+        second.connectAuto.mockReturnValueOnce(new Promise(() => undefined));
+        const waiting = signer(second);
+        const connecting = expect(waiting.connect()).rejects.toMatchObject(CLOSED);
+        await turn();
+        await waiting.disconnect();
+        await connecting;
+        await signs();
       });
-      expect(own.close).toHaveBeenCalledTimes(1);
-      for (const other of others) expect(other.close).not.toHaveBeenCalled();
+    });
+
+    it('closes a device that was opened but never answered', async () => {
+      const own = handle();
+      await withNavigator(page([own]), async () => {
+        const fake = hidBitBox([own]);
+        fake.connectAuto.mockImplementationOnce(() => {
+          own.opened = true;
+          return new Promise(() => undefined);
+        });
+        const bitbox = signer(fake);
+        const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        await turn();
+        await bitbox.disconnect();
+        await connecting;
+        expect(own.opened).toBe(false);
+        await expect(bitbox.connect()).resolves.toBeDefined();
+      });
     });
 
     it('disconnects without WebHID and when the browser cannot name its devices', async () => {
@@ -399,35 +521,87 @@ describe('BitBox02Signer', () => {
       }
     });
 
-    it('releases a device chosen after the connection was given up, unless a newer connection has it', async () => {
-      const own = handle();
-      await withNavigator({ hid: { getDevices: async () => [own] } }, async () => {
-        const fake = fakeBitBox();
-        const bitbox = signer(fake);
-        const chooser = pending<typeof fake.unpaired>();
-        fake.connectAuto.mockReturnValueOnce(chooser.promise);
+    it.each([
+      ['alone', false],
+      ['together with a device of somebody else, which cannot be told apart', true],
+    ])('releases a device the user chose after the connection was given up: %s', async (_name, shared) => {
+      const devices: Handle[] = [];
+      await withNavigator(page(devices), async () => {
+        const chooser = pending<Handle>();
+        const bitbox = signer(hidBitBox(devices, () => chooser.promise));
         const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
         await turn();
         await bitbox.disconnect();
         await connecting;
-        own.close.mockClear();
-        chooser.resolve(fake.unpaired);
+        const own = handle();
+        const other = handle({ opened: true });
+        devices.push(own, ...(shared ? [other] : []));
+        chooser.resolve(own);
         await turn();
-        expect(own.close).toHaveBeenCalledTimes(1);
-
-        const second = pending<typeof fake.unpaired>();
-        fake.connectAuto.mockReturnValueOnce(second.promise);
-        const older = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
-        await turn();
-        await bitbox.connect();
-        await older;
-        own.close.mockClear();
-        second.resolve(fake.unpaired);
-        await turn();
-        expect(own.close).not.toHaveBeenCalled();
-        expect(bitbox.account()).toBeDefined();
+        expect(own.opened).toBe(shared);
+        expect(other.close).not.toHaveBeenCalled();
       });
     });
+
+    it('opens nothing for a connection given up in the same moment', async () => {
+      const own = handle();
+      await withNavigator(page([own]), async () => {
+        const fake = hidBitBox([own]);
+        const bitbox = signer(fake);
+        const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        await bitbox.disconnect();
+        await connecting;
+        await turn();
+        expect(fake.connectAuto).not.toHaveBeenCalled();
+      });
+    });
+
+    it('leaves one working connection and no open handle behind when connections are started at once', async () => {
+      const own = handle();
+      await withNavigator(page([own]), async () => {
+        const fake = hidBitBox([own]);
+        const bitbox = signer(fake);
+        const older = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        const account = await bitbox.connect();
+        await older;
+        expect(bitbox.account()).toBe(account);
+        expect(fake.connectAuto).toHaveBeenCalledTimes(1);
+        expect(own.opened).toBe(true);
+        await bitbox.disconnect();
+        expect(own.opened).toBe(false);
+      });
+    });
+
+    it.each(['disconnect', 'connect'] as const)(
+      'ends an attempt at whatever step a %s comes in, without an account and without an open handle',
+      async (step) => {
+        let connected = 0;
+        for (let ticks = 0; connected < 3; ticks++) {
+          expect(ticks).toBeLessThan(500);
+          const own = handle();
+          await withNavigator(page([own]), async () => {
+            const bitbox = signer(hidBitBox([own]));
+            const attempt = bitbox.connect().catch((error: unknown) => error);
+            for (let i = 0; i < ticks; i++) await Promise.resolve();
+            const account = bitbox.account();
+            // A newer attempt can find the device still open; it fails then, and leaves nothing open either.
+            await bitbox[step]().catch((error: unknown) =>
+              expect(error).toMatchObject({ code: 'hardware-device-error' }),
+            );
+            if (account) {
+              connected++;
+              expect(await attempt).toBe(account);
+            } else {
+              expect(await attempt).toMatchObject(CLOSED);
+            }
+            await turn();
+            expect(own.opened).toBe(bitbox.account() !== undefined);
+            await bitbox.disconnect();
+            expect(own.opened).toBe(false);
+          });
+        }
+      },
+    );
   });
 
   it('closes on disconnect, also when closing throws, and reconnects', async () => {

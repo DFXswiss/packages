@@ -86,7 +86,31 @@ const wallet = (change: Partial<ReceiveView>): ReceiveView => ({
   ...change,
 });
 
+/**
+ * The BIP-84 account of the same words on the test networks, made with Bitcoin Core 29.2 like {@link VECTORS}, once with
+ * `-chain=testnet4` and once with `-chain=regtest`.
+ */
+const TEST_DESCRIPTOR =
+  'wpkh([73c5da0a/84h/1h/0h]tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M/<0;1>/*)#lxek0ef2';
+const TEST_VECTORS = [
+  ['testnet4', 'tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl', 'tb1qfsryn6hh2yhpxpp7m9dh54x89wettyfk45jn6y'],
+  ['regtest', 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', 'bcrt1qfsryn6hh2yhpxpp7m9dh54x89wettyfkhat7dd'],
+] as const;
+
 describe('walletReceiveAddress', () => {
+  it.each(TEST_VECTORS)('gives the address on %s and refuses the one of another network', (network, first, seventh) => {
+    const view = (index: number, address: string) =>
+      wallet({ descriptor: TEST_DESCRIPTOR, receive: { index, address } });
+    expect(walletReceiveAddress(view(0, first), network)).toEqual({ address: first, index: 0 });
+    expect(walletReceiveAddress(view(7, seventh), network)).toEqual({ address: seventh, index: 7 });
+    const others = TEST_VECTORS.filter(([name]) => name !== network).map(([, address]) => address);
+    for (const address of [...others, FIRST]) {
+      expect(() => walletReceiveAddress(view(0, address), network)).toThrow(
+        expect.objectContaining({ code: 'receive-address-mismatch' }),
+      );
+    }
+  });
+
   it.each(VECTORS)('gives the address of a %s wallet %s an origin', (_type, _origin, descriptor, first, seventh) => {
     const view = wallet({ descriptor, receive: { index: 0, address: first } });
     expect(walletReceiveAddress(view, 'mainnet')).toEqual({ address: first, index: 0 });

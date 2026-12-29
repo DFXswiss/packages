@@ -30,6 +30,7 @@ import {
   describeBitcoinPsbtKeys,
   finalizeSignedBitcoinPsbt,
   proveReplacedBitcoinPayment,
+  rawTransactionTxid,
   signBitcoinPsbt,
 } from '../signing/bitcoin-psbt';
 import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
@@ -266,15 +267,18 @@ export interface ConfirmableBitcoinPayment {
 
 /**
  * The caller's check of one prepared transaction between its passkey confirmation and its signature
- * ({@link BitcoinSendCommonOptions.beforeSign}): it gets the prepared payment, cancellation or speed-up the customer
+ * ({@link BitcoinSendKeyOptions.beforeSign}): it gets the prepared payment, cancellation or speed-up the customer
  * confirmed (tell them apart by `direction`, as {@link PreparedBitcoinSpeedUp} has it, or by the flow that runs the
  * instance) and answers `true` while it may still be signed. Anything else refuses: `false` when the transaction has
  * ended (confirmed, replaced or cancelled meanwhile, the offer withdrawn, the wallet-api feature switched off), any
  * other answer, and a throw (fail closed). The check gives the device no new authority: it can only refuse.
  */
 export type BeforeSignCheck = (
-  prepared: PreparedBitcoinSend | PreparedBitcoinAccountSend | PreparedBitcoinCancel | PreparedBitcoinSpeedUp,
+  prepared: PreparedBitcoinSend | PreparedBitcoinCancel | PreparedBitcoinSpeedUp,
 ) => boolean | Promise<boolean>;
+
+/** {@link BeforeSignCheck} of an instance with a `signer`, which signs only payments of its account. */
+export type BeforeSignAccountCheck = (prepared: PreparedBitcoinAccountSend) => boolean | Promise<boolean>;
 
 /** What `sign` and `submit` need of a prepared payment, cancellation or speed-up. */
 export interface SubmittableBitcoinPayment {
@@ -344,14 +348,6 @@ interface BitcoinSendCommonOptions<C extends WalletSubmitConfirmation = WalletTr
    * answer goes to wallet-api with the signed payment. Without it, nothing changes.
    */
   confirmTransaction?: TransactionConfirmer<C>;
-  /**
-   * The caller's check between the passkey confirmation and the signature ({@link BeforeSignCheck}): `send()`,
-   * `cancelPayment()` and `speedUp()` await it after `confirm` and the passkey gate and before they sign. A refusal (the
-   * check said no or threw, the throw as `cause`) signs nothing, releases the confirmed prepare and throws
-   * `sign-check-refused`. The device's own re-check of the prepare (`prepare-changed`, `prepare-expired`, see
-   * `confirmSignSubmit`) runs with and without it. `submit()` of a signed transaction runs no check.
-   */
-  beforeSign?: BeforeSignCheck;
 }
 
 /** The passkey wallet (and an opened imported seed): the key ring of this device signs. */
@@ -362,6 +358,14 @@ export interface BitcoinSendKeyOptions<
   keys: KeyRing;
   account?: never;
   signer?: never;
+  /**
+   * The caller's check between the passkey confirmation and the signature ({@link BeforeSignCheck}): `send()`,
+   * `cancelPayment()` and `speedUp()` await it after `confirm` and the passkey gate and before they sign. A refusal (the
+   * check said no or threw, the throw as `cause`) signs nothing, releases the confirmed prepare and throws
+   * `sign-check-refused`. The device's own re-check of the prepare (`prepare-changed`, `prepare-expired`, see
+   * `confirmSignSubmit`) runs with and without it. `submit()` of a signed transaction runs no check.
+   */
+  beforeSign?: BeforeSignCheck;
 }
 
 /** A public-only account (e.g. a hardware wallet): `signer` signs, the device here only checks. */
@@ -372,6 +376,8 @@ export interface BitcoinSendSignerOptions<
   /** The account's public keys; its Bitcoin network selects the wallet-api blockchain. */
   account: BitcoinAccountKeys;
   signer: BitcoinPsbtSigner;
+  /** The caller's check before the signer is asked, as {@link BitcoinSendKeyOptions.beforeSign}. */
+  beforeSign?: BeforeSignAccountCheck;
 }
 
 export type BitcoinSendOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> =
@@ -588,10 +594,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     let txid: string;
     let confirmation: C | undefined;
     try {
-      txid = bitcoinPsbtTxid(prepared.prepare.psbt);
-      if (txid !== prepared.prepare.txid.toLowerCase()) {
-        throw new WalletError('txid-mismatch', 'The prepared PSBT is not the transaction wallet-api reported');
-      }
+      txid = preparedTxid(prepared, prepared.prepare.psbt);
       // A new run voids an earlier success of the same payment: only a success of this run may be signed.
       this.confirmedPayments.delete(prepareId);
       this.pendingGates.set(prepareId, mark);
@@ -646,8 +649,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
 
   /**
    * Signs the verified PSBT: with `keys` as {@link sign}; with a `signer` it passes the PSBT and its checked context to
-   * the signer, takes only the verified signature of each input's own key from the answer
-   * (`finalizeSignedBitcoinPsbt`), and requires the prepared txid (`txid-mismatch`). With a passkey gate the signer is
+   * the signer and takes only the verified signature of each input's own key from the answer
+   * (`finalizeSignedBitcoinPsbt`). A PSBT whose txid is not the prepared one is `txid-mismatch` before the signer is
+   * asked, with and without a gate. With a passkey gate the signer is
    * asked only after the gate's success for this payment and this PSBT, else `confirmation-required`.
    */
   async signAsync(prepared: SubmittableBitcoinPayment): Promise<SignedBitcoinTransaction> {
@@ -655,6 +659,8 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     if (keys) return this.sign(prepared);
     const psbt = this.takeConfirmation(prepared);
     const described = describeBitcoinPsbtKeys(this.accountKeys, psbt, scan);
+    // Before the device is asked: the user confirms on it only what can be submitted.
+    preparedTxid(prepared, psbt);
     const signedPsbt = await (signer as BitcoinPsbtSigner).signPsbt(psbt, {
       network: this.accountKeys.bitcoinNetwork,
       account: this.accountKeys.bitcoinAccount(),
@@ -868,13 +874,21 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * Runs the gate of a payment that is signed already and submits it: the way on after a
    * {@link BitcoinConfirmationError}, with its `prepared` and `signed`. A gate that declines or fails is that error
    * again, and nothing is released; to give the payment up instead, {@link cancel} it. The submit is {@link submit}'s.
+   * The prepared PSBT and the raw transaction `signed.hex` must be the prepared transaction (`txid-mismatch`, before the
+   * gate is asked). Both are copied first, so a change of the caller's objects while the gate is open submits nothing
+   * else than what is confirmed.
    */
   async confirmAndSubmit<P extends SubmittableBitcoinPayment>(
     prepared: P,
     signed: SignedBitcoinTransaction,
   ): Promise<BitcoinSendResult<P>> {
-    checkTxid(prepared, signed);
-    return this.endable((run) => this.confirmSigned(run, prepared, signed));
+    const payment = { ...prepared, prepare: Object.freeze({ ...prepared.prepare }) } as P;
+    const kept = Object.freeze({ ...signed });
+    checkTxid(payment, kept);
+    if (rawTransactionTxid(kept.hex) !== preparedTxid(payment, payment.prepare.psbt)) {
+      throw new WalletError('txid-mismatch', 'The signed transaction differs from the prepared one');
+    }
+    return this.endable((run) => this.confirmSigned(run, payment, kept));
   }
 
   /** One endable run of a payment: `work` goes on until its next step when {@link end} stops it, its caller does not. */
@@ -1054,7 +1068,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       if (check) {
         let refused: WalletError | undefined;
         try {
-          const asked = () => check(payment as unknown as Parameters<BeforeSignCheck>[0]);
+          const asked = () => check(payment as never);
           if ((await this.during(run, asked)) !== true) {
             refused = new WalletError('sign-check-refused', 'The transaction is no longer valid: nothing was signed');
           }
@@ -1767,6 +1781,15 @@ function psbtTxidOrUndefined(psbt: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The txid this device computes from the PSBT of a prepared payment; it must be the prepared one (`txid-mismatch`). */
+function preparedTxid(prepared: SubmittableBitcoinPayment, psbt: string): string {
+  const txid = bitcoinPsbtTxid(psbt);
+  if (txid !== prepared.prepare.txid.toLowerCase()) {
+    throw new WalletError('txid-mismatch', 'The prepared PSBT is not the transaction wallet-api reported');
+  }
+  return txid;
 }
 
 function checkTxid(prepared: SubmittableBitcoinPayment, signed: SignedBitcoinTransaction): SignedBitcoinTransaction {

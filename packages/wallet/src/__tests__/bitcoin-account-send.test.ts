@@ -557,13 +557,77 @@ describe('the second confirmation', () => {
     expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
   });
 
+  /** Another payment of the same account, signed as well. */
+  const other = () => signBitcoinPsbt(RING, prepareAnswer({ changeIndex: 1 }).psbt);
+
   it('is only for the signed form of the prepared payment', async () => {
     const context = setup();
     const { prepared, signed } = await context.run();
     context.gate.mockClear();
-    await expect(context.send.confirmAndSubmit(prepared, { ...signed, txid: 'ab'.repeat(32) })).rejects.toMatchObject({
-      code: 'txid-mismatch',
-    });
+    context.bitcoinSubmit.mockClear();
+    const { prepare } = prepared;
+    const wrong: [PreparedBitcoinAccountSend, typeof signed][] = [
+      [prepared, { ...signed, txid: 'ab'.repeat(32) }],
+      // The raw transaction counts, not the txid the caller names.
+      [prepared, { ...signed, hex: other().hex }],
+      [prepared, { ...signed, hex: signed.hex.slice(0, -2) }],
+      [prepared, { ...signed, hex: 'no hex' }],
+      // Another PSBT, or another txid with its own transaction.
+      [{ ...prepared, prepare: { ...prepare, psbt: prepareAnswer({ changeIndex: 1 }).psbt } }, signed],
+      [{ ...prepared, prepare: { ...prepare, txid: other().txid } }, other()],
+    ];
+    for (const [payment, transaction] of wrong) {
+      await expect(context.send.confirmAndSubmit(payment, transaction)).rejects.toMatchObject({
+        code: 'txid-mismatch',
+      });
+    }
     expect(context.gate).not.toHaveBeenCalled();
+    expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('submits what was confirmed, whatever the caller changes while the confirmation is open', async () => {
+    const context = setup();
+    const { prepared, signed } = await context.run();
+    context.gate.mockClear();
+    context.bitcoinSubmit.mockClear();
+    const payment = { ...prepared, prepare: { ...prepared.prepare } };
+    const transaction = { ...signed };
+    context.gate.mockImplementationOnce(async () => {
+      Object.assign(transaction, other());
+      Object.assign(payment.prepare, { prepareId: 'another', txid: other().txid });
+      payment.blockchain = 'Bitcoin';
+      return passkey('again');
+    });
+    const result = await context.send.confirmAndSubmit(payment, transaction);
+    expect(context.gate).toHaveBeenCalledWith({
+      blockchain: 'BitcoinRegtest',
+      prepareId: context.prepare.prepareId,
+      txid: context.prepare.txid,
+    });
+    expect(context.bitcoinSubmit.mock.calls).toMatchObject([
+      ['BitcoinRegtest', { prepareId: context.prepare.prepareId, transactionHex: signed.hex }, 'session'],
+    ]);
+    expect(result.signed.hex).toBe(signed.hex);
+  });
+
+  it('is never asked for a payment the keys of this device sign, also with an expired confirmation', async () => {
+    const context = setup();
+    context.gate.mockImplementation(async () => {
+      context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+      return passkey('only');
+    });
+    const send = new BitcoinSend<WalletSubmitConfirmation>({
+      api: context.api,
+      keys: RING,
+      now: () => context.clock.now,
+      confirmTransaction: context.gate,
+    });
+    const { wallet: _wallet, ...payment } = SEND_PARAMS;
+    const addresses = [0, 1].map((index) => RING.bitcoinAddress(0, index).address);
+    const params = { ...payment, addresses, changeAddress: RING.bitcoinAddress(1, 0).address };
+    await expect(send.send(params, () => true)).resolves.toMatchObject({ txid: context.prepare.txid });
+    expect(context.gate).toHaveBeenCalledTimes(1);
+    expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(context.bitcoinSubmit.mock.calls[0][1]).toMatchObject({ confirmation: { challengeId: 'only' } });
   });
 });

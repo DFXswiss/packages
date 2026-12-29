@@ -429,6 +429,15 @@ export function bitcoinPsbtTxid(psbt: string | Uint8Array): string {
   return bytesToHex(sha256(sha256(parsePsbt(psbt).unsignedTx)).reverse());
 }
 
+/** The txid (lower-case hex, display order) of a raw transaction in hex; `undefined` when it does not decode. */
+export function rawTransactionTxid(hex: string): string | undefined {
+  try {
+    return bytesToHex(previousTxid(RawTx.decode(hexToBytes(hex)) as unknown as PreviousTransaction));
+  } catch {
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 /**

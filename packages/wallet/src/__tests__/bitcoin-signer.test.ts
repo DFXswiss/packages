@@ -539,12 +539,16 @@ describe('BitcoinSend with an account and a signer', () => {
     expect(signPsbt).not.toHaveBeenCalled();
   });
 
-  it('refuses a signed transaction whose txid is not the prepared one', async () => {
+  it.each(['without', 'with'])('asks no signer for a PSBT that is not the prepared txid, %s a gate', async (gate) => {
     const prepare = { ...prepareAnswer(), txid: 'ab'.repeat(32) };
-    const { api, bitcoinSubmit } = fakeApi(prepare);
-    const send = new BitcoinSend({ api, account: ACCOUNT, signer: new KeyRingPsbtSigner(RING), now: NOW });
+    const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeApi(prepare);
+    const signPsbt = jest.fn((psbt: string) => new KeyRingPsbtSigner(RING).signPsbt(psbt));
+    const confirmTransaction = gate === 'with' ? jest.fn() : undefined;
+    const send = new BitcoinSend({ api, account: ACCOUNT, signer: { signPsbt }, now: NOW, confirmTransaction });
     await expect(send.send(PARAMS, () => true)).rejects.toMatchObject({ code: 'txid-mismatch' });
+    expect(signPsbt).not.toHaveBeenCalled();
     expect(bitcoinSubmit).not.toHaveBeenCalled();
+    expect(bitcoinCancelPrepare).toHaveBeenCalled();
   });
 
   it('derives the receive addresses of the account', async () => {

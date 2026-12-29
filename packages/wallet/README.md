@@ -1988,7 +1988,7 @@ in the same tick, they refuse to sign:
 This re-check runs always, also without the option below. A refusal signs nothing (no key or signer sees the PSBT) and
 releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
 
-**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). With it, the three flows also await the
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`, with a `signer` a `BeforeSignAccountCheck`). With it, the three flows also await the
 caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
 `prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
 replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
@@ -2277,7 +2277,9 @@ A refusal on the device is `hardware-cancelled`, any other device failure `hardw
 **BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), and a
 chooser the user closed is `hardware-not-selected`. A call that waits for the device ends with `hardware-device-error`
 as soon as the device is unplugged (`onClose`) or the app calls `disconnect()`, whatever the device answers later;
-`disconnect()` closes the device also while a request is on its screen. `signKeyProof(message)` signs wallet-api's proof
+`disconnect()` closes the device also while a request is on its screen. A signer closes only the device it opened itself,
+never one of another signer or of the page; a newer `connect()` ends one that is still running.
+`signKeyProof(message)` signs wallet-api's proof
 request, and only that: a message of another form or for another account never reaches the device
 (`hardware-invalid-message`).
 
@@ -2292,9 +2294,9 @@ address the wallet lists as unused.
 import { BitcoinConfirmationError, BitcoinSend } from '@dfx.swiss/wallet';
 import { BitBox02Signer } from '@dfx.swiss/wallet/hardware/bitbox02';
 
-const signer = new BitBox02Signer({ bitcoinNetwork: 'mainnet', onPairingCode }); // or LedgerSigner, TrezorSigner
+const signer = new BitBox02Signer({ bitcoinNetwork: 'mainnet', onPairingCode });
 const account = await signer.connect();
-// Once per wallet: `wallet` is the entry of the wallet list with `account.originKey()`.
+// Once per wallet, and only with a BitBox02: no other signer has `signKeyProof`. `wallet` is the entry of the wallet list with `account.originKey()`.
 const { challengeId, message } = await api.wallet.walletDeviceChallenge(wallet.id);
 await api.wallet.bindWalletDevice(wallet.id, { challengeId, signature: await signer.signKeyProof(message) });
 
@@ -2314,7 +2316,9 @@ try {
   up. Payments signed with `keys` ask once, as before.
 - **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
   `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and
-  is released; one that is being submitted keeps the answer of its submit.
+  is released; one that is being submitted keeps the answer of its submit. One exception: while the second confirmation
+  of a signed payment is open, the signed payment is dropped and the prepared payment is not released; it stays on
+  wallet-api until it expires or the next prepare of the wallet replaces it.
 - **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
   script type, derived here and equal to the `receive` of wallet-api, or `missing` with the reason.
   `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.

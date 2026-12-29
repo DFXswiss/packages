@@ -87,7 +87,9 @@ function firmwareSupported(version: unknown): boolean {
  * change by its derivation.
  *
  * A call that waits for the device ends with `hardware-device-error` when the device is unplugged and when the caller
- * disconnects; whatever the device answers later is dropped. The same device connects again afterwards.
+ * disconnects; whatever the device answers later is dropped. The same device connects again afterwards. A newer
+ * `connect` replaces one that is still running, which ends the same way. Only the device this signer opened is closed,
+ * never one of another signer or of the page.
  */
 export class BitBox02Signer implements HardwareBitcoinSigner {
   readonly device = 'bitbox02' as const;
@@ -106,10 +108,13 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
   }
 
   async connect(): Promise<BitcoinWatchAccount> {
-    await this.disconnect();
+    // Current before the first wait: `disconnect` and a newer `connect` end this attempt from its first moment.
+    const previous = this.connection;
     const connection = new BitBoxConnection<PairedBitBoxLike>();
     this.connection = connection;
+    this.open = undefined;
     try {
+      await previous?.close();
       const paired = await this.pair(connection);
       if (!firmwareSupported(await connection.run(async () => paired.version()))) {
         throw new HardwareWalletError(
@@ -122,6 +127,8 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
       const xpubType = this.bitcoinNetwork === 'mainnet' ? 'xpub' : 'tpub';
       const xpub = await connection.run(() => paired.btcXpub(this.coin, this.accountPath, xpubType, false));
       const account = deviceAccount(this.target, xpub, fingerprint);
+      // Given up or unplugged since the last answer: no account of a connection that is over is published.
+      connection.requireOpen();
       this.open = { account, paired };
       return account;
     } catch (error) {
@@ -195,12 +202,9 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
         ),
       ),
     );
-    const device = await connection.run(async () => {
-      const opened = await sdk.bitbox02ConnectAuto(() => this.closed(connection));
-      // Given up while the chooser was open: the device it opened is released, unless a newer connection has it.
-      if (connection.isOver && !this.connection) await connection.close();
-      return opened;
-    });
+    const device = await connection.run(() =>
+      connection.open(() => sdk.bitbox02ConnectAuto(() => this.closed(connection))),
+    );
     const pairing = await connection.run(() => device.unlockAndPair());
     const code = pairing.getPairingCode();
     if (code !== undefined) this.options.onPairingCode?.(code);

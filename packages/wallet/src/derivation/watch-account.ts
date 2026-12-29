@@ -119,9 +119,9 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
   }
 
   /**
-   * The public account descriptor `wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`, the registration of
-   * a hardware wallet with wallet-api today (`bitcoinRegisterDescriptor` without `importId`): prepared payments of its
-   * addresses get the BIP-32 derivations the device and the checks of `BitcoinSend` need.
+   * The public account descriptor `wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`, as wallet-api names
+   * the `xpub` wallet of a hardware account ({@link originKey}): `BitcoinSend` and the key proof compare with it which
+   * wallet of the list is this account.
    */
   descriptor(): string {
     const origin = `${this.info.fingerprint}${this.info.path.slice(1).replace(/'/g, 'h')}`;
