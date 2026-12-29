@@ -78,6 +78,17 @@ export class DfxHttpClient {
     const responseType = config.responseType ?? ResponseType.JSON;
     const token = config.token === false ? undefined : (config.token ?? this.authToken);
 
+    const networkError = (error: unknown) =>
+      new ApiException(0, `Network error: ${error instanceof Error ? error.message : String(error)}`);
+    // An abort while the body is read ends the call like one before the headers arrived.
+    const throwIfAborted = (error: unknown): void => {
+      if (config.signal?.aborted) throw networkError(error);
+    };
+    const rethrow = (error: unknown): never => {
+      throwIfAborted(error);
+      throw error;
+    };
+
     let response: Response;
     try {
       response = await this.fetchFn(config.url, {
@@ -85,8 +96,7 @@ export class DfxHttpClient {
         ...(config.signal ? { signal: config.signal } : {}),
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new ApiException(0, `Network error: ${message}`);
+      throw networkError(error);
     }
 
     if (config.specialHandling && response.status === config.specialHandling.statusCode) {
@@ -96,20 +106,23 @@ export class DfxHttpClient {
     if (response.ok) {
       switch (responseType) {
         case ResponseType.JSON:
-          return response.json().catch(() => undefined) as Promise<T>;
+          return response.json().catch(throwIfAborted) as Promise<T>;
         case ResponseType.TEXT:
-          return response.text() as Promise<T>;
+          return response.text().catch(rethrow) as Promise<T>;
         case ResponseType.BLOB:
-          return response.blob().then((blob) => ({
-            data: blob,
-            headers: Object.fromEntries(response.headers.entries()),
-          })) as Promise<T>;
+          return response.blob().then(
+            (blob) => ({
+              data: blob,
+              headers: Object.fromEntries(response.headers.entries()),
+            }),
+            rethrow,
+          ) as Promise<T>;
         default:
           throw new Error('Unknown response type');
       }
     }
 
-    const body: Partial<ApiError> | null = await response.json().catch(() => null);
+    const body: Partial<ApiError> | undefined = await response.json().catch(throwIfAborted);
     throw new ApiException(
       body?.statusCode ?? response.status,
       body?.message ?? response.statusText ?? 'Unknown error',

@@ -48,11 +48,6 @@ export class SparkSendWait {
   stopped = false;
   /** The next read comes after a pause of {@link SPARK_REQUEST_POLL_MS}. */
   private pause = false;
-  /**
-   * A change may have been missed since the last answer. wallet-api ends a wait for a change that keeps the status (the
-   * package that follows a leaf swap) only when it comes during the wait, so the next one is short.
-   */
-  private gap = false;
   /** The last read was made without a pause because the answer before it came early with a change. */
   private hurried = false;
 
@@ -73,17 +68,16 @@ export class SparkSendWait {
 
     const asked = now();
     const left = deadline - asked;
+    // The package that follows a leaf swap keeps the status `prepared`, and wallet-api ends a wait for such a change only
+    // when it comes during the wait. One stored before the read would be held for the whole wait, so the wait is short.
+    const longest = known.status === 'prepared' && !known.package ? 1 : SPARK_SEND_WAIT_SECONDS;
     // The wait ends a second before the deadline, so its answer still arrives in time.
-    const waitSeconds = Math.max(0, Math.min(this.gap ? 1 : SPARK_SEND_WAIT_SECONDS, Math.floor(left / 1_000) - 1));
-    this.gap = false;
+    const waitSeconds = Math.max(0, Math.min(longest, Math.floor(left / 1_000) - 1));
     const end = await this.read({ waitSeconds, knownStatus: known.status }, left);
     if (end === 'offline') return this.askAgain();
-    if (end === 'visible') {
-      // A request from before the page was hidden may be dead by now; a fresh one shows at once where the send stands.
-      this.gap = true;
-      return undefined;
-    }
-    if (end === 'stopped' || end === 'over') return undefined;
+    // `visible`: a request from before the page was hidden may be dead by now, so the caller makes a fresh one. The
+    // clock is read again because a throttled page runs its timers late: what comes after the deadline does not count.
+    if (typeof end === 'string' || now() >= deadline) return undefined;
     if ('error' in end) {
       if (!isLostAnswer(end.error) || !(end.away || this.options.retryLost())) throw end.error;
       return this.askAgain();
@@ -94,14 +88,13 @@ export class SparkSendWait {
     const early = now() - asked < waitSeconds * 1_000 || waitSeconds === 0;
     const { answer } = end;
     const changed = answer?.status !== known.status || answer.updatedAt !== known.updatedAt;
-    this.pause = this.gap = early && (!changed || this.hurried);
+    this.pause = early && (!changed || this.hurried);
     this.hurried = early && !this.pause;
     return { answer };
   }
 
   private askAgain(): undefined {
     this.pause = true;
-    this.gap = true;
     return undefined;
   }
 

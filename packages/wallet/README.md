@@ -529,8 +529,8 @@ seed, and only as ciphertext (section "Imported seeds").
   - **A wallet-api without the long poll** ignores both values and answers at once. After an early answer that shows
     nothing new the device pauses for a second (`SPARK_REQUEST_POLL_MS`), so it reads once per second. An early answer
     that shows a change (`status` or `updatedAt`) is followed at once, but never twice in a row.
-  - **After a pause** the first wait is one second long: wallet-api ends a wait for a change that keeps the status (the
-    package that follows a leaf swap) only when the change comes during the wait.
+  - **While a leaf swap runs** every wait is one second long: the package that follows it keeps the status `prepared`,
+    and wallet-api ends a wait for such a change only when the change comes during the wait.
   - **Lost answers:** a read without an answer counts as lost after `SPARK_SEND_READ_TIMEOUT_MS` (30 s, longer than the
     wait). During a leaf swap and while following it is asked again after a second; during the preparation it ends the
     call with its error. An answer lost while the page was hidden or offline is always asked again.

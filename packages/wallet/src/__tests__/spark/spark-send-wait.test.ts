@@ -145,13 +145,20 @@ describe('SparkSendWait at a wallet-api with the long poll', () => {
     api.state.row = row('prepared', { updatedAt: 'swap started' });
     await advance(250);
     expect(api.times()).toEqual([0, 1_250]);
-    // A second early answer in a row is not followed at once, and the wait after the pause is a short one.
+    // A second early answer in a row is not followed at once.
     api.state.row = row('prepared', { updatedAt: 'package stored' });
     await advance(250);
     expect(api.times()).toEqual([0, 1_250]);
-    await advance(SPARK_REQUEST_POLL_MS + 1_000);
-    expect(api.times()).toEqual([0, 1_250, 2_500, 3_500]);
-    expect(api.reads.map(({ query }) => query.waitSeconds)).toEqual([20, 20, 1, 20]);
+    await advance(SPARK_REQUEST_POLL_MS);
+    expect(api.times()).toEqual([0, 1_250, 2_500]);
+  });
+
+  it('gets the package of a leaf swap within a second when it was stored before the read started', async () => {
+    const api = server('new', row('prepared', { updatedAt: 'package stored' }));
+    const { state } = waitFor(running(), api);
+    await advance(1_000);
+    expect(state.row.updatedAt).toBe('package stored');
+    expect(api.reads[0].query).toEqual({ waitSeconds: 1, knownStatus: 'prepared' });
   });
 
   it('never waits past the deadline', async () => {
@@ -161,6 +168,18 @@ describe('SparkSendWait at a wallet-api with the long poll', () => {
     expect(state.endedAt).toBe(25_500);
     for (const one of api.reads) expect(one.at + (one.query.waitSeconds as number) * 1000).toBeLessThan(25_500);
     expect(api.reads.slice(0, 2).map(({ query }) => query.waitSeconds)).toEqual([20, 4]);
+  });
+
+  it('drops an answer that comes after the deadline when the timer of the page is late', async () => {
+    let answer: (send: WalletSparkSend) => void = () => undefined;
+    const read = () => new Promise<WalletSparkSend>((resolve) => (answer = resolve));
+    const { state } = waitFor(row('requested'), { read, deadline: NOW + 5_000 });
+    await flush();
+    // Moves the clock without running the timer that is due.
+    jest.setSystemTime(NOW + 5_000);
+    answer(row('prepared'));
+    await flush();
+    expect(state).toMatchObject({ endedAt: 5_000, row: { status: 'requested' } });
   });
 });
 
@@ -189,14 +208,13 @@ describe('SparkSendWait at a wallet-api without the long poll', () => {
 });
 
 describe('SparkSendWait: lost answers', () => {
-  it('asks a lost answer again after a pause, first with a short wait', async () => {
+  it('asks a lost answer again after a pause', async () => {
     const api = server('new', row('requested'));
     const read = jest.fn(api.read).mockRejectedValueOnce(lost()).mockRejectedValueOnce(lost());
     waitFor(row('requested'), { read });
     await advance(3_500);
-    expect(read).toHaveBeenCalledTimes(4);
-    expect(read.mock.calls.map(([query]) => query.waitSeconds)).toEqual([20, 1, 1, 20]);
-    expect(api.times()).toEqual([2_000, 3_000]);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(api.times()).toEqual([2_000]);
   });
 
   it('throws a lost answer that is not to be asked again, and every other error', async () => {
@@ -367,8 +385,8 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     await advance(250);
     expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
     expect(api.reads.slice(0, 2).map(({ query }) => query)).toEqual([
-      { waitSeconds: 20, knownStatus: 'prepared' },
-      { waitSeconds: 20, knownStatus: 'prepared' },
+      { waitSeconds: 1, knownStatus: 'prepared' },
+      { waitSeconds: 1, knownStatus: 'prepared' },
     ]);
     await harness.session.disconnect();
   });

@@ -862,8 +862,9 @@ export class WalletApi {
   }
 
   /**
-   * The send `id`. With `query` a long poll: wallet-api answers as soon as the send changes, otherwise after
-   * `waitSeconds` with the send unchanged; one without this support answers at once. `signal` ends the request.
+   * The send `id`. With both `waitSeconds` and `knownStatus` a long poll ({@link WalletSparkSendQuery}): wallet-api
+   * answers as soon as the send changes, otherwise after `waitSeconds` with the send unchanged; one without this support
+   * answers at once. `signal` ends the request.
    */
   async sparkSend(
     id: string,

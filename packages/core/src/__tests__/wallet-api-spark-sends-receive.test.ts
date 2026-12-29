@@ -1,5 +1,5 @@
-import { DfxHttpClient } from '../client/DfxHttpClient';
 import {
+  DfxHttpClient,
   WalletApi,
   WalletApiUrl,
   sparkSendRequestOfDestination,
