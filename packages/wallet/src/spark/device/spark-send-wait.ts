@@ -63,12 +63,13 @@ export class SparkSendWait {
       this.pause = false;
       this.hurried = false;
       await this.sleep(Math.min(SPARK_REQUEST_POLL_MS, deadline - now()));
-      if (this.stopped || now() >= deadline) return undefined;
+      if (this.stopped) return undefined;
     }
     if (!environment.online()) return this.askAgain();
 
     const asked = now();
     const left = deadline - asked;
+    if (left <= 0) return undefined;
     // The package that follows a leaf swap keeps the status `prepared`, and wallet-api ends a wait for such a change only
     // when it comes during the wait. One stored before the read would be held for the whole wait, so the wait is short.
     const longest = known.status === 'prepared' && !known.package ? 1 : SPARK_SEND_WAIT_SECONDS;

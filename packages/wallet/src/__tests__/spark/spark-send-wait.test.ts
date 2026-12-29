@@ -170,6 +170,19 @@ describe('SparkSendWait at a wallet-api with the long poll', () => {
     expect(api.reads.slice(0, 2).map(({ query }) => query.waitSeconds)).toEqual([20, 4]);
   });
 
+  it('starts no read when the deadline passed since the caller checked it', async () => {
+    const read = jest.fn(async () => row('prepared'));
+    const wait = new SparkSendWait({
+      read,
+      deadline: NOW,
+      now: Date.now,
+      environment: page(),
+      retryLost: () => true,
+    });
+    await expect(wait.next(row('requested'))).resolves.toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('drops an answer that comes after the deadline when the timer of the page is late', async () => {
     let answer: (send: WalletSparkSend) => void = () => undefined;
     const read = () => new Promise<WalletSparkSend>((resolve) => (answer = resolve));
@@ -581,6 +594,51 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     expect(ended.result).toMatchObject({ outcome: 'published' });
     expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
     expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  type Api = Awaited<ReturnType<typeof startSession>>['api'];
+  const confirming = (api: Api, late: Promise<never>) => void api.sparkConfirmSend.mockReturnValueOnce(late);
+  const expired = apiError('SparkRequestExpired', 410);
+  // Without `hold` the late answer is the user's.
+  it.each<[string, WalletSparkSend, unknown, ((api: Api, late: Promise<never>) => void) | undefined]>([
+    [
+      'the created send',
+      row('prepared'),
+      row('prepared'),
+      (api, late) => void api.sparkCreateSend.mockReturnValueOnce(late),
+    ],
+    [
+      'the open send of its invoice',
+      row('requested'),
+      row('requested'),
+      (api, late) => {
+        const open = Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: 's-1' });
+        api.sparkCreateSend.mockRejectedValueOnce(open);
+        api.sparkSend.mockReturnValueOnce(late);
+      },
+    ],
+    ['that its package had run out', row('prepared'), expired, confirming],
+    ['that its swap had run out', swapSend(SEND_1, 1000), expired, confirming],
+    ['the wish for a new package', row('prepared'), 'renew', undefined],
+    ['the yes to its package', row('prepared'), true, undefined],
+    ['the yes to its swap', swapSend(SEND_1, 1000), true, undefined],
+  ])('binds nothing in the next session when a stopped call gets %s late', async (_label, first, answer, hold) => {
+    const keys = katKeys();
+    const harness = await startSession({ keys });
+    let settle: (value: unknown) => void = () => undefined;
+    const late = new Promise<never>((resolve, reject) => {
+      settle = (value) => (value instanceof Error ? reject(value) : resolve(value as never));
+    });
+    harness.api.sparkConfirmSend.mockResolvedValue(first);
+    hold?.(harness.api, late);
+    const { ended } = await harness.openSend([first, row('prepared')], () => (hold ? true : late));
+    await harness.reconnect(keys);
+    expect(ended).toEqual({});
+    settle(answer);
+    await flush();
+    expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+    expect(await harness.ask(sendJob('s-1'), 'getPublicKeyForLeaf', [{ id: 'leaf-k' }])).toBe('refused: policy');
     await harness.session.disconnect();
   });
 
