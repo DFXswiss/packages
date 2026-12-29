@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.16...@dfx.swiss/react@2.0.0-beta.17) (2026-12-29)
+
+### Bug Fixes
+
+- **react:** a failed asset list is no uncaught error ([e8ed1d4](https://github.com/DFXswiss/packages/commit/e8ed1d423dc19ef85efdfb45073d0d67709a36ed))
+
 # [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.15...@dfx.swiss/react@2.0.0-beta.16) (2026-12-28)
 
 **Note:** Version bump only for package @dfx.swiss/react
