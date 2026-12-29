@@ -2358,7 +2358,8 @@ export class SparkDeviceSession implements SparkWalletSession {
               throw new SparkSendCancelledError(open.id, renewError);
             }
             if (!failure.owed) throw renewError;
-            this.renewalFailures.delete(open.id);
+            // The entry stays until no call holds the send (`send`): a take-up that takes the send over from this
+            // closer still finds a lost answer and reads the send again before it refuses it.
             if (!call.cancelled()) call.closesFor = renewError;
             return failure.stale ? { ...open, status: 'requested' } : open;
           }

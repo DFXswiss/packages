@@ -1192,6 +1192,58 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expectNothingSigned(h);
     });
 
+    it('of the same destination that takes the send over from a take-up closing it after a lost renewal answer reads it again before it refuses it', async () => {
+      const h = await start();
+      const rows = new Map<string, WalletSparkSend>([[SEND_1.id, requested()]]);
+      h.api.sparkSend.mockImplementation(async (id: string) => rows.get(id));
+      const renewedA = deferred<WalletSparkSend>();
+      const renewedB = deferred<WalletSparkSend>();
+      h.api.sparkRenewSend.mockReturnValueOnce(renewedA.promise).mockReturnValueOnce(renewedB.promise);
+      h.api.sparkCreateSend
+        .mockResolvedValueOnce(requested())
+        .mockRejectedValueOnce(invoiceOpen(SEND_1.id))
+        .mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+      const first = startSend(h, requested());
+      await flush();
+      first.cancel.now = true;
+      rows.set(SEND_1.id, prepared());
+      const a = startSend(h, requested(SEND_2));
+      await flush();
+      await tick();
+      expect(first.ended.done).toBe(true);
+
+      // b reads the send while a's renewal is on its way, and gets the row as it was before that renewal.
+      const readB = deferred<WalletSparkSend>();
+      h.api.sparkSend.mockImplementationOnce(() => readB.promise);
+      const b = startSend(h, requested(SEND_3));
+      await flush();
+
+      // a's renewal took effect (the send is requested again), its answer is lost: a closes the send, and waits.
+      rows.set(SEND_1.id, requested());
+      const failure = lost();
+      renewedA.reject(failure);
+      await flush();
+
+      // b takes the send over from a with the stale prepared row, and its own renewal is refused.
+      readB.resolve(prepared());
+      await flush();
+      const refusalB = apiError('SparkInvoiceExpired', 410);
+      renewedB.reject(refusalB);
+      await flush();
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+
+      await tick();
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(a.ended.error).toBe(failure);
+
+      rows.set(SEND_1.id, prepared());
+      await tick();
+      expect(b.ended.error).toBe(refusalB);
+      expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+      expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+      expectNothingSigned(h);
+    });
+
     it('of the same destination cancelled while another take-up holds the send refuses nothing, and that take-up closes it if its renewal fails', async () => {
       const h = await start();
       const rows = new Map<string, WalletSparkSend>([[SEND_1.id, requested()]]);
