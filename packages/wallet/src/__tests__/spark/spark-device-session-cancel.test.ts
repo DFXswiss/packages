@@ -469,6 +469,24 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
+    it('keeps the record while another call of the same request id goes on when the create of the cancelled call fails', async () => {
+      const h = await start();
+      const created = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockReturnValueOnce(created.promise).mockReturnValue(new Promise(() => undefined));
+      const first = startSend(h, requested());
+      await flush();
+      // Started before the cancel: it goes on with the record of the request id.
+      const second = startSend(h, requested());
+      await flush();
+      first.cancel.now = true;
+      created.reject(apiError('SparkRequestIdConflict', 409));
+      await flush();
+
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(second.ended.done).toBe(false);
+      expect(await record(h)).toBeDefined();
+    });
+
     it('finds the send of a lost answer for a request id given in upper case (wallet-api answers it in lower case)', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();

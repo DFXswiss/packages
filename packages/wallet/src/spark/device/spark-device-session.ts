@@ -1523,6 +1523,16 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
+   * Another call of this session runs with the request id of `call`: the record of that request id stays for it when
+   * `call` is cancelled.
+   */
+  private sharedRequest(call: SendCall): boolean {
+    return [...this.sendCalls].some(
+      (other) => other !== call && sameRequestId(other.clientRequestId, call.clientRequestId),
+    );
+  }
+
+  /**
    * A cancelled call of this session closes the send `sendId`: the job of that send gets no renewal of a leaf signed
    * any more. Asked right before the signer is called.
    */
@@ -1568,7 +1578,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
       }
     }
-    if (this.keys === keys && this.generation === call.generation) {
+    if (this.keys === keys && this.generation === call.generation && !this.sharedRequest(call)) {
       await this.dropRecordIf(call.clientRequestId, unsigned);
     }
     throw error instanceof SparkSendCancelledError ? error : new SparkSendCancelledError(undefined, error);
@@ -1603,11 +1613,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (gone()) return;
-    // The record stays while another call of the same request id goes on with it (as before the create).
-    const shared = [...this.sendCalls].some(
-      (other) => other !== call && sameRequestId(other.clientRequestId, call.clientRequestId),
-    );
-    if (!shared) await this.dropRecordIf(call.clientRequestId, unsigned);
+    if (!this.sharedRequest(call)) await this.dropRecordIf(call.clientRequestId, unsigned);
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
     // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own.
     const own = row.clientRequestId;

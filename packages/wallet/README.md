@@ -606,8 +606,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   refuses only a prepared send (`POST send/:id/refusal`;
   `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
   it as `user-declined` as soon as it is `prepared`. Its record on the device is removed as for a declined send (a record
-  marked signed always stays), and so is the record of a send it took up through `SparkInvoiceSendOpen`, so a send that
-  stays open is listed decline-only. The call ends with
+  marked signed always stays, and so does the record while another call of the same request id goes on with it), and so
+  is the record of a send it took up through `SparkInvoiceSendOpen`, so a send that stays open is listed decline-only.
+  The call ends with
   `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except as the races below
   name: a read that fails other than with a lost answer ends with that error, a preparation that runs out with
   `spark-timeout`, and a session that ends meanwhile with `spark-session-not-running` while the send is still
@@ -626,7 +627,8 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
     (`spark-session-not-running`), and nothing is bound or removed;
   - a lost read while it waits, and a lost answer of the refusal: asked again (the refusal
     `SPARK_SEND_CREATE_ATTEMPTS` times, never once this device signed a package of the send meanwhile); any other
-    refusal ends the closing, the record goes all the same;
+    refusal ends the closing, the record goes all the same (unless another call of the same request id goes on with
+    it);
   - the preparation fails, or the send is refused or expires meanwhile: it is closed already and never renewed;
   - the preparation runs out: a cancelled send is waited for up to `SPARK_SEND_CANCEL_CLOSE_MS` (5 minutes) from the
     cancel, beyond `timeoutMs`; then the call ends with `spark-timeout` and the send stays open at wallet-api until it
