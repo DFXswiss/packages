@@ -81,13 +81,13 @@ cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing o
   in every other stage, `cancelSend()` does nothing: a send that is signed or may be signed is only followed.
   `declineSend()` is unchanged: it answers the confirm step `false` and keeps `sending` on the send until the session
   closed it (`failed` with `spark-send-declined`). `resetSend()` still does nothing while a send is on its way.
-  - **A new `send` while the cancelled one is still closing** starts at once and has a state of its own. Only a send of
-    the same payment meets the cancelled one, in the session (`@dfx.swiss/wallet`, README "Cancel before the yes"): with
-    the same request id (`resumeSend`, `retrySend`) or the same invoice it takes the cancelled send over while that one
-    still waits to be prepared, and goes through `preparing` and `confirming` with it; once the refusal of the
-    cancelled send is on its way it stays `checking` for that one request and then gets the send as wallet-api holds it
-    (with the same request id it ends `done` with `result.outcome` `refused`, or, when that refusal did not go through,
-    goes on to `confirming` with the send still prepared). A send to anything else never waits.
+  - **A new `send` while the cancelled one is still closing** has a state of its own. Only a send of the same payment
+    meets the cancelled one, in the session (`@dfx.swiss/wallet`, README "Cancel before the yes"): with the same
+    request id (`resumeSend`, `retrySend`) or the same invoice it takes nothing over, but stays `checking` until the
+    close of the cancelled send has ended, then posts again and gets the send as wallet-api holds it (with the same
+    request id it ends `done` with `result.outcome` `refused`, or, when that refusal did not go through, goes on to
+    `confirming` with the send still prepared). `cancelSend()` works while it waits. A send to anything else starts at
+    once and never waits.
 - **Passkey confirmation of a send:** wallet-api's feature `transactionPasskeyConfirmation`, enforced by wallet-api
   and asked by the session (`confirmTransaction` of `SparkDeviceSession` in `@dfx.swiss/wallet`); this package has no
   option and no state of its own for it.

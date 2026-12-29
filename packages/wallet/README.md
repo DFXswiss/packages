@@ -636,26 +636,21 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
     the device can no longer read the records of this wallet that would name a package it signed; a refusal already
     sent is neither withdrawn nor sent again. The record stays, and the next session lists the send as open (take it
     up or decline it) only when no refusal reached wallet-api;
-  - wallet-api answers the send as signed (for example signed by an earlier call of its request id): it is never refused,
-    only followed, and the call answers its result.
-- **A new `send` while the cancelled one is closing** starts at once. Only a send of the same payment meets the
-  cancelled one: the same request id (`resumeSend`, `retrySend`), or the same invoice, which wallet-api answers with 409
-  `SparkInvoiceSendOpen` naming the cancelled send. While that send still waits to be prepared, the new call takes it
-  over as soon as wallet-api answered it the send: the cancelled call ends without refusing it and leaves its binding
-  and its record, and the new call prepares, checks and confirms it like any send it takes up (or closes it, when it is
-  cancelled itself). A new call whose create fails, or that is cancelled, before that takes nothing over, so the
-  cancelled call still closes the send; a new call that took up a send through `SparkInvoiceSendOpen` and whose
-  renewal of it fails closes it for the cancelled call, exactly as that call would have (no leaf renewal is signed, it
-  waits while the send is `requested`, refuses it `user-declined` once prepared, unless the device signed it, and drops
-  the records), and then ends as the cancelled call would, with that error in place of `spark-send-cancelled` (also
-  `spark-timeout`, `spark-session-not-running` or a failed read, and a send read again as signed is followed). While
-  another take-up that is not cancelled, and whose renewal did not fail, still holds the send, nothing is refused
-  (also not by a take-up that is cancelled itself): the close stays owed, and the take-up whose renewal fails last
-  closes the send, read again first when a renewal answer was lost. Once its
-  refusal is on its way (also when it set out during the new call's create), the new call waits for that one request,
-  then posts again and gets the send as wallet-api holds it: a send of its own for the invoice, and for the same request id the closed send, which ends `refused`, `mayPayAgain`;
-  when that refusal did not go through, the send is still `prepared` and is shown and confirmed like any send taken up.
-  Any other send never waits for a cancelled one.
+  - wallet-api answers the send as signed (for example signed by an earlier call of its request id), also a `prepared`
+    send with a signature the user cancels while asked: it is never refused or unbound, only followed, its records
+    stay, and the call answers its result;
+  - a renewal of the send on its way when the user cancels: after a lost answer the send is read again and refused
+    only once it is read as `prepared`; after any other refusal it is closed as it was read.
+- **A new `send` while the cancelled one is closing** never takes the cancelled send over. Only a send of the same
+  payment meets the cancelled one: the same request id (`resumeSend`, `retrySend`), or the same invoice, which
+  wallet-api answers with 409 `SparkInvoiceSendOpen` naming the cancelled send. Such a call waits until the close of
+  the cancelled call has ended (the send refused, the close failed, the session stopped or `SPARK_SEND_CANCEL_CLOSE_MS`
+  run out), before it posts its request, or, when the other call was cancelled during its create, after the create
+  answered. Then it posts again and goes on with what wallet-api answers: a send of its own for the invoice; for the
+  same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go through, the
+  send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself while it
+  waits: it stops waiting, and nothing is posted, asked or signed for it. A send of another payment starts at once and
+  never waits for a cancelled one.
 - **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
   followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
   signed, or may have signed, is never refused, only followed.
