@@ -1736,6 +1736,48 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
+    it('of the same request id in two cases removes only the record a call wrote, not one stored before, when both are cancelled before the create', async () => {
+      const h = await start();
+      // Stored before every current call, under the request id in lower case.
+      const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
+      await h.records.set(h.namespace, SEND_1.clientRequestId, before);
+      const upper = SEND_1.clientRequestId.toUpperCase();
+      // The second call (lower case) is held while it writes, so the first one (upper case) writes its record first.
+      const held = deferred<void>();
+      const set = h.records.set.bind(h.records);
+      jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
+        await held.promise;
+        return set(...args);
+      }) as never);
+      const cancelOn = (cancel: { now: boolean }) => ({
+        onProgress: ({ stage }: { stage: string }) => {
+          if (stage === 'creating') cancel.now = true;
+        },
+      });
+      const secondCancel = { now: false };
+      const second = startSend(h, requested(), unanswered(), cancelOn(secondCancel), secondCancel);
+      await flush();
+      const firstCancel = { now: false };
+      const first = startSend(
+        h,
+        { ...requested(), clientRequestId: upper },
+        unanswered(),
+        cancelOn(firstCancel),
+        firstCancel,
+      );
+      await flush();
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(await record(h, upper)).toBeDefined();
+
+      held.resolve();
+      await flush();
+      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
+      // The record the first call wrote goes; the one stored before every current call stays.
+      expect(await record(h, upper)).toBeUndefined();
+      expect(await record(h)).toBeDefined();
+    });
+
     it('of the same request id cancelled while it waits after a create answered as signed follows that send and keeps its binding', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();

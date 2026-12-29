@@ -832,9 +832,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   /** The `send` calls that run, each from the moment its request id is fixed. */
   private readonly sendCalls = new Set<SendCall>();
   /**
-   * Request ids (in lower case) whose record a `send` call of this session wrote and no call of it has posted yet: a
-   * cancel before the create removes that record also when the call that wrote it was cancelled first. Kept while a
-   * call of the request id runs.
+   * Request ids, exactly as stored, whose record a `send` call of this session wrote and no call of it (in any case)
+   * has posted yet: a cancel before the create removes those records, and only those, also when the call that wrote
+   * one was cancelled first. Kept while a call of the request id runs.
    */
   private readonly unpostedRecords = new Set<string>();
 
@@ -1480,10 +1480,20 @@ export class SparkDeviceSession implements SparkWalletSession {
     } finally {
       this.sendCalls.delete(call);
       if (![...this.sendCalls].some((other) => sameRequestId(other.clientRequestId, call.clientRequestId))) {
-        this.unpostedRecords.delete(call.clientRequestId.toLowerCase());
+        this.forgetUnposted(call.clientRequestId);
       }
       call.end();
     }
+  }
+
+  /**
+   * Forgets the request ids of `unpostedRecords` that name the payment of `id` (in any case) and answers them, exactly
+   * as stored.
+   */
+  private forgetUnposted(id: string): string[] {
+    const written = [...this.unpostedRecords].filter((stored) => sameRequestId(stored, id));
+    for (const stored of written) this.unpostedRecords.delete(stored);
+    return written;
   }
 
   private sendCall(cancelled: () => boolean, generation: number): SendCall {
@@ -1679,8 +1689,7 @@ export class SparkDeviceSession implements SparkWalletSession {
 
     // What the user started is kept on this device, so a send taken up again is bound to it, not to wallet-api's row.
     const fresh = await this.keepRecord(intent.clientRequestId, request);
-    const recordKey = intent.clientRequestId.toLowerCase();
-    if (fresh) this.unpostedRecords.add(recordKey);
+    if (fresh) this.unpostedRecords.add(intent.clientRequestId);
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameRequest = (other: SendCall) => sameRequestId(other.clientRequestId, intent.clientRequestId);
     // A call of the same request id cancelled meanwhile closes its send first.
@@ -1691,14 +1700,14 @@ export class SparkDeviceSession implements SparkWalletSession {
     // created, and the record a call of this session wrote goes, also when that call was cancelled first (one stored
     // before every call of it stays, and so does one another call of the same request id goes on with).
     if (call.cancelled()) {
-      if (this.unpostedRecords.has(recordKey) && !this.sharedRequest(call, intent.clientRequestId)) {
-        this.unpostedRecords.delete(recordKey);
-        await this.dropRecordIf(intent.clientRequestId, unsigned);
+      if (!this.sharedRequest(call, intent.clientRequestId)) {
+        // The records calls of this session wrote, under the exact ids they wrote them with.
+        for (const written of this.forgetUnposted(intent.clientRequestId)) await this.dropRecordIf(written, unsigned);
       }
       throw new SparkSendCancelledError();
     }
     // Posted from now on: the record may name a send wallet-api stored.
-    this.unpostedRecords.delete(recordKey);
+    this.forgetUnposted(intent.clientRequestId);
     const lookupId = lookup && request.lookupId;
     const posted = (send: WalletSparkSend) => this.postedAs(send, destination, intent, lookupId);
     let row: WalletSparkSend;
