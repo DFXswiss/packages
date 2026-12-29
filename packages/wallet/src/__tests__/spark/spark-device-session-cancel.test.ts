@@ -1677,6 +1677,33 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
+    it('of the same request id removes the record when every call of it is cancelled before the create', async () => {
+      const h = await start();
+      // The second call is held while it writes its record, so both calls run when the cancel comes.
+      const held = deferred<void>();
+      const set = h.records.set.bind(h.records);
+      jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
+        await held.promise;
+        return set(...args);
+      }) as never);
+      const cancel = { now: false };
+      const second = startSend(h, requested(), unanswered(), {}, cancel);
+      await flush();
+      // The first call reaches the create and the user cancels both there.
+      const onProgress = ({ stage }: { stage: string }) => {
+        if (stage === 'creating') cancel.now = true;
+      };
+      const first = startSend(h, requested(), unanswered(), { onProgress }, cancel);
+      await flush();
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+
+      held.resolve();
+      await flush();
+      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
+      expect(await record(h)).toBeUndefined();
+    });
+
     it('of the same request id cancelled while it waits after a create answered as signed follows that send and keeps its binding', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();

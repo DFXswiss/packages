@@ -1680,10 +1680,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     // created, and the record this call wrote goes (one stored before it stays, and so does one another call of the
     // same request id goes on with).
     if (call.cancelled()) {
-      const shared = [...this.sendCalls].some(
-        (other) => other !== call && sameRequestId(other.clientRequestId, intent.clientRequestId),
-      );
-      if (fresh && !shared) await this.dropRecordIf(intent.clientRequestId, unsigned);
+      if (fresh && !this.sharedRequest(call, intent.clientRequestId)) {
+        await this.dropRecordIf(intent.clientRequestId, unsigned);
+      }
       throw new SparkSendCancelledError();
     }
     const lookupId = lookup && request.lookupId;
