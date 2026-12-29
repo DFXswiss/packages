@@ -1769,8 +1769,6 @@ export class SparkDeviceSession implements SparkWalletSession {
             endIfStopped();
             remember(this.boundSends, row.id, { confirmed: true, totalSats, swapped: false });
           }
-          // Also for a renewed package that needed no second question.
-          endIfStopped();
           // wallet-api takes the user's confirmation of this package before anything is signed: with the assertion
           // while it asks for the passkey (403 `TransactionConfirmationRequired` without one, 400
           // `TransactionConfirmationInvalid` for one that is not bound to exactly this send as it is prepared now).
@@ -2058,7 +2056,7 @@ export class SparkDeviceSession implements SparkWalletSession {
    * nothing there, so a lost answer is asked again. 403 `TransactionConfirmationRequired` (wallet-api asks for the
    * passkey and none came) ends the send with {@link SparkConfirmationRestartError}; every other refusal, as 400
    * `TransactionConfirmationInvalid`, is wallet-api's error. Nothing is signed after either.
-   * `endIfStopped` throws before a repetition once the session stopped.
+   * `endIfStopped` throws directly before each request, the first included, once the session stopped.
    */
   private async confirmSend(
     id: string,
@@ -2066,13 +2064,13 @@ export class SparkDeviceSession implements SparkWalletSession {
     endIfStopped: () => void,
   ): Promise<WalletSparkSend> {
     for (let attempt = 1; ; attempt++) {
+      endIfStopped();
       try {
         return await this.options.api.sparkConfirmSend(id, confirmation ? { confirmation } : {}, this.options.token);
       } catch (error) {
         if (isTransactionConfirmationRequired(error)) throw new SparkConfirmationRestartError(error);
         if (!isLostAnswer(error) || attempt >= SPARK_SEND_CREATE_ATTEMPTS) throw error;
         await wait(SPARK_REQUEST_POLL_MS);
-        endIfStopped();
       }
     }
   }
