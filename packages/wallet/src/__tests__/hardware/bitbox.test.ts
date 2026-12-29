@@ -427,8 +427,8 @@ describe('BitBox02Signer', () => {
         }),
         close: jest.fn(async () => {
           device.opened = false;
-          await Promise.resolve();
-          await Promise.resolve();
+          // The browser takes its time, and refuses to open the device until then.
+          await turn();
           busy = false;
         }),
         sendReport: jest.fn(async (_id: number, request: string) => {
