@@ -94,7 +94,7 @@ describe('walletReceiveAddress', () => {
     expect(walletReceiveAddress(later, 'mainnet')).toEqual({ address: seventh, index: 7 });
   });
 
-  it.each(VECTORS)('refuses another address of a %s wallet %s an origin', (_type, _origin, descriptor, first, seventh) => {
+  it.each(VECTORS)('refuses another address for %s %s an origin', (_type, _origin, descriptor, first, seventh) => {
     for (const receive of [
       { index: 0, address: seventh },
       { index: 7, address: first },
@@ -180,7 +180,10 @@ describe('the wallet of a connected signer', () => {
     for (const descriptor of others) {
       expect(() => checkWalletOfAccount({ descriptor, blockchains: ['Bitcoin'] }, mainnet)).toThrow(mismatch);
     }
-    const foreign = (DESCRIPTOR.split('#')[0] as string).replace(/xpub\w+/, (VECTORS[2][2].match(/xpub\w+/) as string[])[0]);
+    const foreign = (DESCRIPTOR.split('#')[0] as string).replace(
+      /xpub\w+/,
+      (VECTORS[2][2].match(/xpub\w+/) as string[])[0],
+    );
     const descriptor = `${foreign}#${descriptorChecksum(foreign)}`;
     expect(() => checkWalletOfAccount({ descriptor, blockchains: ['Bitcoin'] }, mainnet)).toThrow(mismatch);
   });

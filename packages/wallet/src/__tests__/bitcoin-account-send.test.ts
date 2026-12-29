@@ -13,6 +13,7 @@ import {
   BitcoinSubmitError,
   KeyRingPsbtSigner,
   WalletError,
+  bitcoinPsbtTxid,
   signBitcoinPsbt,
 } from '../index';
 import type { BitcoinSendSignerOptions, PreparedBitcoinAccountSend } from '../index';
@@ -271,9 +272,9 @@ describe('what a device account signs', () => {
     const listed = (rows: ReturnType<typeof walletRow>[]) => ({ ...DEVICE_WALLET, addresses: rows });
     const one = setup(passkey, { prepare: prepareAnswer({ changeIndex: 1 }) });
     const rows = [walletRow(1, 0, true), walletRow(1, 1, false)];
-    await expect(
-      one.send.send({ ...SEND_PARAMS, wallet: listed(rows) }, () => true),
-    ).resolves.toMatchObject({ txid: one.prepare.txid });
+    await expect(one.send.send({ ...SEND_PARAMS, wallet: listed(rows) }, () => true)).resolves.toMatchObject({
+      txid: one.prepare.txid,
+    });
     // The same index once it is used, and a wallet that lists none.
     for (const addresses of [[walletRow(1, 0, true)], [walletRow(0, 0, false)], []]) {
       const context = setup();
@@ -281,6 +282,30 @@ describe('what a device account signs', () => {
       await expect(run).rejects.toMatchObject({ code: 'prepare-mismatch', message: NOT_LISTED });
       expect(released(context)).toEqual([context.prepare.prepareId]);
     }
+  });
+
+  it('sends everything without change, also from a wallet that lists no change address', async () => {
+    const prepare = prepareAnswer();
+    const from = Transaction.fromPSBT(base64.decode(prepare.psbt));
+    const tx = new Transaction();
+    for (let i = 0; i < from.inputsLength; i++) tx.addInput(from.getInput(i));
+    const [fee, amount] = [380, 64_620];
+    tx.addOutput({ script: from.getOutput(0).script, amount: BigInt(amount) });
+    const outputs = [{ address: DESTINATION, value: amount, kind: 'destination' as const }];
+    const psbt = base64.encode(tx.toPSBT(0));
+    const all = { ...prepare, psbt, txid: bitcoinPsbtTxid(psbt), fee, amount, outputs, change: 0, vsize: 190 };
+    const context = setup(passkey, { prepare: all });
+    const params = { ...SEND_PARAMS, amount: 'max' as const, wallet: { ...DEVICE_WALLET, addresses: [] } };
+    const { signed, prepared } = await context.send.send(params, () => true);
+    expect(prepared.request.amount).toBe('max');
+    expect(signed.outputs).toHaveLength(1);
+    expect(signed.fee).toBe(380n);
+    // A payment of everything that leaves change is refused.
+    const left = setup();
+    await expect(left.send.send({ ...SEND_PARAMS, amount: 'max' }, () => true)).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+      message: 'A max payment must not have change',
+    });
   });
 
   it('refuses an input or a change without its derivation, or reported with another address', async () => {
@@ -459,6 +484,21 @@ describe('ending a send', () => {
 });
 
 describe('the second confirmation', () => {
+  it('is asked by the clock of the device when the caller names none', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(NOW());
+    try {
+      const context = setup(passkey, { now: undefined });
+      context.gate.mockImplementationOnce(async () => {
+        clock.mockReturnValue(Date.parse(PASSKEY_EXPIRES_AT));
+        return passkey('first');
+      });
+      await context.run();
+      expect(context.gate).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('is asked once per refusal: the next refusal is the result, and the payment is kept', async () => {
     const context = setup();
     context.bitcoinSubmit.mockRejectedValueOnce(INVALID).mockRejectedValueOnce(INVALID);
@@ -521,9 +561,9 @@ describe('the second confirmation', () => {
     const context = setup();
     const { prepared, signed } = await context.run();
     context.gate.mockClear();
-    await expect(
-      context.send.confirmAndSubmit(prepared, { ...signed, txid: 'ab'.repeat(32) }),
-    ).rejects.toMatchObject({ code: 'txid-mismatch' });
+    await expect(context.send.confirmAndSubmit(prepared, { ...signed, txid: 'ab'.repeat(32) })).rejects.toMatchObject({
+      code: 'txid-mismatch',
+    });
     expect(context.gate).not.toHaveBeenCalled();
   });
 });

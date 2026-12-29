@@ -658,8 +658,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const getWalletDeviceChallenge = useCallback(
-    (id: string) =>
-      sessionCall<WalletDeviceChallenge>({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }),
+    (id: string) => sessionCall<WalletDeviceChallenge>({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }),
     [sessionCall],
   );
 

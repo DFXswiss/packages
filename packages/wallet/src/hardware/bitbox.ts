@@ -30,12 +30,7 @@ export interface PairedBitBoxLike {
   rootFingerprint(): Promise<string>;
   btcXpub(coin: BitBoxCoin, keypath: string, xpubType: 'xpub' | 'tpub', display: boolean): Promise<string>;
   btcAddress(coin: BitBoxCoin, keypath: string, scriptConfig: P2wpkhConfig, display: boolean): Promise<string>;
-  btcSignPSBT(
-    coin: BitBoxCoin,
-    psbt: string,
-    forceScriptConfig: P2wpkhKeypath,
-    formatUnit: 'default',
-  ): Promise<string>;
+  btcSignPSBT(coin: BitBoxCoin, psbt: string, forceScriptConfig: P2wpkhKeypath, formatUnit: 'default'): Promise<string>;
   btcSignMessage(
     coin: BitBoxCoin,
     scriptConfig: P2wpkhKeypath,

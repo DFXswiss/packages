@@ -14,7 +14,7 @@ jest.mock('@ledgerhq/hw-transport-webhid', () => ({ marker: 'webhid' }), { virtu
 jest.mock('@ledgerhq/hw-transport-web-ble', () => ({ marker: 'webble' }), { virtual: true });
 jest.mock('ledger-bitcoin', () => ({ marker: 'ledger-bitcoin' }), { virtual: true });
 jest.mock('@trezor/connect-web', () => ({ marker: 'trezor' }), { virtual: true });
-jest.mock('@bitboxswiss/bitbox-api',() => ({ marker: 'bitbox' }), { virtual: true });
+jest.mock('@bitboxswiss/bitbox-api', () => ({ marker: 'bitbox' }), { virtual: true });
 
 describe('hardware SDK loader', () => {
   it('imports each SDK by its static module name, one module per SDK', async () => {

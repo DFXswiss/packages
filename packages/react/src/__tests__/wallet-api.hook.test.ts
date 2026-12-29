@@ -615,7 +615,7 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
   });
 
   // The calls of a hardware account need no key of the browser: PRF, password and e-mail sessions send the same.
-  it.each(['prf-session', 'password-session', 'email-session'])('uses the device account routes with a %s', async (t) => {
+  it.each(['prf-session', 'password-session', 'email-session'])('uses the device account routes: %s', async (t) => {
     const api = await rootApi(t);
     const challenge: import('../index').WalletDeviceChallenge = {
       challengeId: 'c-1',

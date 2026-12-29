@@ -291,8 +291,9 @@ const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
 /** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
 export const RECEIVE_ADDRESS_COUNT = 50;
 
-export interface BitcoinSendResult<P extends SubmittableBitcoinPayment = PreparedBitcoinSend>
-  extends WalletBitcoinSubmitResponse {
+export interface BitcoinSendResult<
+  P extends SubmittableBitcoinPayment = PreparedBitcoinSend,
+> extends WalletBitcoinSubmitResponse {
   prepared: P;
   signed: SignedBitcoinTransaction;
 }
@@ -1349,8 +1350,10 @@ export interface BitcoinPrepareExpectation {
 }
 
 /** The expectation of a payment prepared by `importId`: wallet-api chose the coins and the change address. */
-export interface BitcoinAccountPrepareExpectation
-  extends Omit<BitcoinPrepareExpectation, 'addresses' | 'changeAddress'> {
+export interface BitcoinAccountPrepareExpectation extends Omit<
+  BitcoinPrepareExpectation,
+  'addresses' | 'changeAddress'
+> {
   /** The change indexes the change may take: the unused chain 1 addresses the wallet lists. */
   changeIndexes: number[];
 }
