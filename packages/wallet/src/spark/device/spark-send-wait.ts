@@ -61,6 +61,7 @@ export class SparkSendWait {
     const { now, deadline, environment } = this.options;
     if (this.pause) {
       this.pause = false;
+      this.hurried = false;
       await this.sleep(Math.min(SPARK_REQUEST_POLL_MS, deadline - now()));
       if (this.stopped || now() >= deadline) return undefined;
     }
@@ -103,20 +104,21 @@ export class SparkSendWait {
    * {@link SPARK_SEND_READ_TIMEOUT_MS}. Whatever ends it first counts; an answer that still arrives later is ignored.
    */
   private async read(query: WalletSparkSendQuery, left: number): Promise<ReadEnd> {
-    const { read, environment } = this.options;
+    const { read, environment, now } = this.options;
+    const asked = now();
     const request = new AbortController();
     const cleanups: (() => void)[] = [];
     try {
       return await new Promise<ReadEnd>((resolve) => {
         let hidden = !environment.visible();
         const fail = (error: unknown) => resolve({ error, away: hidden || !environment.online() });
+        const overdue = () => fail(new ApiException(0, 'Network error: the send was not answered in time'));
         const timer =
           left <= SPARK_SEND_READ_TIMEOUT_MS
             ? setTimeout(() => resolve('over'), left)
-            : setTimeout(
-                () => fail(new ApiException(0, 'Network error: the send was not answered in time')),
-                SPARK_SEND_READ_TIMEOUT_MS,
-              );
+            : setTimeout(overdue, SPARK_SEND_READ_TIMEOUT_MS);
+        // An answer after the time limit counts as lost, also when a throttled page has not run the timer yet.
+        const inTime = (end: () => void) => (now() - asked < SPARK_SEND_READ_TIMEOUT_MS ? end() : overdue());
         cleanups.push(
           () => clearTimeout(timer),
           environment.subscribe(() => {
@@ -126,7 +128,10 @@ export class SparkSendWait {
           }),
           this.whenStopped(() => resolve('stopped')),
         );
-        read(query, request.signal).then((answer) => resolve({ answer }), fail);
+        read(query, request.signal).then(
+          (answer) => inTime(() => resolve({ answer })),
+          (error: unknown) => inTime(() => fail(error)),
+        );
       });
     } finally {
       cleanups.forEach((cleanup) => cleanup());

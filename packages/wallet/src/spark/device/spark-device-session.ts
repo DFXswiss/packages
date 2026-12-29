@@ -1368,7 +1368,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    *
    * The result names where the payment ended (`sparkSendResult`): `unknown` and `pending` must not be paid again.
    * Nothing is signed when a check fails or the user declines; a prepared send that is not signed is refused at
-   * wallet-api (`POST send/:id/refusal`), so it is closed at once.
+   * wallet-api (`POST send/:id/refusal`), so it is closed at once. Not when the session stopped while the call waited
+   * for wallet-api: it ends with `spark-session-not-running` then, and the send stays open for the next session.
    *
    * Every send is bound to an input this device holds: the scanned or typed text (`scanned`), a lookup with its
    * scanned text, or an invoice the device fetched itself; a send taken up again runs as the record the device stored
@@ -1591,10 +1592,11 @@ export class SparkDeviceSession implements SparkWalletSession {
             swapping = true;
             progress('swapping', row.id);
           }
-          if (this.now() >= deadline) throw new WalletError('spark-timeout', 'The send was not prepared in time');
           // Nothing is read once the session stopped, also not when it stopped while the send was being created, renewed
-          // or confirmed.
-          const next = stopped() ? undefined : await waiting.next(row);
+          // or confirmed. Checked before the deadline, whose end refuses a prepared send.
+          endIfStopped();
+          if (this.now() >= deadline) throw new WalletError('spark-timeout', 'The send was not prepared in time');
+          const next = await waiting.next(row);
           endIfStopped();
           if (next) row = same(next.answer);
         }
@@ -1838,6 +1840,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id), true);
       }
     } catch (error) {
+      // A stop is no decision about the payment: the send is not refused, and the next session lists it as open. The
+      // stop already forgot the binding of this call; one that is there now belongs to a call of the next session.
+      if (stoppedWaiting) throw error;
       // Nothing more is signed for a send that failed its check, was declined or could not be signed. A send whose
       // transfer is signed stays bound even if posting the signature failed: wallet-api may have stored it.
       // A send this device signed a package of (in another payment) keeps its binding and is not refused: its refunds
@@ -1852,9 +1857,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
         this.unbind(row.id, markedHere);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
-        // Not one whose leaf swap ran when the session stopped: a stop is no decision about the payment, and the next
-        // session lists the send as open (take it up or decline it).
-        if (row.status === 'prepared' && !stoppedWaiting) await this.refuseSend(row.id, error);
+        if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
       throw error;
     }

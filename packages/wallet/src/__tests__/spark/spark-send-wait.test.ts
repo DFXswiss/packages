@@ -241,6 +241,33 @@ describe('SparkSendWait: lost answers', () => {
     expect(read.mock.calls[0][1].aborted).toBe(true);
   });
 
+  it('counts an answer after the time limit as lost when the timer of the page is late', async () => {
+    let answer: (send: WalletSparkSend) => void = () => undefined;
+    const read = () => new Promise<WalletSparkSend>((resolve) => (answer = resolve));
+    const { state } = waitFor(row('requested'), { read, retryLost: () => false });
+    await flush();
+    jest.setSystemTime(NOW + SPARK_SEND_READ_TIMEOUT_MS);
+    answer(row('prepared'));
+    await flush();
+    expect(state).toMatchObject({ error: { statusCode: 0 }, row: { status: 'requested' } });
+  });
+
+  it('follows a change at once again after the pause of a lost answer', async () => {
+    const times: number[] = [];
+    const answers = [
+      async () => row('requested', { updatedAt: '1' }),
+      async () => Promise.reject(lost()),
+      async () => row('requested', { updatedAt: '2' }),
+    ];
+    const read = () => {
+      times.push(at());
+      return answers.shift()?.() ?? new Promise<never>(() => undefined);
+    };
+    waitFor(row('requested'), { read });
+    await advance(1_000);
+    expect(times).toEqual([0, 0, 1_000, 1_000]);
+  });
+
   it('ends a read without an answer at the deadline', async () => {
     const read = jest.fn((_query: WalletSparkSendQuery, _signal: AbortSignal) => new Promise<never>(() => undefined));
     const { state } = waitFor(row('requested'), { read, deadline: NOW + 5_000, retryLost: () => false });
@@ -478,7 +505,10 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     await harness.session.disconnect();
   });
 
-  it('reads nothing for a send that was created while the session stopped', async () => {
+  it.each([
+    ['', SPARK_SEND_PREPARE_TIMEOUT_MS],
+    [', also when its time is over', 0],
+  ])('reads nothing for a send that was created while the session stopped%s', async (_label, timeoutMs) => {
     const api = server('new', row('requested'));
     const { harness } = await session(api, row('failed'));
     let created: (send: WalletSparkSend) => void = () => undefined;
@@ -488,6 +518,7 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     const sending = harness.session.send(
       { destination, scanned: destination, amountSats: amountSats as number, clientRequestId },
       () => true,
+      { timeoutMs },
     );
     const outcome = expect(sending).rejects.toMatchObject({ code: 'spark-session-not-running' });
     await flush();
@@ -529,6 +560,29 @@ describe('SparkDeviceSession: waiting for the next status', () => {
       await harness.session.disconnect();
     },
   );
+
+  it('leaves the yes of the next session alone when a call of the stopped session ends late', async () => {
+    const harness = await startSession();
+    let renewed: (send: WalletSparkSend) => void = () => undefined;
+    harness.api.sparkRenewSend.mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (renewed = resolve)));
+    const old = await harness.openSend([row('expired')]);
+    await harness.reconnect(katKeys());
+
+    let confirmed: (send: WalletSparkSend) => void = () => undefined;
+    harness.api.sparkConfirmSend.mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (confirmed = resolve)));
+    harness.api.sparkSignSend.mockResolvedValue(row('published'));
+    const { ended } = await harness.openSend([row('prepared')], () => true);
+    expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);
+    renewed(row('prepared'));
+    await flush();
+    expect(old.ended.error).toMatchObject({ code: 'spark-session-not-running' });
+    confirmed(row('prepared'));
+    await flush();
+    expect(ended.result).toMatchObject({ outcome: 'published' });
+    expect(harness.api.sparkSignSend).toHaveBeenCalledTimes(1);
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
 
   it('follows a signed send to its end after the session stopped, and signs nothing more', async () => {
     const api = server('new', row('signed'));
