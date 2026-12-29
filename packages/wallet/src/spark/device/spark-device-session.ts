@@ -1452,16 +1452,19 @@ export class SparkDeviceSession implements SparkWalletSession {
     const id = request.clientRequestId;
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameId = (other: SendCall) => sameRequestId(id, other.clientRequestId);
-    const cancelled = () => options.cancelled?.() === true;
+    // Once the cancel answered `true` it holds for this call, whatever it answers later.
+    let cancelledOnce = false;
+    const cancelled = () => (cancelledOnce ||= options.cancelled?.() === true);
     // A cancelled call of the same request id removes the record once it has closed its send, and a request taken up
     // again runs as that record: it is bound before that call is waited for.
     const cancelledSame = [...this.sendCalls].some((other) => sameId(other) && other.cancelled());
     const early = cancelledSame ? await this.boundRequest(request) : undefined;
     // A call cancelled while it waits stops waiting; `sendBound` ends it before anything is stored or created.
     if (id !== undefined) await this.waitForClosing(sameId, undefined, cancelled);
-    this.requireSameRun(keys, generation);
     await this.refuseSigned(request.clientRequestId);
-    const call = this.sendCall(options);
+    // Checked after the wait and the read of the signed records: the call runs in the run it started in.
+    this.requireSameRun(keys, generation);
+    const call = this.sendCall(cancelled, generation);
     try {
       return await this.settled(
         await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys),
@@ -1472,14 +1475,14 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
   }
 
-  private sendCall(options: SparkSendOptions): SendCall {
+  private sendCall(cancelled: () => boolean, generation: number): SendCall {
     let end!: () => void;
     const done = new Promise<void>((resolve) => (end = resolve));
     const call: SendCall = {
       clientRequestId: '',
       yes: false,
-      cancelled: () => !call.yes && options.cancelled?.() === true,
-      generation: this.generation,
+      cancelled: () => !call.yes && cancelled(),
+      generation,
       done,
       end: () => end(),
     };
@@ -1600,7 +1603,11 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (gone()) return;
-    await this.dropRecordIf(call.clientRequestId, unsigned);
+    // The record stays while another call of the same request id goes on with it (as before the create).
+    const shared = [...this.sendCalls].some(
+      (other) => other !== call && sameRequestId(other.clientRequestId, call.clientRequestId),
+    );
+    if (!shared) await this.dropRecordIf(call.clientRequestId, unsigned);
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
     // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own.
     const own = row.clientRequestId;
@@ -1670,7 +1677,9 @@ export class SparkDeviceSession implements SparkWalletSession {
       try {
         row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call, keys));
       } catch (error) {
-        if (!call.cancelled()) throw error;
+        // A session that ended or was started again ends the call as such, also once it is cancelled.
+        const ended = error instanceof WalletError && error.code === 'spark-session-not-running';
+        if (!call.cancelled() || ended) throw error;
         row = await this.cancelledCreate(call, error, keys, posted);
       }
       // A cancelled call of the same request id, or one closing the send answered (a take-up of it under another
@@ -1791,24 +1800,33 @@ export class SparkDeviceSession implements SparkWalletSession {
         // Cancelled while the confirm step was made ready: the user is not asked.
         if (cancelling()) throw new SparkSendCancelledError(sendId);
         progress('confirming', sendId);
-        const decision = await confirm(
-          {
-            id: sendId,
-            clientRequestId: intent.clientRequestId,
-            destination,
-            amountSat: shown.amountSat,
-            feeSat: shown.feeSat,
-            totalSat: shown.amountSat + shown.feeSat,
-            swapSats: shown.swapSats,
-            amountFiat: intent.amountFiat ? row.amountFiat : null,
-            rate: intent.amountFiat ? row.rate : null,
-            invoiceExpiresAt: row.invoiceExpiresAt ?? null,
-            expiresAt: row.expiresAt as string,
-            renewals,
-            lnurl: lnurl ? lnurl.shown : null,
-          },
-          approval,
-        );
+        // Cancelled on the progress just reported: the user is not asked either.
+        if (cancelling()) throw new SparkSendCancelledError(sendId);
+        let decision: SparkSendDecision;
+        try {
+          decision = await confirm(
+            {
+              id: sendId,
+              clientRequestId: intent.clientRequestId,
+              destination,
+              amountSat: shown.amountSat,
+              feeSat: shown.feeSat,
+              totalSat: shown.amountSat + shown.feeSat,
+              swapSats: shown.swapSats,
+              amountFiat: intent.amountFiat ? row.amountFiat : null,
+              rate: intent.amountFiat ? row.rate : null,
+              invoiceExpiresAt: row.invoiceExpiresAt ?? null,
+              expiresAt: row.expiresAt as string,
+              renewals,
+              lnurl: lnurl ? lnurl.shown : null,
+            },
+            approval,
+          );
+        } catch (error) {
+          // The confirm step failed after the cancel: the cancel ends the call, which closes its send as declined.
+          if (cancelling()) throw new SparkSendCancelledError(sendId, error);
+          throw error;
+        }
         // A cancel that stands when the answer arrives closes the call as cancelled, whatever the answer (the caller
         // answers `false` then; the order of the two cannot be told apart, and signing nothing is the safe side).
         // From the yes on a cancel is no longer asked.
@@ -2114,7 +2132,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       // A send wallet-api answers as signed (also a `prepared` row with `signedAt`, for example one the user cancelled
       // while asked) is never refused or unbound after a cancel: it keeps its binding and records and is only followed.
       if (closing.by !== undefined && isSigned(row)) {
-        return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id));
+        // Signed: a row that still reads `prepared` is on its way, not open.
+        return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id), true);
       }
       const signedElsewhere = !markedHere && (await this.signedByDevice(row.id).catch(() => true));
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
