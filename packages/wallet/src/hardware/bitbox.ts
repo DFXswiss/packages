@@ -6,7 +6,7 @@ import { verifyBitcoinMessage } from '../signing/bitcoin-message';
 import { isKeyProofMessage } from '../signing/key-proof';
 import type { BitcoinPsbtSignContext } from '../signing/psbt-signer';
 import { utf8ToBytes } from '../util/bytes';
-import { BitBoxConnection } from './bitbox-connection';
+import { BITBOX_MIN_FIRMWARE, BitBoxConnection, firmwareOutdated } from './bitbox-connection';
 import type { HardwareAccountTarget, HardwareBitcoinSigner, HardwareSignerOptions } from './common';
 import {
   addressMismatch,
@@ -18,6 +18,8 @@ import {
 } from './common';
 import { defaultExport, loadHardwareSdk } from './loader';
 import { importBitBoxApi } from './sdk/bitbox';
+
+export { BITBOX_MIN_FIRMWARE };
 
 type BitBoxCoin = 'btc' | 'tbtc' | 'rbtc';
 type P2wpkhConfig = { simpleType: 'p2wpkh' };
@@ -62,9 +64,6 @@ export const BITBOX_COINS: Readonly<Record<BitcoinNetwork, BitBoxCoin>> = Object
   regtest: 'rbtc',
   mutinynet: 'tbtc',
 });
-
-/** The lowest firmware the signer works with; an older one is refused before anything is read. */
-export const BITBOX_MIN_FIRMWARE = '9.29.0';
 
 const P2WPKH: P2wpkhConfig = { simpleType: 'p2wpkh' };
 /** Header of a compact message signature of a P2WPKH key (BIP-137), plus the recovery id. */
@@ -126,13 +125,7 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
       const { closing } = this;
       await connection.run(() => closing);
       const paired = await this.pair(connection);
-      if (!firmwareSupported(await connection.run(async () => paired.version()))) {
-        throw new HardwareWalletError(
-          'hardware-firmware-outdated',
-          `The BitBox02 needs firmware ${BITBOX_MIN_FIRMWARE} or newer`,
-          this.device,
-        );
-      }
+      if (!firmwareSupported(await connection.run(async () => paired.version()))) throw firmwareOutdated();
       const fingerprint = await connection.run(() => paired.rootFingerprint());
       const xpubType = this.bitcoinNetwork === 'mainnet' ? 'xpub' : 'tpub';
       const xpub = await connection.run(() => paired.btcXpub(this.coin, this.accountPath, xpubType, false));

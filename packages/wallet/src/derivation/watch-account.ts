@@ -94,11 +94,9 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
    * always checked strictly. The account's network passed its gate when the account was made.
    */
   static fromKeyRing(keys: BitcoinAccountKeys): BitcoinWatchAccount {
+    const { bitcoinNetwork } = keys;
     const { path, xpub, fingerprint } = keys.bitcoinAccount();
-    return new BitcoinWatchAccount(
-      { bitcoinNetwork: keys.bitcoinNetwork, xpub, fingerprint, path },
-      keys.bitcoinNetwork,
-    );
+    return new BitcoinWatchAccount({ bitcoinNetwork, xpub, fingerprint, path }, bitcoinNetwork);
   }
 
   bitcoinAccount(): BitcoinAccountInfo {

@@ -8,6 +8,7 @@ import { SigHash, Transaction } from '@scure/btc-signer';
 import type { BitcoinNetwork } from '../../config/environment';
 import { KeyRing } from '../../derivation/keyring';
 import { BitcoinWatchAccount } from '../../derivation/watch-account';
+import type { HardwareErrorCode } from '../../hardware/common';
 import { buildBitcoinSendPsbt, describeBitcoinPsbtKeys, estimateBitcoinVsize } from '../../index';
 import type { BitcoinPsbtSignContext } from '../../index';
 import { bitcoinOutputScript } from '../../signing/bitcoin-psbt';
@@ -214,6 +215,25 @@ export function signContext(psbt: string, account: BitcoinWatchAccount = ACCOUNT
   const { summary, keys } = describeBitcoinPsbtKeys(account, psbt);
   return { network: account.bitcoinNetwork, account: account.bitcoinAccount(), summary, keys };
 }
+
+/** Every error code of `@bitboxswiss/bitbox-api` 0.4.0 (its `internal/errors.js`), and what the signer makes of it. */
+export const BITBOX_LIBRARY_ERRORS: Record<string, HardwareErrorCode> = {
+  'bitbox-user-abort': 'hardware-cancelled',
+  'pairing-rejected': 'hardware-cancelled',
+  'user-abort': 'hardware-not-selected',
+  version: 'hardware-firmware-outdated',
+  ...Object.fromEntries(
+    [
+      ...['unknown-js', 'could-not-open', 'invalid-type', 'psbt-parse', 'chain-id-too-large', 'unknown'],
+      ...['communication', 'noise', 'noise-config', 'unexpected-response', 'protobuf-decode', 'keypath-parse'],
+      ...['antiklepto', 'eth-typed-message', 'btc-sign', 'bitbox-unknown', 'bitbox-invalid-input', 'bitbox-memory'],
+      ...['bitbox-generic', 'bitbox-invalid-state', 'bitbox-disabled', 'bitbox-duplicate', 'bitbox-noise-encrypt'],
+      ...['bitbox-noise-decrypt', 'psbt-sign-error', 'psbt-key-not-unique', 'psbt-key-not-found'],
+      ...['psbt-unknown-output-type', 'psbt-invalid-op-return', 'psbt-invalid-account-keypath', 'unsupported'],
+      ...['not-implemented', 'invalid-state'],
+    ].map((code) => [code, 'hardware-device-error' as const]),
+  ),
+};
 
 /** A wallet-api that answers `prepare` and accepts every submit with the transaction's txid. */
 export function fakeWalletApi(prepare: WalletBitcoinPrepare) {

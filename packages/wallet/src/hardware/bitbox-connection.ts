@@ -13,17 +13,35 @@ function codeOf(error: unknown): unknown {
   return (error as { code?: unknown } | null | undefined)?.code;
 }
 
-/** `bitbox-user-abort`: the user refused the prompt on the device. */
-function refused(error: unknown): boolean {
-  return codeOf(error) === 'bitbox-user-abort';
+/** The lowest firmware the signer works with; an older one is refused before anything is read. */
+export const BITBOX_MIN_FIRMWARE = '9.29.0';
+
+export function firmwareOutdated(cause?: unknown): HardwareWalletError {
+  const message = `The BitBox02 needs firmware ${BITBOX_MIN_FIRMWARE} or newer`;
+  return new HardwareWalletError('hardware-firmware-outdated', message, DEVICE, { cause });
 }
 
-/** `user-abort`: the browser's device chooser was closed, or no BitBox02 was there to choose. */
-async function chooserAware<T>(call: () => Promise<T>): Promise<T> {
+/**
+ * The user refused on the device: `pairing-rejected` the comparison of the pairing code, `bitbox-user-abort` every other
+ * prompt (a payment, a message, an address).
+ */
+function refused(error: unknown): boolean {
+  const code = codeOf(error);
+  return code === 'bitbox-user-abort' || code === 'pairing-rejected';
+}
+
+/**
+ * Names the two library errors that are neither a refusal nor a failure of the device: `user-abort` (the browser's device
+ * chooser was closed, or no BitBox02 was there to choose) and `version` (the firmware is too old for the library, which it
+ * can say while it connects, before the signer can read the version).
+ */
+async function translated<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (error) {
-    if (codeOf(error) !== 'user-abort') throw error;
+    const code = codeOf(error);
+    if (code === 'version') throw firmwareOutdated(error);
+    if (code !== 'user-abort') throw error;
     throw new HardwareWalletError('hardware-not-selected', errorMessage(error), DEVICE, { cause: error });
   }
 }
@@ -51,7 +69,7 @@ export class BitBoxConnection<P extends Closable> {
   /** Runs one library call; ends with its result, its error, or the end of the connection, whichever is first. */
   async run<T>(call: () => Promise<T>): Promise<T> {
     this.requireOpen();
-    const answer = await Promise.race([deviceCall(DEVICE, () => chooserAware(call), refused), this.ended]);
+    const answer = await Promise.race([deviceCall(DEVICE, () => translated(call), refused), this.ended]);
     // The device was unplugged before the answer got here: `closed` rejects a turn later, so it is dropped here.
     this.requireOpen();
     return answer;

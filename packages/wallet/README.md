@@ -1974,6 +1974,11 @@ take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a 
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
 (`async-signer` otherwise), a PRF session and a password session alike.
 
+`BitcoinSend` reads its options when it is made, and the parameters of a payment when it is called, each once and by its
+name: an instance of a class with methods and getters works like a plain object (`submitBackoffMs`, `now`,
+`confirmTransaction` and `beforeSign` are called on it), and a later change of either has no effect. A new session token
+therefore needs a new `BitcoinSend`, or no `token` option: then the token stored on `api` counts.
+
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
 (`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
 
@@ -1993,8 +1998,9 @@ This re-check runs always, also without the option below. A refusal signs nothin
 releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
 
 **Check before the signature** (option `beforeSign`, a `BeforeSignCheck`, with a `signer` a `BeforeSignAccountCheck`). With it, the three flows also await the
-caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
-`prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
+caller's check after `confirm` and the passkey gate and before the re-check above. The check gets an object of its own
+with the copied payment (its `prepare` frozen), so what it does to that object, also later, changes neither what is
+signed nor what is confirmed again and submitted. It answers `true` while the payment may still be signed. `false` means the transaction has ended: it was confirmed,
 replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
 a throw refuse as well (fail closed): the prepare is released and `sign-check-refused` is thrown (a throw is its
 `cause`). The check can only refuse. A check that never settles is the caller's responsibility: the package sets no
@@ -2279,8 +2285,9 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
 `cause`), an answer that is not what was asked `hardware-invalid-answer`.
 
-**BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), and a
-chooser the user closed is `hardware-not-selected`. A call that waits for the device ends with `hardware-device-error`
+**BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), also one
+so old that the library itself refuses it, and a chooser the user closed is `hardware-not-selected`. A pairing code the
+user rejects on the device is a refusal like any other (`hardware-cancelled`). A call that waits for the device ends with `hardware-device-error`
 when the app calls `disconnect()` and when the device is unplugged (`onClose`), whatever the device answers later. A
 newer `connect()` ends one that is still running. With WebHID an unplug counts from the moment the device was found, also
 before its first answer; every connection closes the device handle it opened and no other one, also when it is given up

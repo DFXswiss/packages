@@ -7,6 +7,7 @@ import { BitBox02Signer } from '../../hardware/bitbox';
 import { BitcoinSend, finalizeSignedBitcoinPsbt, signBitcoinPsbt } from '../../index';
 import {
   ACCOUNT,
+  BITBOX_LIBRARY_ERRORS,
   GATE,
   INFO,
   NOW,
@@ -75,6 +76,15 @@ describe('@bitboxswiss/bitbox-api', () => {
         'PairedBitBox.close',
       ]),
     );
+  });
+
+  it('has no error code the signer was not tested with', () => {
+    const codes = run<string[]>(`
+      const errors = await load('internal/errors.js');
+      const names = Object.keys(errors).filter((name) => name.startsWith('CODE_'));
+      // As they leave the library.
+      return names.map((name) => errors.toPublicError(errors.makeError(errors[name], 'x')).code);`);
+    expect(codes.sort()).toEqual(Object.keys(BITBOX_LIBRARY_ERRORS).sort());
   });
 
   it('reads a checked PSBT and answers one with the signatures, from which the same transaction is made', () => {
@@ -273,6 +283,28 @@ describe('@bitboxswiss/bitbox-api', () => {
       expect(result.whileUsed).toBe(true);
       expect(result.abandoned).not.toBe('paired');
       expect(result.afterwards).toBe(view);
+    });
+
+    it.each([
+      ['v6.9.0', { code: 'version', message: 'firmware version >=7.0.0 required' }],
+      // Old enough for the signer to refuse, not for the library to connect.
+      ['v9.28.0', null],
+    ])('says while it connects that firmware %s is too old for it, or connects', (firmware, refusal) => {
+      const result = run<{ refusal: unknown; closed: number; opened: boolean }>(
+        `${PAGE}
+        const said = new TextEncoder().encode(input.firmware);
+        answer = ([op]) => (op === 0x69 ? [said.length, ...said, 0, 1, 0, 1] : undefined);
+        let closed = 0;
+        const own = new BitBoxHid(() => closed++);
+        const refusal = await own.connect(() => bitbox02ConnectAuto(() => closed++)).then(
+          () => null,
+          ({ code, message }) => ({ code, message }),
+        );
+        await own.release();
+        return { refusal, closed, opened: device.opened };`,
+        { code, firmware },
+      );
+      expect(result).toEqual({ refusal, closed: 0, opened: false });
     });
 
     it('reports an unplug while the first answer is still on its way, which the library does not', () => {

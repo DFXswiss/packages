@@ -7,6 +7,7 @@ import { BITBOX_COINS, BITBOX_MIN_FIRMWARE, BitBox02Signer } from '../../hardwar
 import type { PairedBitBoxLike } from '../../hardware/index';
 import {
   ACCOUNT,
+  BITBOX_LIBRARY_ERRORS,
   GATE,
   INFO,
   NOW,
@@ -192,9 +193,56 @@ describe('BitBox02Signer', () => {
       throw { code: 'pairing-rejected', message: 'pairing code rejected by user' };
     });
     await expect(signer(fake).connect()).rejects.toMatchObject({
-      code: 'hardware-device-error',
+      code: 'hardware-cancelled',
       message: 'pairing code rejected by user',
     });
+  });
+
+  it('asks for a firmware update when the firmware is too old for the library to connect', async () => {
+    const fake = fakeBitBox();
+    const onClose = jest.fn();
+    const tooOld = { code: 'version', message: 'firmware version >=7.0.0 required' };
+    fake.connectAuto.mockRejectedValueOnce(tooOld);
+    const bitbox = signer(fake, { onClose });
+    await expect(bitbox.connect()).rejects.toMatchObject({
+      code: 'hardware-firmware-outdated',
+      message: 'The BitBox02 needs firmware 9.29.0 or newer',
+      device: 'bitbox02',
+      cause: tooOld,
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(bitbox.account()).toBeUndefined();
+  });
+
+  it.each(Object.entries(BITBOX_LIBRARY_ERRORS))('answers the library error %s as %s', async (error, code) => {
+    const thrown = { code: error, message: 'the reason' };
+    const { psbt } = prepareAnswer();
+    const connecting = fakeBitBox();
+    for (const step of [
+      connecting.connectAuto,
+      connecting.unpaired.unlockAndPair,
+      connecting.pairing.waitConfirm,
+      connecting.paired.rootFingerprint,
+      connecting.paired.btcXpub,
+    ]) {
+      (step as jest.Mock).mockRejectedValueOnce(thrown);
+      await expect(signer(connecting).connect()).rejects.toMatchObject({ code, cause: thrown });
+    }
+    const fake = fakeBitBox();
+    const bitbox = signer(fake);
+    await bitbox.connect();
+    const steps: [jest.Mock, () => Promise<unknown>][] = [
+      [fake.paired.btcAddress, () => bitbox.showAddress(0, 0)],
+      [fake.paired.btcSignPSBT, () => bitbox.signPsbt(psbt, signContext(psbt))],
+      [
+        fake.paired.btcSignMessage,
+        () => bitbox.signKeyProof(`DFX Web Wallet key proof ${ACCOUNT.descriptor().slice(-8)} ${'0f'.repeat(16)}`),
+      ],
+    ];
+    for (const [call, run] of steps) {
+      call.mockRejectedValueOnce(thrown);
+      await expect(run()).rejects.toMatchObject({ code, cause: thrown });
+    }
   });
 
   it('shows an address on the device and compares it', async () => {

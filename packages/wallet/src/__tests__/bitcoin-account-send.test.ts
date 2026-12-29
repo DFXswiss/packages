@@ -536,8 +536,8 @@ describe('a payment is the one that was asked for, whatever the caller changes w
 
   it('is sold as the call said, and checked against the addresses a speed-up was offered', async () => {
     const context = setup();
-    const sale = { bitcoinNetworkFee: { satPerVb: 2 } };
-    const { request } = await context.send.prepare({ ...SEND_PARAMS, sale } as never);
+    const sale = { currency: 'CHF', amount: '30.50', payoutAccount: null };
+    const { request } = await context.send.prepare({ ...SEND_PARAMS, sale });
     expect(request.sale).toEqual(sale);
     expect(request.sale).not.toBe(sale);
 
@@ -790,6 +790,29 @@ describe('the second confirmation', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it.each(['expired', 'refused'])('is for the payment that was signed, whatever the check kept (%s)', async (why) => {
+    let kept!: PreparedBitcoinAccountSend;
+    const beforeSign = jest.fn(async (payment: PreparedBitcoinAccountSend) => {
+      kept = payment;
+      return true;
+    });
+    const context = setup(passkey, { beforeSign });
+    context.signPsbt.mockImplementationOnce(async (psbt) => {
+      // While the device signs, the caller changes the object its check was given.
+      Object.assign(kept, { blockchain: 'Bitcoin', prepare: { ...kept.prepare, prepareId: 'another' } });
+      if (why === 'expired') context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+      return new KeyRingPsbtSigner(RING).signPsbt(psbt);
+    });
+    if (why === 'refused') context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
+    const { prepareId, txid } = context.prepare;
+    const error = await caught(context.run());
+    const asked = { blockchain: 'BitcoinRegtest', prepareId, txid };
+    expect(context.gate.mock.calls).toEqual([[asked], [asked]]);
+    expect(error).toBeUndefined();
+    expect(context.bitcoinSubmit.mock.lastCall).toMatchObject(['BitcoinRegtest', { prepareId }, 'session']);
+    expect(beforeSign).toHaveBeenCalledTimes(1);
   });
 
   it('is asked once per refusal: the next refusal is the result, and the payment is kept', async () => {
