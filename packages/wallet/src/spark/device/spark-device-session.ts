@@ -1496,6 +1496,11 @@ export class SparkDeviceSession implements SparkWalletSession {
     return written;
   }
 
+  /** Removes the unsigned records calls of this session wrote for the payment of `id` and no call of it posted. */
+  private async dropUnposted(id: string): Promise<void> {
+    for (const written of this.forgetUnposted(id)) await this.dropRecordIf(written, unsigned);
+  }
+
   private sendCall(cancelled: () => boolean, generation: number): SendCall {
     let end!: () => void;
     const done = new Promise<void>((resolve) => (end = resolve));
@@ -1601,6 +1606,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
     if (this.keys === keys && this.generation === call.generation && !this.sharedRequest(call, call.clientRequestId)) {
       await this.dropRecordIf(call.clientRequestId, unsigned);
+      // Records cancelled calls of this payment wrote under another case and never posted.
+      await this.dropUnposted(call.clientRequestId);
     }
     throw error instanceof SparkSendCancelledError ? error : new SparkSendCancelledError(undefined, error);
   }
@@ -1634,7 +1641,11 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (gone()) return;
-    if (!this.sharedRequest(call, call.clientRequestId)) await this.dropRecordIf(call.clientRequestId, unsigned);
+    if (!this.sharedRequest(call, call.clientRequestId)) {
+      await this.dropRecordIf(call.clientRequestId, unsigned);
+      // Records cancelled calls of this payment wrote under another case and never posted.
+      await this.dropUnposted(call.clientRequestId);
+    }
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
     // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own, unless
     // another call goes on under that request id.
@@ -1700,14 +1711,13 @@ export class SparkDeviceSession implements SparkWalletSession {
     // created, and the record a call of this session wrote goes, also when that call was cancelled first (one stored
     // before every call of it stays, and so does one another call of the same request id goes on with).
     if (call.cancelled()) {
-      if (!this.sharedRequest(call, intent.clientRequestId)) {
-        // The records calls of this session wrote, under the exact ids they wrote them with.
-        for (const written of this.forgetUnposted(intent.clientRequestId)) await this.dropRecordIf(written, unsigned);
-      }
+      // The records calls of this session wrote, under the exact ids they wrote them with.
+      if (!this.sharedRequest(call, intent.clientRequestId)) await this.dropUnposted(intent.clientRequestId);
       throw new SparkSendCancelledError();
     }
-    // Posted from now on: the record may name a send wallet-api stored.
-    this.forgetUnposted(intent.clientRequestId);
+    // Posted from now on: the record of this exact id may name a send wallet-api stored. Records other calls wrote under
+    // another case of it stay unposted, and go when this call is cancelled too.
+    this.unpostedRecords.delete(intent.clientRequestId);
     const lookupId = lookup && request.lookupId;
     const posted = (send: WalletSparkSend) => this.postedAs(send, destination, intent, lookupId);
     let row: WalletSparkSend;
