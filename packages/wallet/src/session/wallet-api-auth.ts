@@ -48,6 +48,7 @@ import {
 import type { SparkTransactionConfirmer } from '../spark/device/spark-send-confirmation';
 import { base64UrlDecode, base64UrlEncode, bytesToHex, equalBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { confirmBeginAnswer } from './bitcoin-send-input';
 import type { WalletState } from './passkey-auth';
 import { PasskeyRefusedError } from './passkey-auth';
 
@@ -581,7 +582,9 @@ export class WalletApiAuth {
     requireCredential(credentialId);
     let options: WalletTransactionConfirmationBeginResponse;
     try {
-      options = await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token);
+      options = confirmBeginAnswer(
+        await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token),
+      );
     } catch (error) {
       if (isWalletFeatureDisabled(error)) {
         throw new WalletError(

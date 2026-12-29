@@ -39,7 +39,15 @@ import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { checkWalletOfAccount, unusedChangeIndexes } from '../wallet-management/xpub-wallet';
-import { addressList, sendOptions, sendParams, sentConfirmation, signedPayment } from './bitcoin-send-input';
+import {
+  addressList,
+  prepareAnswer,
+  sendOptions,
+  sendParams,
+  sentConfirmation,
+  signedPayment,
+  submitAnswer,
+} from './bitcoin-send-input';
 import { verifyBitcoinChildPaysForParentPrepare, verifyBitcoinSpeedUpPrepare } from './bitcoin-speed-up';
 
 /** What every payment names, whoever signs it; amounts in integer satoshis. */
@@ -325,12 +333,27 @@ export class BitcoinConfirmationError<
 
 /** One payment in progress, which `BitcoinSend.end` stops until its submit starts. */
 interface BitcoinSendRun {
+  /** The copy of the payment every step of the run uses, once it is prepared. */
+  payment?: SubmittableBitcoinPayment;
+  /** `end()` was called. */
   ended: boolean;
+  /** Its coins are released, or a later run took the payment over. */
+  released: boolean;
+  /** A confirmation was asked for the signed payment: it can still be submitted, so the run does not release it. */
+  kept: boolean;
+  /** Its submit started, so only the answer of the submit says how the payment ended. */
   submitting: boolean;
   /** Rejects `stopped`. */
   stop: (error: WalletError) => void;
   stopped: Promise<never>;
 }
+
+/**
+ * What a run does to the outside, each behind `BitcoinSend.may`: `step` asks for something (the review, the gate, the
+ * check, the signature), `submit` sends the signed payment, `give up` releases a payment that will not be submitted, and
+ * `refused` one whose submit wallet-api refused before it queued anything.
+ */
+type BitcoinSendEffect = 'step' | 'submit' | 'give up' | 'refused';
 
 interface BitcoinSendCommonOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   /** `DfxApiClient.wallet`, or a `WalletApi` of its own. */
@@ -423,13 +446,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * mark, and a later run replaces it, so the success of a run whose payment was released meanwhile is never recorded.
    */
   private readonly pendingGates = new Map<string, object>();
-  /**
-   * The runs of `confirmSignSubmit`, `prepareId` → the run's mark. {@link cancel} removes the mark, and a later run
-   * replaces it, so a payment released during its review, its ceremony or the check before its signature is never
-   * signed, and one released while the signer has it is never sent.
-   */
-  private readonly pendingSigns = new Map<string, object>();
-  /** The payments running now, for {@link end}. */
+  /** The payments running now, each until the last of its work is done, for {@link end}, {@link cancel} and `may`. */
   private readonly runs = new Set<BitcoinSendRun>();
   /** The ring of `keys`, or with a `signer` the watch-only view of its account, which every check treats strictly. */
   private readonly accountKeys: BitcoinAccountKeys;
@@ -508,7 +525,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     // The payment as asked for now: everything below reads this copy, and nothing of the caller's objects after a wait.
     const params = sendParams(given);
     const { wallet, addresses, changeAddress } = params;
-    const ofAccount = 'wallet' in given;
+    const ofAccount = !!wallet;
     // By who signs, as everywhere in this class: `keys: null` is a payment of the signer.
     if (ofAccount === !!this.options.keys) {
       throw new WalletError('invalid-options', 'A signer pays from its `wallet`, `keys` pay from their `addresses`');
@@ -528,7 +545,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       this.options.api.bitcoinPrepare(this.blockchain, request, this.options.token),
     ]);
     if (prepareResult.status === 'rejected') throw prepareResult.reason;
-    const prepare = prepareResult.value;
+    const prepare = prepareAnswer(prepareResult.value);
     let feeRate: BitcoinFeeRateBound;
     let summary: ReturnType<typeof verifyBitcoinPrepare>;
     try {
@@ -569,17 +586,58 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    */
   cancel(prepareId: string): Promise<void> {
     // A released payment is never signed: an unused success of its passkey gate goes with it, and a gate still running
-    // for it loses its mark, so its success is never recorded; a `send()`, `cancelPayment()` or `speedUp()` that has not
-    // signed it yet loses its mark as well and signs nothing, one whose signer still has it drops the signature
-    // (`send-cancelled` both), and one whose submit is refused asks for no new confirmation.
+    // for it loses its mark, so its success is never recorded. A `send()`, `cancelPayment()` or `speedUp()` of it takes
+    // no further step (`send-cancelled`): it signs nothing, drops a signature its signer still has, and asks for no new
+    // confirmation when its submit is refused.
     this.confirmedPayments.delete(prepareId);
     this.pendingGates.delete(prepareId);
-    this.pendingSigns.delete(prepareId);
+    this.takeFromRuns(prepareId);
     return this.options.api.bitcoinCancelPrepare(this.blockchain, prepareId, this.options.token);
   }
 
+  /** The payment belongs to no run any more, or to `by` alone. */
+  private takeFromRuns(prepareId: string, by?: BitcoinSendRun): void {
+    for (const run of this.runs) {
+      if (run !== by && run.payment?.prepare.prepareId === prepareId) run.released = true;
+    }
+  }
+
+  /** The run of a payment, known by the copy only the run has; a step the caller asks for by itself has none. */
+  private runOf(payment: SubmittableBitcoinPayment): BitcoinSendRun | undefined {
+    return [...this.runs].find((run) => run.payment === payment);
+  }
+
+  /**
+   * The one guard of everything a run does to the outside ({@link BitcoinSendEffect}). It is asked immediately before
+   * the effect, in the same tick: what a callback, a clock, a getter of the caller or an answer gives is read before, so
+   * nothing can end or release the payment in between. From the moment it allows the submit, {@link end} leaves the
+   * payment to the answer of the submit.
+   */
+  private may(run: BitcoinSendRun | undefined, effect: BitcoinSendEffect): boolean {
+    if (!run) return true;
+    // Whatever was released is not signed, not sent and not released a second time.
+    if (run.released) return false;
+    if (effect === 'refused') return true;
+    if (effect === 'give up') return !run.submitting && !run.kept;
+    if (run.ended) return false;
+    if (effect === 'submit') run.submitting = true;
+    return true;
+  }
+
+  /** {@link may} for a step or the submit; says why when it is refused. */
+  private start(run: BitcoinSendRun | undefined, effect: 'step' | 'submit'): void {
+    if (this.may(run, effect)) return;
+    if (run?.ended) throw paymentEnded();
+    throw new WalletError('send-cancelled', 'The payment was released: nothing was sent');
+  }
+
   /** {@link cancel} without its failures: the coins come free at the prepare's expiry anyway. */
-  private async release(prepareId: string): Promise<void> {
+  private async release(
+    prepareId: string,
+    run?: BitcoinSendRun,
+    effect: 'give up' | 'refused' = 'give up',
+  ): Promise<void> {
+    if (!this.may(run, effect)) return;
     try {
       await this.cancel(prepareId);
     } catch {
@@ -607,22 +665,29 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   async transactionConfirmation(prepared: SubmittableBitcoinPayment): Promise<C | undefined> {
     const gate = this.options.confirmTransaction;
     if (!gate) return undefined;
+    const run = this.runOf(prepared);
     const { prepareId } = prepared.prepare;
     // The mark of this run of the gate: only the run that still holds it when the gate resolves records its success.
     const mark = {};
-    let txid: string;
+    // A new run voids an earlier success of the same payment: only a success of this run may be signed.
+    this.confirmedPayments.delete(prepareId);
+    this.pendingGates.set(prepareId, mark);
+    this.takeFromRuns(prepareId, run);
+    const held = () => this.pendingGates.get(prepareId) === mark;
+    let txid = '';
     let confirmation: C | undefined;
     try {
+      const { blockchain } = prepared;
       txid = preparedTxid(prepared, prepared.prepare.psbt);
-      // A new run voids an earlier success of the same payment: only a success of this run may be signed.
-      this.confirmedPayments.delete(prepareId);
-      this.pendingGates.set(prepareId, mark);
-      confirmation = await gate({ blockchain: prepared.blockchain, prepareId, txid });
+      if (held()) {
+        this.start(run, 'step');
+        confirmation = await gate({ blockchain, prepareId, txid });
+      }
     } catch (error) {
-      await this.release(prepareId);
+      await this.release(prepareId, run);
       throw error;
     }
-    if (this.pendingGates.get(prepareId) !== mark) {
+    if (!held()) {
       // Released (or taken over by a later run) while the gate ran: wallet-api may have freed its coins already.
       throw new WalletError('send-cancelled', 'The payment was released while its passkey confirmation ran');
     }
@@ -662,8 +727,11 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   sign(prepared: SubmittableBitcoinPayment): SignedBitcoinTransaction {
     if (!this.options.keys)
       throw new WalletError('async-signer', 'This send signs through its signer: use signAsync()');
+    const run = this.runOf(prepared);
+    const { txid } = prepared.prepare;
     const psbt = this.takeConfirmation(prepared);
-    return checkTxid(prepared.prepare.txid, signBitcoinPsbt(this.options.keys, psbt, this.options.scan));
+    this.start(run, 'step');
+    return checkTxid(txid, signBitcoinPsbt(this.options.keys, psbt, this.options.scan));
   }
 
   /**
@@ -674,16 +742,18 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * is asked only after the gate's success for this payment and this PSBT, else `confirmation-required`.
    */
   async signAsync(prepared: SubmittableBitcoinPayment): Promise<SignedBitcoinTransaction> {
-    const { keys, signer, scan } = this.options;
+    const { keys, scan } = this.options;
     if (keys) return this.sign(prepared);
+    const run = this.runOf(prepared);
     const { psbt, ...checked } = signerBitcoinPsbt(this.accountKeys, this.takeConfirmation(prepared), scan);
     // Before the device is asked: the user confirms on it only what can be submitted.
     const txid = preparedTxid(prepared, psbt);
-    const signedPsbt = await (signer as BitcoinPsbtSigner).signPsbt(psbt, {
-      network: this.accountKeys.bitcoinNetwork,
-      account: this.accountKeys.bitcoinAccount(),
-      ...checked,
-    });
+    const signer = this.options.signer as BitcoinPsbtSigner;
+    const { signPsbt } = signer;
+    const network = this.accountKeys.bitcoinNetwork;
+    const account = this.accountKeys.bitcoinAccount();
+    this.start(run, 'step');
+    const signedPsbt = await signPsbt.call(signer, psbt, { network, account, ...checked });
     return checkTxid(txid, finalizeSignedBitcoinPsbt(this.accountKeys, psbt, signedPsbt, scan));
   }
 
@@ -723,6 +793,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     signed: SignedBitcoinTransaction,
     submitOptions?: { outcomeUnknown?: boolean; confirmation?: C },
   ): Promise<WalletBitcoinSubmitResponse> {
+    const run = this.runOf(prepared);
     // Read once: every attempt sends the same, whatever the caller does with its objects in between.
     const { blockchain } = prepared;
     const { hex, txid } = signed;
@@ -736,15 +807,16 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     let outcomeUnknown = this.unknownOutcomes.has(prepareId);
     const kept: { confirmation?: C } = confirmation ? { confirmation } : {};
     const sent = confirmation ? { confirmation: sentConfirmation(confirmation) } : {};
+    const { api, token } = this.options;
+    const { bitcoinSubmit } = api;
 
+    // Once for all attempts: the first one may be queued although its answer was lost, so nothing stops the next ones.
+    this.start(run, 'submit');
     for (let attempt = 0; ; attempt++) {
       let result: WalletBitcoinSubmitResponse;
       try {
-        result = await this.options.api.bitcoinSubmit(
-          blockchain,
-          { prepareId, transactionHex: hex, ...sent },
-          this.options.token,
-        );
+        const request = { prepareId, transactionHex: hex, ...sent };
+        result = submitAnswer(await bitcoinSubmit.call(api, blockchain, request, token));
       } catch (error) {
         const status = error instanceof ApiException ? error.statusCode : undefined;
         const retryable = status !== undefined && (status === 0 || status === 408 || status === 429 || status >= 500);
@@ -773,7 +845,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
           // refusal does. A payment a signer signed is kept as well while a new confirmation can still submit it.
           const released = confirmationRefused && !this.keepsRefusedConfirmation(refusal);
           if (released && (this.options.confirmTransaction || confirmation)) {
-            await this.release(prepareId);
+            await this.release(prepareId, run, 'refused');
           }
           throw new BitcoinSubmitError('submit-refused', refusal.userMessage, prepared, signed, {
             cause: error,
@@ -886,7 +958,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   end(): void {
     for (const run of this.runs) {
       run.ended = true;
-      if (!run.submitting) run.stop(new WalletError('sign-check-refused', 'The payment was ended: nothing was sent'));
+      if (!run.submitting) run.stop(paymentEnded());
     }
   }
 
@@ -910,28 +982,43 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     }
     const fault = signedBitcoinPsbtFault(this.accountKeys, payment.prepare.psbt, transaction.hex, this.options.scan);
     if (fault) throw new WalletError('invalid-signature', `The signed transaction cannot be submitted: ${fault}`);
-    return this.endable((run) => this.confirmSigned(run, payment, transaction));
+    return this.endable((run) => {
+      this.adopt(run, payment);
+      return this.confirmSigned(run, payment, transaction);
+    });
   }
 
-  /** One endable run of a payment: `work` goes on until its next step when {@link end} stops it, its caller does not. */
+  /**
+   * One endable run of a payment: when {@link end} stops it its caller is told at once, and `work` goes on to its next
+   * effect, which `may` refuses. The run counts until then, so it still releases its payment, and only once.
+   */
   private async endable<T>(work: (run: BitcoinSendRun) => Promise<T>): Promise<T> {
     let stop!: (error: WalletError) => void;
     const stopped = new Promise<never>((_, reject) => {
       stop = reject;
     });
-    const run: BitcoinSendRun = { ended: false, submitting: false, stop, stopped };
+    const run: BitcoinSendRun = { ended: false, released: false, kept: false, submitting: false, stop, stopped };
     this.runs.add(run);
-    try {
-      return await Promise.race([stopped, work(run)]);
-    } finally {
-      this.runs.delete(run);
-    }
+    const working = async () => {
+      try {
+        return await work(run);
+      } finally {
+        this.runs.delete(run);
+      }
+    };
+    return await Promise.race([stopped, working()]);
+  }
+
+  /** Makes `payment` the one of `run`; an earlier run of the same prepared payment takes no further step. */
+  private adopt(run: BitcoinSendRun, payment: SubmittableBitcoinPayment): void {
+    this.takeFromRuns(payment.prepare.prepareId);
+    run.payment = payment;
   }
 
   /** One step of a run: rejects as soon as the run is ended, and starts nothing for a run that was. */
   private async during<T>(run: BitcoinSendRun, step: () => T | Promise<T>): Promise<T> {
-    if (run.ended) return run.stopped;
-    return Promise.race([run.stopped, step()]);
+    this.start(run, 'step');
+    return await Promise.race([run.stopped, step()]);
   }
 
   /**
@@ -944,36 +1031,27 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     signed: SignedBitcoinTransaction,
   ): Promise<BitcoinSendResult<P>> {
     const gate = this.options.confirmTransaction;
-    const { prepareId } = payment.prepare;
-    // The mark of this run of the gate, as in `transactionConfirmation`: `cancel(prepareId)` removes it.
-    const mark = {};
-    this.pendingGates.set(prepareId, mark);
+    const asked = { blockchain: payment.blockchain, prepareId: payment.prepare.prepareId, txid: signed.txid };
     let confirmation: C | undefined;
-    let failure: { cause: unknown } | undefined;
     try {
-      confirmation = await this.during(run, () =>
-        gate?.({ blockchain: payment.blockchain, prepareId, txid: signed.txid }),
-      );
+      confirmation = await this.during(run, () => {
+        run.kept = true;
+        return gate?.(asked);
+      });
     } catch (cause) {
-      failure = { cause };
+      // Ended or given up before the gate or while it was open: the signed payment is dropped.
+      this.start(run, 'step');
+      throw new BitcoinConfirmationError(payment, signed, { cause });
     }
-    const held = this.pendingGates.get(prepareId) === mark;
-    if (held) this.pendingGates.delete(prepareId);
-    // Ended while the gate was open: the signed payment is dropped.
-    if (run.ended) return run.stopped;
-    if (!held) throw new WalletError('send-cancelled', 'The payment was released while its confirmation ran');
-    if (failure) throw new BitcoinConfirmationError(payment, signed, failure);
-    return this.submitSigned(run, payment, signed, confirmation);
+    return this.submitSigned(payment, signed, confirmation);
   }
 
-  /** Submits the payment of a run, which {@link end} does not stop any more. */
+  /** Submits the payment of a run ({@link submit}, which asks `may`). */
   private async submitSigned<P extends SubmittableBitcoinPayment>(
-    run: BitcoinSendRun,
     payment: P,
     signed: SignedBitcoinTransaction,
     confirmation: C | undefined,
   ): Promise<BitcoinSendResult<P>> {
-    run.submitting = true;
     const result = await this.submit(payment, signed, confirmation ? { confirmation } : undefined);
     return { ...result, prepared: payment, signed };
   }
@@ -988,15 +1066,16 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     payment: P,
     signed: SignedBitcoinTransaction,
     confirmation: C | undefined,
-    /** False once the payment was given up ({@link cancel}). */
-    held: () => boolean,
   ): Promise<BitcoinSendResult<P>> {
-    const expiresAt = Date.parse((confirmation as WalletTransactionConfirmation | undefined)?.expiresAt ?? '');
-    const expired = !this.options.keys && (this.options.now ?? Date.now)() >= expiresAt;
+    let expired = false;
+    if (!this.options.keys) {
+      const expiresAt = Date.parse((confirmation as WalletTransactionConfirmation | undefined)?.expiresAt ?? '');
+      expired = (this.options.now ?? Date.now)() >= expiresAt;
+    }
     try {
       return await (expired
         ? this.confirmSigned(run, payment, signed)
-        : this.submitSigned(run, payment, signed, confirmation));
+        : this.submitSigned(payment, signed, confirmation));
     } catch (error) {
       const again =
         error instanceof BitcoinSubmitError &&
@@ -1004,8 +1083,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
         this.keepsRefusedConfirmation(error.refusal) &&
         // The session ended, or the payment was given up, during the submit: its answer stands, and no prompt opens.
         !run.ended &&
-        held();
+        !run.released;
       if (!again) throw error;
+      // wallet-api queued nothing: the payment waits for its submit again.
       run.submitting = false;
       return this.confirmSigned(run, payment, signed);
     }
@@ -1040,7 +1120,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * `confirm` with the verified `prepared` (the app shows it; `true` signs, anything else declines) → the passkey gate
    * ({@link transactionConfirmation}, with `confirmTransaction` only) → the caller's check (`beforeSign`, when given) →
    * `sign` → `submit`. After the review and again right before the signature the device re-checks the prepare
-   * ({@link signRefusal}, always): released meanwhile (`send-cancelled`, nothing released twice), changed
+   * ({@link checkShown}, always): released meanwhile (`send-cancelled`, nothing released twice), changed
    * (`prepare-changed`) or expired (`prepare-expired`) refuses and signs nothing. Released while it is signed
    * (`send-cancelled`), the signature is dropped before any further confirmation. Gate, check, signature and submit use
    * a frozen copy of what `confirm` was shown, so nothing can change what is signed after it was checked. A
@@ -1049,6 +1129,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * failure of the submit is a {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with
    * `submit()`. A check that must hold for every signature of this wallet belongs here, so each of them gets it.
    * Ended ({@link end}) at any of these steps before the submit, the prepare is released like after a failed signature.
+   * Every one of these effects, and the release, asks `may` right before it.
    */
   private async confirmPrepared<P extends SubmittableBitcoinPayment>(
     run: BitcoinSendRun,
@@ -1061,45 +1142,22 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     // which nothing outside can change; the caller's object is only compared with it. `prepared` is this class's own
     // object around wallet-api's answer, so the copy keeps every field of it, also one this package does not know.
     const payment = { ...prepared, prepare: Object.freeze({ ...prepared.prepare }) } as P;
-    const { prepareId } = payment.prepare;
-    // The mark of this run until it is over: `cancel(prepareId)` removes it, so a payment released before its signature is
-    // never signed, and one released before its submit is never sent.
-    const mark = {};
-    this.pendingSigns.set(prepareId, mark);
-    const held = () => this.pendingSigns.get(prepareId) === mark;
+    this.adopt(run, payment);
     try {
-      let confirmed: boolean;
-      try {
-        confirmed = (await this.during(run, () => confirm(prepared))) === true;
-      } catch (error) {
-        await this.release(prepareId);
-        throw error;
-      }
-      if (!confirmed) {
-        // Declined: nothing is signed, and its coins are free again at once.
-        await this.release(prepareId);
-        throw new WalletError('send-cancelled', declined);
-      }
+      if ((await this.during(run, () => confirm(prepared))) !== true) throw new WalletError('send-cancelled', declined);
       // Released, changed or expired during the review: no ceremony for it.
-      await this.refuseToSign(this.signRefusal(prepared, payment, mark), prepareId);
+      this.checkShown(run, prepared, payment);
       // The passkey gate, after the review and before the signature, for a payment, a cancellation and a speed-up alike
-      // (each is a transaction of its own and needs its own confirmation): a rejection released it, nothing is signed.
-      let confirmation: C | undefined;
-      try {
-        confirmation = await this.during(run, () => this.transactionConfirmation(payment));
-      } catch (error) {
-        // The gate releases the payment when it rejects, but an ended run does not wait for it.
-        if (run.ended) await this.release(prepareId);
-        throw error;
-      }
+      // (each is a transaction of its own and needs its own confirmation): when it rejects, nothing is signed.
+      const confirmation = await this.during(run, () => this.transactionConfirmation(payment));
       // The ceremony can take long (the customer looks for the passkey): the transaction may have ended meanwhile.
       const check = this.options.beforeSign;
       if (check) {
         let refused: WalletError | undefined;
         try {
           // An object of its own: the check may keep it, and what it does to it reaches no later step.
-          const asked = () => check({ ...payment } as never);
-          if ((await this.during(run, asked)) !== true) {
+          const asked = { ...payment } as never;
+          if ((await this.during(run, () => check(asked))) !== true) {
             refused = new WalletError('sign-check-refused', 'The transaction is no longer valid: nothing was signed');
           }
         } catch (error) {
@@ -1108,80 +1166,56 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
             cause: error,
           });
         }
-        // A payment released while the check ran is `send-cancelled` below, without a second release.
-        if (refused && held()) {
-          await this.release(prepareId);
-          throw refused;
-        }
+        // Ended or released while the check ran: that is the reason, whatever the check answered.
+        this.start(run, 'step');
+        if (refused) throw refused;
       }
-      // Read in the same tick as the signature starts: nothing can release or change it in between.
-      const refusal = this.signRefusal(prepared, payment, mark);
-      if (refusal) await this.refuseToSign(refusal, prepareId);
+      // In the same tick as the signature starts.
+      this.checkShown(run, prepared, payment);
       let signed: SignedBitcoinTransaction;
       try {
         signed = await this.during(run, () => sign(payment));
-        // Ended in the moment the signature came in: it is dropped, and the submit below starts in this same tick.
-        if (run.ended) await run.stopped;
       } catch (error) {
-        // Given up while the signer had it, which may be why the signer failed: its coins are released already.
-        if (!held() && !run.ended) throw releasedWhileSigning(error);
-        // Not signed (for example `txid-mismatch`): nothing can be submitted, so its coins are released as well.
-        if (held()) await this.release(prepareId);
+        // Given up while the signer had it, which may be why the signer failed.
+        if (run.released && !run.ended) throw releasedWhileSigning(error);
         throw error;
       }
-      // Given up while the signer had it: the signature is dropped, no confirmation is asked and nothing is sent.
-      if (!held()) throw releasedWhileSigning();
-      return await this.submitConfirmed(run, payment, signed, confirmation, held);
-    } finally {
-      if (held()) this.pendingSigns.delete(prepareId);
+      return await this.submitConfirmed(run, payment, signed, confirmation);
+    } catch (error) {
+      // Not submitted (declined, refused, not signed, ended): its coins are free again at once. It is the prepare the
+      // customer was shown, not one that took its place, and `may` knows what is released, kept or submitted already.
+      await this.release(payment.prepare.prepareId, run);
+      throw error;
     }
   }
 
   /**
-   * Why `payment` (the copy shown for review) may not be signed now, read synchronously: released since its run began
-   * (`send-cancelled`, already released), the caller's `prepared.prepare` no longer the one shown (same `prepareId`,
-   * `txid`, `expiresAt` and PSBT text; a PSBT that is no string counts as changed: `prepare-changed`), or `now` not
-   * before its `expiresAt` (`prepare-expired`). `undefined` when it may be signed.
+   * Refuses `payment` (the copy shown for review) when it may not be signed now: ended or released since its run began
+   * ({@link start}), the caller's `prepared.prepare` no longer the one shown (same `prepareId`, `txid`, `expiresAt` and
+   * PSBT text; a PSBT that is no string counts as changed: `prepare-changed`), or `now` not before its `expiresAt`
+   * (`prepare-expired`). The caller's object and clock are read first, because either may end or release the payment.
    */
-  private signRefusal(
+  private checkShown(
+    run: BitcoinSendRun,
     prepared: SubmittableBitcoinPayment,
     payment: SubmittableBitcoinPayment,
-    mark: object,
-  ): { error: WalletError; release: boolean } | undefined {
+  ): void {
     const shown = payment.prepare;
-    if (this.pendingSigns.get(shown.prepareId) !== mark) {
-      return {
-        error: new WalletError('send-cancelled', 'The payment was released before its signature'),
-        release: false,
-      };
-    }
-    const current = prepared.prepare;
+    const { psbt, prepareId, txid, expiresAt } = prepared.prepare;
+    const now = (this.options.now ?? Date.now)();
+    this.start(run, 'step');
     if (
-      typeof current.psbt !== 'string' ||
-      current.psbt !== shown.psbt ||
-      current.prepareId !== shown.prepareId ||
-      current.txid !== shown.txid ||
-      current.expiresAt !== shown.expiresAt
+      typeof psbt !== 'string' ||
+      psbt !== shown.psbt ||
+      prepareId !== shown.prepareId ||
+      txid !== shown.txid ||
+      expiresAt !== shown.expiresAt
     ) {
-      const error = new WalletError('prepare-changed', 'The prepared transaction changed after its review');
-      return { error, release: true };
+      throw new WalletError('prepare-changed', 'The prepared transaction changed after its review');
     }
-    if (!((this.options.now ?? Date.now)() < Date.parse(shown.expiresAt))) {
-      const error = new WalletError('prepare-expired', 'The prepared transaction expired before its signature');
-      return { error, release: true };
+    if (!(now < Date.parse(shown.expiresAt))) {
+      throw new WalletError('prepare-expired', 'The prepared transaction expired before its signature');
     }
-    return undefined;
-  }
-
-  /** Throws the refusal, after releasing the prepare shown for review when it was not released already. */
-  private async refuseToSign(
-    refusal: { error: WalletError; release: boolean } | undefined,
-    prepareId: string,
-  ): Promise<void> {
-    if (!refusal) return;
-    // The prepare the customer was shown, not one that took its place.
-    if (refusal.release) await this.release(prepareId);
-    throw refusal.error;
   }
 
   /**
@@ -1199,7 +1233,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     if (!keys) throw new WalletError('async-signer', 'A cancellation is signed with the keys of this device');
     const limit = options?.maxFee;
     const maxFee = limit === undefined ? undefined : toSats(limit, 'maxFee');
-    const prepare = await this.options.api.bitcoinPrepareCancel(this.blockchain, txid, this.options.token);
+    const prepare = prepareAnswer(
+      await this.options.api.bitcoinPrepareCancel(this.blockchain, txid, this.options.token),
+    );
     let summary: BitcoinPsbtSummary;
     try {
       summary = verifyBitcoinCancelPrepare(keys, prepare, {
@@ -1275,11 +1311,13 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       scan: this.options.scan,
     };
     if (direction === 'outgoing') {
-      const prepare = await this.options.api.bitcoinPrepareSpeedUp(
-        this.blockchain,
-        txid,
-        { feeRateSatPerVb: rate, ...(addresses ? { addresses } : {}) },
-        this.options.token,
+      const prepare = prepareAnswer(
+        await this.options.api.bitcoinPrepareSpeedUp(
+          this.blockchain,
+          txid,
+          { feeRateSatPerVb: rate, ...(addresses ? { addresses } : {}) },
+          this.options.token,
+        ),
       );
       try {
         const checked = verifyBitcoinSpeedUpPrepare(keys, prepare, expected);
@@ -1295,11 +1333,13 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     if (!addresses) {
       throw new WalletError('invalid-addresses', 'A child needs the own addresses the incoming transaction pays');
     }
-    const prepare = await this.options.api.bitcoinPrepareChildPaysForParent(
-      this.blockchain,
-      txid,
-      { addresses, feeRateSatPerVb: rate },
-      this.options.token,
+    const prepare = prepareAnswer(
+      await this.options.api.bitcoinPrepareChildPaysForParent(
+        this.blockchain,
+        txid,
+        { addresses, feeRateSatPerVb: rate },
+        this.options.token,
+      ),
     );
     try {
       const summary = verifyBitcoinChildPaysForParentPrepare(keys, prepare, expected);
@@ -1834,7 +1874,11 @@ function preparedTxid(prepared: SubmittableBitcoinPayment, psbt: string): string
   return txid;
 }
 
-function releasedWhileSigning(cause?: unknown): WalletError {
+function paymentEnded(): WalletError {
+  return new WalletError('sign-check-refused', 'The payment was ended: nothing was sent');
+}
+
+function releasedWhileSigning(cause: unknown): WalletError {
   return new WalletError('send-cancelled', 'The payment was released while it was signed', { cause });
 }
 

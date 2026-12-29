@@ -76,7 +76,7 @@ function walletApi() {
   return { ...fake, api, prepare, expectNothingSent };
 }
 
-const sendWith = (options: unknown) => new BitcoinSend(options as ConstructorParameters<typeof BitcoinSend>[0]);
+const sendWith = (options: unknown): BitcoinSend => new BitcoinSend(options as never);
 const pay = (send: BitcoinSend, params: unknown) => send.send(params as typeof SEND_PARAMS, () => true);
 const caught = (run: Promise<unknown>) => run.then(() => undefined).catch((error: unknown) => error);
 
@@ -291,6 +291,17 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       confirmation: PASSKEY,
     });
   });
+});
+
+it.each([undefined, null])('pays from the addresses of the keys when `wallet` is %p', async (none) => {
+  const { by, params } = SIGNING.keys;
+  const wallet = walletApi();
+  const send = sendWith({ api: wallet.api, ...by, now: NOW });
+  await expect(pay(send, { ...params, wallet: none })).resolves.toMatchObject({ txid: wallet.prepare.txid });
+  expect(wallet.bitcoinPrepare.mock.calls[0][1]).toMatchObject({ addresses: OWN, changeAddress: CHANGE });
+  // For a signer that is a payment without its wallet.
+  const signer = sendWith({ api: wallet.api, ...SIGNING.signer.by, now: NOW });
+  expect(await caught(pay(signer, { ...SEND_PARAMS, wallet: none }))).toMatchObject({ code: 'invalid-options' });
 });
 
 it('leaves a sale and addresses it cannot read to wallet-api', async () => {

@@ -8,6 +8,7 @@ import { isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { Argon2idFunction } from '../encrypted-secret/passphrase';
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
+import { confirmBeginAnswer } from '../session/bitcoin-send-input';
 import { checkConfirmationChallenge } from '../session/wallet-api-auth';
 import {
   checkSparkSendConfirmationChallenge,
@@ -98,7 +99,9 @@ export function emailPasswordConfirmer(input: {
   argon2id?: Argon2idFunction;
 }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
   return async (payment): Promise<WalletEmailTransactionConfirmation> => {
-    const options = await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token);
+    const options = confirmBeginAnswer(
+      await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token),
+    );
     const challenge = checkConfirmationChallenge(options, payment, 'password');
     const { kdf } = emailKeyParameters(options);
     const password = await checkedPassword(input.wallet, input.askPassword, payment);

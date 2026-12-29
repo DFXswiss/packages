@@ -1979,8 +1979,16 @@ name: an instance of a class with methods and getters works like a plain object 
 `confirmTransaction` and `beforeSign` are called on it), and a later change of either has no effect. A new session token
 therefore needs a new `BitcoinSend`, or no `token` option: then the token stored on `api` counts.
 
+An answer of wallet-api is read once as well, before it is checked (a prepared payment, cancellation or speed-up, the
+begin of a confirmation, the answer to a submit): what was checked is what is shown, signed and sent. `prepared.prepare`
+is therefore a copy, with every field wallet-api sent, also one this package does not know.
+
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
-(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there. Everything they do to
+the outside (the review, the gate, the check, the signature, the submit, the release) asks one guard (`may`) immediately
+before it. So `end()` and `cancel(prepareId)` may be called at any time, also out of a callback, the clock or a getter:
+either the submit had started and the result is the submit's, or nothing was sent and the error says so
+(`sign-check-refused` after `end()`, `send-cancelled` after `cancel()`). A new step belongs behind that guard as well.
 
 **Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
 change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
@@ -2297,6 +2305,10 @@ that waits for it can be ended by `disconnect()`. The library's connect gets
 its own view of `navigator.hid` for this, in place only during that one call. Over the BitBoxBridge the library closes a
 connection only once it is paired. `signKeyProof(message)` signs wallet-api's proof request, and only that: a message of
 another form or for another account never reaches the device (`hardware-invalid-message`).
+
+**Migration of an own `PairedBitBoxLike`.** The exported type of a paired device requires two more methods: `version()`
+for the minimum firmware and `btcSignMessage()` for `signKeyProof`. The one of `@bitboxswiss/bitbox-api` 0.4.0 has both;
+a stand-in or a wrapper of an app or its tests has to add them.
 
 **The wallet of a device.** The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of
 an `xpub` wallet with script type `wpkh`. `walletDeviceChallenge` and `bindWalletDevice` (in React

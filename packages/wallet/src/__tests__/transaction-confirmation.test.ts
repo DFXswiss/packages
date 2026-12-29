@@ -20,6 +20,7 @@ import type { PreparedBitcoinCancel, PreparedBitcoinSend, PreparedBitcoinSpeedUp
 import * as psbtSigning from '../signing/bitcoin-psbt';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import { base64UrlEncode } from '../util/bytes';
+import { once } from './helpers/once';
 
 // The passkey confirmation of a transaction (wallet-api feature transactionPasskeyConfirmation): BitcoinSend runs the
 // gate after the review and before it signs, with the txid it computes from the PSBT, signs nothing without it,
@@ -662,6 +663,17 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       },
       'session',
     );
+  });
+
+  it('reads the begin once: the challenge it checked is the one the passkey signs', async () => {
+    const { api, ceremonies, flow } = auth();
+    const answer = begin({ kind: 'passkey', expiresAt: '2026-11-28T00:01:00.000Z' });
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(once(answer));
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
+      challengeId: 'challenge-id',
+    });
+    const [asked] = ceremonies.assert.mock.calls[0] as unknown as [{ challenge: Uint8Array }];
+    expect(base64UrlEncode(asked.challenge)).toBe(answer.challenge);
   });
 
   it('fails closed with confirmation-unavailable while wallet-api has the feature off, without a ceremony', async () => {

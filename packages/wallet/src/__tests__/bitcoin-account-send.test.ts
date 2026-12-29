@@ -715,6 +715,32 @@ describe('ending a send', () => {
     expect(context.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
+  it('sends nothing when the clock or the confirmation ends it after the signature', async () => {
+    let read = 0;
+    const byClock = setup(passkey, {
+      now: () => {
+        // The third time is after the signature: whether the confirmation outlasted the device.
+        if (++read === 3) byClock.send.end();
+        return NOW();
+      },
+    });
+    const byGetter = setup((challengeId) => ({
+      ...passkey(challengeId),
+      get expiresAt() {
+        byGetter.send.end();
+        return PASSKEY_EXPIRES_AT;
+      },
+    }));
+    for (const context of [byClock, byGetter]) {
+      const error = await caught(context.run());
+      await turn();
+      expect(context.signPsbt).toHaveBeenCalledTimes(1);
+      expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+      expect(error).toMatchObject(ENDED);
+      expect(released(context)).toEqual([context.prepare.prepareId]);
+    }
+  });
+
   it('leaves a payment whose submit has started to the answer of the submit', async () => {
     const context = setup();
     const answer = pending<Awaited<ReturnType<typeof context.bitcoinSubmit>>>();

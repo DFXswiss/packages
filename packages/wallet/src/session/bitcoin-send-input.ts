@@ -1,4 +1,16 @@
-import type { WalletBitcoinSale, WalletSubmitConfirmation } from '@dfx.swiss/core';
+import type {
+  WalletBitcoinFeeRateLimits,
+  WalletBitcoinPackageFee,
+  WalletBitcoinPrepareInput,
+  WalletBitcoinPrepareOutput,
+  WalletBitcoinSale,
+  WalletBitcoinSubmitResponse,
+  WalletCredentialDescriptorJSON,
+  WalletEmailConfirmationKeyParameters,
+  WalletPassphraseKdf,
+  WalletSubmitConfirmation,
+  WalletTransactionConfirmationBeginResponse,
+} from '@dfx.swiss/core';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import type {
   BitcoinAccountSendParams,
@@ -135,6 +147,100 @@ function named<T extends object>(source: T, names: object): T {
     if (value !== undefined) copy[name] = value;
   }
   return copy as T;
+}
+
+// What wallet-api answered. The device checks such an answer and then shows, signs and sends it, so all of that must see
+// one and the same: each field is read once, before the first check, and nothing reads the answer itself any more.
+
+/** The fields of an answer; `true` for a value that is taken as it is, else the fields of the object or of each entry. */
+interface AnswerFields {
+  readonly [name: string]: true | AnswerFields;
+}
+
+const INPUT: Names<WalletBitcoinPrepareInput> = { txid: true, vout: true, value: true, address: true };
+const OUTPUT: Names<WalletBitcoinPrepareOutput> = { address: true, value: true, kind: true };
+const PACKAGE_FEE: Names<WalletBitcoinPackageFee> = { fee: true, ancestorCount: true, ancestorVsize: true };
+const LIMITS: Names<WalletBitcoinFeeRateLimits> = { min: true, max: true };
+
+const PREPARE_ANSWER = {
+  ...PREPARE,
+  inputs: INPUT,
+  outputs: OUTPUT,
+  packageFee: PACKAGE_FEE,
+  feeRateLimits: LIMITS,
+  // Entries that are no objects: a list of its own.
+  versionTransactionsHex: {},
+};
+
+const SUBMIT_ANSWER: Names<WalletBitcoinSubmitResponse> = {
+  txid: true,
+  prepareId: true,
+  alreadySubmitted: true,
+  status: true,
+  historyId: true,
+};
+
+const CREDENTIAL: Names<WalletCredentialDescriptorJSON> = { id: true, type: true, transports: true };
+const KDF: Names<WalletPassphraseKdf> = {
+  name: true,
+  version: true,
+  memoryKiB: true,
+  iterations: true,
+  parallelism: true,
+  salt: true,
+};
+const KEY_PARAMETERS: Record<keyof WalletEmailConfirmationKeyParameters, true | AnswerFields> = {
+  kdf: KDF,
+  algorithm: true,
+  keyInfo: true,
+};
+const CONFIRM_BEGIN_ANSWER: Record<keyof WalletTransactionConfirmationBeginResponse, true | AnswerFields> = {
+  challenge: true,
+  timeout: true,
+  rpId: true,
+  allowCredentials: CREDENTIAL,
+  userVerification: true,
+  hints: true,
+  extensions: true,
+  challengeId: true,
+  prepareId: true,
+  txid: true,
+  kind: true,
+  expiresAt: true,
+  keyParameters: KEY_PARAMETERS,
+};
+
+/**
+ * A copy of an answer, in which every field was read once: the ones `fields` lists by their name, and every other one
+ * the answer has, so a field this package does not know stays. What is no object goes on as it is.
+ */
+function answered<T>(answer: T, fields: AnswerFields): T {
+  if (Array.isArray(answer)) return answer.map((entry) => answered(entry, fields)) as T;
+  if (typeof answer !== 'object' || answer === null) return answer;
+  const entries: [name: string, value: unknown][] = [];
+  for (const name of new Set([...Object.keys(fields), ...Object.keys(answer)])) {
+    const value = (answer as Record<string, unknown>)[name];
+    const inner = Object.prototype.hasOwnProperty.call(fields, name) ? fields[name] : true;
+    if (value !== undefined) entries.push([name, inner === true ? value : answered(value, inner)]);
+  }
+  return Object.fromEntries(entries) as T;
+}
+
+/** The answer to a prepare of any kind. */
+export function prepareAnswer<T extends Prepared['prepare']>(answer: T): T {
+  return answered(answer, PREPARE_ANSWER);
+}
+
+/** The answer to a submit. */
+export function submitAnswer(answer: WalletBitcoinSubmitResponse): WalletBitcoinSubmitResponse {
+  return answered(answer, SUBMIT_ANSWER);
+}
+
+/** The answer to `confirm/begin` of a prepared payment. */
+export function confirmBeginAnswer(
+  answer: WalletTransactionConfirmationBeginResponse,
+): WalletTransactionConfirmationBeginResponse {
+  return answered(answer, CONFIRM_BEGIN_ANSWER);
 }
 
 /** The options of a send, its functions bound to the caller's object: a method of a class keeps its `this`. */
