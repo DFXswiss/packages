@@ -7,7 +7,6 @@
  * cover it fully, and never add a file to it. New files are gated from their first commit.
  */
 module.exports = [
-  'src/contexts/asset.context.tsx',
   'src/contexts/auth.context.tsx',
   'src/contexts/bank-account.context.tsx',
   'src/contexts/dfx.context.tsx',
