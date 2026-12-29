@@ -147,6 +147,32 @@ export function prepareAnswer(options: PrepareAnswerOptions = {}): WalletBitcoin
   };
 }
 
+/**
+ * Everything of the account sent to its own first change address as the "destination", which a device would not show.
+ * `named`: whether the PSBT names the address as own.
+ */
+export function ownChangeAnswer(named: boolean): WalletBitcoinPrepare {
+  const prepare = prepareAnswer();
+  const address = prepare.changeAddress as string;
+  const from = Transaction.fromPSBT(base64.decode(prepare.psbt));
+  const tx = new Transaction();
+  for (let i = 0; i < from.inputsLength; i++) tx.addInput(from.getInput(i));
+  const [fee, amount] = [356, 64_644];
+  const { script, bip32Derivation } = from.getOutput(1);
+  tx.addOutput({ script, amount: BigInt(amount), ...(named ? { bip32Derivation } : {}) });
+  return {
+    ...prepare,
+    psbt: base64.encode(tx.toPSBT(0)),
+    txid: bytesToHex(sha256(sha256(tx.unsignedTx)).reverse()),
+    destination: address,
+    amount,
+    fee,
+    change: 0,
+    vsize: 178,
+    outputs: [{ address, value: amount, kind: 'destination' }],
+  };
+}
+
 const ACCOUNT_KEYPATH = [0x80000054, 0x80000001, 0x80000000];
 const le32 = (value: number) => bytesToHex(Uint8Array.of(value, value >>> 8, value >>> 16, value >>> 24));
 

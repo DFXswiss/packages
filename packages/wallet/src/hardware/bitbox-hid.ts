@@ -46,6 +46,9 @@ export class BitBoxHid {
   /** Closes the handle this connection opened. */
   private giveBack?: () => Promise<void>;
   private released?: Promise<void>;
+  /** The browser has not answered yet whether it opened the handle. */
+  private opening = false;
+  private unplugged = false;
 
   /** `lost`: the device was unplugged or takes no more reports. */
   constructor(private readonly lost: () => void) {}
@@ -69,10 +72,21 @@ export class BitBoxHid {
     }
   }
 
-  /** Ends the view at once and closes the handle, when this connection opened it. Never fails. */
+  /**
+   * Ends the view at once and closes the handle, when this connection opened it. Never fails. While the browser still
+   * opens the handle this waits for nothing: the handle is closed as soon as it is open ({@link closed}).
+   */
   release(): Promise<void> {
     this.released ??= this.end();
-    return this.released;
+    return this.opening ? Promise.resolve() : this.released;
+  }
+
+  /**
+   * Settles when nothing of this connection holds the handle any more, so that the next one can open it. The handle of an
+   * unplugged device is no reason to wait: plugged in again, the device has another one.
+   */
+  async closed(): Promise<void> {
+    if (!(this.opening && this.unplugged)) await this.released;
   }
 
   private async end(): Promise<void> {
@@ -109,7 +123,9 @@ export class BitBoxHid {
     const device = devices.find(({ vendorId, productId }) => vendorId === VENDOR_ID && productId === PRODUCT_ID);
     if (!device) return [];
     const onDisconnect = (event: { device: unknown }) => {
-      if (event.device === device) this.lost();
+      if (event.device !== device) return;
+      this.unplugged = true;
+      this.lost();
     };
     hid.addEventListener('disconnect', onDisconnect);
     this.listening.push(() => hid.removeEventListener('disconnect', onDisconnect));
@@ -131,7 +147,12 @@ export class BitBoxHid {
           await opening;
           await device.close();
         };
-        await opening;
+        this.opening = true;
+        try {
+          await opening;
+        } finally {
+          this.opening = false;
+        }
       },
       close: () => this.release(),
       // The library does not look at the answer, and would wait for a reply to a report that never left.

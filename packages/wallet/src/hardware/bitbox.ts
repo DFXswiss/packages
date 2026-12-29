@@ -90,7 +90,9 @@ function firmwareSupported(version: unknown): boolean {
  * the moment the device was found, when it is unplugged; whatever the device answers later is dropped. A newer `connect`
  * replaces one that is still running, which ends the same way. With WebHID every connection closes the handle it opened
  * and no other one, also when it is given up before its pairing ended, and `connect` waits until the one before has
- * closed. The BitBoxBridge has no such handle: the library closes that connection only once it is paired.
+ * closed; `disconnect` ends that wait like any other. A connection given up while the browser still opens the device ends
+ * at once, and the handle is closed as soon as it is open. The BitBoxBridge has no such handle: the library closes that
+ * connection only once it is paired.
  */
 export class BitBox02Signer implements HardwareBitcoinSigner {
   readonly device = 'bitbox02' as const;
@@ -100,8 +102,10 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
   private readonly coin: BitBoxCoin;
   private connection?: BitBoxConnection<PairedBitBoxLike>;
   private open?: { account: BitcoinWatchAccount; paired: PairedBitBoxLike };
-  /** Settles when every connection that ended so far has closed its device. */
+  /** Settles when every connection that ended so far has closed its device: what the next connection waits for. */
   private closing: Promise<unknown> = Promise.resolve();
+  /** The same without a device the browser is still opening: what the end of a connection waits for. */
+  private ending: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: BitBox02SignerOptions) {
     this.target = hardwareAccount(options);
@@ -118,8 +122,9 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
     this.open = undefined;
     if (previous) void this.shut(previous);
     try {
-      // The browser refuses to open a device a second time.
-      await this.closing;
+      // The browser refuses to open a device a second time. This wait ends with the connection, too.
+      const { closing } = this;
+      await connection.run(() => closing);
       const paired = await this.pair(connection);
       if (!firmwareSupported(await connection.run(async () => paired.version()))) {
         throw new HardwareWalletError(
@@ -193,7 +198,7 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
 
   async disconnect(): Promise<void> {
     if (this.connection) void this.shut(this.connection);
-    await this.closing;
+    await this.ending;
   }
 
   private async pair(connection: BitBoxConnection<PairedBitBoxLike>): Promise<PairedBitBoxLike> {
@@ -221,14 +226,15 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
     this.options.onClose?.();
   }
 
-  /** Ends and closes `connection`, and drops it when it is the current one; {@link closing} waits for it. */
+  /** Ends and closes `connection`, and drops it when it is the current one; answers {@link ending}. */
   private shut(connection: BitBoxConnection<PairedBitBoxLike>): Promise<unknown> {
     if (this.connection === connection) {
       this.connection = undefined;
       this.open = undefined;
     }
-    this.closing = Promise.all([this.closing, connection.close()]);
-    return this.closing;
+    this.ending = Promise.all([this.ending, connection.close()]);
+    this.closing = Promise.all([this.closing, connection.released()]);
+    return this.ending;
   }
 
   private require(): {

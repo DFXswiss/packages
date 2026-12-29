@@ -4,8 +4,21 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as ts from 'typescript';
 import { BitBox02Signer } from '../../hardware/bitbox';
-import { finalizeSignedBitcoinPsbt, signBitcoinPsbt } from '../../index';
-import { ACCOUNT, GATE, INFO, RING, deviceSignatures, hostilePsbts, prepareAnswer, signContext } from './fixtures';
+import { BitcoinSend, finalizeSignedBitcoinPsbt, signBitcoinPsbt } from '../../index';
+import {
+  ACCOUNT,
+  GATE,
+  INFO,
+  NOW,
+  RING,
+  SEND_PARAMS,
+  deviceSignatures,
+  fakeWalletApi,
+  hostilePsbts,
+  ownChangeAnswer,
+  prepareAnswer,
+  signContext,
+} from './fixtures';
 
 /**
  * The installed `@bitboxswiss/bitbox-api` itself, not a stand-in. It is an ES module, which this Jest setup cannot load,
@@ -117,7 +130,8 @@ describe('@bitboxswiss/bitbox-api', () => {
     };
     const hostile = hostilePsbts();
 
-    it.each(hostile)('asks the device for exactly what was checked: $name', async ({ psbt }) => {
+    /** A connected signer and every PSBT it handed to the library. */
+    const connected = async () => {
       const btcSignPSBT = jest.fn(async (_coin: string, _psbt: string) => 'signed');
       const paired = {
         version: () => '9.29.0',
@@ -134,9 +148,36 @@ describe('@bitboxswiss/bitbox-api', () => {
         imports: { bitbox: async () => ({ bitbox02ConnectAuto }) },
       });
       await bitbox.connect();
+      return { bitbox, handed: () => btcSignPSBT.mock.calls.map(([, psbt]) => asked(psbt)) };
+    };
+
+    it.each(hostile)('asks the device for exactly what was checked: $name', async ({ psbt }) => {
+      const { bitbox, handed } = await connected();
       await bitbox.signPsbt(psbt, signContext(prepareAnswer().psbt));
-      expect(btcSignPSBT).toHaveBeenCalledTimes(1);
-      expect(asked(btcSignPSBT.mock.calls[0][1])).toEqual(CHECKED);
+      expect(handed()).toEqual([CHECKED]);
+    });
+
+    it.each([
+      ['the public account', ACCOUNT],
+      ['the key ring', RING],
+    ])('never hides the recipient of a payment as change, with %s as the account', async (_name, account) => {
+      for (const named of [false, true]) {
+        const { bitbox, handed } = await connected();
+        const prepare = ownChangeAnswer(named);
+        const { api } = fakeWalletApi(prepare);
+        const send = new BitcoinSend({ api, account, signer: bitbox, now: NOW });
+        const params = { ...SEND_PARAMS, destination: prepare.destination, amount: 'max' as const };
+        const error = await send.send(params, () => true).catch((caught: unknown) => caught);
+        expect(handed()).toEqual([]);
+        expect(error).toMatchObject({ code: named ? 'prepare-mismatch' : 'missing-derivation' });
+      }
+      // Any other payment has its recipient on the screen, and only the change is taken for the device's own.
+      const { bitbox, handed } = await connected();
+      const { api } = fakeWalletApi(prepareAnswer());
+      const send = new BitcoinSend({ api, account, signer: bitbox, now: NOW });
+      // The stand-in signs nothing.
+      await expect(send.send(SEND_PARAMS, () => true)).rejects.toMatchObject({ code: 'signed-psbt-mismatch' });
+      expect(handed()).toEqual([CHECKED]);
     });
 
     it('would ask for something else with the PSBT as it came', () => {

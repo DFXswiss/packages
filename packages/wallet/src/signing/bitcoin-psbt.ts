@@ -7,6 +7,7 @@ import type { BitcoinNetwork } from '../config/environment';
 import { BITCOIN_BASE58_VERSIONS, BITCOIN_HRP, hash160, p2wpkhScript } from '../derivation/bitcoin-keys';
 import type { BitcoinAccountKeys, OwnBitcoinKey } from '../derivation/keyring';
 import { findBitcoinKey, findBitcoinKeyByHash, KeyRing, withPrivateKey } from '../derivation/keyring';
+import { BitcoinWatchAccount } from '../derivation/watch-account';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
@@ -293,12 +294,16 @@ export function describeBitcoinPsbtKeys(
  * So every input carries its two UTXO fields and the one derivation that was proven, the change its proven
  * derivation, and every other output (the recipient) its script and amount alone. Whatever else the PSBT carried,
  * further, foreign or repeated derivations among it, never reaches the signer. The transaction is the same.
+ *
+ * `account` is always checked strictly, also when it is a `KeyRing`: a derivation is only ever taken from the PSBT,
+ * never found by searching the account's addresses, so an output the PSBT does not name as own is never made one.
  */
 export function signerBitcoinPsbt(
-  keys: BitcoinAccountKeys,
+  account: BitcoinAccountKeys,
   psbt: string | Uint8Array,
   scan?: number,
 ): { psbt: string; summary: BitcoinPsbtSummary; keys: BitcoinPsbtKeys } {
+  const keys = BitcoinWatchAccount.fromKeyRing(account);
   const tx = parsePsbt(psbt);
   const owned = ownInputs(keys, tx, scan);
   const outputs = ownOutputs(keys, tx, scan);
@@ -416,6 +421,23 @@ export function bitcoinSignatureFault(raw: Uint8Array, prevouts: ProvenBitcoinPr
     }
   }
   return undefined;
+}
+
+/**
+ * {@link bitcoinSignatureFault} of the raw transaction `hex` of the prepared `psbt`, with the keys and amounts the PSBT
+ * proves. A txid says nothing about the signatures: the witnesses are not part of it.
+ */
+export function signedBitcoinPsbtFault(
+  keys: BitcoinAccountKeys,
+  psbt: string | Uint8Array,
+  hex: string,
+  scan?: number,
+): string | undefined {
+  const prevouts = ownInputs(keys, parsePsbt(psbt), scan).map(({ key, amount }) => ({
+    publicKey: key.publicKey,
+    amount,
+  }));
+  return bitcoinSignatureFault(hexToBytes(hex), prevouts);
 }
 
 /** A DER signature with the SIGHASH_ALL byte, low S, valid for `digest` and `publicKey`. */

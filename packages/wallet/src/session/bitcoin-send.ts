@@ -22,6 +22,7 @@ import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import type { BitcoinChain } from '../derivation/bitcoin-keys';
 import type { BitcoinAccountKeys } from '../derivation/keyring';
 import { BITCOIN_ADDRESS_SCAN, findBitcoinKey, KeyRing } from '../derivation/keyring';
+import { BitcoinWatchAccount } from '../derivation/watch-account';
 import type { BitcoinPsbtSummary, ReplacedBitcoinPayment, SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import {
   bitcoinOutputScript,
@@ -31,6 +32,7 @@ import {
   proveReplacedBitcoinPayment,
   rawTransactionTxid,
   signBitcoinPsbt,
+  signedBitcoinPsbtFault,
   signerBitcoinPsbt,
 } from '../signing/bitcoin-psbt';
 import type { BitcoinPsbtSigner } from '../signing/psbt-signer';
@@ -373,7 +375,10 @@ export interface BitcoinSendSignerOptions<
   C extends WalletSubmitConfirmation = WalletTransactionConfirmation,
 > extends BitcoinSendCommonOptions<C> {
   keys?: never;
-  /** The account's public keys; its Bitcoin network selects the wallet-api blockchain. */
+  /**
+   * The account's public keys; its Bitcoin network selects the wallet-api blockchain. A `KeyRing` counts as its public
+   * account here: what a signer signs is checked strictly, whatever kind of account this is.
+   */
   account: BitcoinAccountKeys;
   signer: BitcoinPsbtSigner;
   /** The caller's check before the signer is asked, as {@link BitcoinSendKeyOptions.beforeSign}. */
@@ -425,6 +430,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   private readonly pendingSigns = new Map<string, object>();
   /** The payments running now, for {@link end}. */
   private readonly runs = new Set<BitcoinSendRun>();
+  /** The ring of `keys`, or with a `signer` the watch-only view of its account, which every check treats strictly. */
   private readonly accountKeys: BitcoinAccountKeys;
 
   private readonly options: BitcoinSendOptions<C>;
@@ -437,7 +443,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     if (!account || (!options.keys && typeof options.signer?.signPsbt !== 'function')) {
       throw new WalletError('invalid-options', 'BitcoinSend needs `keys`, or `account` and `signer`');
     }
-    this.accountKeys = account;
+    this.accountKeys = options.keys ? account : BitcoinWatchAccount.fromKeyRing(account);
     this.blockchain = WALLET_API_BITCOIN_BLOCKCHAINS[account.bitcoinNetwork];
   }
 
@@ -501,7 +507,8 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     // The payment as asked for now: everything below reads this copy, and nothing of the caller's objects after a wait.
     const params = { ...given };
     const ofAccount = 'wallet' in params;
-    if (ofAccount === (this.options.keys !== undefined)) {
+    // By who signs, as everywhere in this class: `keys: null` is a payment of the signer.
+    if (ofAccount === !!this.options.keys) {
       throw new WalletError('invalid-options', 'A signer pays from its `wallet`, `keys` pay from their `addresses`');
     }
     if (ofAccount) checkWalletOfAccount(params.wallet, this.accountKeys);
@@ -886,8 +893,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * Runs the gate of a payment that is signed already and submits it: the way on after a
    * {@link BitcoinConfirmationError}, with its `prepared` and `signed`. A gate that declines or fails is that error
    * again, and nothing is released; to give the payment up instead, {@link cancel} it. The submit is {@link submit}'s.
-   * The prepared PSBT and the raw transaction `signed.hex` must be the prepared transaction (`txid-mismatch`, before the
-   * gate is asked). Both are copied first, so a change of the caller's objects while the gate is open submits nothing
+   * The prepared PSBT and the raw transaction `signed.hex` must be the prepared transaction (`txid-mismatch`), and every
+   * input must carry a valid signature of its own key (`invalid-signature`; the txid does not cover the signatures), both
+   * before the gate is asked. Payment and transaction are copied first, so a change of the caller's objects while the gate is open submits nothing
    * else than what is confirmed.
    */
   async confirmAndSubmit<P extends SubmittableBitcoinPayment>(
@@ -900,6 +908,8 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     if (rawTransactionTxid(kept.hex) !== preparedTxid(payment, payment.prepare.psbt)) {
       throw new WalletError('txid-mismatch', 'The signed transaction differs from the prepared one');
     }
+    const fault = signedBitcoinPsbtFault(this.accountKeys, payment.prepare.psbt, kept.hex, this.options.scan);
+    if (fault) throw new WalletError('invalid-signature', `The signed transaction cannot be submitted: ${fault}`);
     return this.endable((run) => this.confirmSigned(run, payment, kept));
   }
 
@@ -1396,7 +1406,7 @@ export interface BitcoinAccountPrepareExpectation extends Omit<
   changeIndexes: number[];
 }
 
-/** Mempool policy:at most 25 transactions in an ancestor set (24 ancestors) and 101 kvB with them. */
+/** Mempool policy: at most 25 transactions in an ancestor set (24 ancestors) and 101 kvB with them. */
 export const MAX_UNCONFIRMED_ANCESTORS = 24;
 export const MAX_ANCESTOR_VSIZE = 101_000;
 
@@ -1418,20 +1428,22 @@ export const MAX_ANCESTOR_VSIZE = 101_000;
  * its `fee` and `ancestorVsize` must be 0. A `packageFee`
  * without `includeUnconfirmed`, or outside these bounds, is refused.
  *
- * `keys` may be a public-only account (`BitcoinWatchAccount`): then every input and every output to the account's
+ * `account` may be public-only (`BitcoinWatchAccount`): then every input and every output to the account's
  * change chain must carry a BIP-32 derivation with the account's fingerprint and a path below its account path that
  * derives to the script (`missing-derivation` otherwise), and the change output must be named on the change chain. A
  * destination on the own receive chain carries none (wallet-api never names the destination).
  *
  * With `changeIndexes` ({@link BitcoinAccountPrepareExpectation}, a payment prepared by `importId`) the caller names no
  * addresses: each input must be the account's own at the chain (0 or 1) and index its derivation names, whatever the
- * index, and the change must be the change address of one of these indexes. Every other check is the same.
+ * index, and the change must be the change address of one of these indexes. Every other check is the same. Such a payment
+ * is a signer's, so a `KeyRing` counts as its public-only account here.
  */
 export function verifyBitcoinPrepare(
-  keys: BitcoinAccountKeys,
+  account: BitcoinAccountKeys,
   prepare: WalletBitcoinPrepare,
   expected: BitcoinPrepareExpectation | BitcoinAccountPrepareExpectation,
 ): BitcoinPsbtSummary {
+  const keys = 'changeIndexes' in expected ? BitcoinWatchAccount.fromKeyRing(account) : account;
   const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
   const network = keys.bitcoinNetwork;
   const fail = (message: string): never => {

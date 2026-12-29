@@ -26,9 +26,12 @@ import {
   SEND_PARAMS,
   fakeWalletApi,
   hostilePsbts,
+  ownChangeAnswer,
   prepareAnswer,
   walletRow,
 } from './hardware/fixtures';
+import { verifyBitcoinPrepare } from '../session/bitcoin-send';
+import { signerBitcoinPsbt } from '../signing/bitcoin-psbt';
 
 // The send of a device account: `BitcoinSend` with `account` and `signer` prepares by the id of the wallet, checks what
 // wallet-api chose against the account, can be ended while the device holds the request, and asks for the confirmation a
@@ -399,31 +402,77 @@ describe('what the signer is asked', () => {
       code: 'prepare-mismatch',
       message: 'Output 0 is neither the destination nor the change address',
     });
-    // The same with the own address as the only output.
-    const from = Transaction.fromPSBT(base64.decode(prepare.psbt));
-    const tx = new Transaction();
-    for (let i = 0; i < from.inputsLength; i++) tx.addInput(from.getInput(i));
-    const [fee, amount] = [360, 64_640];
-    tx.addOutput({ ...from.getOutput(1), amount: BigInt(amount) });
-    const psbt = base64.encode(tx.toPSBT(0));
-    const own = setup(passkey, {
-      prepare: {
-        ...prepare,
-        psbt,
-        txid: bitcoinPsbtTxid(psbt),
-        destination: change.address,
-        amount,
-        fee,
-        change: 0,
-        vsize: 178,
-        outputs: [{ address: change.address, value: amount, kind: 'destination' }],
-      },
+    expect(context.signPsbt).not.toHaveBeenCalled();
+  });
+
+  // The key ring has the shape of an account, too; its own payments may be checked by searching its addresses.
+  describe.each([
+    ['the public account', ACCOUNT],
+    ['the key ring', RING],
+  ])('with %s as the account', (_name, account) => {
+    it.each([
+      [true, 'prepare-mismatch', 'The destination is a change address of this account'],
+      [false, 'missing-derivation', "Output 0 pays this account's change chain without a derivation"],
+    ])('is never everything to an own change address (named by the PSBT: %s)', async (named, code, message) => {
+      const prepare = ownChangeAnswer(named);
+      const context = setup(passkey, { prepare, account });
+      const params = { ...SEND_PARAMS, destination: prepare.destination, amount: 'max' as const };
+      const error = await caught(context.send.send(params, context.confirm));
+      expect(context.signPsbt).not.toHaveBeenCalled();
+      expect(error).toMatchObject({ code, message });
+      expect(context.confirm).not.toHaveBeenCalled();
+      expect(released(context)).toEqual([prepare.prepareId]);
+      // Neither the check nor the PSBT of the signer relies on the class of what it is given.
+      const expected = {
+        blockchain: 'BitcoinRegtest' as const,
+        destination: prepare.destination,
+        amount: 'max' as const,
+        feeRate: { satPerVb: 2, exact: true },
+        changeIndexes: [0],
+      };
+      expect(await caught((async () => verifyBitcoinPrepare(account, prepare, expected))())).toMatchObject({ code });
+      if (!named) {
+        expect(await caught((async () => signerBitcoinPsbt(account, prepare.psbt))())).toMatchObject({ code });
+      }
     });
-    await expect(own.send.send({ ...params, amount: 'max' }, () => true)).rejects.toMatchObject({
-      code: 'prepare-mismatch',
-      message: 'The destination is a change address of this account',
+
+    it('needs the derivation of every input and of the change', async () => {
+      const prepare = prepareAnswer();
+      for (const strip of [
+        (tx: Transaction) => tx.updateInput(0, { bip32Derivation: undefined }, true),
+        (tx: Transaction) => tx.updateOutput(1, { bip32Derivation: undefined }, true),
+      ]) {
+        const tx = Transaction.fromPSBT(base64.decode(prepare.psbt));
+        strip(tx);
+        const context = setup(passkey, { prepare: { ...prepare, psbt: base64.encode(tx.toPSBT(0)) }, account });
+        await expect(context.run()).rejects.toMatchObject({ code: 'missing-derivation' });
+        expect(context.signPsbt).not.toHaveBeenCalled();
+      }
+      const context = setup(passkey, { prepare, account });
+      await expect(context.run()).resolves.toMatchObject({ txid: prepare.txid });
+      expect(context.signPsbt.mock.calls.map(([asked]) => asked)).toEqual([prepare.psbt]);
     });
-    for (const { signPsbt } of [context, own]) expect(signPsbt).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('is stricter than for the keys of this device, which show it (named: %s)', async (named) => {
+    const prepare = ownChangeAnswer(named);
+    const context = setup(passkey, { prepare });
+    const send = new BitcoinSend({ api: context.api, keys: RING, now: NOW });
+    const { wallet: _wallet, ...payment } = SEND_PARAMS;
+    const addresses = [0, 1].map((index) => RING.bitcoinAddress(0, index).address);
+    const own = { addresses, changeAddress: prepare.destination, destination: prepare.destination };
+    // Nothing else is wrong with this payment.
+    const run = send.send({ ...payment, ...own, amount: 'max' }, () => true);
+    await expect(run).resolves.toMatchObject({ txid: prepare.txid });
+  });
+
+  it('is a payment of its wallet, also when the options name `keys` without any', async () => {
+    const context = setup(passkey, { keys: null as never });
+    const { wallet: _wallet, ...payment } = SEND_PARAMS;
+    const addresses = [0, 1].map((index) => RING.bitcoinAddress(0, index).address);
+    const params = { ...payment, addresses, changeAddress: RING.bitcoinAddress(1, 0).address };
+    await expect(context.send.prepare(params)).rejects.toMatchObject({ code: 'invalid-options' });
+    await expect(context.run()).resolves.toMatchObject({ txid: context.prepare.txid });
   });
 });
 
@@ -827,6 +876,37 @@ describe('the second confirmation', () => {
     }
     expect(context.gate).not.toHaveBeenCalled();
     expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each(['signer', 'keys'])('is not asked when a signature was changed, which no txid tells (%s)', async (by) => {
+    const context = setup();
+    const { prepared, signed } = await context.run();
+    context.gate.mockClear();
+    context.bitcoinSubmit.mockClear();
+    const send =
+      by === 'signer'
+        ? context.send
+        : new BitcoinSend<WalletSubmitConfirmation>({
+            api: context.api,
+            keys: RING,
+            confirmTransaction: context.gate,
+          });
+    const tx = Transaction.fromRaw(Uint8Array.from(Buffer.from(signed.hex, 'hex')));
+    for (const input of [0, 1]) {
+      const [signature] = tx.getInput(input).finalScriptWitness as Uint8Array[];
+      const changed = signature.slice();
+      changed[20] ^= 1;
+      const [from, to] = [signature, changed].map((bytes) => Buffer.from(bytes).toString('hex'));
+      const hex = signed.hex.replace(from, to);
+      expect(hex).not.toBe(signed.hex);
+      expect(Transaction.fromRaw(Uint8Array.from(Buffer.from(hex, 'hex'))).id).toBe(signed.txid);
+      const error = await caught(send.confirmAndSubmit(prepared, { ...signed, hex }));
+      expect(context.gate).not.toHaveBeenCalled();
+      expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+      expect(error).toMatchObject({ code: 'invalid-signature' });
+    }
+    await expect(send.confirmAndSubmit(prepared, signed)).resolves.toMatchObject({ txid: signed.txid });
+    expect(context.gate).toHaveBeenCalledTimes(1);
   });
 
   it('submits what was confirmed, whatever the caller changes while the confirmation is open', async () => {

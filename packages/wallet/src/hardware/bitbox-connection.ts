@@ -87,7 +87,15 @@ export class BitBoxConnection<P extends Closable> {
     return true;
   }
 
-  /** Ends the connection, when it is not over yet, and closes what it opened. Pending calls end first. */
+  /** Settles when an ended connection holds the device no more ({@link BitBoxHid.closed}). */
+  released(): Promise<void> {
+    return this.hid.closed();
+  }
+
+  /**
+   * Ends the connection, when it is not over yet, and closes what it opened. Pending calls end first. A device the browser
+   * is still opening is closed later, without this waiting for it.
+   */
   async close(): Promise<void> {
     if (!this.over) {
       this.over = true;

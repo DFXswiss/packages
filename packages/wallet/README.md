@@ -1826,7 +1826,8 @@ its signatures). `KeyRingPsbtSigner` is the key ring as such a signer; the hardw
 is the public-only account: an account xpub (`xpub`, `tpub` on test networks), the master fingerprint and the
 BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
 gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
-BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
+BIP-49 and BIP-44 accounts are open). With a `signer`, a `KeyRing` given as `account` counts as this public-only account
+too: the checks follow from who signs, never from the class of the account. Against such an account every check below runs unchanged, and in addition every
 input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
 and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
 change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
@@ -2283,7 +2284,9 @@ chooser the user closed is `hardware-not-selected`. A call that waits for the de
 when the app calls `disconnect()` and when the device is unplugged (`onClose`), whatever the device answers later. A
 newer `connect()` ends one that is still running. With WebHID an unplug counts from the moment the device was found, also
 before its first answer; every connection closes the device handle it opened and no other one, also when it is given up
-before its pairing ended; and the next `connect()` waits for that, so it can follow at once. The library's connect gets
+before its pairing ended; and the next `connect()` waits for that, so it can follow at once. A connection given up while
+the browser still opens the device ends at once as well, and the handle is closed as soon as it is open; a `connect()`
+that waits for it can be ended by `disconnect()`. The library's connect gets
 its own view of `navigator.hid` for this, in place only during that one call. Over the BitBoxBridge the library closes a
 connection only once it is paired. `signKeyProof(message)` signs wallet-api's proof request, and only that: a message of
 another form or for another account never reaches the device (`hardware-invalid-message`).
@@ -2318,7 +2321,8 @@ try {
   (`expiresAt`) or wallet-api refuses it (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the
   signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: nothing was
   sent and nothing is released. `confirmAndSubmit` asks again without the device, `cancel(prepareId)` gives the payment
-  up. Payments signed with `keys` ask once, as before.
+  up. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,
+  `invalid-signature`). Payments signed with `keys` ask once, as before.
 - **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
   `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and
   is released; one that is being submitted keeps the answer of its submit. One exception: while the second confirmation
