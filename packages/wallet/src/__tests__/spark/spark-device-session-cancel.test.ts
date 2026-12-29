@@ -1868,9 +1868,55 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       await h.session.disconnect();
       await tick();
+      // Ended while the send was still requested: as the preparation wait ends then.
+      expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(await record(h)).toBeDefined();
+    });
+
+    it('refuses nothing and keeps the record when the session ends while the reads of a send read again after a lost renewal answer do not arrive', async () => {
+      const h = await start();
+      const { ended } = await readAgainAfterLostRenewal(h, () => h.api.sparkSend.mockRejectedValue(lost()));
+      expect(ended.done).toBe(false);
+
+      await h.session.disconnect();
+      await tick();
+      // The newest row it read is prepared: it ends as cancelled.
       expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
       expect(await record(h)).toBeDefined();
+    });
+
+    it('follows a send read again after a lost renewal answer as signed: never refused, the record kept', async () => {
+      const h = await start();
+      const signed = { ...prepared(), status: 'signed', signedAt: new Date().toISOString() };
+      const { ended } = await readAgainAfterLostRenewal(h, () => h.api.sparkSend.mockResolvedValue(signed));
+      // Followed until it is published; its record is not removed as for a declined send meanwhile.
+      expect(ended.done).toBe(false);
+      expect(await record(h)).toBeDefined();
+      h.api.sparkSend.mockResolvedValue({ ...signed, status: 'published' });
+      await tick();
+
+      expect(ended.error).toBeUndefined();
+      expect(ended.result).toMatchObject({ outcome: 'published' });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+    });
+
+    it('follows a cancelled send wallet-api answers as prepared and signed: it is never refused', async () => {
+      const h = await start();
+      h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+      h.api.sparkSend.mockResolvedValue(requested());
+      const { cancel, ended } = startSend(h, requested());
+      await flush();
+      cancel.now = true;
+      await tick();
+      h.api.sparkSend.mockResolvedValue({ ...prepared(), signedAt: new Date().toISOString() });
+      await tick();
+
+      expect(ended.error).toBeUndefined();
+      expect(ended.result).toBeDefined();
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expectNothingSigned(h);
     });
 
     it('ends with spark-timeout and removes the record when a send read again after a lost renewal answer stays requested', async () => {

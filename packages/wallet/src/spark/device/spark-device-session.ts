@@ -1617,21 +1617,24 @@ export class SparkDeviceSession implements SparkWalletSession {
    * belongs to another key ring or none (the device cannot read the records of this wallet then, which would name a
    * package it signed): such a send stays listed as open. A prepared row that may be from before a renewal (a renewal
    * answer of the send was lost in any call, or `readAgain`) is read again first, and waited for while it is
-   * `requested`, up to `SPARK_SEND_CANCEL_CLOSE_MS`; a send not read as prepared then is not refused.
+   * `requested`, up to `SPARK_SEND_CANCEL_CLOSE_MS`; a send not read as prepared then is not refused. A send read
+   * again as signed is neither refused nor are its records removed: it is answered, so the caller follows it.
    */
   private async closeCancelled(
     row: WalletSparkSend,
     call: SendCall,
     keys: KeyRing | undefined,
     readAgain: boolean,
-  ): Promise<void> {
+  ): Promise<WalletSparkSend | undefined> {
     // The session ended, or runs again (also with the same key ring) since the call started: nothing is closed.
     const gone = () => this.keys !== keys || this.generation !== call.generation;
-    if (gone()) return;
+    if (gone()) return undefined;
     /** Ends the close as the preparation wait ends: nothing refused, the records removed, this error thrown. */
     let failure: unknown;
     if (readAgain || (row.status === 'prepared' && this.renewalFailures.get(row.id)?.stale)) {
       const by = this.now() + SPARK_SEND_CANCEL_CLOSE_MS;
+      /** The newest row of the send read here (the one given until a read arrives). */
+      let latest = row;
       for (;;) {
         let next: WalletSparkSend | undefined;
         try {
@@ -1640,11 +1643,25 @@ export class SparkDeviceSession implements SparkWalletSession {
           // A read that did not arrive is asked again; any other refusal ends the close, as in the preparation wait.
           if (!isLostAnswer(error)) failure = error;
         }
+        if (next?.id === row.id) latest = next;
+        // A session that ended while the send was still `requested` ends the call as the preparation wait does; once
+        // it was prepared, as cancelled. Nothing is refused or removed either way.
+        if (gone()) {
+          if (latest.status === 'requested') {
+            throw new WalletError(
+              'spark-session-not-running',
+              'The Spark session was ended or started again meanwhile',
+            );
+          }
+          return undefined;
+        }
         // Another call took the send over during the wait (`handOver`), or holds it and goes on with it: it is that
         // call's, so nothing is refused or removed here. Checked in the same synchronous step as the refusal starts.
-        if (gone() || call.handedOver || this.heldByAnother(call, row.id)) return;
+        if (call.handedOver || this.heldByAnother(call, row.id)) return undefined;
         if (failure !== undefined) break;
         if (next?.id === row.id && next.status !== 'requested') {
+          // Signed meanwhile (in another payment of the send): never refused, only followed.
+          if (isSigned(next)) return next;
           row = next;
           break;
         }
@@ -1662,8 +1679,8 @@ export class SparkDeviceSession implements SparkWalletSession {
         // another key ring meanwhile refuses nothing and keeps the record. Nor is a send refused that this device
         // signed a package of meanwhile (another call of the send, or a stored record; unreadable records count as
         // signed): the mark of this session is read again in the same synchronous step as the refusal starts.
-        if (attempt > 1 && (await this.signedByDevice(row.id).catch(() => true))) return;
-        if (gone() || this.signedSends.has(row.id)) return;
+        if (attempt > 1 && (await this.signedByDevice(row.id).catch(() => true))) return undefined;
+        if (gone() || this.signedSends.has(row.id)) return undefined;
         try {
           await this.options.api.sparkRefuseSend(row.id, { code: 'user-declined' }, this.options.token);
           break;
@@ -1673,7 +1690,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
       }
     }
-    if (gone()) return;
+    if (gone()) return undefined;
     await this.dropRecordIf(call.clientRequestId, unsigned);
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
     // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own, and
@@ -1686,6 +1703,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (failure !== undefined) throw failure;
+    return undefined;
   }
 
   /** The entry of `renewalFailures` for the send `sendId`, made when there is none. */
@@ -1976,7 +1994,13 @@ export class SparkDeviceSession implements SparkWalletSession {
           return sparkSendResult(row);
         }
         // Cancelled before the user's yes: the prepared send is closed (below), nothing is shown, confirmed or signed.
-        if (cancelling()) throw new SparkSendCancelledError(row.id);
+        // A prepared send wallet-api answers as signed (`signedAt`) is never declined: it is only followed.
+        if (cancelling()) {
+          if (isSigned(row)) {
+            return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id));
+          }
+          throw new SparkSendCancelledError(row.id);
+        }
 
         if (awaitsSwapConfirmation(row)) {
           // The send needs a leaf swap first and has no package yet: the user confirms amount, fee and the swap, and
@@ -2265,7 +2289,14 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere && !call.handedOver) {
         this.unbind(row.id, markedHere);
         // A send whose call the user's cancel ended is closed as declined, with its record.
-        if (closing.by !== undefined) await this.closeCancelled(row, call, keys, leftToHolder || owedHere);
+        if (closing.by !== undefined) {
+          const signed = await this.closeCancelled(row, call, keys, leftToHolder || owedHere);
+          // Read again as signed: never refused, only followed, with its binding.
+          if (signed) {
+            this.know(signed.id);
+            return await this.follow(signed, options.followTimeoutMs, () => progress('following', signed.id));
+          }
+        }
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         else if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
