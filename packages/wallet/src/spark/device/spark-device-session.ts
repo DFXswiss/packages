@@ -1628,20 +1628,34 @@ export class SparkDeviceSession implements SparkWalletSession {
     // The session ended, or runs again (also with the same key ring) since the call started: nothing is closed.
     const gone = () => this.keys !== keys || this.generation !== call.generation;
     if (gone()) return;
-    if (row.status === 'prepared' && (readAgain || this.renewalFailures.get(row.id)?.stale)) {
+    /** Ends the close as the preparation wait ends: nothing refused, the records removed, this error thrown. */
+    let failure: unknown;
+    if (readAgain || (row.status === 'prepared' && this.renewalFailures.get(row.id)?.stale)) {
       const by = this.now() + SPARK_SEND_CANCEL_CLOSE_MS;
       for (;;) {
-        const next = await this.options.api.sparkSend(row.id, this.options.token).catch(() => undefined);
-        if (gone()) return;
+        let next: WalletSparkSend | undefined;
+        try {
+          next = await this.options.api.sparkSend(row.id, this.options.token);
+        } catch (error) {
+          // A read that did not arrive is asked again; any other refusal ends the close, as in the preparation wait.
+          if (!isLostAnswer(error)) failure = error;
+        }
+        // Another call took the send over during the wait (`handOver`), or holds it and goes on with it: it is that
+        // call's, so nothing is refused or removed here. Checked in the same synchronous step as the refusal starts.
+        if (gone() || call.handedOver || this.heldByAnother(call, row.id)) return;
+        if (failure !== undefined) break;
         if (next?.id === row.id && next.status !== 'requested') {
           row = next;
           break;
         }
-        if (this.now() >= by) return;
+        if (this.now() >= by) {
+          failure = new WalletError('spark-timeout', 'The send was not prepared in time');
+          break;
+        }
         await wait(SPARK_REQUEST_POLL_MS);
       }
     }
-    if (row.status === 'prepared') {
+    if (failure === undefined && row.status === 'prepared') {
       call.refusing = true;
       for (let attempt = 1; ; attempt++) {
         // Checked again before every attempt, after the wait for a lost answer: a session that ended or belongs to
@@ -1671,6 +1685,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         await this.dropRecordIf(own, unsigned);
       }
     }
+    if (failure !== undefined) throw failure;
   }
 
   /** The entry of `renewalFailures` for the send `sendId`, made when there is none. */
@@ -2226,12 +2241,31 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (leftToHolder && !this.heldByAnother(call, row.id) && ![...this.sendCalls].some(closer)) {
         call.handedOver = false;
       }
+      // A holder that ends here on any path, without a yes and with nothing signed, while the close of cancelled calls
+      // is owed to it (`renewalFailures.owed`) and no other call holds or closes the send, closes it for them: from this
+      // synchronous step it counts as cancelled (`closesFor`), so a cancelled call that reads the records counts it as
+      // the closer, and it reads the send again before it refuses it. It ends with its own error.
+      let owedHere = false;
+      if (
+        closing.by === undefined &&
+        !call.yes &&
+        !signedTransfer &&
+        !(error instanceof SparkSendSignedError) &&
+        !signedElsewhere &&
+        this.renewalFailures.get(row.id)?.owed &&
+        !this.heldByAnother(call, row.id) &&
+        ![...this.sendCalls].some(closer)
+      ) {
+        call.closesFor = error;
+        cancelling();
+        owedHere = true;
+      }
       // A cancelled call whose send another call took over (also during the read above) leaves it alone: binding,
       // refusal and record are that call's now.
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere && !call.handedOver) {
         this.unbind(row.id, markedHere);
         // A send whose call the user's cancel ended is closed as declined, with its record.
-        if (closing.by !== undefined) await this.closeCancelled(row, call, keys, leftToHolder);
+        if (closing.by !== undefined) await this.closeCancelled(row, call, keys, leftToHolder || owedHere);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         else if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
