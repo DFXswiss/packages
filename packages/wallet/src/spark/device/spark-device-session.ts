@@ -1819,7 +1819,11 @@ export class SparkDeviceSession implements SparkWalletSession {
         // may have taken effect, so the send is read again in the wait for its preparation; any other refusal changed
         // nothing, and the send is closed as it was read.
         if (!cancelling()) throw error;
-        if (isLostAnswer(error)) return { ...row, status: 'requested' };
+        if (isLostAnswer(error)) {
+          // Known to every take-up of the send too, so none refuses it from a row read before this renewal.
+          this.renewalFailure(row.id).stale = true;
+          return { ...row, status: 'requested' };
+        }
         throw new SparkSendCancelledError(row.id, error);
       }
       return same(renewed);
@@ -2186,19 +2190,15 @@ export class SparkDeviceSession implements SparkWalletSession {
       // own send; no other call can have signed it then.
       // A cancelled call leaves the send to another call that holds it and goes on with it (another take-up of the
       // invoice): it refuses nothing, and that call closes the send if its renewal fails. Decided before the read
-      // below (so meanwhile no leaf renewal of the holder's send is refused for this call), and again after it.
-      let leftToHolder = false;
+      // below (so meanwhile no leaf renewal of the holder's send is refused for this call). The close is owed to the
+      // holder in the same synchronous step: a holder whose renewal fails during the read closes the send itself
+      // (`closesFor`, with the wait while it is `requested`), so this call stays handed over. A call that takes the
+      // send up during the read hands it over from this call itself (`handOver`).
       if (closing.by !== undefined && !call.handedOver && this.heldByAnother(call, row.id)) {
         call.handedOver = true;
-        leftToHolder = true;
+        this.renewalFailure(row.id).owed = true;
       }
       const signedElsewhere = !markedHere && (await this.signedByDevice(row.id).catch(() => true));
-      if (closing.by !== undefined && (leftToHolder || !call.handedOver)) {
-        // A holder that ended during the read leaves the close to this call again.
-        const held = this.heldByAnother(call, row.id);
-        call.handedOver = held;
-        if (held) this.renewalFailure(row.id).owed = true;
-      }
       // A cancelled call whose send another call took over (also during the read above) leaves it alone: binding,
       // refusal and record are that call's now.
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere && !call.handedOver) {

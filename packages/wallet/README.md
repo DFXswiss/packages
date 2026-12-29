@@ -615,7 +615,8 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   ring and nothing is signed.
 - **The races:**
   - cancelled before the send is created, also while its record is written: nothing is created, and the record the call
-    wrote is removed (one stored before it stays); a send another send holds for the invoice (409
+    wrote is removed (one stored before it stays, and so does one another call of the same request id still uses); a
+    send another send holds for the invoice (409
     `SparkInvoiceSendOpen`) is not taken up, also when the cancel comes while it is read, and nothing is posted again;
   - the create answer is still on its way: the send it names is closed as soon as it is prepared;
   - a lost create answer: the request is not posted again; the send the lost answer may have stored is looked up by its
