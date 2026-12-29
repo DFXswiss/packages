@@ -506,6 +506,11 @@ interface SendCall {
   refusing: boolean;
   /** Another call took its send over while it waited to close it: it closes nothing and leaves binding and record. */
   handedOver: boolean;
+  /**
+   * The error that ended the renewal of a send this call took over from cancelled calls: the call closes that send for
+   * them as a cancelled call does (it counts as cancelled from then on) and ends with this error.
+   */
+  closesFor?: unknown;
   /** Settles once the call has ended. */
   done: Promise<void>;
   end: () => void;
@@ -1453,6 +1458,10 @@ export class SparkDeviceSession implements SparkWalletSession {
       return await this.settled(
         await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys),
       );
+    } catch (error) {
+      // A call that closed a send for cancelled calls ends with the error of its renewal, not as cancelled.
+      if (call.closesFor !== undefined && error instanceof SparkSendCancelledError) throw call.closesFor;
+      throw error;
     } finally {
       this.sendCalls.delete(call);
       call.end();
@@ -1465,7 +1474,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     const call: SendCall = {
       clientRequestId: '',
       yes: false,
-      cancelled: () => !call.yes && options.cancelled?.() === true,
+      cancelled: () => !call.yes && (call.closesFor !== undefined || options.cancelled?.() === true),
       refusing: false,
       handedOver: false,
       done,
@@ -1507,23 +1516,6 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     return marked;
-  }
-
-  /**
-   * The call that took the send `open` over from cancelled calls (`from`) ends before it holds it (its renewal
-   * failed): it closes the send for them, as they would have, read again from wallet-api. Best effort: what fails here
-   * leaves the send open, listed decline-only. A send this device signed a package of is left alone.
-   */
-  private async closeHandedOver(open: WalletSparkSend, from: SendCall, keys: KeyRing | undefined): Promise<void> {
-    try {
-      // Records that cannot be read count as signed (the read throws): nothing is closed then.
-      if (await this.signedByDevice(open.id)) return;
-      this.unbind(open.id);
-      const fresh = await this.options.api.sparkSend(open.id, this.options.token);
-      if (!isSigned(fresh)) await this.closeCancelled(fresh, from, keys);
-    } catch {
-      // Best effort, as above.
-    }
   }
 
   /**
@@ -2327,10 +2319,15 @@ export class SparkDeviceSession implements SparkWalletSession {
             // After a cancel the call still closes the send. After a lost answer whether the renewal took effect is
             // unknown (it may be `requested` again): it is read again in the wait for its preparation. Any other
             // refusal changed nothing: the send keeps the status it was read with, so a prepared one is refused.
+            // Not cancelled, but the cancelled calls it took the send over from close nothing any more: the call closes
+            // the send for them, in the same synchronous step (it counts as cancelled from here, so no leaf renewal of
+            // the send is signed), the way they would (`closesFor`), and then ends with this error. Not while another
+            // call that is not cancelled holds the send (another take-up of the invoice): it is that call's.
+            const heldElsewhere = [...this.sendCalls].some(
+              (other) => other !== call && other.sendId === open.id && !other.cancelled(),
+            );
+            if (!call.cancelled() && marked.length > 0 && !heldElsewhere) call.closesFor = renewError;
             if (call.cancelled()) return isLostAnswer(renewError) ? { ...open, status: 'requested' } : open;
-            // Not cancelled: the call ends here, before it holds the send; the cancelled calls it took the send over
-            // from close nothing any more, so it closes the send for them.
-            if (marked.length > 0) await this.closeHandedOver(open, marked[0], keys);
             throw renewError;
           }
         }
