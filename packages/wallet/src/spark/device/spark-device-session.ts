@@ -833,6 +833,13 @@ export class SparkDeviceSession implements SparkWalletSession {
   private readonly tooLarge = new Map<string, true>();
   /** The `send` calls that run, each from the moment its request id is fixed. */
   private readonly sendCalls = new Set<SendCall>();
+  /**
+   * Sends taken up through `SparkInvoiceSendOpen` whose renewal failed, while a call of this session still holds them:
+   * `owed` once a cancelled call left its close to a take-up (by `handOver`, or a cancelled take-up to another one),
+   * so the take-up whose renewal fails with no other holder left closes the send; `stale` once a renewal answer was
+   * lost, so the send is read again before it is refused.
+   */
+  private readonly renewalFailures = new Map<string, { owed: boolean; stale: boolean }>();
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
@@ -1468,6 +1475,11 @@ export class SparkDeviceSession implements SparkWalletSession {
       throw error;
     } finally {
       this.sendCalls.delete(call);
+      // Nobody closes a send once no call of this session holds it any more.
+      const sendId = call.sendId;
+      if (typeof sendId === 'string' && ![...this.sendCalls].some((other) => other.sendId === sendId)) {
+        this.renewalFailures.delete(sendId);
+      }
       call.end();
     }
   }
@@ -2326,16 +2338,29 @@ export class SparkDeviceSession implements SparkWalletSession {
             // Not cancelled, but the cancelled calls it took the send over from close nothing any more: the call closes
             // the send for them, in the same synchronous step (it counts as cancelled from here, so no leaf renewal of
             // the send is signed), the way they would (`closesFor`), and then ends as they would, with this error in
-            // place of `SparkSendCancelledError`. Not while another call that is not cancelled holds the send (another
-            // take-up of the invoice): it is that call's, unless that call's renewal failed too (marked here, so of
-            // two take-ups whose renewals fail together the later one closes the send).
+            // place of `SparkSendCancelledError`.
+            // Not while another call that is not cancelled, and whose renewal did not fail, holds the send (another
+            // take-up of the invoice): it is that call's, also for a call that is cancelled itself, which refuses
+            // nothing then. The close stays owed in the session (`renewalFailures`), so the take-up whose renewal
+            // fails last, with no holder left, closes the send, also when the cancelled calls handed it to another
+            // take-up first. A send whose renewal answer was lost in any take-up is read again before it is refused.
             call.renewalFailed = true;
+            const failure = this.renewalFailures.get(open.id) ?? { owed: false, stale: false };
+            this.renewalFailures.set(open.id, failure);
+            if (marked.length > 0 || call.cancelled()) failure.owed = true;
+            if (isLostAnswer(renewError)) failure.stale = true;
             const heldElsewhere = [...this.sendCalls].some(
               (other) => other !== call && other.sendId === open.id && !other.cancelled() && !other.renewalFailed,
             );
-            if (!call.cancelled() && marked.length > 0 && !heldElsewhere) call.closesFor = renewError;
-            if (call.cancelled()) return isLostAnswer(renewError) ? { ...open, status: 'requested' } : open;
-            throw renewError;
+            if (heldElsewhere) {
+              if (!call.cancelled()) throw renewError;
+              call.handedOver = true;
+              throw new SparkSendCancelledError(open.id, renewError);
+            }
+            if (!failure.owed) throw renewError;
+            this.renewalFailures.delete(open.id);
+            if (!call.cancelled()) call.closesFor = renewError;
+            return failure.stale ? { ...open, status: 'requested' } : open;
           }
         }
         // 429: the account used the requests of this minute (the budget `POST send` shares with the destination
