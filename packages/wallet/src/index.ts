@@ -191,6 +191,7 @@ export type {
 } from './spark/device/spark-send-confirmation';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
+  BitcoinConfirmationError,
   BitcoinSend,
   BitcoinSubmitError,
   bitcoinFeeRateSteps,
@@ -210,10 +211,14 @@ export type {
   BitcoinSendOptions,
   BitcoinSendKeyOptions,
   BitcoinSendSignerOptions,
+  BitcoinPaymentParams,
   BitcoinSendParams,
+  BitcoinAccountSendParams,
   BitcoinSendResult,
   BitcoinPrepareExpectation,
+  BitcoinAccountPrepareExpectation,
   BitcoinVsizeEstimate,
+  PreparedBitcoinAccountSend,
   PreparedBitcoinCancel,
   PreparedBitcoinChildPaysForParent,
   PreparedBitcoinReplaceByFee,
@@ -317,6 +322,8 @@ export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKe
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
 export { importPreview, parseAccountDescriptor, recognizeWalletImport } from './wallet-management/recognize';
 export type { ImportPreview, RecognizedImport, UnsupportedImportReason } from './wallet-management/recognize';
+export { hardwareCanShowAddress, walletReceiveAddress } from './wallet-management/xpub-wallet';
+export type { WalletReceiveAddress } from './wallet-management/xpub-wallet';
 export {
   WalletManagement,
   buildPrivateKeyWalletRequest,

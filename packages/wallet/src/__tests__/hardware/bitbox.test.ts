@@ -1,15 +1,18 @@
+import { secp256k1 } from '@noble/curves/secp256k1';
 import { base64 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { BitcoinSend, signBitcoinPsbt } from '../../index';
+import { BitcoinSend, bitcoinMessageMagicHash, signBitcoinPsbt, verifyBitcoinMessage } from '../../index';
 // As an app imports it: the subpath export `@dfx.swiss/wallet/hardware/bitbox02`.
-import { BITBOX_COINS, BitBox02Signer } from '../../hardware/bitbox';
+import { BITBOX_COINS, BITBOX_MIN_FIRMWARE, BitBox02Signer } from '../../hardware/bitbox';
 import type { PairedBitBoxLike } from '../../hardware/index';
 import {
+  ACCOUNT,
   GATE,
   INFO,
   NOW,
   RING,
   SEND_PARAMS,
+  devicePrivateKey,
   deviceSignatures,
   fakeWalletApi,
   prepareAnswer,
@@ -17,10 +20,11 @@ import {
   signContext,
 } from './fixtures';
 
-/** A BitBox02 with the test mnemonic, faked at the `bitbox-api` boundary. */
+/** A BitBox02 with the test mnemonic, faked at the boundary of `@bitboxswiss/bitbox-api`. */
 function fakeBitBox(code: string | null = 'ABCD EFGH') {
   const pairingCode = code ?? undefined;
   const paired: jest.Mocked<PairedBitBoxLike> = {
+    version: jest.fn(() => '9.29.0'),
     rootFingerprint: jest.fn().mockResolvedValue(INFO.fingerprint),
     btcXpub: jest.fn().mockResolvedValue(INFO.xpub),
     btcAddress: jest.fn(async (_coin, keypath: string) => {
@@ -34,22 +38,56 @@ function fakeBitBox(code: string | null = 'ABCD EFGH') {
       }
       return base64.encode(tx.toPSBT(0));
     }),
+    btcSignMessage: jest.fn(async (_coin, { keypath }, message: Uint8Array) => {
+      const hash = bitcoinMessageMagicHash(Buffer.from(message).toString('utf8'));
+      const signature = secp256k1.sign(hash, devicePrivateKey(keypath));
+      return { sig: signature.toCompactRawBytes(), recid: signature.recovery };
+    }),
     close: jest.fn(),
   };
   const pairing = { getPairingCode: jest.fn(() => pairingCode), waitConfirm: jest.fn().mockResolvedValue(paired) };
   const unpaired = { unlockAndPair: jest.fn().mockResolvedValue(pairing) };
   const connectAuto = jest.fn().mockResolvedValue(unpaired);
+  /** The library's close callback of the last connection: the device was unplugged. */
+  const unplug = () => (connectAuto.mock.lastCall as [() => void])[0]();
   return {
     paired,
     pairing,
     unpaired,
     connectAuto,
+    unplug,
     imports: { bitbox: async () => ({ bitbox02ConnectAuto: connectAuto }) },
   };
 }
 
 const signer = (fake: ReturnType<typeof fakeBitBox>, options: Record<string, unknown> = {}) =>
   new BitBox02Signer({ bitcoinNetwork: 'regtest', gate: GATE, imports: fake.imports, ...options });
+
+/** A call the library never answers, as after an unplug, and a way to answer it late. */
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((onValue, onError) => {
+    resolve = onValue;
+    reject = onError;
+  });
+  return { promise, resolve, reject };
+}
+
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+const CLOSED = { code: 'hardware-device-error', message: 'The connection to the BitBox02 was closed' };
+
+/** Runs `run` with `value` as the browser's `navigator`. */
+async function withNavigator(value: unknown, run: () => Promise<void>): Promise<void> {
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value });
+  try {
+    await run();
+  } finally {
+    if (own) Object.defineProperty(globalThis, 'navigator', own);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+}
 
 describe('BitBox02Signer', () => {
   it('pairs, shows the pairing code and reads the account', async () => {
@@ -61,10 +99,10 @@ describe('BitBox02Signer', () => {
     const account = await bitbox.connect();
     expect(account.bitcoinAccount()).toEqual(INFO);
     expect(bitbox.account()).toBe(account);
-    expect(fake.connectAuto).toHaveBeenCalledWith(onClose);
     expect(onPairingCode).toHaveBeenCalledWith('ABCD EFGH');
     expect(fake.paired.btcXpub).toHaveBeenCalledWith('rbtc', "m/84'/1'/0'", 'tpub', false);
     expect(BITBOX_COINS).toEqual({ mainnet: 'btc', testnet4: 'tbtc', regtest: 'rbtc', mutinynet: 'tbtc' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('skips the code of a known pairing and works without a pairing callback', async () => {
@@ -91,26 +129,72 @@ describe('BitBox02Signer', () => {
     ).rejects.toMatchObject({ code: 'hardware-sdk-unavailable', causeKind: 'shape' });
   });
 
-  it('turns bitbox-api errors into hardware errors and closes a paired device that fails', async () => {
+  it('works with firmware 9.29.0 and newer, and reads nothing from an older one', async () => {
+    expect(BITBOX_MIN_FIRMWARE).toBe('9.29.0');
+    for (const version of ['9.29.0', '9.29.1', '9.30.0', '10.0.0', 'v9.29.0']) {
+      const fake = fakeBitBox();
+      fake.paired.version.mockReturnValue(version);
+      await expect(signer(fake).connect()).resolves.toBeDefined();
+    }
+    for (const version of ['9.28.9', '9.9.0', '8.40.0', '', undefined]) {
+      const fake = fakeBitBox();
+      fake.paired.version.mockReturnValue(version as string);
+      const bitbox = signer(fake);
+      await expect(bitbox.connect()).rejects.toMatchObject({ code: 'hardware-firmware-outdated', device: 'bitbox02' });
+      expect(fake.paired.rootFingerprint).not.toHaveBeenCalled();
+      expect(fake.paired.btcXpub).not.toHaveBeenCalled();
+      expect(fake.paired.close).toHaveBeenCalledTimes(1);
+      expect(bitbox.account()).toBeUndefined();
+    }
+  });
+
+  it('tells a closed device chooser apart from a refusal on the device', async () => {
     const fake = fakeBitBox();
-    fake.connectAuto.mockRejectedValueOnce({ code: 'user-abort', message: 'aborted by the user' });
+    const aborted = { code: 'user-abort', message: 'aborted by the user' };
+    fake.connectAuto.mockRejectedValueOnce(aborted);
     await expect(signer(fake).connect()).rejects.toMatchObject({
-      code: 'hardware-cancelled',
+      code: 'hardware-not-selected',
       message: 'aborted by the user',
+      cause: aborted,
     });
     fake.unpaired.unlockAndPair.mockRejectedValueOnce({ code: 'bitbox-user-abort', message: '' });
     await expect(signer(fake).connect()).rejects.toMatchObject({
       code: 'hardware-cancelled',
       message: 'The device call failed',
     });
-    fake.pairing.waitConfirm.mockRejectedValueOnce({ code: 'pairing-rejected', message: 'pairing rejected' });
-    await expect(signer(fake).connect()).rejects.toMatchObject({ code: 'hardware-device-error' });
+    const bitbox = signer(fake);
+    await bitbox.connect();
+    const { psbt } = prepareAnswer();
+    const refused = { code: 'bitbox-user-abort', message: 'aborted on the device' };
+    fake.paired.btcSignPSBT.mockRejectedValueOnce(refused);
+    await expect(bitbox.signPsbt(psbt, signContext(psbt))).rejects.toMatchObject({
+      code: 'hardware-cancelled',
+      cause: refused,
+    });
+    fake.paired.btcAddress.mockRejectedValueOnce(refused);
+    await expect(bitbox.showAddress(0, 0)).rejects.toMatchObject({ code: 'hardware-cancelled' });
+  });
+
+  it('turns every other library error into a device error and closes a paired device that fails', async () => {
+    const fake = fakeBitBox();
     fake.paired.rootFingerprint.mockRejectedValueOnce(undefined);
     await expect(signer(fake).connect()).rejects.toMatchObject({ code: 'hardware-device-error' });
     expect(fake.paired.close).toHaveBeenCalledTimes(1);
     fake.paired.btcXpub.mockResolvedValueOnce(ring('mainnet').bitcoinAccount().xpub);
     await expect(signer(fake).connect()).rejects.toMatchObject({ code: 'invalid-xpub' });
     expect(fake.paired.close).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a refused pairing by its own reason, also when the library closes the connection first', async () => {
+    const fake = fakeBitBox();
+    fake.pairing.waitConfirm.mockImplementationOnce(async () => {
+      fake.unplug();
+      throw { code: 'pairing-rejected', message: 'pairing code rejected by user' };
+    });
+    await expect(signer(fake).connect()).rejects.toMatchObject({
+      code: 'hardware-device-error',
+      message: 'pairing code rejected by user',
+    });
   });
 
   it('shows an address on the device and compares it', async () => {
@@ -155,8 +239,195 @@ describe('BitBox02Signer', () => {
     });
     fake.paired.btcSignPSBT.mockResolvedValueOnce(undefined as never);
     await expect(bitbox.signPsbt(psbt, context)).rejects.toMatchObject({ code: 'hardware-invalid-answer' });
-    fake.paired.btcSignPSBT.mockRejectedValueOnce({ code: 'user-abort', message: 'aborted' });
-    await expect(bitbox.signPsbt(psbt, context)).rejects.toMatchObject({ code: 'hardware-cancelled' });
+  });
+
+  describe('signKeyProof', () => {
+    const MESSAGE = `DFX Web Wallet key proof ${ACCOUNT.descriptor().slice(-8)} ${'0f'.repeat(16)}`;
+
+    it('signs the proof request with the key of the first receive address', async () => {
+      const fake = fakeBitBox();
+      const bitbox = signer(fake);
+      await expect(bitbox.signKeyProof(MESSAGE)).rejects.toMatchObject({ code: 'hardware-not-connected' });
+      await bitbox.connect();
+      const signature = await bitbox.signKeyProof(MESSAGE);
+      expect(base64.decode(signature)).toHaveLength(65);
+      expect(verifyBitcoinMessage('regtest', RING.bitcoinAddress(0, 0).address, MESSAGE, signature)).toBe(true);
+      expect(fake.paired.btcSignMessage).toHaveBeenCalledWith(
+        'rbtc',
+        { scriptConfig: { simpleType: 'p2wpkh' }, keypath: "m/84'/1'/0'/0/0" },
+        new Uint8Array(Buffer.from(MESSAGE, 'utf8')),
+      );
+    });
+
+    it('never hands the device a message of another form', async () => {
+      const fake = fakeBitBox();
+      const bitbox = signer(fake);
+      await bitbox.connect();
+      const others = [
+        MESSAGE.replace(/ (\w{8}) /, ' aaaaaaaa '),
+        `${MESSAGE} `,
+        MESSAGE.toUpperCase(),
+        'I own this address',
+        undefined as unknown as string,
+      ];
+      for (const message of others) {
+        await expect(bitbox.signKeyProof(message)).rejects.toMatchObject({ code: 'hardware-invalid-message' });
+      }
+      expect(fake.paired.btcSignMessage).not.toHaveBeenCalled();
+    });
+
+    it('refuses a signature of another key and an answer without one', async () => {
+      const fake = fakeBitBox();
+      const bitbox = signer(fake);
+      await bitbox.connect();
+      const other = secp256k1.sign(bitcoinMessageMagicHash(MESSAGE), devicePrivateKey("m/84'/1'/0'/0/1"));
+      for (const answer of [{ sig: other.toCompactRawBytes(), recid: other.recovery }, undefined]) {
+        fake.paired.btcSignMessage.mockResolvedValueOnce(answer as never);
+        await expect(bitbox.signKeyProof(MESSAGE)).rejects.toMatchObject({ code: 'hardware-invalid-answer' });
+      }
+      fake.paired.btcSignMessage.mockRejectedValueOnce({ code: 'bitbox-user-abort', message: 'aborted' });
+      await expect(bitbox.signKeyProof(MESSAGE)).rejects.toMatchObject({ code: 'hardware-cancelled' });
+    });
+  });
+
+  describe('a call the library never answers', () => {
+    const { psbt } = prepareAnswer();
+
+    it('ends with the device error when the device is unplugged; the device connects again', async () => {
+      const fake = fakeBitBox();
+      const onClose = jest.fn();
+      const bitbox = signer(fake, { onClose });
+      await bitbox.connect();
+      const held = pending<string>();
+      fake.paired.btcSignPSBT.mockReturnValueOnce(held.promise);
+      const signing = bitbox.signPsbt(psbt, signContext(psbt));
+      fake.unplug();
+      fake.unplug();
+      await expect(signing).rejects.toMatchObject(CLOSED);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(bitbox.account()).toBeUndefined();
+      await expect(bitbox.showAddress(0, 0)).rejects.toMatchObject({ code: 'hardware-not-connected' });
+      // A late answer or error of the library changes nothing.
+      held.reject(new Error('late'));
+      await turn();
+      await expect(bitbox.connect()).resolves.toBeDefined();
+      await expect(bitbox.signPsbt(psbt, signContext(psbt))).resolves.toEqual(expect.any(String));
+    });
+
+    it('ends with the device error when the caller disconnects, and the device is closed', async () => {
+      const fake = fakeBitBox();
+      const onClose = jest.fn();
+      const bitbox = signer(fake, { onClose });
+      await bitbox.connect();
+      const held = pending<string>();
+      fake.paired.btcSignPSBT.mockReturnValueOnce(held.promise);
+      const signing = expect(bitbox.signPsbt(psbt, signContext(psbt))).rejects.toMatchObject(CLOSED);
+      // The library refuses to close a session with a request on the way and closes it later.
+      fake.paired.close.mockImplementationOnce(() => {
+        throw new Error('a request is pending');
+      });
+      await expect(bitbox.disconnect()).resolves.toBeUndefined();
+      await signing;
+      fake.unplug();
+      expect(onClose).not.toHaveBeenCalled();
+      held.resolve('late');
+      await expect(bitbox.connect()).resolves.toBeDefined();
+    });
+
+    it('works without a close callback', async () => {
+      const fake = fakeBitBox();
+      const bitbox = signer(fake);
+      await bitbox.connect();
+      fake.unplug();
+      expect(bitbox.account()).toBeUndefined();
+    });
+
+    it('ends a connection given up while the device waits for the pairing, and closes a device paired late', async () => {
+      const fake = fakeBitBox();
+      const bitbox = signer(fake);
+      const held = pending<PairedBitBoxLike>();
+      fake.pairing.waitConfirm.mockReturnValueOnce(held.promise);
+      const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+      await turn();
+      await expect(bitbox.showAddress(0, 0)).rejects.toMatchObject({ code: 'hardware-not-connected' });
+      await bitbox.disconnect();
+      await connecting;
+      expect(fake.paired.close).not.toHaveBeenCalled();
+      held.resolve(fake.paired);
+      await turn();
+      expect(fake.paired.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts no further call after a disconnect between two of them', async () => {
+      const fake = fakeBitBox();
+      const bitbox: BitBox02Signer = signer(fake, { onPairingCode: () => void bitbox.disconnect() });
+      await expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+      expect(fake.pairing.waitConfirm).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the page handles of the browser', () => {
+    const handle = (change: Record<string, unknown> = {}) => ({
+      vendorId: 0x03eb,
+      productId: 0x2403,
+      opened: true,
+      close: jest.fn(async () => undefined),
+      ...change,
+    });
+
+    it('closes the open handles of a BitBox02 only', async () => {
+      const own = handle();
+      const others = [handle({ vendorId: 0x2c97 }), handle({ productId: 0x2402 }), handle({ opened: false })];
+      await withNavigator({ hid: { getDevices: async () => [...others, own] } }, async () => {
+        const bitbox = signer(fakeBitBox());
+        await bitbox.connect();
+        expect(own.close).not.toHaveBeenCalled();
+        await bitbox.disconnect();
+      });
+      expect(own.close).toHaveBeenCalledTimes(1);
+      for (const other of others) expect(other.close).not.toHaveBeenCalled();
+    });
+
+    it('disconnects without WebHID and when the browser cannot name its devices', async () => {
+      const failing = { hid: { getDevices: () => Promise.reject(new Error('gone')) } };
+      for (const navigator of [undefined, {}, failing]) {
+        await withNavigator(navigator, async () => {
+          const bitbox = signer(fakeBitBox());
+          await bitbox.connect();
+          await expect(bitbox.disconnect()).resolves.toBeUndefined();
+        });
+      }
+    });
+
+    it('releases a device chosen after the connection was given up, unless a newer connection has it', async () => {
+      const own = handle();
+      await withNavigator({ hid: { getDevices: async () => [own] } }, async () => {
+        const fake = fakeBitBox();
+        const bitbox = signer(fake);
+        const chooser = pending<typeof fake.unpaired>();
+        fake.connectAuto.mockReturnValueOnce(chooser.promise);
+        const connecting = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        await turn();
+        await bitbox.disconnect();
+        await connecting;
+        own.close.mockClear();
+        chooser.resolve(fake.unpaired);
+        await turn();
+        expect(own.close).toHaveBeenCalledTimes(1);
+
+        const second = pending<typeof fake.unpaired>();
+        fake.connectAuto.mockReturnValueOnce(second.promise);
+        const older = expect(bitbox.connect()).rejects.toMatchObject(CLOSED);
+        await turn();
+        await bitbox.connect();
+        await older;
+        own.close.mockClear();
+        second.resolve(fake.unpaired);
+        await turn();
+        expect(own.close).not.toHaveBeenCalled();
+        expect(bitbox.account()).toBeDefined();
+      });
+    });
   });
 
   it('closes on disconnect, also when closing throws, and reconnects', async () => {

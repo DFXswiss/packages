@@ -642,6 +642,26 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     expect(prfOutput).toEqual(new Uint8Array(32));
   });
 
+  it('hands on when the confirmation expires, which the submit keeps from wallet-api', async () => {
+    const { api, flow } = auth();
+    const expiresAt = '2026-11-28T00:01:00.000Z';
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ expiresAt }));
+    const confirmation = await flow.transactionConfirmation('session', PAYMENT, CREDENTIAL);
+    expect(confirmation).toEqual({ challengeId: 'challenge-id', response: assertion.assertion, expiresAt });
+
+    const { api: submitApi, send, confirm } = setup(async () => confirmation);
+    await send.send(PARAMS, confirm);
+    expect(submitApi.bitcoinSubmit).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      {
+        prepareId: PREPARE_ID,
+        transactionHex: '00',
+        confirmation: { challengeId: 'challenge-id', response: assertion.assertion },
+      },
+      'session',
+    );
+  });
+
   it('fails closed with confirmation-unavailable while wallet-api has the feature off, without a ceremony', async () => {
     const { api, ceremonies, flow } = auth();
     const off = new ApiException(403, 'x', 'WalletFeatureDisabled');

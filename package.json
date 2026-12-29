@@ -17,5 +17,10 @@
     "eslint-plugin-react-hooks": "^4.6.0",
     "lerna": "^9.0.0",
     "prettier": "^3.2.0"
+  },
+  "overrides": {
+    "@bitboxswiss/bitbox-api": {
+      "bitcoinjs-lib": "^7.0.2"
+    }
   }
 }

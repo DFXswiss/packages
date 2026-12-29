@@ -49,7 +49,7 @@ this repository):
   modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
   `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
   `ethers`, `viem`, `web3`, the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
-  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below says); another
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `@bitboxswiss/` (exempt only as the extension below says); another
   package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
   used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
@@ -76,11 +76,11 @@ listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 **Extension for hardware wallets (device transport only).** The hardware signers (`src/hardware/`, the subpath
 exports `@dfx.swiss/wallet/hardware/*`) load the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
-Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
+Trezor (`@trezor/connect-web`) and BitBox02 (`@bitboxswiss/bitbox-api`), which open their own connections: to the device over
 WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Connect 9: iframe and popup of
 `connect.trezor.io`, or a self-hosted `connectSrc`; Connect 10: Suite web popup on `suite.trezor.io`) or Trezor Suite on
 the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
-the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
+the account xpub and fingerprint, show an address, and sign a PSBT or a key proof that this package checked; no wallet data (balances,
 history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
 data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
 (`NETWORK_MODULES`) and exempts exactly one import per SDK, each in its own module of `src/hardware/sdk/`, listed
@@ -2054,7 +2054,8 @@ success of the same payment. Another flow that signs a prepared payment (for exa
 confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
 payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
 `TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
-submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal. After an
+submit carried a confirmation (with a `signer` and a gate the second one keeps it for a new confirmation, section
+[Hardware wallets](#hardware-wallets)); without either a `BitcoinSend` keeps it, as for every other final refusal. After an
 attempt with an unknown outcome for the same `prepareId` (a lost answer, or `{ outcomeUnknown: true }`), these two
 refusals prove nothing: the earlier attempt may still reach wallet-api's queue and has used the confirmation up. Then
 `submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
@@ -2239,7 +2240,7 @@ a device SDK), and needs only the SDKs of its device, which are optional peer de
 | `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
 | `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
 | `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
-| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `@bitboxswiss/bitbox-api` (0.4.0)                  |
 | `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
 
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
@@ -2249,10 +2250,14 @@ build with "Module not found", the others are unaffected (checked with webpack 5
 broken SDK at runtime is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the cause).
 
 Required versions: `ledger-bitcoin` 0.2.3 or 0.3 (same API), the Ledger transports 6.30+ (WebHID) and 6.29+ (Web
-Bluetooth), `@trezor/connect-web` 9.4+ or 10, and `bitbox-api` 0.13: versions before 0.7 have no regtest coin
-`rbtc`, which every non-production build uses, and only 0.13 was checked; an app on `bitbox-api` 0.2.x upgrades to
-0.13. The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
-transport only (section [Wallet client rule](#wallet-client-rule-binding)).
+Bluetooth), `@trezor/connect-web` 9.4+ or 10, and exactly `@bitboxswiss/bitbox-api` 0.4.0, the maker's successor of
+`bitbox-api`; a browser paired through `bitbox-api` 0.13 stays paired (same `bitbox02Config` entry in `localStorage`).
+`@bitboxswiss/bitbox-api` 0.4.0 pins `bitcoinjs-lib` 7.0.1, which has the advisory GHSA-8vv3-6qpc-gpw6 (the merkle check
+of whole blocks, which the library does not use). npm applies `overrides` only from the project that installs, so an app
+sets the one of this repository in its own `package.json`:
+`"overrides": { "@bitboxswiss/bitbox-api": { "bitcoinjs-lib": "^7.0.2" } }`. The device SDKs open connections of their
+own; that is the one extension of the wallet client rule, for device transport only (section
+[Wallet client rule](#wallet-client-rule-binding)).
 
 Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
 
@@ -2267,25 +2272,52 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 - `disconnect()`.
 
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
-`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: today the
-account's `descriptor()` (`wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`) with
-`bitcoinRegisterDescriptor` (without `importId`). `BitcoinSend` with a signer asks `prepare` for `bip32Derivation: true`
-by itself (wallet-api feature switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is off; 422
-`DerivationUnknown` for addresses of no registered descriptor), so every input and the change carry the BIP-32
-derivation the checks require. The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the
-`extendedKey` of an `xpub` wallet with script type `wpkh`, the registration once wallet-api also takes the derivations
-of `xpub` wallets.
+`cause`), an answer that is not what was asked `hardware-invalid-answer`.
+
+**BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), and a
+chooser the user closed is `hardware-not-selected`. A call that waits for the device ends with `hardware-device-error`
+as soon as the device is unplugged (`onClose`) or the app calls `disconnect()`, whatever the device answers later;
+`disconnect()` closes the device also while a request is on its screen. `signKeyProof(message)` signs wallet-api's proof
+request, and only that: a message of another form or for another account never reaches the device
+(`hardware-invalid-message`).
+
+**The wallet of a device.** The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of
+an `xpub` wallet with script type `wpkh`. `walletDeviceChallenge` and `bindWalletDevice` (in React
+`getWalletDeviceChallenge` and `bindWalletDevice`) prove that the user holds its key; a payment of an account that did
+not is `ProofRequired`. `BitcoinSend` with a `signer` pays from this `wallet` of the list: wallet-api chooses the coins
+and the change, and this device accepts only inputs of the account at their derivation path and change at a chain 1
+address the wallet lists as unused.
 
 ```typescript
-import { BitcoinSend } from '@dfx.swiss/wallet';
-import { LedgerSigner } from '@dfx.swiss/wallet/hardware/ledger';
+import { BitcoinConfirmationError, BitcoinSend } from '@dfx.swiss/wallet';
+import { BitBox02Signer } from '@dfx.swiss/wallet/hardware/bitbox02';
 
-const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
-const account = await ledger.connect();
-await ledger.showAddress(0, 0); // the user compares the address on the device
-const send = new BitcoinSend({ api: api.wallet, account, signer: ledger, token });
-await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address, destination, amount }, confirm);
+const signer = new BitBox02Signer({ bitcoinNetwork: 'mainnet', onPairingCode }); // or LedgerSigner, TrezorSigner
+const account = await signer.connect();
+// Once per wallet: `wallet` is the entry of the wallet list with `account.originKey()`.
+const { challengeId, message } = await api.wallet.walletDeviceChallenge(wallet.id);
+await api.wallet.bindWalletDevice(wallet.id, { challengeId, signature: await signer.signKeyProof(message) });
+
+const send = new BitcoinSend({ api: api.wallet, account, signer, token, confirmTransaction });
+try {
+  await send.send({ wallet, destination, amount }, confirm);
+} catch (error) {
+  if (!(error instanceof BitcoinConfirmationError)) throw error;
+  await send.confirmAndSubmit(error.prepared, error.signed); // on the user's "confirm again"
+}
 ```
+
+- **Second confirmation.** The user can take longer at the device than the confirmation lives. When it expired
+  (`expiresAt`) or wallet-api refuses it (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the
+  signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: nothing was
+  sent and nothing is released. `confirmAndSubmit` asks again without the device, `cancel(prepareId)` gives the payment
+  up. Payments signed with `keys` ask once, as before.
+- **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
+  `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and
+  is released; one that is being submitted keeps the answer of its submit.
+- **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
+  script type, derived here and equal to the `receive` of wallet-api, or `missing` with the reason.
+  `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.
 
 What each device does:
 
@@ -2293,7 +2325,7 @@ What each device does:
 | -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                    |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.

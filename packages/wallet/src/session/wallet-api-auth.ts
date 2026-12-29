@@ -594,7 +594,9 @@ export class WalletApiAuth {
     }
     checkConfirmationChallenge(options, payment);
     const response = await this.stepUpAssertion(options, credentialId, true);
-    return { challengeId: options.challengeId, response };
+    const { challengeId, expiresAt } = options;
+    // For this device: `BitcoinSend` asks again when it passed before the submit.
+    return { challengeId, response, ...(expiresAt !== undefined ? { expiresAt } : {}) };
   }
 
   /**

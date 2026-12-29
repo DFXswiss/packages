@@ -41,6 +41,8 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
+  WalletDeviceChallenge,
+  WalletDeviceProofRequest,
   WalletXpubCandidates,
   WalletXpubCandidatesRequest,
   walletReceiptQuery,
@@ -77,6 +79,7 @@ import {
   WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinDevicePrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
@@ -143,7 +146,7 @@ export interface WalletApiInterface {
   /** Server-side coin selection; verify and sign the PSBT on the device (`@dfx.swiss/wallet` `BitcoinSend`). */
   prepareBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
-    request: WalletBitcoinPrepareRequest,
+    request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest,
   ) => Promise<WalletBitcoinPrepare>;
   submitBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
@@ -247,6 +250,10 @@ export interface WalletApiInterface {
    * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
    */
   renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
+  /** The message the key of an xpub wallet signs to bind the wallet to the account; 429 `ProofRateLimited`. */
+  getWalletDeviceChallenge: (id: string) => Promise<WalletDeviceChallenge>;
+  /** Binds an xpub wallet with the signed message; the account can then send from it. 400 `ProofInvalid`. */
+  bindWalletDevice: (id: string, request: WalletDeviceProofRequest) => Promise<WalletListEntry>;
   /**
    * The settings of the account: display currency, expert mode and network mode (`GET wallet/settings`, switch
    * `walletSettings`; an older wallet-api's answer gets the defaults of `normalizeWalletSettings`).
@@ -426,7 +433,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const prepareBitcoinSend = useCallback(
-    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest) =>
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest) =>
       sessionCall<WalletBitcoinPrepare>({
         url: WalletApiUrl.bitcoinPrepare(blockchain),
         method: 'POST',
@@ -650,6 +657,18 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getWalletDeviceChallenge = useCallback(
+    (id: string) =>
+      sessionCall<WalletDeviceChallenge>({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const bindWalletDevice = useCallback(
+    (id: string, request: WalletDeviceProofRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletDevice(id), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getWalletSettings = useCallback(
     async () =>
       normalizeWalletSettings(await sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' })),
@@ -839,6 +858,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   return useMemo(
     () => ({
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,
@@ -913,6 +934,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     }),
     [
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,

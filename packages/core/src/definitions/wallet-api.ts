@@ -164,6 +164,9 @@ export const WalletApiUrl = {
   walletDelete: (id: string) => `wallet/wallets/${walletSegment(id)}/delete`,
   // The name of a watch-only wallet (`walletNames`).
   walletName: (id: string) => `wallet/wallets/${walletSegment(id)}/name`,
+  // The proof that binds an `xpub` wallet to the account as a device account (`walletManagement`, `hardwareWallets`).
+  walletDeviceChallenge: (id: string) => `wallet/wallets/${walletSegment(id)}/device/challenge`,
+  walletDevice: (id: string) => `wallet/wallets/${walletSegment(id)}/device`,
   // The settings of the account, its display currency (`walletSettings`).
   settings: 'wallet/settings',
   // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
@@ -380,6 +383,11 @@ export type WalletApiErrorCode =
   // a wallet whose kind keeps no name here (the passkey wallet, a seed, a private-key wallet).
   | 'WalletNameInvalid'
   | 'WalletNameNotSupported'
+  // Device accounts: 409 for a `prepare` with the `importId` of an `xpub` wallet that is not bound to the account, 400
+  // for a proof that is wrong, used or expired, 429 for a sixth open challenge of the account.
+  | 'ProofRequired'
+  | 'ProofInvalid'
+  | 'ProofRateLimited'
   // Wallet settings (`walletSettings`): 400 for a currency other than CHF, EUR or USD (`CurrencyInvalid`), an
   // `expertMode` that is no boolean, a `networkMode` other than `mainnet` or `testnet`, `testnet` without expert mode
   // (`NetworkModeRequiresExpertMode`, also when expert mode is switched off while the testnet mode stays) and a request
@@ -1885,10 +1893,7 @@ export interface WalletBitcoinFeeRateLimits {
 
 export type WalletBitcoinFeeRateChoice = 'fast' | 'normal' | 'slow';
 
-interface WalletBitcoinPrepareBase {
-  /** 1..50 own P2WPKH addresses whose UTXOs may be spent. */
-  addresses: string[];
-  changeAddress: string;
+interface WalletBitcoinPreparePayment {
   destination: string;
   /** Integer satoshis as a decimal string, or `max` (everything spendable, no change). */
   amount: string;
@@ -1899,18 +1904,34 @@ interface WalletBitcoinPrepareBase {
   /** Default `false`. */
   allowOwnDestination?: boolean;
   /**
-   * Default `false`. `true` for a hardware wallet (switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is
-   * off): every input and the change output carry the BIP-32 derivation of the registered descriptor they come from
-   * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
-   */
-  bip32Derivation?: boolean;
-  /**
    * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers the
    * payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged history), never
    * as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary payment.
    */
   sale?: WalletBitcoinSale;
 }
+
+interface WalletBitcoinPrepareBase extends WalletBitcoinPreparePayment {
+  /** 1..50 own P2WPKH addresses whose UTXOs may be spent. */
+  addresses: string[];
+  changeAddress: string;
+  /**
+   * Default `false`. `true` for a hardware wallet (switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is
+   * off): every input and the change output carry the BIP-32 derivation of the registered descriptor they come from
+   * (422 `DerivationUnknown` when they do not come from one registered descriptor of the account).
+   */
+  bip32Derivation?: boolean;
+}
+
+interface WalletBitcoinDevicePrepareBase extends WalletBitcoinPreparePayment {
+  /** The `id` of the bound `xpub` wallet (`WalletListEntry.device`). */
+  importId: string;
+  bip32Derivation: true;
+}
+
+type WalletBitcoinPrepareFeeRate =
+  | { feeRate?: WalletBitcoinFeeRateChoice; feeRateSatPerVb?: never }
+  | { feeRateSatPerVb: number; feeRate?: never };
 
 /**
  * The DFX sale a payment pays: the fiat currency DFX pays out (three capital letters), the proceeds DFX quoted (a
@@ -1924,8 +1945,15 @@ export interface WalletBitcoinSale {
 }
 
 /** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */
-export type WalletBitcoinPrepareRequest = WalletBitcoinPrepareBase &
-  ({ feeRate?: WalletBitcoinFeeRateChoice; feeRateSatPerVb?: never } | { feeRateSatPerVb: number; feeRate?: never });
+export type WalletBitcoinPrepareRequest = WalletBitcoinPrepareBase & WalletBitcoinPrepareFeeRate;
+
+/**
+ * The same route for a device account: `importId` in place of `addresses` and `changeAddress`. wallet-api spends the
+ * coins of that wallet only, chooses its change address and names the derivation of every input and of the change; it
+ * releases the wallet's earlier prepared payments that were not submitted. 409 `ProofRequired` for a wallet that is not
+ * bound to the account ({@link WalletDeviceProofRequest}).
+ */
+export type WalletBitcoinDevicePrepareRequest = WalletBitcoinDevicePrepareBase & WalletBitcoinPrepareFeeRate;
 
 export interface WalletBitcoinPrepareInput {
   txid: string;
@@ -2052,6 +2080,8 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
    * confirmation (`emailPasswordConfirmer`) confirms only `password` (or no kind, with `keyParameters`).
    */
   kind?: 'passkey' | 'password';
+  /** Until when wallet-api takes the confirmation. Absent from an older wallet-api. */
+  expiresAt?: string;
   /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
   keyParameters?: WalletEmailConfirmationKeyParameters;
 }
@@ -2079,6 +2109,11 @@ export interface WalletTransactionConfirmation {
   challengeId: string;
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
+  /**
+   * `expiresAt` of the `confirm/begin` answer, for the device alone: `BitcoinSend` of `@dfx.swiss/wallet` asks for a new
+   * confirmation once it has passed and does not send it. No part of the request; wallet-api ignores it.
+   */
+  expiresAt?: string;
 }
 
 /**
@@ -2448,7 +2483,24 @@ export interface WalletListAddress {
   chain: 0 | 1 | null;
   index: number | null;
   syncing: boolean;
+  /** xpub wallet: whether the address has a transaction. Absent for other kinds and from an older wallet-api. */
+  used?: boolean;
 }
+
+/**
+ * The next receive address of a wallet: chain 0 at the first index after the highest one with a transaction. An app
+ * shows it only through `walletReceiveAddress` of `@dfx.swiss/wallet`, which derives it on the device.
+ */
+export interface WalletReceive {
+  index: number;
+  address: string;
+}
+
+/**
+ * Why a wallet has no `receive`: `scanning` until its first scan has ended, `address-cap` when the account watches as
+ * many addresses as it can, `sync-error` when an address of the wallet cannot be read.
+ */
+export type WalletReceiveMissing = 'scanning' | 'address-cap' | 'sync-error';
 
 /**
  * One wallet of `GET /wallet/wallets`, also the answer of the create routes and of `renameWallet`. With the feature
@@ -2477,6 +2529,39 @@ export interface WalletListEntry {
    * while the feature is off and from an older wallet-api.
    */
   name?: string | null;
+  /** xpub wallet: its next receive address, null when wallet-api can name none. Absent from an older wallet-api. */
+  receive?: WalletReceive | null;
+  /** Why `receive` is null, else null. A value this type does not name reads as `sync-error`. */
+  receiveMissing?: WalletReceiveMissing | null;
+  /**
+   * Only on an xpub wallet that can be a device account (script type `wpkh`, its BIP-84 origin and a known master
+   * fingerprint): `bound` once the account proved the key ({@link WalletDeviceProofRequest}). A bound wallet is not
+   * `watchOnly`. Absent from every other wallet and from a wallet-api without device accounts.
+   */
+  device?: { bound: boolean };
+}
+
+/**
+ * `POST /wallet/wallets/:id/device/challenge` (bearer, features `walletManagement` and `hardwareWallets`): what the key
+ * of an xpub wallet signs to bind the wallet to the account. Single-use, at most five open ones per account (429
+ * `ProofRateLimited`).
+ */
+export interface WalletDeviceChallenge {
+  challengeId: string;
+  /** `DFX Web Wallet key proof <descriptor checksum> <32 hex characters>`. */
+  message: string;
+  expiresAt: string;
+}
+
+/**
+ * `POST /wallet/wallets/:id/device` (bearer, same features): the signed message of a {@link WalletDeviceChallenge},
+ * by the P2WPKH key of the wallet's first receive address (`BitBox02Signer.signKeyProof` of `@dfx.swiss/wallet`).
+ * Answers the wallet with `device: { bound: true }`; 400 `ProofInvalid` for a wrong, used or expired proof.
+ */
+export interface WalletDeviceProofRequest {
+  challengeId: string;
+  /** Bitcoin signed message, the compact 65 bytes in base64. */
+  signature: string;
 }
 
 /** `GET /wallet/wallets` (bearer): the passkey wallet first, then by creation. */

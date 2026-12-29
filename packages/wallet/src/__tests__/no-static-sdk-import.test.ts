@@ -14,8 +14,8 @@ const LAZY_SDKS: { pattern: RegExp; loader: string }[] = [
   { pattern: /^@ledgerhq\/hw-transport-web-ble$/, loader: 'hardware/sdk/ledger-webble.ts' },
   { pattern: /^ledger-bitcoin$/, loader: 'hardware/sdk/ledger-app.ts' },
   { pattern: /^@trezor\/connect-web$/, loader: 'hardware/sdk/trezor-connect.ts' },
-  { pattern: /^bitbox-api$/, loader: 'hardware/sdk/bitbox.ts' },
-  { pattern: /^(@ledgerhq\/|@trezor\/|ledger-bitcoin\/|bitbox-api\/)/, loader: '' },
+  { pattern: /^@bitboxswiss\/bitbox-api$/, loader: 'hardware/sdk/bitbox.ts' },
+  { pattern: /^(@ledgerhq\/|@trezor\/|ledger-bitcoin\/|@bitboxswiss\/)/, loader: '' },
 ];
 
 const SRC = join(__dirname, '..');
@@ -105,7 +105,7 @@ describe('lazy SDK imports', () => {
       ['@ledgerhq/hw-transport-web-ble', 'hardware/sdk/ledger-webble.ts'],
       ['ledger-bitcoin', 'hardware/sdk/ledger-app.ts'],
       ['@trezor/connect-web', 'hardware/sdk/trezor-connect.ts'],
-      ['bitbox-api', 'hardware/sdk/bitbox.ts'],
+      ['@bitboxswiss/bitbox-api', 'hardware/sdk/bitbox.ts'],
     ];
     for (const [sdk, loader] of sdks) {
       const load = `export const load = () => import('${sdk}');`;
@@ -123,7 +123,8 @@ describe('lazy SDK imports', () => {
     expect(findViolations('hardware/sdk/trezor-connect.ts', `const l = () => import('@trezor/connect');`)).toHaveLength(
       1,
     );
-    expect(findViolations('hardware/sdk/bitbox.ts', `const l = () => import('bitbox-api/webhid');`)).toHaveLength(1);
+    const other = `const l = () => import('@bitboxswiss/bitbox-api/webhid');`;
+    expect(findViolations('hardware/sdk/bitbox.ts', other)).toHaveLength(1);
     expect(findViolations('session/wallet.ts', `import { x } from 'ledger-bitcoin-other';`)).toEqual([]);
   });
 

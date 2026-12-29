@@ -614,6 +614,46 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/wallets\/k-1\/delete$/, 'POST', 'Bearer wallet-session');
   });
 
+  // The calls of a hardware account need no key of the browser: PRF, password and e-mail sessions send the same.
+  it.each(['prf-session', 'password-session', 'email-session'])('uses the device account routes with a %s', async (t) => {
+    const api = await rootApi(t);
+    const challenge: import('../index').WalletDeviceChallenge = {
+      challengeId: 'c-1',
+      message: `DFX Web Wallet key proof abcdefgh ${'0'.repeat(32)}`,
+      expiresAt: '2026-12-29T00:05:00.000Z',
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => challenge });
+    await expect(api.getWalletDeviceChallenge('w-1')).resolves.toEqual(challenge);
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/device\/challenge$/, 'POST', `Bearer ${t}`);
+    const proof: import('../index').WalletDeviceProofRequest = { challengeId: 'c-1', signature: 'J2Fi' };
+    const receive: import('../index').WalletReceive = { index: 3, address: 'bc1q' };
+    const missing: import('../index').WalletReceiveMissing = 'scanning';
+    const bound = { id: 'w-1', device: { bound: true }, receive, receiveMissing: missing };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => bound });
+    await expect(api.bindWalletDevice('w-1', proof)).resolves.toEqual(bound);
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/device$/, 'POST', `Bearer ${t}`, proof);
+
+    await api.getBitcoinAccount('Bitcoin', { importId: 'w-1' });
+    expectCall(/\/v1\/wallet\/bitcoin\/Bitcoin\/account$/, 'POST', `Bearer ${t}`, { importId: 'w-1' });
+    const prepare: import('../index').WalletBitcoinDevicePrepareRequest = {
+      importId: 'w-1',
+      bip32Derivation: true,
+      destination: 'bc1q',
+      amount: '1000',
+      feeRate: 'normal',
+    };
+    await api.prepareBitcoinSend('Bitcoin', prepare);
+    expectCall(/\/v1\/wallet\/bitcoin\/Bitcoin\/prepare$/, 'POST', `Bearer ${t}`, prepare);
+
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ statusCode: 409, code: 'WalletPaymentPending', message: 'pending' }),
+    });
+    await expect(api.deleteWallet('w-1')).rejects.toMatchObject({ code: 'WalletPaymentPending' });
+    expectCall(/\/v1\/wallet\/wallets\/w-1\/delete$/, 'POST', `Bearer ${t}`);
+  });
+
   it('uses the wallet name and settings routes with the wallet session', async () => {
     const {
       isWalletFeatureEnabled,

@@ -50,11 +50,18 @@ export type HardwareErrorCode =
   | 'hardware-account-mismatch'
   | 'hardware-address-mismatch'
   | 'hardware-cancelled'
+  | 'hardware-not-selected'
+  | 'hardware-firmware-outdated'
+  | 'hardware-invalid-message'
   | 'hardware-device-error'
   | 'hardware-unsupported-output'
   | 'hardware-invalid-answer';
 
-/** A refusal of a hardware signer. `hardware-cancelled`: the user declined on the device. */
+/**
+ * A refusal of a hardware signer. `hardware-cancelled`: the user declined on the device. Only the BitBox02 signer
+ * answers `hardware-not-selected` (the browser's device chooser was closed), `hardware-firmware-outdated` and
+ * `hardware-invalid-message` (a message that is no proof request for the connected account; the device never saw it).
+ */
 export class HardwareWalletError extends WalletError {
   constructor(
     code: HardwareErrorCode,
