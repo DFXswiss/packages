@@ -1990,6 +1990,20 @@ before it. So `end()` and `cancel(prepareId)` may be called at any time, also ou
 either the submit had started and the result is the submit's, or nothing was sent and the error says so
 (`sign-check-refused` after `end()`, `send-cancelled` after `cancel()`). A new step belongs behind that guard as well.
 
+**What an error says about the payment.** An instance keeps, per `prepareId`, whether it ever handed a submit off and
+what came of it, and every statement follows that record (`notSent`). "Nothing was sent" is said only while it never did.
+After a submit wallet-api refused, the message is "wallet-api refused its submit". When wallet-api may have the payment
+(an answer was lost or is still open, or the submit was accepted), a call that ends without a submit of its own is a
+`BitcoinSubmitError` `submit-unknown`, whatever ended it (`end()`, `cancel()`, a declined review or confirmation), with
+`prepared` and `signed`: ask `outcome(prepareId)` or `submit` the same payment again, never prepare a new one. Such a
+payment is not released by itself either, and a refusal that proves nothing then (a 4xx without `retryable`, a refused
+confirmation) is `submit-unknown` too.
+
+A payment belongs to one call. A later `confirmAndSubmit` or `transactionConfirmation` of it takes it over only before a
+submit was handed off (the earlier call ends with `send-cancelled`, "A later call has the payment"). After that the later
+call asks for no confirmation, sends nothing and is `submit-unknown` ("Another call submits this payment"): the result of
+the call that submits counts. `submit` itself sends the same payment again at any time, as before.
+
 **Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
 change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
 shown it (its `prepare` frozen) and use only that copy for the gate, the check below, the signature and the submit; the
@@ -2338,9 +2352,10 @@ try {
 
 - **Second confirmation.** The user can take longer at the device than the confirmation lives. When it expired
   (`expiresAt`) or wallet-api refuses it (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the
-  signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: nothing was
-  sent and nothing is released. `confirmAndSubmit` asks again without the device, `cancel(prepareId)` gives the payment
-  up. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,
+  signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: the payment is
+  not on its way (never submitted, or refused) and not released. `confirmAndSubmit` asks again without the device,
+  `cancel(prepareId)` gives the payment up. After a lost answer a declined `confirmAndSubmit` is `submit-unknown`
+  instead: the payment may have been submitted. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,
   `invalid-signature`). Payments signed with `keys` ask once, as before.
 - **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
   `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and

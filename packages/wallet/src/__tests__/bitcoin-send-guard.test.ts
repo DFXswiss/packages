@@ -2,14 +2,16 @@ import type { WalletSubmitConfirmation, WalletTransactionConfirmation } from '@d
 import { ApiException } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
 import type { PreparedBitcoinAccountSend } from '../index';
+import { signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { ACCOUNT, NOW, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
 
-// `end()` and `cancel()` out of the caller's own code: every callback and every getter `BitcoinSend` calls or reads can
-// call them, in the middle of a step. Whenever that is, the payment was submitted and the result is the submit's, or
-// nothing was sent and the result says so.
+// `end()`, `cancel()` and a second `confirmAndSubmit()` out of the caller's own code: every callback and every getter
+// `BitcoinSend` calls or reads can call them, in the middle of a step. Whenever that is, what each call says about the
+// payment ("nothing was sent", refused, may have been submitted, sent) is what wallet-api saw of it.
 
 const PREPARE = prepareAnswer();
 const { prepareId, txid } = PREPARE;
+const SIGNED = signBitcoinPsbt(RING, PREPARE.psbt);
 const PASSKEY_EXPIRES_AT = '2026-11-28T00:01:00.000Z';
 const PASSKEY: WalletTransactionConfirmation = {
   challengeId: 'challenge',
@@ -26,7 +28,8 @@ const KEYS_PARAMS = {
 const DEVICE = new KeyRingPsbtSigner(RING);
 
 type Signing = 'keys' | 'signer';
-type Act = 'end' | 'cancel';
+/** `again`: `confirmAndSubmit` of the same payment by another call; `declined`: its confirmation is declined. */
+type Act = 'end' | 'cancel' | 'again' | 'declined';
 type Answer = 'accepted' | 'refused' | 'required' | 'lost';
 
 const refusal = (status: number, code: string) =>
@@ -63,8 +66,31 @@ function watched<T extends object>(values: T, name: string, read: (what: string)
   return Object.create(type);
 }
 
+interface Outcome {
+  value?: object;
+  error?: { code?: string; message: string };
+  /** What wallet-api had answered (or was about to) when the call ended. */
+  seen: Answer[];
+}
+
+/** What a call said about the payment is what wallet-api saw of it at that moment; `other`: another call has it too. */
+function expectTrue(where: string, { value, error, seen }: Outcome, other: boolean): void {
+  const last = seen[seen.length - 1];
+  const reached = seen.some((answer) => answer === 'accepted' || answer === 'lost');
+  const said = `${where}: ${error ? `${error.code} ${error.message}` : 'sent'} [${seen.join(', ')}]`;
+  const holds = (what: boolean) => expect([said, what]).toEqual([said, true]);
+  if (value) holds(last === 'accepted');
+  else if (/nothing was sent/i.test(error?.message ?? '')) holds(seen.length === 0);
+  else if (/refused its submit/.test(error?.message ?? '')) holds(seen.length > 0 && !reached);
+  else if (error?.code === 'submit-refused') holds(last === 'refused' || last === 'required');
+  // The submit of the other call may have had no answer yet.
+  else if (error?.code === 'submit-unknown') holds(reached || (other && seen.length > 0));
+  // Taken over: it says nothing about the payment, that is for the other call.
+  else holds(other && error?.message === 'A later call has the payment');
+}
+
 /**
- * One payment, given up with `act` by the caller's code: in its `at`-th call or reading, or (`ticks`) from outside after
+ * One payment, given up or taken over with `act` by the caller's code: in its `at`-th call or reading, or (`ticks`) from outside after
  * as many microtasks. Checks what must hold however it ended, and answers what was called and read.
  */
 async function drive(options: {
@@ -84,11 +110,26 @@ async function drive(options: {
   let shown = false;
   let gates = 0;
   let given: { what: string; sent: number } | undefined;
+  let open = 0;
+  let mostOpen = 0;
+  let second: Promise<Outcome> | undefined;
+  let asking = false;
 
+  const outcome = (call: Promise<object>): Promise<Outcome> =>
+    call.then(
+      (value) => ({ value, seen: [...answers] }),
+      (error: Outcome['error']) => ({ error, seen: [...answers] }),
+    );
   const give = (what: string) => {
     given = { what, sent: answers.length };
     if (act === 'end') send.end();
-    else void send.cancel(prepareId);
+    else if (act === 'cancel') void send.cancel(prepareId);
+    else {
+      // Its gate is asked before the call returns.
+      asking = act === 'declined';
+      second = outcome(send.confirmAndSubmit({ blockchain: 'BitcoinRegtest', prepare: PREPARE }, SIGNED));
+      asking = false;
+    }
   };
   const hit = (what: string) => {
     if (!running) return;
@@ -100,7 +141,11 @@ async function drive(options: {
   wallet.bitcoinSubmit.mockImplementation(async () => {
     const answer = left.shift() ?? 'accepted';
     answers.push(answer);
+    mostOpen = Math.max(mostOpen, ++open);
     hit('bitcoinSubmit()');
+    // Open for some steps of the other calls.
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    open--;
     if (answer !== 'accepted') throw ERRORS[answer];
     return watched({ txid, status: 'queued', alreadySubmitted: false }, 'answer', hit);
   });
@@ -125,6 +170,7 @@ async function drive(options: {
       return 0;
     },
     confirmTransaction: async () => {
+      if (asking) throw new Error('declined');
       if (++gates === 1 && expired) clock.now = Date.parse(PASSKEY_EXPIRES_AT);
       hit('confirmTransaction()');
       return watched(PASSKEY, 'confirmation', hit);
@@ -144,15 +190,10 @@ async function drive(options: {
 
   running = true;
   let settled = false;
-  const run = send
-    .send((signing === 'keys' ? KEYS_PARAMS : SEND_PARAMS) as typeof SEND_PARAMS, confirm)
-    .then(
-      (value) => ({ value, error: undefined }),
-      (error: { code?: string }) => ({ value: undefined, error }),
-    )
-    .finally(() => {
-      settled = true;
-    });
+  const params = (signing === 'keys' ? KEYS_PARAMS : SEND_PARAMS) as typeof SEND_PARAMS;
+  const run = outcome(send.send(params, confirm)).finally(() => {
+    settled = true;
+  });
   let settledFirst = false;
   if (options.ticks !== undefined) {
     for (let i = 0; i < options.ticks; i++) await Promise.resolve();
@@ -160,10 +201,33 @@ async function drive(options: {
     // Before the payment is shown, the caller knows no `prepareId` to cancel.
     if (!settled && (act === 'end' || shown)) give(`tick ${options.ticks}`);
   }
-  const { value, error } = await run;
+  const first = await run;
+  const { value, error } = first;
+  const other = await second;
   const sent = answers.length;
   await new Promise((resolve) => setTimeout(resolve, 0));
   const where = `${given?.what} of ${hits.join(', ')}`;
+  const released = wallet.bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1]);
+
+  expectTrue(where, first, !!other);
+  // No two submits of the payment at the same time, whoever asks for them.
+  expect([where, mostOpen <= 1]).toEqual([where, true]);
+  if (other) {
+    expectTrue(`the other call, ${where}`, other, true);
+    expect([where, answers.length]).toEqual([where, sent]);
+    // Never released while wallet-api may have it.
+    if (answers.includes('accepted') || answers.includes('lost')) expect([where, released]).toEqual([where, []]);
+    if (given?.sent === 0) {
+      // Taken over before a submit; released only by wallet-api's refusal of the other call's submit.
+      const taken = /^(A later call has the payment|The payment was released: wallet-api refused its submit$)/;
+      expect([where, error?.message]).toEqual([where, expect.stringMatching(taken)]);
+    } else if (options.ticks === undefined) {
+      // Once a submit was handed off, the payment stays with the call that did it.
+      const refused = 'Another call submits this payment: wait for its result, do not prepare a new one';
+      expect([where, other.error?.code, other.error?.message]).toEqual([where, 'submit-unknown', refused]);
+    }
+    return { hits, answers, given, settledFirst };
+  }
 
   // The result says what became of the payment, and nothing is sent after it.
   expect([where, answers.length]).toEqual([where, sent]);
@@ -185,7 +249,6 @@ async function drive(options: {
   if (given?.sent === 0) expect([where, error?.code, answers]).toEqual([where, gaveUp, []]);
 
   // Released once at most, and never while its signed form can still be submitted.
-  const released = wallet.bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1]);
   const byItself =
     error instanceof BitcoinSubmitError
       ? last === 'required' || (last === 'refused' && signing === 'keys')
@@ -214,7 +277,7 @@ function callbacks(signing: Signing, answers: Answer[]): string[] {
 }
 
 describe.each(['keys', 'signer'] as const)('a payment signed by the %s', (signing) => {
-  describe.each(['end', 'cancel'] as const)('is sent or given up, never both, with %s()', (act) => {
+  describe.each(['end', 'cancel', 'again', 'declined'] as const)('is what every result says, with "%s"', (act) => {
     it.each(SCENARIOS)(
       'called by any callback or getter of the caller, when the submit %s',
       async (_name, answers, expired) => {
@@ -264,9 +327,13 @@ describe('a prepared payment has one run', () => {
     const first = caught(send.send(KEYS_PARAMS, () => new Promise<boolean>((resolve) => (answer = resolve))));
     await turn();
     await expect(send.send(KEYS_PARAMS, () => true)).resolves.toMatchObject({ txid });
-    // The first run adopted the payment before: the second one took it over.
+    // The first run adopted the payment before: the second one took it over, and sent it.
     answer(true);
-    expect(await first).toMatchObject({ code: 'send-cancelled' });
+    expect(await first).toMatchObject({
+      code: 'submit-unknown',
+      message: expect.stringMatching(/^A later call has the payment, but it was submitted;/),
+      signed: { txid },
+    });
     expect(bitcoinSubmit).toHaveBeenCalledTimes(1);
     expect(bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
@@ -282,7 +349,7 @@ describe('a prepared payment has one run', () => {
       PASSKEY,
     );
     answer(PASSKEY);
-    expect(await run).toMatchObject({ code: 'send-cancelled' });
+    expect(await run).toMatchObject({ code: 'send-cancelled', message: 'A later call has the payment' });
     expect(bitcoinSubmit).not.toHaveBeenCalled();
     expect(bitcoinCancelPrepare).not.toHaveBeenCalled();
     expect(send.sign({ blockchain: 'BitcoinRegtest', prepare: PREPARE }).txid).toBe(txid);

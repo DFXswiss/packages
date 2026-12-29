@@ -752,16 +752,16 @@ describe('ending a send', () => {
     await expect(run).resolves.toMatchObject({ txid: context.prepare.txid });
 
     // Refused for its confirmation: no prompt opens after the end, and the refusal is the result.
+    const other = setup();
     const refused = pending<never>();
-    context.bitcoinSubmit.mockReturnValueOnce(refused.promise);
-    const second = caught(context.run());
+    other.bitcoinSubmit.mockReturnValueOnce(refused.promise);
+    const second = caught(other.run());
     await turn();
-    context.gate.mockClear();
-    context.send.end();
+    other.send.end();
     refused.reject(INVALID);
     expect(await second).toMatchObject({ code: 'submit-refused', refusal: { code: 'TransactionConfirmationInvalid' } });
-    expect(context.gate).not.toHaveBeenCalled();
-    expect(released(context)).toEqual([]);
+    expect(other.gate).toHaveBeenCalledTimes(1);
+    expect(released(other)).toEqual([]);
   });
 
   it.each([false, true])(
@@ -897,6 +897,113 @@ describe('the second confirmation', () => {
     expect(error).toBeInstanceOf(WalletError);
     expect(error).toMatchObject({ code: 'send-cancelled' });
     expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  const LOST = new ApiException(0, 'network', 'network');
+  const declined = new Error('declined');
+
+  it('says that the payment may have been submitted when it is declined after a lost answer', async () => {
+    const context = setup(passkey, { submitAttempts: 1 });
+    context.bitcoinSubmit.mockRejectedValueOnce(LOST);
+    const lost = (await caught(context.run())) as BitcoinSubmitError<PreparedBitcoinAccountSend>;
+    expect(lost).toMatchObject({ code: 'submit-unknown' });
+    context.gate.mockRejectedValueOnce(declined);
+    const error = await caught(context.send.confirmAndSubmit(lost.prepared, lost.signed));
+    expect(error).toBeInstanceOf(BitcoinSubmitError);
+    expect(error).toMatchObject({
+      code: 'submit-unknown',
+      message:
+        'The signed payment was not confirmed again, but it may have been submitted; ask for its outcome or submit it again, do not prepare a new one',
+      cause: declined,
+      signed: { hex: lost.signed.hex },
+    });
+    // Ended while the confirmation is open: the same holds.
+    context.gate.mockReturnValueOnce(pending<never>().promise);
+    const open = caught(context.send.confirmAndSubmit(lost.prepared, lost.signed));
+    context.send.end();
+    expect(await open).toMatchObject({
+      code: 'submit-unknown',
+      message: expect.stringMatching(/^The payment was ended, but it may have been submitted;/),
+    });
+    expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(released(context)).toEqual([]);
+  });
+
+  it('is not asked while another call submits the payment, which keeps it', async () => {
+    const context = setup();
+    const answer = pending<Awaited<ReturnType<typeof context.bitcoinSubmit>>>();
+    let prepared!: PreparedBitcoinAccountSend;
+    context.confirm.mockImplementationOnce(async (payment) => !!(prepared = { ...payment }));
+    context.bitcoinSubmit.mockReturnValueOnce(answer.promise);
+    const run = context.run();
+    await turn();
+    context.gate.mockClear();
+    context.gate.mockRejectedValueOnce(declined);
+    const signed = signBitcoinPsbt(RING, context.prepare.psbt);
+    const submitting = { code: 'submit-unknown', message: expect.stringMatching(/^Another call submits this/) };
+    expect(await caught(context.send.confirmAndSubmit(prepared, signed))).toMatchObject(submitting);
+    expect(await caught(context.send.transactionConfirmation(prepared))).toMatchObject(submitting);
+    expect(context.gate).not.toHaveBeenCalled();
+    answer.resolve({ txid: signed.txid, status: 'queued', alreadySubmitted: false });
+    await expect(run).resolves.toMatchObject({ txid: signed.txid, status: 'queued' });
+    expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(released(context)).toEqual([]);
+    // Submitted, says a confirmation that is declined afterwards.
+    expect(await caught(context.send.confirmAndSubmit(prepared, signed))).toMatchObject({
+      code: 'submit-unknown',
+      message: expect.stringMatching(/, but it was submitted;/),
+    });
+  });
+
+  it('names the refusal of an earlier submit instead of saying that nothing was sent', async () => {
+    const context = setup();
+    context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
+    context.gate.mockResolvedValueOnce(passkey('first')).mockRejectedValueOnce(declined);
+    expect(await caught(context.run())).toMatchObject({
+      code: 'confirmation-failed',
+      message: 'The signed payment was not confirmed again: wallet-api refused its submit',
+    });
+    const expired = setup();
+    expired.gate
+      .mockImplementationOnce(async () => {
+        expired.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+        return passkey('first');
+      })
+      .mockRejectedValueOnce(declined);
+    expect(await caught(expired.run())).toMatchObject({
+      code: 'confirmation-failed',
+      message: 'The signed payment was not confirmed again: nothing was sent',
+    });
+    expect(expired.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
+  it('counts a payment the review itself submitted: a decline releases nothing and does not deny it', async () => {
+    const context = setup(passkey, { confirmTransaction: undefined });
+    context.confirm.mockImplementationOnce(async (payment) => {
+      await context.send.submit(payment, signBitcoinPsbt(RING, payment.prepare.psbt));
+      return false;
+    });
+    expect(await caught(context.run())).toMatchObject({
+      code: 'submit-unknown',
+      message: expect.stringMatching(/^The payment was not confirmed, but it was submitted;/),
+    });
+    expect(released(context)).toEqual([]);
+  });
+
+  it('is no proof that nothing was sent when its refusal answers one of two submits', async () => {
+    const context = setup();
+    const prepared = await context.send.prepare(SEND_PARAMS);
+    const signed = signBitcoinPsbt(RING, prepared.prepare.psbt);
+    const first = pending<Awaited<ReturnType<typeof context.bitcoinSubmit>>>();
+    context.bitcoinSubmit.mockReturnValueOnce(first.promise).mockRejectedValueOnce(INVALID);
+    const run = context.send.submit(prepared, signed);
+    expect(await caught(context.send.submit(prepared, signed))).toMatchObject({ code: 'submit-unknown' });
+    first.resolve({ txid: signed.txid, status: 'queued', alreadySubmitted: false });
+    await expect(run).resolves.toMatchObject({ status: 'queued' });
+    // Nor after the payment was accepted.
+    context.bitcoinSubmit.mockRejectedValueOnce(new ApiException(401, 'SessionInvalid', 'SessionInvalid'));
+    expect(await caught(context.send.submit(prepared, signed))).toMatchObject({ code: 'submit-unknown' });
+    expect(released(context)).toEqual([]);
   });
 
   /** Another payment of the same account, signed as well. */
