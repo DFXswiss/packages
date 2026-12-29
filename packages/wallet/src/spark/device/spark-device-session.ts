@@ -1461,8 +1461,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     const early = cancelledSame ? await this.boundRequest(request) : undefined;
     // A call cancelled while it waits stops waiting; `sendBound` ends it before anything is stored or created.
     if (id !== undefined) await this.waitForClosing(sameId, undefined, cancelled);
+    // Checked after the wait, so the signed records of another run are not read for this call, and again after that
+    // read: the call runs in the run it started in.
+    this.requireSameRun(keys, generation);
     await this.refuseSigned(request.clientRequestId);
-    // Checked after the wait and the read of the signed records: the call runs in the run it started in.
     this.requireSameRun(keys, generation);
     const call = this.sendCall(cancelled, generation);
     try {
@@ -1523,12 +1525,12 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * Another call of this session runs with the request id of `call`: the record of that request id stays for it when
-   * `call` is cancelled.
+   * Another call of this session that is not cancelled runs with the request id `id` (in any case): the record of that
+   * request id stays for it when `call` is cancelled. A cancelled one removes the record itself when it ends.
    */
-  private sharedRequest(call: SendCall): boolean {
+  private sharedRequest(call: SendCall, id: string): boolean {
     return [...this.sendCalls].some(
-      (other) => other !== call && sameRequestId(other.clientRequestId, call.clientRequestId),
+      (other) => other !== call && !other.cancelled() && sameRequestId(other.clientRequestId, id),
     );
   }
 
@@ -1578,7 +1580,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
       }
     }
-    if (this.keys === keys && this.generation === call.generation && !this.sharedRequest(call)) {
+    if (this.keys === keys && this.generation === call.generation && !this.sharedRequest(call, call.clientRequestId)) {
       await this.dropRecordIf(call.clientRequestId, unsigned);
     }
     throw error instanceof SparkSendCancelledError ? error : new SparkSendCancelledError(undefined, error);
@@ -1613,11 +1615,19 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (gone()) return;
-    if (!this.sharedRequest(call)) await this.dropRecordIf(call.clientRequestId, unsigned);
+    if (!this.sharedRequest(call, call.clientRequestId)) await this.dropRecordIf(call.clientRequestId, unsigned);
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
-    // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own.
+    // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own, unless
+    // another call goes on under that request id.
     const own = row.clientRequestId;
-    if (typeof own === 'string' && own !== call.clientRequestId && !gone()) await this.dropRecordIf(own, unsigned);
+    if (
+      typeof own === 'string' &&
+      !sameRequestId(own, call.clientRequestId) &&
+      !gone() &&
+      !this.sharedRequest(call, own)
+    ) {
+      await this.dropRecordIf(own, unsigned);
+    }
   }
 
   private async sendBound(
@@ -1699,6 +1709,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       await this.waitForClosing(ofSend, call, call.cancelled);
       this.requireSameRun(keys, call.generation);
       if (call.cancelled()) {
+        // A send answered as signed is never unbound: it is only followed, as after any cancel.
+        if (isSigned(row)) break;
         // Cancelled while it waited: the other call closed the send, or gave up on it; nothing is closed again here.
         this.unbind(answered);
         throw new SparkSendCancelledError(answered);
