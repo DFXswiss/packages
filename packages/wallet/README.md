@@ -642,9 +642,11 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   `SparkInvoiceSendOpen` naming the cancelled send. While that send still waits to be prepared, the new call takes it
   over as soon as wallet-api answered it the send: the cancelled call ends without refusing it and leaves its binding
   and its record, and the new call prepares, checks and confirms it like any send it takes up (or closes it, when it is
-  cancelled itself). A new call whose create or renewal fails, or that is cancelled, before that takes nothing over, so
-  the cancelled call still closes the send. Once its refusal is
-  on its way, the new call waits for that one request, then posts again and gets the send as wallet-api holds it: a
+  cancelled itself). A new call whose create fails, or that is cancelled, before that takes nothing over, so the
+  cancelled call still closes the send; a new call that took up a send through `SparkInvoiceSendOpen` and whose
+  renewal of it fails closes it itself, read again, before it ends with that error. Once its refusal is on its way
+  (also when it set out during the new call's create), the new call waits for that one request, then posts again and
+  gets the send as wallet-api holds it: a
   send of its own for the invoice, and for the same request id the closed send, which ends `refused`, `mayPayAgain`;
   when that refusal did not go through, the send is still `prepared` and is shown and confirmed like any send taken up.
   Any other send never waits for a cancelled one.

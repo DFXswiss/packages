@@ -1497,10 +1497,32 @@ export class SparkDeviceSession implements SparkWalletSession {
    * cancelled calls still close the send. A call that is cancelled or handed over itself hands nothing over (it only
    * closes, or leaves the send to whoever holds it), and a call whose refusal is on its way is not handed anything.
    */
-  private handOver(match: (call: SendCall) => boolean, self: SendCall): void {
-    if (self.cancelled() || self.handedOver) return;
+  private handOver(match: (call: SendCall) => boolean, self: SendCall): SendCall[] {
+    const marked: SendCall[] = [];
+    if (self.cancelled() || self.handedOver) return marked;
     for (const call of this.sendCalls) {
-      if (call !== self && match(call) && call.cancelled() && !call.refusing) call.handedOver = true;
+      if (call !== self && match(call) && call.cancelled() && !call.refusing) {
+        call.handedOver = true;
+        marked.push(call);
+      }
+    }
+    return marked;
+  }
+
+  /**
+   * The call that took the send `open` over from cancelled calls (`from`) ends before it holds it (its renewal
+   * failed): it closes the send for them, as they would have, read again from wallet-api. Best effort: what fails here
+   * leaves the send open, listed decline-only. A send this device signed a package of is left alone.
+   */
+  private async closeHandedOver(open: WalletSparkSend, from: SendCall, keys: KeyRing | undefined): Promise<void> {
+    try {
+      // Records that cannot be read count as signed (the read throws): nothing is closed then.
+      if (await this.signedByDevice(open.id)) return;
+      this.unbind(open.id);
+      const fresh = await this.options.api.sparkSend(open.id, this.options.token);
+      if (!isSigned(fresh)) await this.closeCancelled(fresh, from, keys);
+    } catch {
+      // Best effort, as above.
     }
   }
 
@@ -1637,11 +1659,26 @@ export class SparkDeviceSession implements SparkWalletSession {
     const lookupId = lookup && request.lookupId;
     const posted = (send: WalletSparkSend) => this.postedAs(send, destination, intent, lookupId);
     let row: WalletSparkSend;
-    try {
-      row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call, keys));
-    } catch (error) {
-      if (!call.cancelled()) throw error;
-      row = await this.cancelledCreate(call, error, keys, posted);
+    for (;;) {
+      try {
+        row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call, keys));
+      } catch (error) {
+        if (!call.cancelled()) throw error;
+        row = await this.cancelledCreate(call, error, keys, posted);
+      }
+      // A refusal by a cancelled call of the same request id that set out during the create: waited for, and the
+      // request posted again, so wallet-api answers the send as it is then (the closed send). (A send taken up through
+      // `SparkInvoiceSendOpen` waits for such a refusal in `createSend`.)
+      const answered = row.id;
+      const refusing = (other: SendCall) => other !== call && sameRequest(other) && other.cancelled() && other.refusing;
+      if (call.cancelled() || ![...this.sendCalls].some(refusing)) break;
+      await this.waitForRefusals(sameRequest, call);
+      this.requireSameKeys(keys);
+      if (call.cancelled()) {
+        // That call closed the send; nothing is left to close here.
+        this.unbind(answered);
+        throw new SparkSendCancelledError(answered);
+      }
     }
     /** The send this call works on: every later answer of wallet-api must name exactly it. */
     const sendId = row.id;
@@ -2281,15 +2318,19 @@ export class SparkDeviceSession implements SparkWalletSession {
           // hand it over now, so none of them refuses it during the renewal. A cancel during the renewal finds it by
           // `sendId`, so no leaf renewal of it is signed.
           call.sendId = open.id;
-          this.handOver(closing, call);
+          const marked = this.handOver(closing, call);
           this.know(open.id);
           if (open.status === 'requested') return open;
           try {
             return await api.sparkRenewSend(open.id, token);
           } catch (renewError) {
-            // After a cancel the call still closes the send. Whether the renewal took effect is unknown (a lost answer
-            // may have put it back to `requested`): it is read again in the wait for its preparation.
-            if (call.cancelled()) return { ...open, status: 'requested' };
+            // After a cancel the call still closes the send. After a lost answer whether the renewal took effect is
+            // unknown (it may be `requested` again): it is read again in the wait for its preparation. Any other
+            // refusal changed nothing: the send keeps the status it was read with, so a prepared one is refused.
+            if (call.cancelled()) return isLostAnswer(renewError) ? { ...open, status: 'requested' } : open;
+            // Not cancelled: the call ends here, before it holds the send; the cancelled calls it took the send over
+            // from close nothing any more, so it closes the send for them.
+            if (marked.length > 0) await this.closeHandedOver(open, marked[0], keys);
             throw renewError;
           }
         }
