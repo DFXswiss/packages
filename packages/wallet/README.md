@@ -649,7 +649,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   answered. Then it posts again and goes on with what wallet-api answers: a send of its own for the invoice; for the
   same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go through, the
   send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself while it
-  waits: it stops waiting, and nothing is posted, asked or signed for it. A send of another payment starts at once and
+  waits: it stops waiting, and nothing is posted, asked or signed for it. When the session is started again during
+  the wait (for another key ring, or again with the same one), it ends `spark-session-not-running` once the wait has
+  ended, and nothing is posted, asked or signed for it. The request id matches in any case. A send of another payment starts at once and
   never waits for a cancelled one.
 - **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
   followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
