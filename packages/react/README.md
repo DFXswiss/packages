@@ -85,8 +85,9 @@ cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing o
     the same payment meets the cancelled one, in the session (`@dfx.swiss/wallet`, README "Cancel before the yes"): with
     the same request id (`resumeSend`, `retrySend`) or the same invoice it takes the cancelled send over while that one
     still waits to be prepared, and goes through `preparing` and `confirming` with it; once the refusal of the
-    cancelled send is on its way it stays `checking` for that one request and then gets a send of its own (with the
-    same request id it ends `done` with `result.outcome` `refused`). A send to anything else never waits.
+    cancelled send is on its way it stays `checking` for that one request and then gets the send as wallet-api holds it
+    (with the same request id it ends `done` with `result.outcome` `refused`, or, when that refusal did not go through,
+    goes on to `confirming` with the send still prepared). A send to anything else never waits.
 - **Passkey confirmation of a send:** wallet-api's feature `transactionPasskeyConfirmation`, enforced by wallet-api
   and asked by the session (`confirmTransaction` of `SparkDeviceSession` in `@dfx.swiss/wallet`); this package has no
   option and no state of its own for it.

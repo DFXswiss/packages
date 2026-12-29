@@ -640,9 +640,10 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
 - **A new `send` while the cancelled one is closing** starts at once. Only a send of the same payment meets the
   cancelled one: the same request id (`resumeSend`, `retrySend`), or the same invoice, which wallet-api answers with 409
   `SparkInvoiceSendOpen` naming the cancelled send. While that send still waits to be prepared, the new call takes it
-  over when it goes on to create (or take up) the send: the cancelled call ends without refusing it and leaves its
-  binding and its record, and the new call prepares, checks and confirms it like any send it takes up. A new call that
-  is cancelled itself before that takes nothing over, so the cancelled call still closes the send. Once its refusal is
+  over as soon as wallet-api answered it the send: the cancelled call ends without refusing it and leaves its binding
+  and its record, and the new call prepares, checks and confirms it like any send it takes up (or closes it, when it is
+  cancelled itself). A new call whose create or renewal fails, or that is cancelled, before that takes nothing over, so
+  the cancelled call still closes the send. Once its refusal is
   on its way, the new call waits for that one request, then posts again and gets the send as wallet-api holds it: a
   send of its own for the invoice, and for the same request id the closed send, which ends `refused`, `mayPayAgain`;
   when that refusal did not go through, the send is still `prepared` and is shown and confirmed like any send taken up.
