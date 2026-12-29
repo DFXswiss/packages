@@ -64,9 +64,11 @@ describe('AssetContextProvider', () => {
   afterEach(() => consoleError.mockRestore());
 
   it('loads the assets once, keeps those offered in some way and sorts them by their order', async () => {
-    mockGetApiAssets.mockResolvedValue([btc, eth, soon, hidden]);
+    // This order makes the sort meet an asset without an order on both sides of the comparison.
+    mockGetApiAssets.mockResolvedValue([eth, btc, soon, hidden]);
     render();
     await load();
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(1);
     expect(mockGetApiAssets).toHaveBeenCalledWith(undefined, false);
     expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
     expect(mockSetAssets).toHaveBeenCalledWith([eth, btc, soon]);
