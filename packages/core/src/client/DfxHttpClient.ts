@@ -88,6 +88,11 @@ export class DfxHttpClient {
       throwIfAborted(error);
       throw error;
     };
+    // The same for a body that is read to its end although the request was aborted (a buffered response).
+    const unlessAborted = <B>(body: B): B => {
+      throwIfAborted('aborted');
+      return body;
+    };
 
     let response: Response;
     try {
@@ -98,6 +103,7 @@ export class DfxHttpClient {
     } catch (error: unknown) {
       throw networkError(error);
     }
+    throwIfAborted('aborted');
 
     if (config.specialHandling && response.status === config.specialHandling.statusCode) {
       config.specialHandling.action();
@@ -106,13 +112,13 @@ export class DfxHttpClient {
     if (response.ok) {
       switch (responseType) {
         case ResponseType.JSON:
-          return response.json().catch(throwIfAborted) as Promise<T>;
+          return response.json().then(unlessAborted, throwIfAborted) as Promise<T>;
         case ResponseType.TEXT:
-          return response.text().catch(rethrow) as Promise<T>;
+          return response.text().then(unlessAborted, rethrow) as Promise<T>;
         case ResponseType.BLOB:
           return response.blob().then(
             (blob) => ({
-              data: blob,
+              data: unlessAborted(blob),
               headers: Object.fromEntries(response.headers.entries()),
             }),
             rethrow,
@@ -122,7 +128,7 @@ export class DfxHttpClient {
       }
     }
 
-    const body: Partial<ApiError> | undefined = await response.json().catch(throwIfAborted);
+    const body: Partial<ApiError> | undefined = await response.json().then(unlessAborted, throwIfAborted);
     throw new ApiException(
       body?.statusCode ?? response.status,
       body?.message ?? response.statusText ?? 'Unknown error',

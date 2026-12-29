@@ -610,8 +610,8 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     ],
     [
       'the open send of its invoice',
-      row('requested'),
-      row('requested'),
+      row('prepared'),
+      row('prepared'),
       (api, late) => {
         const open = Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: 's-1' });
         api.sparkCreateSend.mockRejectedValueOnce(open);
@@ -623,7 +623,7 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     ['the wish for a new package', row('prepared'), 'renew', undefined],
     ['the yes to its package', row('prepared'), true, undefined],
     ['the yes to its swap', swapSend(SEND_1, 1000), true, undefined],
-  ])('binds nothing in the next session when a stopped call gets %s late', async (_label, first, answer, hold) => {
+  ])('binds and posts nothing more when a stopped call gets %s late', async (_label, first, answer, hold) => {
     const keys = katKeys();
     const harness = await startSession({ keys });
     let settle: (value: unknown) => void = () => undefined;
@@ -639,6 +639,20 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     await flush();
     expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
     expect(await harness.ask(sendJob('s-1'), 'getPublicKeyForLeaf', [{ id: 'leaf-k' }])).toBe('refused: policy');
+    expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(hold === confirming ? 1 : 0);
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('does not repeat a confirmation whose answer was lost when the session stops meanwhile', async () => {
+    const harness = await startSession();
+    harness.api.sparkConfirmSend.mockRejectedValueOnce(lost());
+    const { ended } = await harness.openSend([swapSend(SEND_1, 1000)], () => true);
+    await harness.reconnect(katKeys());
+    await advance(SPARK_REQUEST_POLL_MS);
+    expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+    expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);
     await harness.session.disconnect();
   });
 
