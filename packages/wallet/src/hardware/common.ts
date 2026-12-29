@@ -3,6 +3,7 @@ import { BITCOIN_COIN_TYPE, BitcoinChain, p2wpkhKeyHash } from '../derivation/bi
 import type { BitcoinNetworkGate } from '../derivation/keyring';
 import { checkNetwork } from '../derivation/keyring';
 import { BitcoinWatchAccount } from '../derivation/watch-account';
+import { signerBitcoinPsbt } from '../signing/bitcoin-psbt';
 import type { BitcoinPsbtSignContext, BitcoinPsbtSigner } from '../signing/psbt-signer';
 import { equalBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -111,12 +112,17 @@ export function sameAddress(network: BitcoinNetwork, expected: string, shown: un
   return device !== undefined && equalBytes(device, own);
 }
 
-/** Refuses a sign request for another account than the connected one. */
-export function checkContext(
+/**
+ * What the device is asked to sign, checked here once more against the connected account: the PSBT built anew with the
+ * proven derivations alone ({@link signerBitcoinPsbt}), and the summary and keys of exactly that PSBT. Of `context` only
+ * the account counts; a request for another account than the connected one is refused.
+ */
+export function deviceRequest(
   device: HardwareDevice,
   account: BitcoinWatchAccount,
+  psbt: string,
   context: BitcoinPsbtSignContext,
-): void {
+): ReturnType<typeof signerBitcoinPsbt> {
   const own = account.bitcoinAccount();
   const asked = context?.account;
   if (
@@ -127,6 +133,7 @@ export function checkContext(
   ) {
     throw new HardwareWalletError('hardware-account-mismatch', 'The PSBT is for another account', device);
   }
+  return signerBitcoinPsbt(account, psbt);
 }
 
 /**

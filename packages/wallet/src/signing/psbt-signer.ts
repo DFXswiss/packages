@@ -3,7 +3,10 @@ import type { BitcoinAccountInfo, KeyRing } from '../derivation/keyring';
 import type { BitcoinPsbtKeys, BitcoinPsbtSummary } from './bitcoin-psbt';
 import { signBitcoinPsbt } from './bitcoin-psbt';
 
-/** What a signer gets besides the PSBT: all of it was checked on this device before the signer is called. */
+/**
+ * What a signer gets besides the PSBT: all of it was checked on this device before the signer is called. `BitcoinSend`
+ * builds the PSBT itself from what it checked: one proven derivation per input and for the change, none elsewhere.
+ */
 export interface BitcoinPsbtSignContext {
   network: BitcoinNetwork;
   /** The account that signs: path, xpub and master fingerprint. */

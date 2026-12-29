@@ -1830,8 +1830,11 @@ BIP-49 and BIP-44 accounts are open). Against such an account every check below 
 input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
 and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
 change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
-it, and is shown and signed like any other destination. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
-summary, the path and public key of every input and own output) to the signer, takes from the answer only the
+it, and is shown and signed like any other destination; one to an own change address, which a device would take for
+change and not show, is refused (`prepare-mismatch`). After `confirm`, `send()` (or `signAsync`) passes a PSBT and its
+context (network, account, summary, the path and public key of every input and of the change) to the signer. That PSBT
+is built anew from what was checked: the same transaction, the proven derivation of every input and of the change, and
+nothing else, so a further derivation wallet-api named never reaches a device. `send()` takes from the answer only the
 signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
 input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,
 `invalid-signature`), finalizes the checked PSBT itself and requires the prepared txid; the raw transaction goes
@@ -2267,8 +2270,9 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 - `showAddress(chain, index)`: shows the receive (0) or change (1) address on the device and returns it only after it
   matched the address derived from the xpub (`hardware-address-mismatch`); show the receive address this way before
   handing it out;
-- `signPsbt(psbt, context)`: signs the PSBT `BitcoinSend` checked, for the connected account only
-  (`hardware-account-mismatch`); the device shows outputs and fee and the user confirms there;
+- `signPsbt(psbt, context)`: checks the PSBT against the connected account (`hardware-account-mismatch` for another one,
+  else the codes of `describeBitcoinPsbt`) and hands the device exactly what it checked, with no other derivation; the
+  device shows outputs and fee and the user confirms there;
 - `disconnect()`.
 
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
@@ -2276,12 +2280,13 @@ A refusal on the device is `hardware-cancelled`, any other device failure `hardw
 
 **BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), and a
 chooser the user closed is `hardware-not-selected`. A call that waits for the device ends with `hardware-device-error`
-as soon as the device is unplugged (`onClose`) or the app calls `disconnect()`, whatever the device answers later;
-`disconnect()` closes the device also while a request is on its screen. A signer closes only the device it opened itself,
-never one of another signer or of the page; a newer `connect()` ends one that is still running.
-`signKeyProof(message)` signs wallet-api's proof
-request, and only that: a message of another form or for another account never reaches the device
-(`hardware-invalid-message`).
+when the app calls `disconnect()` and when the device is unplugged (`onClose`), whatever the device answers later. A
+newer `connect()` ends one that is still running. With WebHID an unplug counts from the moment the device was found, also
+before its first answer; every connection closes the device handle it opened and no other one, also when it is given up
+before its pairing ended; and the next `connect()` waits for that, so it can follow at once. The library's connect gets
+its own view of `navigator.hid` for this, in place only during that one call. Over the BitBoxBridge the library closes a
+connection only once it is paired. `signKeyProof(message)` signs wallet-api's proof request, and only that: a message of
+another form or for another account never reaches the device (`hardware-invalid-message`).
 
 **The wallet of a device.** The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of
 an `xpub` wallet with script type `wpkh`. `walletDeviceChallenge` and `bindWalletDevice` (in React
@@ -2319,6 +2324,9 @@ try {
   is released; one that is being submitted keeps the answer of its submit. One exception: while the second confirmation
   of a signed payment is open, the signed payment is dropped and the prepared payment is not released; it stays on
   wallet-api until it expires or the next prepare of the wallet replaces it.
+- **Giving one payment up.** `send.cancel(prepareId)` releases it at any step before its submit: a signature the device
+  still answers is dropped, no confirmation is asked for and nothing is sent (`send-cancelled`). Once it is being
+  submitted the answer of the submit stands, and a refused confirmation is not asked for again.
 - **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
   script type, derived here and equal to the `receive` of wallet-api, or `missing` with the reason.
   `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.

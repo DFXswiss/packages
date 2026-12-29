@@ -2,8 +2,10 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import * as ts from 'typescript';
+import { BitBox02Signer } from '../../hardware/bitbox';
 import { finalizeSignedBitcoinPsbt, signBitcoinPsbt } from '../../index';
-import { ACCOUNT, INFO, RING, deviceSignatures, prepareAnswer } from './fixtures';
+import { ACCOUNT, GATE, INFO, RING, deviceSignatures, hostilePsbts, prepareAnswer, signContext } from './fixtures';
 
 /**
  * The installed `@bitboxswiss/bitbox-api` itself, not a stand-in. It is an ES module, which this Jest setup cannot load,
@@ -88,6 +90,167 @@ describe('@bitboxswiss/bitbox-api', () => {
     // The device shows the recipient and takes the change as its own.
     expect(signed.kinds).toEqual(['external', 'internal']);
     expect(finalizeSignedBitcoinPsbt(ACCOUNT, psbt, signed.psbt).hex).toBe(signBitcoinPsbt(RING, psbt).hex);
+  });
+
+  describe('a PSBT with derivations no check looked at', () => {
+    /** What the library asks the device for: the paths of the inputs, and of the outputs it shows no screen for. */
+    const asked = (psbt: string) =>
+      run<{ inputs: number[][]; outputs: (number[] | null)[] }>(
+        `
+        const { parsePsbt, preparePsbt } = await load('internal/btc/psbt.js');
+        const { makeSimpleScriptConfigWithKeypath } = await load('internal/btc/config.js');
+        const { BTCScriptConfig_SimpleType } = await load('proto/gen/btc_pb.js');
+        const config = makeSimpleScriptConfigWithKeypath(BTCScriptConfig_SimpleType.P2WPKH, input.account);
+        const { transaction } = preparePsbt({ version: '9.29.0' }, input.fingerprint, parsePsbt(input.psbt), config);
+        return {
+          inputs: transaction.inputs.map(({ keypath }) => keypath.slice(3)),
+          outputs: transaction.outputs.map((output) => (output.kind === 'internal' ? output.keypath.slice(3) : null)),
+        };`,
+        { psbt, fingerprint: INFO.fingerprint, account: [0x80000054, 0x80000001, 0x80000000] },
+      );
+    const CHECKED = {
+      inputs: [
+        [0, 0],
+        [0, 1],
+      ],
+      outputs: [null, [1, 0]],
+    };
+    const hostile = hostilePsbts();
+
+    it.each(hostile)('asks the device for exactly what was checked: $name', async ({ psbt }) => {
+      const btcSignPSBT = jest.fn(async (_coin: string, _psbt: string) => 'signed');
+      const paired = {
+        version: () => '9.29.0',
+        rootFingerprint: async () => INFO.fingerprint,
+        btcXpub: async () => INFO.xpub,
+        btcSignPSBT,
+        close: () => undefined,
+      };
+      const pairing = { getPairingCode: () => undefined, waitConfirm: async () => paired };
+      const bitbox02ConnectAuto = async () => ({ unlockAndPair: async () => pairing });
+      const bitbox = new BitBox02Signer({
+        bitcoinNetwork: 'regtest',
+        gate: GATE,
+        imports: { bitbox: async () => ({ bitbox02ConnectAuto }) },
+      });
+      await bitbox.connect();
+      await bitbox.signPsbt(psbt, signContext(prepareAnswer().psbt));
+      expect(btcSignPSBT).toHaveBeenCalledTimes(1);
+      expect(asked(btcSignPSBT.mock.calls[0][1])).toEqual(CHECKED);
+    });
+
+    it('would ask for something else with the PSBT as it came', () => {
+      const [change, input, recipient] = hostile.map(({ psbt }) => psbt);
+      expect(asked(change)).toEqual({ ...CHECKED, outputs: [null, [1, 9]] });
+      expect(asked(input)).toEqual({
+        ...CHECKED,
+        inputs: [
+          [0, 9],
+          [0, 1],
+        ],
+      });
+      // The payment itself would have no screen.
+      expect(asked(recipient)).toEqual({
+        ...CHECKED,
+        outputs: [
+          [1, 9],
+          [1, 0],
+        ],
+      });
+    });
+  });
+
+  describe('the handle of a connection', () => {
+    const source = readFileSync(join(__dirname, '../../hardware/bitbox-hid.ts'), 'utf8');
+    const compilerOptions = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 };
+    const code = ts.transpileModule(source, { compilerOptions }).outputText;
+    /** A page with one BitBox02 that speaks the library's framing; `answer(payload)` is what it says, if anything. */
+    const PAGE = `
+      const { BitBoxHid } = await import('data:text/javascript,' + encodeURIComponent(input.code));
+      const { bitbox02ConnectAuto } = await load('index.js');
+      const INFO = [7, ...new TextEncoder().encode('v9.29.0'), 0, 1, 0, 1];
+      const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const listeners = new Set();
+      const unplugged = new Set();
+      let answer;
+      const device = {
+        vendorId: 0x03eb,
+        productId: 0x2403,
+        productName: 'BitBox02',
+        opened: false,
+        async open() {
+          if (this.opened) throw new Error('The device is already open.');
+          this.opened = true;
+        },
+        async close() { this.opened = false; },
+        addEventListener: (type, listener) => listeners.add(listener),
+        removeEventListener: (type, listener) => listeners.delete(listener),
+        async sendReport(id, report) {
+          const said = answer(report.slice(7, 7 + report[6]));
+          if (!said) return;
+          const packet = new Uint8Array(64);
+          packet.set([0xff, 0, 0xff, 0, report[4], 0, said.length, ...said]);
+          for (const listener of [...listeners]) listener({ data: new DataView(packet.buffer) });
+        },
+      };
+      const hid = {
+        getDevices: async () => [device],
+        addEventListener: (type, listener) => unplugged.add(listener),
+        removeEventListener: (type, listener) => unplugged.delete(listener),
+      };
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { hid } });
+      globalThis.localStorage = { getItem: () => null, setItem: () => undefined };`;
+
+    it.each([
+      ['stays open with the view of this package', true],
+      ['is closed by the abandoned call without it', false],
+    ])('the next connection after one given up before its pairing %s', (_name, view) => {
+      const result = run<{ whileUsed: boolean; abandoned: string; afterwards: boolean }>(
+        `${PAGE}
+        const NOTREADY = [1];
+        const NACK = [3];
+        // The device waits for its password. A new connection forgets the request of the one before.
+        let unlocking = false;
+        answer = ([op]) => {
+          if (op === 0x69) { unlocking = false; return INFO; }
+          if (op === 0) unlocking = true;
+          return unlocking ? NOTREADY : NACK;
+        };
+        const connect = (own) => (own ? own.connect(() => bitbox02ConnectAuto()) : bitbox02ConnectAuto());
+        const first = input.view ? new BitBoxHid(() => undefined) : undefined;
+        const unpaired = await connect(first);
+        const abandoned = unpaired.unlockAndPair().then(() => 'paired', ({ code }) => code);
+        await turn();
+        if (first) await first.release();
+        else await device.close();
+        const second = input.view ? new BitBoxHid(() => undefined) : undefined;
+        await connect(second);
+        const whileUsed = device.opened;
+        return { whileUsed, abandoned: await abandoned, afterwards: (await turn(), device.opened) };`,
+        { code, view },
+      );
+      expect(result.whileUsed).toBe(true);
+      expect(result.abandoned).not.toBe('paired');
+      expect(result.afterwards).toBe(view);
+    });
+
+    it('reports an unplug while the first answer is still on its way, which the library does not', () => {
+      const result = run<{ lost: number; library: number; listeners: number }>(
+        `${PAGE}
+        answer = () => undefined;
+        let lost = 0;
+        let library = 0;
+        const own = new BitBoxHid(() => lost++);
+        own.connect(() => bitbox02ConnectAuto(() => library++)).catch(() => undefined);
+        await turn();
+        for (const listener of [...unplugged]) listener({ device });
+        await own.release();
+        await turn();
+        return { lost, library, listeners: listeners.size + unplugged.size };`,
+        { code },
+      );
+      expect(result).toEqual({ lost: 1, library: 0, listeners: 0 });
+    });
   });
 
   it('keeps the pairing entry of bitbox-api 0.13 in the browser: same name, same form', () => {

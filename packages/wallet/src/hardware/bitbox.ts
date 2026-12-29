@@ -10,8 +10,8 @@ import { BitBoxConnection } from './bitbox-connection';
 import type { HardwareAccountTarget, HardwareBitcoinSigner, HardwareSignerOptions } from './common';
 import {
   addressMismatch,
-  checkContext,
   deviceAccount,
+  deviceRequest,
   hardwareAccount,
   HardwareWalletError,
   sameAddress,
@@ -84,12 +84,13 @@ function firmwareSupported(version: unknown): boolean {
  * BitBox02 (Bitcoin-only and Multi edition) through `@bitboxswiss/bitbox-api` (WebHID in Chromium, otherwise the
  * BitBoxBridge on `localhost`). The first connection pairs the browser with the device (`onPairingCode`). The device
  * signs the PSBT with the account's script config forced to BIP-84 P2WPKH and shows outputs and fee; it recognizes
- * change by its derivation.
+ * change by its derivation, so it gets a PSBT that names only the derivations checked here.
  *
- * A call that waits for the device ends with `hardware-device-error` when the device is unplugged and when the caller
- * disconnects; whatever the device answers later is dropped. The same device connects again afterwards. A newer
- * `connect` replaces one that is still running, which ends the same way. Only the device this signer opened is closed,
- * never one of another signer or of the page.
+ * A call that waits for the device ends with `hardware-device-error` when the caller disconnects and, with WebHID from
+ * the moment the device was found, when it is unplugged; whatever the device answers later is dropped. A newer `connect`
+ * replaces one that is still running, which ends the same way. With WebHID every connection closes the handle it opened
+ * and no other one, also when it is given up before its pairing ended, and `connect` waits until the one before has
+ * closed. The BitBoxBridge has no such handle: the library closes that connection only once it is paired.
  */
 export class BitBox02Signer implements HardwareBitcoinSigner {
   readonly device = 'bitbox02' as const;
@@ -99,6 +100,8 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
   private readonly coin: BitBoxCoin;
   private connection?: BitBoxConnection<PairedBitBoxLike>;
   private open?: { account: BitcoinWatchAccount; paired: PairedBitBoxLike };
+  /** Settles when every connection that ended so far has closed its device. */
+  private closing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: BitBox02SignerOptions) {
     this.target = hardwareAccount(options);
@@ -110,11 +113,13 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
   async connect(): Promise<BitcoinWatchAccount> {
     // Current before the first wait: `disconnect` and a newer `connect` end this attempt from its first moment.
     const previous = this.connection;
-    const connection = new BitBoxConnection<PairedBitBoxLike>();
+    const connection: BitBoxConnection<PairedBitBoxLike> = new BitBoxConnection(() => this.closed(connection));
     this.connection = connection;
     this.open = undefined;
+    if (previous) void this.shut(previous);
     try {
-      await previous?.close();
+      // The browser refuses to open a device a second time.
+      await this.closing;
       const paired = await this.pair(connection);
       if (!firmwareSupported(await connection.run(async () => paired.version()))) {
         throw new HardwareWalletError(
@@ -132,8 +137,7 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
       this.open = { account, paired };
       return account;
     } catch (error) {
-      // One that ended already is closed; a newer connection may hold the device by now.
-      if (this.forget(connection)) await connection.close();
+      await this.shut(connection);
       throw error;
     }
   }
@@ -152,9 +156,10 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
 
   async signPsbt(psbtBase64: string, context: BitcoinPsbtSignContext): Promise<string> {
     const { connection, account, paired } = this.require();
-    checkContext(this.device, account, context);
+    // The library reads the first derivation with the device's fingerprint: it gets the checked ones and no other.
+    const { psbt } = deviceRequest(this.device, account, psbtBase64, context);
     const signed = await connection.run(() =>
-      paired.btcSignPSBT(this.coin, psbtBase64, { scriptConfig: P2WPKH, keypath: this.accountPath }, 'default'),
+      paired.btcSignPSBT(this.coin, psbt, { scriptConfig: P2WPKH, keypath: this.accountPath }, 'default'),
     );
     if (typeof signed !== 'string') {
       throw new HardwareWalletError('hardware-invalid-answer', 'The BitBox02 answered no PSBT', this.device);
@@ -187,10 +192,8 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
   }
 
   async disconnect(): Promise<void> {
-    const connection = this.connection;
-    if (!connection) return;
-    this.forget(connection);
-    await connection.close();
+    if (this.connection) void this.shut(this.connection);
+    await this.closing;
   }
 
   private async pair(connection: BitBoxConnection<PairedBitBoxLike>): Promise<PairedBitBoxLike> {
@@ -211,19 +214,21 @@ export class BitBox02Signer implements HardwareBitcoinSigner {
     return connection.run(async () => connection.pair(await pairing.waitConfirm()));
   }
 
-  /** The library's close callback of `connection`. */
+  /** The browser or the library's close callback says that the device of `connection` is gone. */
   private closed(connection: BitBoxConnection<PairedBitBoxLike>): void {
     if (!connection.closed()) return;
-    this.forget(connection);
+    void this.shut(connection);
     this.options.onClose?.();
   }
 
-  /** Drops `connection` when it is the current one, and answers whether it was. */
-  private forget(connection: BitBoxConnection<PairedBitBoxLike>): boolean {
-    if (this.connection !== connection) return false;
-    this.connection = undefined;
-    this.open = undefined;
-    return true;
+  /** Ends and closes `connection`, and drops it when it is the current one; {@link closing} waits for it. */
+  private shut(connection: BitBoxConnection<PairedBitBoxLike>): Promise<unknown> {
+    if (this.connection === connection) {
+      this.connection = undefined;
+      this.open = undefined;
+    }
+    this.closing = Promise.all([this.closing, connection.close()]);
+    return this.closing;
   }
 
   private require(): {

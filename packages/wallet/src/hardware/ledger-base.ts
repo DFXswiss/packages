@@ -8,9 +8,9 @@ import { isBytes } from '../util/bytes';
 import type { HardwareAccountTarget, HardwareBitcoinSigner, HardwareSignerOptions } from './common';
 import {
   addressMismatch,
-  checkContext,
   deviceAccount,
   deviceCall,
+  deviceRequest,
   hardwareAccount,
   HardwareWalletError,
   sameAddress,
@@ -137,13 +137,13 @@ export abstract class LedgerBaseSigner implements HardwareBitcoinSigner {
 
   async signPsbt(psbtBase64: string, context: BitcoinPsbtSignContext): Promise<string> {
     const { account, session } = this.require();
-    checkContext(this.device, account, context);
+    const { psbt } = deviceRequest(this.device, account, psbtBase64, context);
     const signatures = await deviceCall(
       this.device,
-      () => session.client.signPsbt(psbtBase64, session.policy, null),
+      () => session.client.signPsbt(psbt, session.policy, null),
       cancelled,
     );
-    const tx = Transaction.fromPSBT(base64.decode(psbtBase64));
+    const tx = Transaction.fromPSBT(base64.decode(psbt));
     if (!Array.isArray(signatures)) throw this.invalidAnswer();
     for (const entry of signatures) {
       const [index, signature] = Array.isArray(entry) ? entry : [];

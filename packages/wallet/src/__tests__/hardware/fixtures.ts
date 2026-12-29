@@ -147,6 +147,42 @@ export function prepareAnswer(options: PrepareAnswerOptions = {}): WalletBitcoin
   };
 }
 
+const ACCOUNT_KEYPATH = [0x80000054, 0x80000001, 0x80000000];
+const le32 = (value: number) => bytesToHex(Uint8Array.of(value, value >>> 8, value >>> 16, value >>> 24));
+
+/** The raw BIP-32 derivation record of an input (type 6) or output (type 2) of a PSBT, in hex. */
+function derivationRecord(type: 'input' | 'output', key: [0 | 1, number], path = key, fingerprint = INFO.fingerprint) {
+  const publicKey = bytesToHex(RING.bitcoinAddress(...key).publicKey);
+  const steps = [...ACCOUNT_KEYPATH, ...path].map(le32).join('');
+  return `22${type === 'input' ? '06' : '02'}${publicKey}18${fingerprint}${steps}`;
+}
+
+/**
+ * The PSBT of {@link prepareAnswer} as a server could send it: the same transaction, with derivations no check looks at.
+ * A PSBT keeps its records in the order they were written, and a device library takes the first with its fingerprint.
+ */
+export function hostilePsbts(): { name: string; psbt: string }[] {
+  const input = derivationRecord('input', [0, 0]);
+  const change = derivationRecord('output', [1, 0]);
+  const raw = bytesToHex(base64.decode(prepareAnswer().psbt));
+  const edit = (name: string, from: string, to: string) => {
+    if (raw.split(from).length !== 2) throw new Error(`Not once in the PSBT: ${from}`);
+    const psbt = base64.encode(Uint8Array.from(Buffer.from(raw.replace(from, to), 'hex')));
+    return { name, psbt };
+  };
+  const foreign = (type: 'input' | 'output') => derivationRecord(type, [1, 9], [1, 9], 'deadbeef');
+  return [
+    edit('a second derivation on the change', change, derivationRecord('output', [1, 9]) + change),
+    edit('a second derivation on an input', input, derivationRecord('input', [0, 9]) + input),
+    // The empty map of the recipient ends right before the change.
+    edit('a derivation on the recipient', `00${change}`, `${derivationRecord('output', [1, 9])}00${change}`),
+    edit('a derivation of another fingerprint on an input', input, foreign('input') + input),
+    edit('a derivation of another fingerprint on the change', change, foreign('output') + change),
+    edit('the derivation of the change twice', change, change + change),
+    edit('two paths for the key of the change', change, derivationRecord('output', [1, 0], [1, 9]) + change),
+  ];
+}
+
 /** The context `BitcoinSend` passes to a signer for `psbt`. */
 export function signContext(psbt: string, account: BitcoinWatchAccount = ACCOUNT): BitcoinPsbtSignContext {
   const { summary, keys } = describeBitcoinPsbtKeys(account, psbt);

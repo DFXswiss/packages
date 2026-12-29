@@ -25,6 +25,7 @@ import {
   RING,
   SEND_PARAMS,
   fakeWalletApi,
+  hostilePsbts,
   prepareAnswer,
   walletRow,
 } from './hardware/fixtures';
@@ -370,6 +371,249 @@ describe('what a device account signs', () => {
       expect(released(context)).toEqual([context.prepare.prepareId]);
     }
   });
+});
+
+describe('what the signer is asked', () => {
+  it.each(hostilePsbts())('is what was checked, whatever else the PSBT names: $name', async ({ psbt }) => {
+    const checked = prepareAnswer();
+    const context = setup(passkey, { prepare: { ...checked, psbt } });
+    await expect(context.run()).resolves.toMatchObject({ txid: checked.txid });
+    expect(context.signPsbt.mock.calls.map(([asked]) => asked)).toEqual([checked.psbt]);
+  });
+
+  it('is never a payment to an own change address, which the device would not show', async () => {
+    const prepare = prepareAnswer();
+    const [, change] = prepare.outputs;
+    // All of the change goes to the "destination" instead, named as own by the PSBT.
+    const context = setup(passkey, {
+      prepare: {
+        ...prepare,
+        destination: change.address,
+        amount: change.value,
+        change: 0,
+        outputs: [prepare.outputs[0], { ...change, kind: 'destination' }],
+      },
+    });
+    const params = { ...SEND_PARAMS, destination: change.address, amount: change.value };
+    await expect(context.send.send({ ...params, wallet: DEVICE_WALLET }, () => true)).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+      message: 'Output 0 is neither the destination nor the change address',
+    });
+    // The same with the own address as the only output.
+    const from = Transaction.fromPSBT(base64.decode(prepare.psbt));
+    const tx = new Transaction();
+    for (let i = 0; i < from.inputsLength; i++) tx.addInput(from.getInput(i));
+    const [fee, amount] = [360, 64_640];
+    tx.addOutput({ ...from.getOutput(1), amount: BigInt(amount) });
+    const psbt = base64.encode(tx.toPSBT(0));
+    const own = setup(passkey, {
+      prepare: {
+        ...prepare,
+        psbt,
+        txid: bitcoinPsbtTxid(psbt),
+        destination: change.address,
+        amount,
+        fee,
+        change: 0,
+        vsize: 178,
+        outputs: [{ address: change.address, value: amount, kind: 'destination' }],
+      },
+    });
+    await expect(own.send.send({ ...params, amount: 'max' }, () => true)).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+      message: 'The destination is a change address of this account',
+    });
+    for (const { signPsbt } of [context, own]) expect(signPsbt).not.toHaveBeenCalled();
+  });
+});
+
+describe('a payment is the one that was asked for, whatever the caller changes while it waits', () => {
+  const OTHER = RING.bitcoinAddress(0, 9).address;
+
+  it('is checked against the wallet, the destination, the amount and the limit of the call', async () => {
+    /** Prepares with `params`, changes them while wallet-api holds its answer, and says how it ends. */
+    const changedMeanwhile = async (
+      change: (params: typeof SEND_PARAMS & { maxFee?: number }) => void,
+      answer = prepareAnswer(),
+      maxFee?: number,
+    ) => {
+      const context = setup();
+      const preparing = pending<WalletBitcoinPrepare>();
+      context.bitcoinPrepare.mockReturnValueOnce(preparing.promise);
+      const wallet = { ...DEVICE_WALLET, addresses: DEVICE_WALLET.addresses.map((row) => ({ ...row })) };
+      const params = { ...SEND_PARAMS, wallet, ...(maxFee === undefined ? {} : { maxFee }) };
+      const run = context.send.prepare(params).then(
+        () => 'prepared',
+        ({ code }: { code: string }) => code,
+      );
+      change(params);
+      preparing.resolve(answer);
+      return run;
+    };
+    // The answer of wallet-api fits the call: nothing the caller does afterwards refuses it.
+    await expect(
+      changedMeanwhile((params) => Object.assign(params, { destination: OTHER, amount: 1, maxFee: 1 })),
+    ).resolves.toBe('prepared');
+    await expect(changedMeanwhile(({ wallet }) => void (wallet.addresses.length = 0))).resolves.toBe('prepared');
+    // The answer fits only what the caller made of it afterwards.
+    const elsewhere = prepareAnswer({ changeIndex: 1 });
+    await expect(
+      changedMeanwhile(({ wallet }) => void wallet.addresses.push(walletRow(1, 1, false)), elsewhere),
+    ).resolves.toBe('prepare-mismatch');
+    await expect(changedMeanwhile((params) => void delete params.maxFee, prepareAnswer(), 1)).resolves.toBe(
+      'prepare-mismatch',
+    );
+  });
+
+  it('is checked against the addresses of the call with the keys of this device', async () => {
+    const own = [0, 1].map((index) => RING.bitcoinAddress(0, index).address);
+    const context = setup();
+    const send = new BitcoinSend({ api: context.api, keys: RING });
+    const { wallet: _wallet, ...payment } = SEND_PARAMS;
+    const change = RING.bitcoinAddress(1, 0).address;
+    const prepareWith = async (before: string[], after: string[]) => {
+      const preparing = pending<WalletBitcoinPrepare>();
+      context.bitcoinPrepare.mockReturnValueOnce(preparing.promise);
+      const params = { ...payment, addresses: before, changeAddress: change };
+      const run = caught(send.prepare(params));
+      params.addresses.splice(0, before.length, ...after);
+      params.changeAddress = OTHER;
+      preparing.resolve(context.prepare);
+      return run;
+    };
+    expect(await prepareWith([...own], [])).toBeUndefined();
+    expect(await prepareWith([own[0]], own)).toMatchObject({ code: 'prepare-mismatch' });
+  });
+
+  it('is sold as the call said, and checked against the addresses a speed-up was offered', async () => {
+    const context = setup();
+    const sale = { bitcoinNetworkFee: { satPerVb: 2 } };
+    const { request } = await context.send.prepare({ ...SEND_PARAMS, sale } as never);
+    expect(request.sale).toEqual(sale);
+    expect(request.sale).not.toBe(sale);
+
+    const addresses = [RING.bitcoinAddress(0, 0).address];
+    const answer = pending<never>();
+    const bitcoinPrepareSpeedUp = jest.fn((..._args: unknown[]) => answer.promise);
+    const send = new BitcoinSend({ api: { ...context.api, bitcoinPrepareSpeedUp } as never, keys: RING });
+    const target = { direction: 'outgoing' as const, txid: 'f'.repeat(64) };
+    const run = caught(send.prepareSpeedUp(target, { feeRateSatPerVb: 10, addresses }));
+    addresses.push(OTHER);
+    expect(bitcoinPrepareSpeedUp.mock.calls[0][2]).toEqual({
+      feeRateSatPerVb: 10,
+      addresses: [RING.bitcoinAddress(0, 0).address],
+    });
+    answer.reject(new Error('no answer'));
+    await run;
+  });
+
+  it('goes to the signer and the gate the send was made with', async () => {
+    const context = setup();
+    const options: BitcoinSendSignerOptions<WalletSubmitConfirmation> = {
+      api: context.api,
+      account: ACCOUNT,
+      signer: { signPsbt: context.signPsbt },
+      now: NOW,
+      confirmTransaction: context.gate,
+    };
+    const send = new BitcoinSend<WalletSubmitConfirmation>(options);
+    const signPsbt = jest.fn();
+    await send.send(SEND_PARAMS, () => {
+      Object.assign(options, { signer: { signPsbt }, confirmTransaction: undefined });
+      return true;
+    });
+    expect(context.gate).toHaveBeenCalledTimes(1);
+    expect(context.signPsbt).toHaveBeenCalledTimes(1);
+    expect(signPsbt).not.toHaveBeenCalled();
+  });
+
+  it('is submitted again as it was signed', async () => {
+    const context = setup(passkey, { confirmTransaction: undefined });
+    const prepared = await context.send.prepare(SEND_PARAMS);
+    const signed = { ...(await context.send.signAsync(prepared)) };
+    const { hex } = signed;
+    context.bitcoinSubmit.mockImplementationOnce(async () => {
+      Object.assign(signed, { hex: '00', txid: 'ab'.repeat(32) });
+      Object.assign(prepared, { blockchain: 'Bitcoin' });
+      throw new ApiException(0, 'network', 'network');
+    });
+    await expect(context.send.submit(prepared, signed)).resolves.toMatchObject({ txid: context.prepare.txid });
+    const sent = ['BitcoinRegtest', { prepareId: context.prepare.prepareId, transactionHex: hex }, 'session'];
+    expect(context.bitcoinSubmit.mock.calls).toEqual([sent, sent]);
+  });
+});
+
+describe('giving a payment up with cancel()', () => {
+  it.each([
+    ['answers', false],
+    ['answers', true],
+    ['throws', false],
+  ])(
+    'while the signer has it drops the signature: no confirmation, nothing sent (it %s later; confirmation expired: %s)',
+    async (late, expired) => {
+      const context = setup();
+      const held = pending<string>();
+      context.signPsbt.mockReturnValueOnce(held.promise);
+      const run = caught(context.run());
+      await turn();
+      expect(context.signPsbt).toHaveBeenCalledTimes(1);
+      await context.send.cancel(context.prepare.prepareId);
+      if (expired) context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+      const failure = new Error('The connection was closed');
+      if (late === 'answers') held.resolve(await new KeyRingPsbtSigner(RING).signPsbt(context.prepare.psbt));
+      else held.reject(failure);
+      const error = await run;
+      expect(error).toBeInstanceOf(WalletError);
+      expect(error).toMatchObject({ code: 'send-cancelled' });
+      expect((error as WalletError).cause).toBe(late === 'throws' ? failure : undefined);
+      expect(context.gate).toHaveBeenCalledTimes(1);
+      expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+      expect(released(context)).toEqual([context.prepare.prepareId]);
+      await expect(context.run()).resolves.toMatchObject({ txid: context.prepare.txid });
+    },
+  );
+
+  it('while it is submitted leaves the answer to the submit; a refused confirmation is not asked for again', async () => {
+    const context = setup();
+    const refused = pending<never>();
+    context.bitcoinSubmit.mockReturnValueOnce(refused.promise);
+    const run = caught(context.run());
+    await turn();
+    await context.send.cancel(context.prepare.prepareId);
+    refused.reject(INVALID);
+    expect(await run).toMatchObject({ code: 'submit-refused', refusal: { code: 'TransactionConfirmationInvalid' } });
+    expect(context.gate).toHaveBeenCalledTimes(1);
+    expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    'sends or gives up, never both, whenever it is called (confirmation expired on the device: %s)',
+    async (expired) => {
+      let sent = 0;
+      for (let ticks = 0; sent < 3; ticks++) {
+        expect(ticks).toBeLessThan(500);
+        const context = setup(passkey, { beforeSign: async () => true });
+        if (expired) {
+          context.gate.mockImplementationOnce(async () => {
+            context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+            return passkey('first');
+          });
+        }
+        const run = caught(context.run());
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
+        // Before the payment is shown, the caller knows no `prepareId` to cancel.
+        const shown = context.confirm.mock.calls.length > 0;
+        const submitted = context.bitcoinSubmit.mock.calls.length > 0;
+        if (shown) await context.send.cancel(context.prepare.prepareId);
+        const error = await run;
+        if (submitted) sent++;
+        if (submitted || !shown) expect(error).toBeUndefined();
+        else expect(error).toMatchObject({ code: 'send-cancelled' });
+        expect(context.bitcoinSubmit).toHaveBeenCalledTimes(submitted || !shown ? 1 : 0);
+      }
+    },
+    60_000,
+  );
 });
 
 describe('ending a send', () => {
