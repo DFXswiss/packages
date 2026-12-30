@@ -211,9 +211,11 @@ describe('a send that needs a leaf swap: the confirmation', () => {
   it('waits through the preparation and shows the swap when the send is prepared', async () => {
     const harness = await start();
     harness.api.sparkSend.mockReset();
-    harness.api.sparkSend.mockResolvedValueOnce(swapSend(SEND_1, 1000));
+    let prepared: (row: WalletSparkSend) => void = () => undefined;
+    harness.api.sparkSend.mockReturnValueOnce(new Promise<WalletSparkSend>((resolve) => (prepared = resolve)));
     const { confirm, stages } = await run(harness, swapSend(SEND_1, 1000, { status: 'requested' }), NEVER);
     expect(confirm).not.toHaveBeenCalled();
+    prepared(swapSend(SEND_1, 1000));
     await tick();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(stages).toEqual(['creating', 'preparing', 'confirming']);
@@ -532,7 +534,10 @@ describe('a send that needs a leaf swap: while the swap runs', () => {
       .mockResolvedValueOnce(runningSwap())
       .mockRejectedValueOnce(apiError('SessionInvalid', 401));
     const { ended } = await run(harness, swapSend(SEND_1, 1000));
-    await tick(2);
+    // The first read is made at once and lost; the next one comes after a pause of a second.
+    expect(harness.api.sparkSend).toHaveBeenCalledTimes(1);
+    await tick();
+    expect(harness.api.sparkSend).toHaveBeenCalledTimes(2);
     expect(ended).toEqual({});
     expect(await harness.transfer(JOB, [transferLeaf('leaf-w')])).toBe('signed');
     await tick();

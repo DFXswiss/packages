@@ -171,10 +171,8 @@ describe('two calls of one request id: the first signs, the second ends in anoth
       .mockResolvedValueOnce(row)
       .mockResolvedValueOnce({ ...row, status: 'requested', package: null });
     api.sparkSignSend.mockRejectedValue(lost());
-    let failed = false;
-    api.sparkSend.mockImplementation(() =>
-      failed ? Promise.resolve({ ...row, status: 'failed', errorCode: 'x' }) : new Promise(() => undefined),
-    );
+    const reads: ((answer: WalletSparkSend) => void)[] = [];
+    api.sparkSend.mockImplementation(() => new Promise((resolve) => reads.push(resolve)));
     const first = call(harness, row);
     await flush();
     const other = call(harness, row);
@@ -182,8 +180,9 @@ describe('two calls of one request id: the first signs, the second ends in anoth
     first.answer(true);
     await flush();
     expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    failed = true;
-    await jest.advanceTimersByTimeAsync(1_000);
+    // The second call reads since it was created; the first follows only since its signature.
+    expect(reads.length).toBe(2);
+    reads[0]({ ...row, status: 'failed', errorCode: 'x' });
     await flush();
     expect(other.ended.done).toBe(true);
     expect(api.sparkRefuseSend).not.toHaveBeenCalled();

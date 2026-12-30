@@ -1,5 +1,5 @@
-import { DfxHttpClient } from '../client/DfxHttpClient';
 import {
+  DfxHttpClient,
   WalletApi,
   WalletApiUrl,
   sparkSendRequestOfDestination,
@@ -19,6 +19,7 @@ import {
   type WalletSparkCreateReceiveRequest,
   type WalletSparkReceive,
   type WalletSparkSend,
+  type WalletSparkSendQuery,
   type WalletSparkSends,
   type WalletSparkSendsQuery,
   type WalletSparkState,
@@ -86,6 +87,29 @@ describe('WalletApi.sparkSends', () => {
     expect(lastCall(mock)).toEqual({ url: 'wallet/spark/sends?open=false', method: 'GET', token: 'wallet-token' });
     await api.sparkSends({});
     expect(lastCall(mock).url).toBe('wallet/spark/sends');
+  });
+});
+
+describe('WalletApi.sparkSend', () => {
+  it('reads a send at once, and with a query as a long poll that a signal can end', async () => {
+    const mock = createMockHttpClient(send());
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+
+    await expect(api.sparkSend('s-1')).resolves.toEqual(send());
+    expect(lastCall(mock)).toStrictEqual({ url: 'wallet/spark/send/s-1', method: 'GET', token: 'wallet-token' });
+
+    const query: WalletSparkSendQuery = { waitSeconds: 20, knownStatus: 'requested' };
+    const { signal } = new AbortController();
+    await api.sparkSend('s-1', 'other', query, signal);
+    expect(lastCall(mock)).toStrictEqual({
+      url: 'wallet/spark/send/s-1?waitSeconds=20&knownStatus=requested',
+      method: 'GET',
+      token: 'other',
+      signal,
+    });
+    await api.sparkSend('s-1', undefined, { waitSeconds: 0, knownStatus: 'a&b' });
+    expect(lastCall(mock).url).toBe('wallet/spark/send/s-1?waitSeconds=0&knownStatus=a%26b');
   });
 });
 

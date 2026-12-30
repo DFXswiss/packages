@@ -100,7 +100,7 @@ async function sendLookup(
     /** The key ring of the session; default the known-answer wallet. */
     keys?: KeyRing;
     /** Scripts further answers of wallet-api before the send starts. */
-    script?: (api: Harness['api']) => void;
+    script?: (api: Harness['api'], session: Harness['session']) => void;
     /** Runs while wallet-api creates the send, before the user is asked. */
     onCreate?: () => void;
     /** wallet-api's answer to the confirmation of a leaf swap. */
@@ -118,8 +118,11 @@ async function sendLookup(
     return row;
   });
   harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
-  if (options.confirmed) harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
-  options.script?.(harness.api);
+  if (options.confirmed) {
+    harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
+    harness.api.sparkSend.mockResolvedValue(options.confirmed);
+  }
+  options.script?.(harness.api, harness.session);
   const confirm = jest.fn(options.decide ?? (() => true));
   const state: { error?: unknown; result?: unknown } = {};
   void harness.session
@@ -466,6 +469,23 @@ describe('the direct check (D1)', () => {
     await genuine.harness.session.disconnect();
   });
 
+  it("confirms and refuses nothing when the session stops inside the app's get", async () => {
+    const get = honestDfx();
+    const { harness, state } = await sendLookup({
+      session: { lnurlDirectCheck: { get } },
+      script: (_api, session) =>
+        get.mockImplementation(async () => {
+          void session.disconnect();
+          return { pr: lnurlInvoice() };
+        }),
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(codeOf(state.error)).toBe('spark-session-not-running');
+    expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    unsigned(harness);
+  });
+
   it('refuses without a scanned text it can read, and asks nothing', async () => {
     for (const scanned of ['https://evil.example/v1/lnurlp/pl_8sJ2Kd9fQ1', 'hello']) {
       const get = honestDfx();
@@ -798,11 +818,12 @@ describe('the direct check (D1) during the confirmation', () => {
       [FORGED, 0],
     ] as const) {
       const run = controlled();
+      const stored = deferred<WalletSparkSend>();
       const { harness, confirm, state } = await sendLookup({
         ...swap,
         session: run.session,
         decide: click,
-        script: (api) => api.sparkSend.mockResolvedValue(lnurlSend()),
+        script: (api) => api.sparkSend.mockReturnValue(stored.promise),
       });
       run.prompts[0].resolve(ASSERTION);
       await flush();
@@ -812,7 +833,7 @@ describe('the direct check (D1) during the confirmation', () => {
       expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);
       expect(run.get).toHaveBeenCalledTimes(1);
       // The sync service stored the package: the answer before the swap does not count for it.
-      await jest.advanceTimersByTimeAsync(1_000);
+      stored.resolve(lnurlSend());
       await flush();
       expect(run.get).toHaveBeenCalledTimes(2);
       expect(signed(harness)).toBe(0);

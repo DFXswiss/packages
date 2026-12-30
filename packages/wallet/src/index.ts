@@ -638,6 +638,7 @@ export {
   isSparkAnswerTooLarge,
   sparkSendResult,
 } from './spark/device/spark-device-session';
+export { SPARK_SEND_WAIT_SECONDS, SPARK_SEND_READ_TIMEOUT_MS } from './spark/device/spark-send-wait';
 export type {
   SparkReceiveMismatch,
   SparkLightningAddressState,

@@ -1,5 +1,4 @@
-import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
-import { ApiException } from '../definitions/error';
+import { ApiException, DfxHttpClient, ResponseType } from '../index';
 
 type FetchMock = jest.Mock<Promise<unknown>, [string, RequestInit]>;
 
@@ -150,6 +149,75 @@ describe('DfxHttpClient', () => {
       statusCode: 0,
       message: 'Network error: aborted',
     });
+  });
+
+  it('hands a signal to the request and turns its abort into status 0', async () => {
+    const fetchFn: FetchMock = jest.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const controller = new AbortController();
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal });
+    expect(lastInit(fetchFn).signal).toBe(controller.signal);
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it.each([
+    ['a JSON body', { responseType: ResponseType.JSON }, {}],
+    ['a text body', { responseType: ResponseType.TEXT }, {}],
+    ['a blob body', { responseType: ResponseType.BLOB }, {}],
+    ['the body of an error', {}, { ok: false, status: 500 }],
+  ])('turns an abort while %s is read into status 0', async (_label, config, init) => {
+    const controller = new AbortController();
+    const body = () =>
+      new Promise((_resolve, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ json: body, text: body, blob: body, ...init }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, ...config });
+    // The headers have arrived and the body is being read.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it.each([
+    ['a JSON body', { responseType: ResponseType.JSON }, {}],
+    ['a text body', { responseType: ResponseType.TEXT }, {}],
+    ['a blob body', { responseType: ResponseType.BLOB }, {}],
+    ['the body of an error', {}, { ok: false, status: 500 }],
+  ])('rejects with status 0 when %s is still read to its end after an abort', async (_label, config, init) => {
+    const controller = new AbortController();
+    const body = async () => {
+      controller.abort();
+      return {};
+    };
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ json: body, text: body, blob: body, ...init }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, ...config });
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it('rejects with status 0, without the special handling, when the headers still arrive after an abort', async () => {
+    const controller = new AbortController();
+    const fetchFn: FetchMock = jest.fn().mockImplementation(async () => {
+      controller.abort();
+      return response({ status: 403 });
+    });
+    const action = jest.fn();
+    const specialHandling = { statusCode: 403, action };
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, specialHandling });
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('leaves the error of a text body that breaks off without an abort as it is', async () => {
+    const broken = new Error('broken');
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ text: () => Promise.reject(broken) }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', responseType: ResponseType.TEXT });
+    await expect(call).rejects.toBe(broken);
   });
 
   it('turns error responses into ApiException', async () => {

@@ -248,6 +248,7 @@ export type {
   WalletSparkSendSwap,
   WalletSparkSendSwapErrorCode,
   WalletSparkStateSignErrorCode,
+  WalletSparkSendQuery,
   WalletSparkSendStatus,
   WalletSparkSends,
   WalletSparkSendsQuery,

@@ -660,6 +660,7 @@ export type {
   WalletSparkStateSignErrorCode,
   WalletSparkSendConfirmRequest,
   WalletSparkSendConfirmationBeginResponse,
+  WalletSparkSendQuery,
   WalletSparkSendSignatureRequest,
   WalletSparkSendStatus,
   WalletSparkSends,
