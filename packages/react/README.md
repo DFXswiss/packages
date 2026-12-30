@@ -76,8 +76,9 @@ cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing o
   once and the screen is free for the next payment. The confirm step of the cancelled send is not shown and is never
   answered with a yes, nothing is confirmed or signed, and the session closes the send as `user-declined` as soon as
   wallet-api has prepared it (wallet-api refuses only a prepared send), with its record on the device removed as for a
-  declined send (it stays while another send of the same request id goes on with it). The end of the cancelled call never reaches `sending`; `sends` is read again then, so the send leaves
-  `sends.open` once it is closed (one that could not be closed stays there, decline-only). From `confirmSend()` on, and
+  declined send (it stays while another send of the same request id goes on with it, and for a send taken up from
+  another payment of the same invoice until `sends` is read). The end of the cancelled call never reaches `sending`; `sends` is read again then, so the send leaves
+  `sends.open` once it is closed (one that could not be closed stays there, decline-only unless it was taken up from another payment). From `confirmSend()` on, and
   in every other stage, `cancelSend()` does nothing: a send that is signed or may be signed is only followed. When a
   package is renewed after the yes and shown again, `sending` is `confirming` once more: `declineSend()` is the way out
   there.
