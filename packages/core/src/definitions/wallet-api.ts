@@ -2206,6 +2206,12 @@ export interface WalletRegistryNetwork {
 export interface WalletRegistryAsset {
   /** Stable key `<network id>:<symbol>`, e.g. `Bitcoin:BTC`; the `assetId` of the portfolio. */
   id: string;
+  /**
+   * Key of the asset this entry is a form of, e.g. `BTC` for `Bitcoin:BTC` and `Spark:BTC`: entries with the same key
+   * are the same asset on different networks. Opaque: compare it, never read a meaning from it or from the symbol. It
+   * does not say which holding of the portfolio an entry is in; only `parts` of {@link WalletPortfolioHolding} does.
+   */
+  asset: string;
   network: string;
   family: WalletAssetFamily;
   symbol: string;
@@ -2237,10 +2243,11 @@ export interface WalletAssetRegistry {
 export type WalletSyncState = 'synced' | 'syncing' | 'stale';
 
 /**
- * Where a portfolio asset comes from: `chain` (the wallets synced from the chain) or `fiat` (the EUR and CHF balances
- * of the linked DFX account, while the switches `fiatBalances` and `dfxHistory` are on).
+ * Where a portfolio asset comes from: `chain` (the wallets synced from the chain), `spark` (the account's Spark wallet,
+ * while the family `spark` is on) or `fiat` (the EUR and CHF balances of the linked DFX account, while the switches
+ * `fiatBalances` and `dfxHistory` are on).
  */
-export type WalletPortfolioSource = 'chain' | 'fiat';
+export type WalletPortfolioSource = 'chain' | 'spark' | 'fiat';
 
 /** The portfolio assets of the fiat balances (source `fiat`); their balance is in cents. */
 export type WalletPortfolioFiatAssetId = 'fiat:EUR' | 'fiat:CHF';
@@ -2257,6 +2264,35 @@ export interface WalletPortfolioAsset {
   state: WalletSyncState;
   /** A test network valued with the BTC mainnet price. */
   testValue: boolean;
+}
+
+/**
+ * One asset of the portfolio overview, summed by wallet-api over all its networks; a fiat balance is a holding with one
+ * part. Coins of test networks are holdings of their own and never add to real money.
+ */
+export interface WalletPortfolioHolding {
+  /**
+   * Opaque key of the holding: an asset of the registry, e.g. `BTC` or `test:BTC`; `fiat:EUR` / `fiat:CHF` for a fiat
+   * balance; the `assetId` of its one part where the registry states no asset. It can differ from the registry's
+   * `asset` of a part: `Spark:BTC` (registry `BTC`) is in `test:BTC` while Spark runs on a test network. Never match a
+   * holding by the registry's `asset`; `parts` names its entries.
+   */
+  asset: WalletPortfolioFiatAssetId | string;
+  /** E.g. `BTC`; `EUR` / `CHF` for a fiat balance. */
+  symbol: string;
+  name: string;
+  /** The unit of `balance`: the largest number of decimals of the asset over its networks, 2 for a fiat balance. */
+  decimals: number;
+  /** Sum over the networks in the unit of `decimals`, an integer as a decimal string; null unless every part is known. */
+  balance: string | null;
+  /** Sum of the parts' values in the currency of the portfolio; null unless every part's value is known. */
+  value: number | null;
+  /** `syncing` while any part is (`balance` and `value` are then null, never a partial sum), else `stale` likewise. */
+  state: WalletSyncState;
+  /** Coins of a test network, as in {@link WalletPortfolioAsset}. */
+  testValue: boolean;
+  /** The entries of `assets` summed here, each balance in the unit of its own registry entry. */
+  parts: WalletPortfolioAsset[];
 }
 
 /** The fields both portfolio answers share. */
@@ -2278,7 +2314,13 @@ export interface WalletPortfolioStatus {
 export interface WalletPortfolio extends WalletPortfolioStatus {
   /** Null while any asset's value is unknown (never a partial sum). */
   total: number | null;
+  /** One entry per network and asset. The overview lists `holdings`, never these. */
   assets: WalletPortfolioAsset[];
+  /**
+   * The overview: one entry per asset, in display order; every entry of `assets` is a part of exactly one. Absent from
+   * an older wallet-api: the overview is then not available, and a client never sums `assets` itself.
+   */
+  holdings?: WalletPortfolioHolding[];
 }
 
 export interface WalletPortfolioPoint {
