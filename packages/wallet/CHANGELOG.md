@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.24...@dfx.swiss/wallet@2.0.0-beta.25) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** ask every step of a Bitcoin payment through the public method of the instance ([d5b9d59](https://github.com/DFXswiss/packages/commit/d5b9d5935a3e005eeed603b2ad6d262ee7473712))
+- **wallet:** check what a signer signs strictly for every kind of account ([e4fd2dd](https://github.com/DFXswiss/packages/commit/e4fd2dd03cc497a4b08d1571ba150049295bee97))
+- **wallet:** count no device answer after a close, and check the payment before and after the signer ([791485f](https://github.com/DFXswiss/packages/commit/791485f76d816e47f49030519659b5181fbe88c3))
+- **wallet:** give a device only what was checked and own its connection ([fe6ea6b](https://github.com/DFXswiss/packages/commit/fe6ea6bad2e92b66d29567e1b3345fe659d03e10))
+- **wallet:** give each payment one owner and keep nothing of a signed one ([76d7492](https://github.com/DFXswiss/packages/commit/76d74923e9d7f4b5072942e3b0ea222f0fbff82f))
+- **wallet:** put every effect of a payment behind one guard and read each answer once ([43c776e](https://github.com/DFXswiss/packages/commit/43c776e362b53a34e99e48129bc16be2ccdbffe5))
+- **wallet:** read what a caller hands over by its name, and name every refusal on the BitBox02 ([19bcc2c](https://github.com/DFXswiss/packages/commit/19bcc2cd1993ea89ddfe7788370abb02f40c107c))
+- **wallet:** record a resumed submit before anything is said about the payment ([305a16d](https://github.com/DFXswiss/packages/commit/305a16d0b65522f4de5a9fbe0d1721385974bd66))
+- **wallet:** say that nothing was sent only of a payment that was never submitted ([da9db1e](https://github.com/DFXswiss/packages/commit/da9db1e1b37ac07dcbb6db2c5754b0f9ab109a14))
+
+### Features
+
+- **wallet:** sign, send and receive with a BitBox02 device account ([d20b5fd](https://github.com/DFXswiss/packages/commit/d20b5fd7ff23c4dfed86b71da2516fd1b52ab62c))
+
 # [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.23...@dfx.swiss/wallet@2.0.0-beta.24) (2026-12-28)
 
 ### Features

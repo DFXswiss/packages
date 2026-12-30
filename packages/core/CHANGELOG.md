@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.14...@dfx.swiss/core@2.0.0-beta.15) (2026-12-30)
+
+### Features
+
+- **wallet:** sign, send and receive with a BitBox02 device account ([d20b5fd](https://github.com/DFXswiss/packages/commit/d20b5fd7ff23c4dfed86b71da2516fd1b52ab62c))
+
 # [2.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.13...@dfx.swiss/core@2.0.0-beta.14) (2026-12-28)
 
 ### Features
