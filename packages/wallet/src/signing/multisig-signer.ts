@@ -5,18 +5,21 @@ import type { MultisigAddress, MultisigKey, MultisigWallet } from '../multisig/m
 import { WalletError } from '../util/errors';
 import { signBitcoinMessageBip137 } from './bitcoin-message';
 import { isKeyProofMessage } from './key-proof';
-import type { MultisigSignContext } from './multisig-psbt';
-import { signMultisigPsbt, walletKeyOf } from './multisig-psbt';
+import type { MultisigSignContext, RequireLive } from './multisig-psbt';
+import { requestedMultisigPsbt, signMultisigPsbt, walletKeyOf } from './multisig-psbt';
 
 /**
  * One key of a multisig wallet that can sign: the open wallet ({@link KeyRingMultisigSigner}) or a hardware wallet
  * (`BitBox02MultisigSigner` of `@dfx.swiss/wallet/hardware/bitbox02`). `MultisigSend` asks one after the other.
+ *
+ * `requireLive` throws once the send was ended or cancelled. A signer that waits during a call asks it right before each
+ * further request to its device and before it signs, so nothing new starts for a payment that is given up.
  */
 export interface MultisigSigner {
   /** The key of `wallet` this signer holds, or undefined when it holds none of the three. */
-  multisigKey(wallet: MultisigWallet): Promise<MultisigKey | undefined>;
+  multisigKey(wallet: MultisigWallet, requireLive?: RequireLive): Promise<MultisigKey | undefined>;
   /** Makes the wallet known to a device that has to hold it before it signs; asks nothing when it does already. */
-  register?(wallet: MultisigWallet): Promise<void>;
+  register?(wallet: MultisigWallet, requireLive?: RequireLive): Promise<void>;
   /**
    * Signs a checked PSBT (base64, version 0) and answers it with a `partialSig` of its key for every input. The caller
    * takes only these, each verified, so a signer cannot change what is paid.
@@ -24,7 +27,10 @@ export interface MultisigSigner {
   signPsbt(psbtBase64: string, context: MultisigSignContext): Promise<string>;
 }
 
-/** The key of the open wallet as a signer of configuration B: it signs without a prompt of its own. */
+/**
+ * The key of the open wallet as a signer of configuration B: it signs without a prompt of its own. A PSBT that is another
+ * payment than the `summary` of its context is `prepare-mismatch` and never signed.
+ */
 export class KeyRingMultisigSigner implements MultisigSigner {
   constructor(private readonly keys: KeyRing) {}
 
@@ -33,8 +39,12 @@ export class KeyRingMultisigSigner implements MultisigSigner {
     return wallet.network === this.keys.bitcoinNetwork && wallet.position(key) >= 0 ? key : undefined;
   }
 
-  async signPsbt(psbtBase64: string, { wallet }: MultisigSignContext): Promise<string> {
-    return signMultisigPsbt(this.keys, wallet, psbtBase64);
+  async signPsbt(psbtBase64: string, context: MultisigSignContext): Promise<string> {
+    const { wallet, requireLive } = context;
+    walletKeyOf(this.keys, wallet);
+    const psbt = requestedMultisigPsbt(psbtBase64, context);
+    requireLive?.();
+    return signMultisigPsbt(this.keys, wallet, psbt);
   }
 }
 

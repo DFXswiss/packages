@@ -4,6 +4,7 @@ import { mnemonicToSeedSync } from '@scure/bip39';
 import { BITCOIN_BIP32_VERSIONS, p2wpkhAddress } from '../../derivation/bitcoin-keys';
 import {
   bitcoinMessageMagicHash,
+  describeMultisigPsbt,
   descriptorChecksum,
   MultisigSend,
   MultisigWallet,
@@ -25,6 +26,7 @@ import {
   PARAMS,
   privateKeyOf,
   signedBy,
+  VIEW,
   WALLET,
   WALLET_KEY,
   WORDS,
@@ -75,7 +77,12 @@ const connected = async (fake: ReturnType<typeof fakeBitBox>, options = {}) => {
 };
 
 const PSBT = multisigPrepare().psbt;
-const CONTEXT = { wallet: WALLET } as MultisigSignContext;
+const contextOf = (wallet: MultisigWallet, psbt: string, key = keyOf(DEVICE_A)): MultisigSignContext => ({
+  wallet,
+  key,
+  summary: describeMultisigPsbt(wallet, psbt),
+});
+const CONTEXT = contextOf(WALLET, PSBT);
 const MESSAGE = `DFX Web Wallet key proof ${WALLET.checksum} ${'0f'.repeat(16)}`;
 /** The configuration the library gets for {@link WALLET}, whose first key is the device's. */
 const CONFIG = {
@@ -108,6 +115,29 @@ const CALLS: [
 const OTHER_PATH = "m/48'/1'/1'/2'";
 const OTHER_KEY = { ...keyOf(DEVICE_A), path: OTHER_PATH, xpub: TPUBS[DEVICE_A].derive(OTHER_PATH).publicExtendedKey };
 const OTHER_ACCOUNT = MultisigWallet.create([OTHER_KEY, keyOf(DEVICE_B), keyOf(WALLET_KEY)], 'regtest');
+
+/** The requests to a device, in the order they are made; `at`: the one that waits until `answer` is called. */
+const REQUESTS = [
+  ...(['rootFingerprint', 'btcXpub', 'btcIsScriptConfigRegistered', 'btcRegisterScriptConfig'] as const),
+  ...(['btcAddress', 'btcSignPSBT', 'btcSignMessage'] as const),
+];
+function holding({ paired }: ReturnType<typeof fakeBitBox>, at: number) {
+  const log: string[] = [];
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  for (const name of REQUESTS) {
+    const call = paired[name] as jest.Mock;
+    const original = call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    call.mockImplementation(async (...args) => {
+      if (log.push(name) === at) await answered;
+      return original(...args);
+    });
+  }
+  return { log, answer };
+}
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await turn();
+};
 
 describe('BitBox02MultisigSigner', () => {
   it('pairs and reads the key of a new wallet', async () => {
@@ -178,7 +208,7 @@ describe('BitBox02MultisigSigner', () => {
     others.push(MultisigWallet.parse(coreDescriptor('mainnet'), 'mainnet'));
     for (const other of others) {
       await expect(bitbox.multisigKey(other)).resolves.toBeUndefined();
-      const context = { wallet: other } as MultisigSignContext;
+      const context = { ...CONTEXT, wallet: other };
       const message = MESSAGE.replace(WALLET.checksum, other.checksum);
       const mismatch = { code: 'hardware-account-mismatch', device: 'bitbox02' };
       await expect(bitbox.register(other)).rejects.toMatchObject(mismatch);
@@ -292,6 +322,101 @@ describe('BitBox02MultisigSigner', () => {
         await run(bitbox);
       },
     );
+  });
+
+  it('signs only the payment of its context', async () => {
+    const fake = fakeBitBox();
+    const bitbox = await connected(fake);
+    const other = multisigPrepare({ amount: 10_000, fee: 50_000, changeIndex: 99 }).psbt;
+    for (const [psbt, context] of [
+      [other, CONTEXT],
+      [PSBT, { wallet: WALLET } as MultisigSignContext],
+    ] as const) {
+      await expect(bitbox.signPsbt(psbt, context)).rejects.toMatchObject({ code: 'prepare-mismatch' });
+    }
+    expect(fake.paired.btcSignPSBT).not.toHaveBeenCalled();
+  });
+
+  // The device holds the wallet's key at account 1, which it is asked for again in every step: whichever request waits
+  // while the payment is ended or cancelled, it is the last one the device gets.
+  it.each(['end', 'cancel'] as const)(
+    'gets no further request after the %s of a send, whichever one waits',
+    async (act) => {
+      const prepare = multisigPrepare({ wallet: OTHER_ACCOUNT });
+      const row = { ...VIEW.addresses[3], address: OTHER_ACCOUNT.address(1, 0).address };
+      const view = { ...VIEW, descriptor: OTHER_ACCOUNT.descriptor, addresses: [row] };
+      const steps = [
+        ...['btcXpub', 'btcXpub', 'btcIsScriptConfigRegistered', 'btcRegisterScriptConfig'],
+        ...['btcXpub', 'btcSignPSBT'],
+      ];
+      for (let at = 1; at <= steps.length; at++) {
+        const fake = fakeBitBox();
+        const bitbox = await connected(fake);
+        const { log, answer } = holding(fake, at);
+        const { api, bitcoinCancelPrepare, ultraCombine } = fakeUltraApi(prepare);
+        const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
+        const paying = expect(
+          send.send(
+            { ...PARAMS, wallet: view },
+            () => true,
+            () => bitbox,
+          ),
+        ).rejects.toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
+        while (log.length < at) await turn();
+        if (act === 'end') send.end();
+        else await send.cancel(prepare.preparedId);
+        await paying;
+        // Released while the device still has not answered.
+        await settle();
+        expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+        answer();
+        await settle();
+        expect(log).toEqual(steps.slice(0, at));
+        expect(ultraCombine).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  // Without a send the connection is what ends: a lock disconnects the device.
+  it.each<[name: string, steps: string[], run: (bitbox: BitBox02MultisigSigner) => Promise<unknown>]>([
+    ['connect', ['rootFingerprint', 'btcXpub'], (bitbox) => bitbox.connect()],
+    ['multisigKey', ['btcXpub'], (bitbox) => bitbox.multisigKey(OTHER_ACCOUNT)],
+    [
+      'register',
+      ['btcXpub', 'btcIsScriptConfigRegistered', 'btcRegisterScriptConfig'],
+      (bitbox) => bitbox.register(OTHER_ACCOUNT),
+    ],
+    [
+      'showAddress',
+      ['btcXpub', 'btcIsScriptConfigRegistered', 'btcRegisterScriptConfig', 'btcAddress'],
+      (bitbox) => bitbox.showAddress(OTHER_ACCOUNT, 0, 0),
+    ],
+    [
+      'signPsbt',
+      ['btcXpub', 'btcSignPSBT'],
+      (bitbox) => {
+        const { psbt } = multisigPrepare({ wallet: OTHER_ACCOUNT });
+        return bitbox.signPsbt(psbt, contextOf(OTHER_ACCOUNT, psbt, OTHER_KEY));
+      },
+    ],
+    [
+      'signKeyProof',
+      ['btcXpub', 'btcSignMessage'],
+      (bitbox) => bitbox.signKeyProof(OTHER_ACCOUNT, MESSAGE.replace(WALLET.checksum, OTHER_ACCOUNT.checksum)),
+    ],
+  ])('gets no further request of %s after a disconnect, whichever one waits', async (name, steps, run) => {
+    for (let at = 1; at <= steps.length; at++) {
+      const fake = fakeBitBox();
+      const bitbox = name === 'connect' ? signer(fake) : await connected(fake);
+      const { log, answer } = holding(fake, at);
+      const running = expect(run(bitbox)).rejects.toMatchObject(CLOSED);
+      while (log.length < at) await turn();
+      await bitbox.disconnect();
+      await running;
+      answer();
+      await settle();
+      expect(log).toEqual(steps.slice(0, at));
+    }
   });
 
   it('signs a payment of two devices through MultisigSend, which registers the wallet on each', async () => {

@@ -242,6 +242,17 @@ export abstract class PaymentRuns<
   protected stopsAtCancel(run: PaymentRun<P, S>): boolean {
     return run.kept;
   }
+  /**
+   * Whether a payment whose submit wallet-api refused for a missing confirmation is released also when the send has no gate
+   * and none was sent.
+   */
+  protected releasesUnconfirmed(): boolean {
+    return false;
+  }
+  /** What the caller gets of wallet-api's answer to an accepted submit, whose txid was compared. */
+  protected acceptedAnswer(answer: WalletBitcoinSubmitResponse, _prepareId: string): WalletBitcoinSubmitResponse {
+    return answer;
+  }
   /** What else the instance keeps of a payment that is given up. */
   protected abstract forget(prepareId: string): void;
 
@@ -639,9 +650,10 @@ export abstract class PaymentRuns<
             // no earlier lost answer: it checks it only for a payment it has not queued, so nothing was sent, and the
             // prepared payment is released at once. Only an instance with a gate, or a submit that carried a
             // confirmation, does so: without either, a refused submit keeps the prepared payment as every other final
-            // refusal does. A payment a signer signed is kept as well while a new confirmation can still submit it.
+            // refusal does ({@link releasesUnconfirmed}: not of a multisig wallet). A payment a signer signed is kept as
+            // well while a new confirmation can still submit it.
             const released = confirmationRefused && !this.keepsRefusedConfirmation(refusal);
-            if (released && (this.options.confirmTransaction || confirmation)) {
+            if (released && (this.options.confirmTransaction || confirmation || this.releasesUnconfirmed())) {
               await this.release(run, 'refused');
             }
             throw this.failed('submit-refused', refusal.userMessage, prepared, signed, {
@@ -697,7 +709,7 @@ export abstract class PaymentRuns<
           );
         }
         proved(record, 'accepted');
-        return result;
+        return this.acceptedAnswer(result, prepareId);
       }
     } finally {
       record.open--;

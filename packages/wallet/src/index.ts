@@ -119,6 +119,7 @@ export type {
   MultisigPsbtOutput,
   MultisigPsbtSummary,
   MultisigSignContext,
+  RequireLive,
 } from './signing/multisig-psbt';
 export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
 export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';

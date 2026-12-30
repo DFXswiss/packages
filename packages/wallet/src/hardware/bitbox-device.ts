@@ -2,6 +2,7 @@ import { base64 } from '@scure/base';
 import type { BitcoinNetwork } from '../config/environment';
 import { verifyBitcoinMessage } from '../signing/bitcoin-message';
 import { isKeyProofMessage } from '../signing/key-proof';
+import type { RequireLive } from '../signing/multisig-psbt';
 import { utf8ToBytes } from '../util/bytes';
 import { BITBOX_MIN_FIRMWARE, BitBoxConnection, firmwareOutdated } from './bitbox-connection';
 import type { HardwareSignerOptions } from './common';
@@ -129,10 +130,15 @@ export abstract class BitBox02Device<P extends BitBoxBase, R> {
     return { connection: this.connection, ...this.open };
   }
 
-  /** The extended public key at `path`, asked without a screen on the device. */
-  protected readXpub(connection: BitBoxConnection<P>, paired: P, path: string): Promise<string> {
+  /** The extended public key at `path`, asked without a screen on the device; `requireLive` as for a request of a send. */
+  protected readXpub(
+    connection: BitBoxConnection<P>,
+    paired: P,
+    path: string,
+    requireLive?: RequireLive,
+  ): Promise<string> {
     const xpubType = this.bitcoinNetwork === 'mainnet' ? 'xpub' : 'tpub';
-    return connection.run(() => paired.btcXpub(this.coin, path, xpubType, false));
+    return connection.run(() => paired.btcXpub(this.coin, path, xpubType, false), requireLive);
   }
 
   /** The PSBT the device signed, still to be verified; any other answer than a text is refused. */

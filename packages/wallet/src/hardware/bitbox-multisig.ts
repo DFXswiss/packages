@@ -4,8 +4,8 @@ import { BITCOIN_BIP32_VERSIONS, multisigAccountPath } from '../derivation/bitco
 import { checkNetwork } from '../derivation/keyring';
 import type { MultisigKey, MultisigWallet } from '../multisig/multisig-wallet';
 import { MULTISIG_THRESHOLD } from '../multisig/multisig-wallet';
-import type { MultisigSignContext } from '../signing/multisig-psbt';
-import { signerMultisigPsbt } from '../signing/multisig-psbt';
+import type { MultisigSignContext, RequireLive } from '../signing/multisig-psbt';
+import { requestedMultisigPsbt } from '../signing/multisig-psbt';
 import type { MultisigKeyProof, MultisigSigner } from '../signing/multisig-signer';
 import { multisigProofAddress } from '../signing/multisig-signer';
 import type { BitBoxConnection } from './bitbox-connection';
@@ -58,6 +58,9 @@ const FINGERPRINT = /^[0-9a-f]{8}$/;
  * The device has to hold the wallet before it shows an address or signs a payment: {@link register} asks it and has the
  * user confirm the threshold and the three keys there, once per device. Every method with a wallet first finds the key of
  * the device in it; a device that is none of the three is `hardware-account-mismatch`.
+ *
+ * One method can take several requests to the device. Each is made only while the connection is open and, in a
+ * `MultisigSend`, while the send goes on (`requireLive`).
  */
 export class BitBox02MultisigSigner
   extends BitBox02Device<MultisigPairedBitBoxLike, MultisigKey>
@@ -89,8 +92,8 @@ export class BitBox02MultisigSigner
    * The key of `wallet` the connected device holds: the one with its master fingerprint, when the device has that key at
    * the path the wallet names. Undefined when the device is none of the three. Asks the device without a screen.
    */
-  async multisigKey(wallet: MultisigWallet): Promise<MultisigKey | undefined> {
-    return (await this.find(wallet))?.key;
+  async multisigKey(wallet: MultisigWallet, requireLive?: RequireLive): Promise<MultisigKey | undefined> {
+    return (await this.find(wallet, requireLive))?.key;
   }
 
   /**
@@ -98,8 +101,8 @@ export class BitBox02MultisigSigner
    * the user confirms (`hardware-cancelled` when they refuse). A device that holds it already, under any name, asks
    * nothing.
    */
-  async register(wallet: MultisigWallet): Promise<void> {
-    await this.registered(await this.member(wallet), wallet);
+  async register(wallet: MultisigWallet, requireLive?: RequireLive): Promise<void> {
+    await this.registered(await this.member(wallet, requireLive), wallet, requireLive);
   }
 
   /**
@@ -121,14 +124,16 @@ export class BitBox02MultisigSigner
 
   /**
    * Has the device sign a payment of a wallet it holds ({@link register}); it shows the recipient, the amount and the fee.
-   * The device gets a PSBT built anew here from what was checked, and its answer is still to be verified, as
-   * `MultisigSend` does it.
+   * The device gets a PSBT built anew here from what was checked, never one that is another payment than the `summary` of
+   * the context (`prepare-mismatch`). Its answer is still to be verified, as `MultisigSend` does it.
    */
-  async signPsbt(psbtBase64: string, { wallet }: MultisigSignContext): Promise<string> {
-    const { psbt } = signerMultisigPsbt(wallet, psbtBase64);
-    const { connection, paired, key, config } = await this.member(wallet);
-    const signed = await connection.run(() =>
-      paired.btcSignPSBT(this.coin, psbt, { scriptConfig: config, keypath: key.path }, 'default'),
+  async signPsbt(psbtBase64: string, context: MultisigSignContext): Promise<string> {
+    const { wallet, requireLive } = context;
+    const psbt = requestedMultisigPsbt(psbtBase64, context);
+    const { connection, paired, key, config } = await this.member(wallet, requireLive);
+    const signed = await connection.run(
+      () => paired.btcSignPSBT(this.coin, psbt, { scriptConfig: config, keypath: key.path }, 'default'),
+      requireLive,
     );
     return this.signedPsbt(signed);
   }
@@ -146,15 +151,25 @@ export class BitBox02MultisigSigner
     return { fingerprint: member.key.fingerprint, signature };
   }
 
-  private async registered({ connection, paired, key, config }: Member, wallet: MultisigWallet): Promise<void> {
-    const known = await connection.run(() => paired.btcIsScriptConfigRegistered(this.coin, config, key.path));
+  private async registered(
+    { connection, paired, key, config }: Member,
+    wallet: MultisigWallet,
+    requireLive?: RequireLive,
+  ): Promise<void> {
+    const known = await connection.run(
+      () => paired.btcIsScriptConfigRegistered(this.coin, config, key.path),
+      requireLive,
+    );
     if (known === true) return;
     const name = `DFX Multisig ${wallet.checksum}`;
-    await connection.run(() => paired.btcRegisterScriptConfig(this.coin, config, key.path, 'autoXpubTpub', name));
+    await connection.run(
+      () => paired.btcRegisterScriptConfig(this.coin, config, key.path, 'autoXpubTpub', name),
+      requireLive,
+    );
   }
 
-  private async member(wallet: MultisigWallet): Promise<Member> {
-    const member = await this.find(wallet);
+  private async member(wallet: MultisigWallet, requireLive?: RequireLive): Promise<Member> {
+    const member = await this.find(wallet, requireLive);
     if (!member) {
       throw new HardwareWalletError(
         'hardware-account-mismatch',
@@ -165,14 +180,14 @@ export class BitBox02MultisigSigner
     return member;
   }
 
-  private async find(wallet: MultisigWallet): Promise<Member | undefined> {
+  private async find(wallet: MultisigWallet, requireLive?: RequireLive): Promise<Member | undefined> {
     const { connection, paired, read: own } = this.require();
     if (wallet.network !== this.bitcoinNetwork) return undefined;
     const position = wallet.keys.findIndex(({ fingerprint }) => fingerprint === own.fingerprint);
     if (position < 0) return undefined;
     const key = wallet.keys[position];
     // A fingerprint is no proof of a key: the device has to have the very key at the path.
-    const xpub = key.path === own.path ? own.xpub : await this.readXpub(connection, paired, key.path);
+    const xpub = key.path === own.path ? own.xpub : await this.readXpub(connection, paired, key.path, requireLive);
     if (xpub !== key.xpub) return undefined;
     const xpubs = wallet.keys.map((each) => each.xpub);
     const multisig = { threshold: MULTISIG_THRESHOLD, xpubs, ourXpubIndex: position, scriptType: 'p2wsh' as const };

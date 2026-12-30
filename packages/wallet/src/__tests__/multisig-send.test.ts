@@ -1,5 +1,6 @@
 import type { WalletSubmitConfirmation, WalletUltraPrepare } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
+import { Transaction } from '@scure/btc-signer';
 import {
   KeyRingMultisigSigner,
   MultisigConfirmationError,
@@ -484,7 +485,7 @@ describe('combine', () => {
     expect(ultraCombine).toHaveBeenCalledTimes(1);
   });
 
-  it('answers the prepared transaction with a count of signatures, or ends the send', async () => {
+  it('answers the prepared transaction with the signatures counted here, or ends the send', async () => {
     const other = multisigPrepare({ amount: 49_999 }).psbt;
     const { psbt } = PREPARE;
     for (const [answer, code] of [
@@ -493,10 +494,19 @@ describe('combine', () => {
       [{ psbt, signatures: 1, complete: false }, 'combine-mismatch'],
       [{ psbt, signatures: [], complete: false }, 'combine-mismatch'],
       [{ psbt, signatures: [1, 'x'], complete: false }, 'combine-mismatch'],
+      [{ psbt, signatures: [999], complete: true }, 'combine-mismatch'],
+      [{ psbt, signatures: [1], complete: false }, 'combine-mismatch'],
+      [{ psbt, signatures: [1, 1, 1], complete: false }, 'combine-mismatch'],
+      [{ psbt, signatures: [1, 0], complete: false }, 'combine-mismatch'],
+      [{ psbt, signatures: [2, 2], complete: false }, 'combine-mismatch'],
+      [{ psbt, signatures: [1, 1], complete: true }, 'combine-mismatch'],
+      [{ psbt, signatures: [1, 1] }, 'combine-mismatch'],
     ] as const) {
-      const { pay, ultraCombine, released } = setup();
+      const { pay, ultraCombine, released, progress } = setup();
       ultraCombine.mockResolvedValue(answer as never);
       expect((await pay()).error).toMatchObject({ code });
+      // Nothing of the answer reached the code that asks for the next signer.
+      expect(progress).toEqual([{ signatures: 0, signedBy: [] }]);
       expect(released()).toEqual([]);
     }
   });
@@ -512,11 +522,52 @@ describe('combine', () => {
     expect(ultraSubmit).not.toHaveBeenCalled();
   });
 
-  it('tells the lowest count of the inputs', async () => {
-    const { pay, ultraCombine, progress } = setup();
-    ultraCombine.mockResolvedValueOnce({ psbt: PREPARE.psbt, signatures: [1, 0], complete: false });
-    await pay();
-    expect(progress[1].signatures).toBe(0);
+  it('has to count the second signature on every input', async () => {
+    const { pay, ultraCombine, ultraSubmit } = setup();
+    const answer = ultraCombine.getMockImplementation() as (...args: unknown[]) => Promise<object>;
+    ultraCombine.mockImplementation((async (...args: unknown[]) => {
+      const counted = (await answer(...args)) as { complete: boolean };
+      return counted.complete ? { ...counted, signatures: [2, 1] } : counted;
+    }) as never);
+    expect((await pay()).error).toMatchObject({ code: 'combine-mismatch' });
+    expect(ultraSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('what wallet-api names besides the payment', () => {
+  it('reaches no callback when it says something else', async () => {
+    const { pay, a } = setup({}, { ...PREPARE, changeAddress: PARAMS.destination });
+    const confirm = jest.fn(() => true);
+    expect((await pay(PARAMS, confirm)).error).toMatchObject({ code: 'prepare-mismatch' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(a.signPsbt).not.toHaveBeenCalled();
+  });
+
+  it('does not change the id of a submitted payment', async () => {
+    const { pay, ultraSubmit } = setup();
+    ultraSubmit.mockResolvedValueOnce({ txid, prepareId: 'other', status: 'queued', alreadySubmitted: false });
+    expect((await pay()).value).toMatchObject({ txid, prepareId: ID, status: 'queued' });
+  });
+});
+
+describe('the key of the open wallet', () => {
+  it.each(['end', 'cancel'] as const)('signs nothing after an %s, first or second', async (act) => {
+    for (const before of [0, 1]) {
+      const { promise, resolve } = pending<boolean>();
+      const beforeSign: jest.Mock = jest.fn(async () => (beforeSign.mock.calls.length > before ? promise : true));
+      const { pay, send, queue } = setup({ beforeSign });
+      queue.splice(before, 2 - before, new KeyRingMultisigSigner(ring()));
+      const paying = pay();
+      while (beforeSign.mock.calls.length <= before) await turn();
+      const signs = jest.spyOn(Transaction.prototype, 'signIdx');
+      if (act === 'end') send.end();
+      else await send.cancel(ID);
+      resolve(true);
+      expect((await paying).error).toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
+      for (let i = 0; i < 5; i++) await turn();
+      expect(signs).not.toHaveBeenCalled();
+      signs.mockRestore();
+    }
   });
 });
 
@@ -593,6 +644,28 @@ describe('the second confirmation', () => {
       expect(released()).toEqual([ID]);
     },
   );
+});
+
+describe('a payment wallet-api refuses for its missing confirmation, without a gate here', () => {
+  it.each(['TransactionConfirmationRequired', 'TransactionConfirmationInvalid'])('is released: %s', async (code) => {
+    const { pay, ultraSubmit, released } = setup();
+    ultraSubmit.mockRejectedValueOnce(refusal(code));
+    const { error } = await pay();
+    expect(error).toBeInstanceOf(MultisigSubmitError);
+    expect(error).toMatchObject({ code: 'submit-refused', message: `${code} said.` });
+    expect(released()).toEqual([ID]);
+  });
+
+  it('is kept after a lost answer, and after every other refusal', async () => {
+    const lost = setup();
+    lost.ultraSubmit.mockRejectedValueOnce(LOST()).mockRejectedValueOnce(refusal('TransactionConfirmationRequired'));
+    expect((await lost.pay()).error).toMatchObject({ code: 'submit-unknown' });
+    expect(lost.released()).toEqual([]);
+    const other = setup();
+    other.ultraSubmit.mockRejectedValueOnce(refusal('BroadcastFailed', 502));
+    expect((await other.pay()).error).toMatchObject({ code: 'submit-refused' });
+    expect(other.released()).toEqual([]);
+  });
 });
 
 describe('confirmAndSubmit', () => {

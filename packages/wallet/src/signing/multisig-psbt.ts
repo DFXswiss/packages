@@ -41,12 +41,21 @@ export interface MultisigPsbtSummary {
   fee: bigint;
 }
 
+/**
+ * Throws once the send a request belongs to was ended or its payment given up, with the reason. A signer that waits for
+ * anything during a request asks it right before each further thing it does (a request to its device, a signature).
+ */
+export type RequireLive = () => void;
+
 /** What a signer of a multisig payment gets besides the PSBT; all of it was checked on this device before. */
 export interface MultisigSignContext {
   wallet: MultisigWallet;
   /** The key of the wallet that is to sign, as the signer named it. */
   key: MultisigKey;
+  /** What the PSBT spends and pays. The signers of this package refuse a PSBT that is another payment. */
   summary: MultisigPsbtSummary;
+  /** Given by `MultisigSend`; without it nobody ends the request but the signer itself. */
+  requireLive?: RequireLive;
 }
 
 /** The signatures of one key of the wallet, one per input in input order; each was verified. */
@@ -166,6 +175,37 @@ export function signerMultisigPsbt(
 ): { psbt: string; summary: MultisigPsbtSummary } {
   const request = base64.encode(rebuilt(wallet, parsePsbt(psbt)).toPSBT(0));
   return { psbt: request, summary: describeMultisigPsbt(wallet, request) };
+}
+
+/** The values of a summary in one text. */
+function paymentText({ network, inputs, outputs, fee }: MultisigPsbtSummary): string {
+  return JSON.stringify([
+    network,
+    inputs.map(({ txid, vout, amount, chain, index, script }) => [txid, vout, `${amount}`, chain, index, script]),
+    outputs.map(({ address, script, amount, change, changeIndex }) => [
+      address,
+      script,
+      `${amount}`,
+      change,
+      changeIndex,
+    ]),
+    `${fee}`,
+  ]);
+}
+
+/**
+ * {@link signerMultisigPsbt} for a signer that was told what it signs: a PSBT that is another payment than the `summary`
+ * of its context is `prepare-mismatch`, and so is a context without one.
+ */
+export function requestedMultisigPsbt(
+  psbt: string | Uint8Array,
+  { wallet, summary }: Pick<MultisigSignContext, 'wallet' | 'summary'>,
+): string {
+  const request = signerMultisigPsbt(wallet, psbt);
+  if (!summary || paymentText(summary) !== paymentText(request.summary)) {
+    throw new WalletError('prepare-mismatch', 'The PSBT is another payment than the one to sign');
+  }
+  return request.psbt;
 }
 
 /** `signatures`: written into the inputs. `slim`: without the previous transactions, which no signature needs any more. */
@@ -316,7 +356,8 @@ export function walletKeyOf(keys: KeyRing, wallet: MultisigWallet): MultisigKey 
 /**
  * Signs every input of a PSBT of `wallet` with the key of the open wallet (SIGHASH_ALL), after the checks of
  * {@link describeMultisigPsbt}. Answers the PSBT with the ring's partial signatures. A wallet that does not hold the key
- * of the ring is `multisig-wallet-key-missing`.
+ * of the ring is `multisig-wallet-key-missing`. It signs whatever the PSBT pays: the caller has checked before that this
+ * is the payment the user confirmed (`verifyMultisigPrepare`; `KeyRingMultisigSigner` compares it with the summary).
  */
 export function signMultisigPsbt(keys: KeyRing, wallet: MultisigWallet, psbt: string | Uint8Array): string {
   walletKeyOf(keys, wallet);

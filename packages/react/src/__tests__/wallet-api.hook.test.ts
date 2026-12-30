@@ -15,7 +15,8 @@ jest.mock('../contexts/fiat.context', () => ({ useFiatContext: () => ({ currenci
 
 import { useBuy } from '../hooks/buy.hook';
 import { useSell } from '../hooks/sell.hook';
-import { useWalletApi } from '../hooks/wallet-api.hook';
+// Through the package root, so that a missing export fails these tests (CONTRIBUTING.md).
+import { useWalletApi } from '../index';
 import type {
   WalletDescriptorWalletRequest,
   WalletEmailLoginRequest,

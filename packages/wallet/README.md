@@ -2467,17 +2467,27 @@ await send.send({ wallet: view, destination, amount }, confirm, nextSigner);
   else `multisig-not-supported`.
 - **Checks.** Before any key signs, `verifyMultisigPrepare` proves the payment on this device: recipient and amount as asked
   for, change only at an unused change address the view lists, every input the wallet's own with its previous transaction,
-  the fee within the rate, the transaction id. Each signer gets a PSBT built anew from that, and only its verified
-  signatures are used.
+  the fee within the rate, the transaction id, and that the amounts and the change address wallet-api names say the same.
+  Each signer gets a PSBT built anew from that, and only its verified signatures are used. wallet-api's `combine` has to
+  count the same signatures as this device (`combine-mismatch`); `progress` tells the ones verified here.
 - **Signers.** `signers(progress)` answers one signer after the other; `progress` names the signatures so far and why the last
   one gave none (`multisig-signer-unknown`, `multisig-already-signed`, or its own error). A failure before the first
   signature ends the send and releases the payment. After it only `cancel(prepareId)` gives the payment up; the account view
   lists it under `prepared`.
+- **A signer called directly.** `signPsbt(psbt, context)` of `KeyRingMultisigSigner` and `BitBox02MultisigSigner` signs only
+  the payment of `context.summary`: another PSBT, or a context without a summary, is `prepare-mismatch`. The summary has to
+  be the answer of `verifyMultisigPrepare` for the payment the user confirmed; `describeMultisigPsbt` alone says what a
+  PSBT pays, not that anybody asked for it. The function `signMultisigPsbt` compares nothing.
+- **A signer of your own.** `multisigKey`, `register` and `signPsbt` (in its context) get `requireLive`. It throws once the
+  payment was ended or cancelled: call it right before each request to the device that follows a wait, and before signing.
 - **Confirmation.** `confirmTransaction` runs once before the first signer, and once more when it expired meanwhile or
   wallet-api refuses it. Declined then, that is a `MultisigConfirmationError` with `prepared` and `signed` for
-  `confirmAndSubmit`. The same flow serves a PRF, a password and an e-mail session: the session only decides what
+  `confirmAndSubmit`. A payment wallet-api refuses for good because its confirmation is missing or refused is released,
+  also without `confirmTransaction`; after a lost answer nothing is. The same flow serves a PRF, a password and an e-mail session: the session only decides what
   `confirmTransaction` asks. A failed submit is a `MultisigSubmitError`, as `BitcoinSubmitError`.
-- **Ending.** `end()` and `cancel()` as for `BitcoinSend`; `cancel` ends a multisig payment at once.
+- **Ending.** `end()` and `cancel()` as for `BitcoinSend`; `cancel` ends a multisig payment at once. After either no signer of this
+  package starts a further request to its device or signs; a prompt the device already shows stays there, and its answer is
+  dropped.
 
 ### Platform support
 

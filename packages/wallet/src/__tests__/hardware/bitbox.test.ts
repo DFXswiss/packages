@@ -273,6 +273,29 @@ describe('BitBox02Signer', () => {
     );
   });
 
+  // `BitcoinSend` asks its guard in the tick it calls the signer: with the one request in that tick too, no end and no
+  // cancel fits in between.
+  it('makes its only request for a payment, an address and a proof in the tick of the call', async () => {
+    const fake = fakeBitBox();
+    const bitbox = signer(fake);
+    const account = await bitbox.connect();
+    const { psbt } = prepareAnswer();
+    const requests = () =>
+      Object.entries(fake.paired).flatMap(([name, call]) => ((call as jest.Mock).mock.calls.length ? [name] : []));
+    const message = `DFX Web Wallet key proof ${account.descriptor().split('#')[1]} ${'0f'.repeat(16)}`;
+    for (const [name, call] of [
+      ['btcSignPSBT', () => bitbox.signPsbt(psbt, signContext(psbt))],
+      ['btcAddress', () => bitbox.showAddress(0, 0)],
+      ['btcSignMessage', () => bitbox.signKeyProof(message)],
+    ] as const) {
+      jest.clearAllMocks();
+      const running = call();
+      expect(requests()).toEqual([name]);
+      await running;
+      expect(requests()).toEqual([name]);
+    }
+  });
+
   it('refuses to sign before connecting, for another account, or without a PSBT in the answer', async () => {
     const fake = fakeBitBox();
     const bitbox = signer(fake);

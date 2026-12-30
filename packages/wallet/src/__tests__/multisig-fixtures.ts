@@ -128,8 +128,8 @@ export function signedBy(fingerprint: Fingerprint, psbt: string): string {
     const [, { path }] = origins.find(
       ([, origin]) => origin.fingerprint === parseInt(fingerprint, 16),
     ) as (typeof origins)[0];
-    const [chain, index] = path.slice(-2);
-    tx.signIdx(privateKeyOf(fingerprint, `m/48'/1'/0'/2'/${chain}/${index}`), i, [SigHash.ALL]);
+    const steps = path.map((step) => (step >= 2 ** 31 ? `${step - 2 ** 31}'` : `${step}`));
+    tx.signIdx(privateKeyOf(fingerprint, ['m', ...steps].join('/')), i, [SigHash.ALL]);
   }
   return base64.encode(tx.toPSBT(0));
 }
@@ -137,8 +137,11 @@ export function signedBy(fingerprint: Fingerprint, psbt: string): string {
 /** A signer with the key of one seed, whose calls are recorded. */
 export function fakeSigner(fingerprint: Fingerprint) {
   const signer = {
-    multisigKey: jest.fn(async (_wallet: MultisigWallet): Promise<MultisigKey | undefined> => keyOf(fingerprint)),
-    register: jest.fn(async (_wallet: MultisigWallet): Promise<void> => undefined),
+    multisigKey: jest.fn(
+      async (..._args: Parameters<MultisigSigner['multisigKey']>): Promise<MultisigKey | undefined> =>
+        keyOf(fingerprint),
+    ),
+    register: jest.fn(async (_wallet: MultisigWallet, _requireLive?: () => void): Promise<void> => undefined),
     signPsbt: jest.fn(async (psbt: string, _context: MultisigSignContext) => signedBy(fingerprint, psbt)),
   };
   return signer satisfies MultisigSigner;

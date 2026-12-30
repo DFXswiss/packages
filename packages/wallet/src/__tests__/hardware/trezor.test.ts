@@ -311,6 +311,29 @@ describe('TrezorSigner', () => {
     expect(fake.connect.signTransaction.mock.calls[1]).toEqual(fake.connect.signTransaction.mock.calls[0]);
   });
 
+  // As for the BitBox02: `BitcoinSend` asks its guard in the tick it calls the signer.
+  it('makes its only request for a payment and an address in the tick of the call', async () => {
+    const fake = fakeConnect();
+    const trezor = signer(fake);
+    await trezor.connect();
+    const { psbt } = prepareAnswer();
+    fake.connect.signTransaction.mockImplementation(() =>
+      ok({ signatures: connectSignatures(psbt), serializedTx: '' }),
+    );
+    const requests = () =>
+      Object.entries(fake.connect).flatMap(([name, call]) => (call.mock.calls.length ? [name] : []));
+    for (const [name, call] of [
+      ['signTransaction', () => trezor.signPsbt(psbt, signContext(psbt))],
+      ['getAddress', () => trezor.showAddress(0, 0)],
+    ] as const) {
+      jest.clearAllMocks();
+      const running = call();
+      expect(requests()).toEqual([name]);
+      await running;
+      expect(requests()).toEqual([name]);
+    }
+  });
+
   it('refuses to sign before connecting, for another account, or with invalid signatures', async () => {
     const fake = fakeConnect();
     const trezor = signer(fake);

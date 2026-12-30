@@ -49,6 +49,8 @@ describe('verifyMultisigPrepare', () => {
   it('takes everything there is less the fee for `max`', () => {
     const prepare = multisigPrepare({ changeIndex: null });
     expect(check(prepare, { amount: 'max' })).toMatchObject({ fee: 526n, outputs: [{ amount: 64_474n }] });
+    const named = { ...prepare, changeAddress: WALLET.address(1, 0).address };
+    expect(() => check(named, { amount: 'max' })).toThrow(mismatch('The change address differs from the reported one'));
     expect(() => check(PREPARE, { amount: 'max' })).toThrow(mismatch('A max payment must not have change'));
   });
 
@@ -75,6 +77,21 @@ describe('verifyMultisigPrepare', () => {
     ['the change named as recipient', output(1, { kind: 'destination' }), /^Output 1 is neither the destination nor/],
     ['another amount', { ...PREPARE, amount: 49_999 }, 'The amount differs from the reported one'],
     ['another change', { ...PREPARE, change: 1 }, 'The change differs from the reported one'],
+    [
+      'the recipient named as change address',
+      { ...PREPARE, changeAddress: DESTINATION },
+      'The change address differs from the reported one',
+    ],
+    [
+      'another own change address than the paid one',
+      { ...PREPARE, changeAddress: WALLET.address(1, 1).address },
+      'The change address differs from the reported one',
+    ],
+    [
+      'a change without its address',
+      { ...PREPARE, changeAddress: null },
+      'The change address differs from the reported one',
+    ],
     ['another fee', { ...PREPARE, fee: 611 }, 'The fee differs from the reported one'],
     [
       'an amount that was not asked for',

@@ -5,7 +5,6 @@ import type {
   WalletBitcoinSubmitResponse,
   WalletSubmitConfirmation,
   WalletTransactionConfirmation,
-  WalletUltraCombineResponse,
   WalletUltraPrepare,
   WalletUltraPrepareRequest,
   WalletUltraWallet,
@@ -102,7 +101,7 @@ export type MultisigSendResult = WalletBitcoinSubmitResponse & {
 
 /** Where a payment stands when {@link MultisigSigners} is asked for the next signer. */
 export interface MultisigSignProgress {
-  /** How many of the two signatures every input has, as wallet-api counted them: 0 before the first one. */
+  /** How many keys have signed every input, each signature verified on this device: 0 before the first one. */
   signatures: number;
   /** The master fingerprints of the keys that signed. */
   signedBy: string[];
@@ -182,8 +181,8 @@ const CHANGE_VSIZE = 8 + 1 + 34;
  * rules, which both take from the same code: who owns a prepared payment, what ends a send, and what may be said about it.
  *
  * No key signs before {@link verifyMultisigPrepare} accepted the payment. Every signer gets a PSBT built anew from the
- * checked one, and only its verified signatures are used. Each of them goes to wallet-api's `combine` in turn, whose count
- * the caller is told; what is submitted is built here.
+ * checked one, and only its verified signatures are used. Each of them goes to wallet-api's `combine` in turn, which has to
+ * count the same signatures as this device; what is submitted is built here.
  *
  * Until the first signature a payment that goes no further is released. After it nothing releases the payment but
  * {@link cancel} and wallet-api's refusal of its confirmation: a device that fails, `end()` and a declined second
@@ -338,7 +337,10 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
     const txid = preparedTxid(reported, psbt);
     const signed: MultisigSignatures[] = [];
     const signedBy = () => signed.map(({ key }) => key.fingerprint);
-    let combined: WalletUltraCombineResponse | undefined;
+    /** wallet-api's PSBT with the signatures so far. */
+    let combined: string | undefined;
+    /** For the signers: nothing new starts for a send that was ended, or whose payment was given up. */
+    const requireLive = () => this.start(run, 'step');
     let failure: { failure: unknown } | undefined;
     /**
      * One request to a signer, with its answer. Its failure ends the send before the first signature; after it there is no
@@ -355,11 +357,7 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       }
     };
     while (signed.length < MULTISIG_THRESHOLD) {
-      const progress = {
-        signatures: combined ? Math.min(...combined.signatures) : 0,
-        signedBy: signedBy(),
-        ...failure,
-      };
+      const progress = { signatures: signed.length, signedBy: signedBy(), ...failure };
       failure = undefined;
       const signer = await this.during(run, () => signers(progress));
       // Read once, as everything of the caller's: what the signer is asked with is what was looked at here.
@@ -368,7 +366,7 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
         throw this.notSent(run, 'send-cancelled', 'No further key signs the payment', '');
       }
       const holds = await asked(async () => {
-        const named = await multisigKey.call(signer, wallet);
+        const named = await multisigKey.call(signer, wallet, requireLive);
         // The wallet's own entry, whatever object the signer answered.
         return named && wallet.keys[wallet.position(named)];
       });
@@ -382,10 +380,10 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
         continue;
       }
       // A device that does not hold the wallet yet: the user confirms its keys there, before anything of the payment.
-      if (!(await asked(() => register?.call(signer, wallet)))) continue;
+      if (!(await asked(() => register?.call(signer, wallet, requireLive)))) continue;
       await this.checkSignable(run, this.options.beforeSign, payment);
       const request = signerMultisigPsbt(wallet, psbt);
-      const context = { wallet, key, summary: request.summary };
+      const context = { wallet, key, summary: request.summary, requireLive };
       // The last thing before the signer is asked, in the same tick.
       this.checkShown(run, prepared);
       const gave = await asked(async () =>
@@ -395,25 +393,28 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       signed.push(gave.answer);
       // From here on the payment carries a signature: nothing but a cancel gives it up.
       run.kept = true;
-      const psbts = [...(combined ? [combined.psbt] : []), signedMultisigPsbt(wallet, psbt, [gave.answer])];
-      combined = await this.combine(run, txid, psbts);
-    }
-    if (combined?.complete !== true) {
-      throw new WalletError('combine-mismatch', 'wallet-api does not count two signatures on every input');
+      const psbts = [...(combined ? [combined] : []), signedMultisigPsbt(wallet, psbt, [gave.answer])];
+      combined = await this.combine(run, txid, psbts, signed);
     }
     return { psbt: signedMultisigPsbt(wallet, psbt, signed), txid, signedBy: signedBy() };
   }
 
   /**
    * wallet-api's combine of the signed PSBTs, repeated like a submit when it has no answer: it stores nothing. Its answer
-   * must be the prepared transaction and count signatures; nothing of its PSBT is submitted.
+   * must be the prepared transaction (`txid-mismatch`) and count for every input exactly the `signed` keys, whose
+   * signatures were verified here (`combine-mismatch`). Answers its PSBT, which only the next combine gets.
    */
-  private async combine(run: MultisigSendRun, txid: string, psbts: string[]): Promise<WalletUltraCombineResponse> {
+  private async combine(
+    run: MultisigSendRun,
+    txid: string,
+    psbts: string[],
+    signed: readonly MultisigSignatures[],
+  ): Promise<string> {
     const { prepareId: preparedId, expiresAt } = run.facts as PaymentFacts;
     const { api, token } = this.options;
     const { ultraCombine } = api;
     for (let attempt = 0; ; attempt++) {
-      let answer: WalletUltraCombineResponse;
+      let answer: ReturnType<typeof combineAnswer>;
       try {
         answer = combineAnswer(
           await this.during(run, () =>
@@ -431,14 +432,19 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
         await this.during(run, () => new Promise((resolve) => setTimeout(resolve, wait)));
         continue;
       }
-      const { psbt, signatures } = answer;
+      const { psbt, signatures, complete } = answer;
       if (typeof psbt !== 'string' || bitcoinPsbtTxid(psbt) !== txid) {
         throw new WalletError('txid-mismatch', 'wallet-api combined another transaction than the prepared one');
       }
-      if (!Array.isArray(signatures) || signatures.length === 0 || !signatures.every(Number.isSafeInteger)) {
-        throw new WalletError('combine-mismatch', 'wallet-api answered no count of signatures');
+      const counted =
+        Array.isArray(signatures) &&
+        signatures.length === signed[0].signatures.length &&
+        signatures.every((count) => count === signed.length) &&
+        complete === (signed.length === MULTISIG_THRESHOLD);
+      if (!counted) {
+        throw new WalletError('combine-mismatch', 'wallet-api counts other signatures than this device verified');
       }
-      return answer;
+      return psbt;
     }
   }
 
@@ -499,6 +505,16 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
     return true;
   }
 
+  /** A payment both keys signed and nobody confirmed cannot be submitted as it is, with or without a gate here. */
+  protected releasesUnconfirmed(): boolean {
+    return true;
+  }
+
+  /** The payment is the submitted one, whatever id the answer names. */
+  protected acceptedAnswer(answer: WalletBitcoinSubmitResponse, prepareId: string): WalletBitcoinSubmitResponse {
+    return { ...answer, prepareId };
+  }
+
   protected forget(): void {
     // Nothing is kept of a payment beside its run.
   }
@@ -526,7 +542,8 @@ export interface MultisigPrepareExpectation {
  *   most the `fees()` rate of the chosen class, for the size estimated here ({@link estimateMultisigVsize}) with the
  *   tolerance of `verifyBitcoinPrepare`. Without a change output it may be higher by what a change of less than 330 sat
  *   would have held and its output would have cost;
- * - the transaction id is the prepared one.
+ * - the transaction id is the prepared one;
+ * - whatever else wallet-api names of the payment says the same (`changeAddress`, null without a change; `change`, `amount`).
  */
 export function verifyMultisigPrepare(
   wallet: MultisigWallet,
@@ -584,6 +601,8 @@ export function verifyMultisigPrepare(
     fail('The destination is a change address of this wallet');
   }
   if (paid.change !== toSats(prepare.change, 'change', true)) fail('The change differs from the reported one');
+  const change = summary.outputs.find((_, i) => prepare.outputs[i].kind === 'change');
+  if ((change?.address ?? null) !== prepare.changeAddress) fail('The change address differs from the reported one');
   if (summary.fee !== toSats(prepare.fee, 'fee', true)) fail('The fee differs from the reported one');
 
   checkFee(summary, prepare, expected, count.change > 0, fail);

@@ -1,9 +1,17 @@
 import { base64 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
+import { Transaction } from '@scure/btc-signer';
 import { multisigAccountPath, p2wpkhAddress } from '../derivation/bitcoin-keys';
 import { withPrivateKey } from '../derivation/keyring';
-import { KeyRing, KeyRingMultisigSigner, MultisigWallet, signMultisigKeyProof, verifyBitcoinMessage } from '../index';
-import type { BitcoinNetwork } from '../index';
+import {
+  describeMultisigPsbt,
+  KeyRing,
+  KeyRingMultisigSigner,
+  MultisigWallet,
+  signMultisigKeyProof,
+  verifyBitcoinMessage,
+} from '../index';
+import type { BitcoinNetwork, MultisigSignContext } from '../index';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
 import {
   coreDescriptor,
@@ -23,6 +31,12 @@ import type { Fingerprint } from './multisig-fixtures';
 
 const ringOf = (fingerprint: Fingerprint, bitcoinNetwork: BitcoinNetwork = 'regtest') =>
   KeyRing.fromMnemonic(WORDS[fingerprint], { bitcoinNetwork, env: 'loc' });
+/** What a signer gets with `psbt`, as `MultisigSend` gives it. */
+const contextOf = (psbt: string): MultisigSignContext => ({
+  wallet: WALLET,
+  key: keyOf(WALLET_KEY),
+  summary: describeMultisigPsbt(WALLET, psbt),
+});
 const code = (run: () => unknown) => {
   try {
     run();
@@ -96,7 +110,7 @@ describe('KeyRingMultisigSigner', () => {
     const signer = new KeyRingMultisigSigner(ringOf(WALLET_KEY));
     await expect(signer.multisigKey(WALLET)).resolves.toEqual(keyOf(WALLET_KEY));
     const { psbt } = multisigPrepare();
-    const signed = await signer.signPsbt(psbt, { wallet: WALLET } as never);
+    const signed = await signer.signPsbt(psbt, contextOf(psbt));
     // The signature is deterministic (RFC 6979): the independent signer of the same key gives the same one.
     expect(signaturesOf(signed)).toEqual(signaturesOf(signedBy(WALLET_KEY, psbt)));
     expect(signaturesOf(signed)).toHaveLength(2);
@@ -107,7 +121,7 @@ describe('KeyRingMultisigSigner', () => {
     // Bitcoin Core 29.2, `descriptorprocesspsbt` with the private key of the wallet in the descriptor. Core repeats a
     // signature until its R is low; the first one of both inputs is at this amount.
     const { psbt } = multisigPrepare({ amount: 50_001 });
-    const signed = await new KeyRingMultisigSigner(ringOf(WALLET_KEY)).signPsbt(psbt, { wallet: WALLET } as never);
+    const signed = await new KeyRingMultisigSigner(ringOf(WALLET_KEY)).signPsbt(psbt, contextOf(psbt));
     expect(signaturesOf(signed)).toEqual([
       '304402206392a4bb5a2d03da5c67cae9c69f3ddb130ea67329f6ea5e82e4245893124ca102202a53f0f105391b5548ed2ee2c86b197633e0ef64f525172d96cca5ff7381017c01',
       '304402207c10fd2ec47c399dcd2eaa8680d615bc97a61b9fb414b5b010251a6f1d713d6f022019291f5a97ac60119ff2009831738220ae945c2ef749097dfc7292c384a0439601',
@@ -132,6 +146,56 @@ describe('KeyRingMultisigSigner', () => {
         code: 'multisig-wallet-key-missing',
       });
     }
+  });
+
+  it('signs only the payment of its context', async () => {
+    const signer = new KeyRingMultisigSigner(ringOf(WALLET_KEY));
+    const asked = multisigPrepare().psbt;
+    const context = contextOf(asked);
+    // 10,000 sat with a fee of 50,000 and the change at 1/99, for a payment of 50,000 sat; each value on its own as well.
+    const others = [
+      { amount: 10_000, fee: 50_000, changeIndex: 99 },
+      { amount: 49_999 },
+      { fee: 613 },
+      { changeIndex: 99 },
+      { destination: WALLET.address(0, 9).address },
+    ].map((options) => multisigPrepare(options).psbt);
+    const signs = jest.spyOn(Transaction.prototype, 'signIdx');
+    const refused = { code: 'prepare-mismatch' };
+    for (const other of others) await expect(signer.signPsbt(other, context)).rejects.toMatchObject(refused);
+    const { summary } = context;
+    const [first, second] = summary.outputs;
+    for (const named of [
+      undefined,
+      { ...summary, network: 'testnet4' as const },
+      { ...summary, fee: 611n },
+      { ...summary, inputs: summary.inputs.slice(1) },
+      { ...summary, outputs: [{ ...first, address: second.address }, second] },
+      { ...summary, outputs: [first, { ...second, change: false }] },
+    ]) {
+      const forged = { ...context, summary: named } as MultisigSignContext;
+      await expect(signer.signPsbt(asked, forged)).rejects.toMatchObject(refused);
+    }
+    expect(signs).not.toHaveBeenCalled();
+    await expect(signer.signPsbt(asked, context)).resolves.toEqual(expect.any(String));
+    expect(signs).toHaveBeenCalledTimes(2);
+    signs.mockRestore();
+  });
+
+  it('signs nothing for a send that is over', async () => {
+    const { psbt } = multisigPrepare();
+    const signs = jest.spyOn(Transaction.prototype, 'signIdx');
+    const over = new Error('ended');
+    const requireLive = () => {
+      throw over;
+    };
+    const signer = new KeyRingMultisigSigner(ringOf(WALLET_KEY));
+    await expect(signer.signPsbt(psbt, { ...contextOf(psbt), requireLive })).rejects.toBe(over);
+    expect(signs).not.toHaveBeenCalled();
+    // While it goes on, the signature is there before anything else runs: no end and no cancel fits in between.
+    void signer.signPsbt(psbt, { ...contextOf(psbt), requireLive: () => undefined });
+    expect(signs).toHaveBeenCalledTimes(2);
+    signs.mockRestore();
   });
 
   it('has the shape every signer has', async () => {
