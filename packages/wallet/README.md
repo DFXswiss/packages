@@ -536,9 +536,11 @@ seed, and only as ciphertext (section "Imported seeds").
     and wallet-api ends a wait for such a change only when the change comes during the wait.
   - **Lost answers:** a read without an answer counts as lost after `SPARK_SEND_READ_TIMEOUT_MS` (30 s, longer than the
     wait). During a leaf swap and while following it is asked again after a second; during the preparation it ends the
-    call with its error. An answer lost while the page was hidden or offline is always asked again.
+    call with its error, except for a send the user cancelled, whose reads are asked again ("Cancel before the yes"). An
+    answer lost while the page was hidden or offline is always asked again.
   - **The deadlines hold:** a wait ends a second before `timeoutMs` or `followTimeoutMs` is over, and a read or a pause
-    still running then ends with it.
+    still running then ends with it. A cancelled send waits up to `SPARK_SEND_CANCEL_CLOSE_MS` instead of `timeoutMs`
+    ("Cancel before the yes").
   - **Offline** ends a waiting read, and nothing is read until the page is online again. **A hidden page** leaves the
     read running; when the page is shown again, a new read replaces it.
   - **The session stops** (`disconnect`, a new `connect`, a lock): a `send()` that waits for its preparation or its swap

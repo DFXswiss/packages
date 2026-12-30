@@ -259,8 +259,10 @@ export interface SparkWalletSendOptions {
    * The user's cancel before their yes: asked at every step of the send until `confirm` answers `true`, and never
    * after that. Once it answers `true`, `confirm` is not asked (or is answered `false` where it is asking), nothing
    * is confirmed or signed, and the send is closed as `user-declined` as soon as wallet-api has prepared it; the
-   * call ends with the code `spark-send-cancelled`. From the user's yes on it is no longer asked, so a send that is
-   * signed or may be signed is only followed.
+   * call ends with the code `spark-send-cancelled`. It ends with `spark-timeout` instead when the preparation runs out,
+   * with `spark-session-not-running` when the session stops before the send is prepared, with the error of a read that
+   * fails, and with the result of a send that turns out signed. From the user's yes on it is no longer asked, so a send
+   * that is signed or may be signed is only followed.
    */
   cancelled?: () => boolean;
 }

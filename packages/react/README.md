@@ -40,7 +40,7 @@ if (wallet.destination.status === 'ready' && wallet.destination.destination.fami
 }
 // wallet.sending: checking -> preparing -> confirming { prepared, passkeyRequired } -> [verifying] -> signing -> following -> done { result } | failed { code }
 confirmButton.onclick = () => wallet.confirmSend(); // in the click handler itself; or declineSend(), or renewSend() for a current package
-cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing or confirming: sending is idle at once
+cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing or confirming, before the first confirmSend(): sending is idle at once
 ```
 
 - **State:** `session`, `balance` (`syncedAt` is how fresh the sats are at wallet-api, `loadedAt` when this screen read
@@ -78,7 +78,9 @@ cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing o
   wallet-api has prepared it (wallet-api refuses only a prepared send), with its record on the device removed as for a
   declined send (it stays while another send of the same request id goes on with it). The end of the cancelled call never reaches `sending`; `sends` is read again then, so the send leaves
   `sends.open` once it is closed (one that could not be closed stays there, decline-only). From `confirmSend()` on, and
-  in every other stage, `cancelSend()` does nothing: a send that is signed or may be signed is only followed.
+  in every other stage, `cancelSend()` does nothing: a send that is signed or may be signed is only followed. When a
+  package is renewed after the yes and shown again, `sending` is `confirming` once more: `declineSend()` is the way out
+  there.
   `declineSend()` is unchanged: it answers the confirm step `false` and keeps `sending` on the send until the session
   closed it (`failed` with `spark-send-declined`). `resetSend()` still does nothing while a send is on its way.
   - **A new `send` while the cancelled one is still closing** has a state of its own. Only a send of the same payment
