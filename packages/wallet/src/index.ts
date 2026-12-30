@@ -132,6 +132,15 @@ export { checkEvmTransaction } from './evm/evm-check';
 export type { EvmTransactionSummary, PreparedEvmTransaction } from './evm/evm-check';
 export { signEvmTransaction } from './evm/evm-signer';
 export type { EvmSignRequest, SignedEvmTransaction } from './evm/evm-signer';
+// The device's own reading of a scanned EVM address or ERC-681 text (README "EVM destination").
+export { bindEvmDestination, EvmDestinationMismatchError, readEvmDestination } from './evm/evm-destination';
+export type {
+  EvmAddressDestination,
+  EvmDestination,
+  EvmDestinationAnswer,
+  EvmDestinationMismatch,
+  EvmPaymentDestination,
+} from './evm/evm-destination';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {

@@ -2488,20 +2488,24 @@ const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_00
   asset list; the file names the state of the list. A token that is not pinned is not signed.
 - **Allowed transactions.** A native transfer (no call data) and ERC-20 `transfer(address,uint256)` of a pinned token,
   each also as a speed-up, and a cancel. The device decodes the call data itself. The list is a constant of the package
-  (`src/evm/evm-calls.ts`); neither a server answer nor a caller adds to it. No exported function signs an arbitrary
-  hash, message, typed data or call data with an EVM key; the only message it signs is the DFX login text
-  (`LoginAutoSigner`).
+  (`src/evm/evm-calls.ts`); neither a server answer nor a caller adds to it. No function of the public API, which is
+  what the package root exports, signs an arbitrary hash, message, typed data or call data with an EVM key; the only
+  message it signs is the DFX login text (`LoginAutoSigner`). That is a rule for the use of the package, not a boundary
+  against other code in the same app: a deep import of `dist/*` reaches the internal functions.
 - **Speed up and cancel.** Of two transactions of a sender with the same nonce the network takes one. Both intents
   therefore name the nonce of the transaction they replace, and the device refuses every other one: a wrong server
   answer cannot turn a replacement into a second payment. `speedUp` has the fields and the checks of `transfer`; a
-  `transfer` that names a `replacedNonce` is refused (`evm-invalid-intent`). `cancel` accepts only a native transfer of
+  `transfer` that names a `replacedNonce` is refused (`evm-unexpected-field`). `cancel` accepts only a native transfer of
   zero from the sender to itself without call data. The app keeps the confirmed intent and `nonce` of the summary with
   every payment it signs and builds the replacement from them, never from a server answer: the package stores nothing
   and cannot tell what the first payment was. Whether the new fee is high enough for the network to take the
   replacement is not checked.
 - **Prepared fields.** Every number is `0x` and lower-case hex digits without leading zeros, `0x0` for zero. Addresses
   are lower case or carry the right EIP-55 checksum. `from` names the sender the nonce was read for. `accessList` is
-  absent or empty. Any other field is refused. Every field is read once.
+  absent or empty. The nonce is at most 2^64-2 (EIP-2681), and `data` has at most 1,028 bytes before it is decoded.
+  Any other field is refused, in the intent as well: a `cancel` with a `recipient`, for example, or a misspelt
+  `accountIndex`. Every field is read exactly once, from the given object itself: a getter, an inherited or a hidden
+  property counts like any other, and an object that answers differently later changes nothing.
 - **Fee.** Gas limit times `maxFeePerGas` (`gasPrice` of a legacy transaction) must not exceed `maxFee`. Optimism and
   Base charge the L1 data fee on top of it, outside the fields of the transaction: the device cannot bound that part,
   and the confirmed `maxFee` does not contain it.
@@ -2512,18 +2516,19 @@ const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_00
   does the ring of an opened imported seed: each is a `KeyRing`, whose EVM accounts are `m/44'/60'/0'/0/i`. An imported
   private key is a Bitcoin WIF key without a ring, and hardware wallets sign Bitcoin only.
 
-A refusal is a `WalletError` with one of these codes:
+A refusal is a `WalletError` with one of these codes; its message shows neither an unchecked value nor the name of an
+unknown field:
 
 | Code                         | Refused                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------- |
-| `evm-invalid-intent`         | an unknown action or asset, an invalid number, a payment of zero              |
+| `evm-invalid-intent`         | no intent, an unknown action or asset, an invalid number, a payment of zero   |
 | `evm-missing-replaced-nonce` | a `speedUp` or `cancel` that does not name the nonce it replaces              |
 | `evm-unsupported-chain`      | a chain id outside `EVM_NETWORKS`                                             |
 | `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                |
 | `evm-invalid-recipient`      | the zero address or a pinned token contract as recipient                      |
-| `evm-unsupported-type`       | every type but `0x0` and `0x2`, such as access list, blob and EIP-7702 ones   |
+| `evm-unsupported-type`       | no transaction, or a type other than `0x0` and `0x2` (access list, blob, …)   |
 | `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                    |
-| `evm-unexpected-field`       | a field the device does not know for this type                                |
+| `evm-unexpected-field`       | a field the device does not know for this action or transaction type          |
 | `evm-access-list`            | an access list that is not empty                                              |
 | `evm-wrong-chain`            | another chain id than the confirmed one                                       |
 | `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to |
@@ -2534,7 +2539,7 @@ A refusal is a `WalletError` with one of these codes:
 | `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                        |
 | `evm-priority-fee-too-high`  | `maxPriorityFeePerGas` above `maxFeePerGas`                                   |
 | `evm-fee-too-high`           | a possible fee above the confirmed maximum                                    |
-| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes                              |
+| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes, or longer than 1,028 bytes  |
 | `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                    |
 | `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                        |
 | `evm-wrong-contract`         | another contract than the confirmed token                                     |
@@ -2544,10 +2549,67 @@ A refusal is a `WalletError` with one of these codes:
 | `evm-unexpected-value`       | native coins on a token transfer                                              |
 | `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender  |
 | `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                  |
+| `evm-signature-invalid`      | a signature that names another sender than the confirmed one: no bytes leave  |
 
-A wiped ring fails with `keyring-wiped`, an invalid `accountIndex` with `invalid-derivation-path`. The signature is
-deterministic (RFC 6979) with a low s, and the signer recovers the sender from the signed bytes before it returns them
-(`evm-signature-invalid`). `scripts/evm/vectors.mjs` generates the test vectors with ethers and viem.
+A wiped ring fails with `keyring-wiped`. An `accountIndex` that is no number, `null` included, fails with
+`evm-invalid-intent`; a number that is no index below 2^31 fails with `invalid-derivation-path` when it is signed. The
+signature is deterministic (RFC 6979) with a low s, and the signer recovers the sender from the signed bytes before it
+returns them.
+`scripts/evm/vectors.mjs` generates the test vectors with ethers and viem.
+
+### EVM destination
+
+`readEvmDestination` reads a scanned, pasted or typed text on the device, without any connection. `bindEvmDestination`
+does the same and requires wallet-api's answer about the text (`POST /v1/wallet/destination`) to name the same
+recipient, chain, asset and amount. The app builds the payment from the result, never from the answer.
+
+```typescript
+import { bindEvmDestination, readEvmDestination } from '@dfx.swiss/wallet';
+
+readEvmDestination('0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359');
+// { kind: 'address', recipient: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359' }
+
+const text =
+  'ethereum:0xB58E61C3098d85632Df34EecfB899A1Ed80921cB@1/transfer?address=0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359&uint256=1.5e18';
+const destination = bindEvmDestination(text, {
+  kind: 'evmAddress',
+  family: 'evm',
+  normalized: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359',
+  network: 'Ethereum',
+  assetId: 'Ethereum:ZCHF',
+  amount: '1500000000000000000',
+});
+if (destination.kind === 'erc681') {
+  const { chainId, asset, recipient, amount } = destination; // a plain address has only the recipient
+}
+```
+
+- **Address.** `0x` and 40 hex digits, all lower or all upper case, or mixed case with a valid EIP-55 checksum. The
+  result has the EIP-55 spelling. A plain address names no chain, asset or amount.
+- **ERC-681.** `ethereum:[pay-]<address>[@<chain id>][?value=<wei>]` for the native coin, and
+  `ethereum:[pay-]<contract>[@<chain id>]/transfer?address=<recipient>[&uint256=<base units>]` for a pinned token.
+  Without a chain id it is Ethereum, as in wallet-api, and `chainNamed` is false. The example of the standard for ether
+  is refused, because its address has a wrong checksum.
+- **Amounts.** Whole base units, also in scientific notation (`2.014e18`) whose exponent covers the decimals. The amount
+  is a suggestion of whoever wrote the text: the user confirms it.
+- **Gas.** `gas`, `gasLimit` and `gasPrice` must be numbers and are not used; `ignored` names those that were there.
+- **Characters.** Anything outside the standard is refused before the text is taken apart, also in an ignored parameter.
+  That includes a raw `#`: what stands after it is no part of the payment.
+
+| Code                        | Refused                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `evm-invalid-destination`   | neither an address nor ERC-681, a foreign character, or more than 2,048 characters   |
+| `evm-destination-name`      | a target that is no hex address, such as an ENS name: the device resolves none       |
+| `evm-destination-function`  | another function than `transfer`                                                     |
+| `evm-destination-parameter` | an unknown, repeated or incomplete one, bad gas, `transfer` without `address` first  |
+| `evm-destination-amount`    | an amount that is negative, no whole number of base units, or 2^256 and more         |
+| `evm-destination-mismatch`  | an answer about something else; `mismatch` of `EvmDestinationMismatchError` names it |
+| `evm-invalid-address`       | an address of another length or with a wrong checksum                                |
+| `evm-invalid-recipient`     | the zero address, or a pinned token contract on the chain of the payment             |
+| `evm-unsupported-chain`     | a chain id outside `EVM_NETWORKS`                                                    |
+| `evm-contract-not-pinned`   | a token that is not pinned on that chain                                             |
+
+`scripts/evm/destinations.mjs` generates the test vectors with eth-url-parser.
 
 ## Hardware wallets
 
