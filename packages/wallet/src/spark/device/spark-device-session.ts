@@ -1961,7 +1961,13 @@ export class SparkDeviceSession implements SparkWalletSession {
             }
           }
           if (this.now() >= until) throw new WalletError('spark-timeout', 'The send was not prepared in time');
-          const next = await waiting.next(row);
+          // The one read after a cancel during a wait answers at once: wallet-api holds a long poll on an unchanged send
+          // for the whole wait, which would delay the refusal of a prepared send.
+          const next = await waiting.next(row, readAgain).catch((error: unknown) => {
+            // A cancel that came during a read that failed still ends the call cancelled: its send is closed.
+            cancelling();
+            throw error;
+          });
           // One read only: when it does not return, the row keeps the status it was answered with.
           readAgain = false;
           endIfStopped();

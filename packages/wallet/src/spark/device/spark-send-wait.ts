@@ -56,8 +56,9 @@ export class SparkSendWait {
   /**
    * The next answer about the send `known`, unchecked; `undefined` when there is none and the caller goes on: the time
    * is over, the wait was stopped, the page is offline or was shown again, or a lost answer is to be asked again.
+   * `atOnce`: the read asks for no wait, so it answers the send as it is now.
    */
-  async next(known: WalletSparkSend): Promise<{ answer: WalletSparkSend } | undefined> {
+  async next(known: WalletSparkSend, atOnce = false): Promise<{ answer: WalletSparkSend } | undefined> {
     const { now, deadline, environment } = this.options;
     if (this.pause) {
       this.pause = false;
@@ -72,7 +73,8 @@ export class SparkSendWait {
     if (left <= 0) return undefined;
     // The package that follows a leaf swap keeps the status `prepared`, and wallet-api ends a wait for such a change only
     // when it comes during the wait. One stored before the read would be held for the whole wait, so the wait is short.
-    const longest = known.status === 'prepared' && !known.package ? 1 : SPARK_SEND_WAIT_SECONDS;
+    const short = known.status === 'prepared' && !known.package ? 1 : SPARK_SEND_WAIT_SECONDS;
+    const longest = atOnce ? 0 : short;
     // The wait ends a second before the deadline, so its answer still arrives in time.
     const waitSeconds = Math.max(0, Math.min(longest, Math.floor(left / 1_000) - 1));
     const end = await this.read({ waitSeconds, knownStatus: known.status }, left);
