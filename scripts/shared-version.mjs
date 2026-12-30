@@ -114,7 +114,6 @@ async function published(name) {
         headers: { accept: 'application/json', 'cache-control': 'no-cache' },
         signal: AbortSignal.timeout(10_000),
       });
-      if (answer.status === 404) return [];
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
       const { versions = {}, time = {} } = await answer.json();
       return [...Object.keys(versions), ...Object.keys(time)];
@@ -140,7 +139,8 @@ async function takenVersions() {
 // missing, and an old version published after a newer one would take the dist-tag back.
 function resume() {
   const branch = git('symbolic-ref', '--short', 'HEAD');
-  git('fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  // without the tags: the recount after a stable release counts without the beta tags that publish.yaml just dropped
+  git('fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
   const [tip, ...parents] = git('rev-list', '--parents', '-n', '1', `origin/${branch}`).split(' ');
   if (parents.length !== 1 || parents[0] !== git('rev-parse', 'HEAD')) return;
   if (git('log', '-1', '--format=%s', tip) !== 'Publish') return;

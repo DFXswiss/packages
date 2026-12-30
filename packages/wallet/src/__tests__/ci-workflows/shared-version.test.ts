@@ -35,32 +35,37 @@ const OTHERS = { waystone: '0.2.0-beta.4', 'bip322-multisig': '0.2.2-beta.0', 'r
 const full = (name: string) => `@dfx.swiss/${name}`;
 const shared = (version: string) => ({ core: version, react: version, wallet: version });
 
-// npm: a file of name -> versions; the word "down" in place of it: no answer, and no wait of a second before a retry
+// npm: a file of name -> versions, 404 for another name; no wait of a second before a retry
 const FAKE_FETCH = `import { readFileSync } from 'node:fs';
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 1000 ? 0 : ms, ...args);
 globalThis.fetch = async (url) => {
-  const text = readFileSync(process.env.FAKE_NPM, 'utf8');
-  if (text === 'down') throw new Error('offline');
   const name = decodeURIComponent(url.replace(/^https:\\/\\/registry\\.npmjs\\.org\\//, ''));
-  const versions = JSON.parse(text)[name];
+  const versions = JSON.parse(readFileSync(process.env.FAKE_NPM, 'utf8'))[name];
   if (!versions) return new Response('{}', { status: 404 });
   return Response.json({ time: Object.fromEntries(versions.map((v) => [v, ''])) });
 };
 `;
-// PUBLISH_LIMIT: fail after so many packages
+// Knows only the two commands of publish.yaml and moves the dist-tag of each. PUBLISH_LIMIT: fail after so many packages
 const FAKE_NPX = `#!${process.execPath}
 const { readFileSync, readdirSync, writeFileSync } = require('fs');
 const args = process.argv.slice(2).join(' ');
-if (!args.startsWith('lerna publish from-package --yes')) throw new Error('unexpected npx ' + args);
+const tag = {
+  'lerna publish from-package --yes --dist-tag beta': 'beta',
+  'lerna publish from-package --yes': 'latest',
+}[args];
+if (!tag) throw new Error('unexpected npx ' + args);
 const npm = JSON.parse(readFileSync(process.env.FAKE_NPM, 'utf8'));
+const tags = JSON.parse(readFileSync(process.env.FAKE_NPM + '.tags', 'utf8'));
 let left = Number(process.env.PUBLISH_LIMIT || 99);
 for (const dir of readdirSync('packages')) {
   const { name, version } = JSON.parse(readFileSync('packages/' + dir + '/package.json', 'utf8'));
   if (npm[name]?.includes(version)) continue;
   if (left-- === 0) process.exit(1);
   npm[name] = [...(npm[name] ?? []), version];
+  tags[name] = { ...tags[name], [tag]: version };
   writeFileSync(process.env.FAKE_NPM, JSON.stringify(npm));
+  writeFileSync(process.env.FAKE_NPM + '.tags', JSON.stringify(tags));
 }
 `;
 
@@ -87,6 +92,8 @@ function run(command: string, args: string[], env: Record<string, string> = {}, 
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_COMMITTER_NAME: 'Test',
       GIT_COMMITTER_EMAIL: 'test@example.com',
+      // one time for every commit: no result may depend on which of two branches has the newer commit
+      GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
       ...env,
     },
   });
@@ -103,6 +110,7 @@ const read = (file: string) => readFileSync(join(repo, file), 'utf8');
 const write = (file: string, content: unknown) =>
   writeFileSync(join(repo, file), typeof content === 'string' ? content : `${JSON.stringify(content, null, 2)}\n`);
 const published = () => JSON.parse(readFileSync(npm, 'utf8')) as Record<string, string[]>;
+const distTags = () => JSON.parse(readFileSync(`${npm}.tags`, 'utf8')) as Record<string, Record<string, string>>;
 const versions = (ref = 'HEAD') =>
   Object.fromEntries(
     Object.keys(PACKAGES).map((name) => [
@@ -119,7 +127,8 @@ function step(name: string, env: Record<string, string> = {}) {
 const beta = (env?: Record<string, string>) => step('Version and publish (beta)', env);
 const stable = (env?: Record<string, string>) => step('Version and publish (stable)', env);
 
-// Writes the versions as a release would: manifests, ranges, lock file, commit and tags; npm has them.
+// Writes the versions as a release would: manifests, ranges, lock file, commit and tags; npm has them, under beta or
+// latest, and before the first stable version of a test 1.1.0 is latest.
 function release(all: Record<string, string>) {
   const entries = Object.entries(PACKAGES).map(([name, dependencies]) => ({
     name,
@@ -146,13 +155,16 @@ function release(all: Record<string, string>) {
   });
   git('add', '.');
   git('commit', '--quiet', '-m', 'Publish');
-  const have = published();
+  const [have, tags] = [published(), distTags()];
   for (const { manifest } of entries) {
+    const distTag = manifest.version.includes('-') ? 'beta' : 'latest';
+    tags[manifest.name] = { latest: '1.1.0', ...tags[manifest.name], [distTag]: manifest.version };
     const tag = `${manifest.name}@${manifest.version}`;
     if (git('tag', '--list', tag) === '') git('tag', tag, '-m', tag);
     have[manifest.name] = [...(have[manifest.name] ?? []), manifest.version];
   }
   writeFileSync(npm, JSON.stringify(have));
+  writeFileSync(`${npm}.tags`, JSON.stringify(tags));
 }
 
 // A commit on develop that changes one package, pushed.
@@ -190,6 +202,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'shared-version-'));
   npm = join(dir, 'npm.json');
   writeFileSync(npm, '{}');
+  writeFileSync(`${npm}.tags`, '{}');
   writeFileSync(join(dir, 'fetch.mjs'), FAKE_FETCH);
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'npx'), FAKE_NPX, { mode: 0o755 });
@@ -235,6 +248,7 @@ describe('the beta release', () => {
     git('checkout', '--quiet', '-B', 'develop', pushed);
     expect(beta().code).toBe(0);
     expect([missing(), git('rev-parse', 'HEAD'), git('rev-parse', 'origin/develop')]).toEqual([[], release, release]);
+    for (const name of GROUP) expect(distTags()[name]).toEqual({ latest: '1.1.0', beta: '2.0.0-beta.31' });
   });
 
   // a change in react alone and in core alone: the test of the largest bump below
@@ -257,10 +271,11 @@ describe('the beta release', () => {
     expectReleased('develop', '2.0.0-beta.33');
 
     // the re-run of an older push: develop moved on, so its version is not published over the newer one
-    const [npmBefore, head] = [published(), git('rev-parse', 'HEAD')];
+    const state = () => [published(), distTags(), git('rev-parse', 'origin/develop')];
+    const before = state();
     git('checkout', '--quiet', '-B', 'develop', `${full('core')}@2.0.0-beta.32~1`);
     expect(beta().code).toBe(0);
-    expect([published(), git('rev-parse', 'origin/develop')]).toEqual([npmBefore, head]);
+    expect(state()).toEqual(before);
   });
 
   it('gives all three the largest bump after a stable release, and never a tag or an npm version again', () => {
@@ -297,7 +312,10 @@ describe('the stable release', () => {
     git('checkout', '--quiet', '-B', 'main', dispatched);
     const again = stable();
     expect([again.code, git('rev-parse', 'origin/main', 'origin/develop')]).toEqual([0, heads]);
-    for (const name of GROUP) expect(published()[name]).toContain('2.0.0');
+    for (const name of GROUP) {
+      expect(published()[name]).toContain('2.0.0');
+      expect(distTags()[name]).toEqual({ latest: '2.0.0', beta: '2.0.0-beta.32' });
+    }
   });
 
   it('keeps one version on develop when its betas are above the new stable version', () => {
@@ -337,9 +355,11 @@ require('fs').writeFileSync(file, JSON.stringify({ ...require(file), version: '9
     expect([pushed(), git('rev-parse', 'HEAD')]).toEqual([before, head]);
 
     git('reset', '--quiet', '--hard');
-    writeFileSync(npm, 'down');
-    const down = beta();
-    expect([down.code, down.output]).toEqual([1, expect.stringContaining('npm did not answer for')]);
+    // every member is on npm, so a 404 is no answer either
+    writeFileSync(npm, JSON.stringify({ ...published(), [full('wallet')]: undefined }));
+    const unknown = beta();
+    const reason = `npm did not answer for ${full('wallet')}, so no version is taken: HTTP 404`;
+    expect([unknown.code, unknown.output]).toEqual([1, expect.stringContaining(reason)]);
     expect([pushed(), git('rev-parse', 'HEAD')]).toEqual([before, head]);
   });
 
