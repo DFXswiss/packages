@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.35](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.34...@dfx.swiss/wallet@2.0.0-beta.35) (2026-12-30)
+
+### Features
+
+- **wallet:** check and sign the dEUROFrankencoin contract calls ([2b9dbaa](https://github.com/DFXswiss/packages/commit/2b9dbaacde894ceabbeb2bcc57b7d10bca288515))
+
 # [2.0.0-beta.34](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.33...@dfx.swiss/wallet@2.0.0-beta.34) (2026-12-30)
 
 ### Bug Fixes
