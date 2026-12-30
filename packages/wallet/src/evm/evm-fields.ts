@@ -8,8 +8,8 @@ export const UINT256_LIMIT = 1n << 256n;
 
 /**
  * The longest call data that is decoded at all, checked before the text is searched or copied: a selector and 32
- * argument words. The longest allowed call has 2 words; the rest is room for later entries of `EVM_CALLS`, each of
- * which still fixes its exact length.
+ * argument words. No allowed call is nearly that long; the rest is room for later entries of `EVM_CALLS`, each of which
+ * still fixes its exact length.
  */
 export const MAX_CALL_DATA_BYTES = 4 + 32 * 32;
 

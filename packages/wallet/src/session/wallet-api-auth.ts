@@ -1,6 +1,7 @@
 import type {
   WalletAddress,
   WalletApi,
+  WalletAuthenticateBeginResponse,
   WalletChainId,
   WalletCredential,
   WalletEvmConfirmationBeginResponse,
@@ -618,7 +619,7 @@ export class WalletApiAuth {
 
   /** The ceremony of a payment confirmation whose begin was checked. */
   private async paymentAssertion(
-    options: WalletEvmConfirmationBeginResponse,
+    options: WalletAuthenticateBeginResponse & { expiresAt?: string },
     pinned: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     const response = await this.stepUpAssertion(options, pinned, true);

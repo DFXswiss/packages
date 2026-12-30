@@ -8,6 +8,7 @@ import {
   findEvmToken,
   KeyRing,
   PreparedEvmTransaction,
+  readEvmDestination,
   signEvmTransaction,
   WalletError,
 } from '../index';
@@ -344,6 +345,7 @@ describe('a call that is not what the user confirmed', () => {
     ['save at V2', 'evm-unknown-call', WITHDRAW_V2, {}, { data: data('save(uint192)', PAID) }],
     ['adjust at V2', 'evm-unknown-call', WITHDRAW_V2, {}, { data: data('adjust(uint192)', PAID) }],
     ['refresh at V2', 'evm-unknown-call', COLLECT_V2, {}, { data: data('refreshMyBalance()') }],
+    ['claim at V2', 'evm-unknown-call', WITHDRAW_V2, {}, { data: data('claimInterest(address)', SELF) }],
     // The shape of the transaction.
     ['native coins on invest', 'evm-unexpected-value', INVEST, {}, { value: '0x1' }],
     ['native coins on an approval', 'evm-unexpected-value', APPROVE_SAVE, {}, { value: '0x1' }],
@@ -446,5 +448,56 @@ describe('a call that is not what the user confirmed', () => {
         expect.objectContaining({ code: 'evm-unknown-call' }),
       );
     }
+  });
+});
+
+describe('an ordinary payment to a contract of the exchange or of savings', () => {
+  const { chainId, from, accountIndex, maxFee } = request(SAVE).vector.intent;
+  const payment = { action: 'transfer', chainId, from, accountIndex, maxFee, amount: PAID };
+  /** The intent and the matching transaction, so that nothing but the recipient can be refused. */
+  const pay = (asset: 'native' | { token: string }, recipient: string) => {
+    const transaction =
+      asset === 'native'
+        ? { to: recipient, value: `0x${PAID.toString(16)}`, data: '0x' }
+        : { to: asset.token, value: '0x0', data: data('transfer(address,uint256)', recipient, PAID) };
+    const { prepared } = request(SAVE, {}, transaction);
+    return { intent: { ...payment, asset, recipient } as EvmIntent, prepared };
+  };
+
+  it.each([
+    ['ZCHF', ZCHF],
+    ['FPS', FPS],
+    ['WFPS', WFPS],
+    ['dEURO', DEURO],
+    ['savings V2', SAVINGS_V2],
+    ['savings V3', SAVINGS_V3],
+  ])('is refused: %s', (_name, recipient) => {
+    const refused = expect.objectContaining({ code: 'evm-invalid-recipient' });
+    for (const asset of ['native', { token: DEURO }] as const) {
+      const { intent, prepared } = pay(asset, recipient);
+      expect(() => checkEvmTransaction(intent, prepared)).toThrow(refused);
+      expect(() => signEvmTransaction(keys, { intent, prepared })).toThrow(refused);
+      const speedUp = { ...intent, action: 'speedUp', replacedNonce: 12n } as EvmIntent;
+      expect(() => checkEvmTransaction(speedUp, prepared)).toThrow(refused);
+      const lowerCase = pay(asset, recipient.toLowerCase());
+      expect(() => checkEvmTransaction(lowerCase.intent, lowerCase.prepared)).toThrow(refused);
+      // The simulated Ethereum has the same contracts.
+      const onSimulated = { ...intent, chainId: 900_000_001 } as EvmIntent;
+      const transaction = { ...prepared, chainId: `0x${(900_000_001).toString(16)}` };
+      expect(() => checkEvmTransaction(onSimulated, transaction, { env: 'dev' })).toThrow(refused);
+    }
+    expect(() => readEvmDestination(`ethereum:${recipient}?value=1`, { env: 'dev' })).toThrow(refused);
+    expect(() => readEvmDestination(`ethereum:${recipient}?value=1`)).toThrow(refused);
+    expect(() => readEvmDestination(`ethereum:${DEURO}/transfer?address=${recipient}`)).toThrow(refused);
+  });
+
+  it('is signed to any other address, and to the same address on another chain', () => {
+    for (const asset of ['native', { token: DEURO }] as const) {
+      const { intent, prepared } = pay(asset, OTHER);
+      expect(checkEvmTransaction(intent, prepared).recipient).toBe(OTHER);
+    }
+    const { intent, prepared } = pay('native', SAVINGS_V3);
+    const onPolygon = { ...intent, chainId: 137 } as EvmIntent;
+    expect(checkEvmTransaction(onPolygon, { ...prepared, chainId: '0x89' }).recipient).toBe(SAVINGS_V3);
   });
 });
