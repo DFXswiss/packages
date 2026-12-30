@@ -3,7 +3,12 @@ import type { BitcoinNetwork, SparkNetwork, WalletEnv } from '../../config/envir
 import { bitcoinOutputScript } from '../../signing/bitcoin-psbt';
 import { bytesToHex } from '../../util/bytes';
 import { WalletError } from '../../util/errors';
-import { readSparkLnurlTarget, sparkLnurlDirectHost, sparkLnurlServerHost } from './spark-lnurl-check';
+import {
+  isSparkOpenCryptoPayUrl,
+  readSparkLnurlTarget,
+  sparkLnurlDirectHost,
+  sparkLnurlServerHost,
+} from './spark-lnurl-check';
 import { parseSparkDestination, type SparkDestination } from './spark-send-check';
 
 /**
@@ -197,15 +202,21 @@ function sameAmount(answered: unknown, expected: number | undefined): boolean {
   return answered === expected;
 }
 
-/** An OpenCryptoPay link that only Bitcoin on-chain can pay (`family` `bitcoin`): a link of the DFX API, nothing else. */
-function bitcoinOnlyLink(read: SparkScannedLightning, answer: WalletDestination): boolean {
-  const link = read.kind === 'lnurlPay' && read.resolver === 'service';
-  return link && answer.openCryptoPay === true && answer.family === 'bitcoin';
-}
-
-/** wallet-api's answer names exactly this Lightning or Spark destination, with the amount `uriAmount` of a URI. */
-function bindLightning(read: SparkScannedLightning, answer: WalletDestination, uriAmount: number | undefined): void {
-  if ((answer.family !== 'spark' && !bitcoinOnlyLink(read, answer)) || answer.kind !== read.kind) fail('kind');
+/**
+ * wallet-api's answer names exactly this Lightning or Spark destination, with the amount `uriAmount` of a URI. Only what
+ * the device reads as an OpenCryptoPay link may be marked as one, and only such a link may be one Bitcoin on-chain alone
+ * pays (`family` `bitcoin`).
+ */
+function bindLightning(
+  read: SparkScannedLightning,
+  answer: WalletDestination,
+  uriAmount: number | undefined,
+  env: WalletEnv,
+): void {
+  const link = read.kind === 'lnurlPay' && isSparkOpenCryptoPayUrl(new URL(read.url), env);
+  if (answer.openCryptoPay && !link) fail('kind');
+  const bitcoinOnly = answer.openCryptoPay === true && answer.family === 'bitcoin';
+  if ((answer.family !== 'spark' && !bitcoinOnly) || answer.kind !== read.kind) fail('kind');
   if (read.kind === 'bolt11') {
     if (answer.normalized !== read.invoice) fail('destination');
     const own = read.amountSats;
@@ -230,7 +241,7 @@ function bindLightning(read: SparkScannedLightning, answer: WalletDestination, u
 }
 
 function bindBitcoin(read: SparkScannedBitcoin, answer: WalletDestination, uriAmount: number | undefined): void {
-  if (answer.family !== 'bitcoin') fail('kind');
+  if (answer.family !== 'bitcoin' || answer.openCryptoPay) fail('kind');
   const script = (address: string) => bytesToHex(bitcoinOutputScript(address, read.network));
   let answered: string;
   try {
@@ -247,8 +258,9 @@ function bindBitcoin(read: SparkScannedBitcoin, answer: WalletDestination, uriAm
  * ({@link readSparkScannedDestination}) and requires the answer to name exactly what it read: the same kind, the same
  * invoice, Spark address or pay request (and Lightning address), the same Bitcoin address (by its output script), the
  * amount of the invoice or of the BIP-21 URI and no other, and for an LNURL the `resolver` the device's host rules
- * give. Of a BIP-21 URI the answer may name the address or the readable `lightning` value, nothing else. Returns what
- * is paid, as the device read it. Throws {@link SparkDestinationMismatchError}: the payment is not offered.
+ * give. `openCryptoPay` is taken only for a link the device reads as one itself. Of a BIP-21 URI the answer may name the
+ * address or the readable `lightning` value, nothing else. Returns what is paid, as the device read it. Throws
+ * {@link SparkDestinationMismatchError}: the payment is not offered.
  */
 export function bindSparkScannedDestination(
   text: string,
@@ -258,7 +270,7 @@ export function bindSparkScannedDestination(
   const read = readSparkScannedDestination(text, options);
   if (read.kind !== 'bip21') {
     if (read.kind === 'bitcoinAddress') bindBitcoin(read, answer, undefined);
-    else bindLightning(read, answer, undefined);
+    else bindLightning(read, answer, undefined, options.env);
     return { read, paid: read };
   }
   const uri = read.amountSats === undefined ? {} : { uriAmountSats: read.amountSats };
@@ -268,7 +280,7 @@ export function bindSparkScannedDestination(
     return { read, paid: read.address, ...uri };
   }
   if (!read.lightning) fail('kind');
-  bindLightning(read.lightning, answer, read.amountSats);
+  bindLightning(read.lightning, answer, read.amountSats, options.env);
   return { read, paid: read.lightning, ...uri };
 }
 

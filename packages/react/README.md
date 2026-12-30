@@ -148,4 +148,7 @@ clientRequestId })` takes the same send up again, `followSend(sendId)` follows a
 - **Shared state:** `SparkWalletContextProvider` (props: `session` and the options) calls the hook once;
   `useSparkWalletContext()` reads it below. `SparkWalletStore` is the same state without React.
 - **wallet-api calls:** `useWalletApi(sessionToken)` has `checkDestination(request)` (`POST wallet/destination`, switch
-  `destinationCheck` of `getConfig().features`) and `renewSparkSend(id)`.
+  `destinationCheck` of `getConfig().features`) and `renewSparkSend(id)`. The payments of an OpenCryptoPay link (switch
+  `openCryptoPay`) are `createOpenCryptoPayPayment`, `getOpenCryptoPayPayment`, `renewOpenCryptoPayPayment`,
+  `selectOpenCryptoPayMethod`, `prepareOpenCryptoPayPayment`, `submitOpenCryptoPayPayment`,
+  `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`.

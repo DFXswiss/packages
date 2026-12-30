@@ -1,16 +1,17 @@
 import type {
   WalletApi,
+  WalletBitcoinBlockchain,
   WalletBitcoinCancelPrepare,
-  WalletBitcoinSubmitResponse,
   WalletOpenCryptoPayBitcoin,
   WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
   WalletOpenCryptoPayPrepareRequest,
   WalletOpenCryptoPaySubmitResponse,
 } from '@dfx.swiss/core';
 import { WalletError } from '../util/errors';
 import type { BitcoinPaymentParams, BitcoinSendParams } from './bitcoin-send';
-import { FEE_RATE_STEPS_PER_SAT, toSats } from './bitcoin-send';
-import { addressList } from './bitcoin-send-input';
+import { FEE_RATE_STEPS_PER_SAT, MAX_PREPARE_FEE_RATE, toSats } from './bitcoin-send';
+import { addressList, detached } from './bitcoin-send-input';
 
 // An OpenCryptoPay payment on Bitcoin on-chain (wallet-api feature `openCryptoPay`; README, "OpenCryptoPay on Bitcoin").
 // Only two calls differ from every other Bitcoin payment: the prepare and the submit, which go to the routes of the
@@ -25,43 +26,65 @@ export type OpenCryptoPaySendOptions = Pick<BitcoinSendParams, 'addresses' | 'ch
 export type OpenCryptoPayRecoveryOptions = Pick<BitcoinSendParams, 'changeAddress'> &
   Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb'>;
 
+function notReady(message: string): WalletError {
+  return new WalletError('open-crypto-pay-not-ready', message);
+}
+
+function mismatch(message: string): WalletError {
+  return new WalletError('open-crypto-pay-mismatch', message);
+}
+
 function bitcoinOf(payment: WalletOpenCryptoPayPayment): WalletOpenCryptoPayBitcoin {
-  if (!payment.bitcoin) {
-    throw new WalletError('open-crypto-pay-not-ready', 'This payment has no Bitcoin on-chain part');
-  }
+  if (!payment.bitcoin) throw notReady('This payment has no Bitcoin on-chain part');
   return payment.bitcoin;
 }
 
 /**
+ * The provider's minimum as a fee rate of wallet-api, rounded up to 0.1 sat/vB as wallet-api does. Refused when it is no
+ * rate wallet-api prepares with: it would raise the fee bound of the device without a limit, or remove it.
+ */
+function minimumRate({ minFeeRateSatPerVb: minimum }: WalletOpenCryptoPayBitcoin): number {
+  if (!(Number.isFinite(minimum) && minimum >= 0 && minimum <= MAX_PREPARE_FEE_RATE)) {
+    throw mismatch('The payment names no valid minimum fee rate');
+  }
+  return Math.ceil(minimum * FEE_RATE_STEPS_PER_SAT - 1e-9) / FEE_RATE_STEPS_PER_SAT;
+}
+
+/**
+ * What a new transaction for `payment` pays, and until when. Only a payment nothing was submitted for may get one: an
+ * answer that says `ready` next to a transaction or an unknown outcome contradicts itself, and paying it could pay twice.
+ */
+function payable(payment: WalletOpenCryptoPayPayment): { address: string; amount: bigint; quoteEnd: string } {
+  const bitcoin = bitcoinOf(payment);
+  if (payment.status !== 'ready') throw notReady(`The payment is ${payment.status}`);
+  if (bitcoin.outcomeUnknown !== false || bitcoin.txid !== null) {
+    throw notReady('A transaction of this payment was submitted already');
+  }
+  const quoteEnd = payment.quote?.expiresAt;
+  if (typeof quoteEnd !== 'string' || !Number.isFinite(Date.parse(quoteEnd))) {
+    throw notReady('The payment has no valid quote');
+  }
+  const chosen = payment.methods.find(({ id }) => id === payment.selectedMethodId);
+  const amount = toSats(bitcoin.amountSats, 'amount');
+  if (chosen?.family !== 'bitcoin' || toSats(chosen.amount, 'amount') !== amount) {
+    throw mismatch('The payment does not ask for the amount of the chosen method');
+  }
+  minimumRate(bitcoin);
+  return { address: bitcoin.address, amount, quoteEnd };
+}
+
+/**
  * What `BitcoinSend.send` takes to pay `payment`: its address and its amount, which the device then requires of the
- * transaction it signs. Refused (`open-crypto-pay-not-ready`) unless the payment is `ready` on Bitcoin, and
- * (`open-crypto-pay-mismatch`) when its amount is not the one of the method the user chose.
+ * transaction it signs. Refused (`open-crypto-pay-not-ready`) unless the payment is `ready` on Bitcoin with a valid quote
+ * and nothing was submitted for it, and (`open-crypto-pay-mismatch`) when its amount is not the one of the method the
+ * user chose or its minimum fee rate is none.
  */
 export function openCryptoPaySendParams(
   payment: WalletOpenCryptoPayPayment,
   options: OpenCryptoPaySendOptions,
 ): BitcoinSendParams {
-  const { address, amountSats } = bitcoinOf(payment);
-  if (payment.status !== 'ready') {
-    throw new WalletError('open-crypto-pay-not-ready', `The payment is ${payment.status}`);
-  }
-  const chosen = payment.methods.find(({ id }) => id === payment.selectedMethodId);
-  const amount = toSats(amountSats, 'amount');
-  if (chosen?.family !== 'bitcoin' || toSats(chosen.amount, 'amount') !== amount) {
-    throw new WalletError('open-crypto-pay-mismatch', 'The payment does not ask for the amount of the chosen method');
-  }
+  const { address, amount } = payable(payment);
   return { ...options, destination: address, amount };
-}
-
-/** The provider's minimum as a fee rate of wallet-api: a multiple of 0.1 sat/vB, never below the minimum. */
-function minimumRate({ minFeeRateSatPerVb }: WalletOpenCryptoPayBitcoin): number {
-  return Math.ceil(minFeeRateSatPerVb * FEE_RATE_STEPS_PER_SAT - 1e-6) / FEE_RATE_STEPS_PER_SAT;
-}
-
-/** The payment's answer in the words of a Bitcoin submit; it is on the network once the provider took it. */
-function submitted(answer: WalletOpenCryptoPaySubmitResponse): WalletBitcoinSubmitResponse {
-  const status = answer.status === 'confirmed' ? 'confirmed' : answer.status === 'accepted' ? 'broadcast' : 'queued';
-  return { ...answer, status };
 }
 
 /** The fee rate of a request: the entered one, or the chosen class. */
@@ -69,9 +92,23 @@ function rateOf({ feeRate, feeRateSatPerVb }: Pick<BitcoinPaymentParams, 'feeRat
   return feeRateSatPerVb === undefined ? { feeRate } : { feeRateSatPerVb };
 }
 
-/** `api` whose Bitcoin submit is `submit`, a route of the payment. */
+/** wallet-api's prepared transaction, read once. One that names another payment is released and never shown or signed. */
+async function preparedFor(
+  id: string,
+  given: WalletOpenCryptoPayPrepare,
+  release: (prepareId: string) => Promise<void>,
+): Promise<WalletOpenCryptoPayPrepare> {
+  const answer = { ...given };
+  if (answer.paymentId === id) return answer;
+  // The refusal is the error, also when the release fails: wallet-api ends the prepared transaction by itself.
+  await release(answer.prepareId).catch(() => undefined);
+  throw mismatch('wallet-api prepared a transaction of another payment');
+}
+
+/** `api` whose Bitcoin submit is `submit`, a route of the payment `id`. */
 function submittingTo(
   api: WalletApi,
+  id: string,
   submit: (
     request: Parameters<WalletApi['openCryptoPaySubmit']>[1],
     token?: string,
@@ -83,36 +120,54 @@ function submittingTo(
     if (transactionHex === undefined) {
       throw new WalletError('open-crypto-pay-outcome', 'Read the payment for its outcome');
     }
-    return submitted(await submit({ prepareId, transactionHex, ...(confirmation ? { confirmation } : {}) }, token));
+    const answer = {
+      ...(await submit({ prepareId, transactionHex, ...(confirmation ? { confirmation } : {}) }, token)),
+    };
+    // `BitcoinSend` takes an error that is no answer of wallet-api as a lost answer: the outcome is unknown.
+    if (answer.paymentId !== id || answer.prepareId !== prepareId) {
+      throw mismatch('wallet-api answered the submit of another payment');
+    }
+    return answer;
   };
   return own;
 }
 
 /**
- * `api` for the `BitcoinSend` that pays `payment` (`send`). Its prepare and submit are the ones of the payment; every
- * other call is `api`'s, the confirmation and the release of a prepared payment included.
+ * `api` for the `BitcoinSend` that pays `payment` (`send`), as the payment is now. Its prepare and submit are the ones of
+ * the payment; every other call is `api`'s, the confirmation and the release of a prepared payment included.
  *
+ * - A prepare is refused under the conditions of {@link openCryptoPaySendParams}, and (`open-crypto-pay-mismatch`) for a
+ *   destination or an amount that is not the payment's. A signed transaction is submitted again whatever the payment says.
+ * - The prepared transaction expires with the quote at the latest, so the device signs nothing after the quote's end.
+ * - An answer of another payment is refused before the review (`open-crypto-pay-mismatch`); as the answer of a submit it
+ *   leaves the outcome unknown (`submit-unknown`).
  * - `fees()` answers no class rate below the provider's minimum, which wallet-api prepares with then: the device bounds
  *   the fee by that rate and the user sees it.
  * - `outcome()` is refused (`open-crypto-pay-outcome`): read the payment instead, its `status` says how it ended. A
  *   payment that is still signed on this device is submitted again.
  * - A device account is refused (`invalid-options`): the routes take addresses, no wallet of the list.
  */
-export function openCryptoPaySendApi(api: WalletApi, payment: WalletOpenCryptoPayPayment): WalletApi {
+export function openCryptoPaySendApi(api: WalletApi, given: WalletOpenCryptoPayPayment): WalletApi {
+  const payment = detached(given);
   const { id } = payment;
-  const minimum = minimumRate(bitcoinOf(payment));
-  const own = submittingTo(api, (request, token) => api.openCryptoPaySubmit(id, request, token));
+  const bitcoin = bitcoinOf(payment);
+  const own = submittingTo(api, id, (request, token) => api.openCryptoPaySubmit(id, request, token));
 
   own.bitcoinFees = async (blockchain, token) => {
+    const minimum = minimumRate(bitcoin);
     const fees = await api.bitcoinFees(blockchain, token);
     const { fast, normal, slow } = fees.rates;
     const atLeast = (rate: number) => Math.max(rate, minimum);
     return { ...fees, rates: { ...fees.rates, fast: atLeast(fast), normal: atLeast(normal), slow: atLeast(slow) } };
   };
 
-  own.bitcoinPrepare = async (_blockchain, request, token) => {
+  own.bitcoinPrepare = async (blockchain, request, token) => {
     if (!('addresses' in request)) {
       throw new WalletError('invalid-options', 'An OpenCryptoPay payment is made from addresses');
+    }
+    const { address, amount, quoteEnd } = payable(payment);
+    if (request.destination !== address || String(request.amount) !== String(amount)) {
+      throw mismatch('The payment asks for another address or amount');
     }
     const { addresses, changeAddress, includeUnconfirmed } = request;
     const pay: WalletOpenCryptoPayPrepareRequest = {
@@ -121,7 +176,12 @@ export function openCryptoPaySendApi(api: WalletApi, payment: WalletOpenCryptoPa
       ...(includeUnconfirmed === undefined ? {} : { includeUnconfirmed }),
       ...rateOf(request),
     };
-    return api.openCryptoPayPrepare(id, pay, token);
+    const prepared = await preparedFor(id, await api.openCryptoPayPrepare(id, pay, token), (prepareId) =>
+      api.bitcoinCancelPrepare(blockchain, prepareId, token),
+    );
+    // An expiry that is no date stays: `BitcoinSend` signs nothing with it.
+    const outlives = Date.parse(prepared.expiresAt) > Date.parse(quoteEnd);
+    return outlives ? { ...prepared, expiresAt: quoteEnd } : prepared;
   };
 
   return own;
@@ -131,7 +191,8 @@ export function openCryptoPaySendApi(api: WalletApi, payment: WalletOpenCryptoPa
  * `api` for the `BitcoinSend` that takes the coins of `payment` back once its outcome stays unknown, with
  * `cancelPayment(payment.bitcoin.txid, confirm)`: a recovery replaces the payment, so wallet-api prices it as a
  * cancellation and the device checks it as one (`verifyBitcoinCancelPrepare`): one output, to `changeAddress`, with
- * every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never submitted.
+ * every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never submitted; an answer of
+ * another payment is refused as for {@link openCryptoPaySendApi}.
  *
  * Its fee can be above the requested rate, up to what replacing the payment asks for. While wallet-api does not name the
  * payment's fee, `originalFee` is the most it can be, all its coins: the caller caps the fee of the recovery itself, as
@@ -144,12 +205,19 @@ export function openCryptoPayRecoveryApi(
 ): WalletApi {
   const { id } = payment;
   const { txid, amountSats } = bitcoinOf(payment);
-  if (txid === null) throw new WalletError('open-crypto-pay-not-ready', 'This payment was not submitted');
+  if (txid === null) throw notReady('This payment was not submitted');
   const { changeAddress } = options;
-  const own = submittingTo(api, (request, token) => api.openCryptoPayRecoverSubmit(id, request, token));
+  const own = submittingTo(api, id, (request, token) => api.openCryptoPayRecoverSubmit(id, request, token));
 
-  own.bitcoinPrepareCancel = async (_blockchain, _txid, token): Promise<WalletBitcoinCancelPrepare> => {
-    const answer = await api.openCryptoPayRecoverPrepare(id, { changeAddress, ...rateOf(options) }, token);
+  own.bitcoinPrepareCancel = async (
+    blockchain: WalletBitcoinBlockchain,
+    _txid,
+    token,
+  ): Promise<WalletBitcoinCancelPrepare> => {
+    const request = { changeAddress, ...rateOf(options) };
+    const answer = await preparedFor(id, await api.openCryptoPayRecoverPrepare(id, request, token), (prepareId) =>
+      api.bitcoinCancelPrepare(blockchain, prepareId, token),
+    );
     const { amount, originalFee = answer.totalInput, originalTransaction, ...prepared } = answer;
     return {
       ...prepared,

@@ -4261,14 +4261,12 @@ export type WalletOpenCryptoPaySubmitRequest = { prepareId: string; confirmation
   | { psbt: string; transactionHex?: never }
 );
 
-/** Answer of a submit (202): the transaction is stored, not paid yet. {@link WalletOpenCryptoPayPayment} says how it ends. */
-export interface WalletOpenCryptoPaySubmitResponse {
+/**
+ * Answer of a submit (202): the answer of a Bitcoin submit with its `status` (`queued`, `broadcast` or `confirmed`), which
+ * is the one of the transaction. {@link WalletOpenCryptoPayPayment} says how the payment ends.
+ */
+export interface WalletOpenCryptoPaySubmitResponse extends WalletBitcoinSubmitResponse {
   paymentId: string;
-  prepareId: string;
-  txid: string;
-  status: WalletOpenCryptoPayStatus | string;
-  alreadySubmitted: boolean;
-  historyId?: WalletHistoryId;
 }
 
 /** The lookup of a send and its offer as they were when the send was made ({@link WalletSparkSend}). */

@@ -98,9 +98,12 @@ describe('the payments of an OpenCryptoPay link', () => {
       paymentId: ID,
       prepareId: 'p-1',
       txid: 'ab'.repeat(32),
-      status: 'submitted',
+      status: 'queued',
       alreadySubmitted: false,
     };
+    // @ts-expect-error The status of a submit is the one of the transaction, not the one of the payment.
+    const ofPayment: WalletOpenCryptoPaySubmitResponse = { ...answer, status: 'submitted' };
+    expect(ofPayment.status).not.toBe(answer.status);
     const { api, request } = client(answer);
     const prepare: WalletOpenCryptoPayPrepareRequest = {
       addresses: ['bc1qown'],
