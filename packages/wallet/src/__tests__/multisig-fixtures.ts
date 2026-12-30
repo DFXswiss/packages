@@ -115,13 +115,26 @@ export function coreDescriptor(network: BitcoinNetwork): string {
 export const DESCRIPTOR = coreDescriptor('regtest');
 export const WALLET = MultisigWallet.parse(DESCRIPTOR, 'regtest');
 
-/** The private key of one seed at `path`. */
-export function privateKeyOf(fingerprint: Fingerprint, path: string): Uint8Array {
-  return HDKey.fromMasterSeed(mnemonicToSeedSync(WORDS[fingerprint])).derive(path).privateKey as Uint8Array;
+/** `make` of two texts, which always gives the same: made once, because the sweeps ask for it hundreds of times. */
+function kept<K extends string, T>(make: (first: K, second: string) => T): (first: K, second: string) => T {
+  const made = new Map<string, T>();
+  return (first, second) => {
+    const key = `${first} ${second}`;
+    if (!made.has(key)) made.set(key, make(first, second));
+    return made.get(key) as T;
+  };
 }
 
+const derived = kept(
+  (fingerprint: Fingerprint, path) =>
+    HDKey.fromMasterSeed(mnemonicToSeedSync(WORDS[fingerprint])).derive(path).privateKey as Uint8Array,
+);
+/** The private key of one seed at `path`. */
+export const privateKeyOf = (fingerprint: Fingerprint, path: string): Uint8Array =>
+  Uint8Array.from(derived(fingerprint, path));
+
 /** What a signer of the seed answers: `psbt` with its partial signature on every input. */
-export function signedBy(fingerprint: Fingerprint, psbt: string): string {
+export const signedBy = kept((fingerprint: Fingerprint, psbt) => {
   const tx = Transaction.fromPSBT(base64.decode(psbt));
   for (let i = 0; i < tx.inputsLength; i++) {
     const origins = tx.getInput(i).bip32Derivation as [Uint8Array, { fingerprint: number; path: number[] }][];
@@ -132,7 +145,7 @@ export function signedBy(fingerprint: Fingerprint, psbt: string): string {
     tx.signIdx(privateKeyOf(fingerprint, ['m', ...steps].join('/')), i, [SigHash.ALL]);
   }
   return base64.encode(tx.toPSBT(0));
-}
+});
 
 /** A signer with the key of one seed, whose calls are recorded. */
 export function fakeSigner(fingerprint: Fingerprint) {
