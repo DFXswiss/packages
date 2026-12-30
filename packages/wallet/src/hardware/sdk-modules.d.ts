@@ -7,4 +7,4 @@ declare module '@ledgerhq/hw-transport-webhid';
 declare module '@ledgerhq/hw-transport-web-ble';
 declare module 'ledger-bitcoin';
 declare module '@trezor/connect-web';
-declare module 'bitbox-api';
+declare module '@bitboxswiss/bitbox-api';

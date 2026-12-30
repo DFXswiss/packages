@@ -49,7 +49,7 @@ this repository):
   modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
   `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
   `ethers`, `viem`, `web3`, the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
-  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below says); another
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `@bitboxswiss/` (exempt only as the extension below says); another
   package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
   used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
@@ -76,11 +76,11 @@ listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 **Extension for hardware wallets (device transport only).** The hardware signers (`src/hardware/`, the subpath
 exports `@dfx.swiss/wallet/hardware/*`) load the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
-Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
+Trezor (`@trezor/connect-web`) and BitBox02 (`@bitboxswiss/bitbox-api`), which open their own connections: to the device over
 WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Connect 9: iframe and popup of
 `connect.trezor.io`, or a self-hosted `connectSrc`; Connect 10: Suite web popup on `suite.trezor.io`) or Trezor Suite on
 the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
-the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
+the account xpub and fingerprint, show an address, and sign a PSBT or a key proof that this package checked; no wallet data (balances,
 history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
 data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
 (`NETWORK_MODULES`) and exempts exactly one import per SDK, each in its own module of `src/hardware/sdk/`, listed
@@ -1826,12 +1826,16 @@ its signatures). `KeyRingPsbtSigner` is the key ring as such a signer; the hardw
 is the public-only account: an account xpub (`xpub`, `tpub` on test networks), the master fingerprint and the
 BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
 gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
-BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
+BIP-49 and BIP-44 accounts are open). With a `signer`, a `KeyRing` given as `account` counts as this public-only account
+too: the checks follow from who signs, never from the class of the account. Against such an account every check below runs unchanged, and in addition every
 input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
 and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
 change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
-it, and is shown and signed like any other destination. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
-summary, the path and public key of every input and own output) to the signer, takes from the answer only the
+it, and is shown and signed like any other destination; one to an own change address, which a device would take for
+change and not show, is refused (`prepare-mismatch`). After `confirm`, `send()` (or `signAsync`) passes a PSBT and its
+context (network, account, summary, the path and public key of every input and of the change) to the signer. That PSBT
+is built anew from what was checked: the same transaction, the proven derivation of every input and of the change, and
+nothing else, so a further derivation wallet-api named never reaches a device. `send()` takes from the answer only the
 signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
 input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,
 `invalid-signature`), finalizes the checked PSBT itself and requires the prepared txid; the raw transaction goes
@@ -1970,8 +1974,72 @@ take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a 
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
 (`async-signer` otherwise), a PRF session and a password session alike.
 
+`BitcoinSend` reads its options when it is made, and the parameters of a payment when it is called, each once and by its
+name: an instance of a class with methods and getters works like a plain object (`submitBackoffMs`, `now`,
+`confirmTransaction` and `beforeSign` are called on it), and a later change of either has no effect. A new session token
+therefore needs a new `BitcoinSend`, or no `token` option: then the token stored on `api` counts.
+
+An answer of wallet-api is read once as well, before it is checked (a prepared payment, cancellation or speed-up, the
+begin of a confirmation, the answer to a submit): what was checked is what is shown, signed and sent. `prepared.prepare`
+is therefore a copy, with every field wallet-api sent, also one this package does not know.
+
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
-(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there. Everything they do to
+the outside (the review, the gate, the check, the signature, the submit, the release) asks one guard (`may`) immediately
+before it. So `end()` and `cancel(prepareId)` may be called at any time, also out of a callback, the clock or a getter:
+either the submit had started and the result is the submit's, or nothing was sent and the error says so
+(`sign-check-refused` after `end()`, `send-cancelled` after `cancel()`). A new step belongs behind that guard as well.
+
+Three rules hold for every public method that prepares, confirms, signs or submits, also when the app calls it by itself:
+
+- It registers its call before it reads any property of an argument, so `end()` and `cancel()` reach it from then on, also
+  out of a getter of its own arguments.
+- What the caller's code was given (the review, the gate, `beforeSign`, a signer, the methods of `api`) is a copy, or is
+  not read again: ids, txid and amounts are kept privately before. The one exception is the comparison
+  `prepare-changed` below, which can only refuse.
+- A payment has one owner, the call that has it. Only the owner submits and releases it; a call that lost it does neither.
+
+The flows ask for each step through the public method of the instance (`prepare`, `prepareCancel`, `prepareSpeedUp`,
+`fees`, `transactionConfirmation`, `sign`, `signAsync`, `submit`, `cancel`), so an app that replaces one
+(`send.submit = …`) sees their calls too. What the replaced method answers or throws is what the flow goes on with. When it
+calls the package's own method before it answers, at once or later, with the object it got or a copy, that is still the
+step of this flow: after an `end()` or a `cancel()` it does nothing, it signs nothing that has expired by then
+(`prepare-expired`), and it submits only the payment that was confirmed. A replaced `submit` that answers without calling
+the package's one leaves the outcome open: later calls for the payment are `submit-unknown`.
+
+A prepare the device refuses and a payment whose gate failed are released before the error is thrown, inside a flow too. A
+replaced prepare method that catches the error can ask for another payment, and the flow goes on with that one; a gate
+asked again for the released payment is `send-cancelled`. The same holds for a `submit` asked again after wallet-api refused
+the confirmation and the payment was released.
+
+When two calls wait for the same payment, a replaced method that passes on copies, for `submit` of both the payment and the
+signed transaction, counts as a step of the newer call. The same transaction can then be handed to wallet-api twice, which
+broadcasts it at most once. Passing on the objects the method got avoids it.
+
+`end()` ends every such call that has not started its submit, `prepare()`, `transactionConfirmation()` and `signAsync()`
+included, and releases what the call had prepared or asked to confirm. The signed transaction lives in the call alone: once
+that is over, ended or given up, the instance holds nothing of it, only whether and how the payment was submitted.
+
+**What an error says about the payment.** An instance keeps, per `prepareId`, whether it ever handed a submit off and
+what came of it, and every statement follows that record (`notSent`). "Nothing was sent" is said only while it never did.
+After a submit wallet-api refused, the message is "wallet-api refused its submit". When wallet-api may have the payment
+(an answer was lost or is still open, or the submit was accepted), a call that ends without a submit of its own is
+`submit-unknown`, whatever ended it (`end()`, `cancel()`, a declined review or confirmation): ask `outcome(prepareId)` or
+`submit` the same payment again, never prepare a new one. It is a `BitcoinSubmitError` with `prepared` and `signed` when
+the call had the signed transaction, else a plain `WalletError` without them. Such a
+payment is not released by itself either, and a refusal that proves nothing then (a 4xx without `retryable`, a refused
+confirmation) is `submit-unknown` too.
+
+"The payment was released" is said only when wallet-api confirmed a `cancel(prepareId)`. While it has not answered, or
+when it refused (503 `SpendLockBusy`) or its answer was lost, the message is "The payment was cancelled here: nothing was
+sent", and that the release is not confirmed: the coins come free with another `cancel(prepareId)` or when the prepared
+payment expires. The call ends in either case, and `cancel()` itself rejects with wallet-api's error.
+
+A payment belongs to one call. A later `confirmAndSubmit` or `transactionConfirmation` of it takes it over only before a
+submit was handed off (the earlier call ends with `send-cancelled`, "A later call has the payment", records no success of
+its gate and releases nothing, also when its gate rejects). After that the later
+call asks for no confirmation, sends nothing and is `submit-unknown` ("Another call submits this payment"): the result of
+the call that submits counts. `submit` itself sends the same payment again at any time, as before.
 
 **Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
 change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
@@ -1988,9 +2056,10 @@ in the same tick, they refuse to sign:
 This re-check runs always, also without the option below. A refusal signs nothing (no key or signer sees the PSBT) and
 releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
 
-**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). With it, the three flows also await the
-caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
-`prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`, with a `signer` a `BeforeSignAccountCheck`). With it, the three flows also await the
+caller's check after `confirm` and the passkey gate and before the re-check above. The check gets an object of its own
+with the copied payment (its `prepare` frozen), so what it does to that object, also later, changes neither what is
+signed nor what is confirmed again and submitted. It answers `true` while the payment may still be signed. `false` means the transaction has ended: it was confirmed,
 replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
 a throw refuse as well (fail closed): the prepare is released and `sign-check-refused` is thrown (a throw is its
 `cause`). The check can only refuse. A check that never settles is the caller's responsibility: the package sets no
@@ -2047,14 +2116,16 @@ exactly those bytes, so a `prepared` object whose PSBT changed after the gate is
 or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
-its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
+its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A run that was replaced releases nothing
+when it rejects, and the success of the later one stays. A new run also voids an earlier unused
 success of the same payment. Another flow that signs a prepared payment (for example a speed-up) calls the gate with one line,
 `const confirmation = await send.transactionConfirmation(prepared)`, then `send.sign(prepared)` and
 `send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`. `BitcoinSubmitError.confirmation` keeps the
 confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
 payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
 `TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
-submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal. After an
+submit carried a confirmation (with a `signer` and a gate the second one keeps it for a new confirmation, section
+[Hardware wallets](#hardware-wallets)); without either a `BitcoinSend` keeps it, as for every other final refusal. After an
 attempt with an unknown outcome for the same `prepareId` (a lost answer, or `{ outcomeUnknown: true }`), these two
 refusals prove nothing: the earlier attempt may still reach wallet-api's queue and has used the confirmation up. Then
 `submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
@@ -2239,7 +2310,7 @@ a device SDK), and needs only the SDKs of its device, which are optional peer de
 | `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
 | `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
 | `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
-| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `@bitboxswiss/bitbox-api` (0.4.0)                  |
 | `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
 
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
@@ -2249,10 +2320,14 @@ build with "Module not found", the others are unaffected (checked with webpack 5
 broken SDK at runtime is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the cause).
 
 Required versions: `ledger-bitcoin` 0.2.3 or 0.3 (same API), the Ledger transports 6.30+ (WebHID) and 6.29+ (Web
-Bluetooth), `@trezor/connect-web` 9.4+ or 10, and `bitbox-api` 0.13: versions before 0.7 have no regtest coin
-`rbtc`, which every non-production build uses, and only 0.13 was checked; an app on `bitbox-api` 0.2.x upgrades to
-0.13. The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
-transport only (section [Wallet client rule](#wallet-client-rule-binding)).
+Bluetooth), `@trezor/connect-web` 9.4+ or 10, and exactly `@bitboxswiss/bitbox-api` 0.4.0, the maker's successor of
+`bitbox-api`; a browser paired through `bitbox-api` 0.13 stays paired (same `bitbox02Config` entry in `localStorage`).
+`@bitboxswiss/bitbox-api` 0.4.0 pins `bitcoinjs-lib` 7.0.1, which has the advisory GHSA-8vv3-6qpc-gpw6 (the merkle check
+of whole blocks, which the library does not use). npm applies `overrides` only from the project that installs, so an app
+sets the one of this repository in its own `package.json`:
+`"overrides": { "@bitboxswiss/bitbox-api": { "bitcoinjs-lib": "^7.0.2" } }`. The device SDKs open connections of their
+own; that is the one extension of the wallet client rule, for device transport only (section
+[Wallet client rule](#wallet-client-rule-binding)).
 
 Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
 
@@ -2262,30 +2337,75 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 - `showAddress(chain, index)`: shows the receive (0) or change (1) address on the device and returns it only after it
   matched the address derived from the xpub (`hardware-address-mismatch`); show the receive address this way before
   handing it out;
-- `signPsbt(psbt, context)`: signs the PSBT `BitcoinSend` checked, for the connected account only
-  (`hardware-account-mismatch`); the device shows outputs and fee and the user confirms there;
+- `signPsbt(psbt, context)`: checks the PSBT against the connected account (`hardware-account-mismatch` for another one,
+  else the codes of `describeBitcoinPsbt`) and hands the device exactly what it checked, with no other derivation; the
+  device shows outputs and fee and the user confirms there;
 - `disconnect()`.
 
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
-`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: today the
-account's `descriptor()` (`wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`) with
-`bitcoinRegisterDescriptor` (without `importId`). `BitcoinSend` with a signer asks `prepare` for `bip32Derivation: true`
-by itself (wallet-api feature switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is off; 422
-`DerivationUnknown` for addresses of no registered descriptor), so every input and the change carry the BIP-32
-derivation the checks require. The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the
-`extendedKey` of an `xpub` wallet with script type `wpkh`, the registration once wallet-api also takes the derivations
-of `xpub` wallets.
+`cause`), an answer that is not what was asked `hardware-invalid-answer`.
+
+**BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), also one
+so old that the library itself refuses it, and a chooser the user closed is `hardware-not-selected`. A pairing code the
+user rejects on the device is a refusal like any other (`hardware-cancelled`). A call that waits for the device ends with `hardware-device-error`
+when the app calls `disconnect()` and when the device is unplugged (`onClose`), whatever the device answers later. A
+newer `connect()` ends one that is still running. With WebHID an unplug counts from the moment the device was found, also
+before its first answer; every connection closes the device handle it opened and no other one, also when it is given up
+before its pairing ended; and the next `connect()` waits for that, so it can follow at once. A connection given up while
+the browser still opens the device ends at once as well, and the handle is closed as soon as it is open; a `connect()`
+that waits for it can be ended by `disconnect()`. The library's connect gets
+its own view of `navigator.hid` for this, in place only during that one call. Over the BitBoxBridge the library closes a
+connection only once it is paired. `signKeyProof(message)` signs wallet-api's proof request, and only that: a message of
+another form or for another account never reaches the device (`hardware-invalid-message`).
+
+**Migration of an own `PairedBitBoxLike`.** The exported type of a paired device requires two more methods: `version()`
+for the minimum firmware and `btcSignMessage()` for `signKeyProof`. The one of `@bitboxswiss/bitbox-api` 0.4.0 has both;
+a stand-in or a wrapper of an app or its tests has to add them.
+
+**The wallet of a device.** The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of
+an `xpub` wallet with script type `wpkh`. `walletDeviceChallenge` and `bindWalletDevice` (in React
+`getWalletDeviceChallenge` and `bindWalletDevice`) prove that the user holds its key; a payment of an account that did
+not is `ProofRequired`. `BitcoinSend` with a `signer` pays from this `wallet` of the list: wallet-api chooses the coins
+and the change, and this device accepts only inputs of the account at their derivation path and change at a chain 1
+address the wallet lists as unused.
 
 ```typescript
-import { BitcoinSend } from '@dfx.swiss/wallet';
-import { LedgerSigner } from '@dfx.swiss/wallet/hardware/ledger';
+import { BitcoinConfirmationError, BitcoinSend } from '@dfx.swiss/wallet';
+import { BitBox02Signer } from '@dfx.swiss/wallet/hardware/bitbox02';
 
-const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
-const account = await ledger.connect();
-await ledger.showAddress(0, 0); // the user compares the address on the device
-const send = new BitcoinSend({ api: api.wallet, account, signer: ledger, token });
-await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address, destination, amount }, confirm);
+const signer = new BitBox02Signer({ bitcoinNetwork: 'mainnet', onPairingCode });
+const account = await signer.connect();
+// Once per wallet, and only with a BitBox02: no other signer has `signKeyProof`. `wallet` is the entry of the wallet list with `account.originKey()`.
+const { challengeId, message } = await api.wallet.walletDeviceChallenge(wallet.id);
+await api.wallet.bindWalletDevice(wallet.id, { challengeId, signature: await signer.signKeyProof(message) });
+
+const send = new BitcoinSend({ api: api.wallet, account, signer, token, confirmTransaction });
+try {
+  await send.send({ wallet, destination, amount }, confirm);
+} catch (error) {
+  if (!(error instanceof BitcoinConfirmationError)) throw error;
+  await send.confirmAndSubmit(error.prepared, error.signed); // on the user's "confirm again"
+}
 ```
+
+- **Second confirmation.** The user can take longer at the device than the confirmation lives. When it expired
+  (`expiresAt`) or wallet-api refuses it (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the
+  signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: the payment is
+  not on its way (never submitted, or refused) and not released. `confirmAndSubmit` asks again without the device,
+  `cancel(prepareId)` gives the payment up. After a lost answer a declined `confirmAndSubmit` is `submit-unknown`
+  instead: the payment may have been submitted. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,
+  `invalid-signature`). Payments signed with `keys` ask once, as before.
+- **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
+  `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and
+  is released; one that is being submitted keeps the answer of its submit. One exception: while the second confirmation
+  of a signed payment is open, the signed payment is dropped and the prepared payment is not released; it stays on
+  wallet-api until it expires or the next prepare of the wallet replaces it.
+- **Giving one payment up.** `send.cancel(prepareId)` releases it at any step before its submit: a signature the device
+  still answers is dropped, no confirmation is asked for and nothing is sent (`send-cancelled`). Once it is being
+  submitted the answer of the submit stands, and a refused confirmation is not asked for again.
+- **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
+  script type, derived here and equal to the `receive` of wallet-api, or `missing` with the reason.
+  `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.
 
 What each device does:
 
@@ -2293,7 +2413,7 @@ What each device does:
 | -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                    |
 
 Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
 as are multisig and wallet policies that need registration.

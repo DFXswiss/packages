@@ -15,6 +15,7 @@ import {
   SEND_PARAMS,
   deviceSignatures,
   fakeWalletApi,
+  hostilePsbts,
   prepareAnswer,
   ring,
   signContext,
@@ -195,6 +196,15 @@ describe('LedgerSigner', () => {
     expect(result.signed.hex).toBe(signBitcoinPsbt(RING, prepare.psbt).hex);
     expect(bitcoinSubmit).toHaveBeenCalledTimes(1);
     expect(fake.client.signPsbt).toHaveBeenCalledWith(prepare.psbt, expect.anything(), null);
+  });
+
+  it.each(hostilePsbts())('hands the device what was checked alone: $name', async ({ psbt }) => {
+    const fake = fakeLedger();
+    const ledger = signer(fake);
+    await ledger.connect();
+    const checked = prepareAnswer().psbt;
+    await ledger.signPsbt(psbt, signContext(checked));
+    expect(fake.client.signPsbt.mock.calls.map(([asked]) => asked)).toEqual([checked]);
   });
 
   it('refuses to sign before connecting or for another account', async () => {

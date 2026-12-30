@@ -3,6 +3,7 @@ import { BITCOIN_COIN_TYPE, BitcoinChain, p2wpkhKeyHash } from '../derivation/bi
 import type { BitcoinNetworkGate } from '../derivation/keyring';
 import { checkNetwork } from '../derivation/keyring';
 import { BitcoinWatchAccount } from '../derivation/watch-account';
+import { signerBitcoinPsbt } from '../signing/bitcoin-psbt';
 import type { BitcoinPsbtSignContext, BitcoinPsbtSigner } from '../signing/psbt-signer';
 import { equalBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -50,11 +51,18 @@ export type HardwareErrorCode =
   | 'hardware-account-mismatch'
   | 'hardware-address-mismatch'
   | 'hardware-cancelled'
+  | 'hardware-not-selected'
+  | 'hardware-firmware-outdated'
+  | 'hardware-invalid-message'
   | 'hardware-device-error'
   | 'hardware-unsupported-output'
   | 'hardware-invalid-answer';
 
-/** A refusal of a hardware signer. `hardware-cancelled`: the user declined on the device. */
+/**
+ * A refusal of a hardware signer. `hardware-cancelled`: the user declined on the device. Only the BitBox02 signer
+ * answers `hardware-not-selected` (the browser's device chooser was closed), `hardware-firmware-outdated` and
+ * `hardware-invalid-message` (a message that is no proof request for the connected account; the device never saw it).
+ */
 export class HardwareWalletError extends WalletError {
   constructor(
     code: HardwareErrorCode,
@@ -104,12 +112,17 @@ export function sameAddress(network: BitcoinNetwork, expected: string, shown: un
   return device !== undefined && equalBytes(device, own);
 }
 
-/** Refuses a sign request for another account than the connected one. */
-export function checkContext(
+/**
+ * What the device is asked to sign, checked here once more against the connected account: the PSBT built anew with the
+ * proven derivations alone ({@link signerBitcoinPsbt}), and the summary and keys of exactly that PSBT. Of `context` only
+ * the account counts; a request for another account than the connected one is refused.
+ */
+export function deviceRequest(
   device: HardwareDevice,
   account: BitcoinWatchAccount,
+  psbt: string,
   context: BitcoinPsbtSignContext,
-): void {
+): ReturnType<typeof signerBitcoinPsbt> {
   const own = account.bitcoinAccount();
   const asked = context?.account;
   if (
@@ -120,6 +133,7 @@ export function checkContext(
   ) {
     throw new HardwareWalletError('hardware-account-mismatch', 'The PSBT is for another account', device);
   }
+  return signerBitcoinPsbt(account, psbt);
 }
 
 /**

@@ -4,15 +4,10 @@ import { Address, OutScript, RawTx, selectUTXO, SigHash, Transaction, bip32Path 
 import type { BTC_NETWORK } from '@scure/btc-signer/utils';
 import { base64 } from '@scure/base';
 import type { BitcoinNetwork } from '../config/environment';
-import {
-  BITCOIN_BASE58_VERSIONS,
-  BITCOIN_HRP,
-  bitcoinAddressPath,
-  hash160,
-  p2wpkhScript,
-} from '../derivation/bitcoin-keys';
+import { BITCOIN_BASE58_VERSIONS, BITCOIN_HRP, hash160, p2wpkhScript } from '../derivation/bitcoin-keys';
 import type { BitcoinAccountKeys, OwnBitcoinKey } from '../derivation/keyring';
 import { findBitcoinKey, findBitcoinKeyByHash, KeyRing, withPrivateKey } from '../derivation/keyring';
+import { BitcoinWatchAccount } from '../derivation/watch-account';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, isBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
@@ -293,6 +288,47 @@ export function describeBitcoinPsbtKeys(
 }
 
 /**
+ * The PSBT an external signer gets, with its summary and keys: built anew from what the checks of
+ * {@link describeBitcoinPsbt} proved, never the given bytes. A device library takes the first derivation with the
+ * device's fingerprint, not the one that was checked, and a device shows no screen for an output it takes for its own.
+ * So every input carries its two UTXO fields and the one derivation that was proven, the change its proven
+ * derivation, and every other output (the recipient) its script and amount alone. Whatever else the PSBT carried,
+ * further, foreign or repeated derivations among it, never reaches the signer. The transaction is the same.
+ *
+ * `account` is always checked strictly, also when it is a `KeyRing`: a derivation is only ever taken from the PSBT,
+ * never found by searching the account's addresses, so an output the PSBT does not name as own is never made one.
+ */
+export function signerBitcoinPsbt(
+  account: BitcoinAccountKeys,
+  psbt: string | Uint8Array,
+  scan?: number,
+): { psbt: string; summary: BitcoinPsbtSummary; keys: BitcoinPsbtKeys } {
+  const keys = BitcoinWatchAccount.fromKeyRing(account);
+  const tx = parsePsbt(psbt);
+  const owned = ownInputs(keys, tx, scan);
+  const outputs = ownOutputs(keys, tx, scan);
+  const fingerprint = masterFingerprint(keys);
+  const clean = new Transaction({
+    version: tx.version,
+    lockTime: tx.lockTime,
+    allowUnknownOutputs: true,
+    disableScriptCheck: true,
+  });
+  owned.forEach(({ key }, i) => {
+    const { txid, index, sequence, witnessUtxo, nonWitnessUtxo } = tx.getInput(i);
+    const bip32Derivation = [derivation(keys, key, fingerprint)];
+    clean.addInput({ txid, index, sequence, witnessUtxo, nonWitnessUtxo, bip32Derivation });
+  });
+  outputs.forEach((key, i) => {
+    const { script, amount } = tx.getOutput(i);
+    const change = key?.chain === 1 ? { bip32Derivation: [derivation(keys, key, fingerprint)] } : {};
+    clean.addOutput({ script, amount, ...change });
+  });
+  const request = base64.encode(clean.toPSBT(0));
+  return { psbt: request, ...describeBitcoinPsbtKeys(keys, request, scan) };
+}
+
+/**
  * Combines the signatures an external signer (a hardware wallet) returned with the PSBT this device checked, and
  * finalizes it. `unsignedPsbt` is the checked PSBT; of `signedPsbt` only one signature per input is taken: the
  * `partialSig` (or the P2WPKH `finalScriptWitness`) of the public key the input's derivation names. The signed PSBT
@@ -387,6 +423,23 @@ export function bitcoinSignatureFault(raw: Uint8Array, prevouts: ProvenBitcoinPr
   return undefined;
 }
 
+/**
+ * {@link bitcoinSignatureFault} of the raw transaction `hex` of the prepared `psbt`, with the keys and amounts the PSBT
+ * proves. A txid says nothing about the signatures: the witnesses are not part of it.
+ */
+export function signedBitcoinPsbtFault(
+  keys: BitcoinAccountKeys,
+  psbt: string | Uint8Array,
+  hex: string,
+  scan?: number,
+): string | undefined {
+  const prevouts = ownInputs(keys, parsePsbt(psbt), scan).map(({ key, amount }) => ({
+    publicKey: key.publicKey,
+    amount,
+  }));
+  return bitcoinSignatureFault(hexToBytes(hex), prevouts);
+}
+
 /** A DER signature with the SIGHASH_ALL byte, low S, valid for `digest` and `publicKey`. */
 function validSignature(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
   if (signature.length < 9 || signature[signature.length - 1] !== SigHash.ALL) return false;
@@ -427,6 +480,15 @@ export function signBitcoinPsbt(keys: KeyRing, psbt: string | Uint8Array, scan?:
  */
 export function bitcoinPsbtTxid(psbt: string | Uint8Array): string {
   return bytesToHex(sha256(sha256(parsePsbt(psbt).unsignedTx)).reverse());
+}
+
+/** The txid (lower-case hex, display order) of a raw transaction in hex; `undefined` when it does not decode. */
+export function rawTransactionTxid(hex: string): string | undefined {
+  try {
+    return bytesToHex(previousTxid(RawTx.decode(hexToBytes(hex)) as unknown as PreviousTransaction));
+  } catch {
+    return undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1003,14 +1065,11 @@ function fromDerivation(
 }
 
 function derivation(
-  keys: KeyRing,
+  keys: BitcoinAccountKeys,
   key: OwnBitcoinKey,
   fingerprint: number,
 ): [Uint8Array, { fingerprint: number; path: number[] }] {
-  return [
-    key.publicKey,
-    { fingerprint, path: bip32Path(bitcoinAddressPath(keys.bitcoinNetwork, key.chain, key.index)) },
-  ];
+  return [key.publicKey, { fingerprint, path: bip32Path(keys.bitcoinAddress(key.chain, key.index).path) }];
 }
 
 function masterFingerprint(keys: BitcoinAccountKeys): number {

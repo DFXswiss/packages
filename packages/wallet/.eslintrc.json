@@ -10,7 +10,15 @@
             "allowTypeImports": true
           },
           {
-            "group": ["@ledgerhq/*", "ledger-bitcoin", "ledger-bitcoin/*", "@trezor/*", "bitbox-api", "bitbox-api/*"],
+            "group": [
+              "@ledgerhq/*",
+              "ledger-bitcoin",
+              "ledger-bitcoin/*",
+              "@trezor/*",
+              "@bitboxswiss/*",
+              "bitbox-api",
+              "bitbox-api/*"
+            ],
             "message": "Load each hardware wallet SDK only through the dynamic import() in its module of src/hardware/sdk/.",
             "allowTypeImports": true
           }
