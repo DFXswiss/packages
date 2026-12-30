@@ -404,7 +404,10 @@ export type WalletApiErrorCode =
   // route must not be sent at all (`walletManagement` in a password change).
   | 'WalletFeatureDisabled'
   // The swap through DFX a payment pays (`dfxSwap`). 400: `swap` of a Bitcoin prepare or a Spark send is not a valid
-  // {@link WalletPaymentSwap}, names the paid asset or an unknown one as its target, or comes together with a `sale`.
+  // {@link WalletPaymentSwap}, names the paid asset or one that `targets` of `GET /wallet/swap/assets` does not list at
+  // that moment as its target, has an amount with more decimals than the target asset, comes together with a `sale`, or
+  // is of a payment on a Bitcoin test network. A repeated Spark send with a known `clientRequestId` finds its send also
+  // when the target is no longer listed.
   | 'SwapInvalid'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
@@ -2302,16 +2305,25 @@ type WalletBitcoinPrepareTrade =
 
 /**
  * The swap through DFX a payment pays (feature `dfxSwap`), of a Bitcoin payment and of a Spark send. It marks the
- * payment from the first second, and the merged history joins it to DFX's transaction by the order.
+ * payment from the first second and proves nothing. The merged history joins the payment to DFX's transaction only once
+ * DFX names the payment itself: its chain transaction, for Lightning its payment hash, for Spark the id of its transfer
+ * (a Lightning or Spark payment only when it is completed). Until then the payment is an entry of its own.
  */
 export interface WalletPaymentSwap {
-  /** The `uid` of the order as the DFX API answered it (1 to 64 letters, digits, `_` and `-`). */
+  /**
+   * The `uid` of the order as the DFX API answered it: 1 to 64 characters of `[A-Za-z0-9_-]`. The mark of the payment;
+   * the history joins nothing by it.
+   */
   orderUid: string;
-  /** The asset the user receives, an id of `GET /wallet/assets`; never the paid asset itself. */
+  /**
+   * The asset the user receives: the `assetId` of one of the `targets` that `GET /wallet/swap/assets` lists at that
+   * moment ({@link WalletSwapAssets}), other than the asset the payment pays.
+   */
   targetAssetId: string;
   /**
-   * The amount DFX estimated, a decimal string above zero in units of the target asset (at most 18 decimals). The
-   * history shows DFX's own amount instead once DFX names one.
+   * The amount DFX estimated, in units of the target asset: a plain decimal string above zero without a sign, an
+   * exponent or a leading zero (`"0.00019"`), at most 30 digits before the point and as many after it as the target
+   * asset has decimals. The history shows DFX's own amount instead once DFX names one.
    */
   targetAmount: string;
 }
