@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.15...@dfx.swiss/core@2.0.0-beta.16) (2026-12-30)
+
+### Features
+
+- **core:** add the wallet-api calls and types of a key set of own keys ([eb0bdf6](https://github.com/DFXswiss/packages/commit/eb0bdf6658a97ebd655c746709df6a9d54c639d6))
+
 # [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.14...@dfx.swiss/core@2.0.0-beta.15) (2026-12-30)
 
 ### Features

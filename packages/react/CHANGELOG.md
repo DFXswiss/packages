@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.18...@dfx.swiss/react@2.0.0-beta.19) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** start nothing on a signer once a multisig send is over ([f9b542f](https://github.com/DFXswiss/packages/commit/f9b542f5e85a1c11e14ef844bcd6bfc7cf25c601))
+
+### Features
+
+- **core:** add the wallet-api calls and types of a key set of own keys ([eb0bdf6](https://github.com/DFXswiss/packages/commit/eb0bdf6658a97ebd655c746709df6a9d54c639d6))
+
 # [2.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.17...@dfx.swiss/react@2.0.0-beta.18) (2026-12-30)
 
 ### Features

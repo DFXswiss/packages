@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.25...@dfx.swiss/wallet@2.0.0-beta.26) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** add the signatures of a multisig payment after its inputs and outputs ([084449b](https://github.com/DFXswiss/packages/commit/084449baef36aa2b19e558cab8ab09840c57a314))
+- **wallet:** read every count of a combine answer once ([4d5ecf0](https://github.com/DFXswiss/packages/commit/4d5ecf06ea4bcb643d5f74a6a0293ecf1e22dd19))
+- **wallet:** start nothing on a signer once a multisig send is over ([f9b542f](https://github.com/DFXswiss/packages/commit/f9b542f5e85a1c11e14ef844bcd6bfc7cf25c601))
+
+### Features
+
+- **wallet:** hold, sign and send a 2-of-3 multisig of own keys ([2e0f318](https://github.com/DFXswiss/packages/commit/2e0f318ce9c8d640423f49bab9c6f503a7d1da6c))
+
 # [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.24...@dfx.swiss/wallet@2.0.0-beta.25) (2026-12-30)
 
 ### Bug Fixes
