@@ -256,6 +256,7 @@ describe('DfxHttpClient', () => {
           code: 'PaymentUnresolved',
           retryable: true,
           prepareId: 'p-1',
+          openCryptoPayId: '0193002d-0000-7000-8000-0000000000c1',
         }),
       }),
     );
@@ -266,6 +267,7 @@ describe('DfxHttpClient', () => {
       code: 'PaymentUnresolved',
       retryable: true,
       prepareId: 'p-1',
+      openCryptoPayId: '0193002d-0000-7000-8000-0000000000c1',
     });
     // Fields of another type are not taken.
     fetchFn.mockResolvedValueOnce(
@@ -280,6 +282,7 @@ describe('DfxHttpClient', () => {
           prepareId: 7,
           userMessage: 1,
           sendId: 9,
+          openCryptoPayId: 3,
           reason: 3,
         }),
       }),
@@ -289,6 +292,7 @@ describe('DfxHttpClient', () => {
     expect(odd.prepareId).toBeUndefined();
     expect(odd.userMessage).toBeUndefined();
     expect(odd.sendId).toBeUndefined();
+    expect(odd.openCryptoPayId).toBeUndefined();
     expect(odd.reason).toBeUndefined();
 
     // PrepareExpired names why the prepared payment can no longer be sent.

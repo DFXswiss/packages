@@ -7,12 +7,14 @@
 import { sparkSendRequestOfSend, sparkSendResume, type WalletSparkSend } from '@dfx.swiss/core';
 import fixture from '../fixtures/derivation-v1.json';
 import {
+  SPARK_SEND_CREATE_ATTEMPTS,
   SPARK_SEND_RECORD_KEEP_MS,
   SPARK_SEND_RECORD_MAX_MS,
   SparkSendSignedError,
   SparkSendUnboundError,
   checkSparkScannedSend,
   forgetSparkSendRecords,
+  type SparkSendRequest,
 } from '../../index';
 import { KeyRing } from '../../derivation/keyring';
 import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
@@ -276,6 +278,302 @@ describe('a send that pays the deposit of a swap through DFX', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
     await harness.session.disconnect();
+  });
+
+  const OTHER_SWAPS: [label: string, swap: typeof SWAP | undefined, dfxSwap: typeof SWAP | null | undefined][] = [
+    ['names no swap', SWAP, null],
+    ['has no field for one', SWAP, undefined],
+    ['pays another order', SWAP, { ...SWAP, orderUid: 'another' }],
+    ['pays another target', SWAP, { ...SWAP, targetAssetId: 'Ethereum:ETH' }],
+    ['pays another estimate', SWAP, { ...SWAP, targetAmount: '0.00002' }],
+    ['pays a swap, unlike the payment', undefined, SWAP],
+  ];
+  const invoiceOpen = () => Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: 's-1' });
+
+  it.each(OTHER_SWAPS)('takes up no open send that %s', async (_label, swap, dfxSwap) => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockRejectedValue(invoiceOpen());
+    harness.api.sparkSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap }));
+    const request = { ...PAYMENT, amountSats: 1005, clientRequestId: SEND_2.clientRequestId, swap };
+    const { state, confirm } = await run(harness, request);
+    expect(state.error).toMatchObject({ code: 'SparkInvoiceSendOpen', sendId: 's-1' });
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('takes up the open send of the same swap', async () => {
+    const harness = await session();
+    const open = listed(RECEIVER_ADDRESS, 1005, { dfxSwap: { ...SWAP } });
+    harness.api.sparkCreateSend.mockRejectedValue(invoiceOpen());
+    harness.api.sparkSend.mockResolvedValue(open);
+    harness.api.sparkRenewSend.mockResolvedValue(open);
+    const request = { ...PAYMENT, amountSats: 1005, clientRequestId: SEND_2.clientRequestId, swap: SWAP };
+    const { state, confirm } = await run(harness, request);
+    expect(state.error).toBeUndefined();
+    expect(harness.api.sparkRenewSend).toHaveBeenCalledWith('s-1', 'tok');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it.each(OTHER_SWAPS)('works on no created send that %s', async (_label, swap, dfxSwap) => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap }));
+    const { state, confirm } = await run(harness, { ...PAYMENT, amountSats: 1005, swap });
+    expect(codeOf(state.error)).toBe('spark-send-mismatch');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  // While `dfxSwap` is off wallet-api leaves the field out of every row, also of a send that was made for a swap.
+  const BOUND = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005 };
+  const ORDINARY = { ...PAYMENT, amountSats: 1005, clientRequestId: SEND_2.clientRequestId };
+
+  it.each([
+    ['names no swap', ID],
+    ['names no swap, its request id in upper case', ID.toUpperCase()],
+  ])('takes up an open send without the field when the record of this device %s', async (_label, id) => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, id, { request: BOUND, storedAt: NOW });
+    const harness = await session(records);
+    const open = listed(RECEIVER_ADDRESS, 1005, { dfxSwap: undefined });
+    harness.api.sparkCreateSend.mockRejectedValue(invoiceOpen());
+    harness.api.sparkSend.mockResolvedValue(open);
+    harness.api.sparkRenewSend.mockResolvedValue(open);
+    const { state, confirm } = await run(harness, ORDINARY);
+    expect(state.error).toBeUndefined();
+    expect(harness.api.sparkRenewSend).toHaveBeenCalledWith('s-1', 'tok');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it.each([
+    ['the record of this device names a swap', { ...BOUND, swap: SWAP }],
+    ['this device holds no record of it', undefined],
+  ])('takes up no open send without the field when %s', async (_label, bound) => {
+    const records = createDefaultKeyValueStore();
+    if (bound) await records.set(NAMESPACE, ID, { request: bound, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockRejectedValue(invoiceOpen());
+    harness.api.sparkSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap: undefined }));
+    const { state, confirm } = await run(harness, ORDINARY);
+    expect(state.error).toMatchObject({ code: 'SparkInvoiceSendOpen', sendId: 's-1' });
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('makes an ordinary payment while wallet-api leaves the field out', async () => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap: undefined }));
+    const { state, confirm } = await run(harness, { ...PAYMENT, amountSats: 1005 });
+    expect(state.error).toBeUndefined();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('never runs the request id of a swap as an ordinary payment, and keeps its record', async () => {
+    const records = createDefaultKeyValueStore();
+    const record = { request: { ...BOUND, swap: SWAP }, storedAt: NOW };
+    await records.set(NAMESPACE, ID, record);
+    const harness = await session(records);
+    // With the feature off wallet-api would answer the send of the swap for it.
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap: undefined }));
+    const { state, confirm } = await run(harness, { ...PAYMENT, amountSats: 1005 });
+    expect(state.error).toMatchObject({ code: 'spark-send-mismatch', mismatch: 'send' });
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await records.get(NAMESPACE, ID)).toEqual(record);
+    await harness.session.disconnect();
+  });
+
+  const UPPER = ID.toUpperCase();
+  it.each<[label: string, id: string, stored: typeof SWAP | undefined, swap: typeof SWAP | undefined]>([
+    ['without its swap, in upper case', UPPER, SWAP, undefined],
+    ['with an added swap', ID, undefined, SWAP],
+    ['with an added swap, in upper case', UPPER, undefined, SWAP],
+    ['with another swap', ID, SWAP, { ...SWAP, orderUid: 'another' }],
+    ['with another swap, in upper case', UPPER, SWAP, { ...SWAP, targetAmount: '0.00002' }],
+  ])('refuses a request id named again %s, and keeps its record', async (_label, clientRequestId, stored, swap) => {
+    const records = createDefaultKeyValueStore();
+    const record = { request: { ...BOUND, ...(stored ? { swap: stored } : {}) }, storedAt: NOW };
+    await records.set(NAMESPACE, ID, record);
+    const harness = await session(records);
+    const { state, confirm } = await run(harness, { ...PAYMENT, amountSats: 1005, clientRequestId, swap });
+    expect(state.error).toMatchObject({ code: 'spark-send-mismatch', mismatch: 'send' });
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await records.keys(NAMESPACE)).toEqual([ID]);
+    expect(await records.get(NAMESPACE, ID)).toEqual(record);
+    await harness.session.disconnect();
+  });
+
+  it('runs a request id named again in upper case with the same swap', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, { request: { ...BOUND, swap: SWAP }, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, { ...PAYMENT, amountSats: 1005, clientRequestId: UPPER, swap: SWAP });
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: UPPER, swap: SWAP };
+    expect(harness.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    await harness.session.disconnect();
+  });
+
+  it('continues an ordinary payment without a swap after a retry with one was refused', async () => {
+    const records = createDefaultKeyValueStore();
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID };
+    /** Runs `request` in a session of its own, as after a reload; answers its error and what it posted. */
+    const attempt = async (request: Record<string, unknown>) => {
+      const harness = await session(records);
+      harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+      const { state } = await run(harness, request);
+      await harness.session.disconnect();
+      return { error: state.error, posted: harness.api.sparkCreateSend.mock.calls };
+    };
+    const ordinary = { ...PAYMENT, amountSats: 1005 };
+    expect((await attempt(ordinary)).posted).toStrictEqual([[body, 'tok']]);
+    const refused = await attempt({ ...ordinary, swap: SWAP });
+    expect(codeOf(refused.error)).toBe('spark-send-mismatch');
+    expect(refused.posted).toEqual([]);
+    expect((await attempt(ordinary)).posted).toStrictEqual([[body, 'tok']]);
+    expect((await attempt({ clientRequestId: ID })).posted).toStrictEqual([[body, 'tok']]);
+    expect(await records.get(NAMESPACE, ID)).toEqual({ request: BOUND, storedAt: expect.any(Number) });
+  });
+
+  // An expired send no longer holds the invoice at wallet-api, so another payment of it can be created.
+  it('posts again when the open send of another swap reads expired', async () => {
+    const harness = await session();
+    const own = { id: 's-2', clientRequestId: SEND_2.clientRequestId, dfxSwap: SWAP };
+    harness.api.sparkCreateSend
+      .mockRejectedValueOnce(invoiceOpen())
+      .mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, own));
+    harness.api.sparkSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { status: 'expired' }));
+    const { state, confirm } = await run(harness, { ...ORDINARY, swap: SWAP });
+    expect(state.error).toBeUndefined();
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledTimes(2);
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await harness.session.disconnect();
+  });
+
+  it('ends with the refusal when the expired send of another swap is named every time', async () => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockRejectedValue(invoiceOpen());
+    harness.api.sparkSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { status: 'expired' }));
+    const { state } = await run(harness, { ...ORDINARY, swap: SWAP });
+    expect(state.error).toMatchObject({ code: 'SparkInvoiceSendOpen', sendId: 's-1' });
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledTimes(SPARK_SEND_CREATE_ATTEMPTS);
+    expect(harness.api.sparkRenewSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('marks an ordinary payment signed without a swap the caller adds while the user is asked', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005));
+    const request: SparkSendRequest = { ...PAYMENT, amountSats: 1005 };
+    const confirm = jest.fn(() => {
+      request.swap = SWAP;
+      return true;
+    });
+    void harness.session.send(request, confirm).catch(() => undefined);
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await records.get(NAMESPACE, ID)).toEqual({
+      request: BOUND,
+      storedAt: expect.any(Number),
+      signedAt: expect.any(Number),
+      sendId: 's-1',
+    });
+    await harness.session.disconnect();
+  });
+
+  /** A storage whose writes wait for `write`. */
+  function slowStore() {
+    const records = createDefaultKeyValueStore();
+    const set = records.set.bind(records);
+    let write!: () => void;
+    const written = new Promise<void>((resolve) => (write = resolve));
+    const slow = jest.spyOn(records, 'set').mockImplementation(async (...entry: Parameters<typeof set>) => {
+      await written;
+      return set(...entry);
+    });
+    return { records, slow, write };
+  }
+
+  it('stores and posts the fiat amount as it was started, also when the caller changes it meanwhile', async () => {
+    const { records, write } = slowStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const amountFiat = { amount: '10.50', currency: 'chf' };
+    await run(harness, { ...PAYMENT, amountFiat });
+    amountFiat.amount = '99.00';
+    write();
+    await flush();
+    const started = { amount: '10.50', currency: 'chf' };
+    const body = { destination: RECEIVER_ADDRESS, amountFiat: started, clientRequestId: ID };
+    expect(harness.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    expect(await records.get(NAMESPACE, ID)).toMatchObject({ request: { amountFiat: started } });
+    await harness.session.disconnect();
+  });
+
+  it('stores and posts the fetched invoice as it was started, also when the caller changes it meanwhile', async () => {
+    const { records, slow, write } = slowStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const started = {
+      kind: 'lightningAddress',
+      address: 'alice@pay.example.com',
+      link: 'https://pay.example.com/.well-known/lnurlp/alice',
+      host: 'pay.example.com',
+      metadata: METADATA,
+      bolt11: lnurlInvoice(),
+      amountSats: SATS,
+    };
+    const fetched = { ...started };
+    await run(harness, { lnurlInvoice: fetched, clientRequestId: ID });
+    expect(slow).toHaveBeenCalled();
+    fetched.bolt11 = BOLT11_250K;
+    fetched.amountSats = 250_000;
+    write();
+    await flush();
+    const body = { destination: started.bolt11, clientRequestId: ID };
+    expect(harness.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    expect(await records.get(NAMESPACE, ID)).toEqual({
+      request: { lnurlInvoice: started },
+      storedAt: expect.any(Number),
+    });
+    await harness.session.disconnect();
+  });
+
+  it('stores exactly the swap it posts, also when the caller changes it while the storage waits', async () => {
+    const { records, slow, write } = slowStore();
+    const first = await session(records);
+    first.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    // A field wallet-api does not know is not stored or posted either.
+    const swap = { ...SWAP, note: 'x' };
+    await run(first, { ...PAYMENT, amountSats: 1005, swap });
+    expect(slow).toHaveBeenCalled();
+    expect(first.api.sparkCreateSend).not.toHaveBeenCalled();
+    swap.orderUid = 'changed';
+    write();
+    await flush();
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID, swap: SWAP };
+    expect(first.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    expect(((await records.get(NAMESPACE, ID)) as { request: object }).request).toHaveProperty('swap', SWAP);
+    await first.session.disconnect();
+
+    // Taken up again after a reload, it posts the same swap, so wallet-api answers the same send.
+    const second = await session(records);
+    second.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(second, { clientRequestId: ID });
+    expect(second.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    await second.session.disconnect();
   });
 });
 
@@ -648,6 +946,53 @@ describe('the amount of wallet-api is sent only when the scanned text names it (
     });
     expect(codeOf(state.error)).toBe('spark-destination-mismatch');
     expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+});
+
+// Red on e603b2f3: the copy of the request was a spread, which drops what an object answers through its class.
+describe('a request whose fields are getters of its class is held as it answers them', () => {
+  /** A request of a class with a getter for each field of `getters`, its own fields `own`, and how often each was read. */
+  function classRequest(getters: Partial<SparkSendRequest>, own: Partial<SparkSendRequest> = {}) {
+    class Payment {}
+    const reads: Record<string, number> = {};
+    for (const [name, value] of Object.entries(getters)) {
+      const get = () => {
+        reads[name] = (reads[name] ?? 0) + 1;
+        return value;
+      };
+      Object.defineProperty(Payment.prototype, name, { get });
+    }
+    return { request: Object.assign(new Payment(), own) as Record<string, unknown>, reads };
+  }
+  const FIELDS = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID };
+
+  it('refuses an amount of wallet-api the scanned text does not name (amountFromCode)', async () => {
+    const harness = await session();
+    const { state } = await run(harness, classRequest({ amountFromCode: true }, FIELDS).request);
+    expect(codeOf(state.error)).toBe('spark-destination-mismatch');
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('refuses a payment above the maximum (maxTotalSats)', async () => {
+    const harness = await session();
+    const { state } = await run(harness, classRequest({ maxTotalSats: 1000 }, FIELDS).request);
+    expect(codeOf(state.error)).toBe('spark-amount-invalid');
+    expect(harness.api.sparkCreateSend).not.toHaveBeenCalled();
+    await harness.session.disconnect();
+  });
+
+  it('posts and stores it under its request id, and reads each field once (clientRequestId)', async () => {
+    const records = createDefaultKeyValueStore();
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const { request, reads } = classRequest(FIELDS);
+    await run(harness, request);
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID };
+    expect(harness.api.sparkCreateSend.mock.calls).toStrictEqual([[body, 'tok']]);
+    expect(await records.keys(NAMESPACE)).toEqual([ID]);
+    expect(reads).toEqual({ destination: 1, scanned: 1, amountSats: 1, clientRequestId: 1 });
     await harness.session.disconnect();
   });
 });

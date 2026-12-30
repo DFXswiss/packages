@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.22...@dfx.swiss/core@2.0.0-beta.23) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** refuse contradictory answers of an OpenCryptoPay payment ([9f6a0d4](https://github.com/DFXswiss/packages/commit/9f6a0d4c1f3d206d1575af06e64080906496c54c))
+- **wallet:** check the recovery of an OpenCryptoPay payment as a cancellation ([8dc8421](https://github.com/DFXswiss/packages/commit/8dc842188cd71d144ed1d4f576cf97e46147c6d0))
+
+### Features
+
+- **core,react,wallet:** find an unfinished OpenCryptoPay payment again and refuse a replaceable one ([b790ae9](https://github.com/DFXswiss/packages/commit/b790ae92c150013f105c4862e59dda3002c5036a)), closes [wallet-api#418](https://github.com/wallet-api/issues/418)
+- **core,react,wallet:** pay an OpenCryptoPay link over wallet-api ([917ecc2](https://github.com/DFXswiss/packages/commit/917ecc2bd85704d9288c85baa8ade14fe0bf6c13))
+
+# [2.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.21...@dfx.swiss/core@2.0.0-beta.22) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** keep a Spark payment with the DFX swap it was started for ([7317f08](https://github.com/DFXswiss/packages/commit/7317f082400475b9475b6e2571c8b007a8d2e7a6))
+
 # [2.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.20...@dfx.swiss/core@2.0.0-beta.21) (2026-12-30)
 
 ### Features

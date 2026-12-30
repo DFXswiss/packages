@@ -25,8 +25,11 @@ const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
   'TransactionConfirmationInvalid',
 ]);
 
-/** wallet-api's refusals that end a prepared payment for good: the app prepares a new one. */
-const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound']);
+/**
+ * wallet-api's refusals that end a prepared payment for good: the app prepares a new one. `OpenCryptoPayExpired`: the
+ * quote of the merchant it pays ended (`openCryptoPaySendApi`).
+ */
+const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound', 'OpenCryptoPayExpired']);
 
 /** How long the check before a signature waits for wallet-api unless the caller says otherwise. */
 const CHECK_TIMEOUT_MS = 10_000;

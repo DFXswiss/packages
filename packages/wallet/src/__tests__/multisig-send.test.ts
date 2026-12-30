@@ -254,7 +254,7 @@ describe('a payment of a multisig wallet', () => {
 });
 
 describe('wallet-api is asked before each signer whether the payment can still be sent', () => {
-  const NONE = [undefined, undefined, undefined, undefined, undefined] as const;
+  const NONE = [undefined, undefined, undefined, undefined, undefined, undefined] as const;
   // Another device prepared a payment of the same wallet meanwhile.
   const SUPERSEDED = new ApiException(
     410,

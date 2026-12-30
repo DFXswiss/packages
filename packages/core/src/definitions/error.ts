@@ -36,6 +36,11 @@ export interface ApiError {
   /** wallet-api `SparkInvoiceSendOpen`: the send that holds the invoice. Absent otherwise. */
   sendId?: string;
   /**
+   * wallet-api `PaymentUnresolved`: the OpenCryptoPay payment the transaction still being sent belongs to. Absent
+   * otherwise.
+   */
+  openCryptoPayId?: string;
+  /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
    * otherwise.
@@ -67,6 +72,7 @@ export class ApiException extends Error implements ApiError {
     public readonly replacedBy?: string,
     public readonly retryAfter?: number,
     public readonly sendId?: string,
+    public readonly openCryptoPayId?: string,
     public readonly reason?: string,
   ) {
     super(message);

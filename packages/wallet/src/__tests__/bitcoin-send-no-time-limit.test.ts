@@ -17,7 +17,7 @@ const PASSKEY: WalletTransactionConfirmation = {
 };
 const LOST = new ApiException(0, 'network', 'network');
 
-const NONE = [undefined, undefined, undefined, undefined, undefined] as const;
+const NONE = [undefined, undefined, undefined, undefined, undefined, undefined] as const;
 /** A refusal of wallet-api's catalog. */
 const refusal = (statusCode: number, code: string, retryable = false, reason?: string) =>
   new ApiException(statusCode, code, code, undefined, retryable, undefined, `${code} said.`, ...NONE, reason);

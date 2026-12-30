@@ -1,4 +1,10 @@
-import { ApiException, walletApiRefusal } from '../index';
+import { ApiException, unfinishedOpenCryptoPayIds, walletApiRefusal } from '../index';
+
+describe('unfinishedOpenCryptoPayIds through @dfx.swiss/react', () => {
+  it('is exported from the package root', () => {
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: null, outgoing: [] })).toEqual([]);
+  });
+});
 
 describe('walletApiRefusal through @dfx.swiss/react', () => {
   it('is exported from the package root and reads a wallet-api refusal', () => {
