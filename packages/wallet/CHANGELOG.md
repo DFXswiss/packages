@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.36](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.35...@dfx.swiss/wallet@2.0.0-beta.36) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** hold every field of a Spark send request and keep the swap of its request id ([539a50a](https://github.com/DFXswiss/packages/commit/539a50a84c6dd49a735429d70afbb614d0521711))
+- **wallet:** read only the records of the same request id before a Spark send is stored ([9895cb6](https://github.com/DFXswiss/packages/commit/9895cb60bce2cf31d5f2cb5bc2eda91fcbc375d8))
+- **wallet:** take over a Spark send only when it is known to pay no DFX swap ([2557fa6](https://github.com/DFXswiss/packages/commit/2557fa6dbc29f99bfd037903a91b8be5893fdaaf))
+
 # [2.0.0-beta.35](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.34...@dfx.swiss/wallet@2.0.0-beta.35) (2026-12-30)
 
 ### Features
