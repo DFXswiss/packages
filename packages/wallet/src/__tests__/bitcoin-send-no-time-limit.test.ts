@@ -30,17 +30,18 @@ const KEYS_PARAMS = {
 };
 
 /** What wallet-api names as the end of a prepare: nothing, the 10 minutes of an old one, the date for released apps. */
-const ANSWERS: [name: string, expiresAt: string | undefined][] = [
-  ['without expiresAt', undefined],
+const ANSWERS: [name: string, expiresAt: string | null][] = [
+  ['without expiresAt', null],
   ['with an expiresAt in the past', '2026-11-28T00:10:00.000Z'],
   ['with the far-future expiresAt', FAR_FUTURE],
 ];
 
 const BY = ['keys', 'signer'] as const;
 
-function setup(by: (typeof BY)[number], expiresAt: string | undefined = FAR_FUTURE) {
+/** `expiresAt` null: an answer without the field. */
+function setup(by: (typeof BY)[number], expiresAt: string | null = FAR_FUTURE) {
   const { expiresAt: _old, ...answer } = prepareAnswer();
-  const prepare = { ...answer, ...(expiresAt === undefined ? {} : { expiresAt }) } as WalletBitcoinPrepare;
+  const prepare = { ...answer, ...(expiresAt === null ? {} : { expiresAt }) } as WalletBitcoinPrepare;
   const wallet = fakeWalletApi(prepare);
   const gate = jest.fn(async (): Promise<WalletSubmitConfirmation> => PASSKEY);
   const device = new KeyRingPsbtSigner(RING);
@@ -59,11 +60,12 @@ function setup(by: (typeof BY)[number], expiresAt: string | undefined = FAR_FUTU
 const caught = (run: Promise<unknown>) => run.then(() => undefined).catch((error: unknown) => error);
 
 describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) => {
-  it.each(ANSWERS)('is signed %s, on a slow, a right and a fast clock, as it was reviewed', async (_name, expiresAt) => {
+  it.each(ANSWERS)('is signed %s as it was reviewed, on a slow and a fast clock', async (_name, expiresAt) => {
     const clock = jest.spyOn(Date, 'now');
     try {
       for (const hours of [-12, 0, 12, 24 * 365]) {
         const context = setup(by, expiresAt);
+        expect('expiresAt' in context.prepare).toBe(expiresAt !== null);
         const result = await context.run(() => {
           clock.mockReturnValue(Date.parse('2026-11-28T00:00:00.000Z') + hours * HOUR);
           return true;
@@ -86,7 +88,7 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
   it.each([
     ['410 PrepareExpired', EXPIRED],
     ['404 PrepareNotFound', NOT_FOUND],
-  ])('ends with the %s of its submit: nothing is signed or sent again, or prepared by itself', async (_name, answer) => {
+  ])('ends with the %s of its submit: nothing is signed, sent or prepared again', async (_name, answer) => {
     const context = setup(by);
     context.bitcoinSubmit.mockRejectedValueOnce(answer);
     const error = (await caught(context.run())) as BitcoinSubmitError;
