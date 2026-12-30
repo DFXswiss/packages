@@ -18,6 +18,41 @@ const UINT256_DIGITS = 78;
 /** `0x` and 64 hex digits. */
 const UINT256_HEX_LENGTH = 66;
 
+// How a given object is read, the same for an intent, its asset, a prepared transaction and a server answer: every field
+// the package knows is read exactly once, from the object itself, into a value of its own. A getter, an inherited or a
+// hidden (non-enumerable) property therefore counts like any other, and what is checked is what is signed, whatever the
+// object answers later.
+
+/** An object with fields: neither null nor a list, a text or any other value. */
+export function isObject(given: unknown): given is object {
+  return typeof given === 'object' && given !== null && !Array.isArray(given);
+}
+
+/** Reads each of `names` once. */
+export function readFields<Name extends string>(given: object, names: readonly Name[]): Record<Name, unknown> {
+  const source = given as Record<Name, unknown>;
+  return Object.fromEntries(names.map((name) => [name, source[name]])) as Record<Name, unknown>;
+}
+
+/**
+ * Refuses a field that does not belong to `what`: one of the fields that were `read` but is not `allowed` here, and any
+ * other own enumerable one with a value. The message never shows a name the package does not know.
+ */
+export function checkFields(
+  given: object,
+  read: Readonly<Record<string, unknown>>,
+  allowed: readonly string[],
+  what: string,
+): void {
+  const known = Object.keys(read);
+  const misplaced = known.find((name) => read[name] !== undefined && !allowed.includes(name));
+  if (misplaced) throw new WalletError('evm-unexpected-field', `${misplaced} is no field of ${what}`);
+  const others = given as Record<string, unknown>;
+  if (Object.keys(given).some((name) => !known.includes(name) && others[name] !== undefined)) {
+    throw new WalletError('evm-unexpected-field', `There is an unknown field in ${what}`);
+  }
+}
+
 /**
  * A JSON-RPC quantity: `0x`, lower-case hex digits, no leading zero, and `0x0` for zero. Numbers, bigints, decimal
  * texts, upper-case digits and padded texts are refused, so every value has exactly one spelling.

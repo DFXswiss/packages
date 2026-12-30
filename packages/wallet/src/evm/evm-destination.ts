@@ -1,6 +1,6 @@
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
-import { parseEvmAddress, UINT256_LIMIT } from './evm-fields';
+import { isObject, parseEvmAddress, readFields, UINT256_LIMIT } from './evm-fields';
 import { checkEvmRecipient, EvmNetwork, findEvmNetwork, findEvmToken } from './evm-networks';
 
 // The device's own reading of a scanned, pasted or typed EVM destination (README "EVM destination"). Pure functions
@@ -58,9 +58,16 @@ export class EvmDestinationMismatchError extends WalletError {
   }
 }
 
+const ANSWER_FIELDS = ['kind', 'family', 'normalized', 'network', 'assetId', 'amount'] as const;
+
 /** The longest text that is read; wallet-api takes no longer one either. */
 const MAX_TEXT_LENGTH = 2048;
 const SCHEME = /^ethereum:/i;
+/**
+ * The characters of ERC-681 after the scheme: those a URL takes unencoded in its names and numbers, `%` with two hex
+ * digits, and the delimiters. Not among them is `#`: what stands after it is no part of the payment.
+ */
+const CHARACTERS = /^(?:[A-Za-z0-9._~+@/?&=-]|%[0-9A-Fa-f]{2})*$/;
 /** `[pay-]target[@chain][/function][?parameters]`; matches every text. */
 const ERC681 = /^(?:pay-)?([^@/?]*)(?:@([^/?]*))?(?:\/([^?]*))?(?:\?([^]*))?$/;
 const HEX = /^0x[0-9a-fA-F]*$/;
@@ -91,7 +98,8 @@ export function readEvmDestination(text: string): EvmDestination {
  */
 export function bindEvmDestination(text: string, answer: EvmDestinationAnswer): EvmDestination {
   const destination = readEvmDestination(text);
-  const answered: Partial<Record<keyof EvmDestinationAnswer, unknown>> = { ...answer };
+  if (!isObject(answer)) throw new EvmDestinationMismatchError('kind');
+  const answered = readFields(answer, ANSWER_FIELDS);
   const expect = (field: keyof EvmDestinationAnswer, expected: unknown, mismatch: EvmDestinationMismatch) => {
     if ((answered[field] ?? undefined) !== expected) throw new EvmDestinationMismatchError(mismatch);
   };
@@ -113,6 +121,7 @@ function namesOf({ chainId, asset, amount }: EvmPaymentDestination) {
 }
 
 function readErc681(text: string): Readonly<EvmPaymentDestination> {
+  if (!CHARACTERS.test(text)) throw invalidDestination();
   const [, target, chain, functionName, query] = groupsOf(ERC681, text);
   if (!target) throw invalidDestination();
   if (!HEX.test(target)) {
@@ -161,7 +170,10 @@ function readChainId(text: string): number {
   return network.chainId;
 }
 
-/** The parameters by name. An unknown one, a repeated one and one without `=` are refused, gas is set aside. */
+/**
+ * The parameters by name. An unknown one, a repeated one and one without `=` are refused. Gas is set aside, but has to
+ * be a number as the standard demands: an ignored parameter hides nothing.
+ */
 function readParameters(query: string | undefined, known: readonly string[]) {
   const values = new Map<string, string>();
   const ignored: string[] = [];
@@ -171,8 +183,10 @@ function readParameters(query: string | undefined, known: readonly string[]) {
     const isGas = GAS_PARAMETERS.includes(name);
     if (!isGas && !known.includes(name)) throw invalidParameter('a parameter is unknown or has no value');
     if (values.has(name) || ignored.includes(name)) throw invalidParameter('a parameter is there twice');
+    const value = parameter.slice(equals + 1);
+    if (isGas && readNumber(value) === undefined) throw invalidParameter('a gas parameter is not a number');
     if (isGas) ignored.push(name);
-    else values.set(name, parameter.slice(equals + 1));
+    else values.set(name, value);
   }
   return { values, ignored: Object.freeze(ignored) };
 }
@@ -180,12 +194,20 @@ function readParameters(query: string | undefined, known: readonly string[]) {
 /** An amount in base units; undefined when the text names none. */
 function readAmount(text: string | undefined): bigint | undefined {
   if (text === undefined) return undefined;
+  const amount = readNumber(text);
+  if (amount === undefined) {
+    throw new WalletError('evm-destination-amount', 'The amount is not a whole number of base units below 2^256');
+  }
+  return amount;
+}
+
+/** A whole number below 2^256; undefined for anything else. */
+function readNumber(text: string): bigint | undefined {
   const [, whole = '', fraction = '', exponent = '0'] = groupsOf(NUMBER, text);
   const zeros = Number(exponent) - fraction.length;
-  if (whole + fraction === '' || zeros < 0) throw invalidAmount();
-  const amount = BigInt(whole + fraction) * 10n ** BigInt(zeros);
-  if (amount >= UINT256_LIMIT) throw invalidAmount();
-  return amount;
+  if (whole + fraction === '' || zeros < 0) return undefined;
+  const number = BigInt(whole + fraction) * 10n ** BigInt(zeros);
+  return number < UINT256_LIMIT ? number : undefined;
 }
 
 /** The match and its groups; nothing when the text does not match. */
@@ -199,8 +221,4 @@ function invalidDestination(): WalletError {
 
 function invalidParameter(detail: string): WalletError {
   return new WalletError('evm-destination-parameter', `The payment text cannot be read: ${detail}`);
-}
-
-function invalidAmount(): WalletError {
-  return new WalletError('evm-destination-amount', 'The amount is not a whole number of base units below 2^256');
 }

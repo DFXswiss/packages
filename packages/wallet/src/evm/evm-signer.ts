@@ -29,7 +29,9 @@ export interface SignedEvmTransaction {
  * `BitcoinSend`) runs before it, and the check here repeats on the objects as they are then.
  */
 export function signEvmTransaction(keys: KeyRing, request: EvmSignRequest): SignedEvmTransaction {
-  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, request.intent, request.prepared);
+  // A missing request is a request without an intent: refused by the check, not by a TypeError.
+  const { intent: confirmed, prepared } = (request ?? {}) as EvmSignRequest;
+  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, confirmed, prepared);
   const { from, accountIndex: index } = intent;
   if (keys.evm(index).address !== from) {
     throw new WalletError('evm-wrong-sender', `${from} is not EVM account ${index} of this wallet`);

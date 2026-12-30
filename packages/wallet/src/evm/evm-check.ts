@@ -2,7 +2,15 @@ import type { EvmAddress } from '../derivation/evm-keys';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { checkEvmCall, checkPayment, EVM_CALLS, EvmCall } from './evm-calls';
-import { parseCallData, parseEvmAddress, parseQuantity, NONCE_LIMIT } from './evm-fields';
+import {
+  checkFields,
+  isObject,
+  NONCE_LIMIT,
+  parseCallData,
+  parseEvmAddress,
+  parseQuantity,
+  readFields,
+} from './evm-fields';
 import { CheckedEvmIntent, EvmIntent, readEvmIntent } from './evm-intent';
 import { EvmNetwork, EvmToken, EvmTransactionType, findEvmToken } from './evm-networks';
 import { evmSigningHash, EvmTransactionFields } from './evm-transaction';
@@ -68,7 +76,8 @@ const MIN_GAS_LIMIT = 21_000n;
 /** The gas limit of one transaction on Ethereum (EIP-7825, 2^24); used as the bound on every network. */
 const MAX_GAS_LIMIT = 1n << 24n;
 
-const COMMON_FIELDS = ['type', 'chainId', 'from', 'nonce', 'to', 'value', 'data', 'gasLimit', 'accessList'];
+const COMMON_FIELDS = ['type', 'chainId', 'from', 'nonce', 'to', 'value', 'data', 'gasLimit', 'accessList'] as const;
+const ALL_FIELDS = [...COMMON_FIELDS, 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const;
 const TYPES: Readonly<Record<string, { type: EvmTransactionType; fees: readonly string[] }>> = {
   '0x0': { type: 'legacy', fees: ['gasPrice'] },
   '0x2': { type: 'eip1559', fees: ['maxFeePerGas', 'maxPriorityFeePerGas'] },
@@ -117,13 +126,10 @@ export function checkEvmTransactionWith(
 
 /** Reads every field exactly once and in its only spelling. */
 function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvmIntent>): EvmTransactionFields {
-  const prepared: Record<string, unknown> = { ...given };
-  const { type, fees } = readType(prepared, intent.network);
-  const known = [...COMMON_FIELDS, ...fees];
-  const unexpected = Object.keys(prepared).find((name) => prepared[name] !== undefined && !known.includes(name));
-  if (unexpected !== undefined) {
-    throw new WalletError('evm-unexpected-field', `Unexpected field of a ${type} transaction: ${unexpected}`);
-  }
+  if (!isObject(given)) throw new WalletError('evm-unsupported-type', 'There is no prepared transaction');
+  const prepared = readFields(given, ALL_FIELDS);
+  const { type, fees } = readType(prepared.type, intent.network);
+  checkFields(given, prepared, [...COMMON_FIELDS, ...fees], `a ${type} transaction`);
   if (prepared.accessList !== undefined && !(Array.isArray(prepared.accessList) && prepared.accessList.length === 0)) {
     throw new WalletError('evm-access-list', 'A transaction with an access list is not signed');
   }
@@ -168,8 +174,7 @@ function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvm
   return { ...common, type, maxFeePerGas, maxPriorityFeePerGas };
 }
 
-function readType(prepared: Record<string, unknown>, network: Readonly<EvmNetwork>) {
-  const { type } = prepared;
+function readType(type: unknown, network: Readonly<EvmNetwork>) {
   if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(TYPES, type)) {
     throw new WalletError('evm-unsupported-type', 'The transaction type is neither 0x0 nor 0x2');
   }

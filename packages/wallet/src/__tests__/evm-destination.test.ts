@@ -12,9 +12,21 @@ import fixture from './fixtures/evm-destinations.json';
 const ADDRESS = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
 const LOWER = ADDRESS.toLowerCase();
 const WRONG = ADDRESS.replace('fB', 'Fb');
-/** Texts that are no number of ERC-681, no whole number, or negative. */
-const BAD_AMOUNTS = '|-1|1.5|1.55e1|1.0|1.|.|e18|1e|1e+18|1e-1|0x10|1,5|1 |%31|1#'.split('|');
 const ZCHF = '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB';
+/** Texts that are no number of ERC-681, no whole number, or negative. */
+const BAD_AMOUNTS = '|-1|1.5|1.55e1|1.0|1.|.|e18|1e|1e+18|1e-1|0x10|1=5|1?5|1/5|1@5|%31'.split('|');
+/** Texts with a character outside ERC-681; what stands after a `#` is no part of the payment. */
+const BAD_CHARACTERS = [
+  `ethereum:${LOWER}?gas=1#x&value=5`,
+  `ethereum:${LOWER}?value=5#`,
+  `ethereum:${LOWER}#?value=5`,
+  `ethereum:${ZCHF}/transfer?gas=1#x&address=${LOWER}&uint256=5`,
+  `ethereum:${ZCHF}/transfer?address=${LOWER}&gasPrice=1#&uint256=5`,
+  ...['1 ', '1,5', '1\n', '1"', '1<', '1\\', '1;', '1:', '1ä', '1%', '1%2', '1%zz'].flatMap((value) => [
+    `ethereum:${LOWER}?gas=${value}&value=5`,
+    `ethereum:${LOWER}?value=${value}&gas=1`,
+  ]),
+];
 const ZERO = `0x${'0'.repeat(40)}`;
 const NATIVE = `ethereum:${ADDRESS}`;
 const TOKEN = `ethereum:${ZCHF}/transfer`;
@@ -62,8 +74,10 @@ describe('readEvmDestination', () => {
     expect(readEvmDestination(`${TOKEN}?address=${upper}`)).toMatchObject({ recipient: ADDRESS });
   });
 
-  it('names the gas parameters it ignores, and does not read them', () => {
-    const { ignored } = readEvmDestination(`${NATIVE}?gas=x&value=1&gasLimit=&gasPrice=1e9`) as { ignored?: unknown };
+  it('names the gas parameters it ignores', () => {
+    const { ignored } = readEvmDestination(`${NATIVE}?gas=1&value=1&gasLimit=21000&gasPrice=1e9`) as {
+      ignored?: unknown;
+    };
     expect(ignored).toEqual(['gas', 'gasLimit', 'gasPrice']);
     expect(Object.isFrozen(ignored)).toBe(true);
   });
@@ -139,6 +153,24 @@ describe('readEvmDestination', () => {
     const text = `${NATIVE}?value=${number}&gas=1`;
     expect(refusalOf(() => readEvmDestination(text)).code).toBe('evm-destination-amount');
   });
+
+  it.each(BAD_AMOUNTS)('refuses the gas "%s", though it is ignored', (number) => {
+    const text = `${NATIVE}?gas=${number}&value=1`;
+    expect(refusalOf(() => readEvmDestination(text)).code).toBe('evm-destination-parameter');
+  });
+
+  it.each(BAD_CHARACTERS)('refuses a character outside the standard: %j', (text) => {
+    expect(refusalOf(() => readEvmDestination(text)).code).toBe('evm-invalid-destination');
+  });
+
+  it('takes the longest text and the longest exponent, and nothing longer', () => {
+    const longest = `${NATIVE}?value=`.padEnd(2047, '0') + '7';
+    expect(longest).toHaveLength(2048);
+    expect(readEvmDestination(longest)).toMatchObject({ amount: 7n });
+    expect(refusalOf(() => readEvmDestination(`${longest}7`)).code).toBe('evm-invalid-destination');
+    expect(readEvmDestination(`${NATIVE}?value=0e999`)).toMatchObject({ amount: 0n });
+    expect(readEvmDestination(`${NATIVE}?value=1e077`)).toMatchObject({ amount: 10n ** 77n });
+  });
 });
 
 describe('bindEvmDestination', () => {
@@ -181,6 +213,45 @@ describe('bindEvmDestination', () => {
     const error = refusalOf(() => bindEvmDestination(text, answer as EvmDestinationAnswer));
     expect(error).toBeInstanceOf(EvmDestinationMismatchError);
     expect(error).toMatchObject({ code: 'evm-destination-mismatch', mismatch });
+  });
+
+  it('sees hidden and inherited fields of an answer', () => {
+    const hidden = Object.defineProperty({ ...plain }, 'amount', { value: '1' });
+    expect(refusalOf(() => bindEvmDestination(LOWER, hidden))).toMatchObject({ mismatch: 'amount' });
+    const inherited: EvmDestinationAnswer = Object.create({ ...plain, network: 'Ethereum' });
+    expect(refusalOf(() => bindEvmDestination(LOWER, inherited))).toMatchObject({ mismatch: 'chain' });
+    expect(bindEvmDestination(LOWER, Object.create(plain))).toEqual(readEvmDestination(LOWER));
+  });
+
+  it('reads every compared field of an answer once', () => {
+    const reads: string[] = [];
+    const answer = new Proxy(token, {
+      get: (target, name) => {
+        reads.push(String(name));
+        return Reflect.get(target, name);
+      },
+    });
+    bindEvmDestination(TOKEN_TEXT, answer);
+    expect(reads.sort()).toEqual(['amount', 'assetId', 'family', 'kind', 'network', 'normalized']);
+  });
+
+  it.each<[title: string, answer: unknown]>([
+    ['null', null],
+    ['a number', 5],
+    ['a list', [plain]],
+    ['a list with the fields of an answer', Object.assign([], plain)],
+    ['a function with the fields of an answer', Object.assign(() => undefined, plain)],
+  ])('refuses %s as an answer', (_title, answer) => {
+    const refusal = refusalOf(() => bindEvmDestination(LOWER, answer as EvmDestinationAnswer));
+    expect(refusal).toMatchObject({ code: 'evm-destination-mismatch', mismatch: 'kind' });
+  });
+
+  it('refuses a very long text as an answer without taking it apart', () => {
+    const answer = 'x'.repeat(64 * 1024 * 1024) as unknown as EvmDestinationAnswer;
+    const started = Date.now();
+    expect(refusalOf(() => bindEvmDestination(LOWER, answer))).toMatchObject({ mismatch: 'kind' });
+    // 67 million characters as properties of an object would take far longer than this, or all the memory.
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it('refuses a text the device cannot read, whatever the answer says', () => {

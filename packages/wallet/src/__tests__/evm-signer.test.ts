@@ -157,6 +157,102 @@ describe('signEvmTransaction', () => {
     expect([...reads.values()].every((count) => count === 1)).toBe(true);
   });
 
+  it('takes an intent, an asset and a transaction whose fields are getters of a class, inherited or hidden', () => {
+    const { keys, vector, intent, prepared } = request(TOKEN);
+    class Token {
+      get token() {
+        return ZCHF;
+      }
+    }
+    class Payment {
+      get action() {
+        return 'transfer' as const;
+      }
+      get asset() {
+        return new Token();
+      }
+      get amount() {
+        return intent.amount;
+      }
+      chainId = intent.chainId;
+      from = intent.from;
+      recipient = intent.recipient;
+      maxFee = intent.maxFee;
+    }
+    // A property descriptor without `enumerable` is a hidden field.
+    const hidden = Object.create(
+      null,
+      Object.fromEntries(Object.entries(prepared).map(([name, value]) => [name, { value }])),
+    ) as PreparedEvmTransaction;
+    for (const given of [
+      { intent: { ...intent, asset: new Token() }, prepared },
+      { intent: new Payment(), prepared },
+      { intent: Object.create(intent) as EvmTransferIntent, prepared: Object.create(prepared) },
+      { intent, prepared: hidden },
+    ]) {
+      expect(signEvmTransaction(keys, given).rawTransaction).toBe(vector.rawTransaction);
+    }
+  });
+
+  describe('with getters that change their answer', () => {
+    const good = request(TOKEN);
+    const evil = request('Base: EIP-1559, USDC');
+    /** Every field of `names` answers `first` once and `later` from then on. */
+    const changing = <T extends object>(first: T, later: object, names: readonly string[] = Object.keys(first)): T => {
+      const copy = { ...first };
+      for (const name of names) {
+        let reads = 0;
+        const get = () => (reads++ === 0 ? first : later)[name as never];
+        Object.defineProperty(copy, name, { get, enumerable: true });
+      }
+      return copy;
+    };
+
+    it('signs what was checked, not what a field answers later', () => {
+      const asset = changing(good.intent.asset as { token: string }, evil.intent.asset as { token: string });
+      const given = () => ({
+        intent: changing({ ...good.intent, asset }, evil.intent),
+        prepared: changing(good.prepared, evil.prepared),
+      });
+      expect(signEvmTransaction(good.keys, given()).rawTransaction).toBe(good.vector.rawTransaction);
+    });
+
+    it.each([
+      ...['chainId', 'from', 'asset'].map((name) => ['intent', name] as const),
+      ...['chainId', 'from', 'to'].map((name) => ['prepared', name] as const),
+    ])('refuses when %s.%s first answers something else', (kind, name) => {
+      const given = {
+        intent: kind === 'intent' ? changing(evil.intent, good.intent, [name]) : good.intent,
+        prepared: kind === 'prepared' ? changing(evil.prepared, good.prepared, [name]) : good.prepared,
+      };
+      const others = kind === 'intent' ? good.intent : good.prepared;
+      const target = kind === 'intent' ? given.intent : given.prepared;
+      for (const [field, value] of Object.entries(others)) {
+        if (field !== name) Object.assign(target, { [field]: value });
+      }
+      expect(codeOf(() => signEvmTransaction(good.keys, given))).toMatch(/^evm-/);
+    });
+  });
+
+  it.each<[title: string, code: string, make: (intent: unknown, prepared: unknown) => unknown]>([
+    ['null', 'evm-invalid-intent', () => null],
+    ['nothing', 'evm-invalid-intent', () => undefined],
+    ['a number', 'evm-invalid-intent', () => 5],
+    ['a text', 'evm-invalid-intent', () => 'request'],
+    ['a list', 'evm-invalid-intent', (intent, prepared) => [intent, prepared]],
+    ['a request without intent', 'evm-invalid-intent', (_, prepared) => ({ prepared })],
+    ['an intent of null', 'evm-invalid-intent', (_, prepared) => ({ intent: null, prepared })],
+    ['an intent that is a text', 'evm-invalid-intent', (_, prepared) => ({ intent: 'transfer', prepared })],
+    ['an intent that is a list', 'evm-invalid-intent', (intent, prepared) => ({ intent: [intent], prepared })],
+    ['a request without transaction', 'evm-unsupported-type', (intent) => ({ intent })],
+    ['a transaction of null', 'evm-unsupported-type', (intent) => ({ intent, prepared: null })],
+    ['a transaction as text', 'evm-unsupported-type', (intent) => ({ intent, prepared: '0x02' })],
+    ['a transaction as list', 'evm-unsupported-type', (intent, prepared) => ({ intent, prepared: [prepared] })],
+  ])('refuses %s with %s', (_title, code, make) => {
+    const { keys, intent, prepared } = request(NATIVE);
+    expect(codeOf(() => signEvmTransaction(keys, make(intent, prepared) as never))).toBe(code);
+  });
+
   it('is the only EVM signer the package exports', () => {
     const names = Object.keys(wallet).filter((name) => /evm|eip|typed|personal/i.test(name));
     expect(names.sort()).toEqual([
@@ -304,6 +400,8 @@ describe('checkEvmTransaction', () => {
     ['a chain id without a text', 'evm-unsupported-chain', NATIVE, { chainId: TEXTLESS }, {}],
     ['a type without a text', 'evm-unsupported-type', NATIVE, {}, { type: TEXTLESS }],
     ['an account index without a text', 'evm-invalid-intent', NATIVE, { accountIndex: TEXTLESS }, {}],
+    ['an account index of null', 'evm-invalid-intent', NATIVE, { accountIndex: null }, {}],
+    ['an asset that is a list', 'evm-invalid-intent', NATIVE, { asset: [ZCHF] }, {}],
     ['an account index as text', 'evm-invalid-intent', NATIVE, { accountIndex: '0' }, {}],
     ['a sender without a text', 'evm-invalid-address', NATIVE, { from: TEXTLESS }, {}],
     ['a token without a text', 'evm-invalid-address', NATIVE, { asset: { token: TEXTLESS } }, {}],
@@ -425,6 +523,33 @@ describe('checkEvmTransaction', () => {
     expect(codeOf(() => checkEvmTransaction(intent, prepared))).toBe(code);
     // The signer refuses the same, so nothing the check refuses is ever signed.
     expect(codeOf(() => signEvmTransaction(keys, { intent, prepared }))).toBe(code);
+  });
+
+  it('refuses a known field that does not belong there also when it is hidden or inherited', () => {
+    const { intent, prepared } = request(NATIVE);
+    const hidden = Object.defineProperty({ ...intent }, 'replacedNonce', { value: 0n });
+    const inherited = Object.assign(Object.create({ gasPrice: '0x1' }), prepared);
+    expect(codeOf(() => checkEvmTransaction(hidden, prepared))).toBe('evm-unexpected-field');
+    expect(codeOf(() => checkEvmTransaction(intent, inherited))).toBe('evm-unexpected-field');
+  });
+
+  it('does not show the name of an unknown field, however long it is', () => {
+    const { intent, prepared } = request(TOKEN);
+    const long = { [`secret${'k'.repeat(1_000_000)}`]: 1 };
+    for (const run of [
+      () => checkEvmTransaction({ ...intent, ...long }, prepared),
+      () => checkEvmTransaction({ ...intent, asset: { token: ZCHF, ...long } }, prepared),
+      () => checkEvmTransaction(intent, { ...prepared, ...long }),
+    ]) {
+      let message = '';
+      try {
+        run();
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'evm-unexpected-field' });
+        ({ message } = error as WalletError);
+      }
+      expect(message).toMatch(/^There is an unknown field in .{1,40}$/);
+    }
   });
 
   it('refuses missing objects with a code', () => {
