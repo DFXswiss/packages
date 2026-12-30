@@ -1458,8 +1458,9 @@ export class SparkDeviceSession implements SparkWalletSession {
    * Cancel before the yes (`options.cancelled`, README "Cancel before the yes"): once it answers `true`, `confirm` is
    * not asked, nothing is confirmed or signed, and the call only closes its send: refused as `user-declined` as soon as
    * wallet-api has prepared it (waited for up to {@link SPARK_SEND_CANCEL_CLOSE_MS}, never prepared again), its record
-   * removed as for a declined send (not for a send taken up from another payment); it ends with {@link SparkSendCancelledError} (other ends: README "Cancel before the
-   * yes", "The races"). A `send` of the same payment (the same request id, or the same invoice) that starts meanwhile
+   * removed as for a declined send (not for a send taken up from another payment); it ends with
+   * {@link SparkSendCancelledError} (other ends: README "Cancel before the yes", "The races"). A `send` of the
+   * same payment (the same request id, or the same invoice) that starts meanwhile
    * takes nothing over: it waits until that close has ended (refused, failed, the session stopped or the deadline run
    * out), then posts again and goes on with what wallet-api answers. It can be cancelled itself while it waits. A send
    * of another payment starts at once.
@@ -1619,8 +1620,9 @@ export class SparkDeviceSession implements SparkWalletSession {
    * Closes the send of a call the user cancelled before their yes, which signed nothing: refused as `user-declined`
    * while it is prepared (a lost answer is asked again), and its record removed as for a declined send, unless the send
    * was taken up ({@link SendCall.takenUp}). Nothing is closed once the session stopped since the call began
-   * ({@link SendCall.stopped}): a stop is no decision about the send, which the next session lists as open, and in a session of another key ring or none the device cannot read the
-   * records of this wallet, which would name a package it signed. A refusal already sent is not withdrawn.
+   * ({@link SendCall.stopped}): a stop is no decision about the send, which the next session lists as open,
+   * and in a session of another key ring or none the device cannot read the records of this wallet,
+   * which would name a package it signed. A refusal already sent is not withdrawn.
    * Its caller never gives it a send wallet-api answers as signed: that one is only followed.
    */
   private async closeCancelled(row: WalletSparkSend, call: SendCall): Promise<void> {
@@ -2688,9 +2690,9 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /**
    * Reads a send until it ends, its outcome is unknown, or `timeoutMs` is over. `signedHere`: this call just signed
-   * it, so a row that still reads `prepared` (the answer of the signature was lost) is on its way, not open. A read that
-   * names another send ends the follow ({@link SparkSendMismatchError}, `send`): it says nothing about this send, which
-   * stays marked signed and may complete.
+   * it, so a row that still reads `prepared` (the answer of the signature was lost) is on its way, not open. An
+   * answer that names another send says nothing about this one: it is ignored, and the send is read again until the
+   * deadline (`pending` then). So no error that says nothing was signed ends a call after its signature.
    */
   private async follow(
     first: WalletSparkSend,
@@ -2710,7 +2712,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!onItsWay) return result;
       if (this.now() >= deadline) return { ...result, outcome: 'pending' };
       const next = await waiting.next(row);
-      if (next) row = answerOf(first.id, next.answer);
+      if (next?.answer?.id === first.id) row = next.answer;
     }
   }
 

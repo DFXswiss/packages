@@ -1184,26 +1184,86 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       },
     );
 
-    it('to a read that follows the signed send ends the call: the send stays marked signed, no record is removed', async () => {
-      const h = await withRecords();
-      const signed = { ...prepared(), signedAt: new Date().toISOString(), status: 'signed' };
+    /** `send` signs the send of {@link SEND_1} and follows it; its reads answer `row`. */
+    async function following(h: Harness, row: WalletSparkSend | undefined, options: SparkSendOptions = {}) {
       h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
       h.api.sparkConfirmSend.mockResolvedValue(prepared());
-      h.api.sparkSignSend.mockResolvedValue(signed);
-      h.api.sparkSend.mockResolvedValue(other('failed'));
-      const { ended } = startSend(
-        h,
-        requested(),
-        jest.fn(() => true),
-      );
+      h.api.sparkSignSend.mockResolvedValue(signedRow('signed'));
+      h.api.sparkSend.mockResolvedValue(row);
+      const confirm: Confirm = jest.fn(() => true);
+      const { ended } = startSend(h, requested(), confirm, options);
       await flush();
-      await tick();
-
-      await expectMismatchAndRecords(h, ended);
+      expect(h.api.sparkSignSend).toHaveBeenCalledTimes(1);
+      return ended;
+    }
+    const signedRow = (status: string) => ({ ...prepared(), signedAt: new Date().toISOString(), status });
+    /** The send is still on its way for the call, marked signed; nothing is refused and no record is removed. */
+    async function expectStillFollowed(h: Harness, ended: { done: boolean }) {
+      expect(ended.done).toBe(false);
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
       expect(await record(h)).toMatchObject({ signedAt: expect.any(Number), sendId: SEND_1.id });
+      expect(await record(h, SEND_2.clientRequestId)).toEqual(RECORD_2);
+    }
+
+    it.each([
+      ['on its way', () => other('publishing')],
+      ['failed', () => other('failed')],
+      ['missing', () => undefined],
+    ])(
+      'to a read that follows the signed send is ignored (the other send %s): the call ends with the send it signed',
+      async (_label, row) => {
+        const h = await withRecords();
+        const ended = await following(h, row());
+        await tick();
+        await expectStillFollowed(h, ended);
+
+        h.api.sparkSend.mockResolvedValue(signedRow('published'));
+        await tick();
+        await tick();
+        expect(ended).toMatchObject({ done: true, result: { outcome: 'published', mayPayAgain: false } });
+        expect(ended.result).toMatchObject({ send: { id: SEND_1.id } });
+        expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+        expect(await record(h, SEND_2.clientRequestId)).toEqual(RECORD_2);
+        const again = startSend(h, requested());
+        await flush();
+        expect(again.ended.error).toMatchObject({ code: 'spark-send-signed' });
+      },
+    );
+
+    it('to every read that follows the signed send ends the call as pending at the deadline, and never spins', async () => {
+      const h = await withRecords();
+      const ended = await following(h, other('failed'), { followTimeoutMs: 10_000 });
+      await tick(9_000);
+      await expectStillFollowed(h, ended);
+      await tick(1_000);
+
+      expect(ended).toMatchObject({ done: true, result: { outcome: 'pending', final: false, mayPayAgain: false } });
+      // Answers that come back at once are read at most twice a second.
+      expect(h.api.sparkSend.mock.calls.length).toBeGreaterThan(5);
+      expect(h.api.sparkSend.mock.calls.length).toBeLessThanOrEqual(22);
+      await expectStillFollowed(h, { done: false });
       const again = startSend(h, requested());
       await flush();
       expect(again.ended.error).toMatchObject({ code: 'spark-send-signed' });
+    });
+
+    it('to a later read of `followSend` is ignored: it ends with the send it follows, or as pending at the deadline', async () => {
+      const h = await withRecords();
+      h.api.sparkSend.mockResolvedValueOnce(signedRow('publishing')).mockResolvedValueOnce(other('failed'));
+      h.api.sparkSend.mockResolvedValue(signedRow('published'));
+      const followed = h.session.followSend(SEND_1.id);
+      await tick();
+      await expect(followed).resolves.toMatchObject({ outcome: 'published', mayPayAgain: false });
+      expect(await record(h, SEND_2.clientRequestId)).toEqual(RECORD_2);
+
+      await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
+      h.api.sparkSend.mockResolvedValueOnce(signedRow('publishing')).mockResolvedValue(other('failed'));
+      const waited = h.session.followSend(SEND_1.id, { timeoutMs: 3_000 });
+      await tick(3_000);
+      await expect(waited).resolves.toMatchObject({ outcome: 'pending', final: false, mayPayAgain: false });
+      expect(await record(h)).toEqual(RECORD_1);
+      expect(await record(h, SEND_2.clientRequestId)).toEqual(RECORD_2);
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
     });
   });
 

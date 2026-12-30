@@ -1522,12 +1522,12 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   (`followSend`, `readSend`). The mark holds by request id and by send id: a send taken over from another request id
   (`SparkInvoiceSendOpen`) is refused as well, before it is renewed, confirmed or signed.
 - One send, one send id: a send is worked on under exactly the id wallet-api created (or the device took up) for it.
-  An answer of a renewal, a read or a confirmation that names another send ends the send unsigned, refused
-  (`spark-send-mismatch`, `mismatch` `send`), so no other send is ever confirmed or signed on the user's yes. A send
-  taken up whose first renewal names another send is left as it is, not refused. A read that follows a send and names
-  another one ends the call with the same error, but says nothing about the payment: a send this device signed stays
-  marked signed and may complete, so it is followed (`followSend`), not paid again. The yes is
-  used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
+  Before the signature, an answer of a renewal, a read or a confirmation that names another send ends the call with
+  `spark-send-mismatch` (`mismatch` `send`), the send unsigned and refused when it is prepared, so no other send is
+  ever confirmed or signed on the user's yes. A send taken up whose first renewal names another send is left as it is,
+  not refused. While a signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read
+  again until the deadline (`pending` then), so the call never ends with an error that says nothing was signed after
+  the signature. The yes is used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
   no leaf swap and no new yes of the same send.
 - Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
