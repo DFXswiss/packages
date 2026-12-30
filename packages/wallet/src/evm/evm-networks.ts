@@ -1,5 +1,6 @@
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
+import { isDeuroFrankencoinContract } from './evm-deuro-frankencoin';
 import { EVM_TOKENS } from './evm-tokens';
 
 /** `eip1559`: type 2. `legacy`: the untyped transaction with the replay protection of EIP-155, never without it. */
@@ -61,6 +62,10 @@ export function checkEvmRecipient(recipient: EvmAddress, chainId?: number): void
   }
   if (chainId !== undefined && findEvmToken(chainId, recipient)) {
     throw new WalletError('evm-invalid-recipient', 'The recipient is the contract of a token');
+  }
+  // Tokens sent to a savings contract are not credited as savings.
+  if (chainId !== undefined && isDeuroFrankencoinContract(chainId, recipient)) {
+    throw new WalletError('evm-invalid-recipient', 'The recipient is a contract of the exchange or of savings');
   }
 }
 

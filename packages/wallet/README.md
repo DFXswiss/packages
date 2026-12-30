@@ -2511,22 +2511,24 @@ const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_00
   Base charge the L1 data fee on top of it, outside the fields of the transaction: the device cannot bound that part,
   and the confirmed `maxFee` does not contain it.
 - **Recipient.** The device cannot tell whether an address is a contract: that takes a network call. A native transfer
-  to a contract is therefore signed like any other. Only the zero address and the pinned token contracts are refused as
-  recipients.
+  to a contract is therefore signed like any other. Only the zero address, the pinned token contracts and the two
+  savings contracts of [the exchange and of savings](#exchange-and-savings) are refused as recipients: tokens sent to a
+  savings contract are lost, not saved.
 - **Wallets.** The seed of a passkey (PRF) session, of a password session and of an e-mail account sign alike, and so
   does the ring of an opened imported seed: each is a `KeyRing`, whose EVM accounts are `m/44'/60'/0'/0/i`. An imported
   private key is a Bitcoin WIF key without a ring, and hardware wallets sign Bitcoin only.
 
 A refusal is a `WalletError` with one of these codes; its message shows neither an unchecked value nor the name of an
-unknown field:
+unknown field. A replacement is a `speedUp`, `speedUpExchange`, `speedUpSavings` or `cancel`, and a step is one of
+[the exchange or of savings](#exchange-and-savings):
 
 | Code                         | Refused                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------- |
 | `evm-invalid-intent`         | no intent, an unknown action or asset, an invalid number, a payment of zero   |
-| `evm-missing-replaced-nonce` | a `speedUp` or `cancel` that does not name the nonce it replaces              |
+| `evm-missing-replaced-nonce` | a replacement that does not name the nonce it replaces                        |
 | `evm-unsupported-chain`      | a chain id outside `EVM_NETWORKS`                                             |
 | `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                |
-| `evm-invalid-recipient`      | the zero address or a pinned token contract as recipient                      |
+| `evm-invalid-recipient`      | the zero address, a pinned token contract or a savings contract as recipient  |
 | `evm-unsupported-type`       | no transaction, or a type other than `0x0` and `0x2` (access list, blob, …)   |
 | `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                    |
 | `evm-unexpected-field`       | a field the device does not know for this action or transaction type          |
@@ -2534,7 +2536,7 @@ unknown field:
 | `evm-wrong-chain`            | another chain id than the confirmed one                                       |
 | `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to |
 | `evm-missing-nonce`          | no nonce                                                                      |
-| `evm-wrong-nonce`            | a `speedUp` or `cancel` with another nonce than the one it replaces           |
+| `evm-wrong-nonce`            | a replacement with another nonce than the one it replaces                     |
 | `evm-contract-creation`      | no `to`                                                                       |
 | `evm-invalid-quantity`       | a missing number, another spelling, or a value out of range                   |
 | `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                        |
@@ -2543,11 +2545,11 @@ unknown field:
 | `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes, or longer than 1,028 bytes  |
 | `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                    |
 | `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                        |
-| `evm-wrong-contract`         | another contract than the confirmed token                                     |
-| `evm-unknown-call`           | a function that is not on the list                                            |
+| `evm-wrong-contract`         | another contract than the confirmed token or the one of the confirmed step    |
+| `evm-unknown-call`           | a function that is not on the list, or not the one of the confirmed step      |
 | `evm-call-data-length`       | short or trailing call data                                                   |
 | `evm-dirty-address`          | bytes in the padding of an address argument                                   |
-| `evm-unexpected-value`       | native coins on a token transfer                                              |
+| `evm-unexpected-value`       | native coins on a contract call: a token transfer or a step                   |
 | `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender  |
 | `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                  |
 | `evm-signature-invalid`      | a signature that names another sender than the confirmed one: no bytes leave  |
@@ -2675,7 +2677,7 @@ if (destination.kind === 'erc681') {
 | `evm-destination-amount`    | an amount that is negative, no whole number of base units, or 2^256 and more         |
 | `evm-destination-mismatch`  | an answer about something else; `mismatch` of `EvmDestinationMismatchError` names it |
 | `evm-invalid-address`       | an address of another length or with a wrong checksum                                |
-| `evm-invalid-recipient`     | the zero address, or a pinned token contract on the chain of the payment             |
+| `evm-invalid-recipient`     | the zero address, or a pinned token or savings contract on the chain of the payment  |
 | `evm-unsupported-chain`     | a chain id outside `EVM_NETWORKS`                                                    |
 | `evm-contract-not-pinned`   | a token that is not pinned on that chain                                             |
 
