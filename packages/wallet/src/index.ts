@@ -127,7 +127,7 @@ export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer
 export { EVM_NETWORKS, findEvmNetwork, findEvmToken } from './evm/evm-networks';
 export type { EvmNetwork, EvmToken, EvmTransactionType } from './evm/evm-networks';
 export { EVM_TOKENS } from './evm/evm-tokens';
-export type { EvmIntent, EvmTransferIntent } from './evm/evm-intent';
+export type { EvmCancelIntent, EvmIntent, EvmSpeedUpIntent, EvmTransferIntent } from './evm/evm-intent';
 export { checkEvmTransaction } from './evm/evm-check';
 export type { EvmTransactionSummary, PreparedEvmTransaction } from './evm/evm-check';
 export { signEvmTransaction } from './evm/evm-signer';

@@ -5,7 +5,9 @@ import {
   checkEvmTransaction,
   EVM_NETWORKS,
   EVM_TOKENS,
-  EvmIntent,
+  EvmCancelIntent,
+  EvmSpeedUpIntent,
+  EvmTransferIntent,
   findEvmNetwork,
   findEvmToken,
   KeyRing,
@@ -32,7 +34,8 @@ function request(name: string, intent: Fields = {}, prepared: Fields = {}) {
   return {
     keys: rings[vector.mnemonic],
     vector,
-    intent: { ...vector.intent, ...intent } as unknown as EvmIntent,
+    // Typed as the payment most tests change; the vectors of the replacements are the other members of `EvmIntent`.
+    intent: { ...vector.intent, ...intent } as unknown as EvmTransferIntent,
     prepared: { ...vector.prepared, ...prepared } as unknown as PreparedEvmTransaction,
   };
 }
@@ -55,7 +58,12 @@ const transferData = (recipient: string, amount: bigint) => `0xa9059cbb${word(re
 const NATIVE = 'Ethereum: EIP-1559, native';
 const TOKEN = 'Ethereum: EIP-1559, ZCHF';
 const LEGACY = 'BNB Smart Chain: legacy, native';
-const { recipient: RECIPIENT, from: TOKEN_SENDER } = request(TOKEN).vector.intent;
+const SPEED_UP = 'Speed-up: EIP-1559, native';
+const SPEED_UP_TOKEN = 'Speed-up: EIP-1559, ZCHF';
+const SPEED_UP_LEGACY = 'Speed-up: legacy, USDT';
+const CANCEL = 'Cancel: EIP-1559';
+const CANCEL_LEGACY = 'Cancel: legacy';
+const { recipient: RECIPIENT, from: TOKEN_SENDER } = request(TOKEN).intent;
 const ZCHF = '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB';
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
 const OTHER = '0x00000000219ab540356cBB839Cbe05303d7705Fa';
@@ -194,6 +202,40 @@ describe('checkEvmTransaction', () => {
     expect(summary).not.toHaveProperty('token');
   });
 
+  it('builds a speed-up and a cancel from what the device kept of the payment', () => {
+    const { keys, intent, prepared } = request(TOKEN);
+    const { nonce } = checkEvmTransaction(intent, prepared);
+    const faster = request(SPEED_UP_TOKEN);
+    const speedUp: EvmSpeedUpIntent = {
+      ...intent,
+      action: 'speedUp',
+      replacedNonce: nonce,
+      maxFee: faster.intent.maxFee,
+    };
+    expect(checkEvmTransaction(speedUp, faster.prepared)).toMatchObject({
+      call: 'erc20-transfer',
+      recipient: RECIPIENT,
+      amount: AMOUNT,
+      token: { symbol: 'ZCHF' },
+      nonce,
+    });
+    expect(signEvmTransaction(keys, { intent: speedUp, prepared: faster.prepared }).hash).toBe(faster.vector.hash);
+
+    const stop = request(CANCEL);
+    const { chainId, from } = intent;
+    const cancel: EvmCancelIntent = {
+      action: 'cancel',
+      chainId,
+      from,
+      replacedNonce: nonce,
+      maxFee: stop.intent.maxFee,
+    };
+    const summary = checkEvmTransaction(cancel, stop.prepared);
+    expect(summary).toMatchObject({ call: 'cancel', from, recipient: from, amount: 0n, nonce });
+    expect(summary).not.toHaveProperty('token');
+    expect(signEvmTransaction(keys, { intent: cancel, prepared: stop.prepared }).hash).toBe(stop.vector.hash);
+  });
+
   const maxFee = BigInt(request(NATIVE).vector.intent.maxFee);
   const dirtyAddress = `0xa9059cbb01${word(RECIPIENT).slice(2)}${word(AMOUNT)}`;
 
@@ -275,6 +317,37 @@ describe('checkEvmTransaction', () => {
     ['another token recipient', 'evm-wrong-recipient', TOKEN, {}, { data: transferData(OTHER, AMOUNT) }],
     ['another token amount', 'evm-wrong-amount', TOKEN, {}, { data: transferData(RECIPIENT, AMOUNT + 1n) }],
     ['native coins on a token transfer', 'evm-unexpected-value', TOKEN, {}, { value: '0x1' }],
+    // A replacement: the nonce it replaces, and no other.
+    ['a transfer that names a nonce to replace', 'evm-invalid-intent', NATIVE, { replacedNonce: 0n }, {}],
+    ['a speed-up without it', 'evm-missing-replaced-nonce', SPEED_UP, { replacedNonce: undefined }, {}],
+    ['a cancel without it', 'evm-missing-replaced-nonce', CANCEL, { replacedNonce: undefined }, {}],
+    ['a cancel with null for it', 'evm-missing-replaced-nonce', CANCEL, { replacedNonce: null }, {}],
+    ['a replaced nonce as number', 'evm-invalid-intent', CANCEL, { replacedNonce: 9 }, {}],
+    ['a replaced nonce in hex', 'evm-invalid-intent', CANCEL, { replacedNonce: '0x9' }, {}],
+    ['a replaced nonce of 65 bits', 'evm-invalid-intent', CANCEL, { replacedNonce: 1n << 64n }, {}],
+    ['a speed-up with the next nonce', 'evm-wrong-nonce', SPEED_UP, {}, { nonce: '0x1' }],
+    ['a token speed-up with the next nonce', 'evm-wrong-nonce', SPEED_UP_TOKEN, {}, { nonce: '0xa' }],
+    ['a legacy speed-up with an earlier nonce', 'evm-wrong-nonce', SPEED_UP_LEGACY, {}, { nonce: '0x12b' }],
+    ['a cancel with the next nonce', 'evm-wrong-nonce', CANCEL, {}, { nonce: '0xa' }],
+    ['a legacy cancel with the next nonce', 'evm-wrong-nonce', CANCEL_LEGACY, {}, { nonce: '0x12d' }],
+    ['a speed-up without a nonce', 'evm-missing-nonce', SPEED_UP, {}, { nonce: undefined }],
+    // A speed-up is checked like the payment it replaces.
+    ['a speed-up of zero', 'evm-invalid-intent', SPEED_UP, { amount: 0n }, { value: '0x0' }],
+    ['a speed-up to another recipient', 'evm-wrong-recipient', SPEED_UP, {}, { to: OTHER }],
+    ['a speed-up of another amount', 'evm-wrong-amount', SPEED_UP, {}, { value: '0x1' }],
+    ['a speed-up of another token', 'evm-wrong-contract', SPEED_UP_TOKEN, {}, { to: USDC }],
+    ['a speed-up above the confirmed fee', 'evm-fee-too-high', SPEED_UP, { maxFee }, {}],
+    // A cancel moves nothing, to nobody but the sender.
+    ['a cancel with a value', 'evm-wrong-amount', CANCEL, {}, { value: '0x1' }],
+    ['a legacy cancel with a value', 'evm-wrong-amount', CANCEL_LEGACY, {}, { value: '0x1' }],
+    ['a cancel to another address', 'evm-wrong-recipient', CANCEL, {}, { to: OTHER }],
+    ['a legacy cancel to another address', 'evm-wrong-recipient', CANCEL_LEGACY, {}, { to: OTHER }],
+    ['a cancel with call data', 'evm-unexpected-call-data', CANCEL, {}, { data: transferData(OTHER, AMOUNT) }],
+    ['a cancel that calls a token', 'evm-unexpected-call-data', CANCEL, {}, { to: ZCHF, data: dirtyAddress }],
+    ['a cancel for another sender', 'evm-wrong-sender', CANCEL, {}, { from: OTHER }],
+    ['a cancel above the confirmed fee', 'evm-fee-too-high', CANCEL, { maxFee }, {}],
+    ['a cancel without a maximum fee', 'evm-invalid-intent', CANCEL, { maxFee: undefined }, {}],
+    ['a legacy cancel on Ethereum', 'evm-type-not-allowed', CANCEL_LEGACY, { chainId: 1 }, { chainId: '0x1' }],
   ])('refuses %s with %s', (_title, code, name, intentChange, preparedChange) => {
     const { keys, intent, prepared } = request(name, intentChange, preparedChange);
     expect(codeOf(() => checkEvmTransaction(intent, prepared))).toBe(code);

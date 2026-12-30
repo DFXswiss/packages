@@ -31,12 +31,19 @@ function assertEqual(actual, expected, what) {
   if (actual !== expected) throw new Error(`${what}: ${actual} is not ${expected}`);
 }
 
-/** Signs one transfer with both libraries. */
-async function vector({ name, mnemonic = 0, accountIndex = 0, chainId, token, recipient = RECIPIENT, ...rest }) {
-  const { amount, type = 'eip1559', nonce, gasLimit, maxFeePerGas, maxPriorityFeePerGas, gasPrice } = rest;
+/** Signs one transaction with both libraries: a transfer, a speed-up (the same with another action) or a cancel. */
+async function vector({ name, action = 'transfer', mnemonic = 0, accountIndex = 0, chainId, token, ...rest }) {
+  const { recipient = RECIPIENT, amount, type = 'eip1559', nonce, gasLimit } = rest;
+  const { maxFeePerGas, maxPriorityFeePerGas, gasPrice } = rest;
   const legacy = type === 'legacy';
   const fees = legacy ? { gasPrice } : { maxFeePerGas, maxPriorityFeePerGas };
-  const to = token ?? recipient;
+  const phrase = mnemonics[mnemonic];
+  const wallet = HDNodeWallet.fromPhrase(phrase, '', `m/44'/60'/0'/0/${accountIndex}`);
+  if (action === 'cancel') {
+    assertEqual(rest.recipient, undefined, `${name}: recipient of a cancel`);
+    assertEqual(amount, 0n, `${name}: amount of a cancel`);
+  }
+  const to = action === 'cancel' ? wallet.address : (token ?? recipient);
   const value = token ? 0n : amount;
   const data = token ? erc20.encodeFunctionData('transfer', [recipient, amount]) : '0x';
   if (token) {
@@ -44,8 +51,6 @@ async function vector({ name, mnemonic = 0, accountIndex = 0, chainId, token, re
     assertEqual(encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args }), data, `${name}: call data`);
   }
 
-  const phrase = mnemonics[mnemonic];
-  const wallet = HDNodeWallet.fromPhrase(phrase, '', `m/44'/60'/0'/0/${accountIndex}`);
   const byEthers = Transaction.from({ type: legacy ? 0 : 2, chainId, nonce, to, value, data, gasLimit, ...fees });
   byEthers.signature = wallet.signingKey.sign(byEthers.unsignedHash);
 
@@ -59,13 +64,12 @@ async function vector({ name, mnemonic = 0, accountIndex = 0, chainId, token, re
     name,
     mnemonic,
     intent: {
-      action: 'transfer',
+      action,
       chainId,
       from: wallet.address,
       accountIndex,
-      asset: token ? { token } : 'native',
-      recipient,
-      amount: amount.toString(),
+      ...(action === 'transfer' ? {} : { replacedNonce: nonce.toString() }),
+      ...(action === 'cancel' ? {} : { asset: token ? { token } : 'native', recipient, amount: amount.toString() }),
       maxFee: (gasLimit * (legacy ? gasPrice : maxFeePerGas)).toString(),
     },
     prepared: {
@@ -152,6 +156,29 @@ for (const part of ['r', 's']) {
   vectors.push(await shortSignature(part, { name: `Edge: EIP-1559, short ${part}`, chainId: 1, ...native }));
   const parameters = { name: `Edge: legacy, short ${part}`, ...legacy, gasLimit: 21_000n, amount: 1n };
   vectors.push(await shortSignature(part, parameters));
+}
+
+// Replacements of payments above: the same nonce, and fees that are higher by at least an eighth.
+const raised = { maxFeePerGas: 40n * GWEI, maxPriorityFeePerGas: 2n * GWEI };
+const cancel = { action: 'cancel', amount: 0n, gasLimit: 21_000n };
+const bnbPayment = { ...legacy, token: bnb.token, gasLimit: 60_000n, amount: 5n * 10n ** 18n, nonce: 300 };
+for (const replacement of [
+  { name: 'Speed-up: EIP-1559, native', action: 'speedUp', chainId: 1, ...native, ...raised, nonce: 0 },
+  {
+    name: 'Speed-up: EIP-1559, ZCHF',
+    action: 'speedUp',
+    chainId: ethereum.chainId,
+    token: ethereum.token,
+    ...call,
+    ...raised,
+    amount: 1_234_567n,
+    nonce: 9,
+  },
+  { name: 'Speed-up: legacy, USDT', action: 'speedUp', ...bnbPayment, gasPrice: 4n * GWEI },
+  { name: 'Cancel: EIP-1559', ...cancel, chainId: 1, ...raised, nonce: 9 },
+  { name: 'Cancel: legacy', ...cancel, ...legacy, gasPrice: 4n * GWEI, nonce: 300 },
+]) {
+  vectors.push(await vector(replacement));
 }
 
 // https://eips.ethereum.org/EIPS/eip-155, section "Example": the numbers of the text.

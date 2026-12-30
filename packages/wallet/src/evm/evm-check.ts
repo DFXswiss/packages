@@ -33,7 +33,7 @@ export type PreparedEvmTransaction = PreparedEvmFields &
 export interface EvmTransactionSummary {
   network: Readonly<EvmNetwork>;
   type: EvmTransactionType;
-  /** `native-transfer` or the name of the contract call, e.g. `erc20-transfer`. */
+  /** `native-transfer`, `cancel` or the name of the contract call, e.g. `erc20-transfer`. */
   call: string;
   from: EvmAddress;
   recipient: EvmAddress;
@@ -41,6 +41,7 @@ export interface EvmTransactionSummary {
   amount: bigint;
   /** The pinned token that is paid; absent for the native coin. */
   token?: Readonly<EvmToken>;
+  /** To keep with the signed transaction: a later speed-up or cancel names it as `replacedNonce`. */
   nonce: bigint;
   gasLimit: bigint;
   /** The most that is paid per gas: `maxFeePerGas`, or `gasPrice` of a legacy transaction. */
@@ -148,6 +149,12 @@ function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvm
     value: parseQuantity(prepared.value, 'value'),
     data: parseCallData(prepared.data),
   };
+  if (intent.replacedNonce !== undefined && common.nonce !== intent.replacedNonce) {
+    throw new WalletError(
+      'evm-wrong-nonce',
+      `The transaction has nonce ${common.nonce}, the one to replace ${intent.replacedNonce}`,
+    );
+  }
   if (common.gasLimit < MIN_GAS_LIMIT || common.gasLimit > MAX_GAS_LIMIT) {
     throw new WalletError('evm-invalid-gas-limit', `The gas limit ${common.gasLimit} is out of range`);
   }
@@ -173,7 +180,10 @@ function readType(prepared: Record<string, unknown>, network: Readonly<EvmNetwor
   return known;
 }
 
-/** Recipient, asset and amount: a native transfer without call data, or an allowed call of the confirmed contract. */
+/**
+ * Recipient, asset and amount: a native transfer without call data, or an allowed call of the confirmed contract. A
+ * cancel is the native transfer of zero to the sender.
+ */
 function checkPurpose(
   calls: readonly EvmCall[],
   transaction: EvmTransactionFields,
@@ -184,5 +194,5 @@ function checkPurpose(
     throw new WalletError('evm-unexpected-call-data', 'A native transfer has no call data');
   }
   checkPayment(transaction.to, transaction.value, intent);
-  return 'native-transfer';
+  return intent.action === 'cancel' ? 'cancel' : 'native-transfer';
 }
