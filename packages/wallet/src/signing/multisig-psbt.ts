@@ -181,12 +181,9 @@ function rebuilt(
     allowUnknownOutputs: true,
     disableScriptCheck: true,
   });
-  ownInputs(wallet, tx).forEach(({ address }, i) => {
+  const owned = ownInputs(wallet, tx);
+  owned.forEach(({ address }, i) => {
     const { txid, index, sequence, witnessUtxo, nonWitnessUtxo } = tx.getInput(i);
-    const partialSig = signatures.map(({ key, signatures: ofKey }): [Uint8Array, Uint8Array] => [
-      publicKeyOf(address, key),
-      ofKey[i],
-    ]);
     clean.addInput({
       txid,
       index,
@@ -195,13 +192,18 @@ function rebuilt(
       ...(slim ? {} : { nonWitnessUtxo }),
       witnessScript: address.witnessScript,
       bip32Derivation: derivations(address),
-      ...(partialSig.length > 0 ? { partialSig } : {}),
     });
   });
   ownChange(wallet, tx).forEach((address, i) => {
     const { script, amount } = tx.getOutput(i);
     const own = address ? { witnessScript: address.witnessScript, bip32Derivation: derivations(address) } : {};
     clean.addOutput({ script, amount, ...own });
+  });
+  // Last: the library adds nothing to a transaction with a signature.
+  owned.forEach(({ address }, i) => {
+    for (const { key, signatures: ofKey } of signatures) {
+      clean.updateInput(i, { partialSig: [[publicKeyOf(address, key), ofKey[i]]] });
+    }
   });
   return clean;
 }
