@@ -476,7 +476,10 @@ seed, and only as ciphertext (section "Imported seeds").
   the same destination and amount with the same send, in whatever state it is. So a lost answer is asked again with
   the same id (the session does that itself, `SPARK_SEND_CREATE_ATTEMPTS` times), and a `send` repeated with the id
   after a failure or a reload takes the send up where it stands: prepared again, checked and confirmed while it is
-  unsigned, only followed once it is signed. It is never signed twice.
+  unsigned, only followed once it is signed. It is never signed twice. With `sendRecords` the id, in upper or lower
+  case, stays bound to that payment on this device: a `send` that names it with another destination, amount, lookup or
+  swap ends with `spark-send-mismatch` before anything is stored or posted, so the first payment can still be continued.
+  Of two such calls at once in one session the first binds the id and runs.
 - **Two ends wallet-api defines, each with its own code:**
   - **429 on `POST send`:** creating a send takes from the budget of the destination check (60 requests per account
     and minute for both together). The request after the last one answers 429 `DestinationRateLimited`, and `send`
@@ -2356,11 +2359,12 @@ await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); /
   send stays as it is: continue that payment, or decline it (`declineSend`) and start again. An expired one no longer
   holds the invoice, so the payment is created anew.
 - While `dfxSwap` is off, wallet-api names no swap of a send. A payment without a swap then takes up an open send only
-  when this device's record of that send names none; without a record it ends with the same 409.
-- A request id, in upper or lower case, stays with its swap, or with none: naming it again without the swap, with
-  another one or with an added one ends with `spark-send-mismatch`. Nothing is posted then, and the record of the first
-  payment stays, so that payment can still be continued. The request is copied field by field when `send` is called
-  (getters included); later changes of the caller's objects are neither posted nor stored.
+  when this device's record of that send names none (every record, when an earlier version left several of one request id
+  in different cases); without a record it ends with the same 409.
+- A request id stays with its swap, or with none, as with its destination and amount ("One payment intent, one send"):
+  naming it again without the swap, with another one or with an added one ends with `spark-send-mismatch`. The request
+  is copied field by field when `send` is called (getters included); later changes of the caller's objects are neither
+  posted nor stored.
 - `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
   wallet-api can add one (`knownWalletSwapAssets`).
 - wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
