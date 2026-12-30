@@ -67,12 +67,20 @@ const payment = (prepareId = ID) =>
 
 function setup(signing: Signing, options: { gate?: Gate; beforeSign?: (asked: never) => unknown } = {}) {
   const wallet = fakeWalletApi(PREPARE);
+  /** Called when the submit method of the adapter is looked up. */
+  const lookup: { submit?: () => void } = {};
   const api = {
     ...wallet.api,
     bitcoinPrepareCancel: jest.fn(async (..._args: unknown[]) => PREPARE),
     bitcoinPrepareSpeedUp: jest.fn(async (..._args: unknown[]) => PREPARE),
     bitcoinPrepareChildPaysForParent: jest.fn(async (..._args: unknown[]) => PREPARE),
   };
+  Object.defineProperty(api, 'bitcoinSubmit', {
+    get: () => {
+      lookup.submit?.();
+      return wallet.bitcoinSubmit;
+    },
+  });
   const device = new KeyRingPsbtSigner(RING);
   const signPsbt = jest.fn((...args: Parameters<KeyRingPsbtSigner['signPsbt']>) => device.signPsbt(...args));
   const send = new BitcoinSend<WalletSubmitConfirmation>({
@@ -90,7 +98,7 @@ function setup(signing: Signing, options: { gate?: Gate; beforeSign?: (asked: ne
   const submits = () => ids(wallet.bitcoinSubmit).filter((request) => request.prepareId !== KNOWN);
   const released = () => ids(wallet.bitcoinCancelPrepare);
   const nothingKept = () => expect(reachable(send, SECRETS)).toEqual([]);
-  return { ...wallet, api, send, params, signPsbt, submits, released, nothingKept };
+  return { ...wallet, api, lookup, send, params, signPsbt, submits, released, nothingKept };
 }
 
 /** What wallet-api saw of the payment before the call under test. */
@@ -126,6 +134,8 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
   interface Method {
     /** Whether its arguments bring the payment. */
     given: boolean;
+    /** Whether they say that an earlier submit may have arrived. */
+    resumes?: boolean;
     gate?: Gate;
     reads: string[];
     call: (context: Context, watch: Watch) => unknown;
@@ -139,7 +149,18 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
   const speed = (watch: Watch) => watch({ feeRateSatPerVb: 10, maxFee: 10_000, addresses: OWN }, 'options');
   const ofPayment = ['prepared.blockchain', 'prepared.prepare', 'prepare.prepareId', 'prepare.psbt', 'prepare.txid'];
   const none: Gate = async () => undefined;
-  const submitting = [...ofPayment, 'prepare.expiresAt', 'signed.hex', 'signed.txid'];
+  const submitting = [...ofPayment, 'prepare.expiresAt', 'signed.hex', 'signed.txid', 'api.bitcoinSubmit'];
+  const submit = (outcomeUnknown: boolean): Method => ({
+    given: true,
+    resumes: outcomeUnknown,
+    reads: [...submitting, 'options.confirmation', 'options.outcomeUnknown', 'confirmation.response'],
+    call: ({ send }, watch) =>
+      send.submit(
+        prepared(watch),
+        watch(SIGNED, 'signed'),
+        watch({ confirmation: watch(PASSKEY, 'confirmation'), outcomeUnknown }, 'options'),
+      ),
+  });
   const paying = ['params.destination', 'params.amount', signing === 'keys' ? 'params.addresses' : 'params.wallet'];
 
   const METHODS: Record<string, Method> = {
@@ -181,16 +202,8 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
       reads: ofPayment,
       call: ({ send }, watch) => send.transactionConfirmation(prepared(watch)),
     },
-    submit: {
-      given: true,
-      reads: [...submitting, 'options.confirmation', 'options.outcomeUnknown', 'confirmation.response'],
-      call: ({ send }, watch) =>
-        send.submit(
-          prepared(watch),
-          watch(SIGNED, 'signed'),
-          watch({ confirmation: watch(PASSKEY, 'confirmation'), outcomeUnknown: false }, 'options'),
-        ),
-    },
+    submit: submit(false),
+    'submit that resumes': submit(true),
     'confirmAndSubmit without a gate': {
       given: true,
       reads: submitting,
@@ -217,15 +230,16 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
           let stopped: string | undefined;
           const { send } = context;
           if (act === 'cancel refused') context.bitcoinCancelPrepare.mockRejectedValue(new Error('SpendLockBusy'));
-          const watch: Watch = (values, of) =>
-            watched(values, of, (what) => {
-              if (++read !== at) return;
-              stopped = what;
-              reads.push(what);
-              expect(context.submits()).toHaveLength(submitted);
-              if (act === 'end') send.end();
-              else send.cancel(ID).catch(() => undefined);
-            });
+          const stop = (what: string) => {
+            if (++read !== at) return;
+            stopped = what;
+            reads.push(what);
+            expect(context.submits()).toHaveLength(submitted);
+            if (act === 'end') send.end();
+            else send.cancel(ID).catch(() => undefined);
+          };
+          const watch: Watch = (values, of) => watched(values, of, stop);
+          if (method.given) context.lookup.submit = () => stop('api.bitcoinSubmit');
           const { error } = await outcome(() => method.call(context, watch));
           await turn();
           context.nothingKept();
@@ -234,10 +248,11 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
           // Nothing was handed off after it.
           expect([where, context.submits().length]).toEqual([where, submitted]);
           expect([where, !!error]).toEqual([where, true]);
-          expectTrue(where, error, before);
+          const known = method.resumes && before !== 'accepted' ? 'lost' : before;
+          expectTrue(where, error, known);
           if (act === 'end') {
             // Before it was asked for anything: neither a prepare nor a device, and there is nothing to release.
-            if (before === 'nothing') expect([where, error?.code]).toEqual([where, 'sign-check-refused']);
+            if (known === 'nothing') expect([where, error?.code]).toEqual([where, 'sign-check-refused']);
             for (const asked of [
               context.bitcoinPrepare,
               context.api.bitcoinPrepareCancel,
@@ -252,6 +267,10 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
             act !== 'end' || (name === 'transactionConfirmation' && (before === 'nothing' || before === 'refused'));
           expect([where, context.released()]).toEqual([where, freed ? [ID] : []]);
           if (act !== 'cancel') expect([where, error?.message]).toEqual([where, expect.not.stringMatching(/released/)]);
+          if (!method.resumes) continue;
+          // A later call knows it as well.
+          const declined = await outcome(() => send.send(context.params, () => false));
+          expectTrue(`${where}, later`, declined.error, known);
         }
         expect(reads).toEqual(expect.arrayContaining(method.reads));
       }

@@ -716,11 +716,10 @@ describe('ending a send', () => {
   });
 
   it('sends nothing when the clock or the confirmation ends it after the signature', async () => {
-    let read = 0;
     const byClock = setup(passkey, {
       now: () => {
-        // The third time is after the signature: whether the confirmation outlasted the device.
-        if (++read === 3) byClock.send.end();
+        // After the signature: whether the confirmation outlasted the device.
+        if (byClock.signPsbt.mock.calls.length) byClock.send.end();
         return NOW();
       },
     });

@@ -260,6 +260,13 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
     await expect(gate(PAYMENT)).resolves.toEqual(expected);
   });
 
+  it('reads the payment once, and shows its three fields alone', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, askPassword } = await gateOver({ keyParameters });
+    await expect(gate(once({ ...PAYMENT, other: 'field' }))).resolves.toMatchObject({ challengeId: 'c' });
+    expect(askPassword.mock.calls).toEqual([[PAYMENT]]);
+  });
+
   it('checks and shows the payment it was asked for, whatever is changed while it waits', async () => {
     const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
     const { gate, askPassword, api } = await gateOver({ keyParameters });

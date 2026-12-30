@@ -2003,9 +2003,18 @@ The flows ask for each step through the public method of the instance (`prepare`
 `fees`, `transactionConfirmation`, `sign`, `signAsync`, `submit`, `cancel`), so an app that replaces one
 (`send.submit = …`) sees their calls too. What the replaced method answers or throws is what the flow goes on with. When it
 calls the package's own method before it answers, at once or later, with the object it got or a copy, that is still the
-step of this flow: after an `end()` or a `cancel()` it does nothing, and it submits only the payment that was confirmed. A
-replaced `submit` that answers without calling the package's one leaves the outcome open: later calls for the payment are
-`submit-unknown`.
+step of this flow: after an `end()` or a `cancel()` it does nothing, it signs nothing that has expired by then
+(`prepare-expired`), and it submits only the payment that was confirmed. A replaced `submit` that answers without calling
+the package's one leaves the outcome open: later calls for the payment are `submit-unknown`.
+
+A prepare the device refuses and a payment whose gate failed are released before the error is thrown, inside a flow too. A
+replaced prepare method that catches the error can ask for another payment, and the flow goes on with that one; a gate
+asked again for the released payment is `send-cancelled`. The same holds for a `submit` asked again after wallet-api refused
+the confirmation and the payment was released.
+
+When two calls wait for the same payment, a replaced method that passes on copies, for `submit` of both the payment and the
+signed transaction, counts as a step of the newer call. The same transaction can then be handed to wallet-api twice, which
+broadcasts it at most once. Passing on the objects the method got avoids it.
 
 `end()` ends every such call that has not started its submit, `prepare()`, `transactionConfirmation()` and `signAsync()`
 included, and releases what the call had prepared or asked to confirm. The signed transaction lives in the call alone: once

@@ -203,8 +203,11 @@ describe.each(FLOWS)('a replaced submit in %s', (name, signing, flow) => {
               if (seenBefore === 0 && !seen.length) {
                 expect([where, error?.code]).toEqual([where, act === 'end' ? 'sign-check-refused' : 'send-cancelled']);
               }
-              // By the class once at most: given up before the submit, or refused by wallet-api.
-              const givenUp = act === 'end' && !seen.length && seenBefore === 0 && !name.startsWith('confirmAndSubmit');
+              // By the class once at most: given up before the submit, or refused by wallet-api. Whether a replaced one
+              // that says it sent it answers before it is given up is a matter of ticks.
+              const ended = act === 'end' && !seen.length && seenBefore === 0 && !name.startsWith('confirmAndSubmit');
+              const says = shape === 'never' || shape === 'once, other answer';
+              const givenUp = ended && (!says || released().length === 1);
               const cancelled = act === 'cancel' && seenBefore !== undefined;
               const freed = [givenUp || seen[0] === 'required', cancelled].filter(Boolean).map(() => ID);
               expect([where, released()]).toEqual([where, freed]);
@@ -213,7 +216,7 @@ describe.each(FLOWS)('a replaced submit in %s', (name, signing, flow) => {
               // What a later call says of it: never "nothing was sent" after a result that said it was.
               const before = released().length;
               const again = await outcome(() => send.send(params(signing), () => false));
-              const open = !!value || reached;
+              const open = says || !!value || reached;
               expect([where, again.error?.code]).toEqual([where, open ? 'submit-unknown' : 'send-cancelled']);
               expect([where, released().length]).toEqual([where, before + (open ? 0 : 1)]);
             }
@@ -280,6 +283,202 @@ describe('a replaced submit', () => {
     expect(error).toBe(refused);
     expect(seen).toEqual(['invalid', 'accepted']);
     expect(gate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what a replaced submit says of the payment', () => {
+  it('counts for later calls, whenever the flow is ended', async () => {
+    const codes = new Set<string | undefined>();
+    for (let ticks = 0; ticks < 40; ticks++) {
+      const { send, seen } = setup('keys');
+      let answered!: () => void;
+      const asked = new Promise<void>((resolve) => (answered = resolve));
+      send.submit = (async () => {
+        answered();
+        return { txid, status: 'mine' };
+      }) as never;
+      const run = outcome(() => pay(send, 'keys'));
+      await asked;
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      send.end();
+      const { value, error } = await run;
+      codes.add(value ? 'sent' : error?.code);
+      await turn();
+      const later = await outcome(() => send.send(KEYS_PARAMS, () => false));
+      expect([ticks, later.error?.code]).toEqual([ticks, 'submit-unknown']);
+      expect(seen).toEqual([]);
+    }
+    expect([...codes]).toEqual(expect.arrayContaining(['submit-unknown', 'sent']));
+  });
+
+  it.each(['outcomeUnknown', 'confirmation'])('is known before an end or a cancel out of its option %s', async (at) => {
+    for (const act of ['end', 'cancel'] as const) {
+      for (const copied of [false, true]) {
+        const { send, seen, released } = setup('keys');
+        const submit = send.submit.bind(send);
+        send.submit = ((given: PreparedBitcoinAccountSend, signed: typeof SIGNED) => {
+          const read = (name: string, value: unknown) => ({
+            get: () => {
+              if (name === at) void (act === 'end' ? send.end() : send.cancel(ID));
+              return value;
+            },
+          });
+          const options = Object.defineProperties(
+            {},
+            { outcomeUnknown: read('outcomeUnknown', true), confirmation: read('confirmation', undefined) },
+          );
+          return submit((copied ? copyOf(given) : given) as never, copied ? { ...signed } : signed, options);
+        }) as never;
+        const { error } = await outcome(() => pay(send, 'keys'));
+        expect(error).toMatchObject({
+          code: 'submit-unknown',
+          message: expect.stringMatching(/may have been submitted/),
+        });
+        await turn();
+        expect(seen).toEqual([]);
+        expect(released()).toEqual(act === 'end' ? [] : [ID]);
+      }
+    }
+  });
+
+  it('is not known by a copy of the payment for another call that waits for it as well', async () => {
+    const { send, seen, released } = setup('keys', [], async () => PASSKEY);
+    const submit = send.submit.bind(send);
+    const waiting: (() => void)[] = [];
+    send.submit = (async (given: PreparedBitcoinAccountSend, ...rest: [typeof SIGNED, object]) => {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return submit(copyOf(given) as never, ...rest);
+    }) as never;
+    const first = outcome(() => pay(send, 'keys'));
+    await turn();
+    const second = outcome(() => send.confirmAndSubmit(payment(), SIGNED));
+    await turn();
+    expect(waiting).toHaveLength(2);
+    waiting[0]();
+    expect((await first).error).toMatchObject({
+      code: 'send-cancelled',
+      message: expect.stringMatching(/^A later call has the payment/),
+    });
+    expect(seen).toEqual([]);
+    waiting[1]();
+    expect((await second).value).toMatchObject({ txid });
+    expect(seen).toEqual(['accepted']);
+    expect(released()).toEqual([]);
+  });
+});
+
+describe('a replaced method that waits until the payment expired', () => {
+  it.each([
+    ['sign', 'keys'],
+    ['signAsync', 'signer'],
+  ] as const)('gets no signature: %s with the %s', async (step, signing) => {
+    for (const copied of [false, true]) {
+      let now = NOW();
+      const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeWalletApi(PREPARE);
+      const device = new KeyRingPsbtSigner(RING);
+      const signPsbt = jest.fn((...args: Parameters<KeyRingPsbtSigner['signPsbt']>) => device.signPsbt(...args));
+      const send: Send = new BitcoinSend<WalletSubmitConfirmation>({
+        api,
+        now: () => now,
+        confirmTransaction: async () => PASSKEY,
+        ...(signing === 'keys' ? { keys: RING } : { account: ACCOUNT, signer: { signPsbt } }),
+      } as never);
+      const original = send[step].bind(send) as (given: unknown) => unknown;
+      const asked = jest.fn((given: PreparedBitcoinAccountSend) => {
+        now = Date.parse(PREPARE.expiresAt);
+        return original(copied ? copyOf(given) : given);
+      });
+      send[step] = asked as never;
+      expect((await outcome(() => pay(send, signing))).error).toMatchObject({ code: 'prepare-expired' });
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(signPsbt).not.toHaveBeenCalled();
+      expect(bitcoinSubmit).not.toHaveBeenCalled();
+      expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+      // An app that signs by itself decides so by itself, as before.
+      await send.transactionConfirmation(payment());
+      expect((await outcome(() => original(payment()))).value).toMatchObject({ txid });
+    }
+  });
+});
+
+describe('a replaced method that catches and asks again', () => {
+  const refusedFirst = (signing: Signing) => {
+    const order: string[] = [];
+    const wallet = fakeWalletApi(PREPARE);
+    const answers = [{ ...PREPARE, psbt: 'AAAA' }, PREPARE];
+    const noting =
+      (name: string, answer: () => unknown) =>
+      async (..._args: unknown[]) => {
+        order.push(name);
+        return answer();
+      };
+    const api = {
+      ...wallet.api,
+      bitcoinPrepare: noting('prepare', () => answers.shift()),
+      // Not a cancellation or a speed-up of anything: refused by the device.
+      bitcoinPrepareCancel: noting('prepare', () => PREPARE),
+      bitcoinPrepareSpeedUp: noting('prepare', () => PREPARE),
+      bitcoinSubmit: noting('submit', () => ({ txid, status: 'queued', alreadySubmitted: false })),
+      bitcoinCancelPrepare: noting('cancel', () => undefined),
+    };
+    const gate = jest.fn(noting('gate', () => PASSKEY));
+    const send: Send = new BitcoinSend<WalletSubmitConfirmation>({
+      api,
+      now: NOW,
+      confirmTransaction: gate,
+      ...(signing === 'keys' ? { keys: RING } : { account: ACCOUNT, signer: new KeyRingPsbtSigner(RING) }),
+    } as never);
+    return { order, send, gate };
+  };
+
+  /** Replaces `name` by one that asks once more after an error. */
+  const askingAgain = (send: Send, name: keyof Send, order: string[]) => {
+    const original = (send[name] as unknown as (...args: unknown[]) => Promise<unknown>).bind(send);
+    (send as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      try {
+        return await original(...args);
+      } catch {
+        order.push('error');
+        return original(...args);
+      }
+    };
+  };
+
+  it.each(['keys', 'signer'] as const)('gets the next payment after a release: %s', async (signing) => {
+    const { order, send } = refusedFirst(signing);
+    askingAgain(send, 'prepare', order);
+    expect((await outcome(() => pay(send, signing))).value).toMatchObject({ txid, prepared: { prepare: PREPARE } });
+    expect(order).toEqual(['prepare', 'cancel', 'error', 'prepare', 'gate', 'submit']);
+  });
+
+  it('has the refused cancellation and speed-up released before the error', async () => {
+    const flows: [name: keyof Send, flow: (send: Send) => Promise<unknown>][] = [
+      ['prepareCancel', (send) => send.cancelPayment(txid, () => true)],
+      [
+        'prepareSpeedUp',
+        (send) => send.speedUp({ direction: 'outgoing', txid }, () => true, { feeRateSatPerVb: 5, addresses: OWN }),
+      ],
+    ];
+    for (const [name, flow] of flows) {
+      const { order, send } = refusedFirst('keys');
+      askingAgain(send, name, order);
+      expect((await outcome(() => flow(send))).error).toBeInstanceOf(WalletError);
+      expect(order).toEqual(['prepare', 'cancel', 'error', 'prepare', 'cancel']);
+    }
+  });
+
+  it.each(['keys', 'signer'] as const)('cannot go on with a payment whose gate failed: %s', async (signing) => {
+    const { order, send, gate } = refusedFirst(signing);
+    // The first answer is for the first call, whose payment the device takes.
+    gate.mockImplementationOnce(async () => {
+      order.push('gate');
+      throw new Error('declined');
+    });
+    askingAgain(send, 'prepare', []);
+    askingAgain(send, 'transactionConfirmation', order);
+    const { error } = await outcome(() => pay(send, signing));
+    expect(error).toMatchObject({ code: 'send-cancelled', message: 'The payment was released: nothing was sent' });
+    expect(order).toEqual(['prepare', 'cancel', 'prepare', 'gate', 'cancel', 'error']);
   });
 });
 

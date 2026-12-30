@@ -99,10 +99,10 @@ export function emailPasswordConfirmer(input: {
   argon2id?: Argon2idFunction;
 }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
   return async (given): Promise<WalletEmailTransactionConfirmation> => {
-    // Taken before anything is asked: the payment that is begun is the one that is checked and shown, whatever becomes
-    // of the caller's object meanwhile.
+    // Each field read once, before anything is asked: the payment that is begun is the one that is checked and shown,
+    // whatever becomes of the caller's object meanwhile.
     const { blockchain, prepareId, txid } = given;
-    const payment = { ...given, blockchain, prepareId, txid };
+    const payment = { blockchain, prepareId, txid };
     const { api, wallet, token, askPassword, argon2id } = input;
     const options = confirmBeginAnswer(await api.bitcoinConfirmBegin(blockchain, prepareId, token));
     const challenge = checkConfirmationChallenge(options, payment, 'password');
