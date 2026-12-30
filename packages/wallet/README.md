@@ -2353,14 +2353,17 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
   not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
 - The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`).
 - While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back, with
-  `openCryptoPayRecoveryParams(options)` over `openCryptoPaySendApi(api.wallet, payment, 'recover')`: one output, to an
-  address of this wallet.
+  `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
+  `openCryptoPayRecoveryApi(api.wallet, payment, { changeAddress, feeRate })`: one output, to that address of this
+  wallet. It replaces the payment, so it is priced and checked as a cancellation: its fee can be above the requested
+  rate, and the app caps it as the fee of a cancellation.
 - It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
   the account confirms.
 
 **Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
 payment: wallet-api's word is what is shown and signed. A recovery is known to pay only this wallet; that it spends the
-coins of the payment, and so ends it, is wallet-api's word as well. A device account (hardware wallet) cannot pay this
+coins of the payment, and so ends it, is wallet-api's word until its answer carries `originalTransaction`, which the
+device then proves. A device account (hardware wallet) cannot pay this
 way yet, since the routes take addresses and no wallet of the list.
 
 ### Sign-in without a click

@@ -1,10 +1,10 @@
 import type {
   WalletApi,
+  WalletBitcoinCancelPrepare,
   WalletBitcoinSubmitResponse,
   WalletOpenCryptoPayBitcoin,
   WalletOpenCryptoPayPayment,
   WalletOpenCryptoPayPrepareRequest,
-  WalletOpenCryptoPayRecoverRequest,
   WalletOpenCryptoPaySubmitResponse,
 } from '@dfx.swiss/core';
 import { WalletError } from '../util/errors';
@@ -17,12 +17,13 @@ import { addressList } from './bitcoin-send-input';
 // payment. So `BitcoinSend` runs it, with all its checks, its confirmation gate and its rules of a lost answer, over an
 // `api` whose two calls lead there. The provider of the link broadcasts the transaction; this device never does.
 
-/** `pay`: the payment itself. `recover`: its coins back to this wallet, once its outcome stays unknown. */
-export type OpenCryptoPayStep = 'pay' | 'recover';
-
 /** What the wallet itself decides about the payment; destination and amount are the payment's. */
 export type OpenCryptoPaySendOptions = Pick<BitcoinSendParams, 'addresses' | 'changeAddress'> &
   Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb' | 'includeUnconfirmed' | 'maxFee'>;
+
+/** Where the coins of a recovery go, an address of this wallet, and the fee rate it pays at least. */
+export type OpenCryptoPayRecoveryOptions = Pick<BitcoinSendParams, 'changeAddress'> &
+  Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb'>;
 
 function bitcoinOf(payment: WalletOpenCryptoPayPayment): WalletOpenCryptoPayBitcoin {
   if (!payment.bitcoin) {
@@ -52,16 +53,6 @@ export function openCryptoPaySendParams(
   return { ...options, destination: address, amount };
 }
 
-/**
- * What `BitcoinSend.send` takes to recover the coins of a payment: everything the transaction spends goes to
- * `changeAddress`, an address of this wallet, and to nobody else.
- */
-export function openCryptoPayRecoveryParams(options: OpenCryptoPaySendOptions): BitcoinSendParams {
-  const { addresses, changeAddress, feeRate, feeRateSatPerVb, maxFee } = options;
-  const own = { destination: changeAddress, amount: 'max', allowOwnDestination: true } as const;
-  return { addresses, changeAddress, feeRate, feeRateSatPerVb, maxFee, ...own };
-}
-
 /** The provider's minimum as a fee rate of wallet-api: a multiple of 0.1 sat/vB, never below the minimum. */
 function minimumRate({ minFeeRateSatPerVb }: WalletOpenCryptoPayBitcoin): number {
   return Math.ceil(minFeeRateSatPerVb * FEE_RATE_STEPS_PER_SAT - 1e-6) / FEE_RATE_STEPS_PER_SAT;
@@ -73,9 +64,33 @@ function submitted(answer: WalletOpenCryptoPaySubmitResponse): WalletBitcoinSubm
   return { ...answer, status };
 }
 
+/** The fee rate of a request: the entered one, or the chosen class. */
+function rateOf({ feeRate, feeRateSatPerVb }: Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb'>) {
+  return feeRateSatPerVb === undefined ? { feeRate } : { feeRateSatPerVb };
+}
+
+/** `api` whose Bitcoin submit is `submit`, a route of the payment. */
+function submittingTo(
+  api: WalletApi,
+  submit: (
+    request: Parameters<WalletApi['openCryptoPaySubmit']>[1],
+    token?: string,
+  ) => Promise<WalletOpenCryptoPaySubmitResponse>,
+): WalletApi {
+  const own = Object.create(api) as WalletApi;
+  own.bitcoinSubmit = async (_blockchain, request, token) => {
+    const { prepareId, transactionHex, confirmation } = request;
+    if (transactionHex === undefined) {
+      throw new WalletError('open-crypto-pay-outcome', 'Read the payment for its outcome');
+    }
+    return submitted(await submit({ prepareId, transactionHex, ...(confirmation ? { confirmation } : {}) }, token));
+  };
+  return own;
+}
+
 /**
- * `api` for the `BitcoinSend` of one payment. Its prepare and submit are the ones of the payment, or of its recovery;
- * every other call is `api`'s, the confirmation and the release of a prepared payment included.
+ * `api` for the `BitcoinSend` that pays `payment` (`send`). Its prepare and submit are the ones of the payment; every
+ * other call is `api`'s, the confirmation and the release of a prepared payment included.
  *
  * - `fees()` answers no class rate below the provider's minimum, which wallet-api prepares with then: the device bounds
  *   the fee by that rate and the user sees it.
@@ -83,14 +98,10 @@ function submitted(answer: WalletOpenCryptoPaySubmitResponse): WalletBitcoinSubm
  *   payment that is still signed on this device is submitted again.
  * - A device account is refused (`invalid-options`): the routes take addresses, no wallet of the list.
  */
-export function openCryptoPaySendApi(
-  api: WalletApi,
-  payment: WalletOpenCryptoPayPayment,
-  step: OpenCryptoPayStep = 'pay',
-): WalletApi {
+export function openCryptoPaySendApi(api: WalletApi, payment: WalletOpenCryptoPayPayment): WalletApi {
   const { id } = payment;
-  const minimum = step === 'pay' ? minimumRate(bitcoinOf(payment)) : 0;
-  const own = Object.create(api) as WalletApi;
+  const minimum = minimumRate(bitcoinOf(payment));
+  const own = submittingTo(api, (request, token) => api.openCryptoPaySubmit(id, request, token));
 
   own.bitcoinFees = async (blockchain, token) => {
     const fees = await api.bitcoinFees(blockchain, token);
@@ -104,35 +115,51 @@ export function openCryptoPaySendApi(
       throw new WalletError('invalid-options', 'An OpenCryptoPay payment is made from addresses');
     }
     const { addresses, changeAddress, includeUnconfirmed } = request;
-    const rate =
-      request.feeRateSatPerVb === undefined
-        ? { feeRate: request.feeRate }
-        : { feeRateSatPerVb: request.feeRateSatPerVb };
-    if (step === 'recover') {
-      const recovery: WalletOpenCryptoPayRecoverRequest = { changeAddress, ...rate };
-      return api.openCryptoPayRecoverPrepare(id, recovery, token);
-    }
-    const unconfirmed = includeUnconfirmed === undefined ? {} : { includeUnconfirmed };
     const pay: WalletOpenCryptoPayPrepareRequest = {
       addresses: addressList(addresses),
       changeAddress,
-      ...unconfirmed,
-      ...rate,
+      ...(includeUnconfirmed === undefined ? {} : { includeUnconfirmed }),
+      ...rateOf(request),
     };
     return api.openCryptoPayPrepare(id, pay, token);
   };
 
-  own.bitcoinSubmit = async (_blockchain, request, token) => {
-    const { prepareId, transactionHex, confirmation } = request;
-    if (transactionHex === undefined) {
-      throw new WalletError('open-crypto-pay-outcome', 'Read the payment for its outcome');
-    }
-    const signed = { prepareId, transactionHex, ...(confirmation ? { confirmation } : {}) };
-    return submitted(
-      step === 'recover'
-        ? await api.openCryptoPayRecoverSubmit(id, signed, token)
-        : await api.openCryptoPaySubmit(id, signed, token),
-    );
+  return own;
+}
+
+/**
+ * `api` for the `BitcoinSend` that takes the coins of `payment` back once its outcome stays unknown, with
+ * `cancelPayment(payment.bitcoin.txid, confirm)`: a recovery replaces the payment, so wallet-api prices it as a
+ * cancellation and the device checks it as one (`verifyBitcoinCancelPrepare`): one output, to `changeAddress`, with
+ * every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never submitted.
+ *
+ * Its fee can be above the requested rate, up to what replacing the payment asks for. While wallet-api does not name the
+ * payment's fee, `originalFee` is the most it can be, all its coins: the caller caps the fee of the recovery itself, as
+ * for a cancellation. With `originalTransaction` the device proves the payment, its fee and its coins.
+ */
+export function openCryptoPayRecoveryApi(
+  api: WalletApi,
+  payment: WalletOpenCryptoPayPayment,
+  options: OpenCryptoPayRecoveryOptions,
+): WalletApi {
+  const { id } = payment;
+  const { txid, amountSats } = bitcoinOf(payment);
+  if (txid === null) throw new WalletError('open-crypto-pay-not-ready', 'This payment was not submitted');
+  const { changeAddress } = options;
+  const own = submittingTo(api, (request, token) => api.openCryptoPayRecoverSubmit(id, request, token));
+
+  own.bitcoinPrepareCancel = async (_blockchain, _txid, token): Promise<WalletBitcoinCancelPrepare> => {
+    const answer = await api.openCryptoPayRecoverPrepare(id, { changeAddress, ...rateOf(options) }, token);
+    const { amount, originalFee = answer.totalInput, originalTransaction, ...prepared } = answer;
+    return {
+      ...prepared,
+      replacesTxid: txid,
+      refundAddress: changeAddress,
+      refund: amount,
+      originalFee,
+      originalAmount: amountSats,
+      ...(originalTransaction === undefined ? {} : { originalTransaction }),
+    };
   };
 
   return own;

@@ -350,6 +350,7 @@ describe('isWalletFeatureEnabled', () => {
       liveUpdates: true,
       nextBlockFee: true,
       opaqueHistoryIds: true,
+      openCryptoPay: true,
       passwordWallet: true,
       portfolioHistory: true,
       sessionReloadSecret: true,

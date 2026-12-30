@@ -3886,9 +3886,16 @@ export type WalletOpenCryptoPayPrepareRequest = {
  */
 export type WalletOpenCryptoPayRecoverRequest = { changeAddress: string } & WalletBitcoinPrepareFeeRate;
 
-/** The prepared transaction of a payment or of its recovery. */
+/**
+ * The prepared transaction of a payment or of its recovery. A recovery is priced as a cancellation: its fee also covers
+ * what replacing the payment asks for, so its `feeRate` can be above the requested one.
+ */
 export interface WalletOpenCryptoPayPrepare extends WalletBitcoinPrepare {
   paymentId: string;
+  /** Of a recovery, when wallet-api names it: the fee of the payment it takes back, in satoshis. */
+  originalFee?: number;
+  /** Of a recovery, when wallet-api names it: the signed transaction of that payment, hex. */
+  originalTransaction?: string;
 }
 
 /**
