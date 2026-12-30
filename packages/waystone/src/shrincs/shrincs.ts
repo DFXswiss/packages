@@ -5,20 +5,20 @@ import { WaystoneError } from '../errors';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
 /**
- * SHRINCS (draft BIP 363, version 0.2.0) through one pinned implementation: shrincs-c, compiled to WebAssembly by
+ * SHRINCS (BIP 363, a draft, version 0.2.0) through one pinned implementation: shrincs-c, compiled to WebAssembly by
  * `shrincs/build-wasm.sh` and embedded in this package (`shrincs-wasm.ts`), so nothing is loaded from the network. The
- * Waystone node patch (`harness/regtest-node`) compiles the same vendored sources natively, so browser signing and
+ * node patch (`harness/regtest-node`) compiles the same vendored sources natively, so browser signing and
  * node verification run the same code. `__tests__/shrincs.test.ts` checks the module against the authors' published
- * vectors, which the pinned reference (`SHRINCS/bips@19e39029`, `bip-0363/impl/shrincs.py`) regenerates byte for byte.
+ * vectors, which the pinned reference (`WAYSTONE_SPECS.shrincs`, `bip-0363/impl/shrincs.py`) regenerates byte for byte.
  *
- * Only what Waystone v2 uses: key generation with the FXMSS structure {0x00, 0x01}, stateless signing (no state, no
- * counter) and verification. The module keeps no secret between calls: each call wipes the module's input buffer and
+ * What it offers: key generation with the FXMSS structure {0x00, 0x01}, stateless signing (no state, no counter), and
+ * verification of stateless and stateful signatures. The module keeps no secret between calls: each call wipes the module's input buffer and
  * its whole stack before it returns, also when it fails.
  */
 
 export const SHRINCS_SPEC = Object.freeze({
   bip: 'BIP 363 (draft) 0.2.0',
-  reference: 'https://github.com/SHRINCS/bips/blob/19e39029f73ff8a1b096ec67798d8d9675955406/bip-0363/impl/shrincs.py',
+  reference: 'https://github.com/bitcoin/bips/blob/19e39029f73ff8a1b096ec67798d8d9675955406/bip-0363/impl/shrincs.py',
   implementation: 'https://github.com/21Fruits/shrincs-c/tree/34992dc17533c29c7f61d58eebd37ee740e4ab3a',
   license: 'MIT (shrincs-c), CC0-1.0 OR MIT (BIP 363 reference)',
   wasmSha256: SHRINCS_WASM_SHA256,
@@ -29,7 +29,7 @@ export const SHRINCS_SECRET_KEY_BYTES = 82;
 export const SHRINCS_PUBLIC_KEY_BYTES = 48;
 export const SHRINCS_STATELESS_SIGNATURE_BYTES = 5777;
 export const SHRINCS_MAX_CONTEXT_BYTES = 255;
-/** The FXMSS structure of every Waystone key (unbalanced, depth 1); the stateful path is never used. */
+/** The FXMSS structure of every key this package makes (unbalanced, depth 1); it never signs with the stateful part. */
 export const SHRINCS_STRUCTURE: readonly number[] = Object.freeze([0x00, 0x01]);
 
 export interface ShrincsKeyPair {
@@ -41,7 +41,7 @@ export interface ShrincsKeyPair {
 /** The loaded module. Every method is synchronous, so a caller can wipe its keys right after. */
 export interface Shrincs {
   /**
-   * The key pair of a 48-byte seed. `structure` defaults to {@link SHRINCS_STRUCTURE}, the one Waystone uses; another
+   * The key pair of a 48-byte seed. `structure` defaults to {@link SHRINCS_STRUCTURE}, the one this package uses; another
    * one (2 bytes, a balanced depth of at most 8) exists only to reproduce the authors' key generation vectors.
    */
   keygen(seed: Uint8Array, structure?: Uint8Array): ShrincsKeyPair;

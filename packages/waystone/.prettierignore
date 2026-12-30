@@ -1,2 +1,5 @@
-# The BIP-360 test vectors are kept byte for byte as published (their SHA-256 is pinned in bip360.test.ts).
-src/__tests__/fixtures/bip360/
+# Published vectors are kept byte for byte (their SHA-256 is pinned in src/sources.ts and the tests); the known-answer
+# file is the unchanged output of scripts/kat/wayscript.py, one case per line.
+src/__tests__/fixtures/secp521r1/
+src/__tests__/fixtures/shrincs/
+src/__tests__/fixtures/wayscript-kat.json

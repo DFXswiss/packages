@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../index';
+import { SHRINCS_C_SOURCE, WAYSTONE_SPECS, WAYSTONE_UNSUPPORTED } from '../index';
 
 const VENDOR = join(__dirname, '../../shrincs/vendor/shrincs-c');
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -11,9 +11,15 @@ describe('pinned sources', () => {
     for (const spec of Object.values(WAYSTONE_SPECS)) expect(spec.commit).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('says what it does not do', () => {
+    expect(WAYSTONE_UNSUPPORTED.map(({ part }) => part)).toEqual(['consensus', 'statefulSigning']);
+    expect(WAYSTONE_UNSUPPORTED[0].reason).toContain('not active on any Bitcoin network');
+  });
+
   it('pins every vendored file of shrincs-c, and nothing else is there', () => {
     expect(readdirSync(VENDOR).sort()).toEqual(Object.keys(SHRINCS_C_SOURCE.files).sort());
-    for (const [name, digest] of Object.entries(SHRINCS_C_SOURCE.files)) expect(sha256(join(VENDOR, name))).toBe(digest);
+    for (const [name, digest] of Object.entries(SHRINCS_C_SOURCE.files))
+      expect(sha256(join(VENDOR, name))).toBe(digest);
   });
 
   it('builds the WebAssembly module from the pinned commit', () => {
