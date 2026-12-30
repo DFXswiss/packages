@@ -1,0 +1,400 @@
+import { keccak_256 } from '@noble/hashes/sha3';
+// Through the package root, as an app uses it: a missing export fails these tests.
+import * as wallet from '../index';
+import {
+  checkEvmTransaction,
+  EVM_NETWORKS,
+  EVM_TOKENS,
+  EvmIntent,
+  findEvmNetwork,
+  findEvmToken,
+  KeyRing,
+  PreparedEvmTransaction,
+  signEvmTransaction,
+  WalletError,
+} from '../index';
+import { toChecksumAddress } from '../derivation/evm-keys';
+import { abiAddress, abiUint256, EVM_CALLS, evmCall } from '../evm/evm-calls';
+import { checkEvmTransactionWith } from '../evm/evm-check';
+import { recoverEvmSender } from '../evm/evm-transaction';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '../util/bytes';
+import derivation from './fixtures/derivation-v1.json';
+import fixture from './fixtures/evm-transactions.json';
+
+type Fields = Record<string, unknown>;
+
+const rings = derivation.vectors.map(({ mnemonic }) => KeyRing.fromMnemonic(mnemonic, { bitcoinNetwork: 'mainnet' }));
+
+/** A vector as the arguments of the signer, with changed fields; `undefined` removes a field. */
+function request(name: string, intent: Fields = {}, prepared: Fields = {}) {
+  const vector = fixture.vectors.find((entry) => entry.name === name);
+  if (!vector) throw new Error(`No vector ${name}`);
+  return {
+    keys: rings[vector.mnemonic],
+    vector,
+    intent: { ...vector.intent, ...intent } as unknown as EvmIntent,
+    prepared: { ...vector.prepared, ...prepared } as unknown as PreparedEvmTransaction,
+  };
+}
+
+function codeOf(run: () => unknown): string | undefined {
+  try {
+    run();
+    return undefined;
+  } catch (error) {
+    expect(error).toBeInstanceOf(WalletError);
+    return (error as WalletError).code;
+  }
+}
+
+/** ABI words: an address or an integer, left-padded to 32 bytes. */
+const word = (value: string | bigint) =>
+  (typeof value === 'string' ? value.slice(2).toLowerCase() : value.toString(16)).padStart(64, '0');
+const transferData = (recipient: string, amount: bigint) => `0xa9059cbb${word(recipient)}${word(amount)}`;
+
+const NATIVE = 'Ethereum: EIP-1559, native';
+const TOKEN = 'Ethereum: EIP-1559, ZCHF';
+const LEGACY = 'BNB Smart Chain: legacy, native';
+const { recipient: RECIPIENT, from: TOKEN_SENDER } = request(TOKEN).vector.intent;
+const ZCHF = '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB';
+const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+const OTHER = '0x00000000219ab540356cBB839Cbe05303d7705Fa';
+const AMOUNT = 1_234_567n;
+
+describe('signEvmTransaction', () => {
+  it.each(fixture.vectors.map(({ name }) => name))('signs as ethers and viem do: %s', (name) => {
+    const { keys, vector, intent, prepared } = request(name);
+    const signed = signEvmTransaction(keys, { intent, prepared });
+    expect(signed).toEqual({ rawTransaction: vector.rawTransaction, hash: vector.hash, from: vector.intent.from });
+    expect(checkEvmTransaction(intent, prepared).signingHash).toBe(vector.signingHash);
+  });
+
+  it('covers every network, both types and both kinds of transfer with the vectors', () => {
+    const covered = new Set(
+      fixture.vectors.map(({ intent, prepared }) => `${intent.chainId} ${prepared.type} ${typeof intent.asset}`),
+    );
+    for (const { chainId, transactionTypes } of EVM_NETWORKS) {
+      for (const type of transactionTypes) {
+        for (const asset of ['string', 'object']) {
+          expect(covered).toContain(`${chainId} ${type === 'legacy' ? '0x0' : '0x2'} ${asset}`);
+        }
+      }
+    }
+  });
+
+  it('keeps the EVM addresses of the frozen derivation, and every signature recovers to one of them', () => {
+    derivation.vectors.forEach((vector, i) => {
+      for (const { index, address } of vector.evm) {
+        expect(rings[i].evm(index).address).toBe(address);
+        const { intent, prepared } = request(NATIVE, { from: address, accountIndex: index }, { from: address });
+        const signed = signEvmTransaction(rings[i], { intent, prepared });
+        expect(signed.from).toBe(rings[i].evm(index).address);
+        expect(recoverEvmSender(hexToBytes(signed.rawTransaction.slice(2)))).toBe(address);
+      }
+    });
+  });
+
+  it('takes the amounts as bigint, lower-case addresses, an empty access list and account 0 by default', () => {
+    const { keys, vector, intent, prepared } = request(NATIVE);
+    const lower = (address: string) => address.toLowerCase();
+    const variant = {
+      intent: {
+        ...intent,
+        accountIndex: undefined,
+        from: lower(intent.from),
+        recipient: lower(intent.recipient),
+        amount: BigInt(intent.amount),
+        maxFee: BigInt(intent.maxFee),
+      },
+      prepared: { ...prepared, from: lower(prepared.from), to: lower(prepared.to), accessList: [] },
+    };
+    expect(signEvmTransaction(keys, variant).rawTransaction).toBe(vector.rawTransaction);
+  });
+
+  it('refuses a key that is not the confirmed sender, and a wiped ring', () => {
+    const { keys, intent, prepared } = request(NATIVE);
+    expect(codeOf(() => signEvmTransaction(rings[1], { intent, prepared }))).toBe('evm-wrong-sender');
+    const other = { ...intent, accountIndex: 1 };
+    expect(codeOf(() => signEvmTransaction(keys, { intent: other, prepared }))).toBe('evm-wrong-sender');
+    const invalid = { ...intent, accountIndex: -1 };
+    expect(codeOf(() => signEvmTransaction(keys, { intent: invalid, prepared }))).toBe('invalid-derivation-path');
+    const ring = keys.withBitcoinNetwork('mutinynet');
+    expect(signEvmTransaction(ring, { intent, prepared }).from).toBe(intent.from);
+    ring.wipe();
+    expect(codeOf(() => signEvmTransaction(ring, { intent, prepared }))).toBe('keyring-wiped');
+  });
+
+  it('reads every field once, so an object that answers differently later changes nothing', () => {
+    const { keys, vector, intent, prepared } = request(NATIVE);
+    const reads = new Map<string, number>();
+    const once = <T extends object>(kind: string, source: T): T => {
+      const copy = {};
+      for (const [name, value] of Object.entries(source)) {
+        const get = () => {
+          reads.set(`${kind}.${name}`, (reads.get(`${kind}.${name}`) ?? 0) + 1);
+          return value;
+        };
+        Object.defineProperty(copy, name, { get, enumerable: true });
+      }
+      return copy as T;
+    };
+    const signed = signEvmTransaction(keys, { intent: once('intent', intent), prepared: once('prepared', prepared) });
+    expect(signed.rawTransaction).toBe(vector.rawTransaction);
+    expect(reads.size).toBe(Object.keys(intent).length + Object.keys(prepared).length);
+    expect([...reads.values()].every((count) => count === 1)).toBe(true);
+  });
+
+  it('is the only EVM signer the package exports', () => {
+    const names = Object.keys(wallet).filter((name) => /evm|eip|typed|personal/i.test(name));
+    expect(names.sort()).toEqual([
+      'EVM_NETWORKS',
+      'EVM_TOKENS',
+      'checkEvmTransaction',
+      'eip191MessageHash',
+      'findEvmNetwork',
+      'findEvmToken',
+      'signEvmTransaction',
+    ]);
+  });
+});
+
+describe('checkEvmTransaction', () => {
+  it('says what a native transfer does', () => {
+    const { intent, prepared, vector } = request(NATIVE);
+    const summary = checkEvmTransaction(intent, prepared);
+    expect(summary).toEqual({
+      network: EVM_NETWORKS[0],
+      type: 'eip1559',
+      call: 'native-transfer',
+      from: intent.from,
+      recipient: RECIPIENT,
+      amount: 10n ** 18n,
+      nonce: 0n,
+      gasLimit: 21_000n,
+      maxFeePerGas: 30_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      maxFee: 630_000_000_000_000n,
+      signingHash: vector.signingHash,
+    });
+    expect(Object.isFrozen(summary)).toBe(true);
+  });
+
+  it('says what a token transfer and a legacy transaction do', () => {
+    const token = request(TOKEN);
+    expect(checkEvmTransaction(token.intent, token.prepared)).toMatchObject({
+      call: 'erc20-transfer',
+      recipient: RECIPIENT,
+      amount: AMOUNT,
+      token: { chainId: 1, address: ZCHF, symbol: 'ZCHF', decimals: 18 },
+    });
+    const legacy = request(LEGACY);
+    const summary = checkEvmTransaction(legacy.intent, legacy.prepared);
+    expect(summary).toMatchObject({ type: 'legacy', maxFeePerGas: 3_000_000_000n, maxFee: 63_000_000_000_000n });
+    expect(summary).not.toHaveProperty('maxPriorityFeePerGas');
+    expect(summary).not.toHaveProperty('token');
+  });
+
+  const maxFee = BigInt(request(NATIVE).vector.intent.maxFee);
+  const dirtyAddress = `0xa9059cbb01${word(RECIPIENT).slice(2)}${word(AMOUNT)}`;
+
+  it.each<[title: string, code: string, vector: string, intent: Fields, prepared: Fields]>([
+    // What the user confirmed cannot be signed at all.
+    ['an unknown action', 'evm-invalid-intent', NATIVE, { action: 'approve' }, {}],
+    ['an unsupported chain', 'evm-unsupported-chain', NATIVE, { chainId: 11155111 }, { chainId: '0xaa36a7' }],
+    ['a chain id as text', 'evm-unsupported-chain', NATIVE, { chainId: '1' }, {}],
+    ['an asset that is neither', 'evm-invalid-intent', NATIVE, { asset: 'ETH' }, {}],
+    ['a missing asset', 'evm-invalid-intent', NATIVE, { asset: null }, {}],
+    ['a token without address', 'evm-invalid-address', NATIVE, { asset: {} }, {}],
+    ['a sender that is no address', 'evm-invalid-address', NATIVE, { from: '0x12' }, {}],
+    ['a recipient with a wrong checksum', 'evm-invalid-address', NATIVE, { recipient: OTHER.replace('c', 'C') }, {}],
+    ['the zero address', 'evm-invalid-recipient', NATIVE, { recipient: `0x${'0'.repeat(40)}` }, {}],
+    ['a pinned token as recipient', 'evm-invalid-recipient', NATIVE, { recipient: USDC }, { to: USDC }],
+    ['an amount of zero', 'evm-invalid-intent', NATIVE, { amount: '0' }, { value: '0x0' }],
+    ['a negative amount', 'evm-invalid-intent', NATIVE, { amount: -1n }, {}],
+    ['an amount of 257 bits', 'evm-invalid-intent', NATIVE, { amount: 1n << 256n }, {}],
+    ['an amount as number', 'evm-invalid-intent', NATIVE, { amount: 1 }, {}],
+    ['an amount with leading zeros', 'evm-invalid-intent', NATIVE, { amount: '01' }, {}],
+    ['an amount of 79 digits', 'evm-invalid-intent', NATIVE, { amount: '1'.repeat(79) }, {}],
+    ['a missing maximum fee', 'evm-invalid-intent', NATIVE, { maxFee: undefined }, {}],
+    // The type.
+    ['a missing type', 'evm-unsupported-type', NATIVE, {}, { type: undefined }],
+    ['type 1', 'evm-unsupported-type', NATIVE, {}, { type: '0x1' }],
+    ['a blob transaction', 'evm-unsupported-type', NATIVE, {}, { type: '0x3' }],
+    ['a type 4 transaction', 'evm-unsupported-type', NATIVE, {}, { type: '0x4' }],
+    ['a type that names an object property', 'evm-unsupported-type', NATIVE, {}, { type: 'constructor' }],
+    ['a legacy transaction on Ethereum', 'evm-type-not-allowed', NATIVE, {}, { type: '0x0', gasPrice: '0x1' }],
+    // Fields the device does not know, or that belong to another type.
+    ['an authorization list', 'evm-unexpected-field', NATIVE, {}, { authorizationList: [] }],
+    ['a gas price on type 2', 'evm-unexpected-field', NATIVE, {}, { gasPrice: '0x1' }],
+    ['a fee ceiling on a legacy one', 'evm-unexpected-field', LEGACY, {}, { maxFeePerGas: '0x1' }],
+    ['an access list', 'evm-access-list', NATIVE, {}, { accessList: [{ address: USDC, storageKeys: [] }] }],
+    ['an access list that is no list', 'evm-access-list', NATIVE, {}, { accessList: { length: 0 } }],
+    // Chain, sender, nonce, contract creation.
+    ['another chain id', 'evm-wrong-chain', NATIVE, {}, { chainId: '0x38' }],
+    ['another sender', 'evm-wrong-sender', NATIVE, {}, { from: OTHER }],
+    ['a missing nonce', 'evm-missing-nonce', NATIVE, {}, { nonce: undefined }],
+    ['a null nonce', 'evm-missing-nonce', NATIVE, {}, { nonce: null }],
+    ['no recipient', 'evm-contract-creation', NATIVE, {}, { to: undefined }],
+    ['a null recipient', 'evm-contract-creation', NATIVE, {}, { to: null }],
+    ['an empty recipient', 'evm-contract-creation', NATIVE, {}, { to: '' }],
+    ['an empty hex recipient', 'evm-contract-creation', NATIVE, {}, { to: '0x' }],
+    // Numbers.
+    ['a decimal nonce', 'evm-invalid-quantity', NATIVE, {}, { nonce: '1' }],
+    ['a nonce as number', 'evm-invalid-quantity', NATIVE, {}, { nonce: 1 }],
+    ['a nonce with a leading zero', 'evm-invalid-quantity', NATIVE, {}, { nonce: '0x01' }],
+    ['a nonce without digits', 'evm-invalid-quantity', NATIVE, {}, { nonce: '0x' }],
+    ['a nonce of 65 bits', 'evm-invalid-quantity', NATIVE, {}, { nonce: `0x1${'0'.repeat(16)}` }],
+    ['an upper-case value', 'evm-invalid-quantity', NATIVE, {}, { value: '0xDE0B6B3A7640000' }],
+    ['a value of 257 bits', 'evm-invalid-quantity', NATIVE, {}, { value: `0x1${'0'.repeat(64)}` }],
+    ['a missing gas limit', 'evm-invalid-quantity', NATIVE, {}, { gasLimit: undefined }],
+    ['a gas limit below 21000', 'evm-invalid-gas-limit', NATIVE, {}, { gasLimit: '0x5207' }],
+    ['a gas limit above 2^24', 'evm-invalid-gas-limit', NATIVE, {}, { gasLimit: '0x1000001' }],
+    ['a missing gas price', 'evm-invalid-quantity', LEGACY, {}, { gasPrice: undefined }],
+    // Fees.
+    ['a tip above the ceiling', 'evm-priority-fee-too-high', NATIVE, {}, { maxPriorityFeePerGas: '0x6fc23ac01' }],
+    ['a fee one wei above the confirmed one', 'evm-fee-too-high', NATIVE, { maxFee: maxFee - 1n }, {}],
+    ['a legacy fee above the confirmed one', 'evm-fee-too-high', LEGACY, {}, { gasPrice: '0xb2d05e01' }],
+    // A native transfer.
+    ['another recipient', 'evm-wrong-recipient', NATIVE, {}, { to: OTHER }],
+    ['another amount', 'evm-wrong-amount', NATIVE, {}, { value: '0xde0b6b3a7640001' }],
+    ['call data on a native transfer', 'evm-unexpected-call-data', NATIVE, {}, { data: '0x00' }],
+    ['data without 0x', 'evm-invalid-call-data', NATIVE, {}, { data: '' }],
+    ['data of half a byte', 'evm-invalid-call-data', NATIVE, {}, { data: '0x0' }],
+    ['missing data', 'evm-invalid-call-data', NATIVE, {}, { data: undefined }],
+    // A token transfer.
+    ['a token that is not pinned', 'evm-contract-not-pinned', TOKEN, { asset: { token: OTHER } }, { to: OTHER }],
+    ['a token of another network', 'evm-contract-not-pinned', LEGACY, { asset: { token: ZCHF } }, { to: ZCHF }],
+    ['another token contract', 'evm-wrong-contract', TOKEN, {}, { to: USDC }],
+    ['the recipient instead of the contract', 'evm-wrong-contract', TOKEN, {}, { to: RECIPIENT }],
+    ['an approval', 'evm-unknown-call', TOKEN, {}, { data: `0x095ea7b3${word(RECIPIENT)}${word(AMOUNT)}` }],
+    ['no call data', 'evm-unknown-call', TOKEN, {}, { data: '0x' }],
+    ['a cut selector', 'evm-unknown-call', TOKEN, {}, { data: '0xa9059c' }],
+    ['short call data', 'evm-call-data-length', TOKEN, {}, { data: transferData(RECIPIENT, AMOUNT).slice(0, -2) }],
+    ['trailing call data', 'evm-call-data-length', TOKEN, {}, { data: `${transferData(RECIPIENT, AMOUNT)}00` }],
+    ['bytes in the address padding', 'evm-dirty-address', TOKEN, {}, { data: dirtyAddress }],
+    ['another token recipient', 'evm-wrong-recipient', TOKEN, {}, { data: transferData(OTHER, AMOUNT) }],
+    ['another token amount', 'evm-wrong-amount', TOKEN, {}, { data: transferData(RECIPIENT, AMOUNT + 1n) }],
+    ['native coins on a token transfer', 'evm-unexpected-value', TOKEN, {}, { value: '0x1' }],
+  ])('refuses %s with %s', (_title, code, name, intentChange, preparedChange) => {
+    const { keys, intent, prepared } = request(name, intentChange, preparedChange);
+    expect(codeOf(() => checkEvmTransaction(intent, prepared))).toBe(code);
+    // The signer refuses the same, so nothing the check refuses is ever signed.
+    expect(codeOf(() => signEvmTransaction(keys, { intent, prepared }))).toBe(code);
+  });
+
+  it('refuses missing objects with a code', () => {
+    const { intent, prepared } = request(NATIVE);
+    expect(codeOf(() => checkEvmTransaction(undefined as never, prepared))).toBe('evm-invalid-intent');
+    expect(codeOf(() => checkEvmTransaction(intent, null as never))).toBe('evm-unsupported-type');
+  });
+});
+
+describe('networks and pinned tokens', () => {
+  it('signs for six mainnets, with legacy transactions on BNB Smart Chain only', () => {
+    expect(EVM_NETWORKS.map(({ chainId, blockchain, nativeSymbol }) => [chainId, blockchain, nativeSymbol])).toEqual([
+      [1, 'Ethereum', 'ETH'],
+      [56, 'BinanceSmartChain', 'BNB'],
+      [137, 'Polygon', 'POL'],
+      [42161, 'Arbitrum', 'ETH'],
+      [10, 'Optimism', 'ETH'],
+      [8453, 'Base', 'ETH'],
+    ]);
+    for (const { chainId, transactionTypes } of EVM_NETWORKS) {
+      expect(transactionTypes).toEqual(chainId === 56 ? ['eip1559', 'legacy'] : ['eip1559']);
+    }
+    expect(findEvmNetwork(56)?.blockchain).toBe('BinanceSmartChain');
+    expect(findEvmNetwork(5)).toBeUndefined();
+  });
+
+  it('pins every token once, in EIP-55 spelling, on a known network, and freezes the lists', () => {
+    const keys = EVM_TOKENS.map(({ chainId, address }) => `${chainId} ${address}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const token of EVM_TOKENS) {
+      expect(findEvmNetwork(token.chainId)).toBeDefined();
+      expect(token.address).toBe(toChecksumAddress(token.address));
+      expect(token.decimals).toBeGreaterThanOrEqual(0);
+      expect(Object.isFrozen(token)).toBe(true);
+    }
+    expect(findEvmToken(1, ZCHF)).toMatchObject({ symbol: 'ZCHF', decimals: 18 });
+    expect(findEvmToken(56, ZCHF)).toBeUndefined();
+    for (const list of [EVM_TOKENS, EVM_NETWORKS, ...EVM_NETWORKS, ...EVM_NETWORKS.map((n) => n.transactionTypes)]) {
+      expect(Object.isFrozen(list)).toBe(true);
+    }
+  });
+
+  it('has FPS and WFPS on Ethereum, WFPS on Polygon and ZCHF on all six networks', () => {
+    const chainsOf = (symbol: string) => EVM_TOKENS.filter((t) => t.symbol === symbol).map((t) => t.chainId);
+    expect(chainsOf('FPS')).toEqual([1]);
+    expect(chainsOf('WFPS')).toEqual([1, 137]);
+    expect(chainsOf('ZCHF')).toEqual([1, 10, 56, 137, 8453, 42161]);
+  });
+});
+
+describe('the list of allowed calls', () => {
+  it('is a frozen constant with the selectors of the named functions', () => {
+    expect(EVM_CALLS.map(({ name }) => name)).toEqual(['erc20-transfer']);
+    expect(Object.isFrozen(EVM_CALLS)).toBe(true);
+    for (const call of EVM_CALLS) {
+      expect(Object.isFrozen(call)).toBe(true);
+      expect(call.selector).toBe(bytesToHex(keccak_256(utf8ToBytes(call.signature))).slice(0, 8));
+    }
+  });
+
+  // How a later call is added: one more descriptor in the constant list. Here the list is a constant of the test,
+  // handed to the package-internal check; nothing registers a call with the package.
+  const VAULT = toChecksumAddress(`0x${'ab'.repeat(20)}`);
+  const deposit = evmCall<{ receiver: string; minimum: bigint }>({
+    name: 'test-deposit',
+    action: 'transfer',
+    contracts: [{ chainId: 1, address: VAULT }],
+    signature: 'deposit(uint256,address)',
+    selector: bytesToHex(keccak_256(utf8ToBytes('deposit(uint256,address)'))).slice(0, 8),
+    argumentWords: 2,
+    payable: true,
+    decode: (args) => ({ minimum: abiUint256(args, 0), receiver: abiAddress(args, 1) }),
+    check: ({ receiver, minimum }, intent, value) => {
+      if (receiver !== intent.recipient) throw new WalletError('test-receiver');
+      if (minimum !== intent.amount || value !== intent.amount) throw new WalletError('test-amount');
+    },
+  });
+  const EXTENDED = Object.freeze([...EVM_CALLS, deposit]);
+  const data = (minimum: bigint, receiver: string) => `0x${deposit.selector}${word(minimum)}${word(receiver)}`;
+  const toVault = (prepared: Fields = {}, intent: Fields = {}) =>
+    request(
+      TOKEN,
+      { asset: { token: VAULT }, ...intent },
+      { to: VAULT, value: `0x${AMOUNT.toString(16)}`, data: data(AMOUNT, RECIPIENT), ...prepared },
+    );
+
+  it('takes a further contract, function and argument check as one more descriptor', () => {
+    const { intent, prepared } = toVault();
+    const { summary } = checkEvmTransactionWith(EXTENDED, intent, prepared);
+    expect(summary).toMatchObject({ call: 'test-deposit', from: TOKEN_SENDER, recipient: RECIPIENT, amount: AMOUNT });
+    expect(summary.token).toBeUndefined();
+
+    const refused = (...changes: Parameters<typeof toVault>) => {
+      const changed = toVault(...changes);
+      return codeOf(() => checkEvmTransactionWith(EXTENDED, changed.intent, changed.prepared));
+    };
+    expect(refused({ data: data(AMOUNT, OTHER) })).toBe('test-receiver');
+    expect(refused({ value: '0x1' })).toBe('test-amount');
+    expect(refused({ data: transferData(RECIPIENT, AMOUNT) })).toBe('evm-unknown-call');
+    expect(refused({ data: `${data(AMOUNT, RECIPIENT)}00` })).toBe('evm-call-data-length');
+    // The entry of one contract does not open its function on another one.
+    expect(refused({ to: ZCHF }, { asset: { token: ZCHF } })).toBe('evm-unknown-call');
+    // A call of another kind of intent does not serve this one.
+    const { intent: transfer, prepared: call } = toVault();
+    const otherAction = [{ ...deposit, action: 'deposit' as never }];
+    expect(codeOf(() => checkEvmTransactionWith(otherAction, transfer, call))).toBe('evm-contract-not-pinned');
+  });
+
+  it('stays closed for the public functions, whatever a caller passes along', () => {
+    const { keys, intent, prepared } = toVault();
+    const check = checkEvmTransaction as (...args: unknown[]) => unknown;
+    const sign = signEvmTransaction as (...args: unknown[]) => unknown;
+    expect(codeOf(() => check(intent, prepared, EXTENDED))).toBe('evm-contract-not-pinned');
+    expect(codeOf(() => sign(keys, { intent, prepared, calls: EXTENDED }, EXTENDED))).toBe('evm-contract-not-pinned');
+    expect(() => (EVM_CALLS as unknown[]).push(deposit)).toThrow(TypeError);
+    expect(() => (EVM_TOKENS as unknown[]).push({ chainId: 1, address: VAULT })).toThrow(TypeError);
+  });
+});
