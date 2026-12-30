@@ -6,10 +6,11 @@ import type {
 } from '@dfx.swiss/core';
 import { isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { Argon2idFunction } from '../encrypted-secret/passphrase';
+import type { ConfirmableEvmPayment, EvmTransactionConfirmer } from '../evm/evm-confirmation';
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { confirmBeginAnswer } from '../session/bitcoin-send-input';
-import { checkConfirmationChallenge } from '../session/wallet-api-auth';
+import { checkConfirmationChallenge, checkEvmConfirmationChallenge } from '../session/wallet-api-auth';
 import {
   checkSparkSendConfirmationChallenge,
   SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
@@ -106,6 +107,31 @@ export function emailPasswordConfirmer(input: {
     const { api, wallet, token, askPassword, argon2id } = input;
     const options = confirmBeginAnswer(await api.bitcoinConfirmBegin(blockchain, prepareId, token));
     const challenge = checkConfirmationChallenge(options, payment, 'password');
+    const { kdf } = emailKeyParameters(options);
+    const password = await checkedPassword(wallet, askPassword, payment);
+    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });
+    return { challengeId: options.challengeId, signature };
+  };
+}
+
+/**
+ * The gate of `EvmSend` (`confirmTransaction`) for an e-mail session, in place of
+ * `WalletApiAuth.evmTransactionConfirmation`: the same steps and refusals as {@link emailPasswordConfirmer}, with a
+ * challenge that is bound to the signing hash this device computed (`evmConfirmationDigest`).
+ */
+export function emailEvmConfirmer(input: {
+  api: WalletApi;
+  wallet: PasswordWallet;
+  token: string;
+  askPassword: EmailPasswordPrompt<ConfirmableEvmPayment>;
+  argon2id?: Argon2idFunction;
+}): EvmTransactionConfirmer<WalletEmailTransactionConfirmation> {
+  return async (given): Promise<WalletEmailTransactionConfirmation> => {
+    const { network, prepareId, signingHash } = given;
+    const payment = { network, prepareId, signingHash };
+    const { api, wallet, token, askPassword, argon2id } = input;
+    const options = confirmBeginAnswer(await api.evmConfirmBegin(network, prepareId, token));
+    const challenge = checkEvmConfirmationChallenge(options, payment, 'password');
     const { kdf } = emailKeyParameters(options);
     const password = await checkedPassword(wallet, askPassword, payment);
     const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });

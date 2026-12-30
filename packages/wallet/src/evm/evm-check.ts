@@ -1,3 +1,4 @@
+import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
@@ -10,6 +11,7 @@ import {
   parseEvmAddress,
   parseQuantity,
   readFields,
+  reading,
 } from './evm-fields';
 import { CheckedEvmIntent, EvmIntent, readEvmIntent } from './evm-intent';
 import { EvmNetwork, EvmToken, EvmTransactionType, findEvmToken } from './evm-networks';
@@ -85,10 +87,16 @@ const TYPES: Readonly<Record<string, { type: EvmTransactionType; fees: readonly 
 
 /**
  * Checks a prepared transaction against what the user confirmed, without a key and without the network, and returns
- * what it does. Anything unknown or different throws a `WalletError` whose code names the refusal.
+ * what it does. Anything unknown or different throws a `WalletError` whose code names the refusal. `env` is the
+ * environment the app was built for, never a value of an answer; without it only the mainnets of Production are known.
  */
-export function checkEvmTransaction(intent: EvmIntent, prepared: PreparedEvmTransaction): EvmTransactionSummary {
-  return checkEvmTransactionWith(EVM_CALLS, intent, prepared).summary;
+export function checkEvmTransaction(
+  intent: EvmIntent,
+  prepared: PreparedEvmTransaction,
+  options?: { env?: WalletEnv },
+): EvmTransactionSummary {
+  const { env } = isObject(options) ? readFields(options, ['env']) : { env: undefined };
+  return checkEvmTransactionWith(EVM_CALLS, intent, prepared, env as WalletEnv | undefined).summary;
 }
 
 /** Package-internal: the check with the list of allowed calls as a parameter. The wallet only ever passes `EVM_CALLS`. */
@@ -96,8 +104,9 @@ export function checkEvmTransactionWith(
   calls: readonly EvmCall[],
   givenIntent: EvmIntent,
   givenPrepared: PreparedEvmTransaction,
+  env?: WalletEnv,
 ): CheckedEvmTransaction {
-  const intent = readEvmIntent(givenIntent);
+  const intent = readEvmIntent(givenIntent, env);
   const transaction = readPrepared(givenPrepared, intent);
   const call = checkPurpose(calls, transaction, intent);
   const maxFeePerGas = transaction.type === 'eip1559' ? transaction.maxFeePerGas : transaction.gasPrice;
@@ -130,7 +139,8 @@ function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvm
   const prepared = readFields(given, ALL_FIELDS);
   const { type, fees } = readType(prepared.type, intent.network);
   checkFields(given, prepared, [...COMMON_FIELDS, ...fees], `a ${type} transaction`);
-  if (prepared.accessList !== undefined && !(Array.isArray(prepared.accessList) && prepared.accessList.length === 0)) {
+  const { accessList } = prepared;
+  if (accessList !== undefined && !reading(() => Array.isArray(accessList) && accessList.length === 0)) {
     throw new WalletError('evm-access-list', 'A transaction with an access list is not signed');
   }
 

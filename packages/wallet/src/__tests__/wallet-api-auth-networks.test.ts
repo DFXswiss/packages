@@ -236,6 +236,11 @@ describe('WalletApiAuth and the networks of the wallet config', () => {
       ['Spark', ['spark']],
       ['Lightning', ['spark']],
       ['Ethereum', ['ethereum']],
+      ['Base', ['ethereum']],
+      ['Arbitrum', ['ethereum']],
+      ['Optimism', ['ethereum']],
+      ['Polygon', ['ethereum']],
+      ['BinanceSmartChain', ['ethereum']],
       ['Waystone', []],
     ])('with only %s on a regtest ring, registers %j', async (network, chains) => {
       const { api, flow } = setup({ families: ALL, networks: only(network) });

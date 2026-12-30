@@ -876,5 +876,456 @@
       "rawTransaction": "0xf86682012c84ee6b280082520894d82de0a6a49120ed9006b337eb6c9afde03dd37a80808193a019b1d0c1843665d61ddf779daa6bbc81237d3be5f0f5f68102d0ebdf4511bc9ca020fe718d45c77efeac91ab45495cd49d06300bb59ac0cf4d9f18ac6f8a4c0bd4",
       "hash": "0x61324836f537f08d108760dbe4eb9d1d4cd8c2d8b1f46b429feb9e718345932b"
     }
+  ],
+  "simulated": [
+    {
+      "name": "Simulated Ethereum: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000001,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e901",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xca279ccb35cea509851fb48c02f80ca1d573ca9b8dd819984e5d2f4fcb5f2fe1",
+      "rawTransaction": "0x02f8778435a4e90180843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c080a06532eb656292aa60800f62a18b0199a1bed6402c5d1ccf73365798b1698e4085a054c79f8e750649e367019f6e000e96038a590d688c2dc7f13e67e938a138f4ea",
+      "hash": "0x289e7fd3dbd30c705f065e561790d8f221f9f1d31cff1869c881e736ee4dbf0b"
+    },
+    {
+      "name": "Simulated Ethereum: EIP-1559, ZCHF",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000001,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0xB58E61C3098d85632Df34EecfB899A1Ed80921cB"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e901",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0xB58E61C3098d85632Df34EecfB899A1Ed80921cB",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x16ae83a18f9202996ba925ff5c0f8fc7e02d447bc8fc324bf3aa29f48a6d7677",
+      "rawTransaction": "0x02f8b48435a4e90109843b9aca008506fc23ac0082fde894b58e61c3098d85632df34eecfb899a1ed80921cb80b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c001a0afbe6084c835c8796227c530fbc76945dc3af744a4cdaacdb7a9a80a4bdf7f09a052ac4ab25e9be7619284d68003139816fe0a15dc90ec7c183f89ac127e8ebef2",
+      "hash": "0x7f3ed83bc5c64537aef38ed4f7023b637d49b08659fb7492daae2e1dc7b8d742"
+    },
+    {
+      "name": "Simulated BNB Smart Chain: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000056,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e938",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x588b63558725f8b00a9d7f534f8b19c909cdcdbdd292eba8db9b91d3e57e5570",
+      "rawTransaction": "0x02f8778435a4e93880843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c001a095c1d20a2992cbf0a3b191ecd8041d4b49b853b5a869b1e5e696e0cda7702629a03bdd8ad39c351819e76f44c0281f8adb21c099b525c04a26f2b795caa2bbeb69",
+      "hash": "0x88a1ffc92a0ead0d98a85fdd8d52e55290fd1c5202ca125e443d447f6694ecd4"
+    },
+    {
+      "name": "Simulated BNB Smart Chain: EIP-1559, USDT",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000056,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0x55d398326f99059fF775485246999027B3197955"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e938",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0x55d398326f99059fF775485246999027B3197955",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x9245aa6f3241b1aae2f34e7264668ed49404b3bdd06ad93b0080f2211578c9bb",
+      "rawTransaction": "0x02f8b48435a4e93809843b9aca008506fc23ac0082fde89455d398326f99059ff775485246999027b319795580b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c080a0bb0af1acfb7af5c64e34d0912ef212396ebeb80e2789334c703d75664297c572a02bc592f812eb1675c0da6216cd059a58181661da4b76ae0c03f52f79f823cc13",
+      "hash": "0x1e233945258ab11b9a1d07b4e746c028993a064075bc837b5cf5b8c98460cec4"
+    },
+    {
+      "name": "Simulated Polygon: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000137,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e989",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x2ef270d1c3cdae4a9ed005d3e0a8bab1061b84a2fdf63e02b5522a5afdcb7bb8",
+      "rawTransaction": "0x02f8778435a4e98980843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c001a078107aa45a7147d2d30944f4a8563862b93aa251bdaeb52315554d8508231407a050f15d3ef973d8ad7f14bdd15a9b9a08fb2eabada690acb8d8ffde04e0e2f7de",
+      "hash": "0xfec95d136b29e285dd6e0da1f19c57e6d45bbd004fa72eb0b90a80821fdba1f3"
+    },
+    {
+      "name": "Simulated Polygon: EIP-1559, USDC",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000137,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e989",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xa63493d4a01eff67f59b3b5bd007cb76b96076f5ba8eba960b22abc97c04e488",
+      "rawTransaction": "0x02f8b48435a4e98909843b9aca008506fc23ac0082fde8943c499c542cef5e3811e1192ce70d8cc03d5c335980b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c001a0ca52364ead693a6a240f09346af126c04461f9fb58c5184d64b7537cced8bdd5a059f701e0998a8f80d0639e277bfaa63997000c3af95f781ac58a2d9ec6a745f0",
+      "hash": "0xa6d67d992139362b98741748160528c454bb3b94013f1206fdfc75550ead1e1e"
+    },
+    {
+      "name": "Simulated Arbitrum One: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900042161,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a58db1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x30aff0b0d05a6c686afc6b79c95056c541993aa6ae67f8f13e944cc114c2815f",
+      "rawTransaction": "0x02f8778435a58db180843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c001a0a0249ccb5152c19ad23f7137a02a11800dd8eb93f6b5b8d01b99306d980d4dc1a0633b275791edd428a0469f2f0f5bf69d705ff57bc0cbb8f0bbed1d60c97239ce",
+      "hash": "0x20d0daa5c60dff8cbbbfdb22b6a3629a28735c4a35aa738332eb93c412061ebb"
+    },
+    {
+      "name": "Simulated Arbitrum One: EIP-1559, USDC",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900042161,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a58db1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xca910d44d57e3bf5185362e9f9b02a35789fe5e8841f914f7adf2e9e45f3e963",
+      "rawTransaction": "0x02f8b48435a58db109843b9aca008506fc23ac0082fde894af88d065e77c8cc2239327c5edb3a432268e583180b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c080a0f8f87fa1d459f4ccd3eb89303947dafc8d3ef527d33cec84296a1703e3d1c81ea038126eec1a15954cfee8fa2dc2a8479d7a4eafc12f9753050d3952751ce69ad7",
+      "hash": "0x64cc497838c978e8923a3fcc776c96d28f39dfff5568bf70302da27b3555b590"
+    },
+    {
+      "name": "Simulated Optimism: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000010,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e90a",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x0c4e3d3218e8dbcf17fc33a4ceda8910189fc79e409fbf5a48a432c5e19da35a",
+      "rawTransaction": "0x02f8778435a4e90a80843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c080a0a8fad598e495c49742cb26329c46e15121edd771c0a9efd03def88c99aed8affa04ec59143eaf8e25e08e55114c5b7c22c50c939af293ccc9c66e4db352bdafad8",
+      "hash": "0x19800772c7ee88e2059aa3c8da4269c5194fff89819f4457d8c18277d14addda"
+    },
+    {
+      "name": "Simulated Optimism: EIP-1559, USDC",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000010,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e90a",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xc7e055f05ae637b45bceca29af84f798fe8fd1015071f890edc1da3946e224a4",
+      "rawTransaction": "0x02f8b48435a4e90a09843b9aca008506fc23ac0082fde8940b2c639c533813f4aa9d7837caf62653d097ff8580b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c001a0072dcd5c9aa4e8274bacfc142f96a70d1861e3e420204727048cc36c4aa34bfaa073f33ac87ea97270fbf85690c43f3c6f212f66c940a034135cb8a492b029cfd7",
+      "hash": "0xd33aa6a0e945d7f285252e3310d74b99c2d3a15681f835f4bc33c5e050560ffd"
+    },
+    {
+      "name": "Simulated Base: EIP-1559, native",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900008453,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": "native",
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1000000000000000000",
+        "maxFee": "630000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a50a05",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x0",
+        "to": "0x3535353535353535353535353535353535353535",
+        "value": "0xde0b6b3a7640000",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x00fad3994b8d1bca10e22ff5041a7b04efc7d2f91dcd37fdd25f7601e7e8f759",
+      "rawTransaction": "0x02f8778435a50a0580843b9aca008506fc23ac00825208943535353535353535353535353535353535353535880de0b6b3a764000080c001a0c6fb831840442422af78130d8f77a5d093ead1d61ca3926211f021a095bfd5eba060b2b6d7f1ba58f27f2e017e27a9c1f09d6aaeb4bf6212cd428184c2b0d571cf",
+      "hash": "0x92fe9075e3eb9eba85fbd490c757beff8fc76b457a7771c0941586271007a8f5"
+    },
+    {
+      "name": "Simulated Base: EIP-1559, USDC",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900008453,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "1950000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a50a05",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xdb4fd1d9ee6ffa0e8ee04d505856d65683c12e069054c97a20002fbf68b7fcf0",
+      "rawTransaction": "0x02f8b48435a50a0509843b9aca008506fc23ac0082fde894833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c080a039e07ccd542297869fa15afe4b2cec047b41c17a6757def223a2db28c9ed59b4a02ff6174abbe8d9e6ff9552f2d0835d2c6244eec71498128fe18c326cb14f38ee",
+      "hash": "0x54cd19c9075160b11ca6d651dccc5bc69eac767866edd80217833fbce426910f"
+    },
+    {
+      "name": "Simulated Ethereum: speed-up, ZCHF",
+      "mnemonic": 0,
+      "intent": {
+        "action": "speedUp",
+        "chainId": 900000001,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "replacedNonce": "9",
+        "asset": {
+          "token": "0xB58E61C3098d85632Df34EecfB899A1Ed80921cB"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "1234567",
+        "maxFee": "2600000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e901",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0xB58E61C3098d85632Df34EecfB899A1Ed80921cB",
+        "value": "0x0",
+        "data": "0xa9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687",
+        "gasLimit": "0xfde8",
+        "maxFeePerGas": "0x9502f9000",
+        "maxPriorityFeePerGas": "0x77359400"
+      },
+      "signingHash": "0x1bc4ee85b3805d73c183eb8f2777e4752e2ab72b017935c2c81ed0684ebce545",
+      "rawTransaction": "0x02f8b48435a4e9010984773594008509502f900082fde894b58e61c3098d85632df34eecfb899a1ed80921cb80b844a9059cbb0000000000000000000000003535353535353535353535353535353535353535000000000000000000000000000000000000000000000000000000000012d687c080a0039c12b45c1dd077773af654dce3263b3fcbb604314ed0c389c899adb2b0eb06a0059bdd74fefee013085d546b27c432f8da8a2d65ab13831fd7d3f7f118495c36",
+      "hash": "0xc0c7dc2a0453b2b57e823196f8561e1db299f0acb7dca574fc6eb17880d5a814"
+    },
+    {
+      "name": "Simulated Ethereum: cancel",
+      "mnemonic": 0,
+      "intent": {
+        "action": "cancel",
+        "chainId": 900000001,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "replacedNonce": "9",
+        "maxFee": "840000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x35a4e901",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x9",
+        "to": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "value": "0x0",
+        "data": "0x",
+        "gasLimit": "0x5208",
+        "maxFeePerGas": "0x9502f9000",
+        "maxPriorityFeePerGas": "0x77359400"
+      },
+      "signingHash": "0x0b15b582df81633c454e8cd75e2723a11ba643076849780cf78fade39ea02e9f",
+      "rawTransaction": "0x02f86f8435a4e9010984773594008509502f900082520894d82de0a6a49120ed9006b337eb6c9afde03dd37a8080c080a0769d29731222dfddd98315293a9fc1be3f04c21cf8661c5b6c8d82107a76f291a04b0f8eea8e0ab4e5f6b17afead242f6ce905ca779f56f60a14be31e0f00aa8d3",
+      "hash": "0x5eda6882732a3737dd3a6d0d7b89c10f8face200d7e24d34644dc71557c3eefa"
+    },
+    {
+      "name": "Simulated BNB Smart Chain: legacy, USDT",
+      "mnemonic": 0,
+      "intent": {
+        "action": "transfer",
+        "chainId": 900000056,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "asset": {
+          "token": "0x55d398326f99059fF775485246999027B3197955"
+        },
+        "recipient": "0x3535353535353535353535353535353535353535",
+        "amount": "5000000000000000000",
+        "maxFee": "180000000000000"
+      },
+      "prepared": {
+        "type": "0x0",
+        "chainId": "0x35a4e938",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0x12c",
+        "to": "0x55d398326f99059fF775485246999027B3197955",
+        "value": "0x0",
+        "data": "0xa9059cbb00000000000000000000000035353535353535353535353535353535353535350000000000000000000000000000000000000000000000004563918244f40000",
+        "gasLimit": "0xea60",
+        "gasPrice": "0xb2d05e00"
+      },
+      "signingHash": "0x0ec25284211ae0cf3fa5823884bf511892cb40d2f8344514cd2ee2b8681cd001",
+      "rawTransaction": "0xf8ae82012c84b2d05e0082ea609455d398326f99059ff775485246999027b319795580b844a9059cbb00000000000000000000000035353535353535353535353535353535353535350000000000000000000000000000000000000000000000004563918244f40000846b49d294a00d71f2642446ebc86e217e69d4424064f25d9c8afa10d265b7e31d1ad2fdc64da04dad8d18d3ec33b779c1f8ef0acc3296380141a40f161cfa9141a03d03a1c914",
+      "hash": "0x9e804f57b0a2f66a9c774f8ac6cdb25f0e7bea9f24c2e8123958531100e3b162"
+    }
   ]
 }

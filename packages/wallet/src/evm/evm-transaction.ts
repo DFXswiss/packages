@@ -1,7 +1,7 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
-import { EvmAddress, evmAddressFromPublicKey } from '../derivation/evm-keys';
-import { concatBytes, hexToBytes, isBytes } from '../util/bytes';
+import { EvmAddress, evmAddressFromPublicKey, toChecksumAddress } from '../derivation/evm-keys';
+import { bytesToHex, concatBytes, hexToBytes, isBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { bytesInteger, integerBytes } from './evm-fields';
 import { decodeRlp, encodeRlp, RlpItem } from './rlp';
@@ -57,6 +57,56 @@ export function evmTransactionHash(raw: Uint8Array): Uint8Array {
  * transaction is known from `checkEvmTransactionWith` and the serialization here, not from this function.
  */
 export function recoverEvmSender(raw: Uint8Array): EvmAddress {
+  return readSigned(raw).sender;
+}
+
+/** A signed transaction read back from its bytes. */
+export interface DecodedEvmTransaction {
+  sender: EvmAddress;
+  transaction: EvmTransactionFields;
+}
+
+/**
+ * Reads the bytes of a signed type 2 or EIP-155 transaction back into its fields, with the sender its signature names.
+ * Refuses what {@link recoverEvmSender} refuses, and fields this package never signs: a `to` that is no address, an
+ * integer that is not canonical, and an access list with an entry. Whether the fields are those of an allowed payment is
+ * for `checkEvmTransactionWith` to say.
+ */
+export function decodeEvmTransaction(raw: Uint8Array): DecodedEvmTransaction {
+  const { sender, unsigned, legacyChainId } = readSigned(raw);
+  if (legacyChainId !== undefined) {
+    const [nonce, gasPrice, gasLimit, to, value, data] = unsigned;
+    const common = readCommon(legacyChainId, { nonce, gasLimit, to, value, data });
+    return { sender, transaction: { type: 'legacy', ...common, gasPrice: readInteger(gasPrice) } };
+  }
+  const [chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gasLimit, to, value, data, accessList] = unsigned;
+  if (isBytes(accessList) || accessList.length !== 0) throw invalid('it has an access list');
+  const fees = {
+    maxFeePerGas: readInteger(maxFeePerGas),
+    maxPriorityFeePerGas: readInteger(maxPriorityFeePerGas),
+  };
+  const common = readCommon(readInteger(chainId), { nonce, gasLimit, to, value, data });
+  return { sender, transaction: { type: 'eip1559', ...common, ...fees } };
+}
+
+function readCommon(
+  chainId: bigint,
+  { nonce, gasLimit, to, value, data }: Record<'nonce' | 'gasLimit' | 'to' | 'value' | 'data', RlpItem>,
+): CommonFields {
+  if (!isBytes(to) || to.length !== 20) throw invalid('its recipient is no address');
+  if (!isBytes(data)) throw invalid('its data are no bytes');
+  return {
+    chainId: Number(chainId),
+    nonce: readInteger(nonce),
+    gasLimit: readInteger(gasLimit),
+    to: toChecksumAddress(`0x${bytesToHex(to)}`),
+    value: readInteger(value),
+    data,
+  };
+}
+
+/** The sender and the unsigned fields; `legacyChainId` only for a legacy transaction, whose `v` carries it. */
+function readSigned(raw: Uint8Array): { sender: EvmAddress; unsigned: readonly RlpItem[]; legacyChainId?: bigint } {
   const isTyped = raw[0] === EIP1559_TYPE;
   const items = decodeRlp(isTyped ? raw.subarray(1) : raw);
   if (isBytes(items) || items.length !== (isTyped ? 12 : 9)) throw invalid('unexpected number of fields');
@@ -65,16 +115,19 @@ export function recoverEvmSender(raw: Uint8Array): EvmAddress {
 
   let parity = v;
   let payload: Uint8Array;
+  let legacyChainId: bigint | undefined;
   if (isTyped) {
     payload = typed(unsigned);
   } else {
     // 37 is the smallest v of EIP-155 (chain id 1); 27 and 28 are signatures without replay protection.
     if (v < 37n) throw invalid('no replay protection');
     parity = (v - EIP155_OFFSET) % 2n;
-    payload = encodeRlp([...unsigned, integerBytes((v - EIP155_OFFSET) / 2n), EMPTY, EMPTY]);
+    legacyChainId = (v - EIP155_OFFSET) / 2n;
+    payload = encodeRlp([...unsigned, integerBytes(legacyChainId), EMPTY, EMPTY]);
   }
   if (parity > 1n) throw invalid('the signature parity is neither 0 nor 1');
-  return evmAddressFromPublicKey(recoverPublicKey(keccak_256(payload), r, s, Number(parity)));
+  const sender = evmAddressFromPublicKey(recoverPublicKey(keccak_256(payload), r, s, Number(parity)));
+  return { sender, unsigned, legacyChainId };
 }
 
 function recoverPublicKey(hash: Uint8Array, r: bigint, s: bigint, parity: number): Uint8Array {

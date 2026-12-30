@@ -181,6 +181,30 @@ for (const replacement of [
   vectors.push(await vector(replacement));
 }
 
+// The simulated chains of dev, stg and loc: the chain id of the mainnet plus 900000000, and its token contracts.
+const simulated = [];
+for (const { chain, chainId: mainnet, symbol, token } of TOKENS) {
+  const chainId = 900_000_000 + mainnet;
+  simulated.push(
+    await vector({ name: `Simulated ${chain}: EIP-1559, native`, chainId, ...native, nonce: 0 }),
+    await vector({
+      name: `Simulated ${chain}: EIP-1559, ${symbol}`,
+      chainId,
+      token,
+      ...call,
+      amount: 1_234_567n,
+      nonce: 9,
+    }),
+  );
+}
+const zchf = { chainId: 900_000_001, token: ethereum.token, ...call, ...raised, amount: 1_234_567n, nonce: 9 };
+const usdt = { ...bnbPayment, chainId: 900_000_056 };
+simulated.push(
+  await vector({ name: 'Simulated Ethereum: speed-up, ZCHF', action: 'speedUp', ...zchf }),
+  await vector({ name: 'Simulated Ethereum: cancel', ...cancel, chainId: 900_000_001, ...raised, nonce: 9 }),
+  await vector({ name: 'Simulated BNB Smart Chain: legacy, USDT', ...usdt }),
+);
+
 // https://eips.ethereum.org/EIPS/eip-155, section "Example": the numbers of the text.
 const eip155 = {
   source: 'https://eips.ethereum.org/EIPS/eip-155',
@@ -212,6 +236,7 @@ const fixture = {
   libraries: { ethers: dependencies.ethers, viem: dependencies.viem },
   eip155,
   vectors,
+  simulated,
 };
 writeFileSync(join(FIXTURES, 'evm-transactions.json'), `${JSON.stringify(fixture, null, 2)}\n`);
-console.log(`${vectors.length} vectors`);
+console.log(`${vectors.length} vectors, ${simulated.length} for simulated chains`);

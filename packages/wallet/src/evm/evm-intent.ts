@@ -1,3 +1,4 @@
+import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
 import { checkFields, isObject, NONCE_LIMIT, parseAmount, parseEvmAddress, readFields } from './evm-fields';
@@ -6,7 +7,7 @@ import { checkEvmRecipient, EvmNetwork, findEvmNetwork } from './evm-networks';
 /** A payment as the user confirmed it: the native coin or a pinned ERC-20 token to one recipient. */
 export interface EvmTransferIntent {
   action: 'transfer';
-  /** One of `EVM_NETWORKS`. */
+  /** One of `EVM_NETWORKS` in Production, of `EVM_SIMULATED_NETWORKS` in every other environment. */
   chainId: number;
   /** The address the payment leaves from; the key of `accountIndex` must have it. */
   from: string;
@@ -73,8 +74,11 @@ const FIELDS: Readonly<Record<EvmIntent['action'], readonly string[]>> = {
   cancel: CANCEL_FIELDS,
 };
 
-/** Reads every field of the intent exactly once, so what is checked is what is signed. No message shows a given value. */
-export function readEvmIntent(given: EvmIntent): Readonly<CheckedEvmIntent> {
+/**
+ * Reads every field of the intent exactly once, so what is checked is what is signed. No message shows a given value.
+ * `env` is the environment of the app: it decides which chains there are.
+ */
+export function readEvmIntent(given: EvmIntent, env: WalletEnv = 'prd'): Readonly<CheckedEvmIntent> {
   if (!isObject(given)) throw new WalletError('evm-invalid-intent', 'There is no intent');
   const intent = readFields(given, ALL_FIELDS);
   const { action, accountIndex = 0 } = intent;
@@ -84,8 +88,8 @@ export function readEvmIntent(given: EvmIntent): Readonly<CheckedEvmIntent> {
   // A field of another action or one that is misspelt would confirm something that is not checked. A `transfer` with a
   // `replacedNonce` is such a case: it would be a second payment.
   checkFields(given, intent, FIELDS[action], `the action ${action}`);
-  const network = findEvmNetwork(intent.chainId);
-  if (!network) throw new WalletError('evm-unsupported-chain', 'The chain id is none of EVM_NETWORKS');
+  const network = findEvmNetwork(intent.chainId, env);
+  if (!network) throw new WalletError('evm-unsupported-chain', 'The chain id is none of this environment');
   // The range is checked where the key is derived (`invalid-derivation-path`).
   if (typeof accountIndex !== 'number') throw new WalletError('evm-invalid-intent', 'accountIndex is not a number');
 

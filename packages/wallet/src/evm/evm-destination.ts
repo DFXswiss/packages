@@ -1,7 +1,15 @@
+import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
 import { isObject, parseEvmAddress, readFields, UINT256_LIMIT } from './evm-fields';
-import { checkEvmRecipient, EvmNetwork, findEvmNetwork, findEvmToken } from './evm-networks';
+import {
+  checkEvmRecipient,
+  evmAssetId,
+  EvmNetwork,
+  evmNetworksOf,
+  findEvmNetwork,
+  findEvmToken,
+} from './evm-networks';
 
 // The device's own reading of a scanned, pasted or typed EVM destination (README "EVM destination"). Pure functions
 // without a connection: what the app shows and pays is what was scanned, whatever a server answers about it.
@@ -15,7 +23,10 @@ export interface EvmAddressDestination {
 /** A payment request of ERC-681. `chainId`, `asset`, `recipient` and `amount` are those of an `EvmTransferIntent`. */
 export interface EvmPaymentDestination {
   kind: 'erc681';
-  /** One of `EVM_NETWORKS`; Ethereum when the text names none. */
+  /**
+   * The chain of the environment for the mainnet the text names, Ethereum when it names none: itself in Production, the
+   * simulated one elsewhere.
+   */
   chainId: number;
   /** Whether the text names the chain. */
   chainNamed: boolean;
@@ -75,16 +86,28 @@ const CHAIN_ID = /^[1-9][0-9]{0,9}$/;
 /** The number of ERC-681, unsigned: digits, a fraction, and an exponent that must cover the fraction. */
 const NUMBER = /^\+?([0-9]*)(?:\.([0-9]+))?(?:[eE]([0-9]{1,3}))?$/;
 const GAS_PARAMETERS: readonly string[] = ['gas', 'gasLimit', 'gasPrice'];
-const DEFAULT_CHAIN_ID = 1;
+const DEFAULT_CHAIN_ID = '1';
 
 /**
  * Reads an EVM address (all lower or all upper case, or mixed with a valid EIP-55 checksum) or an ERC-681 text: a
  * payment of the native coin, or `transfer` of a pinned token. Throws a `WalletError` for every other text; nothing the
  * device does not understand is dropped silently.
+ *
+ * A text names mainnets. `env` is the environment the app was built for, never a value of an answer (default `prd`):
+ * outside Production the reading is for the simulated chain of that mainnet, and a text with a simulated chain id is
+ * refused like any unknown one.
  */
-export function readEvmDestination(text: string): EvmDestination {
+export function readEvmDestination(text: string, options?: { env?: WalletEnv }): EvmDestination {
+  return readDestination(text, environmentOf(options));
+}
+
+function environmentOf(options: unknown): WalletEnv {
+  return ((isObject(options) ? readFields(options, ['env']).env : undefined) ?? 'prd') as WalletEnv;
+}
+
+function readDestination(text: string, env: WalletEnv): EvmDestination {
   const trimmed = typeof text === 'string' && text.length <= MAX_TEXT_LENGTH ? text.trim() : '';
-  if (SCHEME.test(trimmed)) return readErc681(trimmed.replace(SCHEME, ''));
+  if (SCHEME.test(trimmed)) return readErc681(trimmed.replace(SCHEME, ''), env);
   if (!HEX.test(trimmed)) throw invalidDestination();
   const recipient = readAddress(trimmed, 'The destination');
   checkEvmRecipient(recipient);
@@ -94,10 +117,16 @@ export function readEvmDestination(text: string): EvmDestination {
 /**
  * Reads the scanned text on the device and requires wallet-api's answer to be about exactly that: the same recipient,
  * chain, asset and amount, and none of the last three where the text names none. Returns the device's own reading, from
- * which the app builds the payment. Throws `EvmDestinationMismatchError`, or the refusal of `readEvmDestination`.
+ * which the app builds the payment. Throws `EvmDestinationMismatchError`, or the refusal of `readEvmDestination`, whose
+ * `env` this one takes as well.
  */
-export function bindEvmDestination(text: string, answer: EvmDestinationAnswer): EvmDestination {
-  const destination = readEvmDestination(text);
+export function bindEvmDestination(
+  text: string,
+  answer: EvmDestinationAnswer,
+  options?: { env?: WalletEnv },
+): EvmDestination {
+  const env = environmentOf(options);
+  const destination = readDestination(text, env);
   if (!isObject(answer)) throw new EvmDestinationMismatchError('kind');
   const answered = readFields(answer, ANSWER_FIELDS);
   const expect = (field: keyof EvmDestinationAnswer, expected: unknown, mismatch: EvmDestinationMismatch) => {
@@ -106,7 +135,7 @@ export function bindEvmDestination(text: string, answer: EvmDestinationAnswer): 
   expect('kind', 'evmAddress', 'kind');
   expect('family', 'evm', 'kind');
   expect('normalized', destination.recipient, 'recipient');
-  const named: Partial<ReturnType<typeof namesOf>> = destination.kind === 'erc681' ? namesOf(destination) : {};
+  const named: Partial<ReturnType<typeof namesOf>> = destination.kind === 'erc681' ? namesOf(destination, env) : {};
   expect('network', named.network, 'chain');
   expect('assetId', named.assetId, 'asset');
   expect('amount', named.amount, 'amount');
@@ -114,13 +143,13 @@ export function bindEvmDestination(text: string, answer: EvmDestinationAnswer): 
 }
 
 /** Chain, asset and amount as wallet-api names them. The reading only has networks and tokens of the package. */
-function namesOf({ chainId, asset, amount }: EvmPaymentDestination) {
-  const { blockchain, nativeSymbol } = findEvmNetwork(chainId) as EvmNetwork;
-  const symbol = asset === 'native' ? nativeSymbol : findEvmToken(chainId, asset.token)?.symbol;
-  return { network: blockchain, assetId: `${blockchain}:${symbol}`, amount: amount?.toString() };
+function namesOf({ chainId, asset, amount }: EvmPaymentDestination, env: WalletEnv) {
+  const network = findEvmNetwork(chainId, env) as EvmNetwork;
+  const contract = asset === 'native' ? undefined : asset.token;
+  return { network: network.blockchain, assetId: evmAssetId(network, contract), amount: amount?.toString() };
 }
 
-function readErc681(text: string): Readonly<EvmPaymentDestination> {
+function readErc681(text: string, env: WalletEnv): Readonly<EvmPaymentDestination> {
   if (!CHARACTERS.test(text)) throw invalidDestination();
   const [, target, chain, functionName, query] = groupsOf(ERC681, text);
   if (!target) throw invalidDestination();
@@ -129,7 +158,7 @@ function readErc681(text: string): Readonly<EvmPaymentDestination> {
   }
   const contractOrRecipient = readAddress(target, 'The target');
   const chainNamed = chain !== undefined;
-  const chainId = chainNamed ? readChainId(chain) : DEFAULT_CHAIN_ID;
+  const chainId = readChainId(chain ?? DEFAULT_CHAIN_ID, env);
 
   if (functionName === undefined) {
     const { values, ignored } = readParameters(query, ['value']);
@@ -164,8 +193,10 @@ function readAddress(text: string | undefined, field: string): EvmAddress {
   return parseEvmAddress(isUpper ? text?.toLowerCase() : text, field);
 }
 
-function readChainId(text: string): number {
-  const network = CHAIN_ID.test(text) ? findEvmNetwork(Number(text)) : undefined;
+/** The chain of the environment for the mainnet a text names. */
+function readChainId(text: string, env: WalletEnv): number {
+  const mainnet = CHAIN_ID.test(text) ? findEvmNetwork(Number(text)) : undefined;
+  const network = evmNetworksOf(env).find(({ blockchain }) => blockchain === mainnet?.blockchain);
   if (!network) throw new WalletError('evm-unsupported-chain', 'The chain id of the text is none of EVM_NETWORKS');
   return network.chainId;
 }

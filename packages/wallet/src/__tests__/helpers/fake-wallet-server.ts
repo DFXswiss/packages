@@ -60,6 +60,8 @@ export class FakeWalletServer {
   registrationRateLimited = false;
   /** The last request of `POST email/password`. */
   emailPasswordChange?: Json;
+  /** The routes below `evm/` (`FakeEvm`); without it they do not exist. */
+  evm?: { handle: (method: string, path: string, data: Json) => Promise<{ status: number; body?: unknown }> };
 
   readonly api: WalletApi;
 
@@ -188,6 +190,10 @@ export class FakeWalletServer {
     }
     const data = body ? (JSON.parse(body) as Json) : {};
 
+    if (this.evm && path.startsWith('evm/')) {
+      const { status, body: answer } = await this.evm.handle(String(init.method), path, data);
+      return this.answer(status, answer);
+    }
     if (route === 'GET config') {
       const families = { bitcoin: true, spark: false, evm: false };
       return this.answer(200, this.features ? { families, features: this.features } : { families });

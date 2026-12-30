@@ -1,9 +1,11 @@
+import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { KeyRing, withPrivateKey } from '../derivation/keyring';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { EVM_CALLS } from './evm-calls';
 import { checkEvmTransactionWith, PreparedEvmTransaction } from './evm-check';
+import { isObject, readFields } from './evm-fields';
 import type { EvmIntent } from './evm-intent';
 import { evmTransactionHash, recoverEvmSender, signEvmFields } from './evm-transaction';
 
@@ -12,6 +14,11 @@ export interface EvmSignRequest {
   intent: EvmIntent;
   /** The transaction to sign. */
   prepared: PreparedEvmTransaction;
+  /**
+   * The environment the app was built for, never a value of an answer: `prd` signs for mainnets only, every other one
+   * for the simulated chains only. Default `prd`.
+   */
+  env?: WalletEnv;
 }
 
 export interface SignedEvmTransaction {
@@ -30,8 +37,8 @@ export interface SignedEvmTransaction {
  */
 export function signEvmTransaction(keys: KeyRing, request: EvmSignRequest): SignedEvmTransaction {
   // A missing request is a request without an intent: refused by the check, not by a TypeError.
-  const { intent: confirmed, prepared } = (request ?? {}) as EvmSignRequest;
-  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, confirmed, prepared);
+  const given = readFields(isObject(request) ? request : {}, ['intent', 'prepared', 'env']) as unknown as EvmSignRequest;
+  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, given.intent, given.prepared, given.env);
   const { from, accountIndex: index } = intent;
   if (keys.evm(index).address !== from) {
     throw new WalletError('evm-wrong-sender', `${from} is not EVM account ${index} of this wallet`);

@@ -240,10 +240,8 @@ export function submitAnswer(answer: WalletBitcoinSubmitResponse): WalletBitcoin
   return answered(answer, SUBMIT_ANSWER);
 }
 
-/** The answer to `confirm/begin` of a prepared payment. */
-export function confirmBeginAnswer(
-  answer: WalletTransactionConfirmationBeginResponse,
-): WalletTransactionConfirmationBeginResponse {
+/** The answer to `confirm/begin` of a prepared payment; that of an EVM payment has no `txid`. */
+export function confirmBeginAnswer<T extends Omit<WalletTransactionConfirmationBeginResponse, 'txid'>>(answer: T): T {
   return answered(answer, CONFIRM_BEGIN_ANSWER);
 }
 

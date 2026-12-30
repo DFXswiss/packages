@@ -2,13 +2,19 @@ import type { WalletEmailTransactionConfirmation, WalletSessionResponse } from '
 import type { KeyRing } from '../derivation/keyring';
 import type { PassphraseKdf } from '../encrypted-secret/encrypted-secret';
 import { checkNewPassword, newPassphraseKdf } from '../encrypted-secret/passphrase';
+import type { ConfirmableEvmPayment, EvmTransactionConfirmer } from '../evm/evm-confirmation';
 import { InvalidWalletNameError } from '../passkey/errors';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { PasswordWallet, PasswordWalletDeps } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { WalletError, isWalletError } from '../util/errors';
 import { normalizeEmail } from './email-address';
-import { EmailPasswordPrompt, emailPasswordConfirmer, emailSparkSendConfirmer } from './email-confirmation';
+import {
+  emailEvmConfirmer,
+  EmailPasswordPrompt,
+  emailPasswordConfirmer,
+  emailSparkSendConfirmer,
+} from './email-confirmation';
 import type { ConfirmableSparkSend, SparkTransactionConfirmer } from '../spark/device/spark-send-confirmation';
 import { deriveEmailCredentials, deriveEmailLoginProof } from './email-keys';
 
@@ -203,6 +209,15 @@ export class EmailPasswordWallet {
     askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
   }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
     return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
+  }
+
+  /** The same gate for `EvmSend` (`emailEvmConfirmer` with this instance's `api` and `argon2id`). */
+  evmTransactionConfirmer(input: {
+    wallet: PasswordWallet;
+    token: string;
+    askPassword: EmailPasswordPrompt<ConfirmableEvmPayment>;
+  }): EvmTransactionConfirmer<WalletEmailTransactionConfirmation> {
+    return emailEvmConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
   }
 
   /**
