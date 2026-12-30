@@ -2002,7 +2002,7 @@ A prepared payment has no time limit: the customer may review and confirm it how
 of the device decides anything about it, and `expiresAt` of a prepare answer is neither required nor read (wallet-api
 sends it for released apps only). wallet-api alone says when a prepared payment can no longer be sent: 410
 `PrepareExpired`, whose `reason` says why (`released`, `superseded` by a newer prepare, also of another device,
-`inputsSpent`, and any later one: `WalletPrepareExpiredReason`), or 404 `PrepareNotFound` (its record is gone). A
+`inputsSpent`, `feeTooLow`, and any later one: `WalletPrepareExpiredReason`), or 404 `PrepareNotFound` (its record is gone). A
 wallet-api from before this rule answers 410 without a `reason`, also once 10 minutes are over (DFX Ultra: 60). Either
 way nothing more is signed or sent for that `prepareId`; the package never prepares again by itself, so the app prepares
 a new payment and shows it for a new confirmation. The app gets it as

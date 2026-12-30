@@ -42,8 +42,8 @@ export interface ApiError {
    */
   retryAfter?: number;
   /**
-   * wallet-api `PrepareExpired`: why the prepared payment can no longer be sent (`WalletPrepareExpiredReason`). Absent
-   * otherwise, and from an older wallet-api.
+   * wallet-api: the cause of a refusal, where it names one. `PrepareExpired`: why the prepared payment can no longer be
+   * sent (`WalletPrepareExpiredReason`; an older wallet-api names none).
    */
   reason?: string;
 }

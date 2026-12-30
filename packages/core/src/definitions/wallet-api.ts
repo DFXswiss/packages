@@ -514,7 +514,7 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
 /**
  * Why a prepared payment can no longer be sent (`reason` of 410 `PrepareExpired`): `released`, given up by a cancel, by a
  * submit without a signed transaction, or with its imported wallet; `superseded`, a newer prepare of the account ended it;
- * `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, reserved: no wallet-api answers it yet. A
+ * `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, its fee is too low for the network now. A
  * wallet-api can add values: show the refusal's `userMessage` for one this list does not name.
  */
 export type WalletPrepareExpiredReason = 'released' | 'superseded' | 'inputsSpent' | 'feeTooLow';
@@ -527,7 +527,8 @@ export type WalletPrepareExpiredReason = 'released' | 'superseded' | 'inputsSpen
  * sat/vB (`FeeRateOutOfRange`; `FeeRateTooLow` of a speed-up carries `min` alone); `replacedBy` is the txid of the
  * speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`). `max` of `TooManyInputs` is the
  * highest amount in satoshis one payment of the Ultra wallet can send. `sendId` is the Spark send that holds an invoice (`SparkInvoiceSendOpen`).
- * `reason` says why a prepared payment can no longer be sent (`PrepareExpired`); absent from an older wallet-api.
+ * `reason` says why a prepared payment can no longer be sent (`PrepareExpired`, {@link WalletPrepareExpiredReason}), and
+ * the cause of another refusal that names one; an older wallet-api names none for `PrepareExpired`.
  */
 export interface WalletApiRefusal {
   statusCode: number;

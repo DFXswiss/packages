@@ -145,7 +145,7 @@ export class DfxHttpClient {
       // wallet-api's refusals to wait: whole seconds until the request may be sent again.
       retryAfterSeconds(body?.retryAfter),
       typeof body?.sendId === 'string' ? body.sendId : undefined,
-      // Why a prepared payment can no longer be sent (`PrepareExpired`).
+      // The cause of a wallet-api refusal, such as why a prepared payment can no longer be sent (`PrepareExpired`).
       typeof body?.reason === 'string' ? body.reason : undefined,
     );
   }
