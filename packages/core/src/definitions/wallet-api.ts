@@ -73,6 +73,12 @@ export const WalletApiUrl = {
     `wallet/prices/btc/value?sats=${encodeURIComponent(sats)}&currency=${encodeURIComponent(currency)}${
       blockchain === undefined ? '' : `&blockchain=${encodeURIComponent(blockchain)}`
     }`,
+  // Price, chart and position of one asset; `asset` is the asset key, upper and lower case included.
+  assetPrice: (asset: string) => `wallet/assets/${walletSegment(asset)}/price`,
+  assetPriceHistory: (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+    `wallet/assets/${walletSegment(asset)}/price/history${walletQuery({ currency, period })}`,
+  assetPosition: (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+    `wallet/assets/${walletSegment(asset)}/position${walletQuery({ currency, period })}`,
   ensAddress: 'wallet/ens/address',
   ensName: 'wallet/ens/name',
   lnurl: 'wallet/lnurl',
@@ -269,6 +275,8 @@ export type WalletApiErrorCode =
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
+  // 404 of the price, price history and position of an asset: the registry does not have the asset key.
+  | 'AssetNotFound'
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
   | 'SparkIdentityMismatch'
@@ -1349,6 +1357,166 @@ export interface WalletBtcValue {
    * `true` when `blockchain` named a test network (`BitcoinTestnet4`, `BitcoinRegtest`): the coins have no market value
    * and are valued at the BTC mainnet price, as `testValue` of the balance history. `false` for `Bitcoin` or without it.
    */
+  testValue: boolean;
+}
+
+// --- Price, chart and position of every asset ---------------------------------------------------------------
+
+/**
+ * `known`; `stale` (older than its fresh time, still answered); `unknown` (every price is null, never 0, and `reason`
+ * says why).
+ */
+export type WalletAssetPriceState = 'known' | 'stale' | 'unknown';
+
+/**
+ * Why a price is not known. `no_source`: the asset has no price source. `not_synced`: no price is stored yet.
+ * `outdated`: the source time is more than 24 hours old. `quote_unknown`: the contract answered, but the asset it counts
+ * in has no known price. `simulated`: only a simulated price of a real asset is stored.
+ */
+export type WalletAssetPriceReason = 'no_source' | 'not_synced' | 'outdated' | 'quote_unknown' | 'simulated';
+
+/** `market`: the market data provider; `contract`: the price the asset's own contract states. */
+export type WalletAssetPriceSource = 'market' | 'contract';
+
+/** The price a contract states, counted in another asset. */
+export interface WalletAssetContractPrice {
+  /** A decimal string, e.g. `1311.09`. */
+  price: string;
+  /** Asset key of the asset the price is counted in, e.g. `ZCHF`. */
+  asset: string;
+}
+
+/**
+ * `GET /wallet/assets/:asset/price` (public): the current price of one asset in all three currencies, per asset and
+ * never per network. An unknown price is answered with 200, `null` and its `reason`. Error: 404 `AssetNotFound`.
+ */
+export interface WalletAssetPrice {
+  /** The asset key, e.g. `BTC` or `test:BTC`: opaque, compared exactly, upper and lower case included. */
+  asset: string;
+  state: WalletAssetPriceState;
+  /** Null unless `state` is `unknown`. */
+  reason: WalletAssetPriceReason | null;
+  /** Null when the asset has no price source. */
+  source: WalletAssetPriceSource | null;
+  /** Price of one whole unit of the asset; null while unknown, never 0. */
+  chf: number | null;
+  eur: number | null;
+  usd: number | null;
+  /** Null for a market price. Still answered when `reason` is `quote_unknown`. */
+  contractPrice: WalletAssetContractPrice | null;
+  /** ISO 8601; null while no price is stored. */
+  sourceTime: string | null;
+  /** ISO 8601; null while no price is stored. */
+  syncedAt: string | null;
+  /** The price comes from wallet-api's simulator (never on production). */
+  simulated: boolean;
+  /** A test coin, shown at the price of the real coin. */
+  testValue: boolean;
+}
+
+export interface WalletAssetPricePoint {
+  /** Unix seconds. */
+  time: number;
+  /** Price of one whole unit of the asset in the requested currency. */
+  price: number;
+}
+
+/** The change of the price from the first to the last stored point of a period, computed by wallet-api. */
+export interface WalletAssetPriceChange {
+  /** In the requested currency. */
+  absolute: number;
+  /** In percent, with 2 decimals. */
+  percent: number;
+  /** Unix seconds of the first point. */
+  from: number;
+  /** Unix seconds of the last point. */
+  to: number;
+  /** False when the history starts later than the period. */
+  wholePeriod: boolean;
+}
+
+/**
+ * `GET /wallet/assets/:asset/price/history?currency=&period=` (public): the chart of one asset. Without a stored history
+ * it answers 200 with no points. Errors: 400 `CurrencyInvalid` / `PeriodInvalid`, 404 `AssetNotFound`.
+ */
+export interface WalletAssetPriceHistory {
+  /** The asset key, as in {@link WalletAssetPrice}. */
+  asset: string;
+  currency: WalletFiatCurrency;
+  period: WalletHistoryPeriod;
+  /** The state of the history, not of the current price; `unknown` exactly without points. */
+  state: WalletAssetPriceState;
+  /** `no_source` or `not_synced` while `state` is `unknown`, else null. */
+  reason: WalletAssetPriceReason | null;
+  source: WalletAssetPriceSource | null;
+  /** At most 120 points, oldest first. */
+  points: WalletAssetPricePoint[];
+  /** Null with fewer than two points. */
+  change: WalletAssetPriceChange | null;
+  simulated: boolean;
+  testValue: boolean;
+}
+
+/** {@link WalletSyncState}, or `unavailable`: the environment serves no balance of the asset at the moment. */
+export type WalletAssetPositionState = WalletSyncState | 'unavailable';
+
+/** The part of a position on one network. */
+export interface WalletAssetPositionNetwork {
+  /** Network id of the asset registry, e.g. `Bitcoin` or `Spark`. */
+  network: string;
+  /** Integer of the smallest unit on this network as a decimal string; null while unknown. */
+  amount: string | null;
+  /** The unit of this `amount`; it may differ from that of the position. */
+  decimals: number;
+  /** In the requested currency; null while the amount or the price is unknown. */
+  value: number | null;
+  /** Percentage of the whole amount, with 2 decimals; null while a network syncs and when the amount is 0. */
+  share: number | null;
+  state: WalletSyncState;
+}
+
+export interface WalletAssetPositionPriceChange extends WalletAssetPriceChange {
+  period: WalletHistoryPeriod;
+}
+
+/** The price of one whole unit in the currency of the position. */
+export interface WalletAssetPositionPrice {
+  state: WalletAssetPriceState;
+  /** Null unless `state` is `unknown`. */
+  reason: WalletAssetPriceReason | null;
+  source: WalletAssetPriceSource | null;
+  /** Null while unknown, never 0. */
+  price: number | null;
+  /** ISO 8601; null while no price is stored. */
+  sourceTime: string | null;
+  /** The change of the price over the requested period, no profit or loss of the customer; null when not known. */
+  change: WalletAssetPositionPriceChange | null;
+}
+
+/**
+ * `GET /wallet/assets/:asset/position?currency=&period=` (bearer): the balance of one asset over all wallets and
+ * networks of the account, summed and valued by wallet-api. Errors: 400 `CurrencyInvalid` / `PeriodInvalid`, 401
+ * without a session, 404 `AssetNotFound`.
+ */
+export interface WalletAssetPosition {
+  /** The asset key, as in {@link WalletAssetPrice}. */
+  asset: string;
+  currency: WalletFiatCurrency;
+  state: WalletAssetPositionState;
+  /** The unit of `amount`. */
+  decimals: number;
+  /**
+   * Integer of the smallest unit as a decimal string, `0` when the account holds none; null while a network syncs (never
+   * a partial sum) or `state` is `unavailable`.
+   */
+  amount: string | null;
+  /** Sum of the values of the networks; null while the amount or the price is unknown. */
+  value: number | null;
+  networks: WalletAssetPositionNetwork[];
+  price: WalletAssetPositionPrice;
+  /** ISO 8601; null before the sync service first computed the account. */
+  syncedAt: string | null;
+  simulated: boolean;
   testValue: boolean;
 }
 
