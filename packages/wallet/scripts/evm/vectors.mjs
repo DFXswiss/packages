@@ -13,7 +13,7 @@ import { getBytes, HDNodeWallet, Interface, Signature, SigningKey, Transaction }
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encodeFunctionData, erc20Abi, keccak256 } from 'viem';
+import { encodeFunctionData, erc20Abi, keccak256, parseAbi } from 'viem';
 import { mnemonicToAccount } from 'viem/accounts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +31,19 @@ function assertEqual(actual, expected, what) {
   if (actual !== expected) throw new Error(`${what}: ${actual} is not ${expected}`);
 }
 
-/** Signs one transaction with both libraries: a transfer, a speed-up (the same with another action) or a cancel. */
+/** The call data of a function by its Solidity signature, as both libraries encode it. */
+function callData(name, signature, args) {
+  const functionName = signature.slice(0, signature.indexOf('('));
+  const data = new Interface([`function ${signature}`]).encodeFunctionData(functionName, args);
+  const abi = parseAbi([`function ${signature}`]);
+  assertEqual(encodeFunctionData({ abi, functionName, args }), data, `${name}: call data`);
+  return data;
+}
+
+/**
+ * Signs one transaction with both libraries: a transfer, a speed-up (the same with another action), a cancel, or with
+ * `contract` a call of `signature` with the arguments `args(sender)` that `step`, the fields of the intent, describes.
+ */
 async function vector({ name, action = 'transfer', mnemonic = 0, accountIndex = 0, chainId, token, ...rest }) {
   const { recipient = RECIPIENT, amount, type = 'eip1559', nonce, gasLimit } = rest;
   const { maxFeePerGas, maxPriorityFeePerGas, gasPrice } = rest;
@@ -43,9 +55,11 @@ async function vector({ name, action = 'transfer', mnemonic = 0, accountIndex = 
     assertEqual(rest.recipient, undefined, `${name}: recipient of a cancel`);
     assertEqual(amount, 0n, `${name}: amount of a cancel`);
   }
-  const to = action === 'cancel' ? wallet.address : (token ?? recipient);
-  const value = token ? 0n : amount;
-  const data = token ? erc20.encodeFunctionData('transfer', [recipient, amount]) : '0x';
+  const { contract, signature, args: argsOf, step } = rest;
+  const to = action === 'cancel' ? wallet.address : (contract ?? token ?? recipient);
+  const value = token || contract ? 0n : amount;
+  let data = token ? erc20.encodeFunctionData('transfer', [recipient, amount]) : '0x';
+  if (contract) data = callData(name, signature, argsOf(wallet.address));
   if (token) {
     const args = [recipient, amount];
     assertEqual(encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args }), data, `${name}: call data`);
@@ -68,8 +82,10 @@ async function vector({ name, action = 'transfer', mnemonic = 0, accountIndex = 
       chainId,
       from: wallet.address,
       accountIndex,
-      ...(action === 'transfer' ? {} : { replacedNonce: nonce.toString() }),
-      ...(action === 'cancel' ? {} : { asset: token ? { token } : 'native', recipient, amount: amount.toString() }),
+      ...(['transfer', 'exchange', 'savings'].includes(action) ? {} : { replacedNonce: nonce.toString() }),
+      ...(contract || action === 'cancel'
+        ? step
+        : { asset: token ? { token } : 'native', recipient, amount: amount.toString() }),
       maxFee: (gasLimit * (legacy ? gasPrice : maxFeePerGas)).toString(),
     },
     prepared: {
@@ -204,6 +220,53 @@ simulated.push(
   await vector({ name: 'Simulated Ethereum: cancel', ...cancel, chainId: 900_000_001, ...raised, nonce: 9 }),
   await vector({ name: 'Simulated BNB Smart Chain: legacy, USDT', ...usdt }),
 );
+
+// The native exchange between ZCHF, FPS and WFPS and the dEURO savings: every step of every route and action.
+const FPS = '0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2';
+const WFPS = '0x5052D3Cc819f53116641e89b96Ff4cD1EE80B182';
+const DEURO = '0xbA3f535bbCcCcA2A154b573Ca6c5A49BAAE0a3ea';
+const SAVINGS_V2 = '0x073493d73258C4BEb6542e8dd3e1b2891C972303';
+const SAVINGS_V3 = '0x760233b90e45d186A9A98E911B115F7F4B90d3D9';
+const APPROVE = 'approve(address,uint256)';
+const REDEEM = 'redeemExpected(address,uint256,uint256)';
+const WITHDRAW = 'withdraw(address,uint192)';
+const paid = 1_000n * 10n ** 18n;
+const minimum = 7n * 10n ** 17n;
+const redeemed = [FPS, REDEEM, (self) => [self, paid, minimum]];
+const contractCalls = [
+  ['exchange', { route: 'zchfToFps', step: 'approve' }, ethereum.token, APPROVE, () => [FPS, paid]],
+  ['exchange', { route: 'zchfToFps', step: 'invest' }, FPS, 'invest(uint256,uint256)', () => [paid, minimum]],
+  ['exchange', { route: 'fpsToZchf', step: 'redeem' }, ...redeemed],
+  ['exchange', { route: 'fpsToWfps', step: 'approve' }, FPS, APPROVE, () => [WFPS, paid]],
+  ['exchange', { route: 'fpsToWfps', step: 'wrap' }, WFPS, 'wrap(uint256)', () => [paid]],
+  ['exchange', { route: 'wfpsToFps', step: 'unwrap' }, WFPS, 'unwrap(uint256)', () => [paid]],
+  ['exchange', { route: 'wfpsToZchf', step: 'unwrap' }, WFPS, 'unwrap(uint256)', () => [paid]],
+  ['exchange', { route: 'wfpsToZchf', step: 'redeem' }, ...redeemed],
+  ['savings', { version: 'v3', step: 'approve' }, DEURO, APPROVE, () => [SAVINGS_V3, paid]],
+  ['savings', { version: 'v3', step: 'save' }, SAVINGS_V3, 'save(uint192)', () => [paid]],
+  ['savings', { version: 'v3', step: 'withdraw' }, SAVINGS_V3, WITHDRAW, (self) => [self, paid]],
+  ['savings', { version: 'v3', step: 'collect' }, SAVINGS_V3, WITHDRAW, (self) => [self, paid]],
+  ['savings', { version: 'v3', step: 'refresh' }, SAVINGS_V3, 'refreshMyBalance()', () => []],
+  ['savings', { version: 'v3', step: 'claim' }, SAVINGS_V3, 'claimInterest(address)', (self) => [self]],
+  ['savings', { version: 'v2', step: 'withdraw' }, SAVINGS_V2, WITHDRAW, (self) => [self, paid]],
+  ['savings', { version: 'v2', step: 'collect' }, SAVINGS_V2, WITHDRAW, (self) => [self, paid]],
+];
+const gas = { chainId: 1, gasLimit: 200_000n, maxFeePerGas: 30n * GWEI, maxPriorityFeePerGas: GWEI, nonce: 12 };
+for (const [action, { route, version, step }, contract, signature, args] of contractCalls) {
+  const oneToOne = route === 'fpsToWfps' || route === 'wfpsToFps';
+  const fields = {
+    ...(route ? { route } : { version }),
+    step,
+    ...(step === 'refresh' || step === 'claim' ? {} : { amount: paid.toString() }),
+    ...(route ? { minimum: (oneToOne ? paid : minimum).toString() } : {}),
+  };
+  const contractCall = { ...gas, contract, signature, args, step: fields };
+  vectors.push(await vector({ name: `${action} ${route ?? version}: ${step}`, action, ...contractCall }));
+  if (step === 'invest' || step === 'save') {
+    const speedUp = action === 'exchange' ? 'speedUpExchange' : 'speedUpSavings';
+    vectors.push(await vector({ name: `${speedUp}: ${step}`, action: speedUp, ...contractCall, ...raised }));
+  }
+}
 
 // https://eips.ethereum.org/EIPS/eip-155, section "Example": the numbers of the text.
 const eip155 = {

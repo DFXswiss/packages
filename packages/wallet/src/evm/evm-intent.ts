@@ -1,6 +1,12 @@
 import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
+import {
+  DeuroFrankencoinCall,
+  EvmDeuroFrankencoinIntent,
+  isDeuroFrankencoinAction,
+  readDeuroFrankencoinCall,
+} from './evm-deuro-frankencoin';
 import { checkFields, isObject, NONCE_LIMIT, parseAmount, parseEvmAddress, readFields } from './evm-fields';
 import { checkEvmRecipient, EvmNetwork, findEvmNetwork } from './evm-networks';
 
@@ -36,7 +42,7 @@ export interface EvmCancelIntent
   action: 'cancel';
 }
 
-interface EvmReplacement {
+export interface EvmReplacement {
   /**
    * The nonce of the transaction to replace, as a bigint or a decimal text: `nonce` of the summary the device had when
    * it signed that transaction, never a value of the answer that prepares the replacement.
@@ -45,12 +51,15 @@ interface EvmReplacement {
 }
 
 /** What a user can confirm. A further kind of transaction is a further member with an `action` of its own. */
-export type EvmIntent = EvmTransferIntent | EvmSpeedUpIntent | EvmCancelIntent;
+export type EvmIntent = EvmTransferIntent | EvmSpeedUpIntent | EvmCancelIntent | EvmDeuroFrankencoinIntent;
 
 /** An intent after it was read once and checked. */
 export interface CheckedEvmIntent {
-  /** What the transaction must do. A speed-up does what the payment it replaces does, so it is a `transfer` here. */
-  action: 'transfer' | 'cancel';
+  /**
+   * What the transaction must do. A speed-up does what the transaction it replaces does, so that of a payment is a
+   * `transfer` here. A step of an exchange or of savings is the one contract call it consists of.
+   */
+  action: 'transfer' | 'cancel' | DeuroFrankencoinCall;
   /** The only nonce the transaction may have; undefined for a payment that replaces nothing. */
   replacedNonce?: bigint;
   network: Readonly<EvmNetwork>;
@@ -58,20 +67,33 @@ export interface CheckedEvmIntent {
   accountIndex: number;
   /** The contract the transaction calls; undefined for a native transfer. */
   contract?: EvmAddress;
-  /** The sender itself for a cancel. */
+  /** The token `amount` is in, where that is not simply `contract`. */
+  token?: EvmAddress;
+  /** The sender itself for a cancel and for every step of an exchange or of savings. */
   recipient: EvmAddress;
-  /** Zero for a cancel, and only there. */
+  /** The contract an approval is for; undefined for everything else. */
+  spender?: EvmAddress;
+  /** Zero for a cancel and for a contract call without an amount, and only there. */
   amount: bigint;
+  /** The least result the call must enforce; undefined for a call that enforces none. */
+  minimum?: bigint;
   maxFee: bigint;
 }
 
 const CANCEL_FIELDS = ['action', 'chainId', 'from', 'accountIndex', 'replacedNonce', 'maxFee'] as const;
 const PAYMENT_FIELDS = ['asset', 'recipient', 'amount'] as const;
-const ALL_FIELDS = [...CANCEL_FIELDS, ...PAYMENT_FIELDS] as const;
+const EXCHANGE_FIELDS = ['route', 'step', 'amount', 'minimum'] as const;
+const SAVINGS_FIELDS = ['version', 'step', 'amount'] as const;
+const ALL_FIELDS = [...CANCEL_FIELDS, ...PAYMENT_FIELDS, 'route', 'version', 'step', 'minimum'] as const;
+const FIRST_FIELDS = CANCEL_FIELDS.filter((name) => name !== 'replacedNonce');
 const FIELDS: Readonly<Record<EvmIntent['action'], readonly string[]>> = {
-  transfer: ALL_FIELDS.filter((name) => name !== 'replacedNonce'),
-  speedUp: ALL_FIELDS,
+  transfer: [...FIRST_FIELDS, ...PAYMENT_FIELDS],
+  speedUp: [...CANCEL_FIELDS, ...PAYMENT_FIELDS],
   cancel: CANCEL_FIELDS,
+  exchange: [...FIRST_FIELDS, ...EXCHANGE_FIELDS],
+  speedUpExchange: [...CANCEL_FIELDS, ...EXCHANGE_FIELDS],
+  savings: [...FIRST_FIELDS, ...SAVINGS_FIELDS],
+  speedUpSavings: [...CANCEL_FIELDS, ...SAVINGS_FIELDS],
 };
 
 /**
@@ -82,8 +104,8 @@ export function readEvmIntent(given: EvmIntent, env: WalletEnv = 'prd'): Readonl
   if (!isObject(given)) throw new WalletError('evm-invalid-intent', 'There is no intent');
   const intent = readFields(given, ALL_FIELDS);
   const { action, accountIndex = 0 } = intent;
-  if (action !== 'transfer' && action !== 'speedUp' && action !== 'cancel') {
-    throw new WalletError('evm-invalid-intent', 'The action is none of transfer, speedUp and cancel');
+  if (action !== 'transfer' && action !== 'speedUp' && action !== 'cancel' && !isDeuroFrankencoinAction(action)) {
+    throw new WalletError('evm-invalid-intent', 'The action is none of those of EvmIntent');
   }
   // A field of another action or one that is misspelt would confirm something that is not checked. A `transfer` with a
   // `replacedNonce` is such a case: it would be a second payment.
@@ -98,10 +120,15 @@ export function readEvmIntent(given: EvmIntent, env: WalletEnv = 'prd'): Readonl
     network,
     from,
     accountIndex,
-    replacedNonce: action === 'transfer' ? undefined : readReplacedNonce(action, intent.replacedNonce),
+    replacedNonce: FIELDS[action].includes('replacedNonce')
+      ? readReplacedNonce(action, intent.replacedNonce)
+      : undefined,
     maxFee: parseAmount(intent.maxFee, 'maxFee'),
   };
   if (action === 'cancel') return Object.freeze({ ...common, action, recipient: from, amount: 0n });
+  if (isDeuroFrankencoinAction(action)) {
+    return Object.freeze({ ...common, ...readDeuroFrankencoinCall(action, intent), recipient: from });
+  }
 
   const contract = readAsset(intent.asset);
   const recipient = parseEvmAddress(intent.recipient, 'recipient');

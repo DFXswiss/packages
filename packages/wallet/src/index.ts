@@ -135,6 +135,18 @@ export {
 export type { EvmNetwork, EvmToken, EvmTransactionType } from './evm/evm-networks';
 export { EVM_TOKENS } from './evm/evm-tokens';
 export type { EvmCancelIntent, EvmIntent, EvmSpeedUpIntent, EvmTransferIntent } from './evm/evm-intent';
+export { EVM_WITHDRAW_ALL } from './evm/evm-deuro-frankencoin';
+export type {
+  EvmDeuroFrankencoinIntent,
+  EvmExchangeIntent,
+  EvmExchangeRoute,
+  EvmExchangeSpeedUpIntent,
+  EvmExchangeStep,
+  EvmSavingsIntent,
+  EvmSavingsSpeedUpIntent,
+  EvmSavingsStep,
+  EvmSavingsVersion,
+} from './evm/evm-deuro-frankencoin';
 export { checkEvmTransaction } from './evm/evm-check';
 export type { EvmTransactionSummary, PreparedEvmTransaction } from './evm/evm-check';
 export { signEvmTransaction } from './evm/evm-signer';

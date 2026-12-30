@@ -264,6 +264,7 @@ describe('signEvmTransaction', () => {
       'EVM_SIMULATED_NETWORKS',
       'EVM_SIMULATED_TOKENS',
       'EVM_TOKENS',
+      'EVM_WITHDRAW_ALL',
       'EvmDestinationMismatchError',
       'EvmPaymentRefusedError',
       'EvmSend',
@@ -728,7 +729,12 @@ describe('the chains of an environment', () => {
 
 describe('the list of allowed calls', () => {
   it('is a frozen constant with the selectors of the named functions', () => {
-    expect(EVM_CALLS.map(({ name }) => name)).toEqual(['erc20-transfer']);
+    // The calls after the first one: evm-deuro-frankencoin.test.ts.
+    expect(EVM_CALLS.map(({ name }) => name)).toEqual([
+      'erc20-transfer',
+      ...['approveInvest', 'invest', 'redeem', 'approveWrap', 'wrap', 'unwrap', 'approveSave', 'save'],
+      ...['withdrawV3', 'refresh', 'claim', 'withdrawV2'],
+    ]);
     expect(Object.isFrozen(EVM_CALLS)).toBe(true);
     for (const call of EVM_CALLS) {
       expect(Object.isFrozen(call)).toBe(true);

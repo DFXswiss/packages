@@ -875,6 +875,537 @@
       "signingHash": "0x6492416280375e85586b3220910f5a16d388e0b0fa9601985a12c23aff479203",
       "rawTransaction": "0xf86682012c84ee6b280082520894d82de0a6a49120ed9006b337eb6c9afde03dd37a80808193a019b1d0c1843665d61ddf779daa6bbc81237d3be5f0f5f68102d0ebdf4511bc9ca020fe718d45c77efeac91ab45495cd49d06300bb59ac0cf4d9f18ac6f8a4c0bd4",
       "hash": "0x61324836f537f08d108760dbe4eb9d1d4cd8c2d8b1f46b429feb9e718345932b"
+    },
+    {
+      "name": "exchange zchfToFps: approve",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "zchfToFps",
+        "step": "approve",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0xB58E61C3098d85632Df34EecfB899A1Ed80921cB",
+        "value": "0x0",
+        "data": "0x095ea7b30000000000000000000000001ba26788dfde592fec8bcb0eaff472a42be341b200000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x224ed3b615417b8fb51942de05636c2f0eae24c3db1dba49a9ec213a03c64177",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094b58e61c3098d85632df34eecfb899a1ed80921cb80b844095ea7b30000000000000000000000001ba26788dfde592fec8bcb0eaff472a42be341b200000000000000000000000000000000000000000000003635c9adc5dea00000c001a078ae50ab209b9e0668ddf7e79816dd9c843ce458c1e114e48215fe2341b63694a0150ffa1879ef0fb2229504dfb890e4b74295026ea2fe3d353ae8595a2bf4cc12",
+      "hash": "0xff7a147ca1472cee84cf78966cd85cf8ca50e213da759a08703e2f80976a92b0"
+    },
+    {
+      "name": "exchange zchfToFps: invest",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "zchfToFps",
+        "step": "invest",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2",
+        "value": "0x0",
+        "data": "0xd87aa64300000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x3d1f91682b8de14bd3b27bca74d049eddc3ae463c9a692d8a2d5e11dbc02eafa",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d40941ba26788dfde592fec8bcb0eaff472a42be341b280b844d87aa64300000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000c001a0688643a0224270742a9c7c72b61fcdb3f7ee96201022f535cb0aa70e01e463bba010a997a4863309fef0a26a5a9329ce2c6f782948374c5523795d0e3b0dd7ac22",
+      "hash": "0x8a3014d3d9a9a56875676591af7210cd35c9e3092659b5a1fa87248ea6773044"
+    },
+    {
+      "name": "speedUpExchange: invest",
+      "mnemonic": 0,
+      "intent": {
+        "action": "speedUpExchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "replacedNonce": "12",
+        "route": "zchfToFps",
+        "step": "invest",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "8000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2",
+        "value": "0x0",
+        "data": "0xd87aa64300000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x9502f9000",
+        "maxPriorityFeePerGas": "0x77359400"
+      },
+      "signingHash": "0xb62c45ae70c4212f956021cf4f3d9e405ec75b0b1ae21f246d43a2cda7c33f56",
+      "rawTransaction": "0x02f8b1010c84773594008509502f900083030d40941ba26788dfde592fec8bcb0eaff472a42be341b280b844d87aa64300000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000c001a069509016336ecd61ba73a894318e8aed2bb5aa4ccc2c134545ced96dbe382a2da05d97a84638bf478fe63f5f0ca9958f44062e460b88ce539bd1eba615caf8456b",
+      "hash": "0x55e9e771694c21df060cbd89b06a6410ce3df3064a09b080310c27087578b0f6"
+    },
+    {
+      "name": "exchange fpsToZchf: redeem",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "fpsToZchf",
+        "step": "redeem",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2",
+        "value": "0x0",
+        "data": "0x0e89c370000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xdbc9b0148353e902cb123609147cb73e062b047709f7dd44078a0649fb7176e7",
+      "rawTransaction": "0x02f8d1010c843b9aca008506fc23ac0083030d40941ba26788dfde592fec8bcb0eaff472a42be341b280b8640e89c370000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000c001a08f494e0ccd26c6e9bbcc07bf74be4114485338e6951f9bc71cb98e073b14c7eba05ecade218e6afc159e22fbf6638a8fdf94448f3d254cb5e26a03a427f6e83490",
+      "hash": "0x76cb1e8c75f05792003569aac9d8d898931b899e9a30282f5633b558dc8ad1dd"
+    },
+    {
+      "name": "exchange fpsToWfps: approve",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "fpsToWfps",
+        "step": "approve",
+        "amount": "1000000000000000000000",
+        "minimum": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2",
+        "value": "0x0",
+        "data": "0x095ea7b30000000000000000000000005052d3cc819f53116641e89b96ff4cd1ee80b18200000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xbaffec946c08c6e65690e091f789fb6d576603ad487208fb9e0bb0d42af201e0",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d40941ba26788dfde592fec8bcb0eaff472a42be341b280b844095ea7b30000000000000000000000005052d3cc819f53116641e89b96ff4cd1ee80b18200000000000000000000000000000000000000000000003635c9adc5dea00000c080a0768e16d91545e11d0395e0d04a6d1b38a6dfd09e4943208e49134588ce9f6536a0516a85d646196017acd2e2a221da40fa7e8d1040b57ffc70951a98d7aed2035e",
+      "hash": "0x268f142bc33a9489edf52ca6e7cce2963a6cab626b83bcb3474c4b789496426a"
+    },
+    {
+      "name": "exchange fpsToWfps: wrap",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "fpsToWfps",
+        "step": "wrap",
+        "amount": "1000000000000000000000",
+        "minimum": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x5052D3Cc819f53116641e89b96Ff4cD1EE80B182",
+        "value": "0x0",
+        "data": "0xea598cb000000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x366d219532835c4051d538993bc6bac5c44d95267180fc1d440295f4e7929d3f",
+      "rawTransaction": "0x02f890010c843b9aca008506fc23ac0083030d40945052d3cc819f53116641e89b96ff4cd1ee80b18280a4ea598cb000000000000000000000000000000000000000000000003635c9adc5dea00000c080a008535140746ea24701567a3dae78427e18e36acde5a3427318807a624223befea06df1299d4eaa73caae5ee6577e47da7acd2dbb563d8f037689f14a9c6b84f463",
+      "hash": "0x90b76033146173494a14de8305dfe967960e9e6948c00de6367946828dc7986f"
+    },
+    {
+      "name": "exchange wfpsToFps: unwrap",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "wfpsToFps",
+        "step": "unwrap",
+        "amount": "1000000000000000000000",
+        "minimum": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x5052D3Cc819f53116641e89b96Ff4cD1EE80B182",
+        "value": "0x0",
+        "data": "0xde0e9a3e00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xfca9da25d3de392ad9f2aa8191328d215a66241606b8cc5c482f84a795d4bbfe",
+      "rawTransaction": "0x02f890010c843b9aca008506fc23ac0083030d40945052d3cc819f53116641e89b96ff4cd1ee80b18280a4de0e9a3e00000000000000000000000000000000000000000000003635c9adc5dea00000c080a0d7a19cb012c82a49b8d84df00747bd21151a4b4b84fa39f64e9ab32963447977a03005efaa4e3c92ce8585d5f7c0337ce06cf9aea78477e71f7e481bfff4add16d",
+      "hash": "0xba65873de8d1547a5edbc9b155c3e91ae9589cc64472e52f20d3d2a6b10ff05d"
+    },
+    {
+      "name": "exchange wfpsToZchf: unwrap",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "wfpsToZchf",
+        "step": "unwrap",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x5052D3Cc819f53116641e89b96Ff4cD1EE80B182",
+        "value": "0x0",
+        "data": "0xde0e9a3e00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xfca9da25d3de392ad9f2aa8191328d215a66241606b8cc5c482f84a795d4bbfe",
+      "rawTransaction": "0x02f890010c843b9aca008506fc23ac0083030d40945052d3cc819f53116641e89b96ff4cd1ee80b18280a4de0e9a3e00000000000000000000000000000000000000000000003635c9adc5dea00000c080a0d7a19cb012c82a49b8d84df00747bd21151a4b4b84fa39f64e9ab32963447977a03005efaa4e3c92ce8585d5f7c0337ce06cf9aea78477e71f7e481bfff4add16d",
+      "hash": "0xba65873de8d1547a5edbc9b155c3e91ae9589cc64472e52f20d3d2a6b10ff05d"
+    },
+    {
+      "name": "exchange wfpsToZchf: redeem",
+      "mnemonic": 0,
+      "intent": {
+        "action": "exchange",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "route": "wfpsToZchf",
+        "step": "redeem",
+        "amount": "1000000000000000000000",
+        "minimum": "700000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2",
+        "value": "0x0",
+        "data": "0x0e89c370000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xdbc9b0148353e902cb123609147cb73e062b047709f7dd44078a0649fb7176e7",
+      "rawTransaction": "0x02f8d1010c843b9aca008506fc23ac0083030d40941ba26788dfde592fec8bcb0eaff472a42be341b280b8640e89c370000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea0000000000000000000000000000000000000000000000000000009b6e64a8ec60000c001a08f494e0ccd26c6e9bbcc07bf74be4114485338e6951f9bc71cb98e073b14c7eba05ecade218e6afc159e22fbf6638a8fdf94448f3d254cb5e26a03a427f6e83490",
+      "hash": "0x76cb1e8c75f05792003569aac9d8d898931b899e9a30282f5633b558dc8ad1dd"
+    },
+    {
+      "name": "savings v3: approve",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "approve",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0xbA3f535bbCcCcA2A154b573Ca6c5A49BAAE0a3ea",
+        "value": "0x0",
+        "data": "0x095ea7b3000000000000000000000000760233b90e45d186a9a98e911b115f7f4b90d3d900000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x0e947e2ddc80ed5662cfe433ad905f13c1911cca23b0986b2597f9a365283319",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094ba3f535bbcccca2a154b573ca6c5a49baae0a3ea80b844095ea7b3000000000000000000000000760233b90e45d186a9a98e911b115f7f4b90d3d900000000000000000000000000000000000000000000003635c9adc5dea00000c080a09194ef4da2e5454e903b31822db1875785e812428ea03ba229a2f6336a3d496ba01e3207da22b0e08d4a6f5622497f0699381a7d16523405dcfa225327542b9ba7",
+      "hash": "0x77f85464c1b2b89259d7bd2f649060e372fc876ced06bae101eee80753c47f5c"
+    },
+    {
+      "name": "savings v3: save",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "save",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0xfd449c1400000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x0850f810ebcf5f9320f6ee219c5a6b31e7756a0fa94b06aa1be00792d69eedc1",
+      "rawTransaction": "0x02f890010c843b9aca008506fc23ac0083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d980a4fd449c1400000000000000000000000000000000000000000000003635c9adc5dea00000c001a03a124a5ae3db4bd018be6cdd46562b117477f54fa6f2357e78290576136a3202a03314bc70540e4f7f017a31280af10c91817bf2c7211ebdb4bbb0982c7310bd56",
+      "hash": "0x3661d5980f1d65f036b7b7d7cbef19243d381655b60a4592d9b6b9dc44e22498"
+    },
+    {
+      "name": "speedUpSavings: save",
+      "mnemonic": 0,
+      "intent": {
+        "action": "speedUpSavings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "replacedNonce": "12",
+        "version": "v3",
+        "step": "save",
+        "amount": "1000000000000000000000",
+        "maxFee": "8000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0xfd449c1400000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x9502f9000",
+        "maxPriorityFeePerGas": "0x77359400"
+      },
+      "signingHash": "0x4c3ecd8deb3eb4fb96bd1a530cc01b7a85b7e5cf972065a94a7afdb393f14243",
+      "rawTransaction": "0x02f890010c84773594008509502f900083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d980a4fd449c1400000000000000000000000000000000000000000000003635c9adc5dea00000c080a0456dc0713ba04e8a3a0926fb96ee402d497b3552bf7c8e18b05e184b6aa5e03aa057d201d5ba1096046afe0938d1938c01870079c2cbc50488017ff3e0f4cffee7",
+      "hash": "0x160ccf8728a7f01ad3f63cce30744fb3d781c3340335067f17d860985a38d525"
+    },
+    {
+      "name": "savings v3: withdraw",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "withdraw",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0x1791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xb15e8a2de8cdb6619dceecaf80a752f0a32d9d791338b09e48664eba7c49ce66",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d980b8441791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000c080a08bb4c3f30305e11d97e56153af0a0cc00c9d3b649c2a0fb0726c737ac2f939eda0533806047f4996104fdd3d4b7816da19d8189e7edb8dcdccf24618f31bfcee2b",
+      "hash": "0xac6e8677ed2a8e37d8026f6a54daa3af407aa1cdcdb9fe19a37bf5db09427544"
+    },
+    {
+      "name": "savings v3: collect",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "collect",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0x1791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xb15e8a2de8cdb6619dceecaf80a752f0a32d9d791338b09e48664eba7c49ce66",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d980b8441791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000c080a08bb4c3f30305e11d97e56153af0a0cc00c9d3b649c2a0fb0726c737ac2f939eda0533806047f4996104fdd3d4b7816da19d8189e7edb8dcdccf24618f31bfcee2b",
+      "hash": "0xac6e8677ed2a8e37d8026f6a54daa3af407aa1cdcdb9fe19a37bf5db09427544"
+    },
+    {
+      "name": "savings v3: refresh",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "refresh",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0x85bd12d1",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x0b0c680f6309e80d96c38772806f4523b6ada46805cdc4cf7d641f81b52119be",
+      "rawTransaction": "0x02f870010c843b9aca008506fc23ac0083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d9808485bd12d1c080a023e06165f52a5ff8fc8cdfa94e38ef9fb61a46ebcb967d046a8665769aab837da008cfbff080cbc23010dcef3572b578b6911e20bfdd4c998750586747000d6d6f",
+      "hash": "0xcd2c3321bc067d5e43794a1a90bea493f12b9e5e3b1b4f9dc446fbe8d31b7251"
+    },
+    {
+      "name": "savings v3: claim",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v3",
+        "step": "claim",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x760233b90e45d186A9A98E911B115F7F4B90d3D9",
+        "value": "0x0",
+        "data": "0x88d742c2000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0xcf771f3ceaa3a7eaef05ebf78cd24cbf8d038593f0ade4d0d1bf7230901a6f5d",
+      "rawTransaction": "0x02f890010c843b9aca008506fc23ac0083030d4094760233b90e45d186a9a98e911b115f7f4b90d3d980a488d742c2000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37ac080a058e9bc503009b08774764905254bb1f160dbcd8f1f05934554f1f9868441220fa039e1277af9fbe92796a2d292167b7582a6eed432d69389890250c34e6b0a092d",
+      "hash": "0x604bf9009808ddee089dcbfd95c5f88192cfb5f8e38705b9cb87569655cfaba5"
+    },
+    {
+      "name": "savings v2: withdraw",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v2",
+        "step": "withdraw",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x073493d73258C4BEb6542e8dd3e1b2891C972303",
+        "value": "0x0",
+        "data": "0x1791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x1f950e5d79a11fb046324d216d26da5e8c3d2d235b243362679a151488ce72fe",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094073493d73258c4beb6542e8dd3e1b2891c97230380b8441791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000c080a02d029654da8e88a0483688153670f2eaff24880df9d1c0a2ca90f240eecbacb9a06cebae7a1c431916a934f4358100051f84aef221ecde80dd749e50678b64085b",
+      "hash": "0x94929b77ee52b7a275d955cd617dcaf9889400c552a00ab3d1e899ef259bac7b"
+    },
+    {
+      "name": "savings v2: collect",
+      "mnemonic": 0,
+      "intent": {
+        "action": "savings",
+        "chainId": 1,
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "accountIndex": 0,
+        "version": "v2",
+        "step": "collect",
+        "amount": "1000000000000000000000",
+        "maxFee": "6000000000000000"
+      },
+      "prepared": {
+        "type": "0x2",
+        "chainId": "0x1",
+        "from": "0xd82de0A6A49120ed9006B337EB6c9AfdE03DD37A",
+        "nonce": "0xc",
+        "to": "0x073493d73258C4BEb6542e8dd3e1b2891C972303",
+        "value": "0x0",
+        "data": "0x1791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000",
+        "gasLimit": "0x30d40",
+        "maxFeePerGas": "0x6fc23ac00",
+        "maxPriorityFeePerGas": "0x3b9aca00"
+      },
+      "signingHash": "0x1f950e5d79a11fb046324d216d26da5e8c3d2d235b243362679a151488ce72fe",
+      "rawTransaction": "0x02f8b1010c843b9aca008506fc23ac0083030d4094073493d73258c4beb6542e8dd3e1b2891c97230380b8441791dc5e000000000000000000000000d82de0a6a49120ed9006b337eb6c9afde03dd37a00000000000000000000000000000000000000000000003635c9adc5dea00000c080a02d029654da8e88a0483688153670f2eaff24880df9d1c0a2ca90f240eecbacb9a06cebae7a1c431916a934f4358100051f84aef221ecde80dd749e50678b64085b",
+      "hash": "0x94929b77ee52b7a275d955cd617dcaf9889400c552a00ab3d1e899ef259bac7b"
     }
   ],
   "simulated": [
