@@ -777,11 +777,12 @@ definition of these packages (`node scripts/shared-version.mjs group` prints it)
   on npm, also an unpublished one, is skipped. When npm does not answer, the release fails.
 - **Versions that differ** are brought together by the next beta release, also without a change in one of the three: all
   get the number after the highest.
-- **Changelog:** a package without a change of its own gets the entry "No change in this package", which names the
-  packages that share the version.
+- **Changelog:** at a beta release, a package without a change since its previous version gets the entry "No change in
+  this package", which names the packages that share the version. Lerna's note "Version bump only" stands for changes the
+  changelog does not list (such as `chore`), and at a stable release for the changes of the betas.
 - **Guard:** `node scripts/shared-version.mjs check` fails when the manifests of the three, the ranges on them,
-  `package-lock.json` or their tags do not agree. It runs before the version commit, before every push and before every
-  publish.
+  `package-lock.json` or their tags do not agree. In a release of the three it runs before the version commit, before the
+  push and before the publish, in every other run before the publish.
 
 **Feature PRs must touch source only.** Do **not** manually edit in a feature PR:
 

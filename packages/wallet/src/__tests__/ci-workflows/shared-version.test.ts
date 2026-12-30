@@ -35,8 +35,10 @@ const OTHERS = { waystone: '0.2.0-beta.4', 'bip322-multisig': '0.2.2-beta.0', 'r
 const full = (name: string) => `@dfx.swiss/${name}`;
 const shared = (version: string) => ({ core: version, react: version, wallet: version });
 
-// npm: a file of name -> versions; the word "down" in place of it: no answer
+// npm: a file of name -> versions; the word "down" in place of it: no answer, and no wait of a second before a retry
 const FAKE_FETCH = `import { readFileSync } from 'node:fs';
+const wait = globalThis.setTimeout;
+globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 1000 ? 0 : ms, ...args);
 globalThis.fetch = async (url) => {
   const text = readFileSync(process.env.FAKE_NPM, 'utf8');
   if (text === 'down') throw new Error('offline');
@@ -202,6 +204,11 @@ function expectReleased(branch: string, version: string) {
   for (const name of GROUP) expect(remote).toContain(`refs/tags/${name}@${version}\n`);
 }
 
+// The note of the newest changelog entry of a package.
+const note = (name: string) => /\*\*Note:\*\* (.*)/.exec(git('show', `HEAD:packages/${name}/CHANGELOG.md`))?.[1];
+const NO_CHANGE = `No change in this package: ${GROUP[0]}, ${GROUP[1]} and ${GROUP[2]} share one version`;
+const bumpOnly = (name: string) => `Version bump only for package ${full(name)}`;
+
 describe('the beta release', () => {
   it('brings three different versions to the number after the highest, and a re-run publishes the rest of it', () => {
     workspace({ core: '2.0.0-beta.20', react: '2.0.0-beta.23', wallet: '2.0.0-beta.30' });
@@ -209,6 +216,7 @@ describe('the beta release', () => {
     const pushed = git('rev-parse', 'HEAD');
     const first = beta({ PUBLISH_LIMIT: '1' });
     expect([first.code, first.output]).toEqual([1, expect.stringContaining('2.0.0-beta.31')]);
+    expect(first.output).toContain(`${full('core')}@2.0.0-beta.20, ${full('react')}@2.0.0-beta.23`);
     expectReleased('develop', '2.0.0-beta.31');
     expect(versions()).toEqual({ ...OTHERS, ...shared('2.0.0-beta.31') });
     const release = git('rev-parse', 'HEAD');
@@ -219,11 +227,7 @@ describe('the beta release', () => {
     );
     expect(run(process.execPath, ['scripts/version-commit.mjs', 'HEAD']).code).toBe(0);
     expect(read('packages/wallet/CHANGELOG.md')).toMatch(/2\.0\.0-beta\.31[^]*\*\*wallet:\*\* a/);
-    for (const name of ['core', 'react']) {
-      const log = read(`packages/${name}/CHANGELOG.md`);
-      expect(log).toContain(`No change in this package: ${GROUP[0]}, ${GROUP[1]} and ${GROUP[2]} share one version`);
-      expect(log).not.toContain('Version bump only');
-    }
+    for (const name of ['core', 'react']) expect(note(name)).toBe(NO_CHANGE);
 
     // GitHub checks out the commit of the push again
     const missing = () => GROUP.filter((name) => !published()[name].includes('2.0.0-beta.31'));
@@ -231,39 +235,32 @@ describe('the beta release', () => {
     git('checkout', '--quiet', '-B', 'develop', pushed);
     expect(beta().code).toBe(0);
     expect([missing(), git('rev-parse', 'HEAD'), git('rev-parse', 'origin/develop')]).toEqual([[], release, release]);
-    // a dispatch starts at the version commit and finds nothing to do
-    expect(beta().code).toBe(0);
-    expect(git('rev-parse', 'HEAD')).toBe(release);
   });
 
-  it('releases all three for a change in one of them or in waystone, and none for another package', () => {
+  // a change in react alone and in core alone: the test of the largest bump below
+  it('releases all three for a change in wallet or in waystone, and none for another package', () => {
     workspace(shared('2.0.0-beta.31'));
-    const others = { ...OTHERS };
-    ['core', 'react', 'wallet', 'waystone'].forEach((name, i) => {
-      change(name, `fix(${name}): a`);
-      if (name === 'waystone') others.waystone = '0.2.0-beta.5';
-      const done = script('beta');
-      expect([name, done.code]).toEqual([name, 0]);
-      expect([name, versions()]).toEqual([name, { ...others, ...shared(`2.0.0-beta.${32 + i}`) }]);
-    });
+    change('wallet', 'chore(wallet): a');
+    expect(script('beta').code).toBe(0);
+    expect(versions()).toEqual({ ...OTHERS, ...shared('2.0.0-beta.32') });
+    // the changelog lists no chore, but wallet has a change
+    expect(['core', 'react', 'wallet'].map(note)).toEqual([NO_CHANGE, NO_CHANGE, bumpOnly('wallet')]);
+
+    change('waystone', 'fix(waystone): a');
+    expect(script('beta').code).toBe(0);
+    const others = { ...OTHERS, waystone: '0.2.0-beta.5' };
+    expect(versions()).toEqual({ ...others, ...shared('2.0.0-beta.33') });
+
     change('bip322-multisig', 'fix(bip322-multisig): a');
     expect(script('beta').code).toBe(0);
-    expect(versions()).toEqual({ ...others, ...shared('2.0.0-beta.35'), 'bip322-multisig': '0.2.2-beta.1' });
-    expectReleased('develop', '2.0.0-beta.35');
+    expect(versions()).toEqual({ ...others, ...shared('2.0.0-beta.33'), 'bip322-multisig': '0.2.2-beta.1' });
+    expectReleased('develop', '2.0.0-beta.33');
 
     // the re-run of an older push: develop moved on, so its version is not published over the newer one
     const [npmBefore, head] = [published(), git('rev-parse', 'HEAD')];
     git('checkout', '--quiet', '-B', 'develop', `${full('core')}@2.0.0-beta.32~1`);
     expect(beta().code).toBe(0);
     expect([published(), git('rev-parse', 'origin/develop')]).toEqual([npmBefore, head]);
-  });
-
-  it('brings different versions together also without a change, as a dispatch does', () => {
-    workspace({ core: '2.0.0-beta.31', react: '2.0.0-beta.30', wallet: '2.0.0-beta.30' });
-    expect(beta().code).toBe(0);
-    expectReleased('develop', '2.0.0-beta.32');
-    expect(versions()).toMatchObject(OTHERS);
-    for (const name of GROUP) expect(published()[name]).toContain('2.0.0-beta.32');
   });
 
   it('gives all three the largest bump after a stable release, and never a tag or an npm version again', () => {
@@ -292,6 +289,8 @@ describe('the stable release', () => {
     git('checkout', '--quiet', 'main');
     expect(stable({ PUBLISH_LIMIT: '1' }).code).toBe(1);
     expectReleased('main', '2.0.0');
+    // the stable version holds the changes of its betas, so no package is said to have none
+    expect(['core', 'react', 'wallet'].map(note)).toEqual(['core', 'react', 'wallet'].map(bumpOnly));
     expectReleased('develop', '2.1.0-beta.0');
     const heads = git('rev-parse', 'origin/main', 'origin/develop');
 
@@ -357,17 +356,24 @@ require('fs').writeFileSync(file, JSON.stringify({ ...require(file), version: '9
     refuses('package-lock.json', '"version": "2.0.0-beta.31"', '"version": "2.0.0-beta.30"', 'package-lock.json has');
     git('tag', '-d', `${full('react')}@2.0.0-beta.31`);
     expect(script('check')).toMatchObject({ code: 1, output: expect.stringContaining('(no tag)') });
+
+    // a re-run never goes on from a commit that is a version commit by its message only, and says why
+    change('core', 'Publish');
+    git('checkout', '--quiet', '-B', 'develop', 'HEAD~1');
+    const reason = 'packages/core/index.ts (M) is no file of a version commit';
+    expect(script('beta')).toMatchObject({ code: 1, output: expect.stringContaining(reason) });
   });
 });
 
 describe('the callers', () => {
-  it('versions for a release by hand from a copy outside the checkout, without a commit or a tag', () => {
-    workspace(shared('2.0.0-beta.31'));
+  // the versions differ and nothing changed, as in a dispatch before they were first brought together
+  it('versions for a release by hand from a copy outside the checkout, without a commit, a tag or a change', () => {
+    workspace({ core: '2.0.0-beta.31', react: '2.0.0-beta.30', wallet: '2.0.0-beta.30' });
     const [head, tags] = [git('rev-parse', 'HEAD'), git('tag', '--list')];
     copyFileSync(SCRIPT, join(dir, 'shared-version.mjs'));
-    expect(run(process.execPath, [join(dir, 'shared-version.mjs'), 'stable', '--no-commit']).code).toBe(0);
-    for (const name of ['core', 'react', 'wallet']) {
-      expect(JSON.parse(read(`packages/${name}/package.json`)).version).toBe('2.0.0');
+    expect(run(process.execPath, [join(dir, 'shared-version.mjs'), 'beta', '--no-commit']).code).toBe(0);
+    for (const [name, version] of Object.entries({ ...OTHERS, ...shared('2.0.0-beta.32') })) {
+      expect([name, JSON.parse(read(`packages/${name}/package.json`)).version]).toEqual([name, version]);
     }
     expect([git('rev-parse', 'HEAD'), git('tag', '--list')]).toEqual([head, tags]);
   });

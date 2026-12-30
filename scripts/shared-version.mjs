@@ -145,7 +145,11 @@ function resume() {
   if (parents.length !== 1 || parents[0] !== git('rev-parse', 'HEAD')) return;
   if (git('log', '-1', '--format=%s', tip) !== 'Publish') return;
   // fails, and with it the run, for a commit that changes more than versions: its code is not what this run built
-  run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'version-commit.mjs'), tip]);
+  try {
+    run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'version-commit.mjs'), tip]);
+  } catch (error) {
+    throw new Error(`${error.message}\n${error.stdout ?? ''}`.trim());
+  }
   git('merge', '--quiet', '--ff-only', tip);
   console.log(`Going on from the version commit ${tip} of this commit.`);
 }
@@ -159,8 +163,11 @@ async function version(mode, flag) {
 
   const current = workspaces()
     .filter(({ manifest }) => GROUP.includes(manifest.name))
-    .map(({ manifest }) => manifest.version);
-  const differ = new Set(current).size > 1;
+    .map(({ dir, manifest: { name, version } }) => ({ dir, name, version, tag: `${name}@${version}` }));
+  const differ = new Set(current.map((member) => member.version)).size > 1;
+  // no file of the package differs from its previous version; without the tag of that version nothing is claimed
+  const unchanged = ({ dir, tag }) =>
+    git('tag', '--list', tag) !== '' && git('diff', '--name-only', `refs/tags/${tag}`, 'HEAD', '--', dir) === '';
 
   // Lerna reads the name of the command, and with it its options in lerna.json, from the name of the class.
   class VersionCommand extends LernaVersion {
@@ -186,6 +193,8 @@ async function version(mode, flag) {
 
       const members = this.updates.filter(member);
       const start = highest(members.map((node) => node.package.version));
+      // Lerna's list of changes names the version set here as the old one of each member
+      if (differ) console.log(`Versions before, counted on from ${start}: ${current.map(({ tag }) => tag).join(', ')}`);
       for (const node of members) node.package.version = start; // in memory only
       const versions = await super.getVersionsForUpdates();
 
@@ -202,16 +211,18 @@ async function version(mode, flag) {
     async updatePackageVersions() {
       await super.updatePackageVersions();
       if (!this.shared) return;
-      // Lerna's entry of a package without a commit of its own, for the entry just written only (the first one)
+      // Lerna writes the same note for a package without a change and for one whose commits the changelog does not list
+      // (chore, test), so only the first gets another one, in the entry just written (the first of the file). A stable
+      // version holds the changes of its betas, so there Lerna's note stays.
       const names = `${GROUP.slice(0, -1).join(', ')} and ${GROUP.at(-1)}`;
-      for (const node of this.updates.filter((n) => GROUP.includes(n.package.name))) {
-        const file = join(node.package.location, 'CHANGELOG.md');
+      for (const { dir, name } of mode === 'beta' ? current.filter(unchanged) : []) {
+        const file = join(ROOT, dir, 'CHANGELOG.md');
         const text = readFileSync(file, 'utf8');
         const end = [...text.matchAll(/^##? \[?\d/gm)][1]?.index ?? text.length;
         const entry = text
           .slice(0, end)
           .replace(
-            `**Note:** Version bump only for package ${node.package.name}`,
+            `**Note:** Version bump only for package ${name}`,
             `**Note:** No change in this package: ${names} share one version`,
           );
         writeFileSync(file, entry + text.slice(end));
