@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.26...@dfx.swiss/core@2.0.0-beta.43) (2026-12-30)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
 # [2.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.25...@dfx.swiss/core@2.0.0-beta.26) (2026-12-30)
 
 ### Bug Fixes
