@@ -507,7 +507,10 @@ interface SendCall {
   takenUp?: boolean;
   /** The user said yes in this call: from then on a cancel is no longer asked. */
   yes: boolean;
-  /** The user cancelled it before their yes: from then on it only closes its send, and a new send of the same payment waits for it. */
+  /**
+   * The user cancelled it before their yes: from then on it only closes its send, and a new send of the same payment
+   * waits for it.
+   */
   cancelled: () => boolean;
   /**
    * The session stopped since the call started: it ended, was started again (for another key ring or with the same one),
@@ -1460,10 +1463,9 @@ export class SparkDeviceSession implements SparkWalletSession {
    * wallet-api has prepared it (waited for up to {@link SPARK_SEND_CANCEL_CLOSE_MS}, never prepared again), its record
    * removed as for a declined send (not for a send taken up from another payment); it ends with
    * {@link SparkSendCancelledError} (other ends: README "Cancel before the yes", "The races"). A `send` of the
-   * same payment (the same request id, or the same invoice) that starts meanwhile
-   * takes nothing over: it waits until that close has ended (refused, failed, the session stopped or the deadline run
-   * out), then posts again and goes on with what wallet-api answers. It can be cancelled itself while it waits. A send
-   * of another payment starts at once.
+   * same payment (the same request id, or the same invoice) that starts meanwhile takes nothing over: it waits until
+   * that close has ended (refused, failed, the session stopped or the deadline run out), then posts again and goes on
+   * with what wallet-api answers. It can be cancelled itself while it waits. A send of another payment starts at once.
    */
   async send(
     request: SparkSendRequest,
@@ -2395,6 +2397,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       const { amount, currency } = intent.amountFiat;
       return row.amountFiat?.currency === currency && Number(row.amountFiat.amount) === Number(amount);
     }
+    // A post without a fiat amount: a send entered in fiat is not it, also when its converted sats (`amountSats`) match.
+    if (row.amountFiat != null) return false;
     const ownAmount = destination.kind === 'bolt11' && destination.amountSats !== undefined;
     return ownAmount || row.amountSats === intent.amountSats;
   }

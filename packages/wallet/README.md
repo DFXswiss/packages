@@ -1527,8 +1527,8 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   ever confirmed or signed on the user's yes. A send taken up whose first renewal names another send is left as it is,
   not refused. While a signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read
   again until the deadline (`pending` then), so the call never ends with an error that says nothing was signed after
-  the signature. The yes is used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
-  no leaf swap and no new yes of the same send.
+  the signature. The yes is used up by the package it signed: it still covers the FROST shares of that package's
+  refunds, but no second package, no leaf swap and no new yes of the same send.
 - Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever

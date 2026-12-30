@@ -616,6 +616,49 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
     });
 
+    it.each<[string, Partial<SparkSendRequest>, Partial<WalletSparkSend>]>([
+      [
+        'an amount in sats',
+        { destination: RECEIVER.address, scanned: RECEIVER.address, amountSats: 1005 },
+        { destination: RECEIVER.address, amountSats: 1005 },
+      ],
+      [
+        'an invoice that fixes its amount',
+        { lnurlInvoice: FETCHED },
+        { destination: lnurlInvoice(), amountSats: SATS },
+      ],
+    ])(
+      'of %s takes no send of its request id entered in fiat that converts to the same sats',
+      async (_l, request, row) => {
+        const h = await start();
+        h.signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(async () => bytesOf(RENEWAL.ownKey));
+        const created = deferred<WalletSparkSend>();
+        h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+        // The request id was used before for a payment in fiat: the lost answer may have been its conflict.
+        const inFiat = prepared(SEND_1, { ...row, amountFiat: { amount: '10.00', currency: 'chf' } });
+        h.api.sparkSends.mockResolvedValue({ sends: [inFiat] });
+        const cancel = { now: false };
+        const ended: { error?: unknown } = {};
+        void h.session
+          .send({ ...request, clientRequestId: SEND_1.clientRequestId }, unanswered(), { cancelled: () => cancel.now })
+          .catch((error: unknown) => Object.assign(ended, { error }));
+        await flush();
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+        cancel.now = true;
+        created.reject(lost());
+        for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+
+        expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+        expect((ended.error as SparkSendCancelledError).sendId).toBeUndefined();
+        expect(h.api.sparkSends).toHaveBeenCalledTimes(SPARK_SEND_CREATE_ATTEMPTS);
+        expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+        expect(await record(h)).toBeDefined();
+        // The send is not known to this session: no leaf renewal of its job is signed.
+        expect(await h.renew(sendJob(SEND_1.id), [renewalLeaf()], ...renewalJobs())).toBe(REFUSED);
+        expect(h.signers.sparkSigner.signFrost).not.toHaveBeenCalled();
+      },
+    );
+
     it.each<[string, Partial<SparkSendRequest>, object, object]>([
       [
         'an amount in fiat',
