@@ -17,6 +17,7 @@ import type {
   WalletSubmitConfirmation,
   WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
+import { ApiException } from '@dfx.swiss/core';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import type { BitcoinChain } from '../derivation/bitcoin-keys';
 import type { BitcoinAccountKeys } from '../derivation/keyring';
@@ -49,7 +50,9 @@ import {
 } from './bitcoin-send-input';
 import { verifyBitcoinChildPaysForParentPrepare, verifyBitcoinSpeedUpPrepare } from './bitcoin-speed-up';
 import type { PaymentFacts, PaymentRun } from './payment-runs';
-import { checkUnexpired, PaymentRuns, PaymentSubmitError } from './payment-runs';
+import { PaymentRuns, PaymentSubmitError } from './payment-runs';
+import type { QuotedWalletApi } from './quote-end';
+import { QUOTE_END } from './quote-end';
 
 /** What every payment names, whoever signs it; amounts in integer satoshis. */
 export interface BitcoinPaymentParams {
@@ -234,7 +237,9 @@ export class BitcoinSubmitError<
  * has the feature off (`features` of `GET /v1/wallet/config`, an absent switch counts as off): then nothing is sent
  * with the submit and the payment goes as without a gate. No ceremony replaces wallet-api's: there is no confirmation
  * of the device alone. A rejection stops the payment: nothing is signed and the prepared payment is released; a gate
- * that cannot tell the feature's state (the config cannot be read) rejects. When wallet-api switched the feature off
+ * that cannot tell the feature's state (the config cannot be read) rejects. One rejection releases nothing: wallet-api's
+ * 409 `PaymentUnresolved` of the begin, passed on as its `ApiException`. The payment stays prepared, and the app goes on
+ * with it once the other payment is resolved. When wallet-api switched the feature off
  * after the gate read it as on, its begin answers 403 and `WalletApiAuth.transactionConfirmation` fails closed with
  * `confirmation-unavailable`. The opposite case is not caught here: when the gate reads the feature as off (a stale,
  * forged or faulty config; an absent switch counts as off) while wallet-api has it on, this device signs without a
@@ -280,7 +285,7 @@ export type BeforeSignAccountCheck = (prepared: PreparedBitcoinAccountSend) => b
 /** What `sign` and `submit` need of a prepared payment, cancellation or speed-up. */
 export interface SubmittableBitcoinPayment {
   blockchain: WalletBitcoinBlockchain;
-  prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'expiresAt' | 'psbt' | 'txid'>;
+  prepare: Pick<WalletBitcoinPrepare, 'prepareId' | 'psbt' | 'txid'> & Partial<Pick<WalletBitcoinPrepare, 'expiresAt'>>;
 }
 
 /** wallet-api's limit of addresses per account request: the receive addresses `receiveAccount` sends. */
@@ -294,12 +299,14 @@ export interface BitcoinSendResult<
 }
 
 /**
- * The second confirmation of a payment a `signer` signed was declined or failed (`cause`), code `confirmation-failed`:
- * the first one expired while the device was used, or wallet-api refused it. Nothing of the payment is on its way: it was
- * never submitted, or (`message`) wallet-api refused its submit. Nothing is released. A payment that may have been
+ * The second confirmation of a signed payment was declined or failed (`cause`), code `confirmation-failed`: wallet-api
+ * refused the first one, for example because the device took longer than it lives. Nothing of the payment is on its way:
+ * it was never submitted, or (`message`) wallet-api refused its submit. Nothing is released. A payment that may have been
  * submitted is never this error but a {@link BitcoinSubmitError} `submit-unknown`.
  * `BitcoinSend.confirmAndSubmit(error.prepared, error.signed)` asks again and needs no new signature;
- * `BitcoinSend.cancel(error.prepared.prepare.prepareId)` gives the payment up.
+ * `BitcoinSend.cancel(error.prepared.prepare.prepareId)` gives the payment up. When `cause` is wallet-api's refusal of the
+ * payment itself (410 `PrepareExpired`, 404 `PrepareNotFound`; read it with `walletApiRefusal`), it can no longer be
+ * sent: prepare a new one.
  */
 export class BitcoinConfirmationError<
   P extends SubmittableBitcoinPayment = PreparedBitcoinAccountSend,
@@ -326,16 +333,23 @@ interface BitcoinSendCommonOptions<C extends WalletSubmitConfirmation = WalletTr
   token?: string;
   /** How many receive and change indexes are searched for own addresses (default 100). */
   scan?: number;
-  /** Submit attempts on network errors, 408, 429 and 5xx, within the prepare lifetime (default 6). */
+  /** Submit attempts on network errors, 408, 429 and 5xx (default 6). */
   submitAttempts?: number;
   /** Wait before retry `attempt + 1` of a submit (default 500 ms doubling, at most 8 s). */
   submitBackoffMs?: (attempt: number) => number;
-  /** Clock for the prepare expiry (default `Date.now`). */
+  /**
+   * How long wallet-api's check right before a signature may take, in milliseconds (default 10 s, also for anything that
+   * is not above 0). Without an answer by then the payment is signed, and the submit decides. It limits one request; it
+   * is no time limit of the payment.
+   */
+  checkTimeoutMs?: number;
+  /** @deprecated Without effect and never called: no clock decides about a prepared payment or its confirmation. */
   now?: () => number;
   /**
    * The gate of every payment this instance signs ({@link TransactionConfirmer}): `send()`, `cancelPayment()` and
-   * `speedUp()` run it after `confirm` said yes and before they sign; a rejection releases the prepared payment and signs nothing, and its
-   * answer goes to wallet-api with the signed payment. Without it, nothing changes.
+   * `speedUp()` run it after `confirm` said yes and before they sign; a rejection signs nothing and releases the prepared
+   * payment (only wallet-api's 409 `PaymentUnresolved` keeps it prepared), and its answer goes to wallet-api with the
+   * signed payment. Without it, nothing changes.
    */
   confirmTransaction?: TransactionConfirmer<C>;
 }
@@ -352,8 +366,7 @@ export interface BitcoinSendKeyOptions<
    * The caller's check between the passkey confirmation and the signature ({@link BeforeSignCheck}): `send()`,
    * `cancelPayment()` and `speedUp()` await it after `confirm` and the passkey gate and before they sign. A refusal (the
    * check said no or threw, the throw as `cause`) signs nothing, releases the confirmed prepare and throws
-   * `sign-check-refused`. The device's own re-check of the prepare (`prepare-changed`, `prepare-expired`, see
-   * `confirmSignSubmit`) runs with and without it. `submit()` of a signed transaction runs no check.
+   * `sign-check-refused`. The device's own re-check of the prepare (`prepare-changed`, see `confirmSignSubmit`) runs with and without it. `submit()` of a signed transaction runs no check.
    */
   beforeSign?: BeforeSignCheck;
 }
@@ -549,8 +562,8 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   }
 
   protected preparedFacts({ prepare }: SubmittableBitcoinPayment): Omit<PaymentFacts, 'blockchain'> {
-    const { prepareId, expiresAt, psbt, txid } = prepare;
-    return { prepareId, expiresAt, psbt, txid };
+    const { prepareId, psbt, txid } = prepare;
+    return { prepareId, psbt, txid };
   }
 
   protected signedBody(signed: SignedBitcoinTransaction): string {
@@ -586,24 +599,27 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     return new BitcoinConfirmationError<SubmittableBitcoinPayment>(...given);
   }
 
-  /** A device can take longer than a confirmation lives; the keys of this device sign at once. */
-  protected confirmsAgain(): boolean {
-    return !this.options.keys;
-  }
-
   protected forget(prepareId: string): void {
     this.confirmedPayments.delete(prepareId);
+  }
+
+  /** The caller has the prepared payment and signs it later: {@link transactionConfirmation}, {@link signAsync}. */
+  protected keepsUnresolved(): boolean {
+    return true;
   }
 
   /**
    * The passkey gate of one prepared payment ({@link BitcoinSendCommonOptions.confirmTransaction}), as `send()`,
    * `cancelPayment()` and `speedUp()` run it after the review and before they sign; another flow that signs a prepared
    * payment of wallet-api calls it the same way:
-   * `const confirmation = await send.transactionConfirmation(prepared)`, then signs and passes
-   * `{ confirmation }` to {@link submit}. `undefined` without a gate. The gate gets the txid this device computes from
+   * `const confirmation = await send.transactionConfirmation(prepared)`, then signs with {@link signAsync}, which asks
+   * wallet-api first whether the payment can still be sent, and passes
+   * `{ confirmation }` to {@link submit}. `undefined` without a gate, and then nothing is asked. The gate gets the txid this device computes from
    * the PSBT it checked ({@link bitcoinPsbtTxid}); a PSBT whose txid is not the prepared one is `txid-mismatch` before
-   * the gate runs. When the gate rejects, the prepared payment is released on wallet-api and the error is thrown:
-   * nothing may be signed then. A gate that answers `undefined` (wallet-api has the feature off) is a success without a
+   * the gate runs. When the gate rejects, the prepared payment is released on wallet-api and the error is thrown
+   * (`prepare-expired` with the refusal as `cause` when wallet-api can no longer send the payment): nothing may be signed
+   * then. Only a refusal of wallet-api that can pass (409 `PaymentUnresolved`) keeps the payment prepared: resolve the
+   * other payment, then ask again. A gate that answers `undefined` (wallet-api has the feature off) is a success without a
    * confirmation to send. With a gate, {@link sign} and
    * {@link signAsync} sign only a payment whose gate succeeded on this instance (same `prepareId`, and both the prepared
    * `txid` and the txid of the PSBT handed to them are the confirmed one), once: every other signature is
@@ -626,7 +642,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
         // A new gate voids an earlier success of the same payment: only a success of this one may be signed.
         this.confirmedPayments.delete(prepareId);
         const txid = preparedTxid(reported, psbt);
-        const confirmation = await this.during(run, () => gate({ blockchain, prepareId, txid }));
+        // No ceremony for a quote that ended during the review.
+        this.checkQuote(run);
+        const confirmation = await this.gated(run, () => gate({ blockchain, prepareId, txid }));
         // Given up, or taken over by a later call, while the gate was open: its success is never recorded.
         this.start(run, 'step');
         this.confirmedPayments.set(prepareId, txid);
@@ -640,14 +658,35 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   }
 
   /**
-   * With a passkey gate, takes the gate's success for exactly this prepared payment (one signature per success): the
+   * Refuses the payment of `run` from the end of the merchant's quote on, by the clock of this device, when its `api` names
+   * one ({@link QUOTE_END}, an OpenCryptoPay payment): `prepare-expired`, with the refusal as `cause` that wallet-api
+   * answers its submit then.
+   */
+  private checkQuote(run: BitcoinSendRun): void {
+    const { [QUOTE_END]: quoteEnd = NaN } = this.options.api as QuotedWalletApi;
+    // Never true for NaN: no quote.
+    if (!(Date.now() >= quoteEnd)) return;
+    const { prepareId } = run.facts as PaymentFacts;
+    const code = 'OpenCryptoPayExpired';
+    const userMessage = 'The quote of this payment has ended. Nothing was sent.';
+    throw this.beforeSignature(run, new ApiException(410, code, code, undefined, false, prepareId, userMessage));
+  }
+
+  /** wallet-api's check, and the end of a quote before and after it: the wait takes time, whatever comes of it. */
+  protected async checkSendable(run: BitcoinSendRun): Promise<void> {
+    this.checkQuote(run);
+    await super.checkSendable(run);
+    this.checkQuote(run);
+  }
+
+  /**
+   * With a passkey gate, requires the gate's success for exactly this prepared payment, and leaves it unused: the
    * recorded txid must be the prepared `txid` and the txid of these PSBT bytes, so a `prepared` object whose PSBT
    * changed after the gate is `confirmation-required` before any key or signer sees it. A PSBT that is no string (bytes
-   * a caller could still change) is `confirmation-required` as well. Without a gate nothing is checked. The caller signs
-   * exactly the returned bytes.
+   * a caller could still change) is `confirmation-required` as well. Without a gate nothing is checked.
    */
-  private takeConfirmation({ prepareId, txid, psbt }: PaymentFacts): string {
-    if (!this.options.confirmTransaction) return psbt;
+  private requireConfirmation({ prepareId, txid, psbt }: PaymentFacts): void {
+    if (!this.options.confirmTransaction) return;
     const recorded = this.confirmedPayments.get(prepareId);
     // Only an immutable string: bytes (which the PSBT helpers also take) could be changed by a caller while a hardware
     // signer waits, after this check.
@@ -657,26 +696,25 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
         'This payment was not confirmed with the passkey: run transactionConfirmation() first',
       );
     }
-    this.confirmedPayments.delete(prepareId);
-    return psbt;
   }
 
   /**
-   * What `run` signs: the PSBT the gate confirmed, and its prepared txid. A payment that was shown for review must not
-   * have expired by now, also when a replaced method waited before it asked for the signature.
+   * What `run` signs: exactly the PSBT the gate confirmed, and its prepared txid. It uses the gate's success up
+   * ({@link requireConfirmation}): one signature per success.
    */
   private toSign(run: BitcoinSendRun): { psbt: string; txid: string } {
     const facts = run.facts as PaymentFacts;
-    const now = run.reviewed ? this.now() : undefined;
     this.start(run, 'step');
-    if (now !== undefined) checkUnexpired(facts, now);
-    return { psbt: this.takeConfirmation(facts), txid: facts.txid };
+    this.requireConfirmation(facts);
+    this.confirmedPayments.delete(facts.prepareId);
+    return { psbt: facts.psbt, txid: facts.txid };
   }
 
   /**
    * Signs the verified PSBT locally with `keys`; the signed transaction must have the prepared txid. With a `signer`
    * it throws `async-signer`: use {@link signAsync}. With a passkey gate only after its success for this payment and
-   * this PSBT ({@link transactionConfirmation}), else `confirmation-required`.
+   * this PSBT ({@link transactionConfirmation}), else `confirmation-required`. It answers at once, so it cannot ask
+   * wallet-api whether the payment can still be sent; {@link signAsync} does, with `keys` as well.
    */
   sign(prepared: SubmittableBitcoinPayment): SignedBitcoinTransaction {
     const asking = this.stepOf('sign', prepared);
@@ -699,9 +737,22 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * prepared one is `txid-mismatch` before the signer is asked, with and without a gate. With a passkey gate the signer
    * is asked only after the gate's success for this payment and this PSBT, else `confirmation-required`. A signature that
    * comes after {@link end} or {@link cancel} is dropped. Called by itself it releases nothing.
+   *
+   * Called by itself it first asks wallet-api whether the payment can still be sent, as `send()` does before it signs:
+   * `prepare-expired` with the refusal as `cause` when it can not, any other refusal as wallet-api's `ApiException`. No
+   * key signs and no signer is asked then, and an unused success of the gate stays for the next call. The gate must have
+   * succeeded before the call, else it is `confirmation-required` at once, without a request. The same when that success
+   * was used or voided while wallet-api was asked and no new one is there.
    */
   signAsync(prepared: SubmittableBitcoinPayment): Promise<SignedBitcoinTransaction> {
-    return this.withPayment('signAsync', prepared, async (run) => {
+    return this.withPayment('signAsync', prepared, async (run, own) => {
+      // As a step of a flow it was asked already.
+      if (own) {
+        // At the call, before anything is waited for; `toSign` requires it again after the wait.
+        this.start(run, 'step');
+        this.requireConfirmation(run.facts as PaymentFacts);
+        await this.checkSendable(run);
+      }
       const { keys, scan } = this.options;
       if (keys) return this.hand(run, 'sign', prepared, () => this.sign(prepared));
       const { psbt: confirmed, txid } = this.toSign(run);
@@ -729,8 +780,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   /**
    * Submits the signed transaction (raw hex) under the same `prepareId`; wallet-api answers a repeat with
    * `alreadySubmitted: true` and broadcasts at most once. Retries network errors (status 0), 408, 429 and 5xx with
-   * backoff, at most `submitAttempts` times and only while the prepare is valid; a refusal with `retryable` false is
-   * never retried. Throws {@link BitcoinSubmitError}: `submit-refused` with `refusal` for a final refusal (wallet-api's
+   * backoff, at most `submitAttempts` times; a refusal with `retryable` false is never retried. Throws {@link BitcoinSubmitError}: `submit-refused` with `refusal` for a final refusal (wallet-api's
    * stored outcome, also after a lost answer); a retryable refusal on a status this loop retries (408, 429, 5xx) is
    * retried; any other retryable refusal (409 `PaymentUnresolved`) and any 4xx without `retryable` are
    * `submit-refused` when no attempt for this `prepareId` had an unknown outcome before, else `submit-unknown`;
@@ -738,7 +788,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
    *
    * Every kind of submit (a payment, a cancellation, a speed-up) can be refused with 410 `PrepareExpired` (final:
-   * `submit-refused`) also when one of its inputs is an unconfirmed output of a version of a payment that is out of
+   * `submit-refused`, `refusal.reason` says why; never because time passed) also when one of its inputs is an unconfirmed output of a version of a payment that is out of
    * date, because a newer speed-up or cancellation of that payment is queued, broadcast or in a block: nothing was
    * sent, so the app starts a new payment (or speed-up) from a fresh account answer.
    *
@@ -754,9 +804,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * `submit-unknown` with `refusal` and releases nothing, because the earlier attempt may have been queued: ask
    * {@link outcome} (409 `PaymentNotSubmitted`: nothing was sent) instead of submitting the same payment again. Its
    * message is the package's unknown-outcome message, and the `userMessage` of its `refusal` (which says that nothing
-   * was sent) must not be shown. With a `signer` and a gate, `TransactionConfirmationInvalid` releases nothing: the same
-   * signed payment goes with a new confirmation ({@link confirmAndSubmit}). `expiresAt` of a confirmation stays on the
-   * device.
+   * was sent) must not be shown. With a gate, `TransactionConfirmationInvalid` releases nothing: the same signed payment
+   * goes with a new confirmation, which `send()`, `cancelPayment()` and `speedUp()` ask for once by themselves
+   * ({@link confirmAndSubmit}). `expiresAt` of a confirmation is neither read nor sent.
    *
    * `send()`, `cancelPayment()`, `speedUp()` and `confirmAndSubmit()` submit through this method of the instance: a
    * caller that replaces it (`send.submit = …`) sees their submits too, and what it answers or throws is what they go on
@@ -774,8 +824,13 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * prepare → verify → `confirm` (the app shows `prepared.summary`, including the fee; `false` cancels) → sign →
    * submit. `confirm` is required: nothing is signed without the user seeing the fee. Throws
    * `WalletError('send-cancelled')` when the user declines; then, when `confirm` throws, and when signing fails, the
-   * prepared payment is released on wallet-api ({@link cancel}) so its coins are free for the next payment at once.
-   * Once signed, a failure is a {@link BitcoinSubmitError}
+   * prepared payment is released on wallet-api ({@link cancel}).
+   * `prepare-expired`: wallet-api can no longer send it (`cause` is its refusal, whose `reason` says why); nothing was
+   * signed, so prepare and show a new payment. A refusal that can pass (409 `PaymentUnresolved`) is wallet-api's
+   * `ApiException`: nothing was signed and the payment stays prepared. That error does not carry the payment (its
+   * `prepareId` names the other one), here as in {@link cancelPayment} and {@link speedUp}: keep the `prepared` object
+   * `confirm` was called with. Resolve the other payment, then go on with that object
+   * ({@link transactionConfirmation}, {@link signAsync}, {@link submit}) or {@link cancel} it. Once signed, a failure is a {@link BitcoinSubmitError}
    * carrying `prepared` and `signed`: the app must then call `submit()` with them and must not repeat `send()`,
    * because a new prepare spends other UTXOs and can pay a second time.
    */
@@ -859,13 +914,16 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   /**
    * `confirm` with the verified `prepared` (the app shows it; `true` signs, anything else declines) → the passkey gate
    * ({@link transactionConfirmation}, with `confirmTransaction` only) → the caller's check (`beforeSign`, when given) →
-   * `sign` → `submit`. After the review and again right before the signature the device re-checks the prepare
-   * ({@link checkShown}, always): given up meanwhile (`send-cancelled`, nothing released twice), changed
-   * (`prepare-changed`) or expired (`prepare-expired`) refuses and signs nothing. Given up while it is signed
+   * wallet-api's check whether the payment can still be sent ({@link checkSendable}) →
+   * `sign` → `submit`. When wallet-api says before the signature that it can not (410 `PrepareExpired`, 404
+   * `PrepareNotFound`, also from the begin of the confirmation), it is `prepare-expired` with that refusal as `cause`:
+   * nothing is signed, and the app prepares a new payment. After the review and again right before the signature the device re-checks the prepare
+   * ({@link checkShown}, always): given up meanwhile (`send-cancelled`, nothing released twice) or changed
+   * (`prepare-changed`) refuses and signs nothing; how long the review was open does not count. Given up while it is signed
    * (`send-cancelled`), the signature is dropped before any further confirmation. Gate, check, signature and submit use
    * a private copy of what `confirm` was shown, so nothing can change what is signed after it was checked. A
    * decline throws `WalletError('send-cancelled', declined)`; a decline, a throwing `confirm` and a failed signature
-   * release the prepare on wallet-api first, so its coins are free at once and nothing can be submitted. Once signed, a
+   * release the prepare on wallet-api first, so nothing can be submitted. Once signed, a
    * failure of the submit is a {@link BitcoinSubmitError} with `prepared` and `signed`, to be submitted again with
    * `submit()`. A check that must hold for every signature of this wallet belongs here, so each of them gets it.
    * Ended ({@link end}) at any of these steps before the submit, the prepare is released like after a failed signature.
@@ -891,6 +949,8 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     );
     // The ceremony can take long (the customer looks for the passkey): the transaction may have ended meanwhile.
     await this.checkSignable(run, this.options.beforeSign, payment);
+    // Also after a confirmation, whose begin checked the same: the payment may have ended since.
+    await this.checkSendable(run);
     const toSign = ownPayment(payment);
     // In the same tick as the signature starts.
     this.checkShown(run, prepared);

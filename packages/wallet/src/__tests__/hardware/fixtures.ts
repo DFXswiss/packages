@@ -244,6 +244,7 @@ export function fakeWalletApi(prepare: WalletBitcoinPrepare) {
   }));
   const bitcoinPrepare = jest.fn().mockResolvedValue(prepare);
   const bitcoinCancelPrepare = jest.fn(async (): Promise<void> => undefined);
-  const api = { bitcoinPrepare, bitcoinSubmit, bitcoinCancelPrepare } as unknown as WalletApi;
-  return { api, bitcoinPrepare, bitcoinSubmit, bitcoinCancelPrepare };
+  const bitcoinCheckPrepare = jest.fn(async (): Promise<void> => undefined);
+  const calls = { bitcoinPrepare, bitcoinSubmit, bitcoinCancelPrepare, bitcoinCheckPrepare };
+  return { api: { ...calls } as unknown as WalletApi, ...calls };
 }

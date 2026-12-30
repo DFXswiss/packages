@@ -42,7 +42,8 @@ export interface ApiError {
   openCryptoPayId?: string;
   /**
    * wallet-api `DestinationUnsupported`: why the text cannot be paid, e.g. `assetNotListed` or `nameNotSupported`.
-   * Absent otherwise.
+   * `PrepareExpired`: why the prepared payment can no longer be sent (`WalletPrepareExpiredReason`; an older wallet-api
+   * names none). Another refusal can name its cause here too.
    */
   reason?: string;
   /**

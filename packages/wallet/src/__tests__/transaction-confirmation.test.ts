@@ -75,7 +75,6 @@ function setup(gate?: TransactionConfirmer) {
     api: api as unknown as WalletApi,
     keys: KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' }),
     token: 'session',
-    now: () => Date.parse('2026-11-28T00:00:00.000Z'),
     submitBackoffMs: () => 0,
     ...(gate
       ? {
@@ -115,7 +114,7 @@ describe('BitcoinSend with a passkey gate', () => {
       if (flow === 'send') await send.send(PARAMS, confirm);
       else if (flow === 'cancel') await send.cancelPayment('f'.repeat(64), confirm);
       else await send.speedUp({ direction: flow, txid: 'f'.repeat(64) }, confirm, { feeRateSatPerVb: 10 });
-      // Signed through sign() (and with it takeConfirmation), never past it.
+      // Signed through sign() (and with it requireConfirmation), never past it.
       expect(order).toEqual(['review', 'gate', 'sign']);
       expect(sign).toHaveBeenCalledTimes(1);
       // The gate gets the txid this device computed from the PSBT it checked.
@@ -234,7 +233,9 @@ describe('BitcoinSend with a passkey gate', () => {
           code: 'submit-refused',
           refusal: { code },
         });
-        expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+        // With a gate the same signed payment can still go with a new confirmation.
+        const kept = !!gate && code === 'TransactionConfirmationInvalid';
+        expect(api.bitcoinCancelPrepare.mock.calls).toEqual(kept ? [] : [['BitcoinRegtest', PREPARE_ID, 'session']]);
       }
       // Without a gate and without a confirmation the package behaves as before: a final refusal releases nothing.
       const plain = setup();
@@ -645,7 +646,7 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     expect(prfOutput).toEqual(new Uint8Array(32));
   });
 
-  it('hands on when the confirmation expires, which the submit keeps from wallet-api', async () => {
+  it('hands on what wallet-api says of its lifetime, which the submit neither reads nor sends', async () => {
     const { api, flow } = auth();
     const expiresAt = '2026-11-28T00:01:00.000Z';
     api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ expiresAt }));
