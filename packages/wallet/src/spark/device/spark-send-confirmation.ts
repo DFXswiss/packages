@@ -160,6 +160,12 @@ export function isTransactionConfirmationRequired(error: unknown): boolean {
 export interface SparkSendApprovalOptions {
   /** Told when the passkey prompt opens and when it has ended, with or without an assertion. */
   onPrompt?: (state: 'open' | 'closed') => void;
+  /**
+   * Called once, synchronously in the confirming click ({@link SparkSendApproval.approve}), also while no passkey is
+   * asked. With a passkey it runs after the attempt to open the prompt, so it never delays the prompt; it also runs when
+   * no prompt opens (the challenge has run out). For work that may run beside the passkey step; it must not throw.
+   */
+  onApprove?: () => void;
 }
 
 /**
@@ -172,12 +178,13 @@ export interface SparkSendApprovalOptions {
 export class SparkSendApproval implements WalletPaymentApproval {
   private pending?: Promise<WalletSubmitConfirmation>;
   private timer?: ReturnType<typeof setTimeout>;
+  private approved = false;
   private closed = false;
 
   private constructor(
     private readonly refresh: () => Promise<PreparedSparkConfirmation | undefined>,
     private prepared: PreparedSparkConfirmation | undefined,
-    private readonly onPrompt?: (state: 'open' | 'closed') => void,
+    private readonly options: SparkSendApprovalOptions,
   ) {
     if (prepared) this.schedule();
   }
@@ -189,19 +196,30 @@ export class SparkSendApproval implements WalletPaymentApproval {
     options: SparkSendApprovalOptions = {},
   ): Promise<SparkSendApproval> {
     const prepare = async () => (gate ? gate(send) : undefined);
-    return new SparkSendApproval(prepare, await prepare(), options.onPrompt);
+    return new SparkSendApproval(prepare, await prepare(), options);
   }
 
   get passkeyRequired(): boolean {
     return this.prepared !== undefined;
   }
 
-  /** Synchronous, for the click handler: while the passkey is required, the prompt is open when this returns. */
+  /**
+   * Synchronous, for the click handler: while the passkey is required and its challenge has not run out, the prompt is
+   * open when this returns. A challenge that has run out opens no prompt, and the send ends unsigned with
+   * `passkey-challenge-expired`. The attempt to open the prompt comes first; only then `onApprove` is told of the
+   * click, in both cases. Only the first call before `close()` counts.
+   */
   approve(): void {
-    if (!this.prepared || this.pending || this.closed) return;
+    if (this.approved || this.closed) return;
+    if (this.prepared) this.openPrompt(this.prepared);
+    this.approved = true;
+    this.options.onApprove?.();
+  }
+
+  private openPrompt(prepared: PreparedSparkConfirmation): void {
     this.stopRefresh();
     this.report('open');
-    this.pending = this.prepared.confirm();
+    this.pending = prepared.confirm();
     // The outcome is read in `confirmation()`; until then a failed prompt must not count as unhandled.
     this.pending.then(
       () => this.report('closed'),
@@ -254,7 +272,7 @@ export class SparkSendApproval implements WalletPaymentApproval {
 
   private report(state: 'open' | 'closed'): void {
     try {
-      this.onPrompt?.(state);
+      this.options.onPrompt?.(state);
     } catch {
       // A screen that fails to show the prompt does not change the payment.
     }

@@ -50,6 +50,7 @@ const NETWORK_MODULES: RegExp[] = [
   /^@ledgerhq\//,
   /^ledger-bitcoin(\/|$)/,
   /^@trezor\//,
+  /^@bitboxswiss\//,
   /^bitbox-api(\/|$)/,
 ];
 
@@ -67,7 +68,7 @@ export const HARDWARE_TRANSPORT_EXEMPTIONS: ReadonlyArray<readonly [file: string
   ['hardware/sdk/ledger-webble.ts', '@ledgerhq/hw-transport-web-ble'],
   ['hardware/sdk/ledger-app.ts', 'ledger-bitcoin'],
   ['hardware/sdk/trezor-connect.ts', '@trezor/connect-web'],
-  ['hardware/sdk/bitbox.ts', 'bitbox-api'],
+  ['hardware/sdk/bitbox.ts', '@bitboxswiss/bitbox-api'],
 ];
 
 const HARDWARE_TRANSPORT = /^(hardware\/[^:]+):\d+: imports '([^']+)', which opens its own connections$/;
@@ -655,10 +656,16 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
       expect(other).toHaveLength(1);
       expect(other.filter((finding) => !isHardwareTransport(finding))).toEqual(other);
     }
-    for (const module of ['ledger-bitcoin', '@trezor/connect-web', 'bitbox-api', '@trezor/connect']) {
+    for (const module of ['ledger-bitcoin', '@trezor/connect-web', '@bitboxswiss/bitbox-api', '@trezor/connect']) {
       expect(findViolations('a.ts', `import x from '${module}';`, clients)).toEqual([
         `a.ts:1: imports '${module}', which opens its own connections`,
       ]);
+    }
+    // The BitBox02 library under its old name has no loader, not even the module of the new one.
+    for (const module of ['bitbox-api', 'bitbox-api/webhid']) {
+      const old = findViolations('hardware/sdk/bitbox.ts', `const a = () => import('${module}');`, clients);
+      expect(old).toHaveLength(1);
+      expect(old.filter((finding) => !isHardwareTransport(finding))).toEqual(old);
     }
   });
 

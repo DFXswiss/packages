@@ -31,6 +31,8 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
+  WalletDeviceChallenge,
+  WalletDeviceProofRequest,
   WalletXpubCandidates,
   WalletXpubCandidatesRequest,
   walletReceiptQuery,
@@ -47,6 +49,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -69,6 +74,7 @@ import {
   WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinDevicePrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmationBeginResponse,
@@ -109,6 +115,7 @@ import {
   WalletSparkSend,
   WalletSparkSendConfirmRequest,
   WalletSparkSendConfirmationBeginResponse,
+  WalletSparkSendQuery,
   WalletSparkSendSignatureRequest,
   WalletSparkSends,
   WalletSparkSendsQuery,
@@ -311,7 +318,7 @@ export class WalletApi {
 
   async bitcoinPrepare(
     blockchain: WalletBitcoinBlockchain,
-    request: WalletBitcoinPrepareRequest,
+    request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest,
     token?: string,
   ): Promise<WalletBitcoinPrepare> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepare(blockchain), method: 'POST', data: request }, token);
@@ -590,6 +597,7 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.walletSlotDelete(id, slotId), method: 'POST' }, token);
   }
 
+  /** 409 `WalletPaymentPending` while a payment of the wallet is prepared or queued. */
   async deleteWallet(id: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
   }
@@ -600,6 +608,19 @@ export class WalletApi {
    */
   async renameWallet(id: string, request: WalletNameRequest, token?: string): Promise<WalletListEntry> {
     return this.sessionCall({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }, token);
+  }
+
+  /** The message the key of an xpub wallet signs to bind the wallet to the account; 429 `ProofRateLimited`. */
+  async walletDeviceChallenge(id: string, token?: string): Promise<WalletDeviceChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }, token);
+  }
+
+  /**
+   * Binds an xpub wallet to the account with the signed message of {@link walletDeviceChallenge}: from then on the
+   * account can send from it. 400 `ProofInvalid`.
+   */
+  async bindWalletDevice(id: string, request: WalletDeviceProofRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletDevice(id), method: 'POST', data: request }, token);
   }
 
   // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
@@ -738,6 +759,30 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.ultraDescriptor(blockchain), method: 'POST', data: request }, token);
   }
 
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  async ultraDescriptorChallenge(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+    token?: string,
+  ): Promise<WalletUltraDescriptorChallenge> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorChallenge(blockchain), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  async ultraDeleteDescriptor(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+    token?: string,
+  ): Promise<void> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request },
+      token,
+    );
+  }
+
   async ultraAccount(
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraAccountRequest = {},
@@ -860,8 +905,20 @@ export class WalletApi {
     );
   }
 
-  async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
-    return this.sessionCall({ url: WalletApiUrl.sparkSend(id), method: 'GET' }, token);
+  /**
+   * The send `id`. With both `waitSeconds` and `knownStatus` a long poll ({@link WalletSparkSendQuery}): wallet-api
+   * answers as soon as the send changes, otherwise after `waitSeconds` with the send unchanged; one without this support
+   * answers at once. `signal` ends the request.
+   */
+  async sparkSend(
+    id: string,
+    token?: string,
+    query: WalletSparkSendQuery = {},
+    signal?: AbortSignal,
+  ): Promise<WalletSparkSend> {
+    const { waitSeconds, knownStatus } = query;
+    const url = `${WalletApiUrl.sparkSend(id)}${Utils.buildQuery({ waitSeconds, knownStatus })}`;
+    return this.sessionCall({ url, method: 'GET', ...(signal ? { signal } : {}) }, token);
   }
 
   async sparkSignSend(id: string, request: WalletSparkSendSignatureRequest, token?: string): Promise<WalletSparkSend> {

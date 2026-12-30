@@ -24,6 +24,7 @@ import type { BitcoinPsbtSigner, PreparedBitcoinSend } from '../index';
 import { hash160 } from '../derivation/bitcoin-keys';
 import { bitcoinOutputScript } from '../signing/bitcoin-psbt';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
+import { DEVICE_WALLET } from './hardware/fixtures';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const DESTINATION = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
@@ -139,13 +140,11 @@ function hexBytes(hex: string): Uint8Array {
   return Uint8Array.from(hex.match(/../g) as string[], (byte) => parseInt(byte, 16));
 }
 
-const PARAMS = {
-  addresses: [RECEIVE0, RECEIVE1],
-  changeAddress: CHANGE0,
-  destination: DESTINATION,
-  amount: 50_000,
-  feeRateSatPerVb: 2,
-};
+const PAYMENT = { destination: DESTINATION, amount: 50_000, feeRateSatPerVb: 2 };
+/** With `keys`: the addresses of the ring. */
+const KEY_PARAMS = { ...PAYMENT, addresses: [RECEIVE0, RECEIVE1], changeAddress: CHANGE0 };
+/** With `account` and `signer`: the account's wallet as the wallet list answers it. */
+const PARAMS = { ...PAYMENT, wallet: DEVICE_WALLET };
 
 const expectation = (prepare: WalletBitcoinPrepare) => ({
   blockchain: 'BitcoinRegtest' as const,
@@ -484,8 +483,14 @@ describe('BitcoinSend with an account and a signer', () => {
     expect(context.summary).toEqual(result.prepared.summary);
     expect(context.keys.inputs.map((key) => key.path)).toEqual(["m/84'/1'/0'/0/0", "m/84'/1'/0'/0/1"]);
     expect(context.keys.outputs[1]?.path).toBe("m/84'/1'/0'/1/0");
-    // A public-only account asks wallet-api for the derivations (wallet-api, section "Hardware wallets").
-    expect(bitcoinPrepare.mock.calls[0][1]).toMatchObject({ bip32Derivation: true });
+    // A public-only account names its wallet, no address, and asks wallet-api for the derivations.
+    expect(bitcoinPrepare.mock.calls[0][1]).toEqual({
+      importId: DEVICE_WALLET.id,
+      bip32Derivation: true,
+      destination: DESTINATION,
+      amount: '50000',
+      feeRateSatPerVb: 2,
+    });
   });
 
   it('pays an own receive address (allowOwnDestination) through the signer', async () => {
@@ -534,12 +539,16 @@ describe('BitcoinSend with an account and a signer', () => {
     expect(signPsbt).not.toHaveBeenCalled();
   });
 
-  it('refuses a signed transaction whose txid is not the prepared one', async () => {
+  it.each(['without', 'with'])('asks no signer for a PSBT that is not the prepared txid, %s a gate', async (gate) => {
     const prepare = { ...prepareAnswer(), txid: 'ab'.repeat(32) };
-    const { api, bitcoinSubmit } = fakeApi(prepare);
-    const send = new BitcoinSend({ api, account: ACCOUNT, signer: new KeyRingPsbtSigner(RING), now: NOW });
+    const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeApi(prepare);
+    const signPsbt = jest.fn((psbt: string) => new KeyRingPsbtSigner(RING).signPsbt(psbt));
+    const confirmTransaction = gate === 'with' ? jest.fn() : undefined;
+    const send = new BitcoinSend({ api, account: ACCOUNT, signer: { signPsbt }, now: NOW, confirmTransaction });
     await expect(send.send(PARAMS, () => true)).rejects.toMatchObject({ code: 'txid-mismatch' });
+    expect(signPsbt).not.toHaveBeenCalled();
     expect(bitcoinSubmit).not.toHaveBeenCalled();
+    expect(bitcoinCancelPrepare).toHaveBeenCalled();
   });
 
   it('derives the receive addresses of the account', async () => {
@@ -554,7 +563,7 @@ describe('BitcoinSend with an account and a signer', () => {
     const prepare = prepareAnswer();
     const { api } = fakeApi(prepare);
     const send = new BitcoinSend({ api, keys: ring(), now: NOW });
-    const prepared: PreparedBitcoinSend = await send.prepare(PARAMS);
+    const prepared: PreparedBitcoinSend = await send.prepare(KEY_PARAMS);
     expect((await send.signAsync(prepared)).hex).toBe(send.sign(prepared).hex);
   });
 

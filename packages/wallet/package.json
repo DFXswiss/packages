@@ -1,7 +1,7 @@
 {
   "private": false,
   "name": "@dfx.swiss/wallet",
-  "version": "2.0.0-beta.23",
+  "version": "2.0.0-beta.26",
   "description": "Self-custodial passkey seed wallet core for the DFX.swiss app (Bitcoin, EVM, Spark)",
   "license": "MIT",
   "repository": {
@@ -81,7 +81,7 @@
   },
   "dependencies": {
     "@breeztech/breez-sdk-spark": "0.28.3",
-    "@dfx.swiss/core": "^2.0.0-beta.13",
+    "@dfx.swiss/core": "^2.0.0-beta.16",
     "@dfx.swiss/waystone": "^0.2.0-beta.4",
     "@noble/curves": "~1.9.1",
     "@noble/hashes": "~1.8.0",
@@ -91,13 +91,16 @@
     "@scure/btc-signer": "1.8.1"
   },
   "peerDependencies": {
+    "@bitboxswiss/bitbox-api": "0.4.0",
     "@ledgerhq/hw-transport-web-ble": "^6.29.0",
     "@ledgerhq/hw-transport-webhid": "^6.30.0",
     "@trezor/connect-web": "^9.4.0 || ^10.0.0",
-    "bitbox-api": "^0.13.0",
     "ledger-bitcoin": "^0.2.3 || ^0.3.0"
   },
   "peerDependenciesMeta": {
+    "@bitboxswiss/bitbox-api": {
+      "optional": true
+    },
     "@ledgerhq/hw-transport-web-ble": {
       "optional": true
     },
@@ -107,14 +110,12 @@
     "@trezor/connect-web": {
       "optional": true
     },
-    "bitbox-api": {
-      "optional": true
-    },
     "ledger-bitcoin": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@bitboxswiss/bitbox-api": "0.4.0",
     "@types/jest": "^29.5.14",
     "jest": "^29.7.0",
     "js-yaml": "^4.1.1",

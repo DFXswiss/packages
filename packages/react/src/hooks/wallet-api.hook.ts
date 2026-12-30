@@ -41,6 +41,8 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
+  WalletDeviceChallenge,
+  WalletDeviceProofRequest,
   WalletXpubCandidates,
   WalletXpubCandidatesRequest,
   walletReceiptQuery,
@@ -57,6 +59,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -77,6 +82,7 @@ import {
   WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinDevicePrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
@@ -143,7 +149,7 @@ export interface WalletApiInterface {
   /** Server-side coin selection; verify and sign the PSBT on the device (`@dfx.swiss/wallet` `BitcoinSend`). */
   prepareBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
-    request: WalletBitcoinPrepareRequest,
+    request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest,
   ) => Promise<WalletBitcoinPrepare>;
   submitBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
@@ -247,6 +253,10 @@ export interface WalletApiInterface {
    * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
    */
   renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
+  /** The message the key of an xpub wallet signs to bind the wallet to the account; 429 `ProofRateLimited`. */
+  getWalletDeviceChallenge: (id: string) => Promise<WalletDeviceChallenge>;
+  /** Binds an xpub wallet with the signed message; the account can then send from it. 400 `ProofInvalid`. */
+  bindWalletDevice: (id: string, request: WalletDeviceProofRequest) => Promise<WalletListEntry>;
   /**
    * The settings of the account: display currency, expert mode and network mode (`GET wallet/settings`, switch
    * `walletSettings`; an older wallet-api's answer gets the defaults of `normalizeWalletSettings`).
@@ -290,6 +300,16 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraDescriptorRequest,
   ) => Promise<WalletUltraDescriptorResponse>;
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  getUltraDescriptorChallenge: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+  ) => Promise<WalletUltraDescriptorChallenge>;
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  deleteUltraDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+  ) => Promise<void>;
   getUltraAccount: (
     blockchain: WalletBitcoinBlockchain,
     request?: WalletUltraAccountRequest,
@@ -426,7 +446,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const prepareBitcoinSend = useCallback(
-    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest) =>
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest) =>
       sessionCall<WalletBitcoinPrepare>({
         url: WalletApiUrl.bitcoinPrepare(blockchain),
         method: 'POST',
@@ -650,6 +670,17 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getWalletDeviceChallenge = useCallback(
+    (id: string) => sessionCall<WalletDeviceChallenge>({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const bindWalletDevice = useCallback(
+    (id: string, request: WalletDeviceProofRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletDevice(id), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getWalletSettings = useCallback(
     async () =>
       normalizeWalletSettings(await sessionCall<WalletSettings>({ url: WalletApiUrl.settings, method: 'GET' })),
@@ -771,6 +802,22 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getUltraDescriptorChallenge = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorChallengeRequest) =>
+      sessionCall<WalletUltraDescriptorChallenge>({
+        url: WalletApiUrl.ultraDescriptorChallenge(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const deleteUltraDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorDeleteRequest) =>
+      sessionCall<void>({ url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getUltraAccount = useCallback(
     (blockchain: WalletBitcoinBlockchain, request: WalletUltraAccountRequest = {}) =>
       sessionCall<WalletUltraAccount>({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }),
@@ -839,6 +886,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   return useMemo(
     () => ({
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,
@@ -862,6 +911,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,
@@ -913,6 +964,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     }),
     [
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,
@@ -936,6 +989,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,

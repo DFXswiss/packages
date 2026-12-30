@@ -110,6 +110,19 @@ export type {
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
 export type { BitcoinPsbtSigner, BitcoinPsbtSignContext } from './signing/psbt-signer';
+// A 2-of-3 multisig of own keys (`docs/own-key-wallets.md` of DFXswiss/app): the wallet, its PSBTs and its signers.
+export { MULTISIG_THRESHOLD, MultisigWallet } from './multisig/multisig-wallet';
+export type { MultisigAddress, MultisigKey } from './multisig/multisig-wallet';
+export { describeMultisigPsbt, signMultisigPsbt } from './signing/multisig-psbt';
+export type {
+  MultisigPsbtInput,
+  MultisigPsbtOutput,
+  MultisigPsbtSummary,
+  MultisigSignContext,
+  RequireLive,
+} from './signing/multisig-psbt';
+export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
+export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -191,6 +204,7 @@ export type {
 } from './spark/device/spark-send-confirmation';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
+  BitcoinConfirmationError,
   BitcoinSend,
   BitcoinSubmitError,
   bitcoinFeeRateSteps,
@@ -210,10 +224,14 @@ export type {
   BitcoinSendOptions,
   BitcoinSendKeyOptions,
   BitcoinSendSignerOptions,
+  BitcoinPaymentParams,
   BitcoinSendParams,
+  BitcoinAccountSendParams,
   BitcoinSendResult,
   BitcoinPrepareExpectation,
+  BitcoinAccountPrepareExpectation,
   BitcoinVsizeEstimate,
+  PreparedBitcoinAccountSend,
   PreparedBitcoinCancel,
   PreparedBitcoinChildPaysForParent,
   PreparedBitcoinReplaceByFee,
@@ -221,11 +239,32 @@ export type {
   PreparedBitcoinSpeedUp,
   BitcoinSpeedUpOptions,
   BitcoinSpeedUpTarget,
+  BeforeSignAccountCheck,
   BeforeSignCheck,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+export {
+  estimateMultisigVsize,
+  MultisigConfirmationError,
+  MultisigSend,
+  MultisigSubmitError,
+  verifyMultisigPrepare,
+} from './session/multisig-send';
+export type {
+  BeforeSignMultisigCheck,
+  MultisigPrepareExpectation,
+  MultisigSendOptions,
+  MultisigSendParams,
+  MultisigSendResult,
+  MultisigSendWallet,
+  MultisigSigners,
+  MultisigSignProgress,
+  PreparedMultisigSend,
+  SignedMultisigTransaction,
+  SubmittableMultisigPayment,
+} from './session/multisig-send';
 // Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
 export {
   MAX_SPEED_UP_VERSIONS,
@@ -317,6 +356,8 @@ export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKe
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
 export { importPreview, parseAccountDescriptor, recognizeWalletImport } from './wallet-management/recognize';
 export type { ImportPreview, RecognizedImport, UnsupportedImportReason } from './wallet-management/recognize';
+export { hardwareCanShowAddress, walletReceiveAddress } from './wallet-management/xpub-wallet';
+export type { WalletReceiveAddress } from './wallet-management/xpub-wallet';
 export {
   WalletManagement,
   buildPrivateKeyWalletRequest,
@@ -599,6 +640,7 @@ export {
   isSparkAnswerTooLarge,
   sparkSendResult,
 } from './spark/device/spark-device-session';
+export { SPARK_SEND_WAIT_SECONDS, SPARK_SEND_READ_TIMEOUT_MS } from './spark/device/spark-send-wait';
 export type {
   SparkReceiveMismatch,
   SparkLightningAddressState,

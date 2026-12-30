@@ -32,8 +32,12 @@ export function AssetContextProvider(props: AssetContextProviderProps): JSX.Elem
 
   useEffect(() => {
     setAssetsLoading(true);
+    // A failed list (for example a 503 of the API) keeps the list loaded before and is logged, as the fiat and language
+    // contexts do, instead of an unhandled rejection that every page of an app would report as an uncaught error.
     getApiAssets(undefined, props.includePrivateAssets ?? false)
       .then(updateAssets)
+      // eslint-disable-next-line no-console
+      .catch(console.error)
       .finally(() => setAssetsLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn]);

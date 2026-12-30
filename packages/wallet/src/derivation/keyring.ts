@@ -12,6 +12,7 @@ import {
   checkChain,
   checkIndex,
   hash160,
+  multisigAccountPath,
   p2wpkhAddress,
   p2wpkhKeyHash,
 } from './bitcoin-keys';
@@ -74,6 +75,8 @@ export interface SparkIdentityInfo {
 export type KeyPath =
   | { family: 'evm'; index: number }
   | { family: 'bitcoin'; chain: BitcoinChain; index: number }
+  /** A key of the ring's multisig account (`KeyRing.bitcoinMultisigAccount`). */
+  | { family: 'multisig'; chain: BitcoinChain; index: number }
   | { family: 'spark' };
 
 interface Secrets {
@@ -88,6 +91,8 @@ interface PublicNodes {
   evmChain: HDKey;
   fingerprint: string;
   spark?: SparkIdentityInfo;
+  /** The multisig account once derived. */
+  bitcoinMultisig?: BitcoinAccountInfo;
   /** The account's extended public key once encoded: every PSBT description and check reads it (`bitcoinAccount`). */
   bitcoinXpub?: string;
   /**
@@ -227,6 +232,22 @@ export class KeyRing implements BitcoinAccountKeys {
       xpub: nodes.bitcoinXpub,
       fingerprint: nodes.fingerprint,
     };
+  }
+
+  /**
+   * The key this wallet adds to a multisig wallet of own keys (`MultisigWallet`): the BIP-48 account 0 for native segwit,
+   * `m/48'/0'/0'/2'` on mainnet and `m/48'/1'/0'/2'` on the test networks, with the master fingerprint. A frozen
+   * derivation from the BIP-39 seed, so the recovery words restore it in any coordinator. The private key stays in the
+   * ring and is wiped with it.
+   */
+  bitcoinMultisigAccount(): BitcoinAccountInfo {
+    const nodes = this.publicNodes();
+    if (!nodes.bitcoinMultisig) {
+      const path = multisigAccountPath(this.bitcoinNetwork);
+      const { publicExtendedKey: xpub } = neutered(this.secret().master.derive(path));
+      nodes.bitcoinMultisig = { path, xpub, fingerprint: nodes.fingerprint };
+    }
+    return { ...nodes.bitcoinMultisig };
   }
 
   /** BIP-84 P2WPKH address of the receive (0) or change (1) chain. */
@@ -372,6 +393,10 @@ function keyPathString(network: BitcoinNetwork, path: KeyPath): string {
       return evmAddressPath(path.index);
     case 'bitcoin':
       return bitcoinAddressPath(network, path.chain, path.index);
+    case 'multisig':
+      checkChain(path.chain);
+      checkIndex(path.index);
+      return `${multisigAccountPath(network)}/${path.chain}/${path.index}`;
     case 'spark':
       return SPARK_IDENTITY_PATH;
     default:

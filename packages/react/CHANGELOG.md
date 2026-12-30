@@ -3,6 +3,32 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.18...@dfx.swiss/react@2.0.0-beta.19) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** start nothing on a signer once a multisig send is over ([f9b542f](https://github.com/DFXswiss/packages/commit/f9b542f5e85a1c11e14ef844bcd6bfc7cf25c601))
+
+### Features
+
+- **core:** add the wallet-api calls and types of a key set of own keys ([eb0bdf6](https://github.com/DFXswiss/packages/commit/eb0bdf6658a97ebd655c746709df6a9d54c639d6))
+
+# [2.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.17...@dfx.swiss/react@2.0.0-beta.18) (2026-12-30)
+
+### Features
+
+- **wallet:** sign, send and receive with a BitBox02 device account ([d20b5fd](https://github.com/DFXswiss/packages/commit/d20b5fd7ff23c4dfed86b71da2516fd1b52ab62c))
+
+# [2.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.16...@dfx.swiss/react@2.0.0-beta.17) (2026-12-29)
+
+### Bug Fixes
+
+- **react:** a failed asset list is no uncaught error ([e8ed1d4](https://github.com/DFXswiss/packages/commit/e8ed1d423dc19ef85efdfb45073d0d67709a36ed))
+
+# [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.15...@dfx.swiss/react@2.0.0-beta.16) (2026-12-28)
+
+**Note:** Version bump only for package @dfx.swiss/react
+
 # [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.14...@dfx.swiss/react@2.0.0-beta.15) (2026-12-27)
 
 **Note:** Version bump only for package @dfx.swiss/react

@@ -10,13 +10,7 @@ import {
   checkIndex,
   p2wpkhAddress,
 } from './bitcoin-keys';
-import type {
-  BitcoinAccountInfo,
-  BitcoinAccountKeys,
-  BitcoinAddressInfo,
-  BitcoinNetworkGate,
-  KeyRing,
-} from './keyring';
+import type { BitcoinAccountInfo, BitcoinAccountKeys, BitcoinAddressInfo, BitcoinNetworkGate } from './keyring';
 import { checkNetwork } from './keyring';
 
 /** Script types a watch-only account can be. Only BIP-84 P2WPKH so far; BIP-86, BIP-49 and BIP-44 are open. */
@@ -95,15 +89,14 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
   }
 
   /**
-   * The watch-only view of a ring's BIP-84 account (same addresses, no private key), e.g. to sign through
-   * `KeyRingPsbtSigner` on the signer path. The ring's network passed its gate when the ring was made.
+   * The watch-only view of a ring's BIP-84 account, or of any other account (same addresses, no private key). What an
+   * external signer signs is always checked against this view, whatever kind of account the caller named, so it is
+   * always checked strictly. The account's network passed its gate when the account was made.
    */
-  static fromKeyRing(keys: KeyRing): BitcoinWatchAccount {
+  static fromKeyRing(keys: BitcoinAccountKeys): BitcoinWatchAccount {
+    const { bitcoinNetwork } = keys;
     const { path, xpub, fingerprint } = keys.bitcoinAccount();
-    return new BitcoinWatchAccount(
-      { bitcoinNetwork: keys.bitcoinNetwork, xpub, fingerprint, path },
-      keys.bitcoinNetwork,
-    );
+    return new BitcoinWatchAccount({ bitcoinNetwork, xpub, fingerprint, path }, bitcoinNetwork);
   }
 
   bitcoinAccount(): BitcoinAccountInfo {
@@ -119,9 +112,9 @@ export class BitcoinWatchAccount implements BitcoinAccountKeys {
   }
 
   /**
-   * The public account descriptor `wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`, the registration of
-   * a hardware wallet with wallet-api today (`bitcoinRegisterDescriptor` without `importId`): prepared payments of its
-   * addresses get the BIP-32 derivations the device and the checks of `BitcoinSend` need.
+   * The public account descriptor `wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`, as wallet-api names
+   * the `xpub` wallet of a hardware account ({@link originKey}): `BitcoinSend` and the key proof compare with it which
+   * wallet of the list is this account.
    */
   descriptor(): string {
     const origin = `${this.info.fingerprint}${this.info.path.slice(1).replace(/'/g, 'h')}`;

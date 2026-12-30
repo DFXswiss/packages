@@ -1054,7 +1054,8 @@ describe('SparkDeviceSession.send: following the payment', () => {
     await tick(4);
 
     expect((await outcome).result).toMatchObject({ outcome: 'pending', final: false, mayPayAgain: false });
-    expect(api.sparkSend).toHaveBeenCalledTimes(3);
+    // At once, once more at once because the first read showed a new status, then one read per second.
+    expect(api.sparkSend).toHaveBeenCalledTimes(4);
 
     api.sparkSend.mockResolvedValue(sendRow('published'));
     const later = session.followSend('s-1');

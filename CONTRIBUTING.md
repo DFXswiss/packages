@@ -80,7 +80,7 @@ under `packages/` also trigger a full run.
   (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs can open
   their own connections and are therefore subject to the wallet client rule below; of the
   Breez SDK the wallet uses only the local signers, which open none. The hardware wallet SDKs
-  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `bitbox-api`) are optional peer dependencies of the
+  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `@bitboxswiss/bitbox-api`) are optional peer dependencies of the
   hardware signers (subpath exports `@dfx.swiss/wallet/hardware/*`) and load the same way, each only in
   its own module of `src/hardware/sdk/`, which only its signer imports, so an app bundles only the SDKs
   of the signers it imports.
@@ -114,7 +114,7 @@ What the check reports, besides the imports above (the same list as in the walle
   HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
   `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
   the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
-  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `@bitboxswiss/` (exempt only as the extension below
   says); another package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
@@ -141,7 +141,7 @@ What the check reports, besides the imports above (the same list as in the walle
 with their own connections besides the listed violations is `src/hardware/` of `@dfx.swiss/wallet`
 (the subpath exports `@dfx.swiss/wallet/hardware/*`, never imported by the passkey wallet): Ledger,
 Trezor (Trezor Connect, which runs in Trezor's own page or Trezor Suite) and BitBox02 SDKs, to read
-an account xpub, show an address and sign a PSBT the package checked. Wallet data still comes only
+an account xpub, show an address, and sign a PSBT or a key proof the package checked. Wallet data still comes only
 from wallet-api, and signed transactions go to wallet-api. The check lists these modules in
 `NETWORK_MODULES` and exempts exactly one import per SDK, each in its own module of `hardware/sdk/`,
 one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
@@ -337,6 +337,11 @@ DFXswiss/app.
      `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
+   - The key of the wallet in a multisig wallet of own keys (`multisigAccountPath` in `derivation/bitcoin-keys.ts`,
+     `KeyRing.bitcoinMultisigAccount`; approved by the owner on 2026-12-29): BIP-48 account 0 for native segwit,
+     `m/48'/0'/0'/2'` on mainnet and `m/48'/1'/0'/2'` on testnet4, regtest and Mutinynet, from the same BIP-39 seed, with
+     receive chain 0 and change chain 1. The known-answer vectors are in
+     `packages/wallet/src/__tests__/multisig-keys.test.ts`, their keys and addresses in `multisig-fixtures.ts` there.
 
 6. Every input of a derivation, a key or an associated data is a constant that is the same on every platform, or an
    input of the user (the PRF output, the password) or an id wallet-api stores (wallet account, credential, secret and
@@ -463,7 +468,7 @@ origin/develop`). Each entry must name an existing file with runtime
 
 ## A38
 
-This repository works by the A38 method, which is defined only in DFXswiss/agent:
+This repository works by the A38 method, which is defined only in DFXswiss/agent and is binding here:
 [docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md). This document keeps the local facts and
 deviations of this repository.
 

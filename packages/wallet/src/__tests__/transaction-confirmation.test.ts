@@ -20,6 +20,7 @@ import type { PreparedBitcoinCancel, PreparedBitcoinSend, PreparedBitcoinSpeedUp
 import * as psbtSigning from '../signing/bitcoin-psbt';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import { base64UrlEncode } from '../util/bytes';
+import { once } from './helpers/once';
 
 // The passkey confirmation of a transaction (wallet-api feature transactionPasskeyConfirmation): BitcoinSend runs the
 // gate after the review and before it signs, with the txid it computes from the PSBT, signs nothing without it,
@@ -548,15 +549,17 @@ describe('BitcoinSend signs nothing without the gate', () => {
       expect(keyed.send.sign(shifting())).toBe(SIGNED);
       expect(signPsbt.mock.calls[0][1]).toBe(PSBT);
 
-      const described = { summary: {}, keys: [] } as unknown as ReturnType<typeof psbtSigning.describeBitcoinPsbtKeys>;
-      const describeKeys = jest.spyOn(psbtSigning, 'describeBitcoinPsbtKeys').mockReturnValue(described);
+      const request = { psbt: PSBT, summary: {}, keys: [] } as unknown as ReturnType<
+        typeof psbtSigning.signerBitcoinPsbt
+      >;
+      const signerPsbt = jest.spyOn(psbtSigning, 'signerBitcoinPsbt').mockReturnValue(request);
       const finalize = jest.spyOn(psbtSigning, 'finalizeSignedBitcoinPsbt').mockReturnValue(SIGNED);
       const signer = { signPsbt: jest.fn(async () => 'signed') };
       const hardware = gated(undefined, signer);
       await hardware.send.transactionConfirmation(prepared());
       await expect(hardware.send.signAsync(shifting())).resolves.toBe(SIGNED);
       expect((signer.signPsbt.mock.calls[0] as unknown[])[0]).toBe(PSBT);
-      expect(describeKeys.mock.calls[0][1]).toBe(PSBT);
+      expect(signerPsbt.mock.calls[0][1]).toBe(PSBT);
       expect(finalize.mock.calls[0][1]).toBe(PSBT);
     });
   });
@@ -640,6 +643,37 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     expect((ceremonies.assert.mock.calls[0] as unknown as [{ challenge: Uint8Array }])[0].challenge).toHaveLength(64);
     // No PRF output survives the ceremony: the confirmation opens no secret.
     expect(prfOutput).toEqual(new Uint8Array(32));
+  });
+
+  it('hands on when the confirmation expires, which the submit keeps from wallet-api', async () => {
+    const { api, flow } = auth();
+    const expiresAt = '2026-11-28T00:01:00.000Z';
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ expiresAt }));
+    const confirmation = await flow.transactionConfirmation('session', PAYMENT, CREDENTIAL);
+    expect(confirmation).toEqual({ challengeId: 'challenge-id', response: assertion.assertion, expiresAt });
+
+    const { api: submitApi, send, confirm } = setup(async () => confirmation);
+    await send.send(PARAMS, confirm);
+    expect(submitApi.bitcoinSubmit).toHaveBeenCalledWith(
+      'BitcoinRegtest',
+      {
+        prepareId: PREPARE_ID,
+        transactionHex: '00',
+        confirmation: { challengeId: 'challenge-id', response: assertion.assertion },
+      },
+      'session',
+    );
+  });
+
+  it('reads the begin once: the challenge it checked is the one the passkey signs', async () => {
+    const { api, ceremonies, flow } = auth();
+    const answer = begin({ kind: 'passkey', expiresAt: '2026-11-28T00:01:00.000Z' });
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(once(answer));
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
+      challengeId: 'challenge-id',
+    });
+    const [asked] = ceremonies.assert.mock.calls[0] as unknown as [{ challenge: Uint8Array }];
+    expect(base64UrlEncode(asked.challenge)).toBe(answer.challenge);
   });
 
   it('fails closed with confirmation-unavailable while wallet-api has the feature off, without a ceremony', async () => {
@@ -750,6 +784,27 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     }
   });
 
+  it('checks the payment and the passkey it was asked for, whatever is changed while it waits', async () => {
+    const { api, ceremonies, flow } = auth();
+    const payment = { ...PAYMENT };
+    api.bitcoinConfirmBegin.mockImplementationOnce(async () => {
+      Object.assign(payment, { prepareId: 'another', txid: 'cd'.repeat(32) });
+      return begin();
+    });
+    await expect(flow.transactionConfirmation('session', payment, CREDENTIAL)).resolves.toMatchObject({
+      challengeId: 'challenge-id',
+    });
+    // A ceremony that writes its own passkey into the one it was pinned to.
+    ceremonies.assert.mockImplementationOnce((async (options: { credentialId: Uint8Array }) => {
+      options.credentialId.fill(7);
+      return { ...assertion, credentialId: new Uint8Array([7, 7, 7]) };
+    }) as never);
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
+      code: 'credential-mismatch',
+    });
+    expect(CREDENTIAL).toEqual(new Uint8Array([9, 9, 9]));
+  });
+
   it('refuses an assertion of another passkey than the session passkey', async () => {
     const { flow } = auth({ ...assertion, credentialId: new Uint8Array([7]) });
     await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
@@ -774,7 +829,7 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
         challengeId: 'challenge-id',
       });
-      expect((ceremonies.assert.mock.calls[0] as unknown as [{ credentialId?: Uint8Array }])[0].credentialId).toBe(
+      expect((ceremonies.assert.mock.calls[0] as unknown as [{ credentialId?: Uint8Array }])[0].credentialId).toEqual(
         CREDENTIAL,
       );
     }

@@ -23,6 +23,7 @@ import {
 } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
+import { once } from './helpers/once';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECEIVE0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
@@ -670,6 +671,15 @@ describe('BitcoinSend cancellation of a sent payment', () => {
       'session',
     );
     expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('reads the answer of wallet-api once: what was checked is what is signed', async () => {
+    const answer = { ...serverCancel(), future: 'unknown here' };
+    const api = fakeApi();
+    api.bitcoinPrepareCancel.mockResolvedValueOnce(once(answer));
+    const { prepared, signed } = await sender(api).cancelPayment(PAYMENT, () => true);
+    expect(prepared.prepare).toEqual(answer);
+    expect(signed.txid).toBe(answer.txid);
   });
 
   it('releases the prepared replacement when the user declines or the confirmation throws', async () => {

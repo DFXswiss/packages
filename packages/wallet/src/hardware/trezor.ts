@@ -8,9 +8,9 @@ import { bytesToHex, concatBytes, hexToBytes } from '../util/bytes';
 import type { HardwareAccountTarget, HardwareBitcoinSigner, HardwareSignerOptions } from './common';
 import {
   addressMismatch,
-  checkContext,
   deviceAccount,
   deviceCall,
+  deviceRequest,
   hardwareAccount,
   HardwareWalletError,
   sameAddress,
@@ -237,10 +237,10 @@ export class TrezorSigner implements HardwareBitcoinSigner {
 
   async signPsbt(psbtBase64: string, context: BitcoinPsbtSignContext): Promise<string> {
     const { account, connect } = this.require();
-    checkContext(this.device, account, context);
-    const tx = Transaction.fromPSBT(base64.decode(psbtBase64));
+    const request = deviceRequest(this.device, account, psbtBase64, context);
+    const tx = Transaction.fromPSBT(base64.decode(request.psbt));
     const refTxs = new Map<string, TrezorRefTransaction>();
-    const inputs = context.summary.inputs.map((summary, i): TrezorInput => {
+    const inputs = request.summary.inputs.map((summary, i): TrezorInput => {
       const input = tx.getInput(i);
       const previous = input.nonWitnessUtxo as NonNullable<typeof input.nonWitnessUtxo>;
       refTxs.set(summary.txid, {
@@ -259,7 +259,7 @@ export class TrezorSigner implements HardwareBitcoinSigner {
         lock_time: previous.lockTime,
       });
       return {
-        address_n: context.keys.inputs[i].path,
+        address_n: request.keys.inputs[i].path,
         prev_hash: summary.txid,
         prev_index: summary.vout,
         amount: summary.amount.toString(),
@@ -267,9 +267,10 @@ export class TrezorSigner implements HardwareBitcoinSigner {
         sequence: input.sequence as number,
       };
     });
-    const outputs = context.summary.outputs.map((output, i): TrezorOutput => {
-      const own = context.keys.outputs[i];
-      if (own && output.change) {
+    const outputs = request.summary.outputs.map((output, i): TrezorOutput => {
+      // The request names the key of the change alone.
+      const own = request.keys.outputs[i];
+      if (own) {
         return { address_n: own.path, amount: output.amount.toString(), script_type: 'PAYTOWITNESS' };
       }
       if (!output.address) {
@@ -300,7 +301,7 @@ export class TrezorSigner implements HardwareBitcoinSigner {
       if (typeof signature !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(signature)) throw this.invalidAnswer();
       tx.updateInput(
         i,
-        { partialSig: [[context.keys.inputs[i].publicKey, concatBytes(hexToBytes(signature), Uint8Array.of(0x01))]] },
+        { partialSig: [[request.keys.inputs[i].publicKey, concatBytes(hexToBytes(signature), Uint8Array.of(0x01))]] },
         true,
       );
     });

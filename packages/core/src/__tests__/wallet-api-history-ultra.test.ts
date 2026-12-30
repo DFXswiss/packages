@@ -4,6 +4,7 @@ import {
   DfxHttpClient,
   WalletApi,
   WalletApiUrl,
+  walletApiRefusal,
   walletQuery,
   type WalletApiErrorCode,
   type WalletDfxLink,
@@ -17,7 +18,10 @@ import {
   type WalletPortfolioFiatAssetId,
   type WalletPortfolioSource,
   type WalletUltraAccount,
+  type WalletUltraDescriptorChallenge,
+  type WalletUltraDescriptorProof,
   type WalletUltraPrepareRequest,
+  type WalletUltraWallet,
 } from '../index';
 
 function createMockHttpClient(resolve?: unknown) {
@@ -234,6 +238,58 @@ describe('WalletApi DFX Ultra', () => {
     });
   });
 
+  it('asks for a challenge, binds a key set with proofs and removes it', async () => {
+    const challenge: WalletUltraDescriptorChallenge = {
+      challengeId: 'c-1',
+      message: 'DFX Web Wallet key proof abcdefgh 00000000000000000000000000000000',
+      expiresAt: '2026-12-30T12:05:00.000Z',
+    };
+    const mock = createMockHttpClient(challenge);
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+    const descriptor = 'wsh(sortedmulti(2,a,b,c))';
+
+    await expect(api.ultraDescriptorChallenge('Bitcoin', { descriptor })).resolves.toBe(challenge);
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/ultra/Bitcoin/descriptor/challenge',
+      method: 'POST',
+      data: { descriptor },
+      token: 'wallet-token',
+    });
+    await api.ultraDescriptorChallenge('Bitcoin', { descriptor }, 'other');
+    expect(lastCall(mock).token).toBe('other');
+
+    const proofs: WalletUltraDescriptorProof[] = [{ fingerprint: '73c5da0a', signature: 'KA==' }];
+    await api.ultraRegisterDescriptor('Bitcoin', { descriptor, challengeId: 'c-1', proofs });
+    expect(lastCall(mock).data).toEqual({ descriptor, challengeId: 'c-1', proofs });
+
+    await api.ultraDeleteDescriptor('BitcoinRegtest', { id: 'u-1' });
+    expect(lastCall(mock)).toEqual({
+      url: 'wallet/ultra/BitcoinRegtest/descriptor/delete',
+      method: 'POST',
+      data: { id: 'u-1' },
+      token: 'wallet-token',
+    });
+    await api.ultraDeleteDescriptor('BitcoinRegtest', { id: 'u-1' }, 'other');
+    expect(lastCall(mock).token).toBe('other');
+  });
+
+  it('answers what an own-key set has in its view, and the highest amount of one payment', async () => {
+    const own: Pick<WalletUltraWallet, 'receive' | 'receiveMissing' | 'spendable' | 'bound' | 'prepared'> = {
+      receive: { index: 1, address: 'bc1q' },
+      receiveMissing: null,
+      spendable: 1000,
+      bound: true,
+      prepared: [
+        { preparedId: 'p-1', expiresAt: '2026-12-30T13:00:00.000Z', destination: 'bc1q', amount: 900, fee: 100 },
+      ],
+    };
+    const account = { wallets: [own], ownKeys: true } as unknown as WalletUltraAccount;
+    await expect(new WalletApi(createMockHttpClient(account)).ultraAccount('Bitcoin')).resolves.toEqual(account);
+    const refusal = { statusCode: 422, code: 'TooManyInputs', userMessage: 'Too many', retryable: false, max: 250000 };
+    expect(walletApiRefusal(refusal)).toEqual(refusal);
+  });
+
   it('prepares, combines and submits an Ultra payment', async () => {
     const mock = createMockHttpClient({});
     const api = new WalletApi(mock);
@@ -300,6 +356,8 @@ describe('WalletApi DFX Ultra', () => {
       'PsbtCountInvalid',
       'SignatureRateLimited',
       'PasskeyNotConfigured',
+      'SecondProofRequired',
+      'KeyFingerprintRepeated',
     ];
     expect(new Set(codes).size).toBe(codes.length);
   });

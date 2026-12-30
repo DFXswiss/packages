@@ -85,6 +85,7 @@ import {
   SparkSendConfirmation,
   SparkSendMismatchError,
 } from './spark-send-check';
+import { isLostAnswer, SPARK_REQUEST_POLL_MS, SparkSendWait } from './spark-send-wait';
 import { SPARK_CLAIM_JOBS, SparkClaimRule } from './spark-claim-rule';
 import { sparkRenewalSighashes } from './spark-renewal';
 import { SparkHeldLeafRule } from './spark-held-leaf-rule';
@@ -128,8 +129,7 @@ export const SPARK_RECEIVE_FOLLOW_MS = 5_000;
 export const SPARK_RECEIVE_FOLLOW_GRACE_MS = 60_000;
 /** Time kept free before a sign request expires, for its answer to reach wallet-api. */
 export const SPARK_SIGN_ANSWER_MARGIN_MS = 2_000;
-/** Interval at which a receive or send request is read again while the sync service works on it. */
-export const SPARK_REQUEST_POLL_MS = 1_000;
+export { SPARK_REQUEST_POLL_MS };
 /** How long `receive` waits for the payment request. */
 export const SPARK_RECEIVE_TIMEOUT_MS = 60_000;
 /** How long `send` waits for the prepared package. */
@@ -258,10 +258,10 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
   /** Makes the request id of a send that is given none; default `crypto.randomUUID()`. */
   uuid?: () => string;
   /**
-   * The direct check of a scanned link (README "Scan to pay", owner decision D1): a send of an LNURL lookup asks, after
-   * the user's yes, before a confirmed leaf swap and again before the signature, the DFX API of the package's own list
-   * for `env` for the invoice of the scanned link itself (`scanned` of the send request), and signs only exactly that
-   * invoice. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
+   * The direct check of a scanned link (README "Scan to pay", owner decision D1): a send of an LNURL lookup asks the
+   * DFX API of the package's own list for `env` for the invoice of the scanned link itself (`scanned` of the send
+   * request), from the confirming click on (beside the passkey step), and signs only exactly that invoice: the answer
+   * is required before a leaf swap is confirmed and before the signature, and the package after a swap is asked for anew. A lookup names only a DFX API host; a third-party Lightning address or LNURL-pay is no lookup: its invoice
    * is fetched from the callback of the scanned server's pay request (that host or another public one) with
    * `fetchSparkLnurlInvoice` and sent as `lnurlInvoice` (D2), which needs no
    * direct check. This package never makes the request: `get` is the app's (its `fetch`).
@@ -745,11 +745,6 @@ function destinationText(destination: SparkDestination): string {
   return destination.kind === 'bolt11' ? destination.invoice : destination.address;
 }
 
-/** The answer never arrived (`ApiException` with status 0): wallet-api may or may not have done what was asked. */
-function isLostAnswer(error: unknown): boolean {
-  return (error as { statusCode?: unknown } | null)?.statusCode === 0;
-}
-
 /**
  * wallet-api did not take the body because it is too large (413, `SparkAnswerTooLarge`; a proxy in front of it
  * answers 413 without that code). It stored nothing, and the same bytes will never fit: posting them again is
@@ -837,6 +832,10 @@ export class SparkDeviceSession implements SparkWalletSession {
    * call that is not cancelled takes the send up again; `disconnect` clears them.
    */
   private readonly cancelledSends = new Set<string>();
+  /** Ends the waits of the sends that are being prepared or swapped; called when the session stops. */
+  private readonly sendWaits = new Set<() => void>();
+  /** Counts the stops of the session, so a send also notices one that came while none of its waits was running. */
+  private sendStops = 0;
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
@@ -927,6 +926,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.keys = undefined;
+    this.endSendWaits();
     // The address belongs to the identity of these keys; the next `connect` reads it again.
     this.addressFailures = 0;
     if (this.address) {
@@ -1421,7 +1421,10 @@ export class SparkDeviceSession implements SparkWalletSession {
    *
    * The result names where the payment ended (`sparkSendResult`): `unknown` and `pending` must not be paid again.
    * Nothing is signed when a check fails or the user declines; a prepared send that is not signed is refused at
-   * wallet-api (`POST send/:id/refusal`), so it is closed at once.
+   * wallet-api (`POST send/:id/refusal`), so it is closed at once. Not when the call notices that the session
+   * stopped (while it waits for the preparation or the leaf swap, before it posts a renewal or a confirmation, and
+   * after a create, renewal or confirmation that succeeded): the call ends with `spark-session-not-running`, and the
+   * send stays open for the next session.
    *
    * Every send is bound to an input this device holds: the scanned or typed text (`scanned`), a lookup with its
    * scanned text, or an invoice the device fetched itself; a send taken up again runs as the record the device stored
@@ -1596,12 +1599,18 @@ export class SparkDeviceSession implements SparkWalletSession {
    * Closes the send of a call the user cancelled before their yes, which signed nothing: refused as `user-declined`
    * while it is prepared (a lost answer is asked again), and its record removed as for a declined send. Nothing is
    * closed once the session belongs to another key ring or none, or was started again since the call began (the device
-   * cannot read the records of this wallet then, which would name a package it signed); a refusal already sent is not
-   * withdrawn. Its caller never gives it a send wallet-api answers as signed: that one is only followed.
+   * cannot read the records of this wallet then, which would name a package it signed), nor once it `stopped` (a stop
+   * is no decision about the send, which the next session lists as open); a refusal already sent is not withdrawn.
+   * Its caller never gives it a send wallet-api answers as signed: that one is only followed.
    */
-  private async closeCancelled(row: WalletSparkSend, call: SendCall, keys: KeyRing | undefined): Promise<void> {
-    // The session ended, or runs again (also with the same key ring) since the call started: nothing is closed.
-    const gone = () => this.keys !== keys || this.generation !== call.generation;
+  private async closeCancelled(
+    row: WalletSparkSend,
+    call: SendCall,
+    keys: KeyRing | undefined,
+    stopped: () => boolean,
+  ): Promise<void> {
+    // The session ended, stopped, or runs again (also with the same key ring) since the call started: nothing is closed.
+    const gone = () => this.keys !== keys || this.generation !== call.generation || stopped();
     if (gone()) return;
     if (row.status === 'prepared') {
       for (let attempt = 1; ; attempt++) {
@@ -1650,6 +1659,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   ): Promise<SparkSendResult> {
     this.requireRunning();
     this.requireSameKeys(keys);
+    const stops = this.sendStops;
+    /** The session stopped since this call started, whatever the call was waiting for then. */
+    const stopped = () => this.sendStops !== stops;
     // A send of a scanned link: the device reads the lookup and checks its invoice itself before anything is created.
     // A send of an invoice the device fetched itself from a third-party server (D2): checked again here, before anything
     // is created, and handed to wallet-api as exactly that invoice.
@@ -1657,9 +1669,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     const lookup = request.lookupId === undefined ? undefined : await this.lnurlCheck(request);
     // The direct check (D1) is required for every send of a lookup, whatever wallet-api names as its id: without the
     // app's `get` the device cannot ask the DFX API, and nothing is created, asked or signed.
-    if (lookup && !this.options.lnurlDirectCheck) {
+    const directCheck = this.options.lnurlDirectCheck;
+    if (lookup && !directCheck) {
       throw new SparkLnurlUnreachableError();
     }
+    const { scanned } = request;
+    /** One request of the direct check, for exactly this lookup, its invoice and the scanned text of this call. */
+    const askDirect =
+      lookup && directCheck
+        ? () => checkSparkLnurlDirect(lookup, scanned, directCheck, this.options.env ?? 'prd')
+        : undefined;
     const lnurl = fetched ?? lookup;
     const destination = lnurl ? lnurl.destination : parseSparkDestination(request.destination as string, this.network);
     // A send of a scanned destination pays only what the device reads in the scanned text itself, whatever wallet-api's
@@ -1695,7 +1714,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     let readAgain = false;
     for (;;) {
       try {
-        row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call, keys));
+        row = await this.creatingRequest(() => this.createSend(destination, intent, stopped, lookupId, call, keys));
       } catch (error) {
         // A session that ended or was started again ends the call as such, also once it is cancelled.
         const ended = error instanceof WalletError && error.code === 'spark-session-not-running';
@@ -1750,18 +1769,56 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (lookup) checkSparkLnurlSend(lookup, row);
       if (lnurl) checkSparkLnurlStillValid(lnurl, this.now());
     };
+    /**
+     * The direct check (D1) that runs beside the confirmation of what is shown now, until {@link passDirect} takes it or
+     * a renewal drops it: it counts once, and never for another preparation.
+     */
+    let direct: Promise<void> | undefined;
+    /** Starts the direct check in the confirming click; nothing is relied on before {@link passDirect}. Never throws. */
+    const startDirect = () => {
+      if (!askDirect || direct) return;
+      direct = askDirect();
+      // The outcome is read in `passDirect`; a payment that ends before leaves no unhandled rejection.
+      direct.catch(() => undefined);
+    };
+    /**
+     * Requires the direct check (D1), directly before a leaf swap is confirmed or the package is signed: the DFX API
+     * itself answered exactly this invoice, and the invoice and the quote have not run out since. Takes the check the
+     * click started, or asks now when none runs (the package that follows a leaf swap).
+     */
+    const passDirect = async () => {
+      if (!lookup || !askDirect) return;
+      const asked = direct ?? askDirect();
+      direct = undefined;
+      await asked;
+      checkSparkLnurlStillValid(lookup, this.now());
+    };
     let signedTransfer = false;
     /** This call set the signed mark of the send (it alone can: `refuseSignedHere`), whether or not it then signed. */
     let markedHere = false;
+    /** This call noticed that the session stopped: the send is left as it stands. */
+    let stoppedWaiting = false;
+    /**
+     * Ends the call, and refuses nothing, when the session stopped since it started. Called directly before anything
+     * is bound or posted for the send, which may be taken up and confirmed in the next session by then.
+     */
+    const endIfStopped = () => {
+      if (!stopped()) return;
+      stoppedWaiting = true;
+      throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
+    };
     let renewals = 0;
     /** The amount and fee the user said yes to; only a package with exactly these is signed. */
     let confirmed: ConfirmedSend | undefined;
     const renew = async (): Promise<WalletSparkSend> => {
+      // What is prepared next gets a direct check of its own.
+      direct = undefined;
       // A send this device signed a package of (another call of the same request id, or a stored record) is never
       // renewed: it is only followed. This call ends as signed, and the send keeps its binding.
       if (await this.signedByDevice(row.id)) throw new SparkSendSignedError();
       // Nor is a send renewed for a call the user cancelled during that read: it is only closed.
       if (cancelling()) throw new SparkSendCancelledError(row.id);
+      endIfStopped();
       if (renewals >= SPARK_SEND_MAX_RENEWALS) {
         throw new WalletError('spark-send-expired', 'The send ran out before it was confirmed and signed');
       }
@@ -1804,6 +1861,8 @@ export class SparkDeviceSession implements SparkWalletSession {
         onPrompt: (state) => {
           if (state === 'open') progress('verifying', sendId);
         },
+        // After the attempt to open the prompt, in the same click: the direct check overlaps with the passkey step.
+        onApprove: startDirect,
       });
     };
     /**
@@ -1867,6 +1926,20 @@ export class SparkDeviceSession implements SparkWalletSession {
         if (!isSwapRunning(row)) progress('preparing', row.id);
         const deadline = this.now() + (options.timeoutMs ?? SPARK_SEND_PREPARE_TIMEOUT_MS);
         let swapping = false;
+        // While the swap runs, or while a cancelled send waits to be closed, a read that did not arrive is asked again:
+        // the swap goes on either way, and the send must be closed once it is prepared.
+        const waitUntil = (until: number) =>
+          this.sendWait(
+            sendId,
+            until,
+            () => swapping || cancelling(),
+            (stop) => {
+              this.sendWaits.add(stop);
+              return () => this.sendWaits.delete(stop);
+            },
+          );
+        let until = deadline;
+        let waiting = waitUntil(until);
         // Waits while the sync service prepares the send, and while it carries out the leaf swap the user confirmed
         // and stores the package that follows it.
         while (readAgain || row.status === 'requested' || isSwapRunning(row)) {
@@ -1874,24 +1947,25 @@ export class SparkDeviceSession implements SparkWalletSession {
             swapping = true;
             progress('swapping', row.id);
           }
+          // Nothing is read once the session stopped, also not when it stopped while the send was being created, renewed
+          // or confirmed. Checked before the deadline, whose end refuses a prepared send.
+          endIfStopped();
           if (cancelling()) {
             // A cancelled call waits only to close its send: not for a session that ended or belongs to another wallet
             // meanwhile.
             this.requireSameKeys(keys);
+            // It waits for the preparation until its own time to close the send, not until the deadline of the call.
+            if (until !== closing.by) {
+              until = closing.by as number;
+              waiting = waitUntil(until);
+            }
           }
-          if (this.now() >= (closing.by ?? deadline)) {
-            throw new WalletError('spark-timeout', 'The send was not prepared in time');
-          }
-          await wait(SPARK_REQUEST_POLL_MS);
+          if (this.now() >= until) throw new WalletError('spark-timeout', 'The send was not prepared in time');
+          const next = await waiting.next(row);
           // One read only: when it does not return, the row keeps the status it was answered with.
           readAgain = false;
-          try {
-            row = same(await api.sparkSend(row.id, token));
-          } catch (error) {
-            // While the swap runs, or while a cancelled send waits to be closed, a read that did not arrive is asked
-            // again: the swap goes on either way, and the send must be closed once it is prepared.
-            if (!(swapping || cancelling()) || !isLostAnswer(error)) throw error;
-          }
+          endIfStopped();
+          if (next) row = same(next.answer);
         }
         if (row.status !== 'prepared') {
           // Signed before (this request id was taken up again): never signed twice, only followed.
@@ -1901,6 +1975,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           if (cancelling()) throw new SparkSendCancelledError(row.id);
           // Expired before any signature: wallet-api prepares it again.
           if (row.status === 'expired') {
+            endIfStopped();
             row = await renew();
             continue;
           }
@@ -1911,6 +1986,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         // Cancelled before the user's yes: the prepared send is closed (below), nothing is shown, confirmed or signed.
         // A prepared send wallet-api answers as signed (`signedAt`) is never declined: the catch below only follows it.
         if (cancelling()) throw new SparkSendCancelledError(row.id);
+        // Created, renewed or confirmed as prepared at once, without a wait above: the user of a stopped session is not
+        // asked.
+        endIfStopped();
 
         if (awaitsSwapConfirmation(row)) {
           // The send needs a leaf swap first and has no package yet: the user confirms amount, fee and the swap, and
@@ -1944,16 +2022,8 @@ export class SparkDeviceSession implements SparkWalletSession {
           this.requireSameKeys(keys);
           // The direct check (D1) before the swap, not only before the package's signature: a leaf swap is confirmed,
           // and its sign requests answered, only for an invoice the DFX API itself answers. Otherwise a dishonest
-          // wallet-api gets the wallet's leaves swapped for a payment the device then refuses.
-          if (lookup && this.options.lnurlDirectCheck) {
-            await checkSparkLnurlDirect(
-              lookup,
-              request.scanned,
-              this.options.lnurlDirectCheck,
-              this.options.env ?? 'prd',
-            );
-            checkSparkLnurlStillValid(lookup, this.now());
-          }
+          // wallet-api gets the wallet's leaves swapped for a payment the device then refuses. It runs since the click.
+          await passDirect();
           const { amountSat, feeSat, swapSats } = offered;
           // A send this device signed a package of before is never confirmed again, whichever payment says yes.
           await this.refuseSignedSend(row.id);
@@ -1961,6 +2031,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           // Checked again directly before the binding, after every await above: a session started for another key ring
           // meanwhile never gets this yes, so no sign request of the swap is answered with its signer.
           this.requireSameKeys(keys);
+          endIfStopped();
           // Bound from the yes on, for one swap of exactly the value shown and one package of exactly this total.
           remember(this.boundSends, row.id, {
             confirmed: true,
@@ -1969,7 +2040,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             swapSats,
           });
           try {
-            row = same(await this.confirmSend(row.id, assertion));
+            row = same(await this.confirmSend(row.id, assertion, endIfStopped));
           } catch (error) {
             // The prepared send ran out before the confirmation arrived: it is prepared again, and what is prepared
             // then needs a new confirmation.
@@ -2039,6 +2110,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             if (decision === 'renew') {
               // The user asked for a current package instead of confirming: nothing is confirmed any more, and the
               // new package is shown with whatever it costs.
+              endIfStopped();
               confirmed = undefined;
               this.unconfirm(row.id);
               row = await renew();
@@ -2058,24 +2130,30 @@ export class SparkDeviceSession implements SparkWalletSession {
             const totalSats = pkg.amountSat + pkg.feeSat;
             // Checked again directly before the binding, after the awaits above.
             this.requireSameKeys(keys);
+            endIfStopped();
             remember(this.boundSends, row.id, { confirmed: true, totalSats, swapped: false });
           }
           // wallet-api takes the user's confirmation of this package before anything is signed: with the assertion
           // while it asks for the passkey (403 `TransactionConfirmationRequired` without one, 400
           // `TransactionConfirmationInvalid` for one that is not bound to exactly this send as it is prepared now).
+          // The direct check runs beside this request where no click started it: an app that answered yes without
+          // `approve()` while no passkey is asked, and a renewed package that needs no second question.
+          startDirect();
           try {
             // The send is signed as the device checked it above; the answer of the confirmation changes nothing of it.
             // (An answer that names another send ends it, refused.)
-            const answered: WalletSparkSend | undefined = await this.confirmSend(row.id, assertion);
+            const answered: WalletSparkSend | undefined = await this.confirmSend(row.id, assertion, endIfStopped);
             if (answered) same(answered);
           } catch (error) {
             if (codeOf(error) !== 'SparkRequestExpired') throw error;
             // The package ran out before the confirmation arrived: it is prepared again and confirmed again.
+            endIfStopped();
             this.unconfirm(row.id);
             confirmed = undefined;
             row = await renew();
             continue;
           }
+          endIfStopped();
         }
 
         // Checked again: the user may have taken long enough for the package to run out.
@@ -2086,16 +2164,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
         const { transfer, expected } = signable;
         // The direct check (D1): the DFX API itself must answer exactly this invoice of the lookup. (A lookup without the
-        // app's `get` was refused before the user was asked.) An invoice the device fetched itself needs none.
-        if (lookup && this.options.lnurlDirectCheck) {
-          await checkSparkLnurlDirect(
-            lookup,
-            request.scanned,
-            this.options.lnurlDirectCheck,
-            this.options.env ?? 'prd',
-          );
-          checkSparkLnurlStillValid(lookup, this.now());
-        }
+        // app's `get` was refused before the user was asked.) An invoice the device fetched itself needs none. The check
+        // of the click is taken here; the package that follows a confirmed leaf swap gets a new one.
+        await passDirect();
         progress('signing', row.id);
         this.requireRunning();
         // A send this session marked as signed meanwhile (another call of the same request id) is only refused here:
@@ -2145,6 +2216,9 @@ export class SparkDeviceSession implements SparkWalletSession {
         return await this.follow(row, options.followTimeoutMs, () => progress('following', row.id), true);
       }
     } catch (error) {
+      // A stop is no decision about the payment: the send is not refused, and the next session lists it as open. The
+      // stop already forgot the binding of this call; one that is there now belongs to a call of the next session.
+      if (stoppedWaiting) throw error;
       // Nothing more is signed for a send that failed its check, was declined or could not be signed. A send whose
       // transfer is signed stays bound even if posting the signature failed: wallet-api may have stored it.
       // A send this device signed a package of (in another payment) keeps its binding and is not refused: its refunds
@@ -2165,7 +2239,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
         this.unbind(row.id, markedHere);
         // A send whose call the user's cancel ended is closed as declined, with its record.
-        if (closing.by !== undefined) await this.closeCancelled(row, call, keys);
+        if (closing.by !== undefined) await this.closeCancelled(row, call, keys, stopped);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         else if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
@@ -2318,10 +2392,12 @@ export class SparkDeviceSession implements SparkWalletSession {
    * For a `call` the user cancelled meanwhile a lost answer is not asked again and another send is not taken up; a
    * send of the invoice that a cancelled call of this session still closes is not taken over: its close is waited for,
    * and the request posted again.
+   * Once the session `stopped`, the send is only answered: neither known to the session that follows nor renewed.
    */
   private async createSend(
     destination: SparkDestination,
     intent: SendIntent,
+    stopped: () => boolean,
     lookupId: string | undefined,
     call: SendCall,
     keys: KeyRing | undefined,
@@ -2346,7 +2422,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         const created = await api.sparkCreateSend(body, token);
         // A send this device signed a package of before, under any request id, is never signed again.
         await this.refuseSignedSend(created.id);
-        this.know(created.id);
+        if (!stopped()) this.know(created.id);
         return created;
       } catch (error) {
         const sendId = (error as { sendId?: unknown } | null)?.sendId;
@@ -2378,6 +2454,7 @@ export class SparkDeviceSession implements SparkWalletSession {
           call.sendId = open.id;
           // Taken up by a call that is not cancelled: an earlier cancel of the send no longer holds back its signatures.
           this.cancelledSends.delete(open.id);
+          if (stopped()) return open;
           this.know(open.id);
           if (open.status === 'requested') return open;
           try {
@@ -2410,9 +2487,15 @@ export class SparkDeviceSession implements SparkWalletSession {
    * nothing there, so a lost answer is asked again. 403 `TransactionConfirmationRequired` (wallet-api asks for the
    * passkey and none came) ends the send with {@link SparkConfirmationRestartError}; every other refusal, as 400
    * `TransactionConfirmationInvalid`, is wallet-api's error. Nothing is signed after either.
+   * `endIfStopped` throws directly before each request, the first included, once the session stopped.
    */
-  private async confirmSend(id: string, confirmation: WalletSubmitConfirmation | undefined): Promise<WalletSparkSend> {
+  private async confirmSend(
+    id: string,
+    confirmation: WalletSubmitConfirmation | undefined,
+    endIfStopped: () => void,
+  ): Promise<WalletSparkSend> {
     for (let attempt = 1; ; attempt++) {
+      endIfStopped();
       try {
         return await this.options.api.sparkConfirmSend(id, confirmation ? { confirmation } : {}, this.options.token);
       } catch (error) {
@@ -2602,18 +2685,16 @@ export class SparkDeviceSession implements SparkWalletSession {
     started?.();
     const deadline = this.now() + timeoutMs;
     let row = first;
+    // A read that did not arrive is asked again; any other error ends the follow. Following only reads and needs no
+    // session, so a stop of the session does not end it.
+    const waiting = this.sendWait(first.id, deadline, () => true);
     for (;;) {
       const result = sparkSendResult(row);
-      const waiting = result.outcome === 'pending' || (signedHere && result.outcome === 'open');
-      if (!waiting) return result;
+      const onItsWay = result.outcome === 'pending' || (signedHere && result.outcome === 'open');
+      if (!onItsWay) return result;
       if (this.now() >= deadline) return { ...result, outcome: 'pending' };
-      await wait(SPARK_REQUEST_POLL_MS);
-      try {
-        row = await this.options.api.sparkSend(row.id, this.options.token);
-      } catch (error) {
-        // A read that did not arrive is asked again; any other answer ends the follow.
-        if (!isLostAnswer(error)) throw error;
-      }
+      const next = await waiting.next(row);
+      if (next) row = next.answer;
     }
   }
 
@@ -3001,6 +3082,7 @@ export class SparkDeviceSession implements SparkWalletSession {
   private async stop(generation: number, error: SparkDeviceStopReason): Promise<void> {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    this.endSendWaits();
     await this.release();
     if (generation !== this.generation) return;
     this.setState({ status: 'stopped', attempt: 0, error });
@@ -3015,6 +3097,33 @@ export class SparkDeviceSession implements SparkWalletSession {
     if (this.keys !== keys) {
       throw new WalletError('spark-session-not-running', 'The Spark session was ended or started again meanwhile');
     }
+  }
+
+  /** The session stopped for good: nothing more is prepared for a yes on this device, so no send waits for it. */
+  private endSendWaits(): void {
+    this.sendStops++;
+    for (const end of [...this.sendWaits]) end();
+  }
+
+  /**
+   * Waits for the next status of a send with the long poll of `GET send/:id` (README "Waiting for the next status").
+   * Its reads run beside the loop of the sign requests and hold nothing of it up.
+   */
+  private sendWait(
+    id: string,
+    deadline: number,
+    retryLost: () => boolean,
+    onStop?: (stop: () => void) => () => void,
+  ): SparkSendWait {
+    const { api, token } = this.options;
+    return new SparkSendWait({
+      read: async (query, signal) => api.sparkSend(id, token, query, signal),
+      deadline,
+      now: this.now,
+      environment: this.environment,
+      retryLost,
+      onStop,
+    });
   }
 
   /** Frees the signer and ends the session at wallet-api (best effort); also used when pausing. */

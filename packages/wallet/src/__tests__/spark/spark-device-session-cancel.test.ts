@@ -225,10 +225,12 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
     it('asks a read that did not arrive again while it waits to close the send', async () => {
       const h = await start();
       h.api.sparkCreateSend.mockResolvedValueOnce(requested());
-      h.api.sparkSend.mockRejectedValueOnce(lost()).mockResolvedValue(prepared());
+      // The first read, made at once, still finds it requested; the next one, after the cancel, is lost.
+      h.api.sparkSend.mockResolvedValueOnce(requested()).mockRejectedValueOnce(lost()).mockResolvedValue(prepared());
       const { cancel, ended } = startSend(h, requested());
       await flush();
       cancel.now = true;
+      await tick();
       await tick();
       await tick();
 
@@ -240,7 +242,8 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       const h = await start();
       h.api.sparkCreateSend.mockResolvedValueOnce(requested());
       const refusal = apiError('Unauthorized', 401);
-      h.api.sparkSend.mockRejectedValue(refusal);
+      // The first read, made at once, still finds it requested; the next one, after the cancel, is refused.
+      h.api.sparkSend.mockResolvedValueOnce(requested()).mockRejectedValue(refusal);
       const { cancel, ended } = startSend(h, requested());
       await flush();
       cancel.now = true;
@@ -685,7 +688,8 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       async (status) => {
         const h = await start();
         h.api.sparkCreateSend.mockResolvedValueOnce(requested());
-        h.api.sparkSend.mockResolvedValue({ ...requested(), status });
+        // The first read, made at once, still finds it requested; the next one, after the cancel, finds it ended.
+        h.api.sparkSend.mockResolvedValueOnce(requested()).mockResolvedValue({ ...requested(), status });
         const { cancel, ended } = startSend(h, requested());
         await flush();
         cancel.now = true;
@@ -900,7 +904,8 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       });
       await tick();
 
-      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      // The stop ends the read under way: the call ends as the session ended, and refuses nothing.
+      expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
       expect(await record(h)).toBeDefined();
     });
@@ -948,6 +953,29 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
       expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(await record(h)).toBeDefined();
+    });
+
+    it('refuses nothing when wallet-api stopped the session while the user was asked and then cancelled', async () => {
+      const h = await start();
+      h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
+      const answer = deferred<SparkSendDecision>();
+      const confirm: Confirm = jest.fn(() => answer.promise);
+      const { cancel, ended } = startSend(h, requested(), confirm);
+      await flush();
+      await tick();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      // wallet-api ends the session (same key ring, same run): a stop is no decision about the send.
+      h.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
+      await h.idle();
+      expect(h.session.sessionState).toMatchObject({ status: 'stopped' });
+      cancel.now = true;
+      answer.resolve(false);
+      await tick();
+
+      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expectNothingSigned(h);
       expect(await record(h)).toBeDefined();
     });
   });

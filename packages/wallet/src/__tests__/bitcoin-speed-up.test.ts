@@ -32,6 +32,7 @@ import {
 import * as psbtSigning from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction, type FundingTransaction } from './bitcoin-funding';
+import { once } from './helpers/once';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const DEST = 'bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg';
@@ -1720,6 +1721,22 @@ describe.each([
     );
     expect(result.signed.txid).toBe(api.child.txid);
     expect(result.prepared).toMatchObject({ direction: 'incoming', feeRate: 5 });
+  });
+
+  it('reads the answer of wallet-api once in both directions: what was checked is what is signed', async () => {
+    const api = fakeApi(ring);
+    const { out, child } = api;
+    api.bitcoinPrepareSpeedUp.mockResolvedValueOnce(once(out));
+    api.bitcoinPrepareChildPaysForParent.mockResolvedValueOnce(once(child));
+    const options = { feeRateSatPerVb: 10, addresses: [receive(ring, 1)] };
+    const outgoing = { direction: 'outgoing' as const, txid: paymentTxid() };
+    const replaced = await sender(api, ring).speedUp(outgoing, () => true, options);
+    expect(replaced.prepared.prepare).toEqual(out);
+    expect(replaced.signed.txid).toBe(out.txid);
+    const incoming = { direction: 'incoming' as const, txid: parentTxid() };
+    const paid = await sender(api, ring).speedUp(incoming, () => true, { ...options, feeRateSatPerVb: 5 });
+    expect(paid.prepared.prepare).toEqual(child);
+    expect(paid.signed.txid).toBe(child.txid);
   });
 
   it('releases a speed-up the user declines, whose confirmation throws, or that this device refuses', async () => {

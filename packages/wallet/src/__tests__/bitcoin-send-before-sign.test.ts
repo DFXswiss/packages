@@ -416,7 +416,8 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
     expect(handed[0]).not.toBe(caller);
     expect(Object.isFrozen(handed[0].prepare)).toBe(true);
     expect(handed[0].prepare).toEqual(prepared().prepare);
-    expect(result.prepared).toBe(handed[0]);
+    // Equal, but not the same object: what the method was handed is never read again.
+    expect(result.prepared).toEqual(handed[0]);
     expect(context.api.bitcoinSubmit).toHaveBeenCalledWith(
       'BitcoinRegtest',
       { prepareId: PREPARE_ID, transactionHex: '00', confirmation: PASSKEY },

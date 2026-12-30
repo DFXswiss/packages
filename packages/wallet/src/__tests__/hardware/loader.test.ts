@@ -8,12 +8,13 @@ import { deviceCall, errorMessage, sameAddress } from '../../hardware/common';
 import { WalletError } from '../../util/errors';
 import { RING, ring } from './fixtures';
 
-// The SDKs are optional peer dependencies and not installed here: each import is answered by a virtual module.
+// The SDKs are optional peer dependencies: each import is answered by a virtual module (`bitbox-library.test.ts` runs
+// the installed BitBox02 library itself).
 jest.mock('@ledgerhq/hw-transport-webhid', () => ({ marker: 'webhid' }), { virtual: true });
 jest.mock('@ledgerhq/hw-transport-web-ble', () => ({ marker: 'webble' }), { virtual: true });
 jest.mock('ledger-bitcoin', () => ({ marker: 'ledger-bitcoin' }), { virtual: true });
 jest.mock('@trezor/connect-web', () => ({ marker: 'trezor' }), { virtual: true });
-jest.mock('bitbox-api', () => ({ marker: 'bitbox' }), { virtual: true });
+jest.mock('@bitboxswiss/bitbox-api', () => ({ marker: 'bitbox' }), { virtual: true });
 
 describe('hardware SDK loader', () => {
   it('imports each SDK by its static module name, one module per SDK', async () => {

@@ -13,6 +13,7 @@ import {
   SEND_PARAMS,
   deviceSignatures,
   fakeWalletApi,
+  hostilePsbts,
   prepareAnswer,
   ring,
   signContext,
@@ -265,27 +266,72 @@ describe('TrezorSigner', () => {
     const fake = fakeConnect();
     const trezor = signer(fake);
     await trezor.connect();
-    const { psbt } = prepareAnswer();
-    const context = signContext(psbt);
-    // The change output as an own non-change output (e.g. a payment to oneself) is paid by address.
-    const own = {
-      ...context,
-      summary: { ...context.summary, outputs: context.summary.outputs.map((o) => ({ ...o, change: false })) },
+    /** The prepared transaction with another output in place of the change. */
+    const paying = (script: Uint8Array, bip32Derivation?: ReturnType<Transaction['getOutput']>['bip32Derivation']) => {
+      const from = Transaction.fromPSBT(base64.decode(prepareAnswer().psbt));
+      const tx = new Transaction({ allowUnknownOutputs: true });
+      for (let i = 0; i < from.inputsLength; i++) tx.addInput(from.getInput(i));
+      tx.addOutput(from.getOutput(0));
+      tx.addOutput({ script, amount: 1_000n, bip32Derivation });
+      return base64.encode(tx.toPSBT(0));
     };
+    // A payment to an own receive address, also one the PSBT names by its key, is shown as a payment.
+    const { address, publicKey } = RING.bitcoinAddress(0, 7);
+    const path = [0x80000054, 0x80000001, 0x80000000, 0, 7];
+    const own = paying(bitcoinOutputScript(address, 'regtest'), [
+      [publicKey, { fingerprint: MASTER_FINGERPRINT, path }],
+    ]);
     fake.connect.signTransaction.mockImplementationOnce(() =>
+      ok({ signatures: connectSignatures(own), serializedTx: '' }),
+    );
+    await trezor.signPsbt(own, signContext(own));
+    const [params] = fake.connect.signTransaction.mock.calls[0] as [Record<string, unknown>][];
+    expect((params.outputs as Record<string, unknown>[])[1]).toEqual({
+      address,
+      amount: '1000',
+      script_type: 'PAYTOADDRESS',
+    });
+    const data = paying(Uint8Array.of(0x6a, 0x02, 0xab, 0xcd));
+    await expect(trezor.signPsbt(data, signContext(data))).rejects.toMatchObject({
+      code: 'hardware-unsupported-output',
+    });
+    expect(fake.connect.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(hostilePsbts())('asks the device for what was checked alone: $name', async ({ psbt }) => {
+    const fake = fakeConnect();
+    const trezor = signer(fake);
+    await trezor.connect();
+    const checked = prepareAnswer().psbt;
+    fake.connect.signTransaction.mockImplementation(() =>
+      ok({ signatures: connectSignatures(checked), serializedTx: '' }),
+    );
+    await trezor.signPsbt(checked, signContext(checked));
+    await trezor.signPsbt(psbt, signContext(checked));
+    expect(fake.connect.signTransaction.mock.calls[1]).toEqual(fake.connect.signTransaction.mock.calls[0]);
+  });
+
+  // As for the BitBox02: `BitcoinSend` asks its guard in the tick it calls the signer.
+  it('makes its only request for a payment and an address in the tick of the call', async () => {
+    const fake = fakeConnect();
+    const trezor = signer(fake);
+    await trezor.connect();
+    const { psbt } = prepareAnswer();
+    fake.connect.signTransaction.mockImplementation(() =>
       ok({ signatures: connectSignatures(psbt), serializedTx: '' }),
     );
-    await trezor.signPsbt(psbt, own);
-    const [params] = fake.connect.signTransaction.mock.calls[0] as [Record<string, unknown>][];
-    expect((params.outputs as Record<string, unknown>[])[1]).toMatchObject({ script_type: 'PAYTOADDRESS' });
-    const noAddress = {
-      ...context,
-      summary: {
-        ...context.summary,
-        outputs: [{ ...context.summary.outputs[0], address: undefined }, context.summary.outputs[1]],
-      },
-    };
-    await expect(trezor.signPsbt(psbt, noAddress)).rejects.toMatchObject({ code: 'hardware-unsupported-output' });
+    const requests = () =>
+      Object.entries(fake.connect).flatMap(([name, call]) => (call.mock.calls.length ? [name] : []));
+    for (const [name, call] of [
+      ['signTransaction', () => trezor.signPsbt(psbt, signContext(psbt))],
+      ['getAddress', () => trezor.showAddress(0, 0)],
+    ] as const) {
+      jest.clearAllMocks();
+      const running = call();
+      expect(requests()).toEqual([name]);
+      await running;
+      expect(requests()).toEqual([name]);
+    }
   });
 
   it('refuses to sign before connecting, for another account, or with invalid signatures', async () => {
