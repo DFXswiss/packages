@@ -388,12 +388,33 @@ describe('a call that is not what the user confirmed', () => {
     ['a minimum of savings', 'evm-unexpected-field', SAVE, { minimum: PAID }],
     ['a recipient', 'evm-unexpected-field', REDEEM, { recipient: OTHER }],
     ['a field the device does not know', 'evm-unexpected-field', INVEST, { slippage: 50 }],
-    ['a nonce to replace on an exchange', 'evm-invalid-intent', INVEST, { replacedNonce: 12n }],
-    ['a nonce to replace on savings', 'evm-invalid-intent', SAVE, { replacedNonce: 12n }],
+    ['a token of a payment', 'evm-unexpected-field', INVEST, { asset: { token: ZCHF } }],
+    ['a savings contract on an exchange', 'evm-unexpected-field', INVEST, { version: 'v3' }],
+    ['a route on savings', 'evm-unexpected-field', SAVE, { route: 'zchfToFps' }],
+    ['a nonce to replace on an exchange', 'evm-unexpected-field', INVEST, { replacedNonce: 12n }],
+    ['a nonce to replace on savings', 'evm-unexpected-field', SAVE, { replacedNonce: 12n }],
     ['a speed-up without it', 'evm-missing-replaced-nonce', SPEED_UP_INVEST, { replacedNonce: undefined }],
     ['a savings speed-up without it', 'evm-missing-replaced-nonce', SPEED_UP_SAVE, { replacedNonce: undefined }],
   ])('cannot be confirmed: %s (%s)', (_title, code, name, intentChange) => {
     expect(refusal(name, intentChange, {})).toBe(code);
+  });
+
+  it('is found with inherited and hidden fields too, and every field is read once', () => {
+    const { intent, prepared, vector } = request(INVEST);
+    expect(signEvmTransaction(keys, { intent: Object.create(intent), prepared }).hash).toBe(vector.hash);
+    const lowered = Object.defineProperty({ ...intent }, 'minimum', { value: 1n, enumerable: false }) as EvmIntent;
+    expect(() => checkEvmTransaction(lowered, prepared)).toThrow(expect.objectContaining({ code: 'evm-wrong-minimum' }));
+
+    const reads: string[] = [];
+    const recorded = new Proxy(intent, {
+      get: (target, name) => {
+        reads.push(String(name));
+        return Reflect.get(target, name);
+      },
+    });
+    checkEvmTransaction(recorded, prepared);
+    expect(new Set(reads).size).toBe(reads.length);
+    expect(reads).toEqual(expect.arrayContaining(['route', 'step', 'amount', 'minimum']));
   });
 
   it('is not signed as a payment either: a transfer opens none of these calls', () => {

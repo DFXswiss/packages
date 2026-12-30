@@ -65,7 +65,8 @@ const PARAMS: Names<BitcoinSendParams | BitcoinAccountSendParams> = {
 };
 
 const SALE: Names<WalletBitcoinSale> = { currency: true, amount: true, payoutAccount: true };
-const SWAP: Names<WalletPaymentSwap> = { orderUid: true, targetAssetId: true, targetAmount: true };
+/** The fields of the swap a payment names, of a Bitcoin payment and of a Spark send; wallet-api refuses any other. */
+export const SWAP: Names<WalletPaymentSwap> = { orderUid: true, targetAssetId: true, targetAmount: true };
 
 /** Without `expiresAt`, which is for this device alone. */
 const CONFIRMATION: Omit<Names<WalletSubmitConfirmation>, 'expiresAt'> = {

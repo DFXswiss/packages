@@ -30,6 +30,7 @@ import {
   WalletSettings,
   WalletSettingsUpdate,
   normalizeWalletSettings,
+  knownWalletSwapAssets,
   walletSettingsBody,
   WalletSlotRequest,
   WalletXpubWalletRequest,
@@ -506,9 +507,12 @@ export class WalletApi {
     return this.publicCall({ url: WalletApiUrl.assets, method: 'GET' });
   }
 
-  /** What can be swapped through DFX (`GET wallet/swap/assets`, public; switch `dfxSwap`). */
+  /**
+   * What can be swapped through DFX (`GET wallet/swap/assets`, public; switch `dfxSwap`), as far as this client knows
+   * how to pay and to receive it (`knownWalletSwapAssets`).
+   */
   async swapAssets(): Promise<WalletSwapAssets> {
-    return this.publicCall({ url: WalletApiUrl.swapAssets, method: 'GET' });
+    return knownWalletSwapAssets(await this.publicCall({ url: WalletApiUrl.swapAssets, method: 'GET' }));
   }
 
   /** Balances and values of every wallet of the account in `currency` (switch `portfolioHistory`). */

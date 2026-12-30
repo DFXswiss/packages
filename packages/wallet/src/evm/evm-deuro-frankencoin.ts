@@ -130,13 +130,11 @@ const SAVINGS_STEPS: Readonly<Record<EvmSavingsVersion, Steps>> = {
   },
 };
 
-const COMMON_FIELDS = ['action', 'chainId', 'from', 'accountIndex', 'maxFee', 'replacedNonce', 'step'];
-
 export function isDeuroFrankencoinAction(action: unknown): action is EvmDeuroFrankencoinIntent['action'] {
   return action === 'exchange' || action === 'speedUpExchange' || action === 'savings' || action === 'speedUpSavings';
 }
 
-/** The call a confirmed step is; `intent` is a copy whose fields were read once. */
+/** The call a confirmed step is; `intent` has the fields `readEvmIntent` read once, and none of another action. */
 export function readDeuroFrankencoinCall(
   action: EvmDeuroFrankencoinIntent['action'],
   intent: Readonly<Record<string, unknown>>,
@@ -148,7 +146,6 @@ function readExchange(intent: Readonly<Record<string, unknown>>): ConfirmedContr
   const { route } = intent;
   const action = findCall(EXCHANGE_STEPS, route, intent.step);
   if (!action) throw new WalletError('evm-invalid-intent', 'The exchange has no such route or step');
-  checkFields(intent, ['route', 'amount', 'minimum']);
   const amount = readPositive(intent.amount, 'amount');
   const minimum = readPositive(intent.minimum, 'minimum');
   if ((route === 'fpsToWfps' || route === 'wfpsToFps') && minimum !== amount) {
@@ -163,10 +160,11 @@ function readSavings(intent: Readonly<Record<string, unknown>>): ConfirmedContra
   if (!action) throw new WalletError('evm-invalid-intent', 'The savings contract has no such version or step');
   const call = { action, ...DEURO_FRANKENCOIN_CALLS[action] };
   if (action === 'refresh' || action === 'claim') {
-    checkFields(intent, ['version']);
+    if (intent.amount !== undefined) {
+      throw new WalletError('evm-unexpected-field', `The step ${action} takes no amount`);
+    }
     return { ...call, amount: 0n };
   }
-  checkFields(intent, ['version', 'amount']);
   const amount = readPositive(intent.amount, 'amount');
   if (amount > EVM_WITHDRAW_ALL) {
     throw new WalletError('evm-invalid-intent', 'amount is above the largest one of the savings contracts');
@@ -185,13 +183,6 @@ function findCall(table: Readonly<Record<string, Steps>>, name: unknown, step: u
 /** The entry of a table, never a property every object has, such as `constructor`. */
 function ownEntry<T>(table: Readonly<Record<string, T>>, key: unknown): T | undefined {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
-}
-
-function checkFields(intent: Readonly<Record<string, unknown>>, own: readonly string[]): void {
-  const known = [...COMMON_FIELDS, ...own];
-  if (Object.keys(intent).some((name) => intent[name] !== undefined && !known.includes(name))) {
-    throw new WalletError('evm-unexpected-field', 'The confirmed step has a field that does not belong to it');
-  }
 }
 
 function readPositive(value: unknown, field: string): bigint {
