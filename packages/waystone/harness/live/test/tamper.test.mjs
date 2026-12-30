@@ -16,7 +16,7 @@ before(async () => {
 
 function signedSpend() {
   const secret = schnorr.utils.randomPrivateKey();
-  const spend = w.waystoneRegtestSpend(w.wayscriptPublicKeyOf(0x01, { secp256k1: schnorr.getPublicKey(secret) }));
+  const spend = w.waystoneRegtestSpend(w.wayscriptPublicKeyOf(0x01, { secp256k1: secret }));
   const leaf = spend.tree.leaves[0];
   const signature = Uint8Array.of(...schnorr.sign(spend.sigHash, secret), w.WAYSTONE_REGTEST_HASH_TYPE);
   const tx = {

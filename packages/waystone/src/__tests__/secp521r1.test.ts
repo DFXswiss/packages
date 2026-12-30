@@ -114,6 +114,15 @@ describe('secp521r1 Schnorr signatures: keys and signing', () => {
     }
   });
 
+  it('checks a signature whose scalar is zero like any other', () => {
+    const secretKey = secp521r1SecretKey(scalar(7n));
+    const message = new Uint8Array(32);
+    const signature = secp521r1Sign(message, secretKey);
+    signature[0] &= ~0x04;
+    signature.fill(0, 66);
+    expect(secp521r1Verify(signature, message, secp521r1PublicKey(secretKey))).toBe(false);
+  });
+
   it('refuses malformed input', () => {
     const secretKey = secp521r1SecretKey(scalar(7n));
     const publicKey = secp521r1PublicKey(secretKey);

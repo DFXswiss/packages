@@ -517,8 +517,8 @@ export function executeWayscript(execution: WayscriptExecution): WayscriptError 
     new Machine(execution).run();
     return undefined;
   } catch (error) {
-    /* istanbul ignore else -- unreachable: nothing in an execution throws another error; one would be a defect */
-    if (error instanceof ScriptFailure) return error.code;
-    throw error;
+    /* istanbul ignore next -- unreachable: nothing in an execution throws another error; one would be a defect */
+    if (!(error instanceof ScriptFailure)) throw error;
+    return error.code;
   }
 }

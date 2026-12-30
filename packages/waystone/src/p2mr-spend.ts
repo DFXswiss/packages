@@ -33,8 +33,9 @@ export type P2mrSpendCheck =
 
 /**
  * Checks the witness of input `inputIndex` of `tx` by the script validation rules of the Waystone draft and, for leaf
- * version 0xc2, of the Wayscript draft; BIP 141 adds that the scriptSig is empty. Every other leaf version succeeds once its Merkle proof does. It never throws
- * for a malformed witness, only for arguments that name no input (`p2mr-invalid-prevouts`, `p2mr-invalid-input-index`).
+ * version 0xc2, of the Wayscript draft; BIP 141 adds that the scriptSig is empty. Every other leaf version succeeds once
+ * its Merkle proof does. It never throws for a malformed witness, only for arguments that name no input
+ * (`p2mr-invalid-prevouts`, `p2mr-invalid-input-index`).
  */
 export function checkP2mrInput(
   tx: RawTx,
