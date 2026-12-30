@@ -665,7 +665,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   // Async, like every EVM function below: whatever building the URL throws (a refused path segment of
-  // `walletSegment`, an amount that cannot be turned into text) rejects instead of throwing while a screen renders,
+  // `walletSegment`, an amount whose conversion to text throws) rejects instead of throwing while a screen renders,
   // as the methods of `WalletApi` do.
   const getAssetValue = useCallback(
     async (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>

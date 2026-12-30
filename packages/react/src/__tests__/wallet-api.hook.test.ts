@@ -805,13 +805,16 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
       () => api.getEvmFees(outside),
       () => api.prepareEvmSend(outside, prepare),
       () => api.submitEvmSend(outside, { prepareId: 'p-1' }),
-      // No path segment here: an amount that cannot be turned into text.
-      () => api.getAssetValue('Polygon:POL', Symbol('amount') as unknown as string, 'chf'),
+      // No path segment here: an amount whose conversion to text throws.
+      () => api.getAssetValue('Polygon:POL', { toString: noText } as unknown as string, 'chf'),
     ];
+    function noText(): never {
+      throw new Error('no text');
+    }
     for (const call of calls) {
       let pending: Promise<unknown> | undefined;
       expect(() => (pending = call())).not.toThrow();
-      await expect(pending).rejects.toThrow(/Path segment leaves wallet-api|Cannot convert a Symbol/);
+      await expect(pending).rejects.toThrow(/Path segment leaves wallet-api|no text/);
     }
     expect(mockFetch).not.toHaveBeenCalled();
   });
