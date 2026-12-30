@@ -60,8 +60,8 @@ containing characters outside `A-Za-z0-9._/-`, infrastructure
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
 `scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
-`scripts/version-commit.mjs`, `scripts/release-ancestry.sh` and `scripts/record-staging-in-develop.sh`, which the
-wallet tests run),
+`scripts/version-commit.mjs`, `scripts/shared-version.mjs`, `scripts/release-ancestry.sh` and
+`scripts/record-staging-in-develop.sh`, which the wallet tests run),
 and any deleted file
 under `packages/` also trigger a full run.
 
@@ -711,7 +711,7 @@ No merge into `staging` or `main` publishes to npm (see "Stable release by hand"
   - `chore: promote ESLint warnings to errors`
 
   This is not just convention: releases are produced with
-  `lerna version --conventional-commits`, so the commit type (`feat`, `fix`, `BREAKING
+  `lerna version --conventional-commits` (through `scripts/shared-version.mjs`), so the commit type (`feat`, `fix`, `BREAKING
 CHANGE`, …) directly determines the version bump. Use `feat!:` or a
   `BREAKING CHANGE:` footer for breaking changes.
 
@@ -759,9 +759,32 @@ This section is the single allowed mention of a private repository in this repos
 ## Versioning & releases — do not hand-bump
 
 Versioning and publishing are done by the publish workflow
-(`.github/workflows/publish.yaml`) using Lerna, and packages are versioned
-independently (`lerna.json`: `"version": "independent"`). Beta releases run
+(`.github/workflows/publish.yaml`) using Lerna. Beta releases run
 automatically; the stable release is started by a person (below).
+
+### Which packages share a version
+
+`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` always carry the same version and are released together.
+`@dfx.swiss/waystone`, `@dfx.swiss/bip322-multisig` and `@dfx.swiss/react-components` each count on their own. Lerna
+knows only one version for all packages or one per package (`lerna.json`: `"version": "independent"`), so
+`scripts/shared-version.mjs` runs Lerna's version command and extends it for the three. Its constant `GROUP` is the one
+definition of these packages (`node scripts/shared-version.mjs group` prints it). Never call `lerna version` directly.
+
+- **What releases the three:** a change in any of them, or in a package one of them depends on (a change in waystone
+  releases wallet, and so all three). A push that touches none of these releases none of them.
+- **The number:** counted from the highest version of the three, with the largest bump any of them needs: a `feat` in
+  react alone after a stable release gives all three the next minor. A number that one of them already has as a tag or
+  on npm, also an unpublished one, is skipped. When npm does not answer, the release fails.
+- **Versions that differ** are brought together by the next beta release, also without a change in one of the three: all
+  get the number after the highest.
+- **Changelog:** at a beta release, a package without a change since its previous version gets the entry "No change in
+  this package", which names the packages that share the version, when the tag of that previous version is in the
+  checkout. Otherwise Lerna's note "Version bump only" stays: for changes the changelog does not list (such as `chore`),
+  at a stable release for the changes of the betas, and without that tag, as in the recount after a stable release whose
+  version `develop` is above.
+- **Guard:** `node scripts/shared-version.mjs check` fails when the manifests of the three, the ranges on them,
+  `package-lock.json` or their tags do not agree. In a release of the three it runs before the version commit, before the
+  push and before the publish, in every other run before the publish.
 
 **Feature PRs must touch source only.** Do **not** manually edit in a feature PR:
 
@@ -784,7 +807,16 @@ nothing. The stable release (graduate to stable versions, sync `main` back to `d
 publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
-release that failed halfway. A dispatch on `develop` re-publishes beta.
+release that failed halfway. A dispatch on `develop` re-publishes beta. Re-running the failed run does the same on both
+branches while the version commit its first attempt pushed is the head of the branch: it goes on from that commit and
+creates no new version. After a newer push to the branch an old run publishes nothing, so it never takes a dist-tag back
+to an older version:
+
+- **Beta:** `node scripts/shared-version.mjs publish-beta` compares the checked-out commit with the head of `develop` on
+  GitHub right before the publish. When they differ, the run ends green with a notice, and the run of the newer commit
+  publishes what is missing. When there is no such run, dispatch on `develop`. While the versions of core, react and
+  wallet differ, the guard fails such a run instead.
+- **Stable:** the push of `main` right before the publish is rejected, and the run fails. Dispatch on `main` instead.
 
 The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
 and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
@@ -793,8 +825,8 @@ branches or none:
 - The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
 - When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
   the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
-  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
-  push to `develop` or a dispatch there.
+  `develop` version and counts on from its newest beta, so no version is counted twice. Core, react and wallet keep one
+  version in both cases. They reach npm with the next push to `develop` or a dispatch there.
 - When `staging` took a newer release from `develop` before the dispatch, the same push also records `staging` as merged
   into `develop`, without a change of content (`scripts/record-staging-in-develop.sh`), so that both keep one merge
   base.
@@ -839,9 +871,11 @@ bash scripts/release-by-hand.sh build main            # or develop for a beta; p
 bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
 ```
 
-`build` first copies both scripts to `$OUT/tools`, because `main` may hold an older state of them; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
-`lerna version --conventional-commits` (graduate on `main`, beta prerelease on `develop`) without
-commit, tag or push, the four Lerna tasks of CI, and `npm pack` for every package whose version changed.
+`build` first copies its scripts to `$OUT/tools`, because `main` may hold an older state of them; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
+`shared-version.mjs` (`stable` on `main`, `beta` on `develop`) without
+commit, tag or push, the four Lerna tasks of CI, the guard of the shared version, and `npm pack` for every package
+whose version changed (core, react and wallet always together). After a `publish` that failed halfway, run `publish`
+again, not `build`: it skips what npm already has, while a new `build` would count past it.
 Check the tarballs in `$OUT` before publishing: no prerelease suffix under `latest`, dependent packages
 point to the new `core`. `publish` checks `SHA256SUMS`, publishes only the tarballs listed there and
 refuses a package it does not know, and logs out at the end.
@@ -880,6 +914,6 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
    version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
 package-lock.json and workspace manifests`), after failing when `npm install` changed
    `package-lock.json`.
-2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
-   compares against older tags and bumps again.
+2. Annotated tags `<package>@<version>` on its merge commit, for core, react and wallet all three or none (the guard
+   refuses a part). Without them the next `lerna version` compares against older tags and bumps again.
 3. For a stable release, `main` gets the state with the next releases `develop -> staging` and `staging -> main`.
