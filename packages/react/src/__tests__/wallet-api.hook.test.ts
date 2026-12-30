@@ -636,7 +636,9 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
       sources: [{ assetId: 'Spark:BTC', networkId: 'Lightning', dfxAssetId: 2, payment: 'lightning' }],
       targets: [{ assetId: 'Bitcoin:BTC', networkId: 'Bitcoin', dfxAssetId: 1, login: 'bitcoin' }],
     };
-    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    // A newer wallet-api names a way to pay this client does not know: that source is left out.
+    const newer = { ...answer, sources: [...answer.sources, { ...answer.sources[0], payment: 'later' }] };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => newer });
     const api = await rootApi('wallet-session');
     await expect(api.getSwapAssets()).resolves.toEqual(answer);
     expectCall(/\/v1\/wallet\/swap\/assets$/, 'GET', '');

@@ -7,6 +7,7 @@ import {
   WalletApiUrl,
   isWalletFeatureDisabled,
   isWalletFeatureEnabled,
+  knownWalletSwapAssets,
   type WalletApiErrorCode,
   type WalletBitcoinDevicePrepareRequest,
   type WalletBitcoinHistoryEntry,
@@ -47,9 +48,26 @@ describe('WalletApi.swapAssets', () => {
     ['empty lists before the first read', { updated: null, sources: [], targets: [] }],
   ])('loads %s without any token', async (_name, answer) => {
     const { api, request } = client(answer);
-    await expect(api.swapAssets()).resolves.toBe(answer);
+    await expect(api.swapAssets()).resolves.toStrictEqual(answer);
     expect(request.mock.calls).toEqual([[{ url: 'wallet/swap/assets', method: 'GET', token: false }]]);
     expect(WalletApiUrl.swapAssets).toBe('wallet/swap/assets');
+  });
+
+  it('names every way to pay and to sign in of wallet-api, and leaves out one a newer wallet-api adds', async () => {
+    // A Record needs every name of the union and refuses any other: the values of wallet-api's `SwapSourceDto` and
+    // `SwapTargetDto`. They would not narrow if the type were any string.
+    const payments: Record<WalletSwapPayment, true> = { bitcoin: true, lightning: true, spark: true, evm: true };
+    const logins: Record<WalletSwapLogin, true> = { bitcoin: true, spark: true, evm: true };
+    const sources = (names: string[]) => names.map((name) => ({ ...source, payment: name as WalletSwapPayment }));
+    const targets = (names: string[]) => names.map((name) => ({ ...target, login: name as WalletSwapLogin }));
+    const known = { updated: null, sources: sources(Object.keys(payments)), targets: targets(Object.keys(logins)) };
+    const newer = {
+      ...known,
+      sources: [...sources(['later', 'toString']), ...known.sources],
+      targets: [...known.targets, ...targets(['later', 'lightning'])],
+    };
+    expect(await client(newer).api.swapAssets()).toStrictEqual(known);
+    expect(knownWalletSwapAssets(newer)).toStrictEqual(known);
   });
 
   it('rejects with the code of a switched-off feature', async () => {

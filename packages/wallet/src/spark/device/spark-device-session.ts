@@ -40,6 +40,7 @@ import { hexToBytes } from '../../util/bytes';
 import { Emitter } from '../../util/emitter';
 import { ParallelLane } from '../../util/parallel-lane';
 import { WalletError } from '../../util/errors';
+import { named, SWAP } from '../../session/bitcoin-send-input';
 import { browserEnvironment, SparkEnvironment, sparkRetryDelay } from '../environment';
 import type { SdkPrepareTransferRequest, SdkUnsignedTransferPackage } from '../sdk-types';
 import type { WalletEnv } from '../../config/environment';
@@ -666,6 +667,11 @@ interface ConfirmedSend {
    * exactly them is signed without a second question.
    */
   swap?: true;
+}
+
+/** Whether wallet-api's `row` pays the swap through DFX the user started (`swap`), or none when they started none. */
+function paysSwap(row: WalletSparkSend, swap: WalletPaymentSwap | undefined): boolean {
+  return (Object.keys(SWAP) as (keyof WalletPaymentSwap)[]).every((name) => row.dfxSwap?.[name] === swap?.[name]);
 }
 
 /** The leaf swap a send names (`swap` of the row), as far as it is an object. */
@@ -1715,7 +1721,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     if (call.cancelled()) throw new SparkSendCancelledError();
 
     // What the user started is kept on this device, so a send taken up again is bound to it, not to wallet-api's row.
-    await this.keepRecord(intent.clientRequestId, request);
+    // Its swap is the one that is posted, not the caller's object, which may change while the record is written.
+    const kept = intent.swap === undefined ? request : { ...request, swap: intent.swap };
+    await this.keepRecord(intent.clientRequestId, kept);
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameRequest = (other: SendCall) => sameRequestId(other.clientRequestId, intent.clientRequestId);
     // A call of the same request id cancelled meanwhile closes its send first.
@@ -2205,7 +2213,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         this.requireSameKeys(keys);
         // Persisted before the package is signed: whatever wallet-api answers or lists later, this payment is never
         // signed again as a new send, only followed. A store that fails here ends the send unsigned.
-        await this.keepRecord(intent.clientRequestId, request, { signedAt: this.now(), sendId: row.id });
+        await this.keepRecord(intent.clientRequestId, kept, { signedAt: this.now(), sendId: row.id });
         // Checked again directly before the signature, after every await above: a package is signed only with the
         // signer of the key ring the user confirmed it for.
         this.requireSameKeys(keys);
@@ -2360,8 +2368,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       throw new WalletError('spark-request-id-invalid', 'The request id of a send must be a UUID');
     }
     const { maxTotalSats } = request;
-    // As given: wallet-api checks it (400 `SwapInvalid`).
-    const swap = request.swap && { ...request.swap };
+    // Its values as they are now: wallet-api checks them (400 `SwapInvalid`).
+    const swap = request.swap && named(request.swap, SWAP);
     if (request.amountFiat !== undefined) {
       if (request.amountSats !== undefined) throw invalid('Give the amount in sats or in fiat, not both');
       if (destination.kind === 'bolt11' && destination.amountSats !== undefined) {
@@ -2387,8 +2395,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * Whether wallet-api's `row` is the send {@link createSend} posts for this intent: its destination, its lookup, and
-   * the amount the request names (sats, or fiat; an invoice or a lookup fixes its own, through the destination).
+   * Whether wallet-api's `row` is the send {@link createSend} posts for this intent: its destination, its swap through
+   * DFX or none, its lookup, and the amount the request names (sats, or fiat; an invoice or a lookup fixes its own,
+   * through the destination).
    */
   private postedAs(
     row: WalletSparkSend,
@@ -2396,7 +2405,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     intent: SendIntent,
     lookupId: string | undefined,
   ): boolean {
-    if (row.destination !== destinationText(destination)) return false;
+    if (row.destination !== destinationText(destination) || !paysSwap(row, intent.swap)) return false;
     if (lookupId !== undefined) return row.lnurl?.lookupId === lookupId;
     // A direct post names no lookup: a send of a lookup is not it, also with the same request id and invoice.
     if (row.lnurl?.lookupId != null) return false;
@@ -2417,7 +2426,9 @@ export class SparkDeviceSession implements SparkWalletSession {
    * (`SparkInvoiceSendOpen` with `sendId`), that send is taken up instead: renewed when it is not signed yet, so it
    * is prepared, checked and confirmed like a new one; refused with {@link SparkSendOpenError} when it is signed. One
    * that reads refused or failed by then no longer holds the invoice: the request is posted again, which counts as one
-   * of the {@link SPARK_SEND_CREATE_ATTEMPTS}.
+   * of the {@link SPARK_SEND_CREATE_ATTEMPTS}. One that pays another swap through DFX, or a swap where this intent pays
+   * none or the other way round, is not taken up (the refusal of wallet-api with its `sendId`): the deposit would keep
+   * the wrong order.
    * For a `call` the user cancelled meanwhile a lost answer is not asked again and another send is not taken up; a
    * send of the invoice that a cancelled call of this session still closes is not taken over: its close is waited for,
    * and the request posted again.
@@ -2490,6 +2501,8 @@ export class SparkDeviceSession implements SparkWalletSession {
           // Closed unsigned since the 409 (a cancelled call ended before this read): it is never prepared again, and the
           // invoice is free, so the request is posted again. (An expired one can be renewed.)
           if (['refused', 'failed'].includes(open.status) && attempt < SPARK_SEND_CREATE_ATTEMPTS) continue;
+          // The send of another swap, or of none, stays as it is: taken up, the deposit would keep the wrong order.
+          if (!paysSwap(open, intent.swap)) throw error;
           // A cancel during the renewal finds the send by `sendId`, so no leaf renewal of it is signed.
           this.worksOn(call, open.id, true);
           // Taken up by a call that is not cancelled: an earlier cancel of the send no longer holds back its signatures.

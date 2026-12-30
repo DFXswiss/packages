@@ -2480,11 +2480,17 @@ export interface WalletAssetRegistry {
 
 // --- Swap through DFX (switch `dfxSwap`) --------------------------------------------------------------------
 
-/** How the wallet pays the deposit of a swap; leave out a source whose value this client does not know. */
-export type WalletSwapPayment = 'bitcoin' | 'lightning' | 'spark' | 'evm';
+const WALLET_SWAP_PAYMENTS = ['bitcoin', 'lightning', 'spark', 'evm'] as const;
+const WALLET_SWAP_LOGINS = ['bitcoin', 'spark', 'evm'] as const;
 
-/** The wallet address the DFX session must be signed in with: DFX pays a swap out to that address. */
-export type WalletSwapLogin = 'bitcoin' | 'spark' | 'evm';
+/** How the wallet pays the deposit of a swap: exactly the values this client knows ({@link knownWalletSwapAssets}). */
+export type WalletSwapPayment = (typeof WALLET_SWAP_PAYMENTS)[number];
+
+/**
+ * The wallet address the DFX session must be signed in with: DFX pays a swap out to that address. Exactly the values
+ * this client knows ({@link knownWalletSwapAssets}).
+ */
+export type WalletSwapLogin = (typeof WALLET_SWAP_LOGINS)[number];
 
 interface WalletSwapAsset {
   /** The id of the asset in `GET /wallet/assets`, e.g. `Bitcoin:BTC`. */
@@ -2496,23 +2502,35 @@ interface WalletSwapAsset {
 }
 
 export interface WalletSwapSource extends WalletSwapAsset {
-  payment: WalletSwapPayment | string;
+  payment: WalletSwapPayment;
 }
 
 export interface WalletSwapTarget extends WalletSwapAsset {
-  login: WalletSwapLogin | string;
+  login: WalletSwapLogin;
 }
 
 /**
  * `GET /wallet/swap/assets` (public): what can be swapped through DFX. A pair is every source with every target of
  * another `assetId`. Both lists are empty while DFX's list was never read or was last read more than 60 minutes ago.
- * 403 `WalletFeatureDisabled` while `dfxSwap` is off.
+ * 403 `WalletFeatureDisabled` while `dfxSwap` is off. `WalletApi` answers it through {@link knownWalletSwapAssets}.
  */
 export interface WalletSwapAssets {
   /** When DFX's asset list was last read, ISO 8601; null before the first read. */
   updated: string | null;
   sources: WalletSwapSource[];
   targets: WalletSwapTarget[];
+}
+
+/**
+ * The answer of `GET /wallet/swap/assets` without the sources and targets whose `payment` or `login` this client does
+ * not know: a newer wallet-api may add one, and an app cannot pay or receive such a swap before it is updated.
+ */
+export function knownWalletSwapAssets(assets: WalletSwapAssets): WalletSwapAssets {
+  return {
+    ...assets,
+    sources: assets.sources.filter(({ payment }) => WALLET_SWAP_PAYMENTS.includes(payment)),
+    targets: assets.targets.filter(({ login }) => WALLET_SWAP_LOGINS.includes(login)),
+  };
 }
 
 // --- Portfolio (switch `portfolioHistory`) ------------------------------------------------------------------

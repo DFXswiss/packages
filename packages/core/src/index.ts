@@ -462,6 +462,7 @@ export {
   enabledWalletNetworks,
   WALLET_NETWORK_IDS,
   normalizeWalletSettings,
+  knownWalletSwapAssets,
   WALLET_DISPLAY_CURRENCIES,
   WALLET_NETWORK_MODES,
   walletApiRefusal,
