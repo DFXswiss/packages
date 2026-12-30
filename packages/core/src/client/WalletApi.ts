@@ -352,7 +352,7 @@ export class WalletApi {
     });
   }
 
-  /** Outdated: a wallet-api with the EVM routes (`evmAccount` and the others) has no JSON-RPC route and answers 404. */
+  /** Outdated: wallet-api has removed its JSON-RPC route and answers 404; `evmAccount` and the others take its place. */
   async evmRpc<T = unknown>(
     chainId: number | string,
     request: WalletEvmRpcRequest | WalletEvmRpcRequest[],

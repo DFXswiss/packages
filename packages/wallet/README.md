@@ -2839,9 +2839,10 @@ try {
 }
 ```
 
-- **Second confirmation.** The user can take longer at the device than the confirmation lives. When it expired
-  (`expiresAt`) or wallet-api refuses it (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the
-  signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: the payment is
+- **Second confirmation.** The user can take longer at the device than the confirmation lives. When wallet-api refuses
+  it (`TransactionConfirmationInvalid`), or the end a gate of its own set on it has passed (`expiresAt`; wallet-api's
+  `confirm/begin` names none, so `WalletApiAuth.transactionConfirmation` sets none), `confirmTransaction` runs once more
+  for the signed payment. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: the payment is
   not on its way (never submitted, or refused) and not released. `confirmAndSubmit` asks again without the device,
   `cancel(prepareId)` gives the payment up. After a lost answer a declined `confirmAndSubmit` is `submit-unknown`
   instead: the payment may have been submitted. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,

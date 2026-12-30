@@ -645,14 +645,15 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     expect(prfOutput).toEqual(new Uint8Array(32));
   });
 
-  it('hands on when the confirmation expires, which the submit keeps from wallet-api', async () => {
-    const { api, flow } = auth();
-    const expiresAt = '2026-11-28T00:01:00.000Z';
-    api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ expiresAt }));
+  it('keeps no end of the confirmation, and the submit keeps one a gate sets from wallet-api', async () => {
+    const { flow } = auth();
+    // wallet-api's `confirm/begin` names no end: the confirmation of the passkey has none.
     const confirmation = await flow.transactionConfirmation('session', PAYMENT, CREDENTIAL);
-    expect(confirmation).toEqual({ challengeId: 'challenge-id', response: assertion.assertion, expiresAt });
+    expect(confirmation).toEqual({ challengeId: 'challenge-id', response: assertion.assertion });
 
-    const { api: submitApi, send, confirm } = setup(async () => confirmation);
+    // A gate that sets an end from its own clock: it stays on this device.
+    const timed = { ...confirmation, expiresAt: '2026-11-28T00:01:00.000Z' };
+    const { api: submitApi, send, confirm } = setup(async () => timed);
     await send.send(PARAMS, confirm);
     expect(submitApi.bitcoinSubmit).toHaveBeenCalledWith(
       'BitcoinRegtest',
@@ -667,7 +668,7 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
 
   it('reads the begin once: the challenge it checked is the one the passkey signs', async () => {
     const { api, ceremonies, flow } = auth();
-    const answer = begin({ kind: 'passkey', expiresAt: '2026-11-28T00:01:00.000Z' });
+    const answer = begin({ kind: 'passkey' });
     api.bitcoinConfirmBegin.mockResolvedValueOnce(once(answer));
     await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
       challengeId: 'challenge-id',

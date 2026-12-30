@@ -653,36 +653,39 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  // Async, like every EVM function below: whatever building the URL throws (a refused path segment of
+  // `walletSegment`, an amount that cannot be turned into text) rejects instead of throwing while a screen renders,
+  // as the methods of `WalletApi` do.
   const getAssetValue = useCallback(
-    (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
+    async (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
       publicCall<WalletAssetValue>({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' }),
     [publicCall],
   );
 
   const getEvmAccount = useCallback(
-    (network: WalletEvmNetworkId) =>
+    async (network: WalletEvmNetworkId) =>
       sessionCall<WalletEvmAccount>({ url: WalletApiUrl.evmAccount(network), method: 'GET' }),
     [sessionCall],
   );
 
   const getEvmTransactions = useCallback(
-    (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
+    async (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
       sessionCall<WalletEvmTransactionPage>({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }),
     [sessionCall],
   );
 
   const getEvmFees = useCallback(
-    (network: WalletEvmNetworkId) => sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
+    async (network: WalletEvmNetworkId) =>
+      sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
     [sessionCall],
   );
 
   const prepareEvmSend = useCallback(
-    (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
+    async (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }),
     [sessionCall],
   );
 
-  // Async, as below: a refused path segment (`walletSegment`) rejects instead of throwing while a screen renders.
   const getEvmPayment = useCallback(
     async (network: WalletEvmNetworkId, prepareId: string) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }),
@@ -705,7 +708,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const submitEvmSend = useCallback(
-    (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
+    async (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }),
     [sessionCall],
   );
