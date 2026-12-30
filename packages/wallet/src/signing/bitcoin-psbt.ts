@@ -441,7 +441,7 @@ export function signedBitcoinPsbtFault(
 }
 
 /** A DER signature with the SIGHASH_ALL byte, low S, valid for `digest` and `publicKey`. */
-function validSignature(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
+export function validSignature(signature: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
   if (signature.length < 9 || signature[signature.length - 1] !== SigHash.ALL) return false;
   try {
     const compact = secp256k1.Signature.fromDER(signature.subarray(0, -1)).toCompactRawBytes();
@@ -503,7 +503,7 @@ export function rawTransactionTxid(hex: string): string | undefined {
  * internal byte order BIP-370 specifies, so it would sign another outpoint than a conforming builder names, and it
  * cannot write a signed version 2 transaction as version 0.
  */
-function parsePsbt(psbt: string | Uint8Array): Transaction {
+export function parsePsbt(psbt: string | Uint8Array): Transaction {
   let bytes: Uint8Array;
   let tx: Transaction;
   try {
@@ -783,7 +783,7 @@ function ownOutputs(keys: BitcoinAccountKeys, tx: Transaction, scan?: number): (
  * `txid` is in display (big-endian) order. Used on the raw PSBT by {@link checkPreviousOutputs} and on the decoded one
  * by {@link ownInputs}.
  */
-function provenAmount(
+export function provenAmount(
   i: number,
   txid: Uint8Array,
   vout: number,
@@ -963,7 +963,7 @@ export function proveReplacedBitcoinPayment(
   };
 }
 
-function nonEmpty(value: { length: number } | undefined): boolean {
+export function nonEmpty(value: { length: number } | undefined): boolean {
   return (value?.length ?? 0) > 0;
 }
 
@@ -1037,7 +1037,7 @@ function summarize(
  * The address of output `i`, or `undefined` if its script has none. `getOutputAddress` throws for a script of a known
  * type with an invalid content (e.g. a taproot key that is not on the curve), which has no address either.
  */
-function outputAddress(tx: Transaction, i: number, network: BTC_NETWORK): string | undefined {
+export function outputAddress(tx: Transaction, i: number, network: BTC_NETWORK): string | undefined {
   try {
     return tx.getOutputAddress(i, network);
   } catch {
