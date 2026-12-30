@@ -7,6 +7,7 @@ import { signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { ACCOUNT, NOW, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
 import { reachable } from './helpers/reachable';
+import { spoil } from './helpers/spoil';
 import { watched } from './helpers/watched';
 
 // Three rules of `BitcoinSend`, for every public method:
@@ -246,8 +247,10 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
               expect([where, asked.mock.calls]).toEqual([where, []]);
             }
           }
-          // Released once, by the caller, and said so only when wallet-api confirmed it.
-          expect([where, context.released()]).toEqual([where, act === 'end' ? [] : [ID]]);
+          // Released once, by the caller or by a gate that is ended, and said so only when wallet-api confirmed it.
+          const freed =
+            act !== 'end' || (name === 'transactionConfirmation' && (before === 'nothing' || before === 'refused'));
+          expect([where, context.released()]).toEqual([where, freed ? [ID] : []]);
           if (act !== 'cancel') expect([where, error?.message]).toEqual([where, expect.not.stringMatching(/released/)]);
         }
         expect(reads).toEqual(expect.arrayContaining(method.reads));
@@ -255,25 +258,6 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
     }
   });
 });
-
-/** Changes every field of what the caller's code was given, down to the last one it may change. */
-function spoil(given: unknown, prepareId: string): void {
-  if (typeof given !== 'object' || given === null || given instanceof Uint8Array) return;
-  for (const [name, value] of Object.entries(given)) {
-    spoil(value, prepareId);
-    try {
-      (given as Record<string, unknown>)[name] = name === 'prepareId' ? prepareId : typeof value === 'number' ? 1 : 'x';
-    } catch {
-      // Frozen.
-    }
-  }
-  try {
-    if (Array.isArray(given)) given.length = 0;
-    else (given as Record<string, unknown>).prepareId = prepareId;
-  } catch {
-    // Frozen.
-  }
-}
 
 describe.each(['keys', 'signer'] as const)('B. what the code of the caller changes, with the %s', (signing) => {
   const IDS: [name: string, id: string][] = [

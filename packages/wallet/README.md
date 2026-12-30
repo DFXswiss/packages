@@ -1999,6 +1999,14 @@ Three rules hold for every public method that prepares, confirms, signs or submi
   `prepare-changed` below, which can only refuse.
 - A payment has one owner, the call that has it. Only the owner submits and releases it; a call that lost it does neither.
 
+The flows ask for each step through the public method of the instance (`prepare`, `prepareCancel`, `prepareSpeedUp`,
+`fees`, `transactionConfirmation`, `sign`, `signAsync`, `submit`, `cancel`), so an app that replaces one
+(`send.submit = …`) sees their calls too. What the replaced method answers or throws is what the flow goes on with. When it
+calls the package's own method before it answers, at once or later, with the object it got or a copy, that is still the
+step of this flow: after an `end()` or a `cancel()` it does nothing, and it submits only the payment that was confirmed. A
+replaced `submit` that answers without calling the package's one leaves the outcome open: later calls for the payment are
+`submit-unknown`.
+
 `end()` ends every such call that has not started its submit, `prepare()`, `transactionConfirmation()` and `signAsync()`
 included, and releases what the call had prepared or asked to confirm. The signed transaction lives in the call alone: once
 that is over, ended or given up, the instance holds nothing of it, only whether and how the payment was submitted.
