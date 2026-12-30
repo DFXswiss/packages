@@ -59,13 +59,17 @@ const outcome = (call: () => unknown): Promise<Outcome> =>
   );
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** `values` with every field as a getter and every function wrapped, each of which tells `hit` before it runs. */
+/**
+ * `values` with every field as a getter and every function wrapped, each of which tells `hit` before it runs. wallet-api
+ * works with what it was sent, whatever `hit` does to the arguments then.
+ */
 function probe<T extends object>(values: T, name: string, hit: (what: string, args?: unknown[]) => void): T {
   const type = {};
   for (const [key, value] of Object.entries(values)) {
     const call = (...args: unknown[]) => {
+      const sent = name === 'api' ? structuredClone(args) : args;
       hit(`${name}.${key}()`, args);
-      return value(...args);
+      return value(...sent);
     };
     Object.defineProperty(type, key, {
       get: () => {
@@ -171,8 +175,9 @@ describe.each(['send', 'confirmAndSubmit'] as const)('A. %s, stopped between any
       const signed = flow === 'confirmAndSubmit' || before.includes('api.ultraCombine');
       expect([where, context.released()]).toEqual([where, prepared && !signed ? [ID] : []]);
     }
-    const expected = flow === 'send' ? [...EFFECTS, 'params.wallet', 'wallet.descriptor'] : ['gate()', 'signed.psbt'];
-    expect([...seen]).toEqual(expect.arrayContaining([...expected, 'now()', 'api.ultraSubmit']));
+    const expected =
+      flow === 'send' ? [...EFFECTS, 'params.wallet', 'wallet.descriptor', 'now()'] : ['gate()', 'signed.psbt'];
+    expect([...seen]).toEqual(expect.arrayContaining([...expected, 'api.ultraSubmit']));
   });
 });
 

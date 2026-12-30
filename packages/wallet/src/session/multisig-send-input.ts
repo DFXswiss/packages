@@ -91,9 +91,9 @@ export function multisigPrepareAnswer(answer: WalletUltraPrepare): WalletUltraPr
   return answered(answer, PREPARE);
 }
 
-/** The answer to a combine, each field read once. */
+/** The answer to a combine, each field and each count read once. */
 export function combineAnswer(answer: WalletUltraCombineResponse): WalletUltraCombineResponse {
-  return answered(answer, COMBINED);
+  return detached(answered(answer, COMBINED));
 }
 
 /** A prepared payment and its signed PSBT as a caller hands them back, which nothing outside can change. */
