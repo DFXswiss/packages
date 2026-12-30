@@ -44,11 +44,16 @@ export interface EvmTransactionSummary {
   /** `native-transfer`, `cancel` or the name of the contract call, e.g. `erc20-transfer`. */
   call: string;
   from: EvmAddress;
+  /** The sender itself for a cancel and for every step of an exchange or of savings. */
   recipient: EvmAddress;
-  /** Base units of the token, or wei for a native transfer. */
+  /** Base units of the token, or wei for a native transfer; zero for `refresh` and `claim`, which name no amount. */
   amount: bigint;
-  /** The pinned token that is paid; absent for the native coin. */
+  /** The pinned token `amount` is in; absent for the native coin and for `refresh` and `claim`. */
   token?: Readonly<EvmToken>;
+  /** Only for an approval: the contract that may take `amount` of `token`. */
+  spender?: EvmAddress;
+  /** Only for `invest` (in FPS) and `redeem` (in ZCHF): the contract refuses to give less. */
+  minimum?: bigint;
   /** To keep with the signed transaction: a later speed-up or cancel names it as `replacedNonce`. */
   nonce: bigint;
   gasLimit: bigint;
@@ -120,7 +125,11 @@ export function checkEvmTransactionWith(
     signingHash: `0x${bytesToHex(evmSigningHash(transaction))}`,
   };
   if (transaction.type === 'eip1559') summary.maxPriorityFeePerGas = transaction.maxPriorityFeePerGas;
-  if (intent.contract) summary.token = findEvmToken(intent.network.chainId, intent.contract);
+  const counted = intent.token ?? intent.contract;
+  const token = counted && findEvmToken(intent.network.chainId, counted);
+  if (token) summary.token = token;
+  if (intent.spender) summary.spender = intent.spender;
+  if (intent.minimum !== undefined) summary.minimum = intent.minimum;
   return { intent, transaction, summary: Object.freeze(summary) };
 }
 
