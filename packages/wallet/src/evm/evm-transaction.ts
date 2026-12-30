@@ -51,8 +51,10 @@ export function evmTransactionHash(raw: Uint8Array): Uint8Array {
 }
 
 /**
- * The address whose key signed a serialized type 2 or EIP-155 transaction, recovered from the bytes alone. Refuses
- * (`invalid-evm-transaction`, `invalid-rlp`) what is not canonical and a signature with a high s.
+ * The address whose key signed the bytes of a type 2 or EIP-155 transaction, recovered from these bytes alone. Refuses
+ * (`invalid-rlp`, `invalid-evm-transaction`) an encoding that is not canonical RLP, another number of fields, and a
+ * signature that is not canonical or has a high s. It does not look into the unsigned fields: that they form a valid
+ * transaction is known from `checkEvmTransactionWith` and the serialization here, not from this function.
  */
 export function recoverEvmSender(raw: Uint8Array): EvmAddress {
   const isTyped = raw[0] === EIP1559_TYPE;

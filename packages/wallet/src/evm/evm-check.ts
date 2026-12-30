@@ -2,7 +2,7 @@ import type { EvmAddress } from '../derivation/evm-keys';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { checkEvmCall, checkPayment, EVM_CALLS, EvmCall } from './evm-calls';
-import { parseCallData, parseEvmAddress, parseQuantity, UINT64_LIMIT } from './evm-fields';
+import { parseCallData, parseEvmAddress, parseQuantity, NONCE_LIMIT } from './evm-fields';
 import { CheckedEvmIntent, EvmIntent, readEvmIntent } from './evm-intent';
 import { EvmNetwork, EvmToken, EvmTransactionType, findEvmToken } from './evm-networks';
 import { evmSigningHash, EvmTransactionFields } from './evm-transaction';
@@ -143,7 +143,7 @@ function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvm
   }
   const common = {
     chainId,
-    nonce: parseQuantity(prepared.nonce, 'nonce', UINT64_LIMIT),
+    nonce: parseQuantity(prepared.nonce, 'nonce', NONCE_LIMIT),
     gasLimit: parseQuantity(prepared.gasLimit, 'gasLimit'),
     to: parseEvmAddress(prepared.to, 'to'),
     value: parseQuantity(prepared.value, 'value'),
@@ -171,7 +171,7 @@ function readPrepared(given: PreparedEvmTransaction, intent: Readonly<CheckedEvm
 function readType(prepared: Record<string, unknown>, network: Readonly<EvmNetwork>) {
   const { type } = prepared;
   if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(TYPES, type)) {
-    throw new WalletError('evm-unsupported-type', `Unsupported transaction type: ${String(type)}`);
+    throw new WalletError('evm-unsupported-type', 'The transaction type is neither 0x0 nor 0x2');
   }
   const known = TYPES[type];
   if (!network.transactionTypes.includes(known.type)) {

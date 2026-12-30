@@ -35,7 +35,7 @@ export function signEvmTransaction(keys: KeyRing, request: EvmSignRequest): Sign
     throw new WalletError('evm-wrong-sender', `${from} is not EVM account ${index} of this wallet`);
   }
   const raw = withPrivateKey(keys, { family: 'evm', index }, (privateKey) => signEvmFields(transaction, privateKey));
-  /* istanbul ignore next -- unreachable while signing and recovery agree: guards against a faulty signature leaving */
+  // The bytes leave only when their own signature names the confirmed sender: a guard against a faulty key or signature.
   if (recoverEvmSender(raw) !== from) throw new WalletError('evm-signature-invalid', 'The signature is wrong');
   return { rawTransaction: `0x${bytesToHex(raw)}`, hash: `0x${bytesToHex(evmTransactionHash(raw))}`, from };
 }

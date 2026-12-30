@@ -2,9 +2,16 @@ import { EvmAddress, toChecksumAddress } from '../derivation/evm-keys';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
-/** Exclusive bounds of the integers of a transaction. */
-export const UINT64_LIMIT = 1n << 64n;
+/** Exclusive bounds of the integers of a transaction. The nonce 2^64-1 itself is invalid (EIP-2681). */
+export const NONCE_LIMIT = (1n << 64n) - 1n;
 export const UINT256_LIMIT = 1n << 256n;
+
+/**
+ * The longest call data that is decoded at all, checked before the text is searched or copied: a selector and 32
+ * argument words. The longest allowed call has 2 words; the rest is room for later entries of `EVM_CALLS`, each of
+ * which still fixes its exact length.
+ */
+export const MAX_CALL_DATA_BYTES = 4 + 32 * 32;
 
 /** Decimal digits of the largest 256-bit integer: a longer text is refused before it is parsed. */
 const UINT256_DIGITS = 78;
@@ -47,8 +54,11 @@ export function parseEvmAddress(value: unknown, field: string): EvmAddress {
   return address;
 }
 
-/** Call data: `0x` and lower-case hex digits of whole bytes. */
+/** Call data: `0x` and lower-case hex digits of whole bytes, at most `MAX_CALL_DATA_BYTES`. */
 export function parseCallData(value: unknown): Uint8Array {
+  if (typeof value === 'string' && value.length > 2 + 2 * MAX_CALL_DATA_BYTES) {
+    throw new WalletError('evm-invalid-call-data', `data is longer than ${MAX_CALL_DATA_BYTES} bytes`);
+  }
   if (typeof value !== 'string' || !/^0x(?:[0-9a-f]{2})*$/.test(value)) {
     throw new WalletError('evm-invalid-call-data', 'data is not 0x-prefixed lower-case hex');
   }
