@@ -225,7 +225,7 @@ export const WalletApiUrl = {
   // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
   waystoneRegtestPrepare: 'wallet/waystone/regtest/prepare',
   waystoneRegtestVerify: 'wallet/waystone/regtest/verify',
-  // The live Waystone regtest path (`waystoneRegtest`): disposable demo keys, coins of wallet-api's isolated regtest node.
+  // The live Waystone path (`waystoneRegtest`): coins of the DFX test network, which have no value.
   waystoneLiveAddress: 'wallet/waystone/regtest/live/address',
   waystoneLiveFaucet: 'wallet/waystone/regtest/live/faucet',
   waystoneLiveAccount: 'wallet/waystone/regtest/live/account',
@@ -476,15 +476,21 @@ export type WalletApiErrorCode =
   | 'NetworkModeRequiresExpertMode'
   | 'SettingsEmpty'
   | 'WalletSettingsRateLimited'
-  // The Waystone regtest experiment (`waystoneRegtest`): 400 for a public key that is no BIP-340 x-only key or a
+  // The Waystone regtest experiment (`waystoneRegtest`): 400 for a public key that is no valid Wayscript key or a
   // malformed verify request, 429 for the per-account budget, 403 where the environment serves no `BitcoinRegtest`.
   | 'WaystonePublicKeyInvalid'
   | 'WaystoneRequestInvalid'
   | 'WaystoneRateLimited'
   | 'WaystoneRegtestUnavailable'
   // The live Waystone regtest path (`waystoneRegtest`, `/wallet/waystone/regtest/live/*`).
+  // 503: the node does not answer or follows other rules, or the request does not name the rules generation of wallet-api.
   | 'WaystoneNodeUnavailable'
   | 'WaystoneAddressMismatch'
+  // 400: a key type of an earlier rules generation.
+  | 'WaystoneKeyTypeRetired'
+  // The shared mode: 400 for a registration without `stableAddress: true`, 409 for another stable address of the account.
+  | 'WaystoneStableAddressRequired'
+  | 'WaystoneStableAddressLocked'
   // 409: faucet, prepare or submit before the address is registered.
   | 'WaystoneAddressMissing'
   // 400: an amount that is no whole number of sats or below the smallest payment.
@@ -495,6 +501,8 @@ export type WalletApiErrorCode =
   | 'WaystoneInsufficientFunds'
   | 'WaystonePrepareExpired'
   | 'WaystonePrepareUsed'
+  // 409: a prepare of an earlier rules generation.
+  | 'WaystonePrepareStale'
   // 404: a submit of a prepare wallet-api does not know (or no longer keeps).
   | 'WaystonePrepareNotFound'
   | 'WaystoneTransactionMismatch'
@@ -1064,15 +1072,15 @@ export function walletSettingsBody(update: WalletSettingsUpdate): Partial<Wallet
 // --- Waystone regtest experiment (switch `waystoneRegtest`) -----------------------------------------------------
 
 /**
- * `POST /wallet/waystone/regtest/prepare` (bearer): the x-only BIP-340 public key (64 lower-case hex characters) of a
- * disposable key the device made for this one run. It is never derived from the wallet seed. 400
- * `WaystonePublicKeyInvalid`.
+ * `POST /wallet/waystone/regtest/prepare` (bearer): the whole Wayscript public key (lower-case hex, key type byte
+ * first; 66 characters for secp256k1, `01` and the x-only key) of a disposable key the device made for this one run. It
+ * is never derived from the wallet seed. 400 `WaystonePublicKeyInvalid`.
  */
 export interface WalletWaystonePrepareRequest {
   publicKey: string;
 }
 
-/** One leaf of the P2MR script tree (BIP-360): leaf version 192 (0xc0) only, all hex. */
+/** One leaf of the P2MR script tree: leaf version 194 (0xc2, Wayscript), all hex. */
 export interface WalletWaystoneLeaf {
   leafVersion: number;
   script: string;
@@ -1086,7 +1094,7 @@ export interface WalletWaystonePrevout {
   scriptPubKey: string;
 }
 
-/** A part of the Waystone proposal the experiment does not implement, with the reason in plain words. */
+/** A part of the Waystone drafts the experiment does not implement, with the reason in plain words. */
 export interface WalletWaystoneUnsupported {
   part: string;
   reason: string;
@@ -1099,10 +1107,13 @@ export interface WalletWaystoneUnsupported {
  * `BitcoinRegtest`; 429 `WaystoneRateLimited` (with `Retry-After`); never cached.
  */
 export interface WalletWaystonePrepare {
+  /** 3 for the published BIP drafts; absent from a wallet-api of an earlier rules generation. */
+  rulesVersion?: number;
   network: 'regtest';
   blockchain: 'BitcoinRegtest';
   broadcast: false;
-  sources: { bip360: { version: string; commit: string } };
+  /** The drafts wallet-api follows, by name, each pinned to a commit. */
+  sources: Record<string, { repository?: string; commit: string; file?: string; version?: string }>;
   output: { merkleRoot: string; scriptPubKey: string; address: string };
   leaves: WalletWaystoneLeaf[];
   spend: {
@@ -1118,7 +1129,7 @@ export interface WalletWaystonePrepare {
 
 /**
  * `POST /wallet/waystone/regtest/verify` (bearer): a transaction, one prevout per input, and the witness of
- * `inputIndex`, which wallet-api checks by BIP-360 "Script Validation" with its own implementation. 400
+ * `inputIndex`, which wallet-api checks by the Waystone drafts with its own implementation. 400
  * `WaystoneRequestInvalid`.
  */
 export interface WalletWaystoneVerifyRequest {
@@ -1139,24 +1150,29 @@ export interface WalletWaystoneVerify {
 // --- Live Waystone regtest path (switch `waystoneRegtest`) -------------------------------------------------------
 
 /**
- * The key types of the Waystone leaf (leaf version 0xc2): the experimental demo keys `secp521r1` (prefix 0xa1) and
- * `secp256k1+secp521r1` (0xa3), and `secp256k1+secp521r1+shrincs` (0xa7), the one key type of the DFX test network v2
- * (`WaystoneTripleWallet` of `@dfx.swiss/wallet`; its `publicKey` is the 146-byte secp256k1 || secp521r1 || SHRINCS key).
+ * Every answer of this path carries `rulesVersion`: 3 for the published Waystone BIP drafts ("DFX test network v3"). A
+ * wallet-api of an earlier generation sends none, and a client that signs by the drafts must treat Waystone as not
+ * available then. The drafts are not active on Bitcoin, and the coins of the test network have no value.
+ *
+ * The key types: `secp256k1+secp521r1+shrincs` (Wayscript key type 0x43) is the only one a registration takes. The other
+ * two belong to earlier generations and only name history.
  */
 export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1' | 'secp256k1+secp521r1+shrincs';
 
 /**
- * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address of a disposable demo key
- * (`publicKey`, lower-case hex of the key data without prefix byte) for the account. wallet-api recomputes the address
- * from key type and key and answers 400 `WaystoneAddressMismatch` when it differs.
+ * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address for the account.
+ * `publicKey` is the whole Wayscript public key, 147 bytes in lower-case hex that begin with `43`. wallet-api recomputes
+ * the address from it and answers 400 `WaystoneAddressMismatch` when it differs, 400 `WaystoneKeyTypeRetired` for a key
+ * type of an earlier generation and 503 `WaystoneNodeUnavailable` for another `rulesVersion`.
  */
 export interface WalletWaystoneLiveAddressRequest {
+  rulesVersion: 3;
   keyType: WalletWaystoneKeyType;
   publicKey: string;
   address: string;
   /**
-   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneSharedWallet` of
-   * `@dfx.swiss/wallet`); absent or `false` registers as before and never creates a welcome grant. With `true`
+   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneTripleWallet` of
+   * `@dfx.swiss/wallet`), which that network requires; without it no welcome grant is created. With `true`
    * wallet-api may create the account's once-only welcome grant (`welcomeGrant`); a failing condition of the grant
    * never fails the registration.
    */
@@ -1181,10 +1197,15 @@ export interface WalletWaystoneWelcomeGrant {
   confirmations: number | null;
   /** Why it `failed`, or why it waits. */
   reason: string | null;
+  /** `true` for a grant that was not paid to the current address, so one of an earlier rules generation: history only. */
+  retired?: boolean;
+  /** The rules generation of the grant (2 or 3). */
+  rulesVersion?: number;
 }
 
 /** Answer of `POST /wallet/waystone/regtest/live/address`: the registered address and its scriptPubKey (hex). */
 export interface WalletWaystoneLiveAddress {
+  rulesVersion?: number;
   address: string;
   scriptPubKey: string;
   keyType: WalletWaystoneKeyType;
@@ -1197,6 +1218,7 @@ export interface WalletWaystoneLiveAddress {
  * node paid and mined it. 409 without a registered address, 429 `WaystoneFaucetLimited` (with `Retry-After`).
  */
 export interface WalletWaystoneLiveFaucet {
+  rulesVersion?: number;
   requestId: string;
   status: 'queued';
 }
@@ -1220,6 +1242,8 @@ export interface WalletWaystoneLiveFaucetEntry {
   reason: string | null;
   /** ISO 8601. */
   createdAt: string;
+  /** The rules generation of the entry (2 or 3); one of an earlier generation is history, its chain has ended. */
+  rulesVersion?: number;
 }
 
 /** One submitted payment and what wallet-api's node did with it. */
@@ -1233,13 +1257,17 @@ export interface WalletWaystoneLivePayment {
   reason: string | null;
   /** ISO 8601. */
   createdAt: string;
+  /** The rules generation of the entry (2 or 3); one of an earlier generation is history, its chain has ended. */
+  rulesVersion?: number;
 }
 
 /**
- * `GET /wallet/waystone/regtest/live/account` (bearer): the registered address (null before `address`), its coins on wallet-api's regtest node, the faucet budget and the payments. `node`
- * is `unavailable` while the node does not answer; never cached.
+ * `GET /wallet/waystone/regtest/live/account` (bearer): the registered address (null before `address`, also for
+ * an address of an earlier rules generation), its coins on wallet-api's regtest node, the faucet budget and the
+ * payments. `node` is `unavailable` while the node does not answer; never cached.
  */
 export interface WalletWaystoneLiveAccount {
+  rulesVersion?: number;
   address: string | null;
   keyType: WalletWaystoneKeyType | null;
   balanceSats: number;
@@ -1260,9 +1288,11 @@ export interface WalletWaystoneLiveAccount {
 
 /**
  * `POST /wallet/waystone/regtest/live/prepare` (bearer): a payment from the registered address. 400
- * `WaystoneDestinationInvalid` (not a regtest P2MR address), 409 `WaystoneUtxoLocked`, 422 `WaystoneInsufficientFunds`.
+ * `WaystoneDestinationInvalid` (not a regtest P2MR address), 409 `WaystoneUtxoLocked`, 422 `WaystoneInsufficientFunds`,
+ * 503 `WaystoneNodeUnavailable` for another `rulesVersion`.
  */
 export interface WalletWaystoneLivePrepareRequest {
+  rulesVersion: 3;
   destination: string;
   amountSats: number;
 }
@@ -1276,10 +1306,10 @@ export interface WalletWaystoneLiveInput {
 
 /**
  * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
- * each input reveals, hash type 1 (SIGHASH_ALL) and `keyVersion` (the key type's prefix byte) of the signature message,
- * the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ * each input reveals, hash type 1 (SIGHASH_ALL), `keyVersion` (the key type byte of the public key, 0x43), the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
  */
 export interface WalletWaystoneLivePrepare {
+  rulesVersion?: number;
   prepareId: string;
   unsignedTx: string;
   prevouts: WalletWaystonePrevout[];
@@ -1287,10 +1317,9 @@ export interface WalletWaystoneLivePrepare {
   hashType: 1;
   keyVersion: number;
   /**
-   * The fee in sats, which depends on the key type: 1000 for the keys `secp521r1` and `secp256k1+secp521r1` (0xa1 and
-   * 0xa3); for `secp256k1+secp521r1+shrincs` (0xa7) the exact signed vsize at 1 sat/vB with the change output counted,
-   * at least 1000 (for example 1670 for one input and 12685 for eight). The wallet signs only a fee within the bound of
-   * its key type, which the unsigned transaction must pay exactly.
+   * The fee in sats: the exact signed vsize at 1 sat/vB with the change output counted, at least 1000 (for example 1670
+   * for one input and 12685 for eight). The wallet signs only a fee within its own bound, which the unsigned transaction
+   * must pay exactly.
    */
   feeSats: number;
   changeSats: number;
@@ -1299,7 +1328,7 @@ export interface WalletWaystoneLivePrepare {
 
 /**
  * `POST /wallet/waystone/regtest/live/submit` (bearer): the signed transaction (hex) of a prepare. 410
- * `WaystonePrepareExpired`, 409 `WaystonePrepareUsed`, 400 `WaystoneTransactionMismatch` (not the prepared
+ * `WaystonePrepareExpired`, 409 `WaystonePrepareUsed` and `WaystonePrepareStale`, 400 `WaystoneTransactionMismatch` (not the prepared
  * transaction) and `WaystoneWitnessInvalid` (wallet-api's own check refused a witness), 503 `WaystoneNodeUnavailable`.
  */
 export interface WalletWaystoneLiveSubmitRequest {
@@ -1319,6 +1348,7 @@ export interface WalletWaystoneLiveSubmitRequest {
 
 /** Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node. */
 export interface WalletWaystoneLiveSubmit {
+  rulesVersion?: number;
   paymentId: string;
   txid: string;
   status: 'queued';

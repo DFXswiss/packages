@@ -812,14 +812,14 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
   }
 
-  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  /** wallet-api's own check of one P2MR witness by the Waystone drafts; it stores and sends nothing. */
   async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
   }
 
   /**
-   * Registers the device's P2MR address on the live regtest path: of a disposable demo key, or with `stableAddress: true`
-   * the wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   * Registers the device's P2MR address on the live regtest path: of a disposable key, or with `stableAddress: true` the
+   * wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
    */
   async waystoneLiveAddress(
     request: WalletWaystoneLiveAddressRequest,

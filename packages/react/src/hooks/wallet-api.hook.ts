@@ -351,9 +351,9 @@ export interface WalletApiInterface {
   saveWalletSettings: (update: WalletSettingsUpdate) => Promise<WalletSettings>;
   /** The P2MR output and unsigned synthetic spend of the regtest Waystone experiment (switch `waystoneRegtest`). */
   waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
-  /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
+  /** wallet-api's own check, by the Waystone drafts, of one P2MR witness of the regtest Waystone experiment. */
   waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
-  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path. */
+  /** Registers the device's P2MR address on the live Waystone regtest path. */
   waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAddress>;
   /** Asks wallet-api's regtest faucet for coins to the registered address; answers the queued request. */
   waystoneLiveFaucet: () => Promise<WalletWaystoneLiveFaucet>;
