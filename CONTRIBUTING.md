@@ -494,7 +494,7 @@ under "Coverage gate".
 
 ### Reviews
 
-A pull request gets Review 1 and then Review 2. What Ready and a merge need of them is defined by A38
+A pull request into `develop` gets Review 1 and then Review 2. What Ready and a merge need of them is defined by A38
 ([Which reviews Ready and a merge need](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#which-reviews-ready-and-a-merge-need)).
 This section is the one place of this repository on that question; every other text refers to it. Local facts:
 
