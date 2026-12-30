@@ -216,8 +216,8 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
    * One payment from prepare to submit. `confirm` shows the prepared payment (recipient, amount, fee, change); anything but
    * `true` declines it (`send-cancelled`). Then the gate (`confirmTransaction`) runs, once and before any key signs.
    *
-   * `signers` answers one signer after the other. Each is asked for its key of the wallet, `beforeSign` is awaited, the
-   * device registers the wallet when it does not hold it, wallet-api is asked whether the payment can still be sent
+   * `signers` answers one signer after the other. Each is asked for its key of the wallet, the device registers the wallet
+   * when it does not hold it, `beforeSign` is awaited, wallet-api is asked whether the payment can still be sent
    * (`prepare-expired` with its refusal as `cause` when it can not), the payment is checked against its review
    * (`prepare-changed`), and then it signs, however long the review was open. A signer that is no key of the wallet, or the one that
    * signed already, is asked for nothing and `signers` is asked again. Any other failure of a signer ends the send before
