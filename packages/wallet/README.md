@@ -2799,7 +2799,7 @@ What each device does:
 | -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                   |
+| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                    |
 
 Only BIP-84 P2WPKH accounts so far, and the BitBox02 as a key of a multisig wallet (next section); taproot (BIP-86),
 nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other wallet policies that need registration.
@@ -2809,14 +2809,14 @@ nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other walle
 A 2-of-3 native segwit multisig, `wsh(sortedmulti(2,…))`, of three BitBox02, or of two and the key of the open wallet.
 No key of DFX is in it, and wallet-api holds public data only.
 
-| Export                                             | What it does                                                                                                           |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `MultisigWallet`                                   | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes |
-| `KeyRing.bitcoinMultisigAccount()`                 | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)    |
-| `KeyRingMultisigSigner`, `signMultisigKeyProof`    | sign a payment and wallet-api's proof request with that key                                                            |
-| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                |
-| `MultisigSend`                                     | a payment from prepare to submit with two signers in turn                                                              |
-| `walletReceiveAddress`                             | the address to show, checked as for every wallet                                                                       |
+| Export                                           | What it does                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `MultisigWallet`                                 | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes   |
+| `KeyRing.bitcoinMultisigAccount()`               | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)      |
+| `KeyRingMultisigSigner`, `signMultisigKeyProof`  | sign a payment and wallet-api's proof request with that key                                                              |
+| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                  |
+| `MultisigSend`                                   | a payment from prepare to submit with two signers in turn                                                                |
+| `walletReceiveAddress`                           | the address to show, checked as for every wallet                                                                         |
 
 ```typescript
 import { KeyRingMultisigSigner, MultisigSend, MultisigWallet, signMultisigKeyProof } from '@dfx.swiss/wallet';
@@ -2830,9 +2830,7 @@ const wallet = MultisigWallet.create([walletKey, deviceKey, otherDeviceKey], 'ma
 await device.register(wallet); // the user confirms the three keys on each device
 
 // Prove to wallet-api that the keys are the user's, and register the wallet.
-const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', {
-  descriptor: wallet.descriptor,
-});
+const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', { descriptor: wallet.descriptor });
 const proofs = [signMultisigKeyProof(keyRing, wallet, message), await device.signKeyProof(wallet, message)];
 await api.wallet.ultraRegisterDescriptor('Bitcoin', { descriptor: wallet.descriptor, challengeId, proofs });
 
