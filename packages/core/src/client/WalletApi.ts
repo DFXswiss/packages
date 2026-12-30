@@ -120,6 +120,14 @@ import {
   WalletSparkCreateSendRequest,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
+  WalletOpenCryptoPayCreateRequest,
+  WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverRequest,
+  WalletOpenCryptoPaySelectRequest,
+  WalletOpenCryptoPaySubmitRequest,
+  WalletOpenCryptoPaySubmitResponse,
   WalletSparkIdentityChallenge,
   WalletSparkIdentityChallengeRequest,
   WalletSparkLightningAddress,
@@ -1040,6 +1048,77 @@ export class WalletApi {
   /** Looks the target of the lookup `id` up again with the amount the user saw (its quote or invoice ran out). */
   async lnurlRenewLookup(id: string, token?: string): Promise<WalletLnurlLookup> {
     return this.sessionCall({ url: WalletApiUrl.lnurlLookupRenew(id), method: 'POST' }, token);
+  }
+
+  // --- Paying an OpenCryptoPay link (bearer; 403 `WalletFeatureDisabled` while `openCryptoPay` is off) -----------
+
+  /** Starts a payment of a scanned link; the sync service of wallet-api asks for its offer (`resolving`). */
+  async openCryptoPayCreate(
+    request: WalletOpenCryptoPayCreateRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPayments, method: 'POST', data: request }, token);
+  }
+
+  /** The payment `id`; with `waitSeconds` (0 to 20) wallet-api waits for a change of a payment that is under way. */
+  async openCryptoPayPayment(
+    id: string,
+    query: { waitSeconds?: number } = {},
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPayment(id, query.waitSeconds), method: 'GET' }, token);
+  }
+
+  /** A new payment of the link of the payment `id` with a fresh quote; `amountChanged` when it asks for another amount. */
+  async openCryptoPayRenew(id: string, token?: string): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayRenew(id), method: 'POST' }, token);
+  }
+
+  /** Chooses the method of the payment (`selecting`, then `ready`). */
+  async openCryptoPaySelect(
+    id: string,
+    request: WalletOpenCryptoPaySelectRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPaySelect(id), method: 'POST', data: request }, token);
+  }
+
+  /** The unsigned Bitcoin transaction of the payment. `bitcoinConfirmBegin` and `bitcoinCancelPrepare` take its `prepareId`. */
+  async openCryptoPayPrepare(
+    id: string,
+    request: WalletOpenCryptoPayPrepareRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPrepare> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPrepare(id), method: 'POST', data: request }, token);
+  }
+
+  /** Hands the signed Bitcoin transaction in (202); the provider broadcasts it. A repeat answers `alreadySubmitted`. */
+  async openCryptoPaySubmit(
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPaySubmitResponse> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPaySubmit(id), method: 'POST', data: request }, token);
+  }
+
+  /** The unsigned transaction that takes the coins of a payment with an unknown outcome back. */
+  async openCryptoPayRecoverPrepare(
+    id: string,
+    request: WalletOpenCryptoPayRecoverRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.openCryptoPayRecoverPrepare(id), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  async openCryptoPayRecoverSubmit(
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPaySubmitResponse> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayRecoverSubmit(id), method: 'POST', data: request }, token);
   }
 
   async sparkCreateSend(request: WalletSparkCreateSendRequest, token?: string): Promise<WalletSparkSend> {

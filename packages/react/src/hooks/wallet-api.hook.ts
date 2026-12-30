@@ -119,6 +119,14 @@ import {
   WalletSwapAssets,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
+  WalletOpenCryptoPayCreateRequest,
+  WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverRequest,
+  WalletOpenCryptoPaySelectRequest,
+  WalletOpenCryptoPaySubmitRequest,
+  WalletOpenCryptoPaySubmitResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -426,6 +434,37 @@ export interface WalletApiInterface {
   createLnurlLookup: (request: WalletLnurlCreateLookupRequest) => Promise<WalletLnurlLookup>;
   getLnurlLookup: (id: string, waitSeconds?: number) => Promise<WalletLnurlLookup>;
   renewLnurlLookup: (id: string) => Promise<WalletLnurlLookup>;
+  /**
+   * The payments of an OpenCryptoPay link (`/wallet/open-crypto-pay/payments`, switch `openCryptoPay`): starts one of a
+   * scanned link, reads it (`waitSeconds` waits for a change), renews its quote, chooses its method.
+   */
+  createOpenCryptoPayPayment: (request: WalletOpenCryptoPayCreateRequest) => Promise<WalletOpenCryptoPayPayment>;
+  getOpenCryptoPayPayment: (id: string, waitSeconds?: number) => Promise<WalletOpenCryptoPayPayment>;
+  renewOpenCryptoPayPayment: (id: string) => Promise<WalletOpenCryptoPayPayment>;
+  selectOpenCryptoPayMethod: (
+    id: string,
+    request: WalletOpenCryptoPaySelectRequest,
+  ) => Promise<WalletOpenCryptoPayPayment>;
+  /**
+   * The Bitcoin transaction of such a payment and the one that takes its coins back. Verify and sign them with
+   * `@dfx.swiss/wallet` (`BitcoinSend` over `openCryptoPaySendApi` or `openCryptoPayRecoveryApi` does both and submits).
+   */
+  prepareOpenCryptoPayPayment: (
+    id: string,
+    request: WalletOpenCryptoPayPrepareRequest,
+  ) => Promise<WalletOpenCryptoPayPrepare>;
+  submitOpenCryptoPayPayment: (
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+  ) => Promise<WalletOpenCryptoPaySubmitResponse>;
+  prepareOpenCryptoPayRecovery: (
+    id: string,
+    request: WalletOpenCryptoPayRecoverRequest,
+  ) => Promise<WalletOpenCryptoPayPrepare>;
+  submitOpenCryptoPayRecovery: (
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+  ) => Promise<WalletOpenCryptoPaySubmitResponse>;
 }
 
 /**
@@ -1052,6 +1091,81 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const createOpenCryptoPayPayment = useCallback(
+    (request: WalletOpenCryptoPayCreateRequest) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPayPayments,
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getOpenCryptoPayPayment = useCallback(
+    (id: string, waitSeconds?: number) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPayPayment(id, waitSeconds),
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const renewOpenCryptoPayPayment = useCallback(
+    (id: string) =>
+      sessionCall<WalletOpenCryptoPayPayment>({ url: WalletApiUrl.openCryptoPayRenew(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const selectOpenCryptoPayMethod = useCallback(
+    (id: string, request: WalletOpenCryptoPaySelectRequest) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPaySelect(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareOpenCryptoPayPayment = useCallback(
+    (id: string, request: WalletOpenCryptoPayPrepareRequest) =>
+      sessionCall<WalletOpenCryptoPayPrepare>({
+        url: WalletApiUrl.openCryptoPayPrepare(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitOpenCryptoPayPayment = useCallback(
+    (id: string, request: WalletOpenCryptoPaySubmitRequest) =>
+      sessionCall<WalletOpenCryptoPaySubmitResponse>({
+        url: WalletApiUrl.openCryptoPaySubmit(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareOpenCryptoPayRecovery = useCallback(
+    (id: string, request: WalletOpenCryptoPayRecoverRequest) =>
+      sessionCall<WalletOpenCryptoPayPrepare>({
+        url: WalletApiUrl.openCryptoPayRecoverPrepare(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitOpenCryptoPayRecovery = useCallback(
+    (id: string, request: WalletOpenCryptoPaySubmitRequest) =>
+      sessionCall<WalletOpenCryptoPaySubmitResponse>({
+        url: WalletApiUrl.openCryptoPayRecoverSubmit(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
   const getSparkLightningAddress = useCallback(
     () => sessionCall<WalletSparkLightningAddress>({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }),
     [sessionCall],
@@ -1076,6 +1190,14 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       createLnurlLookup,
       getLnurlLookup,
       renewLnurlLookup,
+      createOpenCryptoPayPayment,
+      getOpenCryptoPayPayment,
+      renewOpenCryptoPayPayment,
+      selectOpenCryptoPayMethod,
+      prepareOpenCryptoPayPayment,
+      submitOpenCryptoPayPayment,
+      prepareOpenCryptoPayRecovery,
+      submitOpenCryptoPayRecovery,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -1169,6 +1291,14 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       createLnurlLookup,
       getLnurlLookup,
       renewLnurlLookup,
+      createOpenCryptoPayPayment,
+      getOpenCryptoPayPayment,
+      renewOpenCryptoPayPayment,
+      selectOpenCryptoPayMethod,
+      prepareOpenCryptoPayPayment,
+      submitOpenCryptoPayPayment,
+      prepareOpenCryptoPayRecovery,
+      submitOpenCryptoPayRecovery,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,

@@ -99,6 +99,7 @@ function sendRow(status: string, change: Partial<Row> = {}, packageChange: Recor
     publishedAt: null,
     expiresAt: ready ? new Date(Date.now() + 60_000).toISOString() : null,
     updatedAt: new Date(NOW).toISOString(),
+    dfxSwap: null,
     ...change,
   });
 }

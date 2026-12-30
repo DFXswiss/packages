@@ -1498,6 +1498,9 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   `uriAmountSats`), and the app shows that receiver in full and chooses the path by it: an LNURL-pay or a Lightning
   address only through a lookup of the DFX API with the direct check (D1) or the device's own fetch (D2), never as a
   plain destination.
+  `openCryptoPay` of the answer is taken only for a link the device reads as an OpenCryptoPay link itself: on the DFX
+  API host of `env`, `/v1/lnurlp/pl_…`, `/v1/lnurlp/plp_…`, `/v1/plp` or `/v1/paymentLink/payment`. Any other text
+  marked with it is a mismatch (`kind`).
 - Inside the signer: `send({ destination, scanned })` (`sendDestination` of `useSparkWallet` passes the scanned text)
   runs `checkSparkScannedSend` before anything is created: the destination must be the invoice or Spark address the
   device reads in `scanned` (or the `lightning` value of a scanned BIP-21 URI), never a text it reads as an LNURL or a
@@ -2335,6 +2338,56 @@ try {
 }
 ```
 
+### OpenCryptoPay on Bitcoin
+
+wallet-api's feature `openCryptoPay` (its only switch) pays an OpenCryptoPay link with a method the link offers and the
+wallet serves (`WalletApi.openCryptoPayCreate`, `openCryptoPayPayment`, `openCryptoPaySelect`, `openCryptoPayRenew`).
+A payment over Lightning names a lookup (`payment.lightning.lookupId`) and is the Spark send of
+[Scan to pay](#scan-to-pay), its direct check included. A payment on Bitcoin on-chain is a `BitcoinSend` over the
+payment's own prepare and submit:
+
+```typescript
+const send = new BitcoinSend({ api: openCryptoPaySendApi(api.wallet, payment), keys, token, confirmTransaction });
+await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, feeRate: 'normal' }), confirmOnScreen);
+```
+
+- The device signs only a transaction that pays `payment.bitcoin.address` exactly `payment.bitcoin.amountSats`, the amount
+  of the chosen method, and otherwise only the own change address, with every check of an ordinary payment. A send of
+  another address or amount than the payment's is `open-crypto-pay-mismatch`.
+- A new transaction is prepared only for a payment that is `ready` with a valid quote, `outcomeUnknown` false and no
+  `txid`; anything else is `open-crypto-pay-not-ready`, whatever its `status` says. A signed transaction can always be
+  submitted again.
+- The prepared transaction expires with the quote at the latest: after the quote's end the device signs nothing
+  (`prepare-expired`).
+- An answer that names another payment is refused before the review and its prepared transaction released
+  (`open-crypto-pay-mismatch`). As the answer to a submit it leaves the outcome unknown (`submit-unknown`).
+- The transaction of a payment cannot be replaced: a prepared one whose `rbf` is not false, or that signals BIP 125 in an
+  input, is refused before the review and released (`open-crypto-pay-mismatch`).
+- wallet-api answers `prepare` and `submit` with 410 `OpenCryptoPayExpired` already in the last 15 seconds of the quote,
+  and `prepare` with 409 `OpenCryptoPayMethodUnavailable` for a provider that asks for more than 1000 sat/vB. A payment
+  that ends `failed` with `amountChanged` is renewed; the user confirms its new amount.
+- The provider of the link broadcasts the transaction. A successful submit means that wallet-api stored it (`queued`),
+  not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
+- The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`); a minimum that is no rate up
+  to 1000 sat/vB is `open-crypto-pay-mismatch`.
+- While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back, with
+  `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
+  `openCryptoPayRecoveryApi(api.wallet, payment, { changeAddress, feeRate })`: one output, to that address of this
+  wallet. It spends the same coins as the payment, so only one of the two can ever be in a block. It is priced and
+  checked as a cancellation: its fee can be above the requested rate, and the app caps it as the fee of a cancellation.
+- After a reload the app finds the payment again in the account answer: `unfinishedOpenCryptoPayIds(account)` of
+  `@dfx.swiss/core` lists the ids of the payments that did not end (`openCryptoPayId` of `unresolvedPayment` and
+  `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
+  (`walletApiRefusal(error)?.openCryptoPayId`). `openCryptoPayPayment(id)` then gives its status and `recoverableAt`.
+- It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
+  the account confirms.
+
+**Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
+payment: wallet-api's word is what is shown and signed. A recovery is known to pay only this wallet; that it spends the
+coins of the payment, and so ends it, is wallet-api's word until its answer carries `originalTransaction`, which the
+device then proves. A device account (hardware wallet) cannot pay this
+way yet, since the routes take addresses and no wallet of the list.
+
 ### Swap through DFX
 
 wallet-api's feature `dfxSwap` (its only switch) marks the payment of a swap's deposit with the order it pays, so the
@@ -2353,7 +2406,14 @@ await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); /
   whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
 - An unsigned Spark send that already holds the invoice is taken up only when it pays the same swap (all three fields),
   or none like the new payment. Otherwise `send` ends with 409 `SparkInvoiceSendOpen` and its `sendId`, and the open
-  send stays as it is: continue that payment, or decline it (`declineSend`) and start again.
+  send stays as it is: continue that payment, or decline it (`declineSend`) and start again. An expired one no longer
+  holds the invoice, so the payment is created anew.
+- While `dfxSwap` is off, wallet-api names no swap of a send. A payment without a swap then takes up an open send only
+  when this device's record of that send names none; without a record it ends with the same 409.
+- A request id, in upper or lower case, stays with its swap, or with none: naming it again without the swap, with
+  another one or with an added one ends with `spark-send-mismatch`. Nothing is posted then, and the record of the first
+  payment stays, so that payment can still be continued. The request is copied field by field when `send` is called
+  (getters included); later changes of the caller's objects are neither posted nor stored.
 - `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
   wallet-api can add one (`knownWalletSwapAssets`).
 - wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
@@ -2487,7 +2547,8 @@ const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_00
 - **Tokens.** `EVM_TOKENS` pins the ERC-20 contracts per network, generated by `scripts/evm/tokens.mjs` from the DFX
   asset list; the file names the state of the list. A token that is not pinned is not signed.
 - **Allowed transactions.** A native transfer (no call data) and ERC-20 `transfer(address,uint256)` of a pinned token,
-  each also as a speed-up, and a cancel. The device decodes the call data itself. The list is a constant of the package
+  each also as a speed-up, a cancel, and the calls of [the exchange and of savings](#exchange-and-savings). The device
+  decodes the call data itself. The list is a constant of the package
   (`src/evm/evm-calls.ts`); neither a server answer nor a caller adds to it. No function of the public API, which is
   what the package root exports, signs an arbitrary hash, message, typed data or call data with an EVM key; the only
   message it signs is the DFX login text (`LoginAutoSigner`). That is a rule for the use of the package, not a boundary
@@ -2556,6 +2617,75 @@ A wiped ring fails with `keyring-wiped`. An `accountIndex` that is no number, `n
 signature is deterministic (RFC 6979) with a low s, and the signer recovers the sender from the signed bytes before it
 returns them.
 `scripts/evm/vectors.mjs` generates the test vectors with ethers and viem.
+
+### Exchange and savings
+
+The native exchange between ZCHF, FPS and WFPS and the dEURO savings, on Ethereum only. The same two functions check and
+sign their contract calls. Whether they are offered decides wallet-api (`features.dEUROFrankencoin` of
+`GET /v1/wallet/config`); the package has no switch.
+
+```typescript
+import { checkEvmTransaction, signEvmTransaction } from '@dfx.swiss/wallet';
+
+const exchange = {
+  action: 'exchange',
+  chainId: 1,
+  from: keys.evm(0).address,
+  route: 'zchfToFps',
+  step: 'invest',
+  amount: 1_000_000_000_000_000_000_000n, // what is paid in, from the quote the user confirmed
+  minimum: 700_000_000_000_000_000n, // the least result, from the same quote
+  maxFee: 6_000_000_000_000_000n,
+} as const;
+const { call, amount, token, minimum } = checkEvmTransaction(exchange, prepared);
+const signed = signEvmTransaction(keys, { intent: exchange, prepared });
+
+const savings = {
+  action: 'savings',
+  chainId: 1,
+  from: keys.evm(0).address,
+  version: 'v3',
+  step: 'withdraw',
+  amount: 5_000_000_000_000_000_000n, // EVM_WITHDRAW_ALL for everything
+  maxFee: 6_000_000_000_000_000n,
+} as const;
+```
+
+| Intent       | Steps, one transaction each                                                             |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `zchfToFps`  | `approve` (ZCHF for Equity), `invest`                                                   |
+| `fpsToZchf`  | `redeem`                                                                                |
+| `fpsToWfps`  | `approve` (FPS for WFPS), `wrap`                                                        |
+| `wfpsToFps`  | `unwrap`                                                                                |
+| `wfpsToZchf` | `unwrap`, `redeem`                                                                      |
+| savings `v3` | `approve` (dEURO for V3), `save`, `withdraw`, `collect`, `refresh`, `claim`             |
+| savings `v2` | `withdraw`, `collect`: nothing is paid into the former contract, approved or reinvested |
+
+- **What is bound.** A step is exactly one contract and one function. The transaction must have the confirmed amount and,
+  for `invest` and `redeem`, the confirmed minimum: a lower one is refused, and so is a higher one. Money goes to the
+  signing address only.
+- **The app** takes `route`, `amount` and `minimum` from the quote it showed and keeps them for every step. It never takes
+  them from the answer that prepares the transaction: then nothing would be checked. A new quote needs a new
+  confirmation.
+- **Approvals** name the one contract of the step and exactly the amount of the call they are for. From 2^255 on they are
+  refused, because ZCHF and FPS treat such an allowance as unlimited.
+- **Withdrawing everything** is the step `withdraw` with `EVM_WITHDRAW_ALL` (2^192-1). The confirmation screen must say
+  so. `collect` withdraws interest as a fixed amount and refuses this one. `refresh` and `claim` take no amount.
+- **Speed up and cancel.** `speedUpExchange` and `speedUpSavings` have the fields of the step and `replacedNonce`; a
+  `cancel` fits every step.
+
+They are refused with the codes above and these:
+
+| Code                     | Refused                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `evm-invalid-intent`     | also: no such step of the route or contract; a minimum of zero; unequal FPS and WFPS |
+| `evm-unexpected-field`   | also: a field of the intent that does not belong to the step                         |
+| `evm-wrong-minimum`      | another minimum than the confirmed one                                               |
+| `evm-wrong-spender`      | an approval for another contract                                                     |
+| `evm-unlimited-approval` | an approval from 2^255 on, also a confirmed one                                      |
+
+`EVM_CALLS` in `src/evm/evm-calls.ts` has the same calls by the same names as `ALLOWED_CALLS` in
+`src/deuro-frankencoin/allow-list.ts` of DFXswiss/wallet-api. A change of one list needs the same change of the other.
 
 ### EVM destination
 

@@ -46,6 +46,14 @@ import type {
   WalletDestinationRequest,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
+  WalletOpenCryptoPayCreateRequest,
+  WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverRequest,
+  WalletOpenCryptoPaySelectRequest,
+  WalletOpenCryptoPaySubmitRequest,
+  WalletOpenCryptoPaySubmitResponse,
   WalletSparkNetwork,
   WalletSparkSend,
   WalletXpubCandidatesRequest,
@@ -628,6 +636,55 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     if (body === undefined) expect(init.body).toBeUndefined();
     else expect(JSON.parse(init.body as string)).toEqual(body);
   }
+
+  it('pays an OpenCryptoPay link and takes its coins back at the routes of the payment', async () => {
+    const payment = { id: 'p 1', status: 'resolving' } as WalletOpenCryptoPayPayment;
+    mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => payment });
+    const api = await rootApi('wallet-session');
+    const bearer = 'Bearer wallet-session';
+    const route = '/v1/wallet/open-crypto-pay/payments';
+    const at = (path: string) => new RegExp(`${route}${path}$`);
+
+    const create: WalletOpenCryptoPayCreateRequest = { input: 'LNURL1XYZ' };
+    await expect(api.createOpenCryptoPayPayment(create)).resolves.toEqual(payment);
+    expectCall(at(''), 'POST', bearer, create);
+    await expect(api.getOpenCryptoPayPayment('p 1')).resolves.toEqual(payment);
+    expectCall(at('/p%201'), 'GET', bearer);
+    await api.getOpenCryptoPayPayment('p 1', 20);
+    expectCall(at('/p%201\\?waitSeconds=20'), 'GET', bearer);
+    await expect(api.renewOpenCryptoPayPayment('p 1')).resolves.toEqual(payment);
+    expectCall(at('/p%201/renew'), 'POST', bearer);
+    const select: WalletOpenCryptoPaySelectRequest = { methodId: 'Bitcoin/BTC' };
+    await expect(api.selectOpenCryptoPayMethod('p 1', select)).resolves.toEqual(payment);
+    expectCall(at('/p%201/select'), 'POST', bearer, select);
+
+    const prepared = { paymentId: 'p 1', prepareId: 'r-1' } as WalletOpenCryptoPayPrepare;
+    mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => prepared });
+    const prepare: WalletOpenCryptoPayPrepareRequest = {
+      addresses: ['bc1qown'],
+      changeAddress: 'bc1qchange',
+      feeRate: 'normal',
+    };
+    await expect(api.prepareOpenCryptoPayPayment('p 1', prepare)).resolves.toEqual(prepared);
+    expectCall(at('/p%201/prepare'), 'POST', bearer, prepare);
+    const recover: WalletOpenCryptoPayRecoverRequest = { changeAddress: 'bc1qchange', feeRateSatPerVb: 3 };
+    await expect(api.prepareOpenCryptoPayRecovery('p 1', recover)).resolves.toEqual(prepared);
+    expectCall(at('/p%201/recover/prepare'), 'POST', bearer, recover);
+
+    const submitted: WalletOpenCryptoPaySubmitResponse = {
+      paymentId: 'p 1',
+      prepareId: 'r-1',
+      txid: 'ab'.repeat(32),
+      status: 'queued',
+      alreadySubmitted: false,
+    };
+    mockFetch.mockResolvedValue({ ok: true, status: 202, json: async () => submitted });
+    const submit: WalletOpenCryptoPaySubmitRequest = { prepareId: 'r-1', transactionHex: '02' };
+    await expect(api.submitOpenCryptoPayPayment('p 1', submit)).resolves.toEqual(submitted);
+    expectCall(at('/p%201/submit'), 'POST', bearer, submit);
+    await expect(api.submitOpenCryptoPayRecovery('p 1', submit)).resolves.toEqual(submitted);
+    expectCall(at('/p%201/recover/submit'), 'POST', bearer, submit);
+  });
 
   it('loads the asset registry without any token', async () => {
     const api = await rootApi('wallet-session');
