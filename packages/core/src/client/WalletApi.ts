@@ -125,6 +125,7 @@ import {
   WalletSparkSignRequests,
   WalletSparkStartSessionRequest,
   WalletSparkState,
+  WalletSwapAssets,
   WalletUpsertAddressRequest,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
@@ -503,6 +504,11 @@ export class WalletApi {
   /** The supported networks and assets (`GET wallet/assets`, public; switch `assetList`). */
   async assets(): Promise<WalletAssetRegistry> {
     return this.publicCall({ url: WalletApiUrl.assets, method: 'GET' });
+  }
+
+  /** What can be swapped through DFX (`GET wallet/swap/assets`, public; switch `dfxSwap`). */
+  async swapAssets(): Promise<WalletSwapAssets> {
+    return this.publicCall({ url: WalletApiUrl.swapAssets, method: 'GET' });
   }
 
   /** Balances and values of every wallet of the account in `currency` (switch `portfolioHistory`). */

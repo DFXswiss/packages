@@ -561,7 +561,8 @@ seed, and only as ciphertext (section "Imported seeds").
     is never signed, renewed, declined or paid again while it is not final.
   - `takeUp` (`requested`, `prepared` with a `clientRequestId`): `send(sparkSendRequestOfSend(row), confirm)`. The row
     carries everything `send()` needs: `destination`, the amount as it was entered (`amountFiat`, else `amountSats`;
-    none for an invoice without a stored amount) and `clientRequestId`, which makes wallet-api answer the same send.
+    none for an invoice without a stored amount), the swap through DFX it pays (`dfxSwap` of the row, `swap` of the
+    request), if any, and `clientRequestId`, which makes wallet-api answer the same send.
     It is prepared, checked and confirmed again like a new one. `maxTotalSats` is not stored and not needed (the
     confirmation binds the total).
   - `declineOnly`: an unsigned row without `clientRequestId` (a send made without one) cannot be taken up through
@@ -2333,6 +2334,25 @@ try {
   else throw error;
 }
 ```
+
+### Swap through DFX
+
+wallet-api's feature `dfxSwap` (its only switch) marks the payment of a swap's deposit with the order it pays, so the
+wallet shows one swap and not a payment to a third party. `WalletApi.swapAssets()` (public) lists what can be swapped.
+The app creates the order at the DFX API and pays its deposit as any other payment, with `swap` in the request:
+
+```typescript
+const swap = { orderUid: order.uid, targetAssetId: 'Spark:BTC', targetAmount: '0.00098' }; // DFX's estimate
+await send.send({ addresses, changeAddress, destination, amount, swap }, confirmOnScreen); // BitcoinSend
+await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); // SparkDeviceSession
+```
+
+- It changes nothing the device checks, confirms or signs, needs no key, and is the same for a PRF session and a
+  password session.
+- wallet-api answers it as `swap` of a Bitcoin payment (a speed-up carries the same) and as `dfxSwap` of a Spark send,
+  whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
+- wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
+  `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
 
 ### Sign-in without a click
 

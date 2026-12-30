@@ -8,6 +8,7 @@ import type {
   WalletCredentialDescriptorJSON,
   WalletEmailConfirmationKeyParameters,
   WalletPassphraseKdf,
+  WalletPaymentSwap,
   WalletSubmitConfirmation,
   WalletTransactionConfirmationBeginResponse,
 } from '@dfx.swiss/core';
@@ -60,9 +61,11 @@ const PARAMS: Names<BitcoinSendParams | BitcoinAccountSendParams> = {
   allowOwnDestination: true,
   maxFee: true,
   sale: true,
+  swap: true,
 };
 
 const SALE: Names<WalletBitcoinSale> = { currency: true, amount: true, payoutAccount: true };
+const SWAP: Names<WalletPaymentSwap> = { orderUid: true, targetAssetId: true, targetAmount: true };
 
 /** Without `expiresAt`, which is for this device alone. */
 const CONFIRMATION: Omit<Names<WalletSubmitConfirmation>, 'expiresAt'> = {
@@ -253,11 +256,12 @@ export function sendOptions<C extends WalletSubmitConfirmation>(given: BitcoinSe
   return options;
 }
 
-/** The parameters of a payment, with its addresses and its sale as they are now. */
+/** The parameters of a payment, with its addresses and its sale or swap as they are now. */
 export function sendParams(given: BitcoinSendParams | BitcoinAccountSendParams): EitherSendParams {
   const params = named(given, PARAMS) as EitherSendParams;
   params.addresses = addressList(params.addresses);
   if (params.sale) params.sale = named(params.sale, SALE);
+  if (params.swap) params.swap = named(params.swap, SWAP);
   return params;
 }
 

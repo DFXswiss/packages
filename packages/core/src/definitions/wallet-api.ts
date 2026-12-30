@@ -152,6 +152,8 @@ export const WalletApiUrl = {
   sparkLightningAddress: 'wallet/spark/lightning-address',
   // Asset registry (switch `assetList`), portfolio (`portfolioHistory`), chain receipts (`chainReceipts`).
   assets: 'wallet/assets',
+  // What can be swapped through DFX (`dfxSwap`).
+  swapAssets: 'wallet/swap/assets',
   portfolio: 'wallet/portfolio',
   portfolioHistory: 'wallet/portfolio/history',
   bitcoinTransactionReceipt: (blockchain: WalletBitcoinBlockchain, txid: string) =>
@@ -353,6 +355,9 @@ export type WalletApiErrorCode =
   // learn that a feature is off from this code, and read `features` themselves only where a request to a switched-off
   // route must not be sent at all (`walletManagement` in a password change).
   | 'WalletFeatureDisabled'
+  // The swap through DFX a payment pays (`dfxSwap`). 400: `swap` of a Bitcoin prepare or a Spark send is not a valid
+  // {@link WalletPaymentSwap}, names the paid asset or an unknown one as its target, or comes together with a `sale`.
+  | 'SwapInvalid'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
   | 'PricesNotSynced'
@@ -752,6 +757,8 @@ export type WalletFeatureName =
   // `POST /wallet/destination`: what a scanned, pasted or typed text is and which family pays it.
   | 'destinationCheck'
   | 'dfxHistory'
+  // The swap through DFX: `GET /wallet/swap/assets` and `swap` of a payment. It does not depend on the evm family.
+  | 'dfxSwap'
   // The e-mail and password login. Its effective state: true only while wallet-api's `emailPasswordLogin` and
   // `passwordWallet` are on and its two e-mail secrets are set.
   | 'emailPasswordLogin'
@@ -1762,6 +1769,11 @@ export interface WalletBitcoinHistoryEntry {
   historyId?: WalletHistoryId;
   /** Only on a transaction the account sent for a DFX sale: the sale its prepare named. Absent on every other row. */
   sale?: WalletBitcoinSale;
+  /**
+   * Feature `dfxSwap` (only while it is on), only on a transaction the account sent for a swap through DFX: the swap
+   * its prepare named. Absent on every other row.
+   */
+  swap?: WalletPaymentSwap;
 }
 
 /**
@@ -1863,6 +1875,12 @@ export interface WalletBitcoinOutgoing {
    * address). Absent from an older wallet-api.
    */
   sale?: WalletBitcoinSale | null;
+  /**
+   * Feature `dfxSwap` (only while it is on): the swap through DFX this payment pays, as its prepare named it (a
+   * speed-up of it carries the same); null for any other payment and a cancellation. Show such a payment as a swap,
+   * never as a payment to `destination` (DFX's deposit address).
+   */
+  swap?: WalletPaymentSwap | null;
 }
 
 /** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
@@ -2097,12 +2115,6 @@ interface WalletBitcoinPreparePayment {
   includeUnconfirmed?: boolean;
   /** Default `false`. */
   allowOwnDestination?: boolean;
-  /**
-   * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers the
-   * payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged history), never
-   * as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary payment.
-   */
-  sale?: WalletBitcoinSale;
 }
 
 interface WalletBitcoinPrepareBase extends WalletBitcoinPreparePayment {
@@ -2127,6 +2139,45 @@ type WalletBitcoinPrepareFeeRate =
   | { feeRate?: WalletBitcoinFeeRateChoice; feeRateSatPerVb?: never }
   | { feeRateSatPerVb: number; feeRate?: never };
 
+/** What a payment pays at DFX: a sale, a swap, or neither (an ordinary payment); wallet-api refuses both at once. */
+type WalletBitcoinPrepareTrade =
+  | {
+      /**
+       * The DFX sale this payment pays (wallet-api README "Sales"): wallet-api stores it with the payment and answers
+       * the payment as a sale everywhere (`sale` of the outgoing and history rows, a `sell` entry of the merged
+       * history), never as a payment to its destination. 400 `SaleInvalid` for an invalid one. Absent for an ordinary
+       * payment.
+       */
+      sale?: WalletBitcoinSale;
+      swap?: never;
+    }
+  | {
+      /**
+       * The swap through DFX whose deposit this payment pays (wallet-api README "Swap", feature `dfxSwap`): wallet-api
+       * stores it with the payment and answers the payment as a swap everywhere (`swap` of the outgoing and history
+       * rows, one `swap` entry of the merged history). 400 `SwapInvalid` for an invalid one or one next to a `sale`,
+       * 403 `WalletFeatureDisabled` while the feature is off. Absent for an ordinary payment.
+       */
+      swap?: WalletPaymentSwap;
+      sale?: never;
+    };
+
+/**
+ * The swap through DFX a payment pays (feature `dfxSwap`), of a Bitcoin payment and of a Spark send. It marks the
+ * payment from the first second, and the merged history joins it to DFX's transaction by the order.
+ */
+export interface WalletPaymentSwap {
+  /** The `uid` of the order as the DFX API answered it (1 to 64 letters, digits, `_` and `-`). */
+  orderUid: string;
+  /** The asset the user receives, an id of `GET /wallet/assets`; never the paid asset itself. */
+  targetAssetId: string;
+  /**
+   * The amount DFX estimated, a decimal string above zero in units of the target asset (at most 18 decimals). The
+   * history shows DFX's own amount instead once DFX names one.
+   */
+  targetAmount: string;
+}
+
 /**
  * The DFX sale a payment pays: the fiat currency DFX pays out (three capital letters), the proceeds DFX quoted (a
  * decimal string above zero, at most 2 decimals; a quote, DFX fixes the rate when it processes the sale), and the payout
@@ -2138,8 +2189,10 @@ export interface WalletBitcoinSale {
   payoutAccount?: string | null;
 }
 
-/** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`. */
-export type WalletBitcoinPrepareRequest = WalletBitcoinPrepareBase & WalletBitcoinPrepareFeeRate;
+/** `POST /wallet/bitcoin/:blockchain/prepare` (bearer): `feeRate` XOR `feeRateSatPerVb`, at most one of `sale`, `swap`. */
+export type WalletBitcoinPrepareRequest = WalletBitcoinPrepareBase &
+  WalletBitcoinPrepareFeeRate &
+  WalletBitcoinPrepareTrade;
 
 /**
  * The same route for a device account: `importId` in place of `addresses` and `changeAddress`. wallet-api spends the
@@ -2147,7 +2200,9 @@ export type WalletBitcoinPrepareRequest = WalletBitcoinPrepareBase & WalletBitco
  * releases the wallet's earlier prepared payments that were not submitted. 409 `ProofRequired` for a wallet that is not
  * bound to the account ({@link WalletDeviceProofRequest}).
  */
-export type WalletBitcoinDevicePrepareRequest = WalletBitcoinDevicePrepareBase & WalletBitcoinPrepareFeeRate;
+export type WalletBitcoinDevicePrepareRequest = WalletBitcoinDevicePrepareBase &
+  WalletBitcoinPrepareFeeRate &
+  WalletBitcoinPrepareTrade;
 
 export interface WalletBitcoinPrepareInput {
   txid: string;
@@ -2421,6 +2476,43 @@ export interface WalletAssetRegistry {
   assets: WalletRegistryAsset[];
   /** ISO 8601; moves whenever an entry is added, changed or removed. */
   updatedAt: string;
+}
+
+// --- Swap through DFX (switch `dfxSwap`) --------------------------------------------------------------------
+
+/** How the wallet pays the deposit of a swap; leave out a source whose value this client does not know. */
+export type WalletSwapPayment = 'bitcoin' | 'lightning' | 'spark' | 'evm';
+
+/** The wallet address the DFX session must be signed in with: DFX pays a swap out to that address. */
+export type WalletSwapLogin = 'bitcoin' | 'spark' | 'evm';
+
+interface WalletSwapAsset {
+  /** The id of the asset in `GET /wallet/assets`, e.g. `Bitcoin:BTC`. */
+  assetId: string;
+  /** The wallet network the coins move on, e.g. `Bitcoin`; `Lightning` moves the balance of the Spark wallet. */
+  networkId: string;
+  /** The id of the asset at DFX: `sourceAsset.id` or `targetAsset.id` of the order. */
+  dfxAssetId: number;
+}
+
+export interface WalletSwapSource extends WalletSwapAsset {
+  payment: WalletSwapPayment | string;
+}
+
+export interface WalletSwapTarget extends WalletSwapAsset {
+  login: WalletSwapLogin | string;
+}
+
+/**
+ * `GET /wallet/swap/assets` (public): what can be swapped through DFX. A pair is every source with every target of
+ * another `assetId`. Both lists are empty while DFX's list was never read or was last read more than 60 minutes ago.
+ * 403 `WalletFeatureDisabled` while `dfxSwap` is off.
+ */
+export interface WalletSwapAssets {
+  /** When DFX's asset list was last read, ISO 8601; null before the first read. */
+  updated: string | null;
+  sources: WalletSwapSource[];
+  targets: WalletSwapTarget[];
 }
 
 // --- Portfolio (switch `portfolioHistory`) ------------------------------------------------------------------
@@ -2959,6 +3051,11 @@ export interface WalletHistoryAssetLeg {
   /** Positive decimal string. */
   amount: string;
   direction: WalletHistoryDirection;
+  /**
+   * Only on what comes in from a swap the wallet paid while DFX names no amount yet: the amount DFX estimated, to show
+   * as "about" (feature `dfxSwap`). Absent otherwise.
+   */
+  estimated?: true;
 }
 
 export interface WalletHistoryFiatLeg {
@@ -3796,10 +3893,16 @@ export interface WalletSparkCreateSendRequest {
   amountFiat?: WalletSparkAmountFiat;
   /**
    * A UUID the device makes once per payment intent and sends with every repetition of the request. The same id with
-   * the same destination and amount answers the same send again (201) in whatever state it is, and stores nothing; with
-   * another destination or amount it answers 409 `SparkRequestIdConflict`.
+   * the same destination, amount and `swap` answers the same send again (201) in whatever state it is, and stores
+   * nothing; with another destination, amount or `swap` it answers 409 `SparkRequestIdConflict`.
    */
   clientRequestId?: string;
+  /**
+   * The swap through DFX whose deposit this send pays (feature `dfxSwap`), also with `lookupId`: wallet-api stores it
+   * with the send and answers it as `dfxSwap`. 400 `SwapInvalid`, 403 `WalletFeatureDisabled` while the feature is off.
+   * Absent for an ordinary send.
+   */
+  swap?: WalletPaymentSwap;
 }
 
 export type WalletSparkSendKind = 'bolt11' | 'sparkAddress';
@@ -3864,6 +3967,11 @@ export interface WalletSparkSend {
    * follows with `swap.confirmedAt` set. Absent on a wallet-api before the field.
    */
   swap?: WalletSparkSendSwap | null;
+  /**
+   * Feature `dfxSwap` (only while it is on): the swap through DFX this send pays, as its request named it in `swap`;
+   * `null` for every other send. Not the leaf swap ({@link swap}).
+   */
+  dfxSwap?: WalletPaymentSwap | null;
   /**
    * With `package`: the `WalletSparkSignContext` (purpose `send`) of the leaves the package gives away
    * (`decodeWalletSparkSignContext`). The device signs no package without it: it rebuilds the refunds of these

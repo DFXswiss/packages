@@ -13,6 +13,7 @@ import type {
   WalletBitcoinSale,
   WalletBitcoinSubmitResponse,
   WalletListEntry,
+  WalletPaymentSwap,
   WalletSubmitConfirmation,
   WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
@@ -76,6 +77,12 @@ export interface BitcoinPaymentParams {
    * masked on the device (`CH…2957`); the full IBAN never goes to wallet-api.
    */
   sale?: WalletBitcoinSale;
+  /**
+   * The swap through DFX whose deposit this payment pays (the Swap page of an app; wallet-api feature `dfxSwap`):
+   * wallet-api keeps it with the payment, so the wallet shows the payment as a swap from the first second. Not together
+   * with `sale` (wallet-api: 400 `SwapInvalid`).
+   */
+  swap?: WalletPaymentSwap;
 }
 
 /** A payment the user asked for, signed by the `keys` of this device; amounts in integer satoshis. */
@@ -1573,10 +1580,20 @@ function prepareRequest<S extends object>(params: BitcoinPaymentParams, source: 
     ...(params.rbf !== undefined ? { rbf: params.rbf } : {}),
     ...(params.includeUnconfirmed !== undefined ? { includeUnconfirmed: params.includeUnconfirmed } : {}),
     ...(params.allowOwnDestination !== undefined ? { allowOwnDestination: params.allowOwnDestination } : {}),
-    // The DFX sale this payment pays, as given: wallet-api checks it (400 `SaleInvalid`) and answers the payment as a sale.
-    ...(params.sale !== undefined ? { sale: params.sale } : {}),
   };
-  return { ...base, ...requestedFeeRate(params) };
+  return { ...base, ...requestedTrade(params), ...requestedFeeRate(params) };
+}
+
+/**
+ * The DFX sale or the swap through DFX this payment pays, as given: wallet-api checks it (400 `SaleInvalid`,
+ * `SwapInvalid`, the latter also for both at once) and answers the payment as a sale or a swap.
+ */
+function requestedTrade(params: Pick<BitcoinPaymentParams, 'sale' | 'swap'>) {
+  const trade = {
+    ...(params.sale !== undefined ? { sale: params.sale } : {}),
+    ...(params.swap !== undefined ? { swap: params.swap } : {}),
+  };
+  return trade as { sale?: WalletBitcoinSale; swap?: never } | { swap?: WalletPaymentSwap; sale?: never };
 }
 
 /** The fee rate a payment asks for: its own rate, else its choice (default `normal`); anything else is refused. */

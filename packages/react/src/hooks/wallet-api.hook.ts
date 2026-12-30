@@ -104,6 +104,7 @@ import {
   WalletDestination,
   WalletDestinationRequest,
   WalletSparkSend,
+  WalletSwapAssets,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
   WalletUpsertAddressRequest,
@@ -230,6 +231,8 @@ export interface WalletApiInterface {
    * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
    */
   getAssets: () => Promise<WalletAssetRegistry>;
+  /** What can be swapped through DFX (`GET wallet/swap/assets`, public, switch `dfxSwap`). */
+  getSwapAssets: () => Promise<WalletSwapAssets>;
   /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
   getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
   /** The pre-computed value history, at most 120 points (`GET wallet/portfolio/history`). */
@@ -590,6 +593,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   const getAssets = useCallback(
     () => publicCall<WalletAssetRegistry>({ url: WalletApiUrl.assets, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getSwapAssets = useCallback(
+    () => publicCall<WalletSwapAssets>({ url: WalletApiUrl.swapAssets, method: 'GET' }),
     [publicCall],
   );
 
@@ -960,6 +968,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
@@ -1041,6 +1050,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
