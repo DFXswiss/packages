@@ -236,6 +236,21 @@ describe('WalletApi release of a prepared Bitcoin payment (through the package r
       token: 'stored',
     });
   });
+
+  it('posts the check of a prepared payment the same way, without a body', async () => {
+    const root = await import('../index');
+    expect(root.WalletApiUrl.bitcoinCheckPrepare('BitcoinRegtest', 'p/1')).toBe(
+      'wallet/bitcoin/BitcoinRegtest/prepare/p%2F1/check',
+    );
+    const mock = createMockHttpClient(undefined);
+    const api = new root.WalletApi(mock);
+    await expect(api.bitcoinCheckPrepare('BitcoinRegtest', 'p-1', 'explicit')).resolves.toBeUndefined();
+    const url = 'wallet/bitcoin/BitcoinRegtest/prepare/p-1/check';
+    expect(lastCall(mock)).toEqual({ url, method: 'POST', token: 'explicit' });
+    api.setSessionToken('stored');
+    await api.bitcoinCheckPrepare('BitcoinRegtest', 'p-1');
+    expect(lastCall(mock)).toEqual({ url, method: 'POST', token: 'stored' });
+  });
 });
 
 describe('WalletApi sign-out (through the package root)', () => {
@@ -657,6 +672,12 @@ describe('walletApiRefusal', () => {
       userMessage: 'Expired.',
       retryable: false,
     });
+    // Why a prepared payment can no longer be sent, also a reason this package does not know; nothing but a string.
+    const ended = { statusCode: 410, code: 'PrepareExpired', userMessage: 'Expired.', retryable: false };
+    for (const reason of ['superseded', 'inputsSpent', 'tomorrow']) {
+      expect(walletApiRefusal({ ...ended, reason })).toEqual({ ...ended, reason });
+    }
+    expect(walletApiRefusal({ ...ended, reason: 7 })).toEqual(ended);
     // A plain object with the fields (an error of another copy of the package) counts.
     expect(
       walletApiRefusal({ statusCode: 422, code: 'BroadcastRejected', userMessage: 'Refused.', retryable: false }),

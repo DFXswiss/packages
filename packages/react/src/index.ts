@@ -500,6 +500,7 @@ export type {
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,
+  WalletPrepareExpiredReason,
   WalletApiPrices,
   WalletBitcoinAccount,
   WalletBitcoinAccountRequest,

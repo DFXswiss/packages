@@ -25,6 +25,9 @@ const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
   'TransactionConfirmationInvalid',
 ]);
 
+/** wallet-api's refusals that end a prepared payment for good: the app prepares a new one. */
+const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound']);
+
 /** Submitting failed after a payment was signed; see `BitcoinSubmitError` and `MultisigSubmitError`. */
 export class PaymentSubmitError<P, S, C extends WalletSubmitConfirmation> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
@@ -248,9 +251,8 @@ export abstract class PaymentRuns<
   // --- The public methods both sends have ---------------------------------------------------------------------------
 
   /**
-   * Releases a prepared payment that will not be submitted (the user declined its review): wallet-api frees its coins
-   * for the next prepare at once instead of keeping them reserved for this payment, and a later submit of it is refused
-   * (410 `PrepareExpired`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
+   * Releases a prepared payment that will not be submitted (the user declined its review): wallet-api ends it at once,
+   * and a later submit of it is refused (410 `PrepareExpired`, `reason` `released`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (a submitted payment is never released), 503 `SpendLockBusy` (try
    * again). A send calls it by itself, best-effort, for every payment it will not submit and that carries no signature:
    * the `fees()` rate of the chosen class is missing or cannot be read, this device refuses the server's PSBT, the user
@@ -401,7 +403,7 @@ export abstract class PaymentRuns<
       return this.notSent(run, 'send-cancelled', 'The payment was released', ': nothing was sent', options);
     }
     const said =
-      ' here: nothing was sent. wallet-api has not confirmed its release: its coins can stay reserved until another cancel() or a later payment';
+      ' here: nothing was sent. wallet-api has not confirmed its release: another cancel() or a later payment ends it there';
     return this.notSent(run, 'send-cancelled', 'The payment was cancelled', said, options);
   }
 
@@ -457,7 +459,7 @@ export abstract class PaymentRuns<
     if (!this.may(run, effect)) throw this.stopped(run);
   }
 
-  /** {@link cancel} for the owner of a payment, without its failures: a later prepare frees the coins as well. */
+  /** {@link cancel} for the owner of a payment, without its failures: a later prepare ends it as well. */
   protected async release(run: PaymentRun<P, S>, effect: 'give up' | 'refused'): Promise<void> {
     if (!this.may(run, effect)) return;
     run.givingUp = true;
@@ -507,7 +509,7 @@ export abstract class PaymentRuns<
         if (!run.handedOff) this.start(run, 'step');
         return value;
       } catch (error) {
-        // Not submitted (declined, refused, not signed, ended): its coins are free again at once. `may` knows what is
+        // Not submitted (declined, refused, not signed, ended): released on wallet-api at once. `may` knows what is
         // somebody else's, kept or submitted already.
         await this.release(run, 'give up');
         throw error;
@@ -874,6 +876,50 @@ export abstract class PaymentRuns<
     // Ended or given up while the check ran: that is the reason, whatever the check answered.
     this.start(run, 'step');
     if (refused) throw this.notSent(run, 'sign-check-refused', refused, ': nothing was signed', options);
+  }
+
+  /**
+   * Asks wallet-api right before a signature whether the payment of `run` can still be sent, so that nobody signs what
+   * was released, replaced or spent meanwhile. Only a refusal of its catalog stops the payment. No answer, a 5xx, 408 or
+   * 429, and an older wallet-api without the route (a 404 that is no refusal) say nothing about it: the submit checks the
+   * same again. A payment that carries a signature already is not dropped for a refusal that can pass (409
+   * `PaymentUnresolved`) either: its submit can be repeated.
+   */
+  protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
+    const { api, token } = this.options;
+    const { bitcoinCheckPrepare } = api;
+    const { prepareId } = run.facts as PaymentFacts;
+    try {
+      // An `api` of the caller's own without this method is as an older wallet-api without the route.
+      await this.during(run, () => bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token));
+    } catch (error) {
+      // Ended or given up while it was asked: that is the reason.
+      this.start(run, 'step');
+      const refusal = walletApiRefusal(error);
+      if (!refusal || retryableStatus(refusal.statusCode) || (run.kept && refusal.retryable)) return;
+      throw this.beforeSignature(run, error);
+    }
+  }
+
+  /** The gate of `run` before anything is signed; the begin of its confirmation may refuse as {@link checkSendable}. */
+  protected async gated<T>(run: PaymentRun<P, S>, gate: () => T | Promise<T>): Promise<T> {
+    try {
+      return await this.during(run, gate);
+    } catch (error) {
+      throw this.beforeSignature(run, error);
+    }
+  }
+
+  /**
+   * What a failure before the signature is: `prepare-expired` with wallet-api's refusal as `cause` when wallet-api says
+   * that the prepared payment can no longer be sent, anything else unchanged.
+   */
+  private beforeSignature(run: PaymentRun<P, S>, cause: unknown): unknown {
+    if (!ENDED_REFUSALS.has(walletApiRefusal(cause)?.code ?? '')) return cause;
+    // Given up here meanwhile: that is why wallet-api ended it.
+    this.start(run, 'step');
+    const what = 'wallet-api can no longer send the prepared payment';
+    return this.notSent(run, 'prepare-expired', what, ': nothing was sent, prepare a new one', { cause });
   }
 
   /** The body of the public `submit` of both sends. */

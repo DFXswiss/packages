@@ -85,7 +85,7 @@ type Flow = 'send' | 'confirmAndSubmit';
 /** What the caller and wallet-api are asked for: none of it may follow an end or a cancel. */
 const EFFECTS = [
   ...['api.bitcoinFees()', 'api.ultraPrepare()', 'api.ultraCombine()', 'api.ultraSubmit()'],
-  ...['confirm()', 'gate()', 'beforeSign()', 'signers()'],
+  ...['confirm()', 'gate()', 'beforeSign()', 'api.bitcoinCheckPrepare()', 'signers()'],
   ...['signer.multisigKey()', 'signer.register()', 'signer.signPsbt()'],
 ];
 
@@ -100,8 +100,8 @@ function run(flow: Flow, on: (what: string, args: unknown[], context: { send: Se
     log.push(what);
     on(what, args, { send });
   };
-  const { ultraPrepare, ultraCombine, ultraSubmit, bitcoinFees, bitcoinCancelPrepare } = wallet;
-  const asked = probe({ ultraPrepare, ultraCombine, ultraSubmit, bitcoinFees }, 'api', hit);
+  const { api: _api, bitcoinCancelPrepare, ...calls } = wallet;
+  const asked = probe(calls, 'api', hit);
   const api = Object.defineProperty(asked, 'bitcoinCancelPrepare', { value: bitcoinCancelPrepare });
   const send: Send = new MultisigSend<WalletSubmitConfirmation>({
     api: api as never,

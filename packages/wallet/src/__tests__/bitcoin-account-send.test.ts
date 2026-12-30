@@ -244,13 +244,10 @@ describe.each(SESSIONS)('a device account of a %s session', (_name, confirmation
 
   it('is confirmed once more also for the keys of this device, when wallet-api refuses the confirmation', async () => {
     const context = setup(confirmation);
-    const send = new BitcoinSend<WalletSubmitConfirmation>({
-      api: context.api,
-      keys: RING,
-      confirmTransaction: context.gate,
-    });
+    const make = () =>
+      new BitcoinSend<WalletSubmitConfirmation>({ api: context.api, keys: RING, confirmTransaction: context.gate });
     context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
-    const { signed } = await send.send(KEYS_PARAMS, () => true);
+    const { signed } = await make().send(KEYS_PARAMS, () => true);
     expect(context.gate).toHaveBeenCalledTimes(2);
     expect(context.bitcoinSubmit.mock.calls.map(([, request]) => request)).toMatchObject([
       { transactionHex: signed.hex, confirmation: { challengeId: 'challenge-1' } },
@@ -258,7 +255,9 @@ describe.each(SESSIONS)('a device account of a %s session', (_name, confirmation
     ]);
     expect(released(context)).toEqual([]);
 
-    // Declined the second time: kept with its signature, until it is confirmed or given up.
+    // Declined the second time: kept with its signature, until it is confirmed or given up. Another instance, as the
+    // fake wallet-api names the same `prepareId` again and the first one knows it as sent.
+    const send = make();
     const declined = new Error('declined');
     context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
     context.gate.mockResolvedValueOnce(confirmation('first')).mockRejectedValueOnce(declined);

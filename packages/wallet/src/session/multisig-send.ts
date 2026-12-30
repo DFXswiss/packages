@@ -211,8 +211,9 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
    * `true` declines it (`send-cancelled`). Then the gate (`confirmTransaction`) runs, once and before any key signs.
    *
    * `signers` answers one signer after the other. Each is asked for its key of the wallet, `beforeSign` is awaited, the
-   * device registers the wallet when it does not hold it, the payment is checked against its review (`prepare-changed`),
-   * and then it signs, however long the review was open. A signer that is no key of the wallet, or the one that
+   * device registers the wallet when it does not hold it, wallet-api is asked whether the payment can still be sent
+   * (`prepare-expired` with its refusal as `cause` when it can not), the payment is checked against its review
+   * (`prepare-changed`), and then it signs, however long the review was open. A signer that is no key of the wallet, or the one that
    * signed already, is asked for nothing and `signers` is asked again. Any other failure of a signer ends the send before
    * the first signature and releases the payment; after it, `signers` is asked for another one with the failure.
    *
@@ -239,7 +240,7 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       const { blockchain, prepareId, psbt, txid: reported } = run.facts as PaymentFacts;
       const txid = preparedTxid(reported, psbt);
       const gate = this.options.confirmTransaction;
-      const confirmation = await this.during(run, () => gate?.({ blockchain, prepareId, txid }));
+      const confirmation = await this.gated(run, () => gate?.({ blockchain, prepareId, txid }));
       const signed = await this.sign(run, wallet, payment, prepared, signers);
       this.start(run, 'step');
       this.hold(run, signed);
@@ -382,6 +383,8 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       // A device that does not hold the wallet yet: the user confirms its keys there, before anything of the payment.
       if (!(await asked(() => register?.call(signer, wallet, requireLive)))) continue;
       await this.checkSignable(run, this.options.beforeSign, payment);
+      // Before each of the two: the user may look for the second device for hours.
+      await this.checkSendable(run);
       const request = signerMultisigPsbt(wallet, psbt);
       const context = { wallet, key, summary: request.summary, requireLive };
       // The last thing before the signer is asked, in the same tick.

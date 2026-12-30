@@ -125,11 +125,9 @@ describe('a payment of a multisig wallet', () => {
       };
     const gate = jest.fn(note('gate', confirmation()));
     const beforeSign = jest.fn(note('beforeSign', true));
-    const { pay, a, b, progress, released, ultraPrepare, ultraCombine, ultraSubmit } = setup({
-      confirmTransaction: gate,
-      beforeSign,
-    });
-    for (const [name, call] of Object.entries({ ultraPrepare, ultraCombine, ultraSubmit })) {
+    const context = setup({ confirmTransaction: gate, beforeSign });
+    const { pay, a, b, progress, released, ultraPrepare, ultraCombine, ultraSubmit, bitcoinCheckPrepare } = context;
+    for (const [name, call] of Object.entries({ ultraPrepare, bitcoinCheckPrepare, ultraCombine, ultraSubmit })) {
       const answer = call.getMockImplementation() as (...args: unknown[]) => Promise<never>;
       (call as jest.Mock).mockImplementation((...args) => (log.push(name), answer(...args)));
     }
@@ -149,10 +147,11 @@ describe('a payment of a multisig wallet', () => {
     const turns = (name: string) => ['multisigKey', 'register'].map((step) => `${name}.${step}`);
     expect(log).toEqual([
       ...['ultraPrepare', 'confirm', 'gate'],
-      ...[...turns('a'), 'beforeSign', 'a.signPsbt', 'ultraCombine'],
-      ...[...turns('b'), 'beforeSign', 'b.signPsbt', 'ultraCombine'],
+      ...[...turns('a'), 'beforeSign', 'bitcoinCheckPrepare', 'a.signPsbt', 'ultraCombine'],
+      ...[...turns('b'), 'beforeSign', 'bitcoinCheckPrepare', 'b.signPsbt', 'ultraCombine'],
       'ultraSubmit',
     ]);
+    expect(bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', ID, 'token');
     expect(ultraPrepare).toHaveBeenCalledWith(
       'BitcoinRegtest',
       { id: VIEW.id, destination: PARAMS.destination, feeRate: 2, amount: '50000' },
@@ -251,6 +250,72 @@ describe('a payment of a multisig wallet', () => {
     expect(ultraPrepare).not.toHaveBeenCalled();
     expect(released()).toEqual([]);
     expect(() => new MultisigSend({ api: {} as never, bitcoinNetwork: 'regtest' })).toThrow();
+  });
+});
+
+describe('wallet-api is asked before each signer whether the payment can still be sent', () => {
+  const NONE = [undefined, undefined, undefined, undefined, undefined] as const;
+  // Another device prepared a payment of the same wallet meanwhile.
+  const SUPERSEDED = new ApiException(
+    410,
+    'PrepareExpired',
+    'PrepareExpired',
+    undefined,
+    false,
+    undefined,
+    'It can no longer be sent.',
+    ...NONE,
+    'superseded',
+  );
+  const UNRESOLVED = new ApiException(409, 'x', 'PaymentUnresolved', undefined, true, 'other', 'Another one is open.');
+
+  it('no signer gets a payment that ended', async () => {
+    const { pay, a, bitcoinCheckPrepare, ultraPrepare, ultraSubmit, released } = setup();
+    bitcoinCheckPrepare.mockRejectedValueOnce(SUPERSEDED);
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(a.signPsbt).not.toHaveBeenCalled();
+    expect(ultraSubmit).not.toHaveBeenCalled();
+    expect(ultraPrepare).toHaveBeenCalledTimes(1);
+    expect(released()).toEqual([ID]);
+  });
+
+  it('the second signer does not get one that ended after the first signature', async () => {
+    const { pay, a, b, bitcoinCheckPrepare, ultraSubmit } = setup();
+    bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(SUPERSEDED);
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(a.signPsbt).toHaveBeenCalledTimes(1);
+    expect(b.signPsbt).not.toHaveBeenCalled();
+    expect(ultraSubmit).not.toHaveBeenCalled();
+  });
+
+  it('nor when the begin of its confirmation says so', async () => {
+    const { pay, signers } = setup({ confirmTransaction: async () => Promise.reject(SUPERSEDED) });
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(signers).not.toHaveBeenCalled();
+  });
+
+  it('a refusal that can pass stops it before the first signature only', async () => {
+    const before = setup();
+    before.bitcoinCheckPrepare.mockRejectedValueOnce(UNRESOLVED);
+    expect((await before.pay()).error).toBe(UNRESOLVED);
+    expect(before.a.signPsbt).not.toHaveBeenCalled();
+
+    // The first signature is not thrown away: both are kept with the refusal of the submit, which can be repeated.
+    const after = setup();
+    after.bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(UNRESOLVED);
+    after.ultraSubmit.mockRejectedValueOnce(UNRESOLVED);
+    const { error } = await after.pay();
+    expect(error).toMatchObject({ code: 'submit-refused', refusal: { code: 'PaymentUnresolved', retryable: true } });
+    await expect(after.send.submit(error?.prepared as never, error?.signed as never)).resolves.toMatchObject({ txid });
+  });
+
+  it('no answer, and a wallet-api without the route, leave it to the submit', async () => {
+    for (const answer of [LOST(), new ApiException(404, 'Cannot POST')]) {
+      const { pay, bitcoinCheckPrepare } = setup();
+      bitcoinCheckPrepare.mockRejectedValue(answer);
+      expect((await pay()).value).toMatchObject({ txid });
+      expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
+    }
   });
 });
 

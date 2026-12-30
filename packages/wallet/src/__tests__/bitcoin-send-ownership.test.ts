@@ -546,7 +546,7 @@ describe('giving a payment up while wallet-api does not confirm it', () => {
   const NOT_CONFIRMED = {
     code: 'send-cancelled',
     message:
-      'The payment was cancelled here: nothing was sent. wallet-api has not confirmed its release: its coins can stay reserved until another cancel() or a later payment',
+      'The payment was cancelled here: nothing was sent. wallet-api has not confirmed its release: another cancel() or a later payment ends it there',
   };
   const RELEASED = { code: 'send-cancelled', message: 'The payment was released: nothing was sent' };
   const busy = new ApiException(503, 'x', 'SpendLockBusy', undefined, true, undefined, 'Busy.');

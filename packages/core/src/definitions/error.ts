@@ -41,6 +41,11 @@ export interface ApiError {
    * otherwise.
    */
   retryAfter?: number;
+  /**
+   * wallet-api `PrepareExpired`: why the prepared payment can no longer be sent (`WalletPrepareExpiredReason`). Absent
+   * otherwise, and from an older wallet-api.
+   */
+  reason?: string;
 }
 
 /** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */
@@ -62,6 +67,7 @@ export class ApiException extends Error implements ApiError {
     public readonly replacedBy?: string,
     public readonly retryAfter?: number,
     public readonly sendId?: string,
+    public readonly reason?: string,
   ) {
     super(message);
     this.name = 'ApiException';

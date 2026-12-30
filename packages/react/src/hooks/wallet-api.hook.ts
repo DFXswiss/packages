@@ -177,10 +177,15 @@ export interface WalletApiInterface {
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
   /**
-   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
-   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   * Releases a prepared payment that will not be submitted; a later submit of it is refused. 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Asks whether a prepared payment can be sent now (`POST prepare/:prepareId/check`), before it is signed. 410
+   * `PrepareExpired` with `reason` and 404 `PrepareNotFound`: prepare again. A 404 that is no `walletApiRefusal` comes from
+   * an older wallet-api without the route and says nothing about the payment.
+   */
+  checkBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /**
    * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
    * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
@@ -512,6 +517,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const checkBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId), method: 'POST' }),
     [sessionCall],
   );
 
@@ -1004,6 +1015,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,
@@ -1086,6 +1098,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,

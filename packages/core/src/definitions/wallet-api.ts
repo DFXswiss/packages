@@ -108,6 +108,8 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  bitcoinCheckPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/check`,
   // The passkey confirmation of one prepared payment (`transactionPasskeyConfirmation`).
   bitcoinConfirmBegin: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/confirm/begin`,
@@ -263,10 +265,9 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
-  // 410: this prepared payment (a payment, a cancellation, a speed-up) can no longer be sent, prepare a new one. It was
-  // released, or an input is an unconfirmed output of a version of a payment that is out of date (a newer speed-up or
-  // cancellation of it is queued, broadcast or in a block, or it was replaced). Never because time passed; an older
-  // wallet-api also answers it once 10 minutes (DFX Ultra: 60) are over.
+  // 410: this prepared payment (a payment, a cancellation, a speed-up) can no longer be sent, prepare a new one. The
+  // refusal names why in `reason` (`WalletPrepareExpiredReason`). Never because time passed; an older wallet-api names no
+  // `reason` and also answers it once 10 minutes (DFX Ultra: 60) are over.
   | 'PrepareExpired'
   // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
   | 'PrepareAlreadySubmitted'
@@ -511,6 +512,14 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
 }
 
 /**
+ * Why a prepared payment can no longer be sent (`reason` of 410 `PrepareExpired`): `released`, given up by a cancel, by a
+ * submit without a signed transaction, or with its imported wallet; `superseded`, a newer prepare of the account ended it;
+ * `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, reserved: no wallet-api answers it yet. A
+ * wallet-api can add values: show the refusal's `userMessage` for one this list does not name.
+ */
+export type WalletPrepareExpiredReason = 'released' | 'superseded' | 'inputsSpent' | 'feeTooLow';
+
+/**
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
@@ -518,6 +527,7 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
  * sat/vB (`FeeRateOutOfRange`; `FeeRateTooLow` of a speed-up carries `min` alone); `replacedBy` is the txid of the
  * speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`). `max` of `TooManyInputs` is the
  * highest amount in satoshis one payment of the Ultra wallet can send. `sendId` is the Spark send that holds an invoice (`SparkInvoiceSendOpen`).
+ * `reason` says why a prepared payment can no longer be sent (`PrepareExpired`); absent from an older wallet-api.
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -529,6 +539,7 @@ export interface WalletApiRefusal {
   max?: number;
   replacedBy?: string;
   sendId?: string;
+  reason?: WalletPrepareExpiredReason | string;
 }
 
 /**
@@ -539,7 +550,7 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId } =
+  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, reason } =
     error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
@@ -560,6 +571,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
     ...(typeof replacedBy === 'string' ? { replacedBy } : {}),
     ...(typeof sendId === 'string' ? { sendId } : {}),
+    ...(typeof reason === 'string' ? { reason } : {}),
   };
 }
 
@@ -1760,8 +1772,8 @@ export interface WalletBitcoinHistoryEntry {
    * Feature `bitcoinSpeedUp` (only while it is on): whether this unconfirmed transaction can be sped up now, a payment
    * of the account by `bitcoinPrepareSpeedUp`, another one by `bitcoinPrepareChildPaysForParent`; else the code the
    * route answers. It reads what the route reads: an incoming row whose unconfirmed outputs of this wallet are all
-   * spent, or reserved by a live prepared payment of the account, says `OutputAlreadySpent`. Absent from a wallet-api
-   * without the feature or while it is off.
+   * spent (for an older wallet-api also by a payment that is only prepared) says `OutputAlreadySpent`. Absent from a
+   * wallet-api without the feature or while it is off.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: what a replacement the account sent does to its payment; null for any other. */
@@ -1858,8 +1870,8 @@ export interface WalletBitcoinOutgoing {
   cancellation?: WalletBitcoinCancellation | null;
   /**
    * Feature `bitcoinSpeedUp` (only while it is on): whether `bitcoinPrepareSpeedUp` would prepare a speed-up of this
-   * row now, else the code it answers; always not possible on a replacement. `PaymentSpentOnward` also while a
-   * payment of the account that is prepared and not submitted yet spends an output of any version of this payment.
+   * row now, else the code it answers; always not possible on a replacement. An older wallet-api
+   * says `PaymentSpentOnward` also while a payment that is only prepared spends an output of any version of this one.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: with `replacesTxid`, whether this row cancels its payment or speeds it up; null else. */
@@ -1909,6 +1921,7 @@ export interface WalletBitcoinChildPaysForParentRequest {
 /** What both speed-up routes answer (feature `bitcoinSpeedUp`); sign `psbt` and submit it like a payment. */
 export interface WalletBitcoinSpeedUpPrepareBase {
   prepareId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`. */
@@ -2006,6 +2019,7 @@ export interface WalletBitcoinChildPaysForParentPrepare extends WalletBitcoinSpe
  */
 export interface WalletBitcoinCancelPrepare {
   prepareId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** The payment it cancels. */
@@ -3354,6 +3368,7 @@ export interface WalletUltraAddress extends WalletBitcoinAddressSummary {
 /** A prepared payment of an Ultra account that can still be submitted; `bitcoinCancelPrepare` releases it. */
 export interface WalletUltraPreparedPayment {
   preparedId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   destination: string;
   /** Sats reaching the destination. */

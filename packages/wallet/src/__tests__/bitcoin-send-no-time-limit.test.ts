@@ -1,6 +1,6 @@
 import type { WalletBitcoinPrepare, WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
-import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
+import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner, WalletError } from '../index';
 import { ACCOUNT, DESTINATION, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
 
 // A prepared Bitcoin payment has no time limit: this device signs it whatever wallet-api names as `expiresAt` and
@@ -16,11 +16,22 @@ const PASSKEY: WalletTransactionConfirmation = {
 };
 const LOST = new ApiException(0, 'network', 'network');
 
-/** wallet-api's final refusal of a prepared payment. */
-const ended = (statusCode: number, code: string, userMessage: string) =>
-  new ApiException(statusCode, code, code, undefined, false, undefined, userMessage);
-const EXPIRED = ended(410, 'PrepareExpired', 'This payment can no longer be sent. Nothing was sent.');
-const NOT_FOUND = ended(404, 'PrepareNotFound', 'This payment is not known any more. Nothing was sent.');
+const NONE = [undefined, undefined, undefined, undefined, undefined] as const;
+/** A refusal of wallet-api's catalog. */
+const refusal = (statusCode: number, code: string, retryable = false, reason?: string) =>
+  new ApiException(statusCode, code, code, undefined, retryable, undefined, `${code} said.`, ...NONE, reason);
+const EXPIRED = refusal(410, 'PrepareExpired');
+const NOT_FOUND = refusal(404, 'PrepareNotFound');
+/** Every way a prepared payment ends; without a reason it is an old wallet-api. */
+const ENDS: [name: string, answer: ApiException][] = [
+  ['410 of an old wallet-api after its 10 minutes', EXPIRED],
+  // `superseded`: another device of the account prepared meanwhile. `tomorrow`: a reason this package does not know.
+  ...['released', 'superseded', 'inputsSpent', 'feeTooLow', 'tomorrow'].map((reason): [string, ApiException] => [
+    `410 ${reason}`,
+    refusal(410, 'PrepareExpired', false, reason),
+  ]),
+  ['404 of a record that is gone', NOT_FOUND],
+];
 
 const { wallet: _wallet, ...PAYMENT } = SEND_PARAMS;
 const KEYS_PARAMS = {
@@ -38,15 +49,15 @@ const ANSWERS: [name: string, expiresAt: string | null][] = [
 
 const BY = ['keys', 'signer'] as const;
 
-/** `expiresAt` null: an answer without the field. */
-function setup(by: (typeof BY)[number], expiresAt: string | null = FAR_FUTURE) {
+/** `expiresAt` null: an answer without the field. `confirmed` false: a send without the gate of a confirmation. */
+function setup(by: (typeof BY)[number], expiresAt: string | null = FAR_FUTURE, confirmed = true) {
   const { expiresAt: _old, ...answer } = prepareAnswer();
   const prepare = { ...answer, ...(expiresAt === null ? {} : { expiresAt }) } as WalletBitcoinPrepare;
   const wallet = fakeWalletApi(prepare);
-  const gate = jest.fn(async (): Promise<WalletSubmitConfirmation> => PASSKEY);
+  const gate = jest.fn(async (): Promise<WalletSubmitConfirmation | undefined> => PASSKEY);
   const device = new KeyRingPsbtSigner(RING);
   const signPsbt = jest.fn((...args: Parameters<KeyRingPsbtSigner['signPsbt']>) => device.signPsbt(...args));
-  const common = { api: wallet.api, submitBackoffMs: () => 0, confirmTransaction: gate };
+  const common = { api: wallet.api, submitBackoffMs: () => 0, ...(confirmed ? { confirmTransaction: gate } : {}) };
   const send =
     by === 'keys'
       ? new BitcoinSend<WalletSubmitConfirmation>({ ...common, keys: RING })
@@ -84,11 +95,7 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     }
   });
 
-  // An old wallet-api after its 10 minutes, another device that prepared or released meanwhile, a record that is gone.
-  it.each([
-    ['410 PrepareExpired', EXPIRED],
-    ['404 PrepareNotFound', NOT_FOUND],
-  ])('ends with the %s of its submit: nothing is signed, sent or prepared again', async (_name, answer) => {
+  it.each(ENDS)('ends with the %s of its submit: nothing is signed, sent or prepared again', async (_name, answer) => {
     const context = setup(by);
     context.bitcoinSubmit.mockRejectedValueOnce(answer);
     const error = (await caught(context.run())) as BitcoinSubmitError;
@@ -99,6 +106,7 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
       cause: answer,
       refusal: { statusCode: answer.statusCode, code: answer.code, retryable: false },
     });
+    expect(error.refusal?.reason).toBe(answer.reason);
     expect(context.bitcoinPrepare).toHaveBeenCalledTimes(1);
     expect(context.gate).toHaveBeenCalledTimes(1);
     expect(context.sign).toHaveBeenCalledTimes(1);
@@ -112,18 +120,98 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     expect(context.gate).toHaveBeenCalledTimes(2);
   });
 
+  it.each(ENDS)('is not signed after the %s of the check or the begin of its confirmation', async (_name, answer) => {
+    for (const asked of ['bitcoinCheckPrepare', 'gate'] as const) {
+      const context = setup(by, undefined, asked === 'gate');
+      (context[asked] as jest.Mock).mockRejectedValueOnce(answer);
+      const error = (await caught(context.run())) as WalletError;
+      expect(error).toBeInstanceOf(WalletError);
+      expect(error).toMatchObject({ code: 'prepare-expired', cause: answer });
+      expect(error.message).toBe(
+        'wallet-api can no longer send the prepared payment: nothing was sent, prepare a new one',
+      );
+      // What the app tells the customer.
+      const said = walletApiRefusal(error.cause);
+      expect(said).toMatchObject({ code: answer.code, userMessage: answer.userMessage });
+      expect(said?.reason).toBe(answer.reason);
+      expect(context.sign).not.toHaveBeenCalled();
+      expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+      expect(context.bitcoinPrepare).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('is asked for once, after the review, and not when the begin of a confirmation checked it', async () => {
+    const plain = setup(by, undefined, false);
+    await plain.run(() => {
+      expect(plain.bitcoinCheckPrepare).not.toHaveBeenCalled();
+      return true;
+    });
+    expect(plain.bitcoinCheckPrepare.mock.calls).toEqual([['BitcoinRegtest', plain.prepare.prepareId, undefined]]);
+    const confirmed = setup(by);
+    await confirmed.run();
+    expect(confirmed.bitcoinCheckPrepare).not.toHaveBeenCalled();
+    // A gate without a confirmation: wallet-api has the feature off, and its begin was not asked.
+    const off = setup(by);
+    off.gate.mockResolvedValueOnce(undefined);
+    await off.run();
+    expect(off.bitcoinCheckPrepare).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
-    ['410 PrepareExpired', EXPIRED],
-    ['404 PrepareNotFound', NOT_FOUND],
-  ])('is not signed when the begin of its confirmation answers %s, which the app can read', async (_name, answer) => {
-    const context = setup(by);
-    context.gate.mockRejectedValueOnce(answer);
-    const error = await caught(context.run());
-    expect(error).toBe(answer);
-    expect(walletApiRefusal(error)).toMatchObject({ code: answer.code, userMessage: answer.userMessage });
+    ['409 PrepareAlreadySubmitted', refusal(409, 'PrepareAlreadySubmitted')],
+    ['409 PaymentUnresolved', refusal(409, 'PaymentUnresolved', true)],
+    ['409 PaymentAlreadyConfirmed', refusal(409, 'PaymentAlreadyConfirmed')],
+  ])('is not signed after the %s of the check, which the app gets as it is', async (_name, answer) => {
+    const context = setup(by, undefined, false);
+    context.bitcoinCheckPrepare.mockRejectedValueOnce(answer);
+    expect(await caught(context.run())).toBe(answer);
     expect(context.sign).not.toHaveBeenCalled();
     expect(context.bitcoinSubmit).not.toHaveBeenCalled();
-    expect(context.bitcoinPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('is signed when the check says nothing: no route, no answer, too many checks, a failure', async () => {
+    const unanswered = [
+      new ApiException(404, 'Cannot POST /v1/wallet/bitcoin/BitcoinRegtest/prepare/p/check'),
+      LOST,
+      refusal(429, 'SubmitRateLimited', true),
+      refusal(503, 'SpendLockBusy', true),
+      new ApiException(502, 'Bad gateway'),
+    ];
+    for (const answer of unanswered) {
+      const context = setup(by, undefined, false);
+      context.bitcoinCheckPrepare.mockRejectedValueOnce(answer);
+      await expect(context.run()).resolves.toMatchObject({ txid: context.prepare.txid });
+      expect(context.bitcoinCheckPrepare).toHaveBeenCalledTimes(1);
+      expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    }
+    // An `api` of the caller's own that does not have the call.
+    const own = setup(by, undefined, false);
+    delete (own.api as { bitcoinCheckPrepare?: unknown }).bitcoinCheckPrepare;
+    await expect(own.run()).resolves.toMatchObject({ txid: own.prepare.txid });
+  });
+
+  it('says that it was given up when the app did so during the check or the confirmation', async () => {
+    const released = refusal(410, 'PrepareExpired', false, 'released');
+    for (const asked of ['bitcoinCheckPrepare', 'gate'] as const) {
+      for (const answer of [released, LOST, undefined]) {
+        for (const act of ['cancel', 'end'] as const) {
+          const context = setup(by, undefined, asked === 'gate');
+          (context[asked] as jest.Mock).mockImplementationOnce(async () => {
+            if (act === 'end') context.send.end();
+            else await context.send.cancel(context.prepare.prepareId);
+            if (answer) throw answer;
+          });
+          const error = (await caught(context.run())) as WalletError;
+          // A failure of the gate that says nothing about the payment stays the reason.
+          if (asked === 'gate' && act === 'cancel' && answer === LOST) expect(error).toBe(LOST);
+          else expect(error.code).toBe(act === 'end' ? 'sign-check-refused' : 'send-cancelled');
+          // The caller is told before the release of an ended payment is on its way.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(context.sign).not.toHaveBeenCalled();
+          expect(context.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+        }
+      }
+    }
   });
 
   it('is sent once when the answer of its submit is lost and the submit is repeated', async () => {
