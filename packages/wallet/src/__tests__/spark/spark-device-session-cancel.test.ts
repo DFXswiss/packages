@@ -2269,8 +2269,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
     it('creates nothing and keeps a record stored before the call when it is cancelled before the create', async () => {
       const h = await start();
-      const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
-      await h.records.set(h.namespace, SEND_1.clientRequestId, before);
+      await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
       const cancel = { now: false };
       const onProgress = ({ stage }: { stage: string }) => {
         if (stage === 'creating') cancel.now = true;
@@ -2287,8 +2286,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
     it('taken up again with a stored record keeps that record when it is cancelled and the repeated POST is refused', async () => {
       const h = await start();
       // The record of the open send the user takes up again (`resumeSend`).
-      const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
-      await h.records.set(h.namespace, SEND_1.clientRequestId, before);
+      await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
       const created = deferred<WalletSparkSend>();
       h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
       const { cancel, ended } = startSend(h, requested());
@@ -2303,9 +2301,9 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeDefined();
     });
 
-    it('of the same request id keeps the record another call overwrote and made a send with when it is cancelled before its create', async () => {
+    it('of the same request id keeps the record another call makes a send with when it is cancelled before its create', async () => {
       const h = await start();
-      // The first call is held while it writes its record (after it read that none was stored).
+      // The first call is held while it writes its record; the second one waits for that write before its own.
       const held = deferred<void>();
       let holding = true;
       const set = h.records.set.bind(h.records);
@@ -2322,19 +2320,19 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       };
       const first = startSend(h, requested(), unanswered(), { onProgress }, cancel);
       await flush();
-      // Meanwhile the second call writes the record, gets its send created and ends on a failed read: the send stays
-      // open, and the record names it.
       h.api.sparkCreateSend.mockResolvedValueOnce(requested());
       const failure = apiError('Unauthorized', 401);
       h.api.sparkSend.mockRejectedValue(failure);
       const second = startSend(h, requested());
       await flush();
-      await tick();
-      expect(second.ended.error).toBe(failure);
+      expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
 
       held.resolve();
       await flush();
+      await tick();
       expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      // The second call got its send created and ended on a failed read: the send stays open, and the record names it.
+      expect(second.ended.error).toBe(failure);
       expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
       expect(await record(h)).toBeDefined();
     });

@@ -1,3 +1,4 @@
+import './helpers/remember-curve';
 import type { WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
@@ -11,7 +12,7 @@ import { spoil } from './helpers/spoil';
 // An app may replace a public method on its `BitcoinSend` (DFXswiss/app does so with `submit`): every flow calls the
 // replaced one, goes on with what it answers or throws, and says the truth about the payment whatever it does.
 
-// The sweep signs and checks every payment for real.
+// The sweep signs and checks every payment with the code of the package; the curve computes each input once.
 jest.setTimeout(60_000);
 
 const PREPARE = prepareAnswer();
@@ -45,7 +46,8 @@ const outcome = (call: () => unknown): Promise<Outcome> =>
     (value) => ({ value: value as Outcome['value'] }),
     (error: Outcome['error']) => ({ error }),
   );
-const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Everything that is pending goes on first; without the millisecond of a timer, for the sweep takes thousands of turns.
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 const payment = () => ({ blockchain: 'BitcoinRegtest', prepare: PREPARE }) as PreparedBitcoinAccountSend;
 const copyOf = (prepared: PreparedBitcoinAccountSend) => ({ ...prepared, prepare: { ...prepared.prepare } });
 

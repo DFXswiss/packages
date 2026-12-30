@@ -153,3 +153,8 @@ clientRequestId })` takes the same send up again, `followSend(sendId)` follows a
   `selectOpenCryptoPayMethod`, `prepareOpenCryptoPayPayment`, `submitOpenCryptoPayPayment`,
   `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`. After a reload `unfinishedOpenCryptoPayIds(account)`
   names the payments that did not end, for `getOpenCryptoPayPayment`.
+- **EVM networks:** while `families.evm` and the network are on in `getConfig()`, `useWalletApi(sessionToken)` reads
+  them with `getEvmAccount(network)`, `getEvmTransactions(network, query)` and `getEvmFees(network)`. A payment is
+  `prepareEvmSend`, then `getEvmPayment` until it is no longer `estimating`, the device's check and signature
+  (`@dfx.swiss/wallet`), then `submitEvmSend`. `cancelEvmSend` releases a prepared payment; `prepareEvmSpeedUp` and
+  `prepareEvmCancel` make a new version of a sent one.

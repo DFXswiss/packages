@@ -1,3 +1,4 @@
+import './helpers/remember-curve';
 import type { WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
@@ -188,7 +189,8 @@ async function drive(options: { signing: Signing; answers: Answer[]; act: Act; a
   const { value, error } = first;
   const other = await second;
   const sent = answers.length;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Everything that is pending goes on first; without the millisecond of a timer, for the sweep is long.
+  await new Promise((resolve) => setImmediate(resolve));
   const where = `${given?.what} of ${hits.join(', ')}`;
   const released = wallet.bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1]);
 

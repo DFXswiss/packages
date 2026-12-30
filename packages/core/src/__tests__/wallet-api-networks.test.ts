@@ -45,12 +45,17 @@ describe('wallet network availability', () => {
       Spark: true,
       Lightning: true,
       Ethereum: true,
+      BinanceSmartChain: true,
+      Polygon: true,
+      Arbitrum: true,
+      Optimism: true,
+      Base: true,
       Waystone: true,
     };
     expect([...WALLET_NETWORK_IDS]).toEqual(Object.keys(all));
     expect(Object.isFrozen(WALLET_NETWORK_IDS)).toBe(true);
     for (const id of WALLET_NETWORK_IDS) expect(isWalletNetworkId(id)).toBe(true);
-    for (const other of ['bitcoin', 'Regtest', 'Polygon', '', undefined, null, 1, {}]) {
+    for (const other of ['bitcoin', 'Regtest', 'polygon', 'Gnosis', '', undefined, null, 1, {}]) {
       expect(isWalletNetworkId(other)).toBe(false);
     }
   });
@@ -79,6 +84,11 @@ describe('wallet network availability', () => {
         Spark: true,
         Lightning: true,
         Ethereum: true,
+        BinanceSmartChain: false,
+        Polygon: true,
+        Arbitrum: false,
+        Optimism: false,
+        Base: false,
         Waystone: true,
       },
     };
@@ -89,7 +99,7 @@ describe('wallet network availability', () => {
     const availability: WalletNetworkAvailability = walletNetworkAvailability(read);
     expect(availability).toEqual(answer.networks);
     expect(Object.isFrozen(availability)).toBe(true);
-    expect(enabledWalletNetworks(read)).toEqual(['Bitcoin', 'Spark', 'Lightning', 'Ethereum', 'Waystone']);
+    expect(enabledWalletNetworks(read)).toEqual(['Bitcoin', 'Spark', 'Lightning', 'Ethereum', 'Polygon', 'Waystone']);
     // The old fields stay as they were.
     expect(read.families).toEqual(families);
     expect(isWalletFeatureEnabled(read, 'waystoneRegtest')).toBe(true);
@@ -161,10 +171,10 @@ describe('wallet network availability', () => {
   });
 
   it('ignores unknown networks of the table and never grants an unknown id', () => {
-    const networks = { ...only('Ethereum'), Polygon: true, bitcoin: true };
+    const networks = { ...only('Ethereum'), Gnosis: true, bitcoin: true };
     expect(enabledWalletNetworks(config(networks))).toEqual(['Ethereum']);
     expect(Object.keys(walletNetworkAvailability(config(networks)))).toEqual([...WALLET_NETWORK_IDS]);
-    expect(isWalletNetworkEnabled(config(networks), 'Polygon' as WalletNetworkId)).toBe(false);
+    expect(isWalletNetworkEnabled(config(networks), 'Gnosis' as WalletNetworkId)).toBe(false);
     expect(isWalletNetworkEnabled(config(networks), 'toString' as WalletNetworkId)).toBe(false);
   });
 

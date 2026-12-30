@@ -214,6 +214,30 @@ describe('useApi responses', () => {
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 
+    // DestinationUnsupported keeps the reason why an EVM text cannot be paid; only text.
+    for (const [reason, kept] of [
+      ['nameNotSupported', 'nameNotSupported'],
+      [7, undefined],
+    ]) {
+      mockFetch.mockResolvedValueOnce(
+        response({ ok: false, status: 400, json: async () => ({ statusCode: 400, message: 'x', reason }) }),
+      );
+      const refused = { reason: kept, openCryptoPayId: undefined };
+      await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject(refused);
+    }
+    // PaymentUnresolved keeps the OpenCryptoPay payment that is still being sent.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'x', code: 'PaymentUnresolved', openCryptoPayId: 'ocp-1' }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      openCryptoPayId: 'ocp-1',
+      reason: undefined,
+    });
+
     // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) keeps the speed-up that is in a block instead; only text.
     mockFetch.mockResolvedValueOnce(
       response({

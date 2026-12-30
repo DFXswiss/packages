@@ -41,16 +41,17 @@ export interface ApiError {
    */
   openCryptoPayId?: string;
   /**
+   * wallet-api `DestinationUnsupported`: why the text cannot be paid, e.g. `assetNotListed` or `nameNotSupported`.
+   * `PrepareExpired`: why the prepared payment can no longer be sent (`WalletPrepareExpiredReason`; an older wallet-api
+   * names none). Another refusal can name its cause here too.
+   */
+  reason?: string;
+  /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
    * otherwise.
    */
   retryAfter?: number;
-  /**
-   * wallet-api: the cause of a refusal, where it names one. `PrepareExpired`: why the prepared payment can no longer be
-   * sent (`WalletPrepareExpiredReason`; an older wallet-api names none).
-   */
-  reason?: string;
 }
 
 /** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */

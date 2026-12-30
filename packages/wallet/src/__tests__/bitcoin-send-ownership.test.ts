@@ -1,3 +1,4 @@
+import './helpers/remember-curve';
 import type { WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
 import { Transaction } from '@scure/btc-signer';
@@ -16,7 +17,7 @@ import { watched } from './helpers/watched';
 // C. A payment has one owner: whoever lost it neither releases nor submits it, nor takes it from the next one.
 // Whatever happens, a result says of the payment what wallet-api saw of it, and no signed payment stays in the instance.
 
-// Each sweep signs and checks many payments for real.
+// Each sweep signs and checks many payments with the code of the package; the curve computes each input once.
 jest.setTimeout(60_000);
 
 const PREPARE = prepareAnswer();

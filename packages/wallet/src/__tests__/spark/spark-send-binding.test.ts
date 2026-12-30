@@ -577,6 +577,149 @@ describe('a send that pays the deposit of a swap through DFX', () => {
   });
 });
 
+describe('a request id stays with the payment it was started for', () => {
+  const UPPER = ID.toUpperCase();
+  const SWAP = { orderUid: 'Q1A2B3', targetAssetId: 'Bitcoin:BTC', targetAmount: '0.00001' };
+  const to = (destination: string) => ({ destination, scanned: destination });
+  const SATS_PAYMENT = { ...to(RECEIVER_ADDRESS), amountSats: 1005 };
+  const FIAT_PAYMENT = { ...to(RECEIVER_ADDRESS), amountFiat: { amount: '10.50', currency: 'chf' } };
+  const INVOICE_PAYMENT = to(lnurlInvoice());
+  const LOOKUP_PAYMENT = { lookupId: LOOKUP_ID, scanned: LINK };
+  const posts = (harness: Awaited<ReturnType<typeof session>>) => harness.api.sparkCreateSend.mock.calls;
+
+  // Before, the record was replaced, and only then wallet-api refused the retry with 409 `SparkRequestIdConflict`.
+  it.each<[label: string, stored: object, again: object, id?: string]>([
+    ['another destination', SATS_PAYMENT, { ...to(ATTACKER), amountSats: 1005 }],
+    ['another amount', SATS_PAYMENT, { ...SATS_PAYMENT, amountSats: 1006 }],
+    ['another amount, in upper case', SATS_PAYMENT, { ...SATS_PAYMENT, amountSats: 1006 }, UPPER],
+    ['an amount in fiat instead of sats', SATS_PAYMENT, FIAT_PAYMENT],
+    ['another amount in fiat', FIAT_PAYMENT, { ...FIAT_PAYMENT, amountFiat: { amount: '10.51', currency: 'chf' } }],
+    ['another currency', FIAT_PAYMENT, { ...FIAT_PAYMENT, amountFiat: { amount: '10.50', currency: 'eur' } }],
+    ['an invoice instead of an address', SATS_PAYMENT, INVOICE_PAYMENT],
+    ['an address instead of a lookup', LOOKUP_PAYMENT, SATS_PAYMENT],
+  ])('refuses a retry with %s, and continues the first payment unchanged', async (_label, stored, again, id = ID) => {
+    const records = createDefaultKeyValueStore();
+    const record = { request: stored, storedAt: NOW };
+    await records.set(NAMESPACE, ID, record);
+    const harness = await session(records);
+    const { state, confirm } = await run(harness, { ...again, clientRequestId: id });
+    expect(state.error).toMatchObject({ code: 'spark-send-mismatch', mismatch: 'send' });
+    expect(posts(harness)).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await records.keys(NAMESPACE)).toEqual([ID]);
+    expect(await records.get(NAMESPACE, ID)).toEqual(record);
+    await harness.session.disconnect();
+
+    const resumed = await session(records);
+    resumed.api.lnurlLookup.mockResolvedValue(lnurlLookup());
+    resumed.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(resumed, { clientRequestId: ID });
+    const { scanned: _scanned, ...posted } = stored as { scanned: string };
+    expect(posts(resumed)).toStrictEqual([[{ ...posted, clientRequestId: ID }, 'tok']]);
+    await resumed.session.disconnect();
+  });
+
+  it.each<[label: string, stored: object, again: object]>([
+    [
+      'its fiat amount written shorter',
+      FIAT_PAYMENT,
+      { ...FIAT_PAYMENT, amountFiat: { amount: '10.5', currency: 'chf' } },
+    ],
+    ['another maximum', SATS_PAYMENT, { ...SATS_PAYMENT, maxTotalSats: 2000 }],
+    [
+      'its invoice in upper case and the amount of the invoice',
+      INVOICE_PAYMENT,
+      { ...to(`LIGHTNING:${lnurlInvoice().toUpperCase()}`), amountSats: SATS },
+    ],
+  ])('runs a retry of the same payment with %s', async (_label, stored, again) => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, { request: stored, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const { state } = await run(harness, { ...again, clientRequestId: ID });
+    expect(state.error).toBeUndefined();
+    expect(posts(harness)).toHaveLength(1);
+    await harness.session.disconnect();
+  });
+
+  // Red on 9895cb60: both calls read that nothing was stored, both posted, and the payment ended before its signature.
+  it.each([
+    ['the same request id', ID],
+    ['the request id in upper case', UPPER],
+  ])('binds one of two simultaneous calls with different swaps, the second with %s', async (_label, id) => {
+    const records = createDefaultKeyValueStore();
+    const set = jest.spyOn(records, 'set');
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockResolvedValue(listed(RECEIVER_ADDRESS, 1005, { dfxSwap: SWAP }));
+    const other = { ...SWAP, orderUid: 'another' };
+    const [first, second] = await Promise.all([
+      run(harness, { ...SATS_PAYMENT, clientRequestId: ID, swap: SWAP }),
+      run(harness, { ...SATS_PAYMENT, clientRequestId: id, swap: other }),
+    ]);
+    // The second is refused before it wrote or posted anything; the first runs to its signature.
+    expect(second.state.error).toMatchObject({ code: 'spark-send-mismatch', mismatch: 'send' });
+    expect(second.confirm).not.toHaveBeenCalled();
+    expect(first.state.error).toBeUndefined();
+    expect(first.confirm).toHaveBeenCalledTimes(1);
+    expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID, swap: SWAP };
+    expect(posts(harness)).toStrictEqual([[body, 'tok']]);
+    const written = set.mock.calls.filter(([namespace]) => namespace === NAMESPACE);
+    const request = { ...SATS_PAYMENT, swap: SWAP };
+    expect(written).toEqual([
+      [NAMESPACE, ID, { request, storedAt: expect.any(Number) }],
+      [NAMESPACE, ID, expect.objectContaining({ request, signedAt: expect.any(Number), sendId: 's-1' })],
+    ]);
+    await harness.session.disconnect();
+  });
+
+  it('lets the next call of a request id write when the write before it failed', async () => {
+    const records = createDefaultKeyValueStore();
+    jest.spyOn(records, 'set').mockRejectedValueOnce(new Error('storage full'));
+    const harness = await session(records);
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const [first, second] = await Promise.all([
+      run(harness, { ...SATS_PAYMENT, clientRequestId: ID }),
+      run(harness, { ...SATS_PAYMENT, amountSats: 1006, clientRequestId: ID }),
+    ]);
+    expect((first.state.error as Error).message).toBe('storage full');
+    expect(second.state.error).toBeUndefined();
+    expect(posts(harness)).toEqual([[expect.objectContaining({ amountSats: 1006 }), 'tok']]);
+    await harness.session.disconnect();
+  });
+
+  // An earlier version kept a record per spelling of a request id. The store lists upper case first.
+  it.each([
+    ['the first of them names a swap', true, false, false],
+    ['the last of them names a swap', false, true, false],
+    ['none of them names a swap', false, false, true],
+  ])(
+    'with two records of one request id takes an open send without the field over only when none names a swap: %s',
+    async (_label, upper, lower, taken) => {
+      const records = createDefaultKeyValueStore();
+      const bound = (swap: boolean) => ({
+        request: { ...SATS_PAYMENT, ...(swap ? { swap: SWAP } : {}) },
+        storedAt: NOW,
+      });
+      await records.set(NAMESPACE, UPPER, bound(upper));
+      await records.set(NAMESPACE, ID, bound(lower));
+      expect(await records.keys(NAMESPACE)).toEqual([UPPER, ID]);
+      const harness = await session(records);
+      const open = listed(RECEIVER_ADDRESS, 1005, { dfxSwap: undefined });
+      harness.api.sparkCreateSend.mockRejectedValue(
+        Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: 's-1' }),
+      );
+      harness.api.sparkSend.mockResolvedValue(open);
+      harness.api.sparkRenewSend.mockResolvedValue(open);
+      const { state, confirm } = await run(harness, { ...SATS_PAYMENT, clientRequestId: SEND_2.clientRequestId });
+      expect(codeOf(state.error)).toBe(taken ? undefined : 'SparkInvoiceSendOpen');
+      expect(harness.api.sparkRenewSend).toHaveBeenCalledTimes(taken ? 1 : 0);
+      expect(confirm).toHaveBeenCalledTimes(taken ? 1 : 0);
+      await harness.session.disconnect();
+    },
+  );
+});
+
 describe('the records of the device', () => {
   const stored = async (records: KeyValueStore) => records.keys(NAMESPACE);
 

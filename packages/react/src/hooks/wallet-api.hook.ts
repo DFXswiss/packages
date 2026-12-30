@@ -94,6 +94,17 @@ import {
   WalletConfig,
   WalletCredential,
   WalletEncryptedSlot,
+  WalletAssetValue,
+  WalletEvmAccount,
+  WalletEvmConfirmationBeginResponse,
+  WalletEvmFees,
+  WalletEvmNetworkId,
+  WalletEvmPayment,
+  WalletEvmPrepareRequest,
+  WalletEvmSpeedUpRequest,
+  WalletEvmSubmitRequest,
+  WalletEvmTransactionPage,
+  WalletEvmTransactionsQuery,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletImportedSeed,
@@ -138,6 +149,11 @@ export interface WalletApiInterface {
     currency: WalletFiatCurrency,
     blockchain?: WalletBitcoinBlockchain,
   ) => Promise<WalletBtcValue>;
+  /**
+   * Value of `amount` (smallest unit) of any asset of the registry (`GET wallet/prices/value`, public, switch
+   * `fiatValues`); rejects with `AssetWithoutPrice` for an asset without a price source.
+   */
+  getAssetValue: (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) => Promise<WalletAssetValue>;
   /**
    * Current price of one asset in CHF, EUR and USD (`GET wallet/assets/:asset/price`, public). An unknown price is null
    * with its `reason`, never 0.
@@ -234,6 +250,37 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinDescriptorRequest,
   ) => Promise<WalletBitcoinDescriptorResponse>;
+  /**
+   * The EVM networks (family `evm`; 403 `WalletFamilyDisabled` or `WalletNetworkDisabled` while off): address, balances
+   * and payments of the account (`GET wallet/evm/:network/account`). 409 `AddressNotRegistered`.
+   */
+  getEvmAccount: (network: WalletEvmNetworkId) => Promise<WalletEvmAccount>;
+  /** The movements of the address, newest first (`GET …/transactions`); the next page with `cursor`. */
+  getEvmTransactions: (
+    network: WalletEvmNetworkId,
+    query?: WalletEvmTransactionsQuery,
+  ) => Promise<WalletEvmTransactionPage>;
+  getEvmFees: (network: WalletEvmNetworkId) => Promise<WalletEvmFees>;
+  /**
+   * Prepares a payment (`POST …/prepare`): read it with `getEvmPayment` until it is no longer `estimating`, then check
+   * and sign it on the device with `@dfx.swiss/wallet`.
+   */
+  prepareEvmSend: (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) => Promise<WalletEvmPayment>;
+  /** One version of a payment, at any time (`GET …/payments/:prepareId`). */
+  getEvmPayment: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmPayment>;
+  /** Releases a prepared payment that will not be submitted. 409 `PrepareAlreadySubmitted` (never released). */
+  cancelEvmSend: (network: WalletEvmNetworkId, prepareId: string) => Promise<void>;
+  /** Begins the confirmation of one prepared payment (feature `transactionPasskeyConfirmation`). */
+  beginEvmConfirmation: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmConfirmationBeginResponse>;
+  submitEvmSend: (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) => Promise<WalletEvmPayment>;
+  /** Prepares a version of a sent payment with higher fees; sign and submit it like any other. */
+  prepareEvmSpeedUp: (
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    request: WalletEvmSpeedUpRequest,
+  ) => Promise<WalletEvmPayment>;
+  /** Prepares the replacement that cancels a sent payment; sign and submit it like any other. */
+  prepareEvmCancel: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmPayment>;
   /** The account's imported seeds: ciphertexts made on the device, opened only there. */
   getImportedSeeds: () => Promise<WalletImportedSeedList>;
   createImportedSeed: (request: WalletImportedSeedRequest) => Promise<WalletImportedSeed>;
@@ -614,6 +661,79 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
         method: 'POST',
         data: request,
       }),
+    [sessionCall],
+  );
+
+  const getAssetValue = useCallback(
+    (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
+      publicCall<WalletAssetValue>({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getEvmAccount = useCallback(
+    (network: WalletEvmNetworkId) =>
+      sessionCall<WalletEvmAccount>({ url: WalletApiUrl.evmAccount(network), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getEvmTransactions = useCallback(
+    (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
+      sessionCall<WalletEvmTransactionPage>({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getEvmFees = useCallback(
+    (network: WalletEvmNetworkId) => sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const prepareEvmSend = useCallback(
+    (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  // Async, as below: a refused path segment (`walletSegment`) rejects instead of throwing while a screen renders.
+  const getEvmPayment = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const cancelEvmSend = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.evmCancelPrepare(network, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const beginEvmConfirmation = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmConfirmationBeginResponse>({
+        url: WalletApiUrl.evmConfirmBegin(network, prepareId),
+        method: 'POST',
+      }),
+    [sessionCall],
+  );
+
+  const submitEvmSend = useCallback(
+    (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const prepareEvmSpeedUp = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string, request: WalletEvmSpeedUpRequest) =>
+      sessionCall<WalletEvmPayment>({
+        url: WalletApiUrl.evmPrepareSpeedUp(network, prepareId),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareEvmCancel = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepareCancel(network, prepareId), method: 'POST' }),
     [sessionCall],
   );
 
@@ -1148,6 +1268,17 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSpeedUp,
       prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
+      getAssetValue,
+      getEvmAccount,
+      getEvmTransactions,
+      getEvmFees,
+      prepareEvmSend,
+      getEvmPayment,
+      cancelEvmSend,
+      beginEvmConfirmation,
+      submitEvmSend,
+      prepareEvmSpeedUp,
+      prepareEvmCancel,
       getImportedSeeds,
       createImportedSeed,
       addImportedSeedSlot,
@@ -1239,6 +1370,17 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSpeedUp,
       prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
+      getAssetValue,
+      getEvmAccount,
+      getEvmTransactions,
+      getEvmFees,
+      prepareEvmSend,
+      getEvmPayment,
+      cancelEvmSend,
+      beginEvmConfirmation,
+      submitEvmSend,
+      prepareEvmSpeedUp,
+      prepareEvmCancel,
       getImportedSeeds,
       createImportedSeed,
       addImportedSeedSlot,

@@ -146,7 +146,8 @@ export class DfxHttpClient {
       retryAfterSeconds(body?.retryAfter),
       typeof body?.sendId === 'string' ? body.sendId : undefined,
       typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
-      // The cause of a wallet-api refusal, such as why a prepared payment can no longer be sent (`PrepareExpired`).
+      // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared payment
+      // (`PrepareExpired`).
       typeof body?.reason === 'string' ? body.reason : undefined,
     );
   }

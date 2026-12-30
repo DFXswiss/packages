@@ -91,7 +91,18 @@ import {
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEncryptedSlot,
+  WalletAssetValue,
+  WalletEvmAccount,
+  WalletEvmConfirmationBeginResponse,
+  WalletEvmFees,
+  WalletEvmNetworkId,
+  WalletEvmPayment,
+  WalletEvmPrepareRequest,
   WalletEvmRpcRequest,
+  WalletEvmSpeedUpRequest,
+  WalletEvmSubmitRequest,
+  WalletEvmTransactionPage,
+  WalletEvmTransactionsQuery,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletImportedSeed,
@@ -273,6 +284,15 @@ export class WalletApi {
     return this.publicCall({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' });
   }
 
+  /**
+   * Value of `amount` (a whole number in the smallest unit) of any asset of the registry in `currency`; public. The value
+   * of one whole coin turns a typed fiat amount into an amount. wallet-api feature `fiatValues` (403
+   * `WalletFeatureDisabled` while it is off); 404 `AssetNotFound`, 422 `AssetWithoutPrice`, 503 `PricesNotSynced`.
+   */
+  async assetValue(assetId: string, amount: bigint | string, currency: WalletFiatCurrency): Promise<WalletAssetValue> {
+    return this.publicCall({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' });
+  }
+
   /** Current price of one asset in CHF, EUR and USD; public. An unknown price is null with its `reason`, never 0. */
   async assetPrice(asset: string): Promise<WalletAssetPrice> {
     return this.publicCall({ url: WalletApiUrl.assetPrice(asset), method: 'GET' });
@@ -332,6 +352,7 @@ export class WalletApi {
     });
   }
 
+  /** Outdated: a wallet-api with the EVM routes (`evmAccount` and the others) has no JSON-RPC route and answers 404. */
   async evmRpc<T = unknown>(
     chainId: number | string,
     request: WalletEvmRpcRequest | WalletEvmRpcRequest[],
@@ -496,6 +517,101 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletBitcoinDescriptorResponse> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinDescriptor(blockchain), method: 'POST', data: request }, token);
+  }
+
+  // --- EVM networks (bearer; family `evm`) ------------------------------------------------------------------
+
+  /** Address, balances and payments of the account on `network`. 409 `AddressNotRegistered`. */
+  async evmAccount(network: WalletEvmNetworkId, token?: string): Promise<WalletEvmAccount> {
+    return this.sessionCall({ url: WalletApiUrl.evmAccount(network), method: 'GET' }, token);
+  }
+
+  /** The movements of the address, newest first; the next page with `cursor` (`nextCursor`). */
+  async evmTransactions(
+    network: WalletEvmNetworkId,
+    query?: WalletEvmTransactionsQuery,
+    token?: string,
+  ): Promise<WalletEvmTransactionPage> {
+    return this.sessionCall({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }, token);
+  }
+
+  /** The gas prices of the three fee choices. 503 `FeeEstimatesUnavailable`. */
+  async evmFees(network: WalletEvmNetworkId, token?: string): Promise<WalletEvmFees> {
+    return this.sessionCall({ url: WalletApiUrl.evmFees(network), method: 'GET' }, token);
+  }
+
+  /**
+   * Prepares a payment (202, `estimating`): read it with `evmPayment` until it is `prepared` or `refused`. 400
+   * `AssetUnsupported`, `DestinationInvalid`, `AmountInvalid`; 409 `PaymentUnresolved`, `AccountSyncPending`; 422
+   * `InsufficientFunds`, `DestinationIsOwnAddress`; 429 `PrepareRateLimited`; 503 `ChainSyncStale`,
+   * `FeeEstimatesStale`, `SpendLockBusy`.
+   */
+  async evmPrepare(
+    network: WalletEvmNetworkId,
+    request: WalletEvmPrepareRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }, token);
+  }
+
+  /** One version of a payment. 404 `PrepareNotFound`; 503 `ChainSyncStale` when its estimate does not come in time. */
+  async evmPayment(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }, token);
+  }
+
+  /** Releases a prepared payment that will not be submitted (204). 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`. */
+  async evmCancelPrepare(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.evmCancelPrepare(network, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Begins the confirmation of one prepared payment (feature `transactionPasskeyConfirmation`, 403
+   * `WalletFeatureDisabled` while it is off), with the errors of `bitcoinConfirmBegin`. The confirmation goes to
+   * `evmSubmit`.
+   */
+  async evmConfirmBegin(
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    token?: string,
+  ): Promise<WalletEvmConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.evmConfirmBegin(network, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Submits a signed payment, speed-up or cancel (202 while `queued`, else 200), or asks for the outcome with the
+   * `prepareId` alone. 403 `TransactionConfirmationRequired`; 409 `NonceTaken`, `PaymentNotSubmitted`; 410
+   * `PrepareExpired`; 422 `TransactionMismatch`, `SignatureInvalid`, `BroadcastRejected`; 429 `SubmitRateLimited`.
+   */
+  async evmSubmit(
+    network: WalletEvmNetworkId,
+    request: WalletEvmSubmitRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Prepares a version of a sent payment with higher fees (202, `estimating`), signed and submitted like any other.
+   * `prepareId` is that of any version of the payment. 404 `PaymentNotFound`; 409 with the code of `speedUp.reason`.
+   */
+  async evmPrepareSpeedUp(
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    request: WalletEvmSpeedUpRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall(
+      { url: WalletApiUrl.evmPrepareSpeedUp(network, prepareId), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /**
+   * Prepares the replacement that cancels a sent payment (202, `estimating`), signed and submitted like any other. It is
+   * no release of a prepared payment (`evmCancelPrepare`). 404 `PaymentNotFound`; 409 with the code of `cancel.reason`.
+   */
+  async evmPrepareCancel(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPrepareCancel(network, prepareId), method: 'POST' }, token);
   }
 
   // --- Imported seeds (bearer; ciphertext made on the device, M-03 part B) ----------------------------------

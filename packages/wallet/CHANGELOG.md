@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.41](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.40...@dfx.swiss/wallet@2.0.0-beta.41) (2026-12-30)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.40](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.39...@dfx.swiss/wallet@2.0.0-beta.40) (2026-12-30)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.39](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.38...@dfx.swiss/wallet@2.0.0-beta.39) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** keep a Spark request id bound to the payment it was started for ([4433dc4](https://github.com/DFXswiss/packages/commit/4433dc4b94f4d5ef0faba941687490b4f0915e83))
+
+# [2.0.0-beta.38](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.37...@dfx.swiss/wallet@2.0.0-beta.38) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** refuse payments to the savings contracts and complete the texts of the contract calls ([8250163](https://github.com/DFXswiss/packages/commit/825016320a6d3cd0e2d6091b495e75127d1c0910))
+
 # [2.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.36...@dfx.swiss/wallet@2.0.0-beta.37) (2026-12-30)
 
 ### Bug Fixes
