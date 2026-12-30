@@ -2353,7 +2353,14 @@ await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); /
   whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
 - An unsigned Spark send that already holds the invoice is taken up only when it pays the same swap (all three fields),
   or none like the new payment. Otherwise `send` ends with 409 `SparkInvoiceSendOpen` and its `sendId`, and the open
-  send stays as it is: continue that payment, or decline it (`declineSend`) and start again.
+  send stays as it is: continue that payment, or decline it (`declineSend`) and start again. An expired one no longer
+  holds the invoice, so the payment is created anew.
+- While `dfxSwap` is off, wallet-api names no swap of a send. A payment without a swap then takes up an open send only
+  when this device's record of that send names none; without a record it ends with the same 409.
+- A request id, in upper or lower case, stays with its swap, or with none: naming it again without the swap, with
+  another one or with an added one ends with `spark-send-mismatch`. Nothing is posted then, and the record of the first
+  payment stays, so that payment can still be continued. The request is copied field by field when `send` is called
+  (getters included); later changes of the caller's objects are neither posted nor stored.
 - `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
   wallet-api can add one (`knownWalletSwapAssets`).
 - wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403

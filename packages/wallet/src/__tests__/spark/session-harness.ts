@@ -152,6 +152,7 @@ export function preparedSend(
     publishedAt: null,
     expiresAt: new Date(NOW + 600_000).toISOString(),
     updatedAt: new Date(NOW).toISOString(),
+    dfxSwap: null,
   };
   // The sync service hands the sign context of the package over with it: the leaves and their values.
   return { ...withSignContext(row), ...change };
