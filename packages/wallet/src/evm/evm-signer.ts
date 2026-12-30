@@ -29,13 +29,15 @@ export interface SignedEvmTransaction {
  * `BitcoinSend`) runs before it, and the check here repeats on the objects as they are then.
  */
 export function signEvmTransaction(keys: KeyRing, request: EvmSignRequest): SignedEvmTransaction {
-  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, request.intent, request.prepared);
+  // A missing request is a request without an intent: refused by the check, not by a TypeError.
+  const { intent: confirmed, prepared } = (request ?? {}) as EvmSignRequest;
+  const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, confirmed, prepared);
   const { from, accountIndex: index } = intent;
   if (keys.evm(index).address !== from) {
     throw new WalletError('evm-wrong-sender', `${from} is not EVM account ${index} of this wallet`);
   }
   const raw = withPrivateKey(keys, { family: 'evm', index }, (privateKey) => signEvmFields(transaction, privateKey));
-  /* istanbul ignore next -- unreachable while signing and recovery agree: guards against a faulty signature leaving */
+  // The bytes leave only when their own signature names the confirmed sender: a guard against a faulty key or signature.
   if (recoverEvmSender(raw) !== from) throw new WalletError('evm-signature-invalid', 'The signature is wrong');
   return { rawTransaction: `0x${bytesToHex(raw)}`, hash: `0x${bytesToHex(evmTransactionHash(raw))}`, from };
 }

@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.34](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.33...@dfx.swiss/wallet@2.0.0-beta.34) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** harden the EVM signer and read EVM destinations on the device ([a36dc27](https://github.com/DFXswiss/packages/commit/a36dc2766d50603b8263243dcbf184d07a1db09d))
+- **wallet:** read every field of an EVM intent, transaction and answer once ([5ba8efc](https://github.com/DFXswiss/packages/commit/5ba8efc2267eb0b12c09154e7dc6f04e21151d58))
+
 # [2.0.0-beta.33](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.32...@dfx.swiss/wallet@2.0.0-beta.33) (2026-12-30)
 
 ### Bug Fixes
