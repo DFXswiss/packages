@@ -2334,6 +2334,35 @@ try {
 }
 ```
 
+### OpenCryptoPay on Bitcoin
+
+wallet-api's feature `openCryptoPay` (its only switch) pays an OpenCryptoPay link with a method the link offers and the
+wallet serves (`WalletApi.openCryptoPayCreate`, `openCryptoPayPayment`, `openCryptoPaySelect`, `openCryptoPayRenew`).
+A payment over Lightning names a lookup (`payment.lightning.lookupId`) and is the Spark send of
+[Scan to pay](#scan-to-pay), its direct check included. A payment on Bitcoin on-chain is a `BitcoinSend` over the
+payment's own prepare and submit:
+
+```typescript
+const send = new BitcoinSend({ api: openCryptoPaySendApi(api.wallet, payment), keys, token, confirmTransaction });
+await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, feeRate: 'normal' }), confirmOnScreen);
+```
+
+- The device signs only a transaction that pays `payment.bitcoin.address` exactly `payment.bitcoin.amountSats`, the amount
+  of the chosen method, and otherwise only the own change address, with every check of an ordinary payment.
+- The provider of the link broadcasts the transaction. A successful submit means that wallet-api stored it (`queued`),
+  not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
+- The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`).
+- While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back, with
+  `openCryptoPayRecoveryParams(options)` over `openCryptoPaySendApi(api.wallet, payment, 'recover')`: one output, to an
+  address of this wallet.
+- It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
+  the account confirms.
+
+**Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
+payment: wallet-api's word is what is shown and signed. A recovery is known to pay only this wallet; that it spends the
+coins of the payment, and so ends it, is wallet-api's word as well. A device account (hardware wallet) cannot pay this
+way yet, since the routes take addresses and no wallet of the list.
+
 ### Sign-in without a click
 
 `login()` asks the passkey only inside a user activation of the page and throws `user-activation-missing` without one.
