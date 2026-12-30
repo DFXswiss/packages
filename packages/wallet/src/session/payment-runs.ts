@@ -901,7 +901,7 @@ export abstract class PaymentRuns<
    * was released, replaced or spent meanwhile. Only a refusal of its catalog stops the payment. No answer, a 5xx, 408 or
    * 429, and an older wallet-api without the route (a 404 that is no refusal) say nothing about it: the submit checks the
    * same again. A refusal of an earlier check of this run that can pass (409 `PaymentUnresolved`) stands until a check
-   * allows the payment: such an answer does not lift it.
+   * allows the payment: a later check without an answer does not lift it.
    *
    * The wait is bounded (`checkTimeoutMs`), so a request that never settles blocks no signature. That is the time limit
    * of one request, counted by a timer, and no decision about the payment by the clock of the device: once it is over
