@@ -285,8 +285,13 @@ describe('SparkDeviceSession.send without maxTotalSats', () => {
     'signs nothing and does not ask the user when the package of %s has another amount',
     async (_label, request, row) => {
       const context = await start();
-      context.api.sparkCreateSend.mockResolvedValue(row);
+      // The create names what was posted; the send is read with the other amount once it is prepared.
+      const { amountSats = null } = request as { amountSats?: number };
+      const created = sendRow('requested', { destination: request.destination, amountSats });
+      context.api.sparkCreateSend.mockResolvedValue(created);
+      context.api.sparkSend.mockResolvedValue(row);
       const { confirm, outcome } = send(context, request);
+      await tick();
 
       const { error } = await outcome;
       expect(error).toBeInstanceOf(SparkSendMismatchError);

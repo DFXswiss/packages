@@ -218,8 +218,11 @@ describe('the passkey confirmation of a send is bound to the destination the dev
     const harness = await startSession({ session: { confirmTransaction: gate as SparkTransactionConfirmer } });
     const last = RECEIVER.address.slice(-1);
     const other = `${RECEIVER.address.slice(0, -1)}${last === 'q' ? 'p' : 'q'}`;
-    const row = { ...preparedSend(SEND_1, [transferLeaf('leaf-p')]), destination: other };
-    harness.api.sparkCreateSend.mockResolvedValueOnce(row);
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    // The create names what was posted; the send is read with another destination once it is prepared.
+    const created = { ...row, status: 'requested', package: null, signContext: null };
+    harness.api.sparkCreateSend.mockResolvedValueOnce(created);
+    harness.api.sparkSend.mockResolvedValue({ ...row, destination: other });
     const confirm = jest.fn(() => true);
     const ended: { error?: unknown } = {};
     void harness.session

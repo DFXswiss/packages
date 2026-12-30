@@ -623,11 +623,10 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
 `cancelSend()` and for the unmount).
 
 - **What a cancel does:** once `cancelled()` answers `true`, `confirm` is not asked (a confirm step being made ready is
-  not offered, also when making it ready fails; one that is asking counts as answered `false`, whatever it answers), nothing is confirmed at wallet-api
-  and nothing is signed, not even the renewal of a leaf in the job of its send (also not once the call has ended, when
-  it sent a refusal, until a call that is not cancelled takes the send up again or the session ends). The call only
-  closes its send: wallet-api
-  refuses only a prepared send (`POST send/:id/refusal`;
+  not offered, also when making it ready fails; one that is asking counts as answered `false`, whatever it answers),
+  nothing is confirmed at wallet-api and nothing is signed, not even the renewal of a leaf in the job of its send (also
+  not once the call has ended, when it sent a refusal, until a call that is not cancelled takes the send up again or the
+  session ends). The call only closes its send: wallet-api refuses only a prepared send (`POST send/:id/refusal`;
   `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
   it as `user-declined` as soon as it is `prepared`. Only the record of the call's own request id is removed, as
   for a declined send (a record marked signed always stays, and so does the record while another call of the same
@@ -648,11 +647,13 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
     send holds for the invoice (409 `SparkInvoiceSendOpen`) is not taken up, also when the cancel comes while it is
     read, and nothing is posted again;
   - the create answer is still on its way: the send it names is closed as soon as it is prepared, and
-    its record removed;
+    its record removed; an answer that names another send than the one posted ends the call with `spark-send-mismatch`
+    ("One send, one send id"), nothing is refused, and no record is removed;
   - a lost create answer: the request is not posted again; the send the lost answer may have stored is looked up by its
     request id in `GET sends` (`SPARK_SEND_CREATE_ATTEMPTS` reads, one second apart) and closed only when it names what
-    was posted (destination, amount, lookup); no such send there, or any other refusal of the create: nothing was
-    stored, the call ends; a session that stops meanwhile (see below) ends the lookup (`spark-session-not-running`), and
+    was posted (destination, amount, lookup); no such send there: the call ends cancelled, and a send wallet-api stored
+    all the same stays open with its record; any other refusal of the create: nothing was stored, and the call ends
+    cancelled too; a session that stops meanwhile (see below) ends the lookup (`spark-session-not-running`), and
     nothing is bound or removed;
   - a lost read while it waits, and a lost answer of the refusal: asked again (the refusal
     `SPARK_SEND_CREATE_ATTEMPTS` times, never once this device signed a package of the send meanwhile); any other
@@ -680,11 +681,13 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   wallet-api answers with 409 `SparkInvoiceSendOpen` naming the cancelled send. Such a call waits until the close of
   the cancelled call has ended (the send refused, the close failed, the session stopped or `SPARK_SEND_CANCEL_CLOSE_MS`
   run out), before it posts its request, or, when the other call was cancelled during its create, after the create
-  answered. Then it posts again and goes on with what wallet-api answers: a send of its own for the invoice; for the
-  same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go through, the
-  send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself while it
-  waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before goes the
-  way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not return,
+  answered. When the cancelled call has ended already and the send the 409 names reads `refused` or `failed`, unsigned,
+  there is nothing to wait for. Then it posts again (for a send read closed at most until `SPARK_SEND_CREATE_ATTEMPTS`
+  requests are used up; `SparkRequestClosed` then) and goes on with what wallet-api answers: a send of its own for the
+  invoice; for the same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go
+  through, the send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself
+  while it waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before goes
+  the way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not return,
   only followed when signed). When the session stops during the wait (also when it is started again, for another key
   ring or with the same one), it stops waiting and ends `spark-session-not-running`, and nothing is posted, asked or
   signed for it. The request id matches in any case. A send of another payment starts at once and
@@ -1522,10 +1525,12 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   (`followSend`, `readSend`). The mark holds by request id and by send id: a send taken over from another request id
   (`SparkInvoiceSendOpen`) is refused as well, before it is renewed, confirmed or signed.
 - One send, one send id: a send is worked on under exactly the id wallet-api created (or the device took up) for it.
-  Before the signature, an answer of a renewal, a read or a confirmation that names another send ends the call with
-  `spark-send-mismatch` (`mismatch` `send`), the send unsigned and refused when it is prepared, so no other send is
-  ever confirmed or signed on the user's yes. A send taken up whose first renewal names another send is left as it is,
-  not refused. While a signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read
+  The answer of a create must name the request id and the payment that were posted (destination, amount, lookup).
+  Otherwise the call ends with `spark-send-mismatch` (`mismatch` `send`): that send is neither bound nor refused, and no
+  record is removed. A send answered as signed under the posted request id is only followed. Before the signature, an
+  answer of a renewal, a read or a confirmation that names another send ends the call with `spark-send-mismatch`
+  (`mismatch` `send`), the send unsigned and refused when it is prepared, so no other send is ever confirmed or signed
+  on the user's yes. A send taken up whose first renewal names another send is left as it is, not refused. While a signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read
   again until the deadline (`pending` then), so the call never ends with an error that says nothing was signed after
   the signature. The yes is used up by the package it signed: it still covers the FROST shares of that package's
   refunds, but no second package, no leaf swap and no new yes of the same send.
@@ -1534,9 +1539,10 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
   wallet-api lists. A `send` that ends after its session stopped, or that took up a send of another payment
   (`SparkInvoiceSendOpen`), removes no record: `sends()` does, by the same rules. After that week a signed send that
-  wallet-api still lists unsigned is decline-only without the `deviceSigned` warning (its invoice has long run out). `forgetSparkSendRecords(store)` removes the records of every
-  wallet on the device (an index `spark-send-records` names the wallets); the app calls it at the sign-out and when
-  the user switches to another passkey on the device, not at the idle lock, after which the same wallet resumes.
+  wallet-api still lists unsigned is decline-only without the `deviceSigned` warning (its invoice has long run out).
+  `forgetSparkSendRecords(store)` removes the records of every wallet on the device (an index `spark-send-records` names
+  the wallets); the app calls it at the sign-out and when the user switches to another passkey on the device, not at the
+  idle lock, after which the same wallet resumes.
 
 ### Spark network
 

@@ -536,7 +536,7 @@ describe('SparkDeviceSession: waiting for the next status', () => {
     const outcome = expect(sending).rejects.toMatchObject({ code: 'spark-session-not-running' });
     await flush();
     await harness.session.disconnect();
-    created(row('requested'));
+    created(row('requested', { clientRequestId }));
     await outcome;
     expect(api.reads).toHaveLength(0);
   });

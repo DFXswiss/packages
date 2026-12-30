@@ -1730,8 +1730,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       try {
         row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call));
       } catch (error) {
-        // A session that stopped ends the call as such, also once it is cancelled, and so does a renewal of a send taken
-        // up that names another send.
+        // A session that stopped ends the call as such, also once it is cancelled, and so does an answer that names
+        // another send (to the create, or to the renewal of a send taken up).
         const ended =
           error instanceof SparkSendMismatchError ||
           (error instanceof WalletError && error.code === 'spark-session-not-running');
@@ -2405,9 +2405,12 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /**
    * Posts the send with the request id of the intent. A lost answer is asked again with the same id, which answers the
-   * same send and never stores a second one. When another send of the account holds the invoice
+   * same send and never stores a second one. An answer that names another request id or, unsigned, another payment than
+   * the one posted ends with `spark-send-mismatch`. When another send of the account holds the invoice
    * (`SparkInvoiceSendOpen` with `sendId`), that send is taken up instead: renewed when it is not signed yet, so it
-   * is prepared, checked and confirmed like a new one; refused with {@link SparkSendOpenError} when it is signed.
+   * is prepared, checked and confirmed like a new one; refused with {@link SparkSendOpenError} when it is signed. One
+   * that reads refused or failed by then no longer holds the invoice: the request is posted again, which counts as one
+   * of the {@link SPARK_SEND_CREATE_ATTEMPTS}.
    * For a `call` the user cancelled meanwhile a lost answer is not asked again and another send is not taken up; a
    * send of the invoice that a cancelled call of this session still closes is not taken over: its close is waited for,
    * and the request posted again.
@@ -2440,6 +2443,12 @@ export class SparkDeviceSession implements SparkWalletSession {
         const created = await api.sparkCreateSend(body, token);
         // A send this device signed a package of before, under any request id, is never signed again.
         await this.refuseSignedSend(created.id);
+        // Any other send than the one posted is not worked on: not bound, not refused, and no record is removed. One
+        // answered as signed under the call's own request id is only followed, so it never ends as unsigned here.
+        const own = sameRequestId(created.clientRequestId, intent.clientRequestId);
+        if (!own || !(isSigned(created) || this.postedAs(created, destination, intent, lookupId))) {
+          throw new SparkSendMismatchError('send');
+        }
         this.worksOn(call, created.id, false);
         if (!call.stopped()) this.know(created.id);
         return created;
@@ -2468,6 +2477,9 @@ export class SparkDeviceSession implements SparkWalletSession {
             attempt--;
             continue;
           }
+          // Closed unsigned since the 409 (a cancelled call ended before this read): it is never prepared again, and the
+          // invoice is free, so the request is posted again. (An expired one can be renewed.)
+          if (['refused', 'failed'].includes(open.status) && attempt < SPARK_SEND_CREATE_ATTEMPTS) continue;
           // A cancel during the renewal finds the send by `sendId`, so no leaf renewal of it is signed.
           this.worksOn(call, open.id, true);
           // Taken up by a call that is not cancelled: an earlier cancel of the send no longer holds back its signatures.

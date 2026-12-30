@@ -62,6 +62,7 @@ const REGTEST_250K = invoiceWithPrefix('lnbcrt2500u');
 const OTHER: Record<SparkNetwork, SparkNetwork> = { mainnet: 'regtest', regtest: 'mainnet' };
 const ADDRESS: Record<SparkNetwork, string> = { mainnet: RECEIVER.address, regtest: RECEIVER.regtest.address };
 const INVOICE: Record<SparkNetwork, string> = { mainnet: BOLT11_250K, regtest: REGTEST_250K };
+const REQUEST_ID = '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f01';
 /** An STG build that enables regtest itself: by default only LOC admits it (`DEFAULT_REGTEST_ENVS`). */
 const GATE: SparkNetworkGate = { env: 'stg', regtestEnvs: ['stg'] };
 
@@ -557,6 +558,7 @@ describe('SparkDeviceSession on a network', () => {
       id: 's-1',
       destination: lightning ? (target as { bolt11: string }).bolt11.toLowerCase() : ADDRESS[network],
       amountSats: amountSat,
+      clientRequestId: REQUEST_ID,
       status,
       package: ready ? pkg : null,
       amountSat: ready ? amountSat : null,
@@ -657,7 +659,12 @@ describe('SparkDeviceSession on a network', () => {
     api.sparkCreateSend.mockResolvedValue(sendRow(network, 'prepared', target, RECEIVER_KEY));
     api.sparkSignSend.mockResolvedValue(sendRow(network, 'published', target, RECEIVER_KEY));
 
-    const request = { destination: ADDRESS[network], amountSats: 1000, maxTotalSats: 1005 };
+    const request = {
+      destination: ADDRESS[network],
+      amountSats: 1000,
+      maxTotalSats: 1005,
+      clientRequestId: REQUEST_ID,
+    };
     await expect(session.send(request, () => true)).resolves.toMatchObject({ outcome: 'published' });
 
     expect(api.sparkCreateSend).toHaveBeenCalledWith(
@@ -676,7 +683,7 @@ describe('SparkDeviceSession on a network', () => {
       api.sparkCreateSend.mockResolvedValue(sendRow(network, 'prepared', target, SSP_OF[OTHER[network]], 250_000));
       const confirm = jest.fn(() => true);
 
-      const request = { destination: INVOICE[network], maxTotalSats: 250_005 };
+      const request = { destination: INVOICE[network], maxTotalSats: 250_005, clientRequestId: REQUEST_ID };
       const failure = await session.send(request, confirm).catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(SparkSendMismatchError);
@@ -694,7 +701,7 @@ describe('SparkDeviceSession on a network', () => {
     api.sparkCreateSend.mockResolvedValue(sendRow(network, 'prepared', target, SSP_OF[network], 250_000));
     api.sparkSignSend.mockResolvedValue(sendRow(network, 'published', target, SSP_OF[network], 250_000));
 
-    const request = { destination: INVOICE[network], maxTotalSats: 250_005 };
+    const request = { destination: INVOICE[network], maxTotalSats: 250_005, clientRequestId: REQUEST_ID };
     await expect(session.send(request, () => true)).resolves.toMatchObject({ outcome: 'published' });
     expect(signers.sparkSigner.prepareTransfer).toHaveBeenCalledWith(
       expect.objectContaining({ receiverPublicKey: SSP_OF[network] }),

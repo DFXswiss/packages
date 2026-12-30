@@ -77,17 +77,18 @@ cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing o
   answered with a yes, nothing is confirmed or signed, and the session closes the send as `user-declined` as soon as
   wallet-api has prepared it (wallet-api refuses only a prepared send), with its record on the device removed as for a
   declined send (it stays while another send of the same request id goes on with it, and for a send taken up from
-  another payment of the same invoice until `sends` is read). The end of the cancelled call never reaches `sending`; `sends` is read again then, so the send leaves
-  `sends.open` once it is closed (one that could not be closed stays there, decline-only unless it was taken up from another payment). From `confirmSend()` on, and
-  in every other stage, `cancelSend()` does nothing: a send that is signed or may be signed is only followed. When a
-  package is renewed after the yes and shown again, `sending` is `confirming` once more: `declineSend()` is the way out
-  there.
+  another payment of the same invoice until `sends` is read). The end of the cancelled call never reaches `sending`;
+  `sends` is read again then, so the send leaves `sends.open` once it is closed (one that could not be closed stays
+  there, decline-only unless it was taken up from another payment). From `confirmSend()` on, and in every other stage,
+  `cancelSend()` does nothing: a send that is signed or may be signed is only followed. When a package is renewed after
+  the yes and shown again, `sending` is `confirming` once more: `declineSend()` is the way out there.
   `declineSend()` is unchanged: it answers the confirm step `false` and keeps `sending` on the send until the session
   closed it (`failed` with `spark-send-declined`). `resetSend()` still does nothing while a send is on its way.
   - **A new `send` while the cancelled one is still closing** has a state of its own. Only a send of the same payment
     meets the cancelled one, in the session (`@dfx.swiss/wallet`, README "Cancel before the yes"): with the same
     request id (`resumeSend`, `retrySend`) or the same invoice it takes nothing over, but stays `checking` until the
     close of the cancelled send has ended, then posts again and gets the send as wallet-api holds it (with the same
+    invoice a send of its own, also when that close ended just before the session read the cancelled send; with the same
     request id it ends `done` with `result.outcome` `refused`, or, when that refusal did not go through, goes on to
     `confirming` with the send still prepared). `cancelSend()` works while it waits. A send to anything else starts at
     once and never waits.

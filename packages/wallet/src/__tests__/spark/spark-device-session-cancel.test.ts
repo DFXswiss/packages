@@ -1227,6 +1227,99 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       },
     );
 
+    it.each<[string, boolean, () => WalletSparkSend]>([
+      ['another request id, failed', false, () => other('failed')],
+      ['another request id, prepared', true, () => other('prepared')],
+      ['another request id, signed', false, () => ({ ...other('signed'), signedAt: new Date().toISOString() })],
+      ['its request id and another destination', false, () => prepared(SEND_1, { destination: lnurlInvoice() })],
+      ['its request id and another amount', true, () => prepared(SEND_1, { amountSats: 2_000 })],
+    ])(
+      'to a create that names %s ends the call; nothing is bound or refused and no record is removed (cancelled: %s)',
+      async (_label, cancels, answer) => {
+        const h = await withRecords();
+        h.signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(async () => bytesOf(RENEWAL.ownKey));
+        const created = deferred<WalletSparkSend>();
+        h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+        const { cancel, confirm, ended } = startSend(h, requested());
+        await flush();
+        cancel.now = cancels;
+        const row = answer();
+        created.resolve(row);
+        await tick();
+
+        await expectMismatchAndRecords(h, ended);
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+        expect(h.api.sparkSends).not.toHaveBeenCalled();
+        expect(confirm).not.toHaveBeenCalled();
+        // The send is not known to this session: no leaf renewal of its job is signed.
+        expect(await h.renew(sendJob(row.id), [renewalLeaf()], ...renewalJobs())).toBe(REFUSED);
+        expectNothingSigned(h);
+      },
+    );
+
+    it('to a create, signed under the request id of the call, is only followed: never a mismatch, never refused', async () => {
+      const h = await withRecords();
+      const signed = { ...prepared(SEND_1, { amountSats: 2_000 }), signedAt: new Date().toISOString() };
+      h.api.sparkCreateSend.mockResolvedValueOnce({ ...signed, status: 'publishing' });
+      h.api.sparkSend.mockResolvedValue({ ...signed, status: 'published' });
+      const { confirm, ended } = startSend(h, requested());
+      await tick();
+
+      expect(ended.result).toMatchObject({ outcome: 'published', send: { id: SEND_1.id } });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      expectNothingSigned(h);
+    });
+
+    it.each<[string, Partial<SparkSendRequest>, Partial<WalletSparkSend>]>([
+      [
+        'an amount in fiat',
+        { destination: RECEIVER.address, scanned: RECEIVER.address, amountFiat: { amount: '10.5', currency: 'chf' } },
+        { amountFiat: { amount: '10.50', currency: 'chf' } },
+      ],
+      [
+        'a lookup',
+        { lookupId: LOOKUP_ID, scanned: LINK },
+        { destination: lnurlInvoice(), amountSats: null, lnurl: { lookupId: LOOKUP_ID } } as Partial<WalletSparkSend>,
+      ],
+      [
+        'an invoice the device fetched itself',
+        { lnurlInvoice: FETCHED },
+        { destination: lnurlInvoice(), amountSats: null },
+      ],
+      [
+        'a destination in upper case',
+        { destination: RECEIVER.address.toUpperCase(), scanned: RECEIVER.address.toUpperCase(), amountSats: 1005 },
+        {},
+      ],
+    ])(
+      'but one to a create of %s names what was posted: its closed send is answered, also taken up again from the record',
+      async (_label, request, row) => {
+        const h = await start({ lnurlDirectCheck: { get: jest.fn() } });
+        h.api.lnurlLookup.mockResolvedValue(lnurlLookup());
+        // wallet-api answers the request id in lower case.
+        const clientRequestId = SEND_1.clientRequestId.toUpperCase();
+        h.api.sparkCreateSend.mockResolvedValue({ ...requested(), ...row });
+        h.api.sparkSend.mockResolvedValue({ ...requested(), ...row });
+        const cancel = { now: false };
+        const first = h.session
+          .send({ ...request, clientRequestId }, unanswered(), { cancelled: () => cancel.now })
+          .catch((error: unknown) => error);
+        await flush();
+        expect(h.api.sparkSend).toHaveBeenCalled();
+        const stored = await record(h, clientRequestId);
+        cancel.now = true;
+        h.api.sparkSend.mockResolvedValue({ ...prepared(), ...row });
+        await tick();
+        expect(await first).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+        await h.records.set(h.namespace, clientRequestId, stored);
+        h.api.sparkCreateSend.mockResolvedValue({ ...requested(), ...row, status: 'refused' });
+        const again = await h.session.send({ clientRequestId } as SparkSendRequest, unanswered());
+        expect(again).toMatchObject({ outcome: 'refused', mayPayAgain: true });
+      },
+    );
+
     /** `send` signs the send of {@link SEND_1} and follows it; its reads answer `row`. */
     async function following(h: Harness, row: WalletSparkSend | undefined, options: SparkSendOptions = {}) {
       h.api.sparkCreateSend.mockResolvedValueOnce(prepared());
@@ -1927,6 +2020,73 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(second.confirm).toHaveBeenCalledTimes(1);
       expect(second.confirm.mock.calls[0][0]).toMatchObject({ id: SEND_2.id });
       expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+    });
+
+    it('of the same destination whose read of the cancelled send returns after that call ended posts again and gets a new send', async () => {
+      const h = await start();
+      const refusal = deferred<WalletSparkSend>();
+      h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+      const first = await cancelledThenPrepared(h);
+
+      const read = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id)).mockResolvedValueOnce(prepared(SEND_2));
+      h.api.sparkSend.mockReturnValueOnce(read.promise);
+      const second = startSend(h, requested(SEND_2));
+      await flush();
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(2);
+
+      refusal.resolve({ ...requested(), status: 'refused' });
+      await flush();
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      read.resolve({ ...requested(), status: 'refused' });
+      await flush();
+
+      expect(h.api.sparkRenewSend).not.toHaveBeenCalled();
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(3);
+      expect(second.confirm).toHaveBeenCalledTimes(1);
+      expect(second.confirm.mock.calls[0][0]).toMatchObject({ id: SEND_2.id });
+    });
+
+    it.each(['refused', 'failed'])(
+      'of an invoice whose 409 names a %s send every time stops after SPARK_SEND_CREATE_ATTEMPTS requests',
+      async (status) => {
+        const h = await start();
+        const closed = apiError('SparkRequestClosed', 409);
+        h.api.sparkCreateSend.mockRejectedValue(invoiceOpen(SEND_1.id));
+        h.api.sparkSend.mockResolvedValue({ ...requested(), status });
+        h.api.sparkRenewSend.mockRejectedValue(closed);
+        const { confirm, ended } = startSend(h, requested(SEND_2));
+        await tick();
+
+        expect(ended.error).toBe(closed);
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(SPARK_SEND_CREATE_ATTEMPTS);
+        expect(h.api.sparkRenewSend).toHaveBeenCalledTimes(1);
+        expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+        expect(confirm).not.toHaveBeenCalled();
+      },
+    );
+
+    it('of an invoice whose 409 names a send that expired unsigned renews it, as before', async () => {
+      const h = await start();
+      h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+      h.api.sparkSend.mockResolvedValueOnce({ ...requested(), status: 'expired' });
+      h.api.sparkRenewSend.mockResolvedValueOnce(prepared());
+      const { confirm } = startSend(h, requested(SEND_2));
+      await flush();
+
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+      expect(confirm.mock.calls[0][0]).toMatchObject({ id: SEND_1.id });
+    });
+
+    it('of an invoice whose 409 names a send that failed after its signature ends as open: nothing is posted again', async () => {
+      const h = await start();
+      h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+      h.api.sparkSend.mockResolvedValue({ ...requested(), status: 'failed', signedAt: new Date().toISOString() });
+      const { ended } = startSend(h, requested(SEND_2));
+      await flush();
+
+      expect(ended.error).toMatchObject({ code: 'spark-send-open', sendId: SEND_1.id });
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
     });
 
     it.each([
