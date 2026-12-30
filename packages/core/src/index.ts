@@ -466,6 +466,7 @@ export {
   WALLET_DISPLAY_CURRENCIES,
   WALLET_NETWORK_MODES,
   walletApiRefusal,
+  unfinishedOpenCryptoPayIds,
   WALLET_SPARK_SEND_SIZE_ERROR_CODES,
   WALLET_SPARK_STATE_SIZE_ERROR_CODES,
   sparkSendSizeError,

@@ -151,4 +151,5 @@ clientRequestId })` takes the same send up again, `followSend(sendId)` follows a
   `destinationCheck` of `getConfig().features`) and `renewSparkSend(id)`. The payments of an OpenCryptoPay link (switch
   `openCryptoPay`) are `createOpenCryptoPayPayment`, `getOpenCryptoPayPayment`, `renewOpenCryptoPayPayment`,
   `selectOpenCryptoPayMethod`, `prepareOpenCryptoPayPayment`, `submitOpenCryptoPayPayment`,
-  `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`.
+  `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`. After a reload `unfinishedOpenCryptoPayIds(account)`
+  names the payments that did not end, for `getOpenCryptoPayPayment`.

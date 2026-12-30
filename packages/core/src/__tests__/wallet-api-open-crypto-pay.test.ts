@@ -3,7 +3,10 @@ import {
   WalletApi,
   WalletApiUrl,
   isWalletFeatureEnabled,
+  unfinishedOpenCryptoPayIds,
+  walletApiRefusal,
   type WalletApiErrorCode,
+  type WalletBitcoinOutgoing,
   type WalletDestination,
   type WalletOpenCryptoPayBitcoin,
   type WalletOpenCryptoPayCreateRequest,
@@ -149,7 +152,49 @@ describe('the payments of an OpenCryptoPay link', () => {
       normalized: PAYMENT.link,
     };
     const refusal: WalletApiErrorCode = 'OpenCryptoPayUnresolved';
-    const end: WalletOpenCryptoPayErrorCode = 'alreadyPaid';
-    expect([destination.openCryptoPay, refusal, end]).toEqual([true, 'OpenCryptoPayUnresolved', 'alreadyPaid']);
+    const end: WalletOpenCryptoPayErrorCode = 'amountChanged';
+    expect([destination.openCryptoPay, refusal, end]).toEqual([true, 'OpenCryptoPayUnresolved', 'amountChanged']);
+  });
+
+  it.each([
+    ['PaymentUnresolved', 409],
+    ['OpenCryptoPayUnresolved', 409],
+    ['OpenCryptoPayMethodUnavailable', 409],
+    ['OpenCryptoPayExpired', 410],
+  ] as const)('reads the refusal %s, with the unfinished payment when it names one', (code, statusCode) => {
+    const refusal = { statusCode, code, userMessage: 'Wait.', retryable: false };
+    expect(walletApiRefusal(refusal)).toEqual(refusal);
+    expect(walletApiRefusal({ ...refusal, openCryptoPayId: ID })).toEqual({ ...refusal, openCryptoPayId: ID });
+    expect(walletApiRefusal({ ...refusal, openCryptoPayId: 7 })).toEqual(refusal);
+  });
+});
+
+describe('the unfinished payments of an account', () => {
+  const row = (id?: string, status: WalletBitcoinOutgoing['status'] = 'queued'): WalletBitcoinOutgoing => ({
+    txid: 'ab'.repeat(32),
+    prepareId: 'p-1',
+    status,
+    amount: 5742,
+    fee: 200,
+    destination: 'bc1qexample',
+    createdAt: '2026-12-30T11:50:00.000Z',
+    broadcastAt: null,
+    confirmedAt: null,
+    blockHeight: null,
+    attempts: 1,
+    reason: null,
+    ...(id === undefined ? {} : { openCryptoPayId: id }),
+  });
+
+  it('are found while they are sent, oldest first and each once', () => {
+    const outgoing = [row('c'), row('b'), row(), row('d', 'broadcast'), row('e', 'rejected'), row('a')];
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: row('a'), outgoing })).toEqual(['a', 'b', 'c']);
+    // An hour after the last hand-over a payment holds back no other one: then only `outgoing` names it.
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: null, outgoing: [row('b')] })).toEqual(['b']);
+  });
+
+  it('are none for ordinary payments and an answer without the fields', () => {
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: row(), outgoing: [row()] })).toEqual([]);
+    expect(unfinishedOpenCryptoPayIds({})).toEqual([]);
   });
 });

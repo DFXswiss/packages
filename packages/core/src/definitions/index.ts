@@ -398,6 +398,7 @@ export {
   WALLET_DISPLAY_CURRENCIES,
   WALLET_NETWORK_MODES,
   walletApiRefusal,
+  unfinishedOpenCryptoPayIds,
   walletQuery,
   walletReceiptQuery,
   walletSettingsBody,

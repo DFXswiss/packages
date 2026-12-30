@@ -2361,6 +2361,11 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
   (`prepare-expired`).
 - An answer that names another payment is refused before the review and its prepared transaction released
   (`open-crypto-pay-mismatch`). As the answer to a submit it leaves the outcome unknown (`submit-unknown`).
+- The transaction of a payment cannot be replaced: a prepared one whose `rbf` is not false, or that signals BIP 125 in an
+  input, is refused before the review and released (`open-crypto-pay-mismatch`).
+- wallet-api answers `prepare` and `submit` with 410 `OpenCryptoPayExpired` already in the last 15 seconds of the quote,
+  and `prepare` with 409 `OpenCryptoPayMethodUnavailable` for a provider that asks for more than 1000 sat/vB. A payment
+  that ends `failed` with `amountChanged` is renewed; the user confirms its new amount.
 - The provider of the link broadcasts the transaction. A successful submit means that wallet-api stored it (`queued`),
   not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
 - The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`); a minimum that is no rate up
@@ -2368,8 +2373,12 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
 - While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back, with
   `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
   `openCryptoPayRecoveryApi(api.wallet, payment, { changeAddress, feeRate })`: one output, to that address of this
-  wallet. It replaces the payment, so it is priced and checked as a cancellation: its fee can be above the requested
-  rate, and the app caps it as the fee of a cancellation.
+  wallet. It spends the same coins as the payment, so only one of the two can ever be in a block. It is priced and
+  checked as a cancellation: its fee can be above the requested rate, and the app caps it as the fee of a cancellation.
+- After a reload the app finds the payment again in the account answer: `unfinishedOpenCryptoPayIds(account)` of
+  `@dfx.swiss/core` lists the ids of the payments that did not end (`openCryptoPayId` of `unresolvedPayment` and
+  `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
+  (`walletApiRefusal(error)?.openCryptoPayId`). `openCryptoPayPayment(id)` then gives its status and `recoverableAt`.
 - It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
   the account confirms.
 

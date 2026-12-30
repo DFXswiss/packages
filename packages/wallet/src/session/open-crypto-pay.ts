@@ -8,6 +8,7 @@ import type {
   WalletOpenCryptoPayPrepareRequest,
   WalletOpenCryptoPaySubmitResponse,
 } from '@dfx.swiss/core';
+import { parsePsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import type { BitcoinPaymentParams, BitcoinSendParams } from './bitcoin-send';
 import { FEE_RATE_STEPS_PER_SAT, MAX_PREPARE_FEE_RATE, toSats } from './bitcoin-send';
@@ -17,6 +18,9 @@ import { addressList, detached } from './bitcoin-send-input';
 // Only two calls differ from every other Bitcoin payment: the prepare and the submit, which go to the routes of the
 // payment. So `BitcoinSend` runs it, with all its checks, its confirmation gate and its rules of a lost answer, over an
 // `api` whose two calls lead there. The provider of the link broadcasts the transaction; this device never does.
+
+/** The lowest input sequence that does not signal a replacement (BIP 125). */
+const FIRST_FINAL_SEQUENCE = 0xfffffffe;
 
 /** What the wallet itself decides about the payment; destination and amount are the payment's. */
 export type OpenCryptoPaySendOptions = Pick<BitcoinSendParams, 'addresses' | 'changeAddress'> &
@@ -92,17 +96,38 @@ function rateOf({ feeRate, feeRateSatPerVb }: Pick<BitcoinPaymentParams, 'feeRat
   return feeRateSatPerVb === undefined ? { feeRate } : { feeRateSatPerVb };
 }
 
-/** wallet-api's prepared transaction, read once. One that names another payment is released and never shown or signed. */
+/**
+ * Whether an input signals that the transaction may be replaced (BIP 125: a sequence below 0xfffffffe). A PSBT that
+ * cannot be read says nothing here: `BitcoinSend` refuses and releases it with its own code.
+ */
+function signalsReplacement(psbt: string): boolean {
+  let tx: ReturnType<typeof parsePsbt>;
+  try {
+    tx = parsePsbt(psbt);
+  } catch {
+    return false;
+  }
+  return Array.from({ length: tx.inputsLength }, (_, i) => tx.getInput(i).sequence).some(
+    (sequence) => sequence !== undefined && sequence < FIRST_FINAL_SEQUENCE,
+  );
+}
+
+/**
+ * wallet-api's prepared transaction, read once. One that names another payment, or a payment that could be replaced, is
+ * released and never shown or signed.
+ */
 async function preparedFor(
   id: string,
   given: WalletOpenCryptoPayPrepare,
   release: (prepareId: string) => Promise<void>,
+  recovery = false,
 ): Promise<WalletOpenCryptoPayPrepare> {
   const answer = { ...given };
-  if (answer.paymentId === id) return answer;
+  const other = answer.paymentId !== id;
+  if (!other && (recovery || (answer.rbf === false && !signalsReplacement(answer.psbt)))) return answer;
   // The refusal is the error, also when the release fails: wallet-api ends the prepared transaction by itself.
   await release(answer.prepareId).catch(() => undefined);
-  throw mismatch('wallet-api prepared a transaction of another payment');
+  throw mismatch(`wallet-api prepared a transaction ${other ? 'of another payment' : 'that could be replaced'}`);
 }
 
 /** `api` whose Bitcoin submit is `submit`, a route of the payment `id`. */
@@ -141,6 +166,8 @@ function submittingTo(
  * - The prepared transaction expires with the quote at the latest, so the device signs nothing after the quote's end.
  * - An answer of another payment is refused before the review (`open-crypto-pay-mismatch`); as the answer of a submit it
  *   leaves the outcome unknown (`submit-unknown`).
+ * - A prepared transaction that could be replaced (`rbf` other than false, or an input that signals BIP 125) is refused
+ *   before the review (`open-crypto-pay-mismatch`): wallet-api answers `rbf: false` for every payment of a link.
  * - `fees()` answers no class rate below the provider's minimum, which wallet-api prepares with then: the device bounds
  *   the fee by that rate and the user sees it.
  * - `outcome()` is refused (`open-crypto-pay-outcome`): read the payment instead, its `status` says how it ended. A
@@ -189,13 +216,13 @@ export function openCryptoPaySendApi(api: WalletApi, given: WalletOpenCryptoPayP
 
 /**
  * `api` for the `BitcoinSend` that takes the coins of `payment` back once its outcome stays unknown, with
- * `cancelPayment(payment.bitcoin.txid, confirm)`: a recovery replaces the payment, so wallet-api prices it as a
- * cancellation and the device checks it as one (`verifyBitcoinCancelPrepare`): one output, to `changeAddress`, with
- * every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never submitted; an answer of
- * another payment is refused as for {@link openCryptoPaySendApi}.
+ * `cancelPayment(payment.bitcoin.txid, confirm)`. A recovery spends the same coins as the payment, so only one of the two
+ * can ever be in a block; the payment itself signals no replacement, and a node that knows it may refuse the recovery.
+ * wallet-api prices it as a cancellation and the device checks it as one (`verifyBitcoinCancelPrepare`): one output, to
+ * `changeAddress`, with every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never
+ * submitted; an answer of another payment is refused as for {@link openCryptoPaySendApi}.
  *
- * Its fee can be above the requested rate, up to what replacing the payment asks for. While wallet-api does not name the
- * payment's fee, `originalFee` is the most it can be, all its coins: the caller caps the fee of the recovery itself, as
+ * Its fee can be above the requested rate, as that of a cancellation. While wallet-api does not name the payment's fee, `originalFee` is the most it can be, all its coins: the caller caps the fee of the recovery itself, as
  * for a cancellation. With `originalTransaction` the device proves the payment, its fee and its coins.
  */
 export function openCryptoPayRecoveryApi(
@@ -215,9 +242,9 @@ export function openCryptoPayRecoveryApi(
     token,
   ): Promise<WalletBitcoinCancelPrepare> => {
     const request = { changeAddress, ...rateOf(options) };
-    const answer = await preparedFor(id, await api.openCryptoPayRecoverPrepare(id, request, token), (prepareId) =>
-      api.bitcoinCancelPrepare(blockchain, prepareId, token),
-    );
+    const given = await api.openCryptoPayRecoverPrepare(id, request, token);
+    const release = (prepareId: string) => api.bitcoinCancelPrepare(blockchain, prepareId, token);
+    const answer = await preparedFor(id, given, release, true);
     const { amount, originalFee = answer.totalInput, originalTransaction, ...prepared } = answer;
     return {
       ...prepared,
