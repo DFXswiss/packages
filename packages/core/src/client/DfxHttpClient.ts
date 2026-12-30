@@ -145,6 +145,8 @@ export class DfxHttpClient {
       // wallet-api's refusals to wait: whole seconds until the request may be sent again.
       retryAfterSeconds(body?.retryAfter),
       typeof body?.sendId === 'string' ? body.sendId : undefined,
+      // Why wallet-api cannot pay a destination (`DestinationUnsupported`).
+      typeof body?.reason === 'string' ? body.reason : undefined,
     );
   }
 

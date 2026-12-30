@@ -99,6 +99,11 @@ describe('useWalletApi', () => {
       Spark: false,
       Lightning: true,
       Ethereum: false,
+      BinanceSmartChain: false,
+      Polygon: true,
+      Arbitrum: false,
+      Optimism: false,
+      Base: false,
       Waystone: true,
     };
     const answer = { families: { bitcoin: true, spark: true, evm: true }, features: {}, networks };
@@ -109,10 +114,10 @@ describe('useWalletApi', () => {
     const availability: import('../index').WalletNetworkAvailability = walletNetworkAvailability(config);
     expect(availability).toEqual(networks);
     const enabled: import('../index').WalletNetworkId[] = enabledWalletNetworks(config);
-    expect(enabled).toEqual(['Bitcoin', 'Lightning', 'Waystone']);
+    expect(enabled).toEqual(['Bitcoin', 'Lightning', 'Polygon', 'Waystone']);
     expect(isWalletNetworkEnabled(config, 'Spark')).toBe(false);
     expect(isWalletNetworkId('Waystone')).toBe(true);
-    expect(WALLET_NETWORK_IDS).toHaveLength(8);
+    expect(WALLET_NETWORK_IDS).toHaveLength(13);
 
     // An older wallet-api: no table, no network.
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ families: answer.families }) });
@@ -628,6 +633,95 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const api = await rootApi('wallet-session');
     await api.getAssets();
     expectCall(/\/v1\/wallet\/assets$/, 'GET', '');
+  });
+
+  // No call needs a key of the browser: PRF, password and e-mail sessions send the same.
+  it.each(['prf-session', 'password-session', 'email-session'])('uses the EVM routes: %s', async (t) => {
+    const { WALLET_EVM_NETWORK_IDS } = await import('../index');
+    const api = await rootApi(t);
+    const network: import('../index').WalletEvmNetworkId = 'Polygon';
+    expect(WALLET_EVM_NETWORK_IDS).toContain(network);
+    const bearer = `Bearer ${t}`;
+    await api.getEvmAccount(network);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/account$/, 'GET', bearer);
+    await api.getEvmTransactions(network);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/transactions$/, 'GET', bearer);
+    const query: import('../index').WalletEvmTransactionsQuery = { limit: 20, assetId: 'Polygon:POL' };
+    await api.getEvmTransactions(network, query);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/transactions\?limit=20&assetId=Polygon%3APOL$/, 'GET', bearer);
+    await api.getEvmFees(network);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/fees$/, 'GET', bearer);
+
+    const recipient: import('../index').WalletHex = '0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0';
+    const prepare: import('../index').WalletEvmPrepareRequest = {
+      assetId: 'Polygon:POL',
+      recipient,
+      fee: 'normal',
+      amount: '1000',
+    };
+    await api.prepareEvmSend(network, prepare);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/prepare$/, 'POST', bearer, prepare);
+    await api.getEvmPayment(network, 'p-1');
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/payments\/p-1$/, 'GET', bearer);
+    await api.cancelEvmSend(network, 'p-1');
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/prepare\/p-1\/cancel$/, 'POST', bearer);
+    await api.beginEvmConfirmation(network, 'p-1');
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/prepare\/p-1\/confirm\/begin$/, 'POST', bearer);
+    const submit: import('../index').WalletEvmSubmitRequest = { prepareId: 'p-1', transaction: '0x02' };
+    await api.submitEvmSend(network, submit);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/submit$/, 'POST', bearer, submit);
+    const speedUp: import('../index').WalletEvmSpeedUpRequest = { fee: 'fast' };
+    await api.prepareEvmSpeedUp(network, 'p-1', speedUp);
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/payments\/p-1\/speed-up$/, 'POST', bearer, speedUp);
+    await api.prepareEvmCancel(network, 'p-1');
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/payments\/p-1\/cancel$/, 'POST', bearer);
+
+    await api.getAssetValue('Polygon:POL', 10n ** 18n, 'chf');
+    expectCall(
+      /\/v1\/wallet\/prices\/value\?assetId=Polygon%3APOL&amount=1000000000000000000&currency=chf$/,
+      'GET',
+      '',
+    );
+
+    mockFetch.mockClear();
+    const refused = 'Path segment leaves wallet-api';
+    await expect(api.getEvmPayment(network, '..')).rejects.toThrow(refused);
+    await expect(api.cancelEvmSend(network, '..')).rejects.toThrow(refused);
+    await expect(api.beginEvmConfirmation(network, '..')).rejects.toThrow(refused);
+    await expect(api.prepareEvmSpeedUp(network, '..', speedUp)).rejects.toThrow(refused);
+    await expect(api.prepareEvmCancel(network, '..')).rejects.toThrow(refused);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('re-exports the EVM types through the package root', () => {
+    // Type-only names: a missing re-export fails the type check of this file.
+    type Names = [
+      import('../index').WalletAssetValue,
+      import('../index').WalletDestinationUnsupportedReason,
+      import('../index').WalletEvmAccount,
+      import('../index').WalletEvmAction,
+      import('../index').WalletEvmBalance,
+      import('../index').WalletEvmConfirmationBeginResponse,
+      import('../index').WalletEvmFeeChoice,
+      import('../index').WalletEvmFees,
+      import('../index').WalletEvmFiat,
+      import('../index').WalletEvmFiatValue,
+      import('../index').WalletEvmGasPrice,
+      import('../index').WalletEvmPayment,
+      import('../index').WalletEvmPaymentFee,
+      import('../index').WalletEvmPaymentKind,
+      import('../index').WalletEvmPaymentRefusal,
+      import('../index').WalletEvmPaymentState,
+      import('../index').WalletEvmPossible,
+      import('../index').WalletEvmSigning,
+      import('../index').WalletEvmTransactionEntry,
+      import('../index').WalletEvmTransactionKind,
+      import('../index').WalletEvmTransactionPage,
+      import('../index').WalletEvmUnsignedTransaction,
+      import('../index').WalletHistoryEvmPayment,
+    ];
+    const names: Partial<Names> = [];
+    expect(names).toEqual([]);
   });
 
   it('loads what can be swapped through DFX without any token', async () => {
