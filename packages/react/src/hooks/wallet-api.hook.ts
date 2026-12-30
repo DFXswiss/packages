@@ -28,6 +28,7 @@ import {
   WalletSettings,
   WalletSettingsUpdate,
   normalizeWalletSettings,
+  knownWalletSwapAssets,
   walletSettingsBody,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
@@ -231,7 +232,10 @@ export interface WalletApiInterface {
    * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
    */
   getAssets: () => Promise<WalletAssetRegistry>;
-  /** What can be swapped through DFX (`GET wallet/swap/assets`, public, switch `dfxSwap`). */
+  /**
+   * What can be swapped through DFX (`GET wallet/swap/assets`, public, switch `dfxSwap`), as far as this client knows
+   * how to pay and to receive it (`knownWalletSwapAssets`).
+   */
   getSwapAssets: () => Promise<WalletSwapAssets>;
   /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
   getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
@@ -597,7 +601,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const getSwapAssets = useCallback(
-    () => publicCall<WalletSwapAssets>({ url: WalletApiUrl.swapAssets, method: 'GET' }),
+    async () =>
+      knownWalletSwapAssets(await publicCall<WalletSwapAssets>({ url: WalletApiUrl.swapAssets, method: 'GET' })),
     [publicCall],
   );
 
