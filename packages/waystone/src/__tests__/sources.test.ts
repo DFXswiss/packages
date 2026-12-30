@@ -1,0 +1,23 @@
+import { createHash } from 'crypto';
+import { readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
+import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../index';
+
+const VENDOR = join(__dirname, '../../shrincs/vendor/shrincs-c');
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+describe('pinned sources', () => {
+  it('names a full commit for every draft', () => {
+    for (const spec of Object.values(WAYSTONE_SPECS)) expect(spec.commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('pins every vendored file of shrincs-c, and nothing else is there', () => {
+    expect(readdirSync(VENDOR).sort()).toEqual(Object.keys(SHRINCS_C_SOURCE.files).sort());
+    for (const [name, digest] of Object.entries(SHRINCS_C_SOURCE.files)) expect(sha256(join(VENDOR, name))).toBe(digest);
+  });
+
+  it('builds the WebAssembly module from the pinned commit', () => {
+    const script = readFileSync(join(__dirname, '../../shrincs/build-wasm.sh'), 'utf8');
+    for (const digest of Object.values(SHRINCS_C_SOURCE.files)) expect(script).toContain(digest);
+  });
+});

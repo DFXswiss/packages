@@ -3,7 +3,13 @@
 export { WaystoneError, isWaystoneError } from './errors';
 export { bytesToHex, hexToBytes } from './bytes';
 
-export { P2MR_SPEC, WAYSTONE_PROPOSAL_URL, WAYSTONE_UNSUPPORTED } from './sources';
+export {
+  P2MR_SPEC,
+  SHRINCS_C_SOURCE,
+  WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_SPECS,
+  WAYSTONE_UNSUPPORTED,
+} from './sources';
 export type { WaystoneUnsupported, WaystoneUnsupportedPart } from './sources';
 
 export {
