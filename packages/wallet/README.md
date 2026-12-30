@@ -2351,6 +2351,11 @@ await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); /
   password session.
 - wallet-api answers it as `swap` of a Bitcoin payment (a speed-up carries the same) and as `dfxSwap` of a Spark send,
   whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
+- An unsigned Spark send that already holds the invoice is taken up only when it pays the same swap (all three fields),
+  or none like the new payment. Otherwise `send` ends with 409 `SparkInvoiceSendOpen` and its `sendId`, and the open
+  send stays as it is: continue that payment, or decline it (`declineSend`) and start again.
+- `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
+  wallet-api can add one (`knownWalletSwapAssets`).
 - wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
   `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
 
