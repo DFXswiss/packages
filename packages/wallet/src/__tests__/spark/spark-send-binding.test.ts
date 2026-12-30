@@ -14,12 +14,24 @@ import {
   checkSparkScannedSend,
   forgetSparkSendRecords,
 } from '../../index';
+import { KeyRing } from '../../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../../derivation/v1';
 import { bytesToHex } from '../../util/bytes';
 import { createDefaultKeyValueStore, type KeyValueStore } from '../../util/kv-store';
-import { katKeys, transferLeaf } from './fake-signers';
+import { apiError, fakeLoader, fakeModule, fakeSigners, katKeys, transferLeaf } from './fake-signers';
 import { BOLT11_250K } from './bolt11-vectors';
 import { lnurlInvoice, lnurlLookup, LINK, LOOKUP_ID, METADATA, SATS } from './lnurl-vectors';
-import { flush, NOW, otherKeys, preparedSend, RECEIVER, SEND_1, startSession, useFakeClock } from './session-harness';
+import {
+  flush,
+  NOW,
+  otherKeys,
+  preparedSend,
+  RECEIVER,
+  SEND_1,
+  SEND_2,
+  startSession,
+  useFakeClock,
+} from './session-harness';
 
 useFakeClock();
 
@@ -192,6 +204,77 @@ describe('a send taken up again is bound to what this device stored, never to th
       { destination: lnurlInvoice(), clientRequestId: ID },
       'tok',
     );
+    await harness.session.disconnect();
+  });
+});
+
+describe('a send that pays the deposit of a swap through DFX', () => {
+  const SWAP = { orderUid: 'Q1A2B3', targetAssetId: 'Bitcoin:BTC', targetAmount: '0.00001' };
+  const PAYMENT = { destination: RECEIVER_ADDRESS, scanned: RECEIVER_ADDRESS, clientRequestId: ID };
+  const PRF_MNEMONIC = mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7));
+
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  it.each([
+    ['a PRF session', () => KeyRing.fromMnemonic(PRF_MNEMONIC, { bitcoinNetwork: 'mainnet' })],
+    ['a password session', katKeys],
+  ])('names the swap when it is created and when it is taken up again, with %s', async (_session, ring) => {
+    const sendRecords = createDefaultKeyValueStore();
+    /** What a session of this wallet posts for `request`; each one starts anew, as after a reload. */
+    const posted = async (request: Record<string, unknown>) => {
+      const keys = ring();
+      const loader = fakeLoader(fakeModule(fakeSigners(bytesToHex(keys.sparkIdentity().publicKey))));
+      const harness = await startSession({ keys, session: { loader, sendRecords } });
+      harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+      await run(harness, request);
+      await harness.session.disconnect();
+      return harness.api.sparkCreateSend.mock.calls;
+    };
+    const body = { destination: RECEIVER_ADDRESS, amountSats: 1005, clientRequestId: ID, swap: SWAP };
+    expect(await posted({ ...PAYMENT, amountSats: 1005, swap: SWAP })).toEqual([[body, 'tok']]);
+
+    // From wallet-api's list the send runs as the record of this device, its swap included.
+    const row = listed(RECEIVER_ADDRESS, 1005, { dfxSwap: { ...SWAP, orderUid: 'another' } });
+    expect(await posted(sparkSendRequestOfSend(row) as Record<string, unknown>)).toEqual([[body, 'tok']]);
+  });
+
+  it('names the swap with an amount in fiat, and none for an ordinary send', async () => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    const amountFiat = { amount: '10.50', currency: 'chf' };
+    await run(harness, { ...PAYMENT, amountFiat, swap: SWAP });
+    await run(harness, { ...PAYMENT, amountFiat, clientRequestId: SEND_2.clientRequestId });
+    expect(harness.api.sparkCreateSend.mock.calls.map(([body]) => body)).toStrictEqual([
+      { destination: RECEIVER_ADDRESS, amountFiat, clientRequestId: ID, swap: SWAP },
+      { destination: RECEIVER_ADDRESS, amountFiat, clientRequestId: SEND_2.clientRequestId },
+    ]);
+    await harness.session.disconnect();
+  });
+
+  it('names the swap next to a lookup', async () => {
+    const records = createDefaultKeyValueStore();
+    await records.set(NAMESPACE, ID, { request: { lookupId: LOOKUP_ID, scanned: LINK, swap: SWAP }, storedAt: NOW });
+    const harness = await session(records);
+    harness.api.lnurlLookup.mockResolvedValue(lnurlLookup());
+    harness.api.sparkCreateSend.mockReturnValue(new Promise(() => undefined));
+    await run(harness, { clientRequestId: ID });
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledWith(
+      { lookupId: LOOKUP_ID, clientRequestId: ID, swap: SWAP },
+      'tok',
+    );
+    await harness.session.disconnect();
+  });
+
+  it.each([
+    [400, 'SwapInvalid'],
+    [403, 'WalletFeatureDisabled'],
+  ])('ends with the refusal of wallet-api (%i %s): nothing is asked or signed', async (status, code) => {
+    const harness = await session();
+    harness.api.sparkCreateSend.mockRejectedValue(apiError(code, status));
+    const { state, confirm } = await run(harness, { ...PAYMENT, amountSats: 1005, swap: SWAP });
+    expect(state.error).toMatchObject({ code, statusCode: status });
+    expect(harness.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(harness.signers.sparkSigner.prepareTransfer).not.toHaveBeenCalled();
     await harness.session.disconnect();
   });
 });

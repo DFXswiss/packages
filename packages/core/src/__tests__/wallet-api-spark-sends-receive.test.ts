@@ -16,6 +16,7 @@ import {
   type WalletSparkBalanceFiat,
   type WalletHistoryEntryDetail,
   type WalletHistorySparkPayment,
+  type WalletPaymentSwap,
   type WalletSparkCreateReceiveRequest,
   type WalletSparkReceive,
   type WalletSparkSend,
@@ -160,6 +161,25 @@ describe('sparkSendRequestOfSend', () => {
   it('takes a send without a stored amount up without one', () => {
     const row = send({ destination: 'lnbc1example', kind: 'bolt11', amountSats: null });
     expect(sparkSendRequestOfSend(row)).toEqual({ destination: 'lnbc1example', clientRequestId: REQUEST_ID });
+  });
+
+  it('takes the send of a swap through DFX up with its swap, never with its leaf swap', () => {
+    const dfxSwap: WalletPaymentSwap = { orderUid: 'Q1', targetAssetId: 'Bitcoin:BTC', targetAmount: '0.00001' };
+    const leafSwap = { sats: 5, confirmedAt: null };
+    const amountFiat = { amount: '10.50', currency: 'chf' as const };
+    const intent = { destination: 'spark1example', clientRequestId: REQUEST_ID };
+    expect(sparkSendRequestOfSend(send({ dfxSwap, swap: leafSwap }))).toStrictEqual({
+      ...intent,
+      amountSats: 1000,
+      swap: dfxSwap,
+    });
+    expect(sparkSendRequestOfSend(send({ dfxSwap, amountFiat }))).toStrictEqual({
+      ...intent,
+      amountFiat,
+      swap: dfxSwap,
+    });
+    const ordinary = sparkSendRequestOfSend(send({ dfxSwap: null, swap: leafSwap }));
+    expect(ordinary).toStrictEqual({ ...intent, amountSats: 1000 });
   });
 
   it.each([

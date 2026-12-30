@@ -541,6 +541,11 @@ describe('a payment is the one that was asked for, whatever the caller changes w
     expect(request.sale).toEqual(sale);
     expect(request.sale).not.toBe(sale);
 
+    const swap = { orderUid: 'Q1', targetAssetId: 'Spark:BTC', targetAmount: '0.01' };
+    const swapped = await setup().send.prepare({ ...SEND_PARAMS, swap });
+    expect(swapped.request.swap).toEqual(swap);
+    expect(swapped.request.swap).not.toBe(swap);
+
     const addresses = [RING.bitcoinAddress(0, 0).address];
     const answer = pending<never>();
     const bitcoinPrepareSpeedUp = jest.fn((..._args: unknown[]) => answer.promise);

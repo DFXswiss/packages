@@ -341,6 +341,7 @@ describe('isWalletFeatureEnabled', () => {
       customFeeRate: true,
       destinationCheck: true,
       dfxHistory: true,
+      dfxSwap: true,
       emailPasswordLogin: true,
       fiatBalances: true,
       fiatValues: true,

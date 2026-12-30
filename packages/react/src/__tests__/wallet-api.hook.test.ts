@@ -630,6 +630,41 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expectCall(/\/v1\/wallet\/assets$/, 'GET', '');
   });
 
+  it('loads what can be swapped through DFX without any token', async () => {
+    const answer: import('../index').WalletSwapAssets = {
+      updated: null,
+      sources: [{ assetId: 'Spark:BTC', networkId: 'Lightning', dfxAssetId: 2, payment: 'lightning' }],
+      targets: [{ assetId: 'Bitcoin:BTC', networkId: 'Bitcoin', dfxAssetId: 1, login: 'bitcoin' }],
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const api = await rootApi('wallet-session');
+    await expect(api.getSwapAssets()).resolves.toEqual(answer);
+    expectCall(/\/v1\/wallet\/swap\/assets$/, 'GET', '');
+  });
+
+  it('answers the code of a switched-off swap, as of every feature', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'Off' }),
+    });
+    const api = await rootApi();
+    await expect(api.getSwapAssets()).rejects.toMatchObject({ statusCode: 403, code: 'WalletFeatureDisabled' });
+  });
+
+  it('prepares the payment of a swap with the swap in the request', async () => {
+    const swap: import('../index').WalletPaymentSwap = {
+      orderUid: 'Q1',
+      targetAssetId: 'Spark:BTC',
+      targetAmount: '0.01',
+    };
+    const request = { addresses: ['a'], changeAddress: 'c', destination: 'd', amount: '1000', swap };
+    const api = await rootApi('wallet-session');
+    await api.prepareBitcoinSend('Bitcoin', request);
+    expectCall(/\/v1\/wallet\/bitcoin\/Bitcoin\/prepare$/, 'POST', 'Bearer wallet-session', request);
+  });
+
   it('reads the portfolio and its history with the wallet session', async () => {
     const api = await rootApi('wallet-session');
     await api.getPortfolio('chf');
