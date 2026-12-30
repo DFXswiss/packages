@@ -54,7 +54,11 @@ describe('verifyMultisigPrepare', () => {
 
   const CASES: [name: string, prepare: WalletUltraPrepare, message: string | RegExp][] = [
     ['another destination', { ...PREPARE, destination: OTHER }, 'The prepared destination is not the requested one'],
-    ['fewer inputs', { ...PREPARE, inputs: PREPARE.inputs.slice(1) }, 'The PSBT inputs differ from the reported inputs'],
+    [
+      'fewer inputs',
+      { ...PREPARE, inputs: PREPARE.inputs.slice(1) },
+      'The PSBT inputs differ from the reported inputs',
+    ],
     ['an input of another transaction', input({ txid: '0'.repeat(64) }), 'Input 0 is not the reported outpoint'],
     ['another output of that transaction', input({ vout: 0 }), 'Input 0 is not the reported outpoint'],
     ['an input of another amount', input({ value: 39_999 }), 'Input 0 has another value'],
@@ -78,9 +82,17 @@ describe('verifyMultisigPrepare', () => {
       'The amount differs from the requested one',
     ],
     ['a fee rate that is none', { ...PREPARE, feeRate: 2.05 }, 'Invalid reported fee rate: 2.05'],
-    ['a fee rate that was not asked for', { ...PREPARE, feeRate: 1 }, /^The fee rate of 1 sat\/vB is not the requested 2/],
+    [
+      'a fee rate that was not asked for',
+      { ...PREPARE, feeRate: 1 },
+      /^The fee rate of 1 sat\/vB is not the requested 2/,
+    ],
     ['a size that is none', { ...PREPARE, vsize: 306.5 }, /^The reported vsize of 306.5 vB does not fit/],
-    ['a size too small', { ...PREPARE, vsize: 303 }, /^The reported vsize of 303 vB does not fit the PSBT \(305..306 vB\)/],
+    [
+      'a size too small',
+      { ...PREPARE, vsize: 303 },
+      /^The reported vsize of 303 vB does not fit the PSBT \(305..306 vB\)/,
+    ],
     ['a size too large', { ...PREPARE, vsize: 308 }, /^The reported vsize of 308 vB does not fit/],
     ['a fee too high for the rate', multisigPrepare({ fee: 613 }), /^The fee of 613 sat exceeds 612 sat/],
     ['a fee too low for the rate', multisigPrepare({ fee: 609 }), /^The fee of 609 sat is below 610 sat/],

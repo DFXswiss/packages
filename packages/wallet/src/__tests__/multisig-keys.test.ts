@@ -2,13 +2,7 @@ import { base64 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { multisigAccountPath, p2wpkhAddress } from '../derivation/bitcoin-keys';
 import { withPrivateKey } from '../derivation/keyring';
-import {
-  KeyRing,
-  KeyRingMultisigSigner,
-  MultisigWallet,
-  signMultisigKeyProof,
-  verifyBitcoinMessage,
-} from '../index';
+import { KeyRing, KeyRingMultisigSigner, MultisigWallet, signMultisigKeyProof, verifyBitcoinMessage } from '../index';
 import type { BitcoinNetwork } from '../index';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
 import {

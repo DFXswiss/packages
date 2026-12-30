@@ -1,7 +1,15 @@
 import type { WalletSubmitConfirmation, WalletUltraPrepare } from '@dfx.swiss/core';
 import { ApiException } from '@dfx.swiss/core';
-import { KeyRingMultisigSigner, MultisigConfirmationError, MultisigSend, MultisigSubmitError } from '../index';
+import {
+  KeyRingMultisigSigner,
+  MultisigConfirmationError,
+  MultisigSend,
+  MultisigSubmitError,
+  MultisigWallet,
+} from '../index';
 import type { MultisigSendOptions, MultisigSigner, MultisigSignProgress, PreparedMultisigSend } from '../index';
+import { KeyRing } from '../derivation/keyring';
+import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../derivation/v1';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
 import { GATE, NOW, ring } from './hardware/fixtures';
 import {
@@ -17,13 +25,15 @@ import {
   VIEW,
   WALLET,
   WALLET_KEY,
+  WORDS,
 } from './multisig-fixtures';
 
 const PREPARE = multisigPrepare();
 const { preparedId: ID, txid } = PREPARE;
 const EXPIRY = '2026-11-28T00:05:00.000Z';
 /** The confirmation of each kind of session: a PRF and a password session confirm with a passkey, an e-mail session not. */
-const PASSKEY = (id = 'c') => ({ challengeId: id, response: { id }, expiresAt: EXPIRY }) as unknown as WalletSubmitConfirmation;
+const PASSKEY = (id = 'c') =>
+  ({ challengeId: id, response: { id }, expiresAt: EXPIRY }) as unknown as WalletSubmitConfirmation;
 const EMAIL = (id = 'c') => ({ challengeId: id, signature: 'signature' }) as unknown as WalletSubmitConfirmation;
 const SESSIONS = [
   ['PRF', PASSKEY],
@@ -85,6 +95,26 @@ function setup(options: Options = {}, prepare: WalletUltraPrepare = PREPARE) {
 }
 
 describe('a payment of a multisig wallet', () => {
+  // CONTRIBUTING.md, "Password wallets are equal to PRF wallets", point 5: run with a PRF ring and a password ring.
+  it.each([
+    ['PRF', mnemonicFromPrfV1(new Uint8Array(PRF_OUTPUT_BYTES).fill(7))],
+    ['password', WORDS[WALLET_KEY]],
+  ])('is signed by the key of a %s session and a device', async (_session, mnemonic) => {
+    const keys = KeyRing.fromMnemonic(mnemonic, { bitcoinNetwork: 'regtest', env: 'loc' });
+    const wallet = MultisigWallet.create([keys.bitcoinMultisigAccount(), keyOf(DEVICE_A), keyOf(DEVICE_B)], 'regtest');
+    const prepare = multisigPrepare({ wallet });
+    const { address } = wallet.address(1, 0);
+    const view = { ...VIEW, descriptor: wallet.descriptor, addresses: [{ ...VIEW.addresses[3], address }] };
+    const { pay, queue, released, ultraSubmit } = setup({}, prepare);
+    queue[1] = new KeyRingMultisigSigner(keys);
+    const { value } = await pay({ ...PARAMS, wallet: view });
+    expect(value).toMatchObject({ txid: prepare.txid });
+    const { psbt } = ultraSubmit.mock.calls[0][1];
+    expect(signedMultisigPsbtFault(wallet, prepare.psbt, psbt)).toBeUndefined();
+    expect(signaturesOf(psbt)).toHaveLength(4);
+    expect(released()).toEqual([]);
+  });
+
   it.each(SESSIONS)('of a %s session goes from prepare to submit with two devices', async (_session, confirmation) => {
     const log: string[] = [];
     const note =

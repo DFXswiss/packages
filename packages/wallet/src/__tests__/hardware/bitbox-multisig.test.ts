@@ -225,9 +225,16 @@ describe('BitBox02MultisigSigner', () => {
   it('signs a PSBT built from checked values with the multisig script config', async () => {
     const fake = fakeBitBox();
     const bitbox = await connected(fake);
-    await expect(bitbox.signPsbt(PSBT, CONTEXT)).resolves.toBe(signedBy(DEVICE_A, signerMultisigPsbt(WALLET, PSBT).psbt));
+    await expect(bitbox.signPsbt(PSBT, CONTEXT)).resolves.toBe(
+      signedBy(DEVICE_A, signerMultisigPsbt(WALLET, PSBT).psbt),
+    );
     const keypath = { scriptConfig: CONFIG, keypath: PATH };
-    expect(fake.paired.btcSignPSBT).toHaveBeenCalledWith('rbtc', signerMultisigPsbt(WALLET, PSBT).psbt, keypath, 'default');
+    expect(fake.paired.btcSignPSBT).toHaveBeenCalledWith(
+      'rbtc',
+      signerMultisigPsbt(WALLET, PSBT).psbt,
+      keypath,
+      'default',
+    );
     fake.paired.btcSignPSBT.mockResolvedValueOnce(undefined as never);
     await expect(bitbox.signPsbt(PSBT, CONTEXT)).rejects.toMatchObject({ code: 'hardware-invalid-answer' });
   });
@@ -259,26 +266,32 @@ describe('BitBox02MultisigSigner', () => {
       await expect(run(signer(fakeBitBox()))).rejects.toMatchObject({ code: 'hardware-not-connected' });
     });
 
-    it.each(Object.entries(BITBOX_LIBRARY_ERRORS))(`names the library's error %s as %s: ${call}`, async (error, code) => {
-      const fake = fakeBitBox();
-      const bitbox = await connected(fake);
-      const thrown = { code: error, message: 'x' };
-      (fake.paired[call] as jest.Mock).mockRejectedValueOnce(thrown);
-      await expect(run(bitbox)).rejects.toMatchObject({ code, cause: thrown });
-    });
+    it.each(Object.entries(BITBOX_LIBRARY_ERRORS))(
+      `names the library's error %s as %s: ${call}`,
+      async (error, code) => {
+        const fake = fakeBitBox();
+        const bitbox = await connected(fake);
+        const thrown = { code: error, message: 'x' };
+        (fake.paired[call] as jest.Mock).mockRejectedValueOnce(thrown);
+        await expect(run(bitbox)).rejects.toMatchObject({ code, cause: thrown });
+      },
+    );
 
-    it.each(['unplug', 'disconnect'])(`that is never answered ends at an %s, and the device connects again: ${call}`, async (end) => {
-      const fake = fakeBitBox();
-      const bitbox = await connected(fake);
-      (fake.paired[call] as jest.Mock).mockReturnValueOnce(new Promise(() => undefined));
-      const waiting = expect(run(bitbox)).rejects.toMatchObject(CLOSED);
-      await turn();
-      if (end === 'unplug') fake.unplug();
-      else await bitbox.disconnect();
-      await waiting;
-      await expect(bitbox.connect()).resolves.toEqual(keyOf(DEVICE_A));
-      await run(bitbox);
-    });
+    it.each(['unplug', 'disconnect'])(
+      `that is never answered ends at an %s, and the device connects again: ${call}`,
+      async (end) => {
+        const fake = fakeBitBox();
+        const bitbox = await connected(fake);
+        (fake.paired[call] as jest.Mock).mockReturnValueOnce(new Promise(() => undefined));
+        const waiting = expect(run(bitbox)).rejects.toMatchObject(CLOSED);
+        await turn();
+        if (end === 'unplug') fake.unplug();
+        else await bitbox.disconnect();
+        await waiting;
+        await expect(bitbox.connect()).resolves.toEqual(keyOf(DEVICE_A));
+        await run(bitbox);
+      },
+    );
   });
 
   it('signs a payment of two devices through MultisigSend, which registers the wallet on each', async () => {
@@ -286,7 +299,11 @@ describe('BitBox02MultisigSigner', () => {
     const devices = [await connected(a), await connected(b)];
     const { api, ultraSubmit } = fakeUltraApi(multisigPrepare());
     const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
-    const result = await send.send(PARAMS, () => true, ({ signatures }) => devices[signatures]);
+    const result = await send.send(
+      PARAMS,
+      () => true,
+      ({ signatures }) => devices[signatures],
+    );
     expect(result.signed.signedBy).toEqual([DEVICE_A, DEVICE_B]);
     expect(ultraSubmit).toHaveBeenCalledTimes(1);
     for (const { paired } of [a, b]) expect(paired.btcRegisterScriptConfig).toHaveBeenCalledTimes(1);
@@ -300,10 +317,14 @@ describe('BitBox02MultisigSigner', () => {
     const { api, bitcoinCancelPrepare } = fakeUltraApi(multisigPrepare());
     const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
     const failures: unknown[] = [];
-    const paying = send.send(PARAMS, () => true, ({ signatures, failure }) => {
-      if (failure) failures.push(failure);
-      return signatures === 0 || failure ? fakeSigner(signatures === 0 ? DEVICE_A : WALLET_KEY) : bitbox;
-    });
+    const paying = send.send(
+      PARAMS,
+      () => true,
+      ({ signatures, failure }) => {
+        if (failure) failures.push(failure);
+        return signatures === 0 || failure ? fakeSigner(signatures === 0 ? DEVICE_A : WALLET_KEY) : bitbox;
+      },
+    );
     while (fake.paired.btcSignPSBT.mock.calls.length === 0) await turn();
     fake.unplug();
     await expect(paying).resolves.toMatchObject({ signed: { signedBy: [DEVICE_A, WALLET_KEY] } });

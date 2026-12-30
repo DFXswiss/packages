@@ -114,8 +114,7 @@ describe('describeMultisigPsbt', () => {
   });
 
   it('refuses an amount its previous transaction does not prove', () => {
-    const swap = (from: string, to: string) =>
-      base64.encode(replaceBytes(base64.decode(PSBT), bytes(from), bytes(to)));
+    const swap = (from: string, to: string) => base64.encode(replaceBytes(base64.decode(PSBT), bytes(from), bytes(to)));
     expect(describeCode(first({ nonWitnessUtxo: undefined }))).toBe('missing-previous-transaction');
     // The witness UTXO of the first input says 40,001 sat.
     expect(describeCode(swap('01012b409c000000000000', '01012b419c000000000000'))).toBe('previous-output-mismatch');
@@ -148,7 +147,10 @@ describe('signerMultisigPsbt', () => {
         unknown: [[{ type: 0x77, key: new Uint8Array(1) }, new Uint8Array(1)]],
       }),
       // The recipient named as an address of the device, and a second name for the change.
-      output: (fields) => ({ ...fields, bip32Derivation: [other[1], ...((fields.bip32Derivation as typeof other) ?? [])] }),
+      output: (fields) => ({
+        ...fields,
+        bip32Derivation: [other[1], ...((fields.bip32Derivation as typeof other) ?? [])],
+      }),
     });
     const { psbt, summary } = signerMultisigPsbt(WALLET, hostile);
     expect(summary).toEqual(describeMultisigPsbt(WALLET, PSBT));
@@ -196,7 +198,9 @@ describe('the signatures of a signer', () => {
     const own = multisigSignatures(WALLET, KEY, PSBT, signMultisigPsbt(RING, WALLET, PSBT));
     const one = signedMultisigPsbt(WALLET, PSBT, [taken]);
     const both = signedMultisigPsbt(WALLET, PSBT, [taken, own]);
-    expect(signaturesOf(both)).toEqual(expect.arrayContaining([...taken.signatures, ...own.signatures].map(bytesToHex)));
+    expect(signaturesOf(both)).toEqual(
+      expect.arrayContaining([...taken.signatures, ...own.signatures].map(bytesToHex)),
+    );
     expect(decode(both).getInput(0).nonWitnessUtxo).toBeUndefined();
     expect(bitcoinPsbtTxid(both)).toBe(TXID);
     expect(signedMultisigPsbtFault(WALLET, PSBT, both)).toBeUndefined();

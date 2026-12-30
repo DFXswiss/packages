@@ -228,7 +228,13 @@ describe('every answer of wallet-api', () => {
     }
     const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
     const devices = [fakeSigner(DEVICE_A), fakeSigner(DEVICE_B)];
-    await expect(send.send(PARAMS, () => true, ({ signatures }) => devices[signatures])).resolves.toMatchObject({ txid });
+    await expect(
+      send.send(
+        PARAMS,
+        () => true,
+        ({ signatures }) => devices[signatures],
+      ),
+    ).resolves.toMatchObject({ txid });
   });
 });
 
@@ -238,10 +244,14 @@ describe('C. a payment has one owner', () => {
     const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
     let later: Promise<Outcome> | undefined;
     const older = await outcome(() =>
-      send.send(PARAMS, () => true, () => {
-        later = outcome(() => send.confirmAndSubmit(PAYMENT, SIGNED));
-        return fakeSigner(DEVICE_A);
-      }),
+      send.send(
+        PARAMS,
+        () => true,
+        () => {
+          later = outcome(() => send.confirmAndSubmit(PAYMENT, SIGNED));
+          return fakeSigner(DEVICE_A);
+        },
+      ),
     );
     expect(older.error).toMatchObject({ code: expect.stringMatching(/^(send-cancelled|submit-unknown)$/) });
     expect((await later)?.value).toMatchObject({ txid });
@@ -255,7 +265,13 @@ describe('C. a payment has one owner', () => {
     ultraSubmit.mockRejectedValueOnce(LOST());
     expect((await outcome(() => send.submit(PAYMENT, SIGNED))).error).toMatchObject({ code: 'submit-unknown' });
     // wallet-api answers the same prepare again, and the user declines it.
-    const { error } = await outcome(() => send.send(PARAMS, () => false, () => fakeSigner(DEVICE_A)));
+    const { error } = await outcome(() =>
+      send.send(
+        PARAMS,
+        () => false,
+        () => fakeSigner(DEVICE_A),
+      ),
+    );
     expect(error).toMatchObject({ code: 'submit-unknown', message: expect.stringMatching(/may have been submitted/) });
     expect(bitcoinCancelPrepare).not.toHaveBeenCalled();
   });

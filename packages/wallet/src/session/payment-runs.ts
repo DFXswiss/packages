@@ -197,7 +197,7 @@ export abstract class PaymentRuns<
   /** How many calls read their arguments right now ({@link quietly}). */
   private quiet = 0;
   /** The steps that wait for a public method, by the objects it was handed: the payment and the signed transaction. */
-  private readonly handed = new Map<object, HandedStep<P, S, M>>();
+  private readonly handed = new Map<object, HandedStep<P, S, M | 'submit'>>();
   /** The errors of this instance's own submits and records: another `submit-unknown` is somebody else's statement. */
   private readonly stated = new WeakSet<object>();
 
@@ -208,7 +208,7 @@ export abstract class PaymentRuns<
   /** The signed payment as wallet-api takes it (the raw transaction, or the signed PSBT). */
   protected abstract signedBody(signed: S): string;
   /** The package's own public method, to know one the caller replaced. */
-  protected abstract ownStep(method: M): unknown;
+  protected abstract ownStep(method: M | 'submit'): unknown;
   /** The submit call of the caller's `api`, read now: nothing of the caller runs between the guard and the call. */
   protected abstract submitter(): (
     prepareId: string,
@@ -532,8 +532,14 @@ export abstract class PaymentRuns<
    * its guard and with what `run` knows of the payment, whatever became of `payment` ({@link stepOf}). A submit is known
    * by the `signed` transaction as well.
    */
-  protected hand<T>(run: PaymentRun<P, S>, method: M, payment: P, step: () => T | Promise<T>, signed?: S): Promise<T> {
-    const replaced = (this as unknown as Record<M, unknown>)[method] !== this.ownStep(method);
+  protected hand<T>(
+    run: PaymentRun<P, S>,
+    method: M | 'submit',
+    payment: P,
+    step: () => T | Promise<T>,
+    signed?: S,
+  ): Promise<T> {
+    const replaced = (this as unknown as Record<M | 'submit', unknown>)[method] !== this.ownStep(method);
     const given = signed ? [payment, signed] : [payment];
     return this.during(run, async () => {
       for (const one of given) this.handed.set(one, { run, method, replaced });
@@ -546,7 +552,7 @@ export abstract class PaymentRuns<
   }
 
   /** The run that handed `given` to `method`, known by the object without reading it; undefined for any other call. */
-  protected stepOf(method: M, given: object | undefined): PaymentRun<P, S> | undefined {
+  protected stepOf(method: M | 'submit', given: object | undefined): PaymentRun<P, S> | undefined {
     const step = given && this.handed.get(given);
     return step?.method === method ? step.run : undefined;
   }
@@ -555,7 +561,7 @@ export abstract class PaymentRuns<
    * The run `method` is a step of when a replaced method called it with copies: the newest one that waits for it with the
    * payment of `own`.
    */
-  protected stepOfCopy(method: M, own: PaymentRun<P, S>): PaymentRun<P, S> | undefined {
+  protected stepOfCopy(method: M | 'submit', own: PaymentRun<P, S>): PaymentRun<P, S> | undefined {
     const { prepareId } = own.facts as PaymentFacts;
     const steps = [...this.handed.values()].filter(
       (step) => step.replaced && step.method === method && (step.run.facts as PaymentFacts).prepareId === prepareId,
@@ -565,7 +571,7 @@ export abstract class PaymentRuns<
 
   /** A public method with a prepared payment: a step of the run that asked for it, or a run of its `own`. */
   protected withPayment<T>(
-    method: M,
+    method: M | 'submit',
     prepared: P,
     work: (run: PaymentRun<P, S>, own: boolean) => Promise<T>,
     submitted?: { signed: S; lostBefore: () => boolean },
@@ -903,7 +909,7 @@ export abstract class PaymentRuns<
 
   /** The body of the public `submit` of both sends. */
   protected submitPrepared(
-    method: M,
+    method: M | 'submit',
     prepared: P,
     signed: S,
     submitOptions?: { outcomeUnknown?: boolean; confirmation?: C },

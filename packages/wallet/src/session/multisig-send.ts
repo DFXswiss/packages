@@ -499,8 +499,9 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
     return true;
   }
 
-  /** Nothing is kept of a payment beside its run. */
-  protected forget(): void {}
+  protected forget(): void {
+    // Nothing is kept of a payment beside its run.
+  }
 }
 
 export interface MultisigPrepareExpectation {

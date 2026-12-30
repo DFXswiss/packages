@@ -151,6 +151,8 @@ export const derivations = ({ keys }: MultisigAddress): [Uint8Array, { fingerpri
   ]);
 
 export interface MultisigPrepareOptions {
+  /** The wallet that pays; {@link WALLET} without one. */
+  wallet?: MultisigWallet;
   /** The chain, index and amount of each spent output. */
   from?: [chain: 0 | 1, index: number, amount: number][];
   destination?: string;
@@ -163,19 +165,17 @@ export interface MultisigPrepareOptions {
 
 /** The virtual size as wallet-api estimates it: 72-byte signatures, 41 + 254/4 vB per input. */
 export const vsizeOf = (inputs: number, scripts: Uint8Array[]) =>
-  Math.ceil(
-    (4 * (10 + 41 * inputs + scripts.reduce((sum, { length }) => sum + 9 + length, 0)) + 2 + 254 * inputs) / 4,
-  );
+  Math.ceil((4 * (10 + 41 * inputs + scripts.reduce((sum, { length }) => sum + 9 + length, 0)) + 2 + 254 * inputs) / 4);
 
-/** The parts of a payment of {@link WALLET} on regtest, before they become a PSBT. */
+/** The parts of a payment on regtest, before they become a PSBT. */
 export function multisigParts(options: MultisigPrepareOptions = {}) {
-  const { destination = DESTINATION, feeRate = 2, changeIndex = 0 } = options;
+  const { wallet = WALLET, destination = DESTINATION, feeRate = 2, changeIndex = 0 } = options;
   const from = options.from ?? [
     [0, 0, 40_000],
     [0, 1, 25_000],
   ];
   const inputs = from.map(([chain, index, amount], i) => {
-    const address = WALLET.address(chain, index);
+    const address = wallet.address(chain, index);
     const outputs = [
       { script: FOREIGN_SCRIPT, amount: 1_000n },
       { script: address.script, amount: BigInt(amount) },
@@ -184,7 +184,7 @@ export function multisigParts(options: MultisigPrepareOptions = {}) {
     return { address, amount: BigInt(amount), funding, vout: 1 };
   });
   const total = from.reduce((sum, [, , amount]) => sum + amount, 0);
-  const change = changeIndex === null ? undefined : WALLET.address(1, changeIndex);
+  const change = changeIndex === null ? undefined : wallet.address(1, changeIndex);
   const recipient = bitcoinOutputScript(destination, 'regtest');
   const vsize = vsizeOf(inputs.length, [recipient, ...(change ? [change.script] : [])]);
   const fee = options.fee ?? Math.ceil(feeRate * vsize);
