@@ -110,6 +110,9 @@ export interface MultisigSignProgress {
    * `multisig-already-signed` (the key that signed before), or, after the first signature, whatever the signer failed
    * with, or wallet-api's refusal that can pass (409 `PaymentUnresolved`; read it with `walletApiRefusal`). The signer
    * was not asked to sign then, and the first signature is kept: resolve the other payment, then answer the signer again.
+   * `signers` is called with it at once and the send does not wait by itself: every answer of a signer asks wallet-api's
+   * check again. So answer only once the other payment is resolved or the user asks for it, never at once in a loop, which
+   * would only use up wallet-api's limit of checks (429).
    */
   failure?: unknown;
 }

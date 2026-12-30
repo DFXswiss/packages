@@ -17,7 +17,8 @@ import { detached, ownPayment, sentConfirmation, submitAnswer } from './bitcoin-
 // - a payment has one owner, and only the owner submits or releases it (`may`, asked right before every effect);
 // - whether a payment was sent is only ever said from the record of its submits (`notSent`);
 // - no clock of this device decides anything: whether a payment can still be sent, and whether its confirmation still
-//   counts, is wallet-api's answer alone.
+//   counts, is wallet-api's answer alone. The one exception is no end of the payment but of the merchant's quote it pays
+//   (`BitcoinSend.checkQuote`).
 
 /** wallet-api's refusals of a submit for its passkey confirmation; it answers them only for a payment it did not queue. */
 const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
@@ -27,7 +28,7 @@ const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
 
 /**
  * wallet-api's refusals that end a prepared payment for good: the app prepares a new one. `OpenCryptoPayExpired`: the
- * quote of the merchant it pays ended (`openCryptoPaySendApi`).
+ * quote of the merchant it pays ended (also as `BitcoinSend.checkQuote` says it).
  */
 const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound', 'OpenCryptoPayExpired']);
 
@@ -912,15 +913,18 @@ export abstract class PaymentRuns<
    */
   protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
     const { api, token, checkTimeoutMs = 0 } = this.options;
-    const { bitcoinCheckPrepare } = api;
     const { prepareId } = run.facts as PaymentFacts;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unanswered = new Promise<boolean>((resolve) => {
       const wait = checkTimeoutMs > 0 ? Math.min(checkTimeoutMs, MAX_TIMER_MS) : CHECK_TIMEOUT_MS;
       timer = setTimeout(() => resolve(false), wait);
     });
-    // An `api` of the caller's own without this method is as an older wallet-api without the route.
+    // An `api` of the caller's own without this method, or that fails when it is read, is as an older wallet-api without
+    // the route.
     const asked = async () => {
+      const { bitcoinCheckPrepare } = api;
+      // Reading it may have ended the run.
+      this.start(run, 'step');
       await bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token);
       return true;
     };
@@ -957,7 +961,7 @@ export abstract class PaymentRuns<
    * `PaymentUnresolved`) the payment stays prepared where the caller can go on with it ({@link keepsUnresolved}): the
    * unresolved payment comes first, and nothing is wrong with this one.
    */
-  private beforeSignature(run: PaymentRun<P, S>, cause: unknown): unknown {
+  protected beforeSignature(run: PaymentRun<P, S>, cause: unknown): unknown {
     const refusal = walletApiRefusal(cause);
     if (!refusal) return cause;
     const passes = refusal.retryable && !retryableStatus(refusal.statusCode);

@@ -1,3 +1,4 @@
+import './helpers/remember-curve';
 import type { WalletBitcoinPrepare, WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner, WalletError } from '../index';
@@ -232,6 +233,45 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     }
   });
 
+  it('is signed by signAsync only after a confirmation that succeeded before the call', async () => {
+    const context = setup(by);
+    const { send, bitcoinCheckPrepare } = context;
+    const payment = await context.prepared();
+    let confirm!: (given: WalletSubmitConfirmation) => void;
+    context.gate.mockReturnValueOnce(new Promise((resolve) => (confirm = resolve)));
+    const confirming = send.transactionConfirmation(payment);
+    // Called while the gate is open, which succeeds right after: it is refused at the call, without a request.
+    const early = caught(send.signAsync(payment));
+    confirm(PASSKEY);
+    await expect(confirming).resolves.toBe(PASSKEY);
+    expect(await early).toMatchObject({ code: 'confirmation-required' });
+    expect(bitcoinCheckPrepare).not.toHaveBeenCalled();
+
+    // Two calls with one success, which is there for both at the call: one signature.
+    const [first, second] = await Promise.allSettled([send.signAsync(payment), send.signAsync(payment)]);
+    expect(first).toMatchObject({ status: 'fulfilled', value: { txid: context.prepare.txid } });
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'confirmation-required' } });
+    expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
+
+    // A success that a new gate voids while wallet-api is asked: still open, or failed, which releases the payment.
+    for (const code of ['confirmation-required', 'send-cancelled']) {
+      await send.transactionConfirmation(payment);
+      let fail!: (error: unknown) => void;
+      let reopened!: Promise<unknown>;
+      bitcoinCheckPrepare.mockImplementationOnce(async () => {
+        context.gate.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+        reopened = caught(send.transactionConfirmation(payment));
+        if (code === 'confirmation-required') return;
+        fail(LOST);
+        await reopened;
+      });
+      expect(await caught(send.signAsync(payment))).toMatchObject({ code });
+      fail(LOST);
+      expect(await reopened).toBe(LOST);
+    }
+    expect(context.signPsbt).toHaveBeenCalledTimes(by === 'keys' ? 0 : 1);
+  });
+
   describe('when the check never answers', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
@@ -307,6 +347,24 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     const own = setup(by, undefined, false);
     delete (own.api as { bitcoinCheckPrepare?: unknown }).bitcoinCheckPrepare;
     await expect(own.run()).resolves.toMatchObject({ txid: own.prepare.txid });
+    // One that fails when the call is read, and one that ends the payment then.
+    const read = (context: ReturnType<typeof setup>, get: () => unknown) => {
+      Object.defineProperty(context.api, 'bitcoinCheckPrepare', { get });
+      return context.run();
+    };
+    const failing = setup(by, undefined, false);
+    const fails = () => {
+      throw new Error('not here');
+    };
+    await expect(read(failing, fails)).resolves.toMatchObject({ txid: failing.prepare.txid });
+    const ending = setup(by, undefined, false);
+    const ends = () => {
+      ending.send.end();
+      return ending.bitcoinCheckPrepare;
+    };
+    expect(await caught(read(ending, ends))).toMatchObject({ code: 'sign-check-refused' });
+    expect(ending.bitcoinCheckPrepare).not.toHaveBeenCalled();
+    expect(ending.sign).not.toHaveBeenCalled();
   });
 
   it('works with a wallet-api without the check route, before and after its 10 minutes', async () => {

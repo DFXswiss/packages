@@ -188,6 +188,7 @@ function sender(
     of?: WalletOpenCryptoPayPayment;
     recovery?: OpenCryptoPayRecoveryOptions;
     gate?: () => Promise<WalletSubmitConfirmation>;
+    checkTimeoutMs?: number;
   } = {},
 ) {
   const { of = payment(), recovery } = options;
@@ -197,6 +198,7 @@ function sender(
     keys: ring,
     token: TOKEN,
     submitBackoffMs: () => 0,
+    checkTimeoutMs: options.checkTimeoutMs,
     confirmTransaction: options.gate,
   });
 }
@@ -431,6 +433,10 @@ describe('what the device refuses of an OpenCryptoPay payment', () => {
 describe('the end of the quote of an OpenCryptoPay payment', () => {
   const ring = PASSWORD_RING;
   const AFTER_QUOTE = Date.parse('2026-12-30T12:05:00.000Z');
+  const ENDED = {
+    code: 'prepare-expired',
+    cause: { statusCode: 410, code: 'OpenCryptoPayExpired', prepareId: 'prepare-1' },
+  };
 
   it.each(['the review', 'the confirmation of the account'])('ends the payment during %s', async (step) => {
     const api = server(prepared(ring));
@@ -445,24 +451,52 @@ describe('the end of the quote of an OpenCryptoPay payment', () => {
     const send = sender(api, ring, { gate });
     const sign = jest.spyOn(send, 'sign');
     const paying = send.send(openCryptoPaySendParams(payment(), params(ring)), confirm);
-    await expect(paying).rejects.toMatchObject({
-      code: 'prepare-expired',
-      cause: { statusCode: 410, code: 'OpenCryptoPayExpired', prepareId: 'prepare-1' },
-    });
+    await expect(paying).rejects.toMatchObject(ENDED);
+    // Nobody is asked to confirm a payment whose quote ended before.
+    expect(gate).toHaveBeenCalledTimes(step === 'the review' ? 0 : 1);
     for (const fn of [sign, api.bitcoinCheckPrepare, api.openCryptoPaySubmit]) expect(fn).not.toHaveBeenCalled();
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['is allowed', async () => undefined],
+    ['is not answered', () => Promise.reject(new ApiException(0, 'offline'))],
+    ['takes too long', () => new Promise(() => undefined)],
+    ['finds no such route', () => Promise.reject(new ApiException(404, 'Cannot POST'))],
+  ])("ends the payment during wallet-api's check, also when it %s", async (_what, answer) => {
+    const api = server(prepared(ring));
+    const check = () => {
+      clock.mockReturnValue(AFTER_QUOTE);
+      return answer();
+    };
+    const send = sender(api, ring, { checkTimeoutMs: 1 });
+    const sign = jest.spyOn(send, 'sign');
+    api.bitcoinCheckPrepare.mockImplementationOnce(check);
+    const paying = send.send(openCryptoPaySendParams(payment(), params(ring)), YES);
+    await expect(paying).rejects.toMatchObject(ENDED);
+    expect(api.bitcoinCheckPrepare).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+
+    // The same for a flow that signs by itself, which releases nothing.
+    clock.mockReturnValue(NOW);
+    const shown = await send.prepare(openCryptoPaySendParams(payment(), params(ring)));
+    api.bitcoinCheckPrepare.mockImplementationOnce(check);
+    await expect(send.signAsync(shown)).rejects.toMatchObject(ENDED);
+    expect(api.bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    for (const fn of [sign, api.openCryptoPaySubmit]) expect(fn).not.toHaveBeenCalled();
   });
 
   it('is left to wallet-api until then, and for a payment without a quote', async () => {
     const api = server(prepared(ring));
     clock.mockReturnValue(AFTER_QUOTE - 1);
-    await sender(api, ring).send(openCryptoPaySendParams(payment(), params(ring)), YES);
+    const paid = await sender(api, ring).send(openCryptoPaySendParams(payment(), params(ring)), YES);
     expect(api.bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
     expect(api.openCryptoPaySubmit).toHaveBeenCalledTimes(1);
 
     clock.mockReturnValue(AFTER_QUOTE);
-    const without = openCryptoPaySendApi(api as unknown as WalletApi, payment({ quote: null }));
-    await without.bitcoinCheckPrepare('BitcoinRegtest', 'prepare-1', TOKEN);
+    const without = sender(api, ring, { of: payment({ quote: null }) });
+    await expect(without.signAsync(paid.prepared)).resolves.toMatchObject({ txid: paid.txid });
     expect(api.bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
   });
 

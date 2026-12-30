@@ -8,12 +8,13 @@ import type {
   WalletOpenCryptoPayPrepareRequest,
   WalletOpenCryptoPaySubmitResponse,
 } from '@dfx.swiss/core';
-import { ApiException } from '@dfx.swiss/core';
 import { parsePsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import type { BitcoinPaymentParams, BitcoinSendParams } from './bitcoin-send';
 import { FEE_RATE_STEPS_PER_SAT, MAX_PREPARE_FEE_RATE, toSats } from './bitcoin-send';
 import { addressList, detached } from './bitcoin-send-input';
+import type { QuotedWalletApi } from './quote-end';
+import { QUOTE_END } from './quote-end';
 
 // An OpenCryptoPay payment on Bitcoin on-chain (wallet-api feature `openCryptoPay`; README, "OpenCryptoPay on Bitcoin").
 // Only two calls differ from every other Bitcoin payment: the prepare and the submit, which go to the routes of the
@@ -165,9 +166,10 @@ function submittingTo(
  * - A prepare is refused under the conditions of {@link openCryptoPaySendParams}, and (`open-crypto-pay-mismatch`) for a
  *   destination or an amount that is not the payment's. A signed transaction is submitted again whatever the payment says.
  * - The merchant's quote ends, although a prepared payment has no time limit of its own: from the quote's end on, by the
- *   clock of this device, the check before the signature is refused as wallet-api refuses the submit (410
- *   `OpenCryptoPayExpired`), so `BitcoinSend` signs nothing (`prepare-expired`). `expiresAt` of the prepared transaction
- *   is the quote's end at the latest, for display alone.
+ *   clock of this device, `BitcoinSend` asks for no confirmation and signs nothing (`prepare-expired`, with the 410
+ *   `OpenCryptoPayExpired` as `cause` that wallet-api answers the submit then). It looks before the gate, before wallet-api's
+ *   check and after it, whatever the check answered. `expiresAt` of the prepared transaction is the quote's end at the
+ *   latest, for display alone.
  * - An answer of another payment is refused before the review (`open-crypto-pay-mismatch`); as the answer of a submit it
  *   leaves the outcome unknown (`submit-unknown`).
  * - A prepared transaction that could be replaced (`rbf` other than false, or an input that signals BIP 125) is refused
@@ -210,21 +212,14 @@ export function openCryptoPaySendApi(api: WalletApi, given: WalletOpenCryptoPayP
     const prepared = await preparedFor(id, await api.openCryptoPayPrepare(id, pay, token), (prepareId) =>
       api.bitcoinCancelPrepare(blockchain, prepareId, token),
     );
-    // For display alone: the quote's end is checked before the signature, by `bitcoinCheckPrepare`.
+    // For display alone: `BitcoinSend` takes the quote's end from `QUOTE_END`.
     const outlives = Date.parse(prepared.expiresAt) > Date.parse(quoteEnd);
     return outlives ? { ...prepared, expiresAt: quoteEnd } : prepared;
   };
 
-  own.bitcoinCheckPrepare = async (blockchain, prepareId, token) => {
-    // Without a quote only wallet-api can tell.
-    if (Date.now() >= Date.parse(payment.quote?.expiresAt ?? '')) {
-      const code = 'OpenCryptoPayExpired';
-      const userMessage = 'The quote of this payment has ended. Nothing was sent.';
-      throw new ApiException(410, code, code, undefined, false, prepareId, userMessage);
-    }
-    await api.bitcoinCheckPrepare(blockchain, prepareId, token);
-  };
-
+  // Without a quote only wallet-api can tell.
+  const quoted: QuotedWalletApi = own;
+  quoted[QUOTE_END] = Date.parse(payment.quote?.expiresAt ?? '');
   return own;
 }
 

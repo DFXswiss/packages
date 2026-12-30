@@ -2005,7 +2005,8 @@ package passes it through unchanged for the review and the confirmation to show 
 checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
 
 A prepared payment has no time limit: the customer may review and confirm it however long ago it was prepared. No clock
-of the device decides anything about it, and `expiresAt` of a prepare answer is neither required nor read (wallet-api
+of the device decides anything about it (only the quote of an [OpenCryptoPay payment](#opencryptopay-on-bitcoin) ends by
+it), and `expiresAt` of a prepare answer is neither required nor read (wallet-api
 sends it for released apps only). wallet-api alone says when a prepared payment can no longer be sent: 410
 `PrepareExpired`, whose `reason` says why (`released`, `superseded` by a newer prepare, also of another device,
 `inputsSpent`, `feeTooLow`, and any later one: `WalletPrepareExpiredReason`), or 404 `PrepareNotFound` (its record is gone). A
@@ -2019,7 +2020,8 @@ a new payment and shows it for a new confirmation. The app gets it as
   whose begin checked the same. Any other refusal of the check stops the payment as wallet-api's `ApiException`: a final
   one (409 `PrepareAlreadySubmitted`) ends it. 409 `PaymentUnresolved` can pass: resolve the payment it names
   (`prepareId`) first. `BitcoinSend` keeps the unsigned payment prepared until then, so the app goes on with the same one
-  (`transactionConfirmation`, `signAsync`, `submit`) or releases it with `cancel`; `MultisigSend` keeps a first signature
+  (`transactionConfirmation`, `signAsync`, `submit`) or releases it with `cancel`. The error does not carry the payment: the
+  app keeps the `prepared` object its `confirm` was called with; `MultisigSend` keeps a first signature
   ([Multisig wallets of own keys](#multisig-wallets-of-own-keys)). No answer, a 5xx or 429, and a wallet-api without
   the route stop nothing: the submit checks the same again. The package waits at most `checkTimeoutMs` (option, default
   10 s) for an answer; that limits the one request, not the payment. `signAsync` called by itself asks as well, with
@@ -2261,7 +2263,7 @@ prepared payment and signs nothing (409 `PaymentUnresolved` of the begin signs n
 payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
 txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
 exactly those bytes, so a `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key
-or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
+or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs: a success that comes only after `signAsync` was called does not count for that call. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
 its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A run that was replaced releases nothing
@@ -2393,7 +2395,8 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
   `txid`; anything else is `open-crypto-pay-not-ready`, whatever its `status` says. A signed transaction can always be
   submitted again.
 - The merchant's quote ends, although a prepared payment has no time limit of its own: from the quote's end on, by the
-  clock of the device, the check before the signature refuses and nothing is signed (`prepare-expired`).
+  clock of the device, no confirmation is asked for and nothing is signed (`prepare-expired`). The device looks before the
+  gate, and before and after wallet-api's check, also when that check got no answer.
 - An answer that names another payment is refused before the review and its prepared transaction released
   (`open-crypto-pay-mismatch`). As the answer to a submit it leaves the outcome unknown (`submit-unknown`).
 - The transaction of a payment cannot be replaced: a prepared one whose `rbf` is not false, or that signals BIP 125 in an
@@ -2954,6 +2957,7 @@ await send.send({ wallet: view, destination, amount }, confirm, nextSigner);
   signature ends the send and releases the payment. After it only `cancel(prepareId)` gives the payment up; the account view
   lists it under `prepared`. After the first signature 409 `PaymentUnresolved` of wallet-api's check is such a `failure` too:
   the signature is kept, and no signer signs until a later check allows it. Resolve the other payment, then answer the signer.
+  `signers` is called with that `failure` at once, and every answer asks wallet-api's check again: do not answer in a loop.
 - **A signer called directly.** `signPsbt(psbt, context)` of `KeyRingMultisigSigner` and `BitBox02MultisigSigner` signs only
   the payment of `context.summary`: another PSBT, or a context without a summary, is `prepare-mismatch`. The summary has to
   be the answer of `verifyMultisigPrepare` for the payment the user confirmed; `describeMultisigPsbt` alone says what a

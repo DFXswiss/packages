@@ -114,7 +114,7 @@ describe('BitcoinSend with a passkey gate', () => {
       if (flow === 'send') await send.send(PARAMS, confirm);
       else if (flow === 'cancel') await send.cancelPayment('f'.repeat(64), confirm);
       else await send.speedUp({ direction: flow, txid: 'f'.repeat(64) }, confirm, { feeRateSatPerVb: 10 });
-      // Signed through sign() (and with it takeConfirmation), never past it.
+      // Signed through sign() (and with it requireConfirmation), never past it.
       expect(order).toEqual(['review', 'gate', 'sign']);
       expect(sign).toHaveBeenCalledTimes(1);
       // The gate gets the txid this device computed from the PSBT it checked.
