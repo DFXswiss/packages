@@ -46,7 +46,7 @@ globalThis.fetch = async (url) => {
   return Response.json({ time: Object.fromEntries(versions.map((v) => [v, ''])) });
 };
 `;
-// Knows only the two commands of publish.yaml and moves the dist-tag of each. PUBLISH_LIMIT: fail after so many packages
+// Knows only the two commands of a beta and a stable run and moves the dist-tag of each. PUBLISH_LIMIT: fail after so many packages
 const FAKE_NPX = `#!${process.execPath}
 const { readFileSync, readdirSync, writeFileSync } = require('fs');
 const args = process.argv.slice(2).join(' ');
@@ -270,12 +270,20 @@ describe('the beta release', () => {
     expect(versions()).toEqual({ ...others, ...shared('2.0.0-beta.33'), 'bip322-multisig': '0.2.2-beta.1' });
     expectReleased('develop', '2.0.0-beta.33');
 
-    // the re-run of an older push: develop moved on, so its version is not published over the newer one
-    const state = () => [published(), distTags(), git('rev-parse', 'origin/develop')];
-    const before = state();
-    git('checkout', '--quiet', '-B', 'develop', `${full('core')}@2.0.0-beta.32~1`);
-    expect(beta().code).toBe(0);
-    expect(state()).toEqual(before);
+    // the re-run of a dispatch at beta.32, of which npm has core only, after beta.33 was published: it publishes nothing
+    const [have, tags] = [published(), distTags()];
+    have[full('core')].push('2.0.0-beta.32');
+    for (const name of GROUP) {
+      have[name].push('2.0.0-beta.33');
+      tags[name].beta = '2.0.0-beta.33';
+    }
+    writeFileSync(npm, JSON.stringify(have));
+    writeFileSync(`${npm}.tags`, JSON.stringify(tags));
+    const refs = git('ls-remote', 'origin');
+    git('checkout', '--quiet', '-B', 'develop', `${full('core')}@2.0.0-beta.32`);
+    const old = beta();
+    expect([old.code, old.output]).toEqual([0, expect.stringContaining('::notice::develop moved on from')]);
+    expect([published(), distTags(), git('ls-remote', 'origin')]).toEqual([have, tags, refs]);
   });
 
   it('gives all three the largest bump after a stable release, and never a tag or an npm version again', () => {
@@ -308,6 +316,18 @@ describe('the stable release', () => {
     expect(['core', 'react', 'wallet'].map(note)).toEqual(['core', 'react', 'wallet'].map(bumpOnly));
     expectReleased('develop', '2.1.0-beta.0');
     const heads = git('rev-parse', 'origin/main', 'origin/develop');
+
+    // the re-run of a dispatch at 2.0.0 after main moved on: its push is rejected, and it publishes nothing
+    const release200 = git('rev-parse', 'main');
+    git('commit', '--quiet', '--allow-empty', '-m', 'newer');
+    git('push', '--quiet', 'origin', 'main');
+    git('checkout', '--quiet', '-B', 'main', release200);
+    const state = () => [published(), distTags(), git('ls-remote', 'origin')];
+    const before = state();
+    const old = stable();
+    expect([old.code, old.output]).toEqual([1, expect.stringContaining('[rejected]')]);
+    expect(state()).toEqual(before);
+    git('push', '--quiet', '--force', 'origin', `${release200}:main`);
 
     git('checkout', '--quiet', '-B', 'main', dispatched);
     const again = stable();
@@ -408,6 +428,9 @@ describe('the callers', () => {
       expect(text(file)).toContain('shared-version.mjs');
       expect(text(file)).not.toContain('lerna version');
     }
+    // the publish under beta only through the script, which compares with the head of develop first
+    expect(text('.github/workflows/publish.yaml')).toContain('shared-version.mjs publish-beta');
+    expect(text('.github/workflows/publish.yaml').match(/lerna publish.*/g)).toEqual(['lerna publish from-package --yes']);
     expect(text('scripts/pr-ci-scope.sh')).toContain('scripts/shared-version\\.mjs');
     expect(GROUP).toEqual(['core', 'react', 'wallet'].map(full));
   });

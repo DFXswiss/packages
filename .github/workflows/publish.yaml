@@ -98,9 +98,10 @@ jobs:
           # lerna version, with one shared version for the packages the script names; it fails before the push when they
           # differ, and in a re-run it goes on from the version commit the first attempt pushed
           node scripts/shared-version.mjs beta
-          # from-package (not from-git) so a re-run/dispatch publishes any package.json version missing from
-          # the registry, even when no tag sits on the checked-out commit (recovers a partially-failed publish)
-          npx lerna publish from-package --yes --dist-tag beta
+          # lerna publish from-package --dist-tag beta: a re-run/dispatch publishes any package.json version missing from
+          # the registry (recovers a partially-failed publish). Nothing when develop moved on: an old run would take the
+          # dist-tag back
+          node scripts/shared-version.mjs publish-beta
 
       # only a dispatch by a person on main (see the owner rule at the top)
       - name: "Version and publish (stable)"
@@ -186,5 +187,6 @@ jobs:
 
           git checkout main
           node scripts/shared-version.mjs check
-          # from-package so a re-run/dispatch can recover a partially-failed publish (see beta step)
+          # from-package so a re-run/dispatch can recover a partially-failed publish (see beta step). An old run never
+          # gets here: the push above is rejected when main moved on
           npx lerna publish from-package --yes

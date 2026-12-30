@@ -5,6 +5,7 @@
 // Usage, in the root of a checkout with its node_modules:
 //   node scripts/shared-version.mjs beta [--no-push|--no-commit]    # next prerelease (--conventional-prerelease)
 //   node scripts/shared-version.mjs stable [--no-push|--no-commit]  # stable versions (--conventional-graduate)
+//   node scripts/shared-version.mjs publish-beta   # npm publish under beta, unless the branch moved on
 //   node scripts/shared-version.mjs check   # the guard: exit 1 unless manifests, package-lock.json and tags agree
 //   node scripts/shared-version.mjs group   # the names of GROUP, one per line
 //
@@ -135,8 +136,8 @@ async function takenVersions() {
 
 // A re-run of a workflow run checks out the commit of its push again, not the version commit the run already made of it.
 // When that version commit is the head of the branch on origin, go on from it: nothing is versioned again, and `lerna
-// publish from-package` publishes what is missing. A branch that moved on is left alone: its newer run publishes what is
-// missing, and an old version published after a newer one would take the dist-tag back.
+// publish from-package` publishes what is missing. A branch that moved on is left alone: Lerna then versions
+// nothing in CI, and publishBeta publishes nothing.
 function resume() {
   const branch = git('symbolic-ref', '--short', 'HEAD');
   // without the tags: the recount after a stable release counts without the beta tags that publish.yaml just dropped
@@ -253,13 +254,36 @@ async function version(mode, flag) {
   console.log(`${GROUP.join(', ')}: ${check()}`);
 }
 
+// The npm publish of a beta run, only while HEAD is the head of its branch on origin, read there right before: npm moves
+// the dist-tag to whatever is published last, so an old run that finds one of its versions missing would take it back.
+// from-package (not from-git) publishes every version of a package.json that npm lacks, also without a tag on HEAD, so a
+// re-run or a dispatch recovers a partly failed publish. The stable release needs no such check: its atomic push of main
+// right before the publish is rejected when main moved on.
+function publishBeta() {
+  check();
+  const branch = git('symbolic-ref', '--short', 'HEAD');
+  const head = git('rev-parse', 'HEAD');
+  const [tip] = git('ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`).split('\t');
+  if (tip !== head) {
+    console.log(
+      `::notice::${branch} moved on from ${head} to ${tip}, so this run publishes nothing: the run of the newer commit ` +
+        `publishes what is missing. If there is none, dispatch Publish packages on ${branch}.`,
+    );
+    return;
+  }
+  execFileSync('npx', ['lerna', 'publish', 'from-package', '--yes', '--dist-tag', 'beta'], { stdio: 'inherit' });
+}
+
 const [mode, flag, ...rest] = process.argv.slice(2);
 try {
   if (mode === 'group' && flag === undefined) console.log(GROUP.join('\n'));
   else if (mode === 'check' && flag === undefined) console.log(`${GROUP.join(', ')}: ${check()}`);
+  else if (mode === 'publish-beta' && flag === undefined) publishBeta();
   else if (Object.hasOwn(MODES, mode ?? '') && [undefined, '--no-push', '--no-commit'].includes(flag) && !rest.length) {
     await version(mode, flag);
-  } else throw new Error('usage: shared-version.mjs beta|stable [--no-push|--no-commit], or check, or group');
+  } else {
+    throw new Error('usage: shared-version.mjs beta|stable [--no-push|--no-commit], or publish-beta, check or group');
+  }
 } catch (error) {
   console.log(`::error::shared version: ${String(error.message).replaceAll('\n', '%0A')}`);
   process.exit(1);
