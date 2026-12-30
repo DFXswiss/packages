@@ -90,11 +90,12 @@ const UPPER_BECH32 = /^(?:BC|TB|BCRT)1[0-9A-Z]+$/;
 
 // A single-key account descriptor: `[origin]key/<0;1>/*` or `key/0/*` inside wpkh, pkh, tr or sh(wpkh).
 const KEY = String.raw`(\[[0-9a-fA-F]{8}(?:/\d+['hH]?)*\])?([1-9A-HJ-NP-Za-km-z]+)/(?:<0;1>|0)/\*`;
-const SINGLE_KEY = new RegExp(String.raw`^(?:(wpkh|pkh|tr)\(${KEY}\)|sh\(wpkh\(${KEY}\)\))$`);
+export const SINGLE_KEY = new RegExp(String.raw`^(?:(wpkh|pkh|tr)\(${KEY}\)|sh\(wpkh\(${KEY}\)\))$`);
 /** The origin `parseExtendedPublicKey` checks: fingerprint and three hardened steps. */
 const ACCOUNT_ORIGIN = /^\[[0-9a-fA-F]{8}(?:\/\d+['hH]){3}\]$/;
 /** Any other output descriptor (BIP-380 to BIP-386): recognised, but not a single-key account. */
-const OTHER_DESCRIPTOR = /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
+export const OTHER_DESCRIPTOR =
+  /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
 
 /** The longest descriptor wallet-api takes. */
 const MAX_DESCRIPTOR_LENGTH = 300;
@@ -107,7 +108,7 @@ const SLIP132_STANDARD_VERSION: Readonly<Record<number, number>> = Object.freeze
   0x045f1cf6: 0x043587cf, // vpub -> tpub
 });
 
-const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
+export const DESCRIPTOR_SCRIPT_TYPE: Readonly<Record<string, ImportScriptType>> = Object.freeze({
   wpkh: 'wpkh',
   pkh: 'pkh',
   tr: 'tr',
@@ -225,7 +226,7 @@ function seedWords(tokens: string[]): string[] | undefined {
  * The account key in the standard BIP-32 version: a SLIP-132 ypub/zpub becomes an xpub, a upub/vpub a tpub (same key
  * bytes). wallet-api, like Bitcoin Core, takes descriptors over xpub/tpub only. Other keys stay as they are.
  */
-function standardExtendedKey(key: string): string {
+export function standardExtendedKey(key: string): string {
   // The key passed `parseExtendedPublicKey`, so it decodes.
   const payload = base58check.decode(key);
   const version = SLIP132_STANDARD_VERSION[new DataView(payload.buffer, payload.byteOffset).getUint32(0)];

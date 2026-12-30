@@ -56,6 +56,16 @@ export function bitcoinAddressPath(network: BitcoinNetwork, chain: BitcoinChain,
   return `${bitcoinAccountPath(network)}/${chain}/${index}`;
 }
 
+/**
+ * BIP-48 account `account` for native segwit multisig (script type 2'): `m/48'/0'/account'/2'` on mainnet,
+ * `m/48'/1'/account'/2'` on the test networks. Account 0 of the wallet's own seed is a frozen derivation
+ * (`KeyRing.bitcoinMultisigAccount`).
+ */
+export function multisigAccountPath(network: BitcoinNetwork, account = 0): string {
+  checkIndex(account);
+  return `m/48'/${coinType(network)}'/${account}'/2'`;
+}
+
 export function hash160(data: Uint8Array): Uint8Array {
   return ripemd160(sha256(data));
 }

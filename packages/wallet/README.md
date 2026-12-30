@@ -2131,7 +2131,8 @@ refusals prove nothing: the earlier attempt may still reach wallet-api's queue a
 `submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
 `PaymentNotSubmitted`: nothing was sent) instead of telling the customer that nothing was sent.
 The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
-`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
+`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`, and `MultisigSend` before its first signer
+([Multisig wallets of own keys](#multisig-wallets-of-own-keys)). An Ultra payment co-signed by DFX has no class of its
 own here: its client confirms after the review with
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
 where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
@@ -2313,6 +2314,9 @@ a device SDK), and needs only the SDKs of its device, which are optional peer de
 | `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `@bitboxswiss/bitbox-api` (0.4.0)                  |
 | `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
 
+`@dfx.swiss/wallet/hardware/bitbox02` also exports `BitBox02MultisigSigner`, for
+[multisig wallets of own keys](#multisig-wallets-of-own-keys).
+
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
 and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
 app bundles, and must install, exactly the SDKs of the subpaths it imports; a subpath whose SDK is missing fails the
@@ -2404,7 +2408,8 @@ try {
   still answers is dropped, no confirmation is asked for and nothing is sent (`send-cancelled`). Once it is being
   submitted the answer of the submit stands, and a refused confirmation is not asked for again.
 - **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
-  script type, derived here and equal to the `receive` of wallet-api, or `missing` with the reason.
+  script type and with any key origin, and for a multisig wallet, derived here and equal to the `receive` of wallet-api,
+  or `missing` with the reason.
   `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.
 
 What each device does:
@@ -2415,8 +2420,74 @@ What each device does:
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
 | BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                    |
 
-Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
-as are multisig and wallet policies that need registration.
+Only BIP-84 P2WPKH accounts so far, and the BitBox02 as a key of a multisig wallet (next section); taproot (BIP-86),
+nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other wallet policies that need registration.
+
+### Multisig wallets of own keys
+
+A 2-of-3 native segwit multisig, `wsh(sortedmulti(2,…))`, of three BitBox02, or of two and the key of the open wallet.
+No key of DFX is in it, and wallet-api holds public data only.
+
+| Export                                           | What it does                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `MultisigWallet`                                 | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes   |
+| `KeyRing.bitcoinMultisigAccount()`               | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)      |
+| `KeyRingMultisigSigner`, `signMultisigKeyProof`  | sign a payment and wallet-api's proof request with that key                                                              |
+| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                  |
+| `MultisigSend`                                   | a payment from prepare to submit with two signers in turn                                                                |
+| `walletReceiveAddress`                           | the address to show, checked as for every wallet                                                                         |
+
+```typescript
+import { KeyRingMultisigSigner, MultisigSend, MultisigWallet, signMultisigKeyProof } from '@dfx.swiss/wallet';
+import { BitBox02MultisigSigner } from '@dfx.swiss/wallet/hardware/bitbox02';
+
+// Set up: the key of each device (connected in turn) and, with two devices, the one of the open wallet.
+const device = new BitBox02MultisigSigner({ bitcoinNetwork: 'mainnet', onPairingCode });
+const deviceKey = await device.connect();
+const walletKey = keyRing.bitcoinMultisigAccount();
+const wallet = MultisigWallet.create([walletKey, deviceKey, otherDeviceKey], 'mainnet', { walletKey });
+await device.register(wallet); // the user confirms the three keys on each device
+
+// Prove to wallet-api that the keys are the user's, and register the wallet.
+const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', { descriptor: wallet.descriptor });
+const proofs = [signMultisigKeyProof(keyRing, wallet, message), await device.signKeyProof(wallet, message)];
+await api.wallet.ultraRegisterDescriptor('Bitcoin', { descriptor: wallet.descriptor, challengeId, proofs });
+
+// Pay: `view` is the entry of the Ultra account view. `nextSigner` is asked until two keys have signed.
+const send = new MultisigSend({ api: api.wallet, token, bitcoinNetwork: 'mainnet', confirmTransaction, beforeSign });
+const nextSigner = async ({ signatures, failure }) =>
+  signatures === 0 ? new KeyRingMultisigSigner(keyRing) : await askForDevice(failure);
+await send.send({ wallet: view, destination, amount }, confirm, nextSigner);
+```
+
+- **Descriptor.** `MultisigWallet.parse` takes what other coordinators write (`<0;1>/*`, `/0/*` or `/1/*`, `h`, `H` or `'`,
+  any order, with or without the checksum) and always writes the same text: the keys in ascending order of their extended
+  public keys. A key without its BIP-48 origin is `multisig-key-origin-missing`, two keys of one device
+  `multisig-key-repeated`, a set without the open wallet's key `multisig-wallet-key-missing` (with `walletKey`), anything
+  else `multisig-not-supported`.
+- **Checks.** Before any key signs, `verifyMultisigPrepare` proves the payment on this device: recipient and amount as asked
+  for, change only at an unused change address the view lists, every input the wallet's own with its previous transaction,
+  the fee within the rate, the transaction id, and that the amounts and the change address wallet-api names say the same.
+  Each signer gets a PSBT built anew from that, and only its verified signatures are used. wallet-api's `combine` has to
+  count the same signatures as this device (`combine-mismatch`); `progress` tells the ones verified here.
+- **Signers.** `signers(progress)` answers one signer after the other; `progress` names the signatures so far and why the last
+  one gave none (`multisig-signer-unknown`, `multisig-already-signed`, or its own error). A failure before the first
+  signature ends the send and releases the payment. After it only `cancel(prepareId)` gives the payment up; the account view
+  lists it under `prepared`.
+- **A signer called directly.** `signPsbt(psbt, context)` of `KeyRingMultisigSigner` and `BitBox02MultisigSigner` signs only
+  the payment of `context.summary`: another PSBT, or a context without a summary, is `prepare-mismatch`. The summary has to
+  be the answer of `verifyMultisigPrepare` for the payment the user confirmed; `describeMultisigPsbt` alone says what a
+  PSBT pays, not that anybody asked for it. The function `signMultisigPsbt` compares nothing.
+- **A signer of your own.** `multisigKey`, `register` and `signPsbt` (in its context) get `requireLive`. It throws once the
+  payment was ended or cancelled: call it right before each request to the device that follows a wait, and before signing.
+- **Confirmation.** `confirmTransaction` runs once before the first signer, and once more when it expired meanwhile or
+  wallet-api refuses it. Declined then, that is a `MultisigConfirmationError` with `prepared` and `signed` for
+  `confirmAndSubmit`. A payment wallet-api refuses for good because its confirmation is missing or refused is released,
+  also without `confirmTransaction`; after a lost answer nothing is. The same flow serves a PRF, a password and an e-mail session: the session only decides what
+  `confirmTransaction` asks. A failed submit is a `MultisigSubmitError`, as `BitcoinSubmitError`.
+- **Ending.** `end()` and `cancel()` as for `BitcoinSend`; `cancel` ends a multisig payment at once. After either no signer of this
+  package starts a further request to its device or signs; a prompt the device already shows stays there, and its answer is
+  dropped.
 
 ### Platform support
 

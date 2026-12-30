@@ -110,6 +110,19 @@ export type {
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
 export type { BitcoinPsbtSigner, BitcoinPsbtSignContext } from './signing/psbt-signer';
+// A 2-of-3 multisig of own keys (`docs/own-key-wallets.md` of DFXswiss/app): the wallet, its PSBTs and its signers.
+export { MULTISIG_THRESHOLD, MultisigWallet } from './multisig/multisig-wallet';
+export type { MultisigAddress, MultisigKey } from './multisig/multisig-wallet';
+export { describeMultisigPsbt, signMultisigPsbt } from './signing/multisig-psbt';
+export type {
+  MultisigPsbtInput,
+  MultisigPsbtOutput,
+  MultisigPsbtSummary,
+  MultisigSignContext,
+  RequireLive,
+} from './signing/multisig-psbt';
+export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
+export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -232,6 +245,26 @@ export type {
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+export {
+  estimateMultisigVsize,
+  MultisigConfirmationError,
+  MultisigSend,
+  MultisigSubmitError,
+  verifyMultisigPrepare,
+} from './session/multisig-send';
+export type {
+  BeforeSignMultisigCheck,
+  MultisigPrepareExpectation,
+  MultisigSendOptions,
+  MultisigSendParams,
+  MultisigSendResult,
+  MultisigSendWallet,
+  MultisigSigners,
+  MultisigSignProgress,
+  PreparedMultisigSend,
+  SignedMultisigTransaction,
+  SubmittableMultisigPayment,
+} from './session/multisig-send';
 // Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
 export {
   MAX_SPEED_UP_VERSIONS,

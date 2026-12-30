@@ -27,8 +27,8 @@ import type {
 // one, a getter and one that is not enumerable count like any other: a limit or a check that a copy misses is one that
 // does not hold. The lists are complete by their types: a new option or parameter fails the build until it is named here.
 
-type KeysOf<T> = T extends unknown ? keyof T : never;
-type Names<T> = Readonly<Record<KeysOf<T>, true>>;
+export type KeysOf<T> = T extends unknown ? keyof T : never;
+export type Names<T> = Readonly<Record<KeysOf<T>, true>>;
 /** Either form of a payment; who signs decides which part of it counts. */
 type EitherSendParams = BitcoinSendParams & BitcoinAccountSendParams;
 
@@ -140,7 +140,7 @@ const SIGNED: Names<SignedBitcoinTransaction> = {
 };
 
 /** The properties of `source` that `names` lists, each read once; what it does not have is absent. */
-function named<T extends object>(source: T, names: object): T {
+export function named<T extends object>(source: T, names: object): T {
   const copy: Record<string, unknown> = {};
   for (const name of Object.keys(names)) {
     const value = (source as Record<string, unknown>)[name];
@@ -153,12 +153,12 @@ function named<T extends object>(source: T, names: object): T {
 // one and the same: each field is read once, before the first check, and nothing reads the answer itself any more.
 
 /** The fields of an answer; `true` for a value that is taken as it is, else the fields of the object or of each entry. */
-interface AnswerFields {
+export interface AnswerFields {
   readonly [name: string]: true | AnswerFields;
 }
 
-const INPUT: Names<WalletBitcoinPrepareInput> = { txid: true, vout: true, value: true, address: true };
-const OUTPUT: Names<WalletBitcoinPrepareOutput> = { address: true, value: true, kind: true };
+export const INPUT: Names<WalletBitcoinPrepareInput> = { txid: true, vout: true, value: true, address: true };
+export const OUTPUT: Names<WalletBitcoinPrepareOutput> = { address: true, value: true, kind: true };
 const PACKAGE_FEE: Names<WalletBitcoinPackageFee> = { fee: true, ancestorCount: true, ancestorVsize: true };
 const LIMITS: Names<WalletBitcoinFeeRateLimits> = { min: true, max: true };
 
@@ -214,7 +214,7 @@ const CONFIRM_BEGIN_ANSWER: Record<keyof WalletTransactionConfirmationBeginRespo
  * A copy of an answer, in which every field was read once: the ones `fields` lists by their name, and every other one
  * the answer has, so a field this package does not know stays. What is no object goes on as it is.
  */
-function answered<T>(answer: T, fields: AnswerFields): T {
+export function answered<T>(answer: T, fields: AnswerFields): T {
   if (Array.isArray(answer)) return answer.map((entry) => answered(entry, fields)) as T;
   if (typeof answer !== 'object' || answer === null) return answer;
   const entries: [name: string, value: unknown][] = [];
@@ -282,7 +282,7 @@ export function detached<T>(value: T): T {
 }
 
 /** A {@link detached} copy of a prepared payment with every field it has; its `prepare` is frozen. */
-export function ownPayment<P extends SubmittableBitcoinPayment>(prepared: P): P {
+export function ownPayment<P extends { prepare: object }>(prepared: P): P {
   const { prepare, ...rest } = prepared;
   return { ...detached(rest), prepare: Object.freeze(detached({ ...prepare })) } as unknown as P;
 }

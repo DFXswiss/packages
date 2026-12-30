@@ -1,3 +1,4 @@
+import type { RequireLive } from '../signing/multisig-psbt';
 import { BitBoxHid } from './bitbox-hid';
 import { deviceCall, errorMessage, HardwareWalletError } from './common';
 
@@ -66,8 +67,13 @@ export class BitBoxConnection<P extends Closable> {
     this.ended.catch(() => undefined);
   }
 
-  /** Runs one library call; ends with its result, its error, or the end of the connection, whichever is first. */
-  async run<T>(call: () => Promise<T>): Promise<T> {
+  /**
+   * Runs one library call; ends with its result, its error, or the end of the connection, whichever is first. A call that
+   * belongs to a send is made only while `requireLive` lets it, asked in the same tick: whatever ended the send while an
+   * earlier call waited, the device gets no new request.
+   */
+  async run<T>(call: () => Promise<T>, requireLive?: RequireLive): Promise<T> {
+    requireLive?.();
     this.requireOpen();
     const answer = await Promise.race([deviceCall(DEVICE, () => translated(call), refused), this.ended]);
     // The device was unplugged before the answer got here: `closed` rejects a turn later, so it is dropped here.

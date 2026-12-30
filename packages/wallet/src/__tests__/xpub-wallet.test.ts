@@ -1,7 +1,11 @@
-import type { WalletListAddress, WalletListEntry } from '@dfx.swiss/core';
-import { descriptorChecksum, hardwareCanShowAddress, walletReceiveAddress } from '../index';
+import type { WalletListAddress, WalletListEntry, WalletUltraWallet } from '@dfx.swiss/core';
+import { HDKey } from '@scure/bip32';
+import { mnemonicToSeedSync } from '@scure/bip39';
+import { p2wpkhAddress } from '../derivation/bitcoin-keys';
+import { descriptorChecksum, hardwareCanShowAddress, importAddress, walletReceiveAddress } from '../index';
 import { checkWalletOfAccount, unusedChangeIndexes } from '../wallet-management/xpub-wallet';
-import { ACCOUNT, DEVICE_WALLET, ring, walletRow } from './hardware/fixtures';
+import { ABANDON, ACCOUNT, DEVICE_WALLET, ring, walletRow } from './hardware/fixtures';
+import { CORE_VECTORS, coreDescriptor, ultraRow } from './multisig-fixtures';
 import { BitcoinWatchAccount } from '../derivation/watch-account';
 
 // The receive address of an xpub wallet is public data: it is the same for a PRF, a password and an e-mail session, and
@@ -154,6 +158,88 @@ describe('walletReceiveAddress', () => {
     }
   });
 
+  it('reads a stored descriptor with any origin, as wallet-api does', () => {
+    // wallet-api stores the origin a user gives, whatever its path: the key is at the depth the origin names.
+    const master = HDKey.fromMasterSeed(mnemonicToSeedSync(ABANDON));
+    const stored = (type: string, origin: string, path: string) => {
+      const body = `${type}([${origin}]${master.derive(path).publicExtendedKey}/<0;1>/*)`;
+      return `${body}#${descriptorChecksum(body)}`;
+    };
+    const cases: [type: string, origin: string, path: string][] = [
+      ['wpkh', '73c5da0a/44h/0h/0h', "m/44'/0'/0'"],
+      ['wpkh', "73C5DA0A/84'/0'/0'/2", "m/84'/0'/0'/2"],
+      ['tr', '73c5da0a/44H/0H/0H', "m/44'/0'/0'"],
+      ['pkh', '73c5da0a', 'm'],
+      ['wpkh', '00000000/2147483647h', "m/2147483647'"],
+    ];
+    for (const [type, origin, path] of cases) {
+      const descriptor = stored(type, origin, path);
+      const scriptType = type as 'wpkh';
+      const { publicExtendedKey: xpub } = master.derive(path);
+      const address = importAddress({ scriptType, xpub }, 'mainnet', 0, 7);
+      expect(walletReceiveAddress(wallet({ descriptor, receive: { index: 7, address } }), 'mainnet')).toEqual({
+        address,
+        index: 7,
+      });
+      // Only the BIP-84 account itself is shown on a device.
+      expect(hardwareCanShowAddress({ descriptor }, 'mainnet')).toBe(false);
+    }
+    // The address of the first one is the P2WPKH address of `m/44'/0'/0'/0/7`, made from its key alone.
+    const [type, origin, path] = cases[0];
+    const publicKey = master.derive(`${path}/0/7`).publicKey as Uint8Array;
+    const address = p2wpkhAddress(publicKey, 'mainnet');
+    expect(
+      walletReceiveAddress(
+        wallet({ descriptor: stored(type, origin, path), receive: { index: 7, address } }),
+        'mainnet',
+      ),
+    ).toEqual({ address, index: 7 });
+  });
+
+  it('reads a key without its checksum, for one chain and in its SLIP-132 form', () => {
+    const [body] = DESCRIPTOR.split('#') as [string];
+    const zpub =
+      'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
+    for (const descriptor of [body, body.replace('<0;1>', '0'), body.replace(/xpub\w+/, zpub)]) {
+      const view = wallet({ descriptor, receive: { index: 0, address: FIRST } });
+      expect(walletReceiveAddress(view, 'mainnet')).toEqual({ address: FIRST, index: 0 });
+    }
+  });
+
+  it.each(CORE_VECTORS)('gives the address of a multisig wallet on $network', ({ network, addresses }) => {
+    const descriptor = coreDescriptor(network);
+    const [[, , first], [, , seventh]] = addresses;
+    const view = (index: number, address: string, rows: WalletUltraWallet['addresses'] = []) => ({
+      descriptor,
+      addresses: rows,
+      receive: { index, address },
+      receiveMissing: null,
+    });
+    const last = view(7, seventh, [ultraRow(0, 6, true), ultraRow(1, 30, true), ultraRow(0, 7, false)]);
+    expect(walletReceiveAddress(view(0, first), network)).toEqual({ address: first, index: 0 });
+    expect(walletReceiveAddress(last, network)).toEqual({ address: seventh, index: 7 });
+    for (const [index, address] of [
+      [0, seventh],
+      [7, first],
+      [0, addresses[2][2]],
+    ] as const) {
+      expect(() => walletReceiveAddress(view(index, address), network)).toThrow(
+        expect.objectContaining({ code: 'receive-address-mismatch' }),
+      );
+    }
+    for (const used of [7, 8]) {
+      expect(() => walletReceiveAddress(view(7, seventh, [ultraRow(0, used, true)]), network)).toThrow(
+        expect.objectContaining({ code: 'receive-address-used' }),
+      );
+    }
+    for (const reason of ['scanning', 'address-cap', 'sync-error'] as const) {
+      const none = { descriptor, addresses: [], receive: null, receiveMissing: reason };
+      expect(walletReceiveAddress(none, network)).toEqual({ missing: reason });
+    }
+    // An older wallet-api names neither.
+    expect(walletReceiveAddress({ descriptor, addresses: [] }, network)).toEqual({ missing: 'sync-error' });
+  });
+
   it('shows no address of a descriptor it cannot read', () => {
     const receive = { index: 0, address: FIRST };
     const code = (view: ReceiveView, network: 'mainnet' | 'regtest' = 'mainnet') => {
@@ -166,6 +252,27 @@ describe('walletReceiveAddress', () => {
     expect(code(wallet({ receive, descriptor: null }))).toBe('invalid-descriptor');
     expect(code(wallet({ receive, descriptor: `${DESCRIPTOR.slice(0, -1)}q` }))).toBe('descriptor-checksum');
     expect(code(wallet({ receive }), 'regtest')).toBe('extended-key-wrong-network');
+    expect(code(wallet({ receive, descriptor: TEST_DESCRIPTOR }))).toBe('extended-key-wrong-network');
+    const body = DESCRIPTOR.split('#')[0] as string;
+    const xprv = HDKey.fromMasterSeed(mnemonicToSeedSync(ABANDON)).derive("m/84'/0'/0'").privateExtendedKey;
+    for (const [descriptor, expected] of [
+      ['', 'invalid-descriptor'],
+      [`${body}#`, 'descriptor-checksum'],
+      [body.replace(/xpub\w+/, xprv), 'plaintext-secret-refused'],
+      // Not a key at all, and a broken one.
+      [body.replace(/xpub\w+/, 'xpub'), 'invalid-descriptor'],
+      [body.replace('PC7PW6V', 'PC7PW6W'), 'invalid-descriptor'],
+      // The address of a Base58Check text that is no key.
+      [body.replace(/xpub\w+/, '1BoatSLRHtKNngkdXEeobR76b53LETtpyT'), 'invalid-descriptor'],
+      // The depth of the key is not the one of its origin, or not that of an account without an origin.
+      [body.replace('/0h]', '/0h/0]'), 'invalid-descriptor'],
+      [body.replace('/84h/0h/0h', ''), 'invalid-descriptor'],
+      [body.replace('/84h/0h/0h', '/84h/0h/2147483648h'), 'invalid-descriptor'],
+      ['wsh(multi(1,x))', 'multisig-not-supported'],
+      ['combo(x)', 'descriptor-not-supported'],
+    ]) {
+      expect([descriptor, code(wallet({ receive, descriptor }))]).toEqual([descriptor, expected]);
+    }
     for (const index of [-1, 1.5, 2 ** 31]) {
       expect(code(wallet({ receive: { index, address: FIRST } }))).toBe('invalid-derivation-path');
     }

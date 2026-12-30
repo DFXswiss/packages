@@ -49,6 +49,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -753,6 +756,30 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletUltraDescriptorResponse> {
     return this.sessionCall({ url: WalletApiUrl.ultraDescriptor(blockchain), method: 'POST', data: request }, token);
+  }
+
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  async ultraDescriptorChallenge(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+    token?: string,
+  ): Promise<WalletUltraDescriptorChallenge> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorChallenge(blockchain), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  async ultraDeleteDescriptor(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+    token?: string,
+  ): Promise<void> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request },
+      token,
+    );
   }
 
   async ultraAccount(
