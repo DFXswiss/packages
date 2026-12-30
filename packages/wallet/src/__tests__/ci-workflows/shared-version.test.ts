@@ -322,7 +322,9 @@ describe('the guard', () => {
     const manifest = JSON.parse(read('packages/react/package.json'));
     write(
       'version.js',
-      `require('fs').writeFileSync('package.json', JSON.stringify({ ...require('./package.json'), version: '9.9.9' }))`,
+      `const file = process.cwd() + '/package.json';
+require('fs').writeFileSync(file, JSON.stringify({ ...require(file), version: '9.9.9' }));
+`,
     );
     write('packages/react/package.json', { ...manifest, scripts: { version: 'node ../../version.js' } });
     git('add', '.');
