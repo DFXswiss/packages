@@ -33,6 +33,7 @@ import {
   SEND_1,
   SEND_2,
   sendJob,
+  signRequest,
   startSession,
   useFakeClock,
 } from './session-harness';
@@ -262,7 +263,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
-    it('creates nothing and removes the record it wrote when the cancel comes while the record is written', async () => {
+    it('creates nothing and removes no record when the cancel comes while the record is written', async () => {
       const h = await start();
       const cancel = { now: false };
       const set = h.records.set.bind(h.records);
@@ -275,10 +276,11 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
       expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
+      // The record of a send that was never created is left to the cleanup of `sends()`.
+      expect(await record(h)).toBeDefined();
     });
 
-    it('creates nothing when the cancel comes on the progress `creating`, and removes the record it wrote', async () => {
+    it('creates nothing when the cancel comes on the progress `creating`, and removes no record', async () => {
       const h = await start();
       const cancel = { now: false };
       const onProgress = (progress: { stage: string }) => {
@@ -289,7 +291,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
       expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
+      expect(await record(h)).toBeDefined();
     });
 
     it('keeps the record when another call of the same request id goes on with it', async () => {
@@ -421,7 +423,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expectNothingSigned(h);
     });
 
-    it('ends cancelled without a refusal when no send was stored, and removes the record', async () => {
+    it('ends cancelled without a refusal when no send was stored, and removes no record', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();
       h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
@@ -436,7 +438,8 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
       expect(ended.error).toMatchObject({ cause });
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
+      // The record of a send that was never created is left to the cleanup of `sends()`.
+      expect(await record(h)).toBeDefined();
     });
 
     it('does not post again when the cancel comes while it waits to repeat a lost answer', async () => {
@@ -453,7 +456,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
     });
 
-    it('ends cancelled on a refusal of the create, which stored nothing', async () => {
+    it('ends cancelled on a refusal of the create, which stored nothing, and removes no record', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();
       h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
@@ -466,7 +469,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', cause });
       expect(h.api.sparkSends).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
+      expect(await record(h)).toBeDefined();
     });
 
     it('keeps the record while another call of the same request id goes on when the create of the cancelled call fails', async () => {
@@ -1249,7 +1252,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expectNothingSigned(h);
     });
 
-    it('of the same request id cancelled during its create waits for the close of a call cancelled meanwhile, and posts nothing again', async () => {
+    it('of the same request id cancelled during its create waits for the close of a call cancelled meanwhile, reads the send again and refuses nothing more once it reads refused', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();
       const refusal = deferred<WalletSparkSend>();
@@ -1272,7 +1275,10 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       await flush();
       expect(second.confirm).not.toHaveBeenCalled();
       second.cancel.now = true;
+      // The refusal of the first call closed the send: wallet-api reads it as refused from now on.
+      h.api.sparkSend.mockResolvedValue({ ...requested(), status: 'refused' });
       refusal.resolve({ ...requested(), status: 'refused' });
+      await tick();
       await tick();
       expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
       expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
@@ -1392,7 +1398,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(second.confirm).not.toHaveBeenCalled();
     });
 
-    it('of the same destination removes the record of the send it took up when it closes it', async () => {
+    it('of the same destination removes the record of the send it took up when it closes it, not its own', async () => {
       const h = await start();
       // The send another payment of this device made for the same invoice, with its record.
       await h.records.set(h.namespace, SEND_1.clientRequestId, { request: { destination: SEND_1.id }, storedAt: 1 });
@@ -1407,7 +1413,8 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
       expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
-      expect(await record(h, SEND_2.clientRequestId)).toBeUndefined();
+      // Its own request id made no send: that record is left to the cleanup of `sends()`.
+      expect(await record(h, SEND_2.clientRequestId)).toBeDefined();
       expect(await record(h, SEND_1.clientRequestId)).toBeUndefined();
     });
 
@@ -1677,33 +1684,6 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
-    it('of the same request id removes the record when every call of it is cancelled before the create', async () => {
-      const h = await start();
-      // The second call is held while it writes its record, so both calls run when the cancel comes.
-      const held = deferred<void>();
-      const set = h.records.set.bind(h.records);
-      jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
-        await held.promise;
-        return set(...args);
-      }) as never);
-      const cancel = { now: false };
-      const second = startSend(h, requested(), unanswered(), {}, cancel);
-      await flush();
-      // The first call reaches the create and the user cancels both there.
-      const onProgress = ({ stage }: { stage: string }) => {
-        if (stage === 'creating') cancel.now = true;
-      };
-      const first = startSend(h, requested(), unanswered(), { onProgress }, cancel);
-      await flush();
-      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-
-      held.resolve();
-      await flush();
-      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-      expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
-    });
-
     it('creates nothing and keeps a record stored before the call when it is cancelled before the create', async () => {
       const h = await start();
       const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
@@ -1717,8 +1697,140 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
       expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      // The call did not write this record: it is left to the cleanup of `sends()`.
+      // No record is removed before the create: it is left to the cleanup of `sends()`.
       expect(await record(h)).toBeDefined();
+    });
+
+    it('taken up again with a stored record keeps that record when it is cancelled and the repeated POST is refused', async () => {
+      const h = await start();
+      // The record of the open send the user takes up again (`resumeSend`).
+      const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
+      await h.records.set(h.namespace, SEND_1.clientRequestId, before);
+      const created = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+      const { cancel, ended } = startSend(h, requested());
+      await flush();
+      cancel.now = true;
+      created.reject(apiError('DestinationRateLimited', 429));
+      await flush();
+
+      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      // The send it names may still be open: its record stays, so it is not listed decline-only.
+      expect(await record(h)).toBeDefined();
+    });
+
+    it('of the same request id keeps the record another call overwrote and made a send with when it is cancelled before its create', async () => {
+      const h = await start();
+      // The first call is held while it writes its record (after it read that none was stored).
+      const held = deferred<void>();
+      let holding = true;
+      const set = h.records.set.bind(h.records);
+      jest.spyOn(h.records, 'set').mockImplementation(async (namespace, key, value) => {
+        if (namespace === h.namespace && holding) {
+          holding = false;
+          await held.promise;
+        }
+        return set(namespace, key, value);
+      });
+      const cancel = { now: false };
+      const onProgress = ({ stage }: { stage: string }) => {
+        if (stage === 'creating') cancel.now = true;
+      };
+      const first = startSend(h, requested(), unanswered(), { onProgress }, cancel);
+      await flush();
+      // Meanwhile the second call writes the record, gets its send created and ends on a failed read: the send stays
+      // open, and the record names it.
+      h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+      const failure = apiError('Unauthorized', 401);
+      h.api.sparkSend.mockRejectedValue(failure);
+      const second = startSend(h, requested());
+      await flush();
+      await tick();
+      expect(second.ended.error).toBe(failure);
+
+      held.resolve();
+      await flush();
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+      expect(await record(h)).toBeDefined();
+    });
+
+    it('of the same request id cancelled while it waits for another call to close refuses its own send once prepared', async () => {
+      const h = await start();
+      // The create of the first call never answers: that call keeps closing while the second one waits for it.
+      const created = deferred<WalletSparkSend>();
+      const answered = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockReturnValueOnce(created.promise).mockReturnValueOnce(answered.promise);
+      h.api.sparkSend.mockResolvedValue(prepared());
+      const first = startSend(h, requested());
+      await flush();
+      const second = startSend(h, requested());
+      await flush();
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(2);
+      // The first call is cancelled while both creates are on their way; the second gets its send answered and waits
+      // for the close of the first.
+      first.cancel.now = true;
+      answered.resolve(requested());
+      await tick();
+      expect(second.ended.done).toBe(false);
+      expect(h.api.sparkSend).not.toHaveBeenCalled();
+
+      second.cancel.now = true;
+      await tick();
+      await tick();
+      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+      // Its own send does not stay open: it is read again and refused as declined.
+      expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+      expect(second.confirm).not.toHaveBeenCalled();
+      expectNothingSigned(h);
+    });
+
+    it('gets no renewal of a leaf signed that passed the policy before its cancelled call ended', async () => {
+      const h = await start();
+      h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+      h.api.sparkSend.mockResolvedValue(requested());
+      const { cancel, ended } = startSend(h, requested());
+      await flush();
+      cancel.now = true;
+      await tick();
+      expect(ended.done).toBe(false);
+      const shares = h.signers.sparkSigner.signFrost.mock.calls.length;
+
+      // The renewal passed the policy and waits for the wallet's own key of its leaf while the call ends.
+      const key = deferred<Uint8Array>();
+      h.signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(() => key.promise);
+      const request = signRequest({
+        ...sendJob(SEND_1.id),
+        method: 'signFrost',
+        request: { args: [renewalJobs()], context: { purpose: 'renew', leaves: [renewalLeaf()] } },
+      });
+      await h.deliver([request]);
+      h.api.sparkSend.mockResolvedValue(prepared());
+      await tick();
+      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+      key.resolve(bytesOf(RENEWAL.ownKey));
+      await flush();
+      expect(h.outcome(request)).toBe(REFUSED);
+      expect(h.signers.sparkSigner.signFrost).toHaveBeenCalledTimes(shares);
+    });
+
+    it('signs the renewal of a leaf again for a send a call that is not cancelled takes up after a cancel', async () => {
+      const h = await start();
+      h.signers.sparkSigner.getPublicKeyForLeaf.mockImplementation(async () => bytesOf(RENEWAL.ownKey));
+      // The refusal of the cancelled call does not go through: the send stays open.
+      h.api.sparkRefuseSend.mockRejectedValue(apiError('Internal', 500));
+      const first = await cancelledThenPrepared(h);
+      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+
+      // A new call takes the send up again: its job gets the renewal signed.
+      h.api.sparkCreateSend.mockResolvedValueOnce(requested());
+      h.api.sparkSend.mockResolvedValue(requested());
+      const second = startSend(h, requested());
+      await flush();
+      expect(second.ended.done).toBe(false);
+      expect(await h.renew(sendJob(SEND_1.id), [renewalLeaf()], ...renewalJobs())).toBe('signed');
     });
 
     it('of the same request id cancelled while it waits after a create answered as signed follows that send and keeps its binding', async () => {
