@@ -3,6 +3,27 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.36...@dfx.swiss/wallet@2.0.0-beta.37) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** refuse contradictory answers of an OpenCryptoPay payment ([9f6a0d4](https://github.com/DFXswiss/packages/commit/9f6a0d4c1f3d206d1575af06e64080906496c54c))
+- **wallet:** check the recovery of an OpenCryptoPay payment as a cancellation ([8dc8421](https://github.com/DFXswiss/packages/commit/8dc842188cd71d144ed1d4f576cf97e46147c6d0))
+
+### Features
+
+- **core,react,wallet:** find an unfinished OpenCryptoPay payment again and refuse a replaceable one ([b790ae9](https://github.com/DFXswiss/packages/commit/b790ae92c150013f105c4862e59dda3002c5036a)), closes [wallet-api#418](https://github.com/wallet-api/issues/418)
+- **core,react,wallet:** pay an OpenCryptoPay link over wallet-api ([917ecc2](https://github.com/DFXswiss/packages/commit/917ecc2bd85704d9288c85baa8ade14fe0bf6c13))
+- **wallet:** bind an OpenCryptoPay link that only Bitcoin can pay ([a6e2f0e](https://github.com/DFXswiss/packages/commit/a6e2f0e3d36261833e85e4581e24db0fcc5f6dee))
+
+# [2.0.0-beta.36](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.35...@dfx.swiss/wallet@2.0.0-beta.36) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** hold every field of a Spark send request and keep the swap of its request id ([539a50a](https://github.com/DFXswiss/packages/commit/539a50a84c6dd49a735429d70afbb614d0521711))
+- **wallet:** read only the records of the same request id before a Spark send is stored ([9895cb6](https://github.com/DFXswiss/packages/commit/9895cb60bce2cf31d5f2cb5bc2eda91fcbc375d8))
+- **wallet:** take over a Spark send only when it is known to pay no DFX swap ([2557fa6](https://github.com/DFXswiss/packages/commit/2557fa6dbc29f99bfd037903a91b8be5893fdaaf))
+
 # [2.0.0-beta.35](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.34...@dfx.swiss/wallet@2.0.0-beta.35) (2026-12-30)
 
 ### Features

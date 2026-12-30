@@ -100,6 +100,16 @@ export const WalletApiUrl = {
       waitSeconds === undefined ? '' : `?waitSeconds=${encodeURIComponent(String(waitSeconds))}`
     }`,
   lnurlLookupRenew: (id: string) => `wallet/lnurl/lookups/${walletSegment(id)}/renew`,
+  // Paying an OpenCryptoPay link (`openCryptoPay`).
+  openCryptoPayPayments: 'wallet/open-crypto-pay/payments',
+  openCryptoPayPayment: (id: string, waitSeconds?: number) =>
+    `wallet/open-crypto-pay/payments/${walletSegment(id)}${walletQuery({ waitSeconds })}`,
+  openCryptoPayRenew: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/renew`,
+  openCryptoPaySelect: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/select`,
+  openCryptoPayPrepare: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/prepare`,
+  openCryptoPaySubmit: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/submit`,
+  openCryptoPayRecoverPrepare: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/recover/prepare`,
+  openCryptoPayRecoverSubmit: (id: string) => `wallet/open-crypto-pay/payments/${walletSegment(id)}/recover/submit`,
   lightningAddress: (address: string) => `wallet/lightning-address/${walletSegment(address)}`,
   diagnostics: 'wallet/diagnostics',
   esplora: (blockchain: WalletBitcoinBlockchain, path: string) =>
@@ -339,6 +349,17 @@ export type WalletApiErrorCode =
   | 'DestinationUnsupported'
   | 'DestinationOtherNetwork'
   | 'DestinationExpired'
+  // Paying an OpenCryptoPay link (`openCryptoPay`). 409 `OpenCryptoPayUnresolved`: an earlier payment of the same link
+  // may still be paid, over whichever method, so no other one starts; also the answer to a second Spark send of a
+  // payment. 409 `OpenCryptoPayMethodUnavailable`: also a prepare whose provider asks for a minimum fee rate wallet-api
+  // does not pay. 410 `OpenCryptoPayExpired`: also a prepare or submit in the last 15 seconds of the quote.
+  | 'OpenCryptoPayNotFound'
+  | 'OpenCryptoPayNotReady'
+  | 'OpenCryptoPayMethodUnavailable'
+  | 'OpenCryptoPayUnresolved'
+  | 'OpenCryptoPayNotRecoverable'
+  | 'OpenCryptoPayExpired'
+  | 'OpenCryptoPayRateLimited'
   // The payment life cycle (wallet-api docs/payment-lifecycle.md).
   | 'PaymentUnresolved'
   | 'PaymentNotSubmitted'
@@ -555,6 +576,8 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
  * sat/vB (`FeeRateOutOfRange`; `FeeRateTooLow` of a speed-up carries `min` alone); `replacedBy` is the txid of the
  * speed-up that is in a block instead of the submitted transaction (`PaymentSpedUp`). `max` of `TooManyInputs` is the
  * highest amount in satoshis one payment of the Ultra wallet can send. `sendId` is the Spark send that holds an invoice (`SparkInvoiceSendOpen`).
+ * `openCryptoPayId` is the OpenCryptoPay payment that is still being sent (`PaymentUnresolved`): read it with
+ * `openCryptoPayPayment`.
  * `reason` says why a destination cannot be paid (`DestinationUnsupported`; {@link WalletDestinationUnsupportedReason}).
  */
 export interface WalletApiRefusal {
@@ -567,6 +590,7 @@ export interface WalletApiRefusal {
   max?: number;
   replacedBy?: string;
   sendId?: string;
+  openCryptoPayId?: string;
   reason?: string;
 }
 
@@ -578,8 +602,9 @@ export interface WalletApiRefusal {
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, reason } =
+  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, openCryptoPayId } =
     error as Partial<WalletApiRefusal>;
+  const { reason } = error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -599,6 +624,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
     ...(typeof replacedBy === 'string' ? { replacedBy } : {}),
     ...(typeof sendId === 'string' ? { sendId } : {}),
+    ...(typeof openCryptoPayId === 'string' ? { openCryptoPayId } : {}),
     ...(typeof reason === 'string' ? { reason } : {}),
   };
 }
@@ -812,6 +838,8 @@ export type WalletFeatureName =
   | 'liveUpdates'
   | 'nextBlockFee'
   | 'opaqueHistoryIds'
+  // Paying an OpenCryptoPay link of DFX with a method the link offers and the wallet serves; no part of a chain family.
+  | 'openCryptoPay'
   | 'passwordWallet'
   | 'portfolioHistory'
   | 'sessionReloadSecret'
@@ -1339,6 +1367,12 @@ export interface WalletDestination {
    * wallet-api before the field: then every such target is a lookup.
    */
   resolver?: 'service' | 'device' | string;
+  /**
+   * Only for the `lnurlPay` of an OpenCryptoPay link while the feature `openCryptoPay` is on: the link is paid through
+   * `POST /wallet/open-crypto-pay/payments` ({@link WalletOpenCryptoPayPayment}). `family` is then `spark`, or `bitcoin`
+   * when only Bitcoin can pay it. Absent for every other target and on a wallet-api before the field.
+   */
+  openCryptoPay?: boolean;
   /** Only for `lightningAddress`: the address in lower case. */
   address?: string;
   /**
@@ -1980,6 +2014,11 @@ export interface WalletBitcoinOutgoing {
    * never as a payment to `destination` (DFX's deposit address).
    */
   swap?: WalletPaymentSwap | null;
+  /**
+   * The OpenCryptoPay payment this transaction pays, or whose coins it takes back (then with `replacesTxid`); absent from
+   * every other transaction. {@link unfinishedOpenCryptoPayIds} finds the payments that did not end.
+   */
+  openCryptoPayId?: string;
 }
 
 /** The body of `POST /wallet/bitcoin/:blockchain/outgoing/:txid/speed-up` (feature `bitcoinSpeedUp`). */
@@ -4461,6 +4500,166 @@ export interface WalletLnurlCreateLookupRequest {
   amountSats?: number;
   /** For a renewal by hand: the amount the user saw before; a fixed amount that differs ends `amountChanged`. */
   seenAmountSats?: number;
+}
+
+// --- Paying an OpenCryptoPay link (bearer; feature `openCryptoPay` of wallet-api) --------------------------------
+
+/**
+ * The states of a payment. `resolving` → `offered` → `selecting` → `ready` → `submitted` → `accepted` → `confirmed`;
+ * ends: `failed`, `expired`, `rejected` (nothing left the wallet) and `recovered` (the coins went back to the wallet).
+ */
+export type WalletOpenCryptoPayStatus =
+  | 'resolving'
+  | 'offered'
+  | 'selecting'
+  | 'ready'
+  | 'submitted'
+  | 'accepted'
+  | 'confirmed'
+  | 'failed'
+  | 'expired'
+  | 'rejected'
+  | 'recovered';
+
+/**
+ * Why a payment ended without being paid; a code this client does not know is a string as well. `amountChanged` (status
+ * `failed`): the merchant asks for another amount than before. Renew the payment, show the new amount and ask for a new
+ * confirmation.
+ */
+export type WalletOpenCryptoPayErrorCode =
+  | 'unreachable'
+  | 'malformedAnswer'
+  | 'nothingToPay'
+  | 'alreadyPaid'
+  | 'noMethod'
+  | 'expired'
+  | 'amountMismatch'
+  | 'amountChanged'
+  | 'refused';
+
+/** One way to pay the link. A client leaves out a `family` it does not know. */
+export interface WalletOpenCryptoPayMethod {
+  id: string;
+  family: 'spark' | 'bitcoin' | string;
+  network: string;
+  assetId: string;
+  symbol: string;
+  decimals: number;
+  /** In base units of the asset, a decimal string. */
+  amount: string;
+  available: boolean;
+  /** Why it is not available. */
+  reason: 'networkOff' | 'providerUnavailable' | string | null;
+}
+
+/** The Bitcoin on-chain part of a payment whose method is Bitcoin. */
+export interface WalletOpenCryptoPayBitcoin {
+  address: string;
+  amountSats: number;
+  /** The lowest fee rate the provider takes, in sat/vB. */
+  minFeeRateSatPerVb: number;
+  txid: string | null;
+  /** The provider's answer to the signed transaction is not known: it may still pay. Start no other payment. */
+  outcomeUnknown: boolean;
+  /** From when the coins of a payment with an unknown outcome can be taken back; null while they cannot. */
+  recoverableAt: string | null;
+}
+
+/**
+ * A payment of an OpenCryptoPay link, the answer of `POST /wallet/open-crypto-pay/payments` (201), `GET …/:id`,
+ * `POST …/:id/renew` (201, a new payment of the same link with a fresh quote) and `POST …/:id/select`.
+ */
+export interface WalletOpenCryptoPayPayment {
+  id: string;
+  status: WalletOpenCryptoPayStatus | string;
+  errorCode: WalletOpenCryptoPayErrorCode | string | null;
+  link: string;
+  merchant: { displayName: string | null; recipientName: string | null } | null;
+  description: string | null;
+  /** What the merchant asks for in fiat; `amount` is a decimal string. */
+  requested: { currency: string; amount: string } | null;
+  quote: { id: string; expiresAt: string } | null;
+  methods: WalletOpenCryptoPayMethod[];
+  selectedMethodId: string | null;
+  /** After a renewal: the merchant asks for another amount than before. Show it and ask for a new confirmation. */
+  amountChanged: boolean;
+  /** Paid over Lightning: the lookup a Spark send names (`lookupId` of `POST /wallet/spark/send`). */
+  lightning: { lookupId: string } | null;
+  bitcoin: WalletOpenCryptoPayBitcoin | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `POST /wallet/open-crypto-pay/payments` (bearer, 201): the link as it was scanned or pasted. */
+export interface WalletOpenCryptoPayCreateRequest {
+  input: string;
+}
+
+/** `POST /wallet/open-crypto-pay/payments/:id/select` (bearer): one of `methods`. */
+export interface WalletOpenCryptoPaySelectRequest {
+  methodId: string;
+}
+
+/**
+ * `POST /wallet/open-crypto-pay/payments/:id/prepare` (bearer): as the prepare of a Bitcoin payment, without the
+ * destination and the amount, which are the payment's own.
+ */
+export type WalletOpenCryptoPayPrepareRequest = {
+  /** 1..50 own P2WPKH addresses whose UTXOs may be spent. */
+  addresses: string[];
+  changeAddress: string;
+  includeUnconfirmed?: boolean;
+  bip32Derivation?: boolean;
+} & WalletBitcoinPrepareFeeRate;
+
+/**
+ * `POST /wallet/open-crypto-pay/payments/:id/recover/prepare` (bearer): spends the coins of a payment with an unknown
+ * outcome back to `changeAddress`, the one output of the transaction.
+ */
+export type WalletOpenCryptoPayRecoverRequest = { changeAddress: string } & WalletBitcoinPrepareFeeRate;
+
+/**
+ * The prepared transaction of a payment or of its recovery. The transaction of a payment cannot be replaced: `rbf` is
+ * always false and no input signals BIP 125. A recovery spends the same coins, so only one of the two can ever be in a
+ * block; it is priced as a cancellation (its `feeRate` can be above the requested one) and its `rbf` is true.
+ */
+export interface WalletOpenCryptoPayPrepare extends WalletBitcoinPrepare {
+  paymentId: string;
+  /** Of a recovery, when wallet-api names it: the fee of the payment it takes back, in satoshis. */
+  originalFee?: number;
+  /** Of a recovery, when wallet-api names it: the signed transaction of that payment, hex. */
+  originalTransaction?: string;
+}
+
+/**
+ * `POST …/:id/submit` and `…/:id/recover/submit` (bearer): the signed transaction. wallet-api hands a payment to the
+ * provider, which broadcasts it; the client never does.
+ */
+export type WalletOpenCryptoPaySubmitRequest = { prepareId: string; confirmation?: WalletSubmitConfirmation } & (
+  | { transactionHex: string; psbt?: never }
+  | { psbt: string; transactionHex?: never }
+);
+
+/**
+ * Answer of a submit (202): the answer of a Bitcoin submit with its `status` (`queued`, `broadcast` or `confirmed`), which
+ * is the one of the transaction. {@link WalletOpenCryptoPayPayment} says how the payment ends.
+ */
+export interface WalletOpenCryptoPaySubmitResponse extends WalletBitcoinSubmitResponse {
+  paymentId: string;
+}
+
+/**
+ * The OpenCryptoPay payments of the account whose transaction, or the one that takes its coins back, is still being sent,
+ * oldest first: how a client finds a payment again after a reload. Read each with `openCryptoPayPayment`, which says how
+ * it stands and from when its coins can be taken back. Both fields are read: wallet-api names a payment in
+ * `unresolvedPayment` only while it holds back other payments, and in `outgoing` as long as it is `queued`.
+ */
+export function unfinishedOpenCryptoPayIds(
+  account: Pick<WalletBitcoinAccount, 'unresolvedPayment' | 'outgoing'>,
+): string[] {
+  const queued = (account.outgoing ?? []).filter(({ status }) => status === 'queued').reverse();
+  const ids = [account.unresolvedPayment, ...queued].map((row) => row?.openCryptoPayId);
+  return ids.filter((id, i): id is string => typeof id === 'string' && ids.indexOf(id) === i);
 }
 
 /** The lookup of a send and its offer as they were when the send was made ({@link WalletSparkSend}). */

@@ -131,6 +131,7 @@ export function useApi(): ApiInterface {
                 // wallet-api's refusals to wait: whole seconds until the request may be sent again.
                 retryAfterSeconds(body?.retryAfter),
                 typeof body?.sendId === 'string' ? body.sendId : undefined,
+                typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
                 // Why wallet-api cannot pay a destination (`DestinationUnsupported`).
                 typeof body?.reason === 'string' ? body.reason : undefined,
               );

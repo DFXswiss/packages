@@ -297,6 +297,9 @@ export type {
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+// Paying an OpenCryptoPay link on Bitcoin on-chain (wallet-api feature `openCryptoPay`), through `BitcoinSend`.
+export { openCryptoPayRecoveryApi, openCryptoPaySendApi, openCryptoPaySendParams } from './session/open-crypto-pay';
+export type { OpenCryptoPayRecoveryOptions, OpenCryptoPaySendOptions } from './session/open-crypto-pay';
 export {
   estimateMultisigVsize,
   MultisigConfirmationError,
