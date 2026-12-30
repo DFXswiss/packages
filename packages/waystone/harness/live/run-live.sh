@@ -3,7 +3,7 @@
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
 # whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
-# and its sync service, front-api and the app, every one at the branch of the experiment, every listener on 127.0.0.1,
+# and its sync service, front-api and the app, every one at the same branch, every listener on 127.0.0.1,
 # and drives it with Playwright in Chromium (waystone-live.spec.ts).
 #
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up      # build and start everything
@@ -26,7 +26,7 @@ PACKAGE="$(cd "${HERE}/../.." && pwd)"
 REPO="$(cd "${PACKAGE}/../.." && pwd)"
 STATE="${WAYSTONE_LIVE_DIR:-/var/lib/waystone-live}"
 EVIDENCE="${WAYSTONE_EVIDENCE_DIR:-${HOME}/waystone-live-evidence}"
-BRANCH="${WAYSTONE_LIVE_BRANCH:-feat/waystone-regtest-01a286a3}"
+BRANCH="${WAYSTONE_LIVE_BRANCH:-develop}"
 EXPLORER_STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
 SITE_STATE="${WAYSTONE_SITE_DIR:-/var/lib/waystone-site}"
 SITE_SCRIPT="${PACKAGE}/harness/site/run-site.sh"
@@ -234,7 +234,7 @@ secrets() {
   source "${RUN}/env"
 }
 
-# The source of a repository at the branch of the experiment, or a copy of WAYSTONE_<NAME>_DIR (a local checkout).
+# The source of a repository at WAYSTONE_LIVE_BRANCH, or a copy of WAYSTONE_<NAME>_DIR (a local checkout).
 fetch_source() {
   local name="$1" repo="$2" override="$3" dir="${SRC}/$1"
   if [[ -n "${override}" ]]; then

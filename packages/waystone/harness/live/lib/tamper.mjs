@@ -1,5 +1,5 @@
-// EXPERIMENTAL Waystone live harness: tampers the signature of a signed P2MR spend in a submit request, so that the
-// spec can show that the patched node rejects it by consensus. `w` is @dfx.swiss/waystone (its built dist), passed in
+// EXPERIMENTAL Waystone live harness: tampers the signature of a signed P2MR spend in a submit request, so that
+// the tests can show that it is refused. `w` is @dfx.swiss/waystone (its built dist), passed in
 // so that the helper carries no path of its own.
 
 const HEX = /^(?:[0-9a-f]{2})+$/i;

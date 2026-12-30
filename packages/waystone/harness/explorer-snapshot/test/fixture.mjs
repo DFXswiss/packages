@@ -64,7 +64,7 @@ export const ids = {
   cb0: h('a'),
   cb1: h('b'),
   cb2: h('c'),
-  demo: h('d'),
+  spend: h('d'),
   live: h('e'),
   lone: h('f'),
 };
@@ -100,10 +100,10 @@ const coinbase = (txid, height, hash) => ({
   status: { confirmed: true, block_height: height, block_hash: hash, block_time: 1_700_000_000 + height },
 });
 
-// A demo spend with three P2MR inputs: secp521r1 (push 0x43), hybrid (OP_PUSHDATA1) and a BIP-360 leaf with an annex,
-// one P2MR input without a script path and one non-P2MR input.
-const demoSpend = {
-  txid: ids.demo,
+// A spend with P2MR inputs: secp521r1 (push 0x43), the triple key (OP_PUSHDATA1), secp256k1 with an annex, one without a
+// script path, one non-P2MR input, an undefined leaf version, an unknown key type and one without a witness.
+const p2mrSpend = {
+  txid: ids.spend,
   version: 2,
   locktime: 0,
   size: 900,
@@ -115,7 +115,7 @@ const demoSpend = {
       vout: 0,
       is_coinbase: false,
       sequence: 4294967293,
-      witness: ['aa'.repeat(132), `43a1${'00'.repeat(66)}ac`, `c3${'11'.repeat(32)}`],
+      witness: ['aa'.repeat(132), `4302${'08'.repeat(66)}ac`, `c2${'11'.repeat(32)}`],
       prevout: p2mrPrevout,
     },
     {
@@ -123,7 +123,7 @@ const demoSpend = {
       vout: 0,
       is_coinbase: false,
       sequence: 4294967293,
-      witness: ['bb'.repeat(196), `4c63a3${'00'.repeat(98)}ac`, `c2${'11'.repeat(32)}`],
+      witness: ['bb'.repeat(5973), `4c9343${'00'.repeat(146)}ac`, 'c2'],
       prevout: p2mrPrevout,
     },
     {
@@ -131,7 +131,7 @@ const demoSpend = {
       vout: 1,
       is_coinbase: false,
       sequence: 4294967293,
-      witness: ['cc'.repeat(64), `20${'22'.repeat(32)}ac`, `c1${'11'.repeat(32)}`, '50d5f0'],
+      witness: ['cc'.repeat(65), `2101${'22'.repeat(32)}ac`, `c2${'11'.repeat(32)}`, '50d5f0'],
       prevout: p2mrPrevout,
     },
     { txid: ids.cb1, vout: 2, is_coinbase: false, sequence: 4294967293, witness: ['dd'], prevout: p2mrPrevout },
@@ -147,7 +147,7 @@ const demoSpend = {
       vout: 4,
       is_coinbase: false,
       sequence: 4294967293,
-      witness: [`c6${'11'.repeat(32)}`, `43a5${'00'.repeat(66)}ac`, `c6${'11'.repeat(32)}`],
+      witness: [`c0${'11'.repeat(32)}`, `20${'22'.repeat(32)}ac`, `c0${'11'.repeat(32)}`],
       prevout: p2mrPrevout,
     },
     {
@@ -155,7 +155,7 @@ const demoSpend = {
       vout: 5,
       is_coinbase: false,
       sequence: 4294967293,
-      witness: [`43a5${'00'.repeat(66)}ac`, `c2${'11'.repeat(32)}`],
+      witness: [`4304${'00'.repeat(66)}ac`, `c2${'11'.repeat(32)}`],
       prevout: p2mrPrevout,
     },
     { txid: ids.cb1, vout: 6, is_coinbase: false, sequence: 4294967293, prevout: p2mrPrevout },
@@ -190,7 +190,7 @@ export const chain = {
   tip: 2,
   blocks: [block(2, ids.b2, ids.b1, 2), block(1, ids.b1, ids.b0, 1), block(0, ids.b0, undefined, 1)],
   blockTxs: {
-    [ids.b2]: [coinbase(ids.cb2, 2, ids.b2), demoSpend],
+    [ids.b2]: [coinbase(ids.cb2, 2, ids.b2), p2mrSpend],
     [ids.b1]: [coinbase(ids.cb1, 1, ids.b1)],
     [ids.b0]: [coinbase(ids.cb0, 0, ids.b0)],
   },
@@ -199,7 +199,7 @@ export const chain = {
     [ids.live]: {
       ...coinbase(ids.live, 0, ids.b0),
       fee: undefined,
-      vin: [{ ...demoSpend.vin[4], txid: ids.lone }],
+      vin: [{ ...p2mrSpend.vin[4], txid: ids.lone }],
       status: { confirmed: false },
     },
   },

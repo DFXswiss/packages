@@ -1,21 +1,27 @@
-// node:test of lib/tamper.mjs against the real @dfx.swiss/waystone (dist): a signed BIP-360 spend is valid, its
-// tampered copy is not, and exactly one byte of the signature changed.
+// node:test of lib/tamper.mjs against the real @dfx.swiss/waystone (dist): a signed spend by the drafts (key type
+// 0x01) is valid, its tampered copy is not, and exactly one byte of the signature changed.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 import { flipSignature, tamperRawTx, tamperSubmitBody } from '../lib/tamper.mjs';
 
 const require = createRequire(import.meta.url);
 const w = require('../../../dist/index.js');
 const { schnorr } = require('@noble/curves/secp256k1');
 
+let shrincs; // the check takes the SHRINCS module, also for a key without that component
+before(async () => {
+  shrincs = await w.loadShrincs();
+});
+
 function signedSpend() {
   const secret = schnorr.utils.randomPrivateKey();
-  const spend = w.waystoneRegtestSpend(schnorr.getPublicKey(secret));
+  const spend = w.waystoneRegtestSpend(w.wayscriptPublicKeyOf(0x01, { secp256k1: schnorr.getPublicKey(secret) }));
   const leaf = spend.tree.leaves[0];
+  const signature = Uint8Array.of(...schnorr.sign(spend.sigHash, secret), w.WAYSTONE_REGTEST_HASH_TYPE);
   const tx = {
     ...spend.tx,
-    inputs: [{ ...spend.tx.inputs[0], witness: [schnorr.sign(spend.sigHash, secret), leaf.script, leaf.controlBlock] }],
+    inputs: [{ ...spend.tx.inputs[0], witness: [signature, leaf.script, leaf.controlBlock] }],
   };
   return { hex: w.bytesToHex(w.serializeRawTx(tx)), prevouts: spend.prevouts };
 }
@@ -33,12 +39,12 @@ test('flipSignature changes exactly one bit of a copy and refuses an empty signa
 test('tamperRawTx makes a valid P2MR spend invalid by one signature byte', () => {
   const { hex, prevouts } = signedSpend();
   const original = w.parseRawTx(w.hexToBytes(hex));
-  assert.equal(w.checkP2mrInput(original, 0, prevouts).valid, true);
+  assert.equal(w.checkP2mrInput(original, 0, prevouts, shrincs).valid, true);
   const tampered = w.parseRawTx(w.hexToBytes(tamperRawTx(hex.toUpperCase(), w)));
   assert.equal(differingBytes(original.inputs[0].witness[0], tampered.inputs[0].witness[0]), 1);
   assert.deepEqual(tampered.inputs[0].witness.slice(1), original.inputs[0].witness.slice(1));
   assert.deepEqual(tampered.outputs, original.outputs);
-  const verdict = w.checkP2mrInput(tampered, 0, prevouts);
+  const verdict = w.checkP2mrInput(tampered, 0, prevouts, shrincs);
   assert.equal(verdict.valid, false);
   assert.equal(verdict.error, 'invalid-signature');
 });

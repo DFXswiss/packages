@@ -25,29 +25,41 @@ export function outputType(vout) {
   return isP2mr(vout.scriptpubkey) ? 'P2MR (witness v2)' : vout.scriptpubkey_type || 'unknown';
 }
 
-const KEY_TYPES = { a1: 'secp521r1 (demo)', a3: 'secp256k1 + secp521r1 (demo)' };
-const LEAF_VERSIONS = { c0: 'tapscript 0xc0 (BIP-360)', c2: 'demo leaf 0xc2 (EXPERIMENTAL)' };
+// The components of a Wayscript key type, in their order; the seven combinations are the defined key types.
+const COMPONENTS = [
+  [0x01, 'secp256k1'],
+  [0x02, 'secp521r1'],
+  [0x40, 'SHRINCS'],
+];
+
+/** The key type of a public key by its first byte, which opens the key push of a `<public key> OP_CHECKSIG` leaf. */
+export function keyTypeName(byte) {
+  const names = COMPONENTS.filter(([bit]) => byte & bit).map(([, name]) => name);
+  if (Number.isNaN(byte) || !names.length || byte & ~0x43) return 'no defined key type';
+  return `${names.join(' + ')} (key type 0x${byte.toString(16).padStart(2, '0')})`;
+}
 
 /**
- * What the witness of a P2MR input shows: leaf version, key type and signature size, or undefined for another input.
- * The control block is the last element, or the one before an annex (first byte 0x50).
+ * What the witness of a P2MR input shows: leaf version (the whole first byte of the control block), key type and
+ * signature size, or undefined for another input. The control block is the last element, or the one before an annex: of
+ * two or more elements the last one, when it begins with 0x50.
  */
 export function spendInfo(vin) {
   if (!isP2mr(vin.prevout?.scriptpubkey)) return undefined;
   const witness = [...(vin.witness ?? [])];
-  if (witness.length >= 3 && witness[witness.length - 1].startsWith('50')) witness.pop();
+  if (witness.length >= 2 && witness[witness.length - 1].startsWith('50')) witness.pop();
   if (witness.length < 2)
     return { leafVersion: 'no script path', keyType: '—', signatureBytes: 0, controlBlockBytes: 0 };
   const control = witness[witness.length - 1];
   const script = witness[witness.length - 2];
-  const version = (parseInt(control.slice(0, 2), 16) & 0xfe).toString(16).padStart(2, '0');
-  // The demo leaf is `<push of prefix || key> OP_CHECKSIG`: the prefix is the byte after the push opcode(s).
-  const prefix = script.startsWith('4c') ? script.slice(4, 6) : script.slice(2, 4);
-  const keyType = version === 'c2' ? (KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}`) : 'secp256k1 (BIP-340)';
+  const version = control.slice(0, 2);
+  const wayscript = version === 'c2';
+  // The key type is the first byte of the public key, right after the push opcode(s).
+  const keyType = parseInt(script.startsWith('4c') ? script.slice(4, 6) : script.slice(2, 4), 16);
   const stack = witness.slice(0, -2);
   return {
-    leafVersion: LEAF_VERSIONS[version] ?? `0x${version}`,
-    keyType,
+    leafVersion: wayscript ? 'Wayscript 0xc2' : `0x${version} (undefined)`,
+    keyType: wayscript ? keyTypeName(keyType) : '—',
     signatureBytes: stack.length ? stack[0].length / 2 : 0,
     controlBlockBytes: control.length / 2,
   };

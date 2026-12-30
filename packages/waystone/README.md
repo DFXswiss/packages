@@ -137,6 +137,6 @@ The tests (`npm test`) have a 100 % coverage gate.
 regtest node enforce the rules. [`harness/live/`](harness/live/README.md) runs the whole passkey wallet path on one
 disposable machine, every listener on 127.0.0.1: the patched node and the local explorer, wallet-api and its sync
 service, front-api and the app, driven by Playwright in Chromium; its [operator guide](harness/live/OPERATOR.md) covers
-setup, health checks, use, reset and teardown. [`harness/explorer-snapshot/`](harness/explorer-snapshot/README.md) is a
-static, offline copy of the blocks and transactions of one run. None of them is part of `npm test` or published (`files`
+setup, health checks, use, reset and teardown. [`harness/explorer-snapshot/`](harness/explorer-snapshot/README.md) makes
+a static, offline copy of the blocks and transactions of one run. None of them is part of `npm test` or published (`files`
 holds only `dist`).

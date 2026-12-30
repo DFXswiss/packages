@@ -7,11 +7,13 @@ import {
   APP_ORIGIN,
   EXPECT,
   heightOfStatus,
-  KEY_TYPES,
+  KEY_TYPE,
   LIVE_BASE,
+  LIVE_MAX_FEE_SATS,
   P2MR_REGTEST_ADDRESS,
   PORTS,
   ROUTES,
+  RULES_VERSION,
   satsOfBalance,
   TXID,
   UI,
@@ -33,22 +35,35 @@ test('the app and the API are the loc relying party on localhost; every port onc
   assert.equal(new Set(Object.values(PORTS)).size, Object.values(PORTS).length);
 });
 
-test('the key types are the demo leaf types of @dfx.swiss/waystone', () => {
-  assert.deepEqual([...KEY_TYPES], Object.keys(w.WAYSTONE_DEMO_KEY_TYPES));
-  assert.equal(UI.keyType('secp521r1'), 'input[type="radio"][name="waystone-live-key-type"][value="secp521r1"]');
+test('the key type is the triple key of @dfx.swiss/waystone, under rules generation 3', () => {
+  assert.equal(KEY_TYPE, w.WAYSTONE_TRIPLE_KEY_TYPE);
+  assert.equal(RULES_VERSION, 3);
+  assert.equal(new Set(Object.values(UI)).size, Object.values(UI).length);
+});
+
+test('the highest fee covers eight triple inputs and two P2MR outputs at 1 sat/vB', () => {
+  // Per input: outpoint, empty scriptSig and sequence; witness count, signature, script and control block with lengths.
+  const witness = 1 + 3 + w.WAYSTONE_TRIPLE_SIGNATURE_BYTES + 1 + w.WAYSTONE_TRIPLE_SCRIPT_BYTES + 1 + 1;
+  const feeOf = (inputs) => Math.ceil(((4 + 1 + inputs * 41 + 1 + 2 * 43 + 4) * 4 + 2 + inputs * witness) / 4);
+  assert.equal(feeOf(1), 1670);
+  assert.equal(feeOf(w.WAYSTONE_TRIPLE_MAX_INPUTS), LIVE_MAX_FEE_SATS);
 });
 
 test('the expected answers name a status and a code', () => {
   assert.equal(EXPECT.anonymous.status, 401);
   assert.equal(WALLET_API_ORIGIN, `http://127.0.0.1:${PORTS.walletApi}`);
-  for (const name of ['addressMissing', 'replay', 'doubleSpend', 'faucetLimit', 'switchOff', 'notPatched']) {
+  for (const name of [
+    'addressMissing',
+    'replay',
+    'doubleSpend',
+    'faucetLimit',
+    'switchOff',
+    'notPatched',
+    'tampered',
+  ]) {
     assert.equal(typeof EXPECT[name].status, 'number', name);
     assert.match(EXPECT[name].code, /^[A-Z]\w+$/, name);
   }
-  assert.match(
-    'TestBlockValidity failed: block-script-verify-flag-failed (Invalid Schnorr signature)',
-    EXPECT.consensusReason,
-  );
 });
 
 test('satsOfBalance and heightOfStatus read the texts of the live section', () => {
@@ -62,7 +77,7 @@ test('satsOfBalance and heightOfStatus read the texts of the live section', () =
 });
 
 test('the address pattern matches a P2MR regtest address of the package and nothing else', () => {
-  const root = w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot;
+  const root = w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc2 }).merkleRoot;
   assert.match(w.p2mrAddress(root, 'regtest'), P2MR_REGTEST_ADDRESS);
   assert.doesNotMatch(w.p2mrAddress(root, 'mainnet'), P2MR_REGTEST_ADDRESS);
   assert.doesNotMatch('bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080', P2MR_REGTEST_ADDRESS);

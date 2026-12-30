@@ -1,8 +1,11 @@
 # waystone.info SNAPSHOT (EXPERIMENTAL, static, offline)
 
 A frozen, self-contained copy of the blocks and transactions of one run of the experimental Waystone regtest chain, as
-the local explorer of [`../explorer`](../explorer/README.md) showed them. The chain's node enforced **EXPERIMENTAL**
-Waystone demo rules (a patched regtest node; not Bitcoin consensus, not interoperable, synthetic keys and coins only).
+the local explorer of [`../explorer`](../explorer/README.md) showed them. The chain's node enforced the
+published Waystone BIP drafts (a patched regtest node; not active on Bitcoin, synthetic keys, coins without value).
+
+No capture is committed now: the one of rules generation 1 showed a chain that has ended, with key types the drafts do not
+have; the git history keeps it. A capture of a chain of generation 3 writes both files again ("Capture").
 
 - `index.html`: the whole page, one file. It makes no request at all: the data is a JSON block inside the page, the view
   ([`view.mjs`](view.mjs)) and the style ([`style.css`](style.css)) are inlined, and its Content-Security-Policy allows
@@ -18,8 +21,8 @@ cd packages/waystone/harness/explorer-snapshot && python3 -m http.server --bind 
 ```
 
 The page lists the blocks (the blocks of the live run marked), and shows a block with its transactions and a transaction
-with its inputs and outputs: P2MR outputs (`OP_2 <32 bytes>`), and for a P2MR input its leaf version (0xc0 BIP-360
-tapscript or the 0xc2 demo leaf), key type (by the demo prefix 0xa1 or 0xa3) and signature size. Search by txid, block
+with its inputs and outputs: P2MR outputs (`OP_2 <32 bytes>`), and for a P2MR input its leaf version (0xc2
+Wayscript, every other one undefined), key type (the first byte of the public key) and signature size. Search by txid, block
 hash or height.
 
 ## Capture
@@ -43,6 +46,6 @@ bash packages/waystone/harness/explorer-snapshot/test/run.sh
 ```
 
 `node:test` with a coverage gate of 100 % statements, branches, functions and lines over `capture.mjs` and `view.mjs` (the
-view on a minimal DOM stand-in, the capture against a stand-in of the explorer API); the last case checks the committed
-`index.html` and `data.json`. The tests run under c8 (pinned), which also measures the `capture.mjs` processes they
+view on a minimal DOM stand-in, the capture against a stand-in of the explorer API); the last case checks a committed
+`index.html` and `data.json` and is skipped without them. The tests run under c8 (pinned), which also measures the `capture.mjs` processes they
 start; there is no coverage exclusion.
