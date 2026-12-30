@@ -185,7 +185,13 @@ describe('the calls of the exchange and of savings', () => {
   it('cancels a pending call with the cancel every transaction has', () => {
     const { prepared } = request(INVEST);
     const { nonce } = checkEvmTransaction(request(INVEST).intent, prepared);
-    const cancel: EvmCancelIntent = { action: 'cancel', chainId: 1, from: SELF, replacedNonce: nonce, maxFee: 10n ** 18n };
+    const cancel: EvmCancelIntent = {
+      action: 'cancel',
+      chainId: 1,
+      from: SELF,
+      replacedNonce: nonce,
+      maxFee: 10n ** 18n,
+    };
     const stop = { ...prepared, to: SELF, data: '0x' };
     expect(checkEvmTransaction(cancel, stop)).toMatchObject({ call: 'cancel', nonce, amount: 0n });
     expect(() => checkEvmTransaction(cancel, prepared)).toThrow(WalletError);
@@ -198,11 +204,35 @@ describe('a call that is not what the user confirmed', () => {
 
   it.each<[title: string, code: string, vector: string, intent: Fields, prepared: Fields]>([
     // The binding to the confirmed quote.
-    ['a lowered minimum of invest', 'evm-wrong-minimum', INVEST, {}, { data: data('invest(uint256,uint256)', PAID, 1n) }],
+    [
+      'a lowered minimum of invest',
+      'evm-wrong-minimum',
+      INVEST,
+      {},
+      { data: data('invest(uint256,uint256)', PAID, 1n) },
+    ],
     ['a minimum of zero', 'evm-wrong-minimum', INVEST, {}, { data: data('invest(uint256,uint256)', PAID, 0n) }],
-    ['a raised minimum', 'evm-wrong-minimum', INVEST, {}, { data: data('invest(uint256,uint256)', PAID, MINIMUM + 1n) }],
-    ['another amount of invest', 'evm-wrong-amount', INVEST, {}, { data: data('invest(uint256,uint256)', twice, MINIMUM) }],
-    ['amount and minimum swapped', 'evm-wrong-amount', INVEST, {}, { data: data('invest(uint256,uint256)', MINIMUM, PAID) }],
+    [
+      'a raised minimum',
+      'evm-wrong-minimum',
+      INVEST,
+      {},
+      { data: data('invest(uint256,uint256)', PAID, MINIMUM + 1n) },
+    ],
+    [
+      'another amount of invest',
+      'evm-wrong-amount',
+      INVEST,
+      {},
+      { data: data('invest(uint256,uint256)', twice, MINIMUM) },
+    ],
+    [
+      'amount and minimum swapped',
+      'evm-wrong-amount',
+      INVEST,
+      {},
+      { data: data('invest(uint256,uint256)', MINIMUM, PAID) },
+    ],
     ['a lowered minimum of redeem', 'evm-wrong-minimum', REDEEM, {}, { data: redeem(SELF, PAID, MINIMUM - 1n) }],
     ['other shares of redeem', 'evm-wrong-amount', REDEEM, {}, { data: redeem(SELF, twice, MINIMUM) }],
     ['another amount of wrap', 'evm-wrong-amount', WRAP, {}, { data: data('wrap(uint256)', twice) }],
@@ -232,7 +262,13 @@ describe('a call that is not what the user confirmed', () => {
     ['an approval below the amount', 'evm-wrong-amount', APPROVE_WRAP, {}, { data: approve(WFPS, PAID - 1n) }],
     ['an approval of zero', 'evm-wrong-amount', APPROVE_SAVE, {}, { data: approve(SAVINGS_V3, 0n) }],
     ['an approval of 2^192', 'evm-wrong-amount', APPROVE_SAVE, {}, { data: approve(SAVINGS_V3, 1n << 192n) }],
-    ['an unlimited approval', 'evm-unlimited-approval', APPROVE_SAVE, {}, { data: approve(SAVINGS_V3, 2n ** 256n - 1n) }],
+    [
+      'an unlimited approval',
+      'evm-unlimited-approval',
+      APPROVE_SAVE,
+      {},
+      { data: approve(SAVINGS_V3, 2n ** 256n - 1n) },
+    ],
     ['an approval of 2^255', 'evm-unlimited-approval', APPROVE_WRAP, {}, { data: approve(WFPS, UNLIMITED_FROM) }],
     [
       'an approval of 2^255, also a confirmed one',
@@ -246,8 +282,20 @@ describe('a call that is not what the user confirmed', () => {
     ['the wrap instead of the unwrap', 'evm-unknown-call', UNWRAP, {}, { data: data('wrap(uint256)', PAID) }],
     ['the approval of FPS instead of its sale', 'evm-unknown-call', REDEEM, {}, { data: approve(WFPS, PAID) }],
     ['the sale instead of the purchase', 'evm-unknown-call', INVEST, {}, { data: redeem(SELF, PAID, MINIMUM) }],
-    ['an ERC-20 transfer', 'evm-unknown-call', APPROVE_WRAP, {}, { data: data('transfer(address,uint256)', OTHER, PAID) }],
-    ['the claim instead of the reinvestment', 'evm-unknown-call', REFRESH, {}, { data: data('claimInterest(address)', SELF) }],
+    [
+      'an ERC-20 transfer',
+      'evm-unknown-call',
+      APPROVE_WRAP,
+      {},
+      { data: data('transfer(address,uint256)', OTHER, PAID) },
+    ],
+    [
+      'the claim instead of the reinvestment',
+      'evm-unknown-call',
+      REFRESH,
+      {},
+      { data: data('claimInterest(address)', SELF) },
+    ],
     ['V2 instead of V3', 'evm-wrong-contract', SAVE, {}, { to: SAVINGS_V2 }],
     ['V3 instead of V2', 'evm-wrong-contract', WITHDRAW_V2, {}, { to: SAVINGS_V3 }],
     ['a sale without a minimum', 'evm-unknown-call', REDEEM, {}, { data: data('redeem(address,uint256)', SELF, PAID) }],
@@ -267,7 +315,13 @@ describe('a call that is not what the user confirmed', () => {
       },
     ],
     ['save for another address', 'evm-unknown-call', SAVE, {}, { data: data('save(address,uint192)', OTHER, PAID) }],
-    ['save with a frontend code', 'evm-unknown-call', SAVE, {}, { data: data('save(uint192,bytes32)', PAID, frontend) }],
+    [
+      'save with a frontend code',
+      'evm-unknown-call',
+      SAVE,
+      {},
+      { data: data('save(uint192,bytes32)', PAID, frontend) },
+    ],
     [
       'withdraw with a frontend code',
       'evm-unknown-call',
@@ -356,7 +410,9 @@ describe('a call that is not what the user confirmed', () => {
         ...{ asset: { token }, recipient: OTHER, amount: PAID },
       } as EvmIntent;
       const { prepared } = request(name);
-      expect(() => checkEvmTransaction(intent, prepared)).toThrow(expect.objectContaining({ code: 'evm-unknown-call' }));
+      expect(() => checkEvmTransaction(intent, prepared)).toThrow(
+        expect.objectContaining({ code: 'evm-unknown-call' }),
+      );
     }
   });
 });
