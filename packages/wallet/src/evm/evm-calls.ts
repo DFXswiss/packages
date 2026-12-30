@@ -1,6 +1,7 @@
 import { EvmAddress, toChecksumAddress } from '../derivation/evm-keys';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { DEURO_FRANKENCOIN_CALLS, DeuroFrankencoinCall, ETHEREUM_CHAIN_ID } from './evm-deuro-frankencoin';
 import { bytesInteger } from './evm-fields';
 import type { CheckedEvmIntent } from './evm-intent';
 import { EVM_TOKENS } from './evm-tokens';
@@ -77,10 +78,89 @@ const erc20Transfer = evmCall({
 });
 
 /**
+ * From this amount on ZCHF and FPS never use an allowance up. dEURO does so only for 2^256 - 1; the lower bound holds
+ * for every token.
+ */
+const UNLIMITED_FROM = 1n << 255n;
+
+/**
+ * What an argument must be: `self` the signing address, `spender` the one contract the approval is for, `amount` and
+ * `minimum` the confirmed ones, `approval` the confirmed amount of the call the approval is for, never unlimited.
+ */
+type ArgumentRule = 'self' | 'spender' | 'amount' | 'approval' | 'minimum';
+
+const confirmedAmount = (intent: Readonly<CheckedEvmIntent>) => intent.amount;
+const ARGUMENT_RULES: Readonly<
+  Record<
+    ArgumentRule,
+    {
+      read(args: Uint8Array, index: number): EvmAddress | bigint;
+      confirmed(intent: Readonly<CheckedEvmIntent>): EvmAddress | bigint | undefined;
+      refusal: string;
+    }
+  >
+> = {
+  self: { read: abiAddress, confirmed: (intent) => intent.from, refusal: 'evm-wrong-recipient' },
+  spender: { read: abiAddress, confirmed: (intent) => intent.spender, refusal: 'evm-wrong-spender' },
+  // A whole word is compared, so an amount with bits above a `uint192` is another amount.
+  amount: { read: abiUint256, confirmed: confirmedAmount, refusal: 'evm-wrong-amount' },
+  approval: { read: abiUint256, confirmed: confirmedAmount, refusal: 'evm-wrong-amount' },
+  minimum: { read: abiUint256, confirmed: (intent) => intent.minimum, refusal: 'evm-wrong-minimum' },
+};
+
+/** A call of the exchange or of savings: on its one contract, without native coins, one rule per argument. */
+function deuroFrankencoinCall(
+  name: DeuroFrankencoinCall,
+  signature: string,
+  selector: string,
+  ...rules: readonly ArgumentRule[]
+): EvmCall {
+  const { contract: address } = DEURO_FRANKENCOIN_CALLS[name];
+  return evmCall({
+    name,
+    action: name,
+    contracts: Object.freeze([Object.freeze({ chainId: ETHEREUM_CHAIN_ID, address })]),
+    signature,
+    selector,
+    argumentWords: rules.length,
+    payable: false,
+    decode: (args) => rules.map((rule, index) => ARGUMENT_RULES[rule].read(args, index)),
+    check: (values, intent) =>
+      rules.forEach((rule, index) => {
+        const { confirmed, refusal } = ARGUMENT_RULES[rule];
+        if (rule === 'approval' && (values[index] as bigint) >= UNLIMITED_FROM) {
+          throw new WalletError('evm-unlimited-approval', 'An approval must not be unlimited');
+        }
+        if (values[index] !== confirmed(intent)) {
+          throw new WalletError(refusal, `Argument ${index} of ${signature} is not the confirmed one`);
+        }
+      }),
+  });
+}
+
+/**
  * Every contract call the device signs: a constant of the package. Nothing adds to it at run time, neither a server
  * answer nor a caller; a further call is a further descriptor here, and the signer stays as it is.
+ *
+ * The calls after `erc20Transfer` are `ALLOWED_CALLS` of `src/deuro-frankencoin/allow-list.ts` in DFXswiss/wallet-api, by
+ * the same names. The former savings contract has one entry, so nothing is paid in, approved or reinvested there. The
+ * functions `redeem` and `unwrapAndSell` are missing because they enforce no minimum result.
  */
-export const EVM_CALLS: readonly EvmCall[] = Object.freeze([erc20Transfer]);
+export const EVM_CALLS: readonly EvmCall[] = Object.freeze([
+  erc20Transfer,
+  deuroFrankencoinCall('approveInvest', 'approve(address,uint256)', '095ea7b3', 'spender', 'approval'),
+  deuroFrankencoinCall('invest', 'invest(uint256,uint256)', 'd87aa643', 'amount', 'minimum'),
+  deuroFrankencoinCall('redeem', 'redeemExpected(address,uint256,uint256)', '0e89c370', 'self', 'amount', 'minimum'),
+  deuroFrankencoinCall('approveWrap', 'approve(address,uint256)', '095ea7b3', 'spender', 'approval'),
+  deuroFrankencoinCall('wrap', 'wrap(uint256)', 'ea598cb0', 'amount'),
+  deuroFrankencoinCall('unwrap', 'unwrap(uint256)', 'de0e9a3e', 'amount'),
+  deuroFrankencoinCall('approveSave', 'approve(address,uint256)', '095ea7b3', 'spender', 'approval'),
+  deuroFrankencoinCall('save', 'save(uint192)', 'fd449c14', 'amount'),
+  deuroFrankencoinCall('withdrawV3', 'withdraw(address,uint192)', '1791dc5e', 'self', 'amount'),
+  deuroFrankencoinCall('refresh', 'refreshMyBalance()', '85bd12d1'),
+  deuroFrankencoinCall('claim', 'claimInterest(address)', '88d742c2', 'self'),
+  deuroFrankencoinCall('withdrawV2', 'withdraw(address,uint192)', '1791dc5e', 'self', 'amount'),
+]);
 
 /** Recipient and amount as the transaction has them against the confirmed ones. */
 export function checkPayment(recipient: EvmAddress, amount: bigint, intent: Readonly<CheckedEvmIntent>): void {

@@ -1,7 +1,13 @@
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
-import { parseAmount, parseEvmAddress, UINT64_LIMIT } from './evm-fields';
-import { EvmNetwork, findEvmNetwork, findEvmToken } from './evm-networks';
+import {
+  DeuroFrankencoinCall,
+  EvmDeuroFrankencoinIntent,
+  isDeuroFrankencoinAction,
+  readDeuroFrankencoinCall,
+} from './evm-deuro-frankencoin';
+import { checkFields, isObject, NONCE_LIMIT, parseAmount, parseEvmAddress, readFields } from './evm-fields';
+import { checkEvmRecipient, EvmNetwork, findEvmNetwork } from './evm-networks';
 
 /** A payment as the user confirmed it: the native coin or a pinned ERC-20 token to one recipient. */
 export interface EvmTransferIntent {
@@ -35,7 +41,7 @@ export interface EvmCancelIntent
   action: 'cancel';
 }
 
-interface EvmReplacement {
+export interface EvmReplacement {
   /**
    * The nonce of the transaction to replace, as a bigint or a decimal text: `nonce` of the summary the device had when
    * it signed that transaction, never a value of the answer that prepares the replacement.
@@ -44,12 +50,15 @@ interface EvmReplacement {
 }
 
 /** What a user can confirm. A further kind of transaction is a further member with an `action` of its own. */
-export type EvmIntent = EvmTransferIntent | EvmSpeedUpIntent | EvmCancelIntent;
+export type EvmIntent = EvmTransferIntent | EvmSpeedUpIntent | EvmCancelIntent | EvmDeuroFrankencoinIntent;
 
 /** An intent after it was read once and checked. */
 export interface CheckedEvmIntent {
-  /** What the transaction must do. A speed-up does what the payment it replaces does, so it is a `transfer` here. */
-  action: 'transfer' | 'cancel';
+  /**
+   * What the transaction must do. A speed-up does what the transaction it replaces does, so that of a payment is a
+   * `transfer` here. A step of an exchange or of savings is the one contract call it consists of.
+   */
+  action: 'transfer' | 'cancel' | DeuroFrankencoinCall;
   /** The only nonce the transaction may have; undefined for a payment that replaces nothing. */
   replacedNonce?: bigint;
   network: Readonly<EvmNetwork>;
@@ -57,66 +66,89 @@ export interface CheckedEvmIntent {
   accountIndex: number;
   /** The contract the transaction calls; undefined for a native transfer. */
   contract?: EvmAddress;
-  /** The sender itself for a cancel. */
+  /** The token `amount` is in, where that is not simply `contract`. */
+  token?: EvmAddress;
+  /** The sender itself for a cancel and for every step of an exchange or of savings. */
   recipient: EvmAddress;
-  /** Zero for a cancel, and only there. */
+  /** The contract an approval is for; undefined for everything else. */
+  spender?: EvmAddress;
+  /** Zero for a cancel and for a contract call without an amount, and only there. */
   amount: bigint;
+  /** The least result the call must enforce; undefined for a call that enforces none. */
+  minimum?: bigint;
   maxFee: bigint;
 }
 
-const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
+const CANCEL_FIELDS = ['action', 'chainId', 'from', 'accountIndex', 'replacedNonce', 'maxFee'] as const;
+const PAYMENT_FIELDS = ['asset', 'recipient', 'amount'] as const;
+const EXCHANGE_FIELDS = ['route', 'step', 'amount', 'minimum'] as const;
+const SAVINGS_FIELDS = ['version', 'step', 'amount'] as const;
+const ALL_FIELDS = [...CANCEL_FIELDS, ...PAYMENT_FIELDS, 'route', 'version', 'step', 'minimum'] as const;
+const FIRST_FIELDS = CANCEL_FIELDS.filter((name) => name !== 'replacedNonce');
+const FIELDS: Readonly<Record<EvmIntent['action'], readonly string[]>> = {
+  transfer: [...FIRST_FIELDS, ...PAYMENT_FIELDS],
+  speedUp: [...CANCEL_FIELDS, ...PAYMENT_FIELDS],
+  cancel: CANCEL_FIELDS,
+  exchange: [...FIRST_FIELDS, ...EXCHANGE_FIELDS],
+  speedUpExchange: [...CANCEL_FIELDS, ...EXCHANGE_FIELDS],
+  savings: [...FIRST_FIELDS, ...SAVINGS_FIELDS],
+  speedUpSavings: [...CANCEL_FIELDS, ...SAVINGS_FIELDS],
+};
 
-/** Reads every field of the intent exactly once, so what is checked is what is signed. */
+/** Reads every field of the intent exactly once, so what is checked is what is signed. No message shows a given value. */
 export function readEvmIntent(given: EvmIntent): Readonly<CheckedEvmIntent> {
-  const intent: Partial<Record<keyof EvmSpeedUpIntent, unknown>> = { ...given };
-  const { action } = intent;
-  if (action !== 'transfer' && action !== 'speedUp' && action !== 'cancel') {
-    throw new WalletError('evm-invalid-intent', `Unknown action: ${String(action)}`);
+  if (!isObject(given)) throw new WalletError('evm-invalid-intent', 'There is no intent');
+  const intent = readFields(given, ALL_FIELDS);
+  const { action, accountIndex = 0 } = intent;
+  if (action !== 'transfer' && action !== 'speedUp' && action !== 'cancel' && !isDeuroFrankencoinAction(action)) {
+    throw new WalletError('evm-invalid-intent', 'The action is none of those of EvmIntent');
   }
+  // A field of another action or one that is misspelt would confirm something that is not checked. A `transfer` with a
+  // `replacedNonce` is such a case: it would be a second payment.
+  checkFields(given, intent, FIELDS[action], `the action ${action}`);
   const network = findEvmNetwork(intent.chainId);
-  if (!network) throw new WalletError('evm-unsupported-chain', `Unsupported chain id: ${String(intent.chainId)}`);
+  if (!network) throw new WalletError('evm-unsupported-chain', 'The chain id is none of EVM_NETWORKS');
+  // The range is checked where the key is derived (`invalid-derivation-path`).
+  if (typeof accountIndex !== 'number') throw new WalletError('evm-invalid-intent', 'accountIndex is not a number');
 
   const from = parseEvmAddress(intent.from, 'from');
   const common = {
     network,
     from,
-    accountIndex: (intent.accountIndex ?? 0) as number,
-    replacedNonce: readReplacedNonce(action, intent.replacedNonce),
+    accountIndex,
+    replacedNonce: FIELDS[action].includes('replacedNonce')
+      ? readReplacedNonce(action, intent.replacedNonce)
+      : undefined,
     maxFee: parseAmount(intent.maxFee, 'maxFee'),
   };
   if (action === 'cancel') return Object.freeze({ ...common, action, recipient: from, amount: 0n });
+  if (isDeuroFrankencoinAction(action)) {
+    return Object.freeze({ ...common, ...readDeuroFrankencoinCall(action, intent), recipient: from });
+  }
 
   const contract = readAsset(intent.asset);
   const recipient = parseEvmAddress(intent.recipient, 'recipient');
-  if (recipient === ZERO_ADDRESS) {
-    throw new WalletError('evm-invalid-recipient', 'The zero address cannot receive a payment');
-  }
-  if (findEvmToken(network.chainId, recipient)) {
-    throw new WalletError('evm-invalid-recipient', 'The recipient is the contract of a token');
-  }
+  checkEvmRecipient(recipient, network.chainId);
   const amount = parseAmount(intent.amount, 'amount');
   if (amount === 0n) throw new WalletError('evm-invalid-intent', 'amount is zero');
 
   return Object.freeze({ ...common, action: 'transfer', contract, recipient, amount });
 }
 
-/** A replacement without the nonce it replaces, or a payment that names one, would be a second payment: both refused. */
-function readReplacedNonce(action: EvmIntent['action'], given: unknown): bigint | undefined {
-  const isGiven = given !== undefined && given !== null;
-  if (action === 'transfer') {
-    if (isGiven) throw new WalletError('evm-invalid-intent', 'A transfer replaces nothing: use speedUp');
-    return undefined;
+/** A replacement without the nonce it replaces would be a second payment. */
+function readReplacedNonce(action: EvmIntent['action'], given: unknown): bigint {
+  if (given === undefined || given === null) {
+    throw new WalletError('evm-missing-replaced-nonce', `${action} does not name the nonce it replaces`);
   }
-  if (!isGiven) throw new WalletError('evm-missing-replaced-nonce', `${action} does not name the nonce it replaces`);
   const nonce = parseAmount(given, 'replacedNonce');
-  if (nonce >= UINT64_LIMIT) throw new WalletError('evm-invalid-intent', 'replacedNonce is out of range');
+  if (nonce >= NONCE_LIMIT) throw new WalletError('evm-invalid-intent', 'replacedNonce is out of range');
   return nonce;
 }
 
 function readAsset(asset: unknown): EvmAddress | undefined {
   if (asset === 'native') return undefined;
-  if (typeof asset !== 'object' || asset === null) {
-    throw new WalletError('evm-invalid-intent', 'asset is neither native nor a token');
-  }
-  return parseEvmAddress((asset as { token?: unknown }).token, 'asset.token');
+  if (!isObject(asset)) throw new WalletError('evm-invalid-intent', 'asset is neither native nor a token');
+  const read = readFields(asset, ['token']);
+  checkFields(asset, read, ['token'], 'the asset');
+  return parseEvmAddress(read.token, 'asset.token');
 }

@@ -1,4 +1,5 @@
 import type { EvmAddress } from '../derivation/evm-keys';
+import { WalletError } from '../util/errors';
 import { EVM_TOKENS } from './evm-tokens';
 
 /** `eip1559`: type 2. `legacy`: the untyped transaction with the replay protection of EIP-155, never without it. */
@@ -49,6 +50,18 @@ export function findEvmNetwork(chainId: unknown): Readonly<EvmNetwork> | undefin
 /** The pinned token of a contract address in EIP-55 spelling. */
 export function findEvmToken(chainId: number, address: EvmAddress): Readonly<EvmToken> | undefined {
   return EVM_TOKENS.find((token) => token.chainId === chainId && token.address === address);
+}
+
+const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
+
+/** Refuses the recipients for which a payment is lost for certain; without a chain only the zero address is known. */
+export function checkEvmRecipient(recipient: EvmAddress, chainId?: number): void {
+  if (recipient === ZERO_ADDRESS) {
+    throw new WalletError('evm-invalid-recipient', 'The zero address cannot receive a payment');
+  }
+  if (chainId !== undefined && findEvmToken(chainId, recipient)) {
+    throw new WalletError('evm-invalid-recipient', 'The recipient is the contract of a token');
+  }
 }
 
 function network(

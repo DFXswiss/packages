@@ -68,6 +68,11 @@ const ZCHF = '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB';
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
 const OTHER = '0x00000000219ab540356cBB839Cbe05303d7705Fa';
 const AMOUNT = 1_234_567n;
+/** A JSON value that throws a TypeError when it is turned into a text. */
+const TEXTLESS = JSON.parse('{"toString":null}');
+/** The address with the case of every letter turned round: mixed case without a valid checksum. */
+const wrongChecksum = (address: string) =>
+  `0x${address.slice(2).replace(/[a-z]/gi, (c) => (c < 'a' ? c.toLowerCase() : c.toUpperCase()))}`;
 
 describe('signEvmTransaction', () => {
   it.each(fixture.vectors.map(({ name }) => name))('signs as ethers and viem do: %s', (name) => {
@@ -152,17 +157,142 @@ describe('signEvmTransaction', () => {
     expect([...reads.values()].every((count) => count === 1)).toBe(true);
   });
 
+  it('takes an intent, an asset and a transaction whose fields are getters of a class, inherited or hidden', () => {
+    const { keys, vector, intent, prepared } = request(TOKEN);
+    class Token {
+      get token() {
+        return ZCHF;
+      }
+    }
+    class Payment {
+      get action() {
+        return 'transfer' as const;
+      }
+      get asset() {
+        return new Token();
+      }
+      get amount() {
+        return intent.amount;
+      }
+      chainId = intent.chainId;
+      from = intent.from;
+      recipient = intent.recipient;
+      maxFee = intent.maxFee;
+    }
+    // A property descriptor without `enumerable` is a hidden field.
+    const hidden = Object.create(
+      null,
+      Object.fromEntries(Object.entries(prepared).map(([name, value]) => [name, { value }])),
+    ) as PreparedEvmTransaction;
+    for (const given of [
+      { intent: { ...intent, asset: new Token() }, prepared },
+      { intent: new Payment(), prepared },
+      { intent: Object.create(intent) as EvmTransferIntent, prepared: Object.create(prepared) },
+      { intent, prepared: hidden },
+    ]) {
+      expect(signEvmTransaction(keys, given).rawTransaction).toBe(vector.rawTransaction);
+    }
+  });
+
+  describe('with getters that change their answer', () => {
+    const good = request(TOKEN);
+    const evil = request('Base: EIP-1559, USDC');
+    /** Every field of `names` answers `first` once and `later` from then on. */
+    const changing = <T extends object>(first: T, later: object, names: readonly string[] = Object.keys(first)): T => {
+      const copy = { ...first };
+      for (const name of names) {
+        let reads = 0;
+        const get = () => (reads++ === 0 ? first : later)[name as never];
+        Object.defineProperty(copy, name, { get, enumerable: true });
+      }
+      return copy;
+    };
+
+    it('signs what was checked, not what a field answers later', () => {
+      const asset = changing(good.intent.asset as { token: string }, evil.intent.asset as { token: string });
+      const given = () => ({
+        intent: changing({ ...good.intent, asset }, evil.intent),
+        prepared: changing(good.prepared, evil.prepared),
+      });
+      expect(signEvmTransaction(good.keys, given()).rawTransaction).toBe(good.vector.rawTransaction);
+    });
+
+    it.each([
+      ...['chainId', 'from', 'asset'].map((name) => ['intent', name] as const),
+      ...['chainId', 'from', 'to'].map((name) => ['prepared', name] as const),
+    ])('refuses when %s.%s first answers something else', (kind, name) => {
+      const given = {
+        intent: kind === 'intent' ? changing(evil.intent, good.intent, [name]) : good.intent,
+        prepared: kind === 'prepared' ? changing(evil.prepared, good.prepared, [name]) : good.prepared,
+      };
+      const others = kind === 'intent' ? good.intent : good.prepared;
+      const target = kind === 'intent' ? given.intent : given.prepared;
+      for (const [field, value] of Object.entries(others)) {
+        if (field !== name) Object.assign(target, { [field]: value });
+      }
+      expect(codeOf(() => signEvmTransaction(good.keys, given))).toMatch(/^evm-/);
+    });
+  });
+
+  it.each<[title: string, code: string, make: (intent: unknown, prepared: unknown) => unknown]>([
+    ['null', 'evm-invalid-intent', () => null],
+    ['nothing', 'evm-invalid-intent', () => undefined],
+    ['a number', 'evm-invalid-intent', () => 5],
+    ['a text', 'evm-invalid-intent', () => 'request'],
+    ['a list', 'evm-invalid-intent', (intent, prepared) => [intent, prepared]],
+    ['a request without intent', 'evm-invalid-intent', (_, prepared) => ({ prepared })],
+    ['an intent of null', 'evm-invalid-intent', (_, prepared) => ({ intent: null, prepared })],
+    ['an intent that is a text', 'evm-invalid-intent', (_, prepared) => ({ intent: 'transfer', prepared })],
+    ['an intent that is a list', 'evm-invalid-intent', (intent, prepared) => ({ intent: [intent], prepared })],
+    ['a request without transaction', 'evm-unsupported-type', (intent) => ({ intent })],
+    ['a transaction of null', 'evm-unsupported-type', (intent) => ({ intent, prepared: null })],
+    ['a transaction as text', 'evm-unsupported-type', (intent) => ({ intent, prepared: '0x02' })],
+    ['a transaction as list', 'evm-unsupported-type', (intent, prepared) => ({ intent, prepared: [prepared] })],
+  ])('refuses %s with %s', (_title, code, make) => {
+    const { keys, intent, prepared } = request(NATIVE);
+    expect(codeOf(() => signEvmTransaction(keys, make(intent, prepared) as never))).toBe(code);
+  });
+
   it('is the only EVM signer the package exports', () => {
     const names = Object.keys(wallet).filter((name) => /evm|eip|typed|personal/i.test(name));
     expect(names.sort()).toEqual([
       'EVM_NETWORKS',
       'EVM_TOKENS',
+      'EVM_WITHDRAW_ALL',
+      'EvmDestinationMismatchError',
+      'bindEvmDestination',
       'checkEvmTransaction',
       'eip191MessageHash',
       'findEvmNetwork',
       'findEvmToken',
+      'readEvmDestination',
       'signEvmTransaction',
     ]);
+  });
+
+  it('lets no signed bytes out when their signature names another sender than the confirmed one', () => {
+    // The ring claims the address of another one, whose request is valid; the key it signs with stays its own.
+    const { intent, prepared } = request(NATIVE);
+    const other = rings[1].evm(0);
+    const address = jest.spyOn(rings[0], 'evm').mockReturnValue(other);
+    const forOther = {
+      intent: { ...intent, from: other.address },
+      prepared: { ...prepared, from: other.address },
+    };
+    let signed: unknown;
+    let refusal: unknown;
+    try {
+      signed = signEvmTransaction(rings[0], forOther);
+    } catch (error) {
+      refusal = error;
+    } finally {
+      address.mockRestore();
+    }
+    expect(signed).toBeUndefined();
+    expect(refusal).toBeInstanceOf(WalletError);
+    expect(refusal).toMatchObject({ code: 'evm-signature-invalid', message: 'The signature is wrong' });
+    // The same request is signed by the ring it belongs to.
+    expect(signEvmTransaction(rings[1], forOther).from).toBe(other.address);
   });
 });
 
@@ -236,6 +366,14 @@ describe('checkEvmTransaction', () => {
     expect(signEvmTransaction(keys, { intent: cancel, prepared: stop.prepared }).hash).toBe(stop.vector.hash);
   });
 
+  it('takes the highest nonce of EIP-2681, 2^64-2, in a payment and in a replacement', () => {
+    const nonce = (1n << 64n) - 2n;
+    const transfer = request(NATIVE, {}, { nonce: '0xfffffffffffffffe' });
+    expect(checkEvmTransaction(transfer.intent, transfer.prepared).nonce).toBe(nonce);
+    const cancel = request(CANCEL, { replacedNonce: nonce }, { nonce: '0xfffffffffffffffe' });
+    expect(checkEvmTransaction(cancel.intent, cancel.prepared).nonce).toBe(nonce);
+  });
+
   const maxFee = BigInt(request(NATIVE).vector.intent.maxFee);
   const dirtyAddress = `0xa9059cbb01${word(RECIPIENT).slice(2)}${word(AMOUNT)}`;
 
@@ -258,6 +396,33 @@ describe('checkEvmTransaction', () => {
     ['an amount with leading zeros', 'evm-invalid-intent', NATIVE, { amount: '01' }, {}],
     ['an amount of 79 digits', 'evm-invalid-intent', NATIVE, { amount: '1'.repeat(79) }, {}],
     ['a missing maximum fee', 'evm-invalid-intent', NATIVE, { maxFee: undefined }, {}],
+    // Values that cannot be turned into a text: the refusal is the documented one all the same.
+    ['an action without a text', 'evm-invalid-intent', NATIVE, { action: TEXTLESS }, {}],
+    ['a chain id without a text', 'evm-unsupported-chain', NATIVE, { chainId: TEXTLESS }, {}],
+    ['a type without a text', 'evm-unsupported-type', NATIVE, {}, { type: TEXTLESS }],
+    ['an account index without a text', 'evm-invalid-intent', NATIVE, { accountIndex: TEXTLESS }, {}],
+    ['an account index of null', 'evm-invalid-intent', NATIVE, { accountIndex: null }, {}],
+    ['an asset that is a list', 'evm-invalid-intent', NATIVE, { asset: [ZCHF] }, {}],
+    ['an account index as text', 'evm-invalid-intent', NATIVE, { accountIndex: '0' }, {}],
+    ['a sender without a text', 'evm-invalid-address', NATIVE, { from: TEXTLESS }, {}],
+    ['a token without a text', 'evm-invalid-address', NATIVE, { asset: { token: TEXTLESS } }, {}],
+    ['an asset without a text', 'evm-unexpected-field', NATIVE, { asset: TEXTLESS }, {}],
+    ['an amount without a text', 'evm-invalid-intent', NATIVE, { amount: TEXTLESS }, {}],
+    ['a replaced nonce without a text', 'evm-invalid-intent', CANCEL, { replacedNonce: TEXTLESS }, {}],
+    ['a prepared chain id without a text', 'evm-invalid-quantity', NATIVE, {}, { chainId: TEXTLESS }],
+    ['a nonce without a text', 'evm-invalid-quantity', NATIVE, {}, { nonce: TEXTLESS }],
+    ['a prepared recipient without a text', 'evm-invalid-address', NATIVE, {}, { to: TEXTLESS }],
+    ['data without a text', 'evm-invalid-call-data', NATIVE, {}, { data: TEXTLESS }],
+    ['an access list without a text', 'evm-access-list', NATIVE, {}, { accessList: TEXTLESS }],
+    ['an unknown field without a text', 'evm-unexpected-field', NATIVE, {}, { memo: TEXTLESS }],
+    // Fields the device does not know for the action.
+    ['a misspelt account index', 'evm-unexpected-field', NATIVE, { acountIndex: 1 }, {}],
+    ['a misspelt account index on a speed-up', 'evm-unexpected-field', SPEED_UP, { acountIndex: 1 }, {}],
+    ['a misspelt account index on a cancel', 'evm-unexpected-field', CANCEL, { acountIndex: 1 }, {}],
+    ['a cancel with a recipient', 'evm-unexpected-field', CANCEL, { recipient: OTHER }, {}],
+    ['a cancel with an amount', 'evm-unexpected-field', CANCEL, { amount: 0n }, {}],
+    ['a cancel with an asset', 'evm-unexpected-field', CANCEL, { asset: 'native' }, {}],
+    ['a token with more than its contract', 'evm-unexpected-field', TOKEN, { asset: { token: ZCHF, chainId: 56 } }, {}],
     // The type.
     ['a missing type', 'evm-unsupported-type', NATIVE, {}, { type: undefined }],
     ['type 1', 'evm-unsupported-type', NATIVE, {}, { type: '0x1' }],
@@ -274,6 +439,9 @@ describe('checkEvmTransaction', () => {
     // Chain, sender, nonce, contract creation.
     ['another chain id', 'evm-wrong-chain', NATIVE, {}, { chainId: '0x38' }],
     ['another sender', 'evm-wrong-sender', NATIVE, {}, { from: OTHER }],
+    ['a sender with a wrong checksum', 'evm-invalid-address', NATIVE, {}, { from: wrongChecksum(TOKEN_SENDER) }],
+    ['a prepared recipient with a wrong checksum', 'evm-invalid-address', NATIVE, {}, { to: wrongChecksum(OTHER) }],
+    ['a contract with a wrong checksum', 'evm-invalid-address', TOKEN, {}, { to: wrongChecksum(ZCHF) }],
     ['a missing nonce', 'evm-missing-nonce', NATIVE, {}, { nonce: undefined }],
     ['a null nonce', 'evm-missing-nonce', NATIVE, {}, { nonce: null }],
     ['no recipient', 'evm-contract-creation', NATIVE, {}, { to: undefined }],
@@ -286,6 +454,7 @@ describe('checkEvmTransaction', () => {
     ['a nonce with a leading zero', 'evm-invalid-quantity', NATIVE, {}, { nonce: '0x01' }],
     ['a nonce without digits', 'evm-invalid-quantity', NATIVE, {}, { nonce: '0x' }],
     ['a nonce of 65 bits', 'evm-invalid-quantity', NATIVE, {}, { nonce: `0x1${'0'.repeat(16)}` }],
+    ['the nonce 2^64-1', 'evm-invalid-quantity', NATIVE, {}, { nonce: `0x${'f'.repeat(16)}` }],
     ['an upper-case value', 'evm-invalid-quantity', NATIVE, {}, { value: '0xDE0B6B3A7640000' }],
     ['a value of 257 bits', 'evm-invalid-quantity', NATIVE, {}, { value: `0x1${'0'.repeat(64)}` }],
     ['a missing gas limit', 'evm-invalid-quantity', NATIVE, {}, { gasLimit: undefined }],
@@ -303,6 +472,8 @@ describe('checkEvmTransaction', () => {
     ['data without 0x', 'evm-invalid-call-data', NATIVE, {}, { data: '' }],
     ['data of half a byte', 'evm-invalid-call-data', NATIVE, {}, { data: '0x0' }],
     ['missing data', 'evm-invalid-call-data', NATIVE, {}, { data: undefined }],
+    ['data of 1029 bytes', 'evm-invalid-call-data', TOKEN, {}, { data: `0xa9059cbb${'00'.repeat(1025)}` }],
+    ['data of 1028 bytes', 'evm-call-data-length', TOKEN, {}, { data: `0xa9059cbb${'00'.repeat(1024)}` }],
     // A token transfer.
     ['a token that is not pinned', 'evm-contract-not-pinned', TOKEN, { asset: { token: OTHER } }, { to: OTHER }],
     ['a token of another network', 'evm-contract-not-pinned', LEGACY, { asset: { token: ZCHF } }, { to: ZCHF }],
@@ -318,13 +489,13 @@ describe('checkEvmTransaction', () => {
     ['another token amount', 'evm-wrong-amount', TOKEN, {}, { data: transferData(RECIPIENT, AMOUNT + 1n) }],
     ['native coins on a token transfer', 'evm-unexpected-value', TOKEN, {}, { value: '0x1' }],
     // A replacement: the nonce it replaces, and no other.
-    ['a transfer that names a nonce to replace', 'evm-invalid-intent', NATIVE, { replacedNonce: 0n }, {}],
+    ['a transfer that names a nonce to replace', 'evm-unexpected-field', NATIVE, { replacedNonce: 0n }, {}],
     ['a speed-up without it', 'evm-missing-replaced-nonce', SPEED_UP, { replacedNonce: undefined }, {}],
     ['a cancel without it', 'evm-missing-replaced-nonce', CANCEL, { replacedNonce: undefined }, {}],
     ['a cancel with null for it', 'evm-missing-replaced-nonce', CANCEL, { replacedNonce: null }, {}],
     ['a replaced nonce as number', 'evm-invalid-intent', CANCEL, { replacedNonce: 9 }, {}],
     ['a replaced nonce in hex', 'evm-invalid-intent', CANCEL, { replacedNonce: '0x9' }, {}],
-    ['a replaced nonce of 65 bits', 'evm-invalid-intent', CANCEL, { replacedNonce: 1n << 64n }, {}],
+    ['the replaced nonce 2^64-1', 'evm-invalid-intent', CANCEL, { replacedNonce: (1n << 64n) - 1n }, {}],
     ['a speed-up with the next nonce', 'evm-wrong-nonce', SPEED_UP, {}, { nonce: '0x1' }],
     ['a token speed-up with the next nonce', 'evm-wrong-nonce', SPEED_UP_TOKEN, {}, { nonce: '0xa' }],
     ['a legacy speed-up with an earlier nonce', 'evm-wrong-nonce', SPEED_UP_LEGACY, {}, { nonce: '0x12b' }],
@@ -353,6 +524,33 @@ describe('checkEvmTransaction', () => {
     expect(codeOf(() => checkEvmTransaction(intent, prepared))).toBe(code);
     // The signer refuses the same, so nothing the check refuses is ever signed.
     expect(codeOf(() => signEvmTransaction(keys, { intent, prepared }))).toBe(code);
+  });
+
+  it('refuses a known field that does not belong there also when it is hidden or inherited', () => {
+    const { intent, prepared } = request(NATIVE);
+    const hidden = Object.defineProperty({ ...intent }, 'replacedNonce', { value: 0n });
+    const inherited = Object.assign(Object.create({ gasPrice: '0x1' }), prepared);
+    expect(codeOf(() => checkEvmTransaction(hidden, prepared))).toBe('evm-unexpected-field');
+    expect(codeOf(() => checkEvmTransaction(intent, inherited))).toBe('evm-unexpected-field');
+  });
+
+  it('does not show the name of an unknown field, however long it is', () => {
+    const { intent, prepared } = request(TOKEN);
+    const long = { [`secret${'k'.repeat(1_000_000)}`]: 1 };
+    for (const run of [
+      () => checkEvmTransaction({ ...intent, ...long }, prepared),
+      () => checkEvmTransaction({ ...intent, asset: { token: ZCHF, ...long } }, prepared),
+      () => checkEvmTransaction(intent, { ...prepared, ...long }),
+    ]) {
+      let message = '';
+      try {
+        run();
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'evm-unexpected-field' });
+        ({ message } = error as WalletError);
+      }
+      expect(message).toMatch(/^There is an unknown field in .{1,40}$/);
+    }
   });
 
   it('refuses missing objects with a code', () => {
@@ -405,7 +603,12 @@ describe('networks and pinned tokens', () => {
 
 describe('the list of allowed calls', () => {
   it('is a frozen constant with the selectors of the named functions', () => {
-    expect(EVM_CALLS.map(({ name }) => name)).toEqual(['erc20-transfer']);
+    // The calls after the first one: evm-deuro-frankencoin.test.ts.
+    expect(EVM_CALLS.map(({ name }) => name)).toEqual([
+      'erc20-transfer',
+      ...['approveInvest', 'invest', 'redeem', 'approveWrap', 'wrap', 'unwrap', 'approveSave', 'save'],
+      ...['withdrawV3', 'refresh', 'claim', 'withdrawV2'],
+    ]);
     expect(Object.isFrozen(EVM_CALLS)).toBe(true);
     for (const call of EVM_CALLS) {
       expect(Object.isFrozen(call)).toBe(true);
