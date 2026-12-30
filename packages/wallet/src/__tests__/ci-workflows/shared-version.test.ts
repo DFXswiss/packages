@@ -46,7 +46,8 @@ globalThis.fetch = async (url) => {
   return Response.json({ time: Object.fromEntries(versions.map((v) => [v, ''])) });
 };
 `;
-// Knows only the two commands of a beta and a stable run and moves the dist-tag of each. PUBLISH_LIMIT: fail after so many packages
+// Knows only the two commands of a beta and a stable run and moves the dist-tag of each.
+// PUBLISH_LIMIT: fail after so many packages
 const FAKE_NPX = `#!${process.execPath}
 const { readFileSync, readdirSync, writeFileSync } = require('fs');
 const args = process.argv.slice(2).join(' ');
@@ -429,8 +430,9 @@ describe('the callers', () => {
       expect(text(file)).not.toContain('lerna version');
     }
     // the publish under beta only through the script, which compares with the head of develop first
-    expect(text('.github/workflows/publish.yaml')).toContain('shared-version.mjs publish-beta');
-    expect(text('.github/workflows/publish.yaml').match(/lerna publish.*/g)).toEqual(['lerna publish from-package --yes']);
+    const publish = text('.github/workflows/publish.yaml');
+    expect(publish).toContain('shared-version.mjs publish-beta');
+    expect(publish.match(/lerna publish.*/g)).toEqual(['lerna publish from-package --yes']);
     expect(text('scripts/pr-ci-scope.sh')).toContain('scripts/shared-version\\.mjs');
     expect(GROUP).toEqual(['core', 'react', 'wallet'].map(full));
   });
