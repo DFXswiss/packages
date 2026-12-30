@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.24...@dfx.swiss/core@2.0.0-beta.25) (2026-12-30)
+
+### Features
+
+- **core,react:** the EVM endpoints and networks of wallet-api ([07dc785](https://github.com/DFXswiss/packages/commit/07dc785dec76525075c08da678da2bf888568ce7))
+
 # [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.23...@dfx.swiss/core@2.0.0-beta.24) (2026-12-30)
 
 ### Bug Fixes
