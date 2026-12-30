@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.17...@dfx.swiss/core@2.0.0-beta.18) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** keep the record of a Spark send fixed and end no record of another wallet ([fc765ea](https://github.com/DFXswiss/packages/commit/fc765eab828c4e16fa9fc22d6afc237c7deb840d))
+
+### Features
+
+- **react:** cancel a Spark send before the user's yes ([e92ecc6](https://github.com/DFXswiss/packages/commit/e92ecc6b7d6c35007dd15924d6e7eae8dee90196))
+
 # [2.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.16...@dfx.swiss/core@2.0.0-beta.17) (2026-12-30)
 
 ### Features

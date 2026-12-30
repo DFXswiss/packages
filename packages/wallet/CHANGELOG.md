@@ -3,6 +3,51 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.27...@dfx.swiss/wallet@2.0.0-beta.28) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet,react:** close the races of the second review at 6ff5973 ([78a05ee](https://github.com/DFXswiss/packages/commit/78a05eed8a575fca96f48e423c47d20700b93517))
+- **wallet:** bind a resumed send before waiting for its cancelled call ([d07e4be](https://github.com/DFXswiss/packages/commit/d07e4be5df6662a86730cd21916fb56ea6191fb7))
+- **wallet:** check the create answer of a Spark send before it is bound ([76a92db](https://github.com/DFXswiss/packages/commit/76a92db3673bf43ef936caa9cfe33173aa156f37))
+- **wallet:** close a cancelled Spark send in every race of the second review ([05a01e4](https://github.com/DFXswiss/packages/commit/05a01e4dd2fe47757e3efffaf2355a5cf2703a0d))
+- **wallet:** close a handed-over Spark send when the take-up fails, and wait for refusals during the create ([4d3c0a1](https://github.com/DFXswiss/packages/commit/4d3c0a1ea45bd7f90ace6e843a3b4a0cd2c747c1))
+- **wallet:** close a taken-over send through the cancelled-call path when its renewal fails ([1031db7](https://github.com/DFXswiss/packages/commit/1031db72a99e10dfc24f00bafcaa654658293ee2))
+- **wallet:** close a taken-over send when the renewals of two take-ups fail together ([e940a0f](https://github.com/DFXswiss/packages/commit/e940a0fcc79521c0a9cc512d2dcdc399f8c68fbd))
+- **wallet:** close no fiat send for a cancelled Spark payment in sats ([3f18698](https://github.com/DFXswiss/packages/commit/3f18698fce5acfd1af232f794a7dae139a46edc6))
+- **wallet:** close the gaps of the Spark send hand-over found in review ([cd0e5ad](https://github.com/DFXswiss/packages/commit/cd0e5ad11b6fd90d362219ef2ccc6c39e1190372))
+- **wallet:** count only calls that are not cancelled when a cancel before the create keeps the record ([a081c3a](https://github.com/DFXswiss/packages/commit/a081c3a6191569bad34d238ade998ea30de74088))
+- **wallet:** fix the defects of review 2 at b971d7a in the cancel of a Spark send ([75627a5](https://github.com/DFXswiss/packages/commit/75627a550254af9bd3cf011b6ebae1b792a4d4bf))
+- **wallet:** fix the defects of review 2 at dd678a7 in the cancel of a Spark send ([b3b6c3f](https://github.com/DFXswiss/packages/commit/b3b6c3f0d737441c1a2e9cd1d538a5eecee02732))
+- **wallet:** follow a signed Spark send past an answer that names another send ([5b06557](https://github.com/DFXswiss/packages/commit/5b065575a8ca2d0082de780007ada897ba1d63e3))
+- **wallet:** hand a cancelled Spark send over only once the new call holds it ([5ed8f25](https://github.com/DFXswiss/packages/commit/5ed8f2522242118daf392336842cde365a558469))
+- **wallet:** hold back renewals only from a refusal on, and refuse a prepared send whose read again fails ([ecec07a](https://github.com/DFXswiss/packages/commit/ecec07a5c5e7ce40fb646fb67fd1a7241b82543d))
+- **wallet:** keep a lost renewal answer known to a take-up that takes over from the closer ([6ff5973](https://github.com/DFXswiss/packages/commit/6ff5973e87f719817974bed13454d4b72f5140fc))
+- **wallet:** keep a send that waits for a cancelled call on its own key ring ([8a7d3d2](https://github.com/DFXswiss/packages/commit/8a7d3d2d9585cac6e56aa88eaa33ecaee18900ce))
+- **wallet:** keep the close of a taken-over send owed across take-ups whose renewals fail ([55e36b0](https://github.com/DFXswiss/packages/commit/55e36b0d7b57d645ed14633320c3c6e0ceab46e8))
+- **wallet:** keep the record of a Spark send fixed and end no record of another wallet ([fc765ea](https://github.com/DFXswiss/packages/commit/fc765eab828c4e16fa9fc22d6afc237c7deb840d))
+- **wallet:** keep the record when the create of a cancelled call fails while another call of its request id goes on ([b971d7a](https://github.com/DFXswiss/packages/commit/b971d7a525510554fc811edce143d2f7e33df7fe))
+- **wallet:** let a Spark send work on one send id and remove only its own record ([f97e20f](https://github.com/DFXswiss/packages/commit/f97e20f044b6b9b0aef1823f69ee549e326b3dc3))
+- **wallet:** match a closing send's request id in any case and end a waiting send on a restart ([1f08536](https://github.com/DFXswiss/packages/commit/1f08536f15c1bc7ddb0b9899d320cbd7b84690ca))
+- **wallet:** read a cancelled send at once after the wait, notice a cancel on a failed read ([7b4cf27](https://github.com/DFXswiss/packages/commit/7b4cf2774a411a1edd965bb9f22483acc8d6bdf5)), closes [#430](https://github.com/DFXswiss/packages/issues/430)
+- **wallet:** refuse nothing for a cancelled send once the session ended ([362859f](https://github.com/DFXswiss/packages/commit/362859f2f241bf355246e8dd9ebdeff51eac82ac))
+- **wallet:** remember the exact request ids whose record a call wrote, so a cancel before the create drops only those ([dbbc959](https://github.com/DFXswiss/packages/commit/dbbc95937f0635eea99d899a7731e9df7f44ab79))
+- **wallet:** remove the record a call wrote when the calls of its request id are cancelled before the create in any order ([a5eb2ad](https://github.com/DFXswiss/packages/commit/a5eb2ad2270d09d0a007d1a21986e4efb5d83751))
+- **wallet:** remove the record of a Spark send taken up only when it is of that payment ([7324445](https://github.com/DFXswiss/packages/commit/73244458f7c44543816574dddb0e6b22f0bc5d6f))
+- **wallet:** remove unposted records of other casings when a posted cancelled call closes ([ce3ea8c](https://github.com/DFXswiss/packages/commit/ce3ea8c35d4591e3789e6df5d4e9b5caa4cb2b5e))
+- **wallet:** simplify record drops and cancel paths of cancelled Spark sends ([a059a31](https://github.com/DFXswiss/packages/commit/a059a31a9717a9b7e1d03a86e873aacfba50a9ed))
+- **wallet:** spark cancel review 1 at 7332881 ([ce7dc32](https://github.com/DFXswiss/packages/commit/ce7dc32c2ca781f5d4970ccffae0cbfb72a93410))
+- **wallet:** spark cancel review 1 at 78a05ee ([9386e7b](https://github.com/DFXswiss/packages/commit/9386e7bf7577871f58857aff6dd70d47af2b5829))
+- **wallet:** spark cancel review 1 at 9386e7b ([e791012](https://github.com/DFXswiss/packages/commit/e791012aad319b8bf170633c772e4f0767946c03))
+- **wallet:** spark cancel review 1 at ccc5493 ([7332881](https://github.com/DFXswiss/packages/commit/7332881c2888b9c5a457499aca6acd53e6b3f806))
+- **wallet:** spark cancel review 1 at ce7dc32 ([eec23c2](https://github.com/DFXswiss/packages/commit/eec23c2729c594d1c07ab4225969a7e126f0020d))
+- **wallet:** spark cancel review 1 at e791012 ([ccc5493](https://github.com/DFXswiss/packages/commit/ccc549314999f149803277eea1e12947a14da386))
+- **wallet:** spark cancel review 1 at eec23c2 ([9943c3e](https://github.com/DFXswiss/packages/commit/9943c3e48ce85d1ea989e692b51fde89a7aab934))
+
+### Features
+
+- **react:** cancel a Spark send before the user's yes ([e92ecc6](https://github.com/DFXswiss/packages/commit/e92ecc6b7d6c35007dd15924d6e7eae8dee90196))
+
 # [2.0.0-beta.27](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.26...@dfx.swiss/wallet@2.0.0-beta.27) (2026-12-30)
 
 ### Features

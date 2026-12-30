@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.20...@dfx.swiss/react@2.0.0-beta.21) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet,react:** close the races of the second review at 6ff5973 ([78a05ee](https://github.com/DFXswiss/packages/commit/78a05eed8a575fca96f48e423c47d20700b93517))
+- **wallet:** check the create answer of a Spark send before it is bound ([76a92db](https://github.com/DFXswiss/packages/commit/76a92db3673bf43ef936caa9cfe33173aa156f37))
+- **wallet:** hand a cancelled Spark send over only once the new call holds it ([5ed8f25](https://github.com/DFXswiss/packages/commit/5ed8f2522242118daf392336842cde365a558469))
+- **wallet:** keep the record of a Spark send fixed and end no record of another wallet ([fc765ea](https://github.com/DFXswiss/packages/commit/fc765eab828c4e16fa9fc22d6afc237c7deb840d))
+- **wallet:** keep the record when the create of a cancelled call fails while another call of its request id goes on ([b971d7a](https://github.com/DFXswiss/packages/commit/b971d7a525510554fc811edce143d2f7e33df7fe))
+- **wallet:** let a Spark send work on one send id and remove only its own record ([f97e20f](https://github.com/DFXswiss/packages/commit/f97e20f044b6b9b0aef1823f69ee549e326b3dc3))
+
+### Features
+
+- **react:** cancel a Spark send before the user's yes ([e92ecc6](https://github.com/DFXswiss/packages/commit/e92ecc6b7d6c35007dd15924d6e7eae8dee90196))
+
 # [2.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.19...@dfx.swiss/react@2.0.0-beta.20) (2026-12-30)
 
 ### Features
