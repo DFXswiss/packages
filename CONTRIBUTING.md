@@ -508,8 +508,8 @@ This section is the one place of this repository on that question; every other t
 - **`one_review_authors`** in `.github/pr-guard.json` waives no review on the platform: neither Ready nor the merge of
   the Hub depends on it. The local `agent` CLI of DFXswiss/agent still reads the list from the default branch. For a
   pull request whose opener is listed, it can close its own task without a second review, and its coordinator, outside
-  its A38 mode, can take the pull request out of draft without one. The A38 guard and the approval gate read the list
-  only where reviews are comments, which they are not here.
+  its A38 mode, can take the pull request out of draft without one. The A38 guard and the approval gate act on the
+  list only where reviews are comments, which they are not here.
 
 ### GitHub Actions
 
