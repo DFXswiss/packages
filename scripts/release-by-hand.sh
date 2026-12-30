@@ -42,7 +42,7 @@ case "$cmd" in
     rm -rf "$OUT" && mkdir -p "$OUT/tools"
     cp "$here/release-by-hand.sh" "$here/release-publish.mjs" "$here/shared-version.mjs" "$OUT/tools/"
     git fetch --tags origin "$branch"
-    git checkout -B "$branch" "origin/$branch" # lerna version refuses a detached HEAD
+    git checkout -B "$branch" "origin/$branch" # Lerna refuses a detached HEAD
     npm ci
     if [ "$branch" = main ]; then
       mode=stable; tag=latest

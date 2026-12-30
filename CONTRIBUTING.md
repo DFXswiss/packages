@@ -805,7 +805,8 @@ publish them under `latest`) runs only when a person starts `Publish packages` o
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
 release that failed halfway. A dispatch on `develop` re-publishes beta. Re-running the failed run does the same on both
-branches: it goes on from the version commit its first attempt pushed and creates no new version.
+branches while the version commit its first attempt pushed is the head of the branch: it goes on from that commit and
+creates no new version. After a newer push to the branch, dispatch instead: an old run publishes nothing then.
 
 The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
 and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both

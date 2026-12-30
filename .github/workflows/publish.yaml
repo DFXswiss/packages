@@ -55,8 +55,8 @@ jobs:
       # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
       id-token: write
     steps:
-      # Keeps the persisted credentials: scripts/shared-version.mjs (lerna version) pushes the release commit and tags, and the main run pushes
-      # the sync commit to develop.
+      # Keeps the persisted credentials: scripts/shared-version.mjs (lerna version) pushes the release commit and tags,
+      # and the main run pushes the sync commit to develop.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

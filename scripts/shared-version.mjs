@@ -135,23 +135,19 @@ async function takenVersions() {
 }
 
 // A re-run of a workflow run checks out the commit of its push again, not the version commit the run already made of it.
-// When origin has that version commit, go on from it: nothing is versioned again, and `lerna publish from-package`
-// publishes what is missing.
+// When that version commit is the head of the branch on origin, go on from it: nothing is versioned again, and `lerna
+// publish from-package` publishes what is missing. A branch that moved on is left alone: its newer run publishes what is
+// missing, and an old version published after a newer one would take the dist-tag back.
 function resume() {
   const branch = git('symbolic-ref', '--short', 'HEAD');
   git('fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
-  const head = git('rev-parse', 'HEAD');
-  const children = lines(git('rev-list', '--parents', `HEAD..origin/${branch}`))
-    .map((line) => line.split(' '))
-    .filter(([, ...parents]) => parents.length === 1 && parents[0] === head);
-  for (const [commit] of children) {
-    if (git('log', '-1', '--format=%s', commit) !== 'Publish') continue;
-    // fails, and with it the run, for a commit that changes more than versions: its code is not what this run built
-    run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'version-commit.mjs'), commit]);
-    git('merge', '--quiet', '--ff-only', commit);
-    console.log(`Going on from the version commit ${commit} of this commit.`);
-    return;
-  }
+  const [tip, ...parents] = git('rev-list', '--parents', '-n', '1', `origin/${branch}`).split(' ');
+  if (parents.length !== 1 || parents[0] !== git('rev-parse', 'HEAD')) return;
+  if (git('log', '-1', '--format=%s', tip) !== 'Publish') return;
+  // fails, and with it the run, for a commit that changes more than versions: its code is not what this run built
+  run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'version-commit.mjs'), tip]);
+  git('merge', '--quiet', '--ff-only', tip);
+  console.log(`Going on from the version commit ${tip} of this commit.`);
 }
 
 async function version(mode, flag) {
@@ -234,7 +230,7 @@ async function version(mode, flag) {
     _: ['version'],
     $0: 'lerna',
     cwd: ROOT,
-    lernaVersion: require('lerna/package.json').version,
+    lernaVersion: json('node_modules/lerna/package.json').version, // no export of the package
     conventionalCommits: true,
     ...MODES[mode],
     // Lerna ignores it at a stable release, where every prerelease is released anyway

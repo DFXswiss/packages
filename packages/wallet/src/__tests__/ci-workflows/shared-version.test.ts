@@ -3,7 +3,16 @@
 // origin; the beta and the stable release run as the steps of publish.yaml. No network: a preloaded `fetch` answers for
 // npm, and a fake `npx` stands for `lerna publish from-package`, which publishes what npm lacks. Needs bash, git and npm.
 import { spawnSync } from 'child_process';
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { load } from 'js-yaml';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -94,7 +103,10 @@ const write = (file: string, content: unknown) =>
 const published = () => JSON.parse(readFileSync(npm, 'utf8')) as Record<string, string[]>;
 const versions = (ref = 'HEAD') =>
   Object.fromEntries(
-    Object.keys(PACKAGES).map((name) => [name, JSON.parse(git('show', `${ref}:packages/${name}/package.json`)).version]),
+    Object.keys(PACKAGES).map((name) => [
+      name,
+      JSON.parse(git('show', `${ref}:packages/${name}/package.json`)).version,
+    ]),
   );
 const script = (...args: string[]) => run(process.execPath, ['scripts/shared-version.mjs', ...args]);
 
@@ -238,6 +250,20 @@ describe('the beta release', () => {
     expect(script('beta').code).toBe(0);
     expect(versions()).toEqual({ ...others, ...shared('2.0.0-beta.35'), 'bip322-multisig': '0.2.2-beta.1' });
     expectReleased('develop', '2.0.0-beta.35');
+
+    // the re-run of an older push: develop moved on, so its version is not published over the newer one
+    const [npmBefore, head] = [published(), git('rev-parse', 'HEAD')];
+    git('checkout', '--quiet', '-B', 'develop', `${full('core')}@2.0.0-beta.32~1`);
+    expect(beta().code).toBe(0);
+    expect([published(), git('rev-parse', 'origin/develop')]).toEqual([npmBefore, head]);
+  });
+
+  it('brings different versions together also without a change, as a dispatch does', () => {
+    workspace({ core: '2.0.0-beta.31', react: '2.0.0-beta.30', wallet: '2.0.0-beta.30' });
+    expect(beta().code).toBe(0);
+    expectReleased('develop', '2.0.0-beta.32');
+    expect(versions()).toMatchObject(OTHERS);
+    for (const name of GROUP) expect(published()[name]).toContain('2.0.0-beta.32');
   });
 
   it('gives all three the largest bump after a stable release, and never a tag or an npm version again', () => {
@@ -250,7 +276,7 @@ describe('the beta release', () => {
     change('react', 'feat(react): a');
     expect(script('beta').code).toBe(0);
     expectReleased('develop', '2.1.0-beta.2');
-    change('core', 'feat(core)!: a');
+    change('core', 'feat(core): a\n\nBREAKING CHANGE: b');
     expect(script('beta').code).toBe(0);
     expectReleased('develop', '3.0.0-beta.0');
   });
@@ -292,16 +318,21 @@ describe('the guard', () => {
 
   it('stops a release before the commit when the versions come out different, and one npm does not answer for', () => {
     workspace(shared('2.0.0-beta.31'));
-    // a script of core that Lerna runs after it wrote the version
-    const manifest = JSON.parse(read('packages/core/package.json'));
-    write('version.js', `require('fs').writeFileSync('package.json', JSON.stringify({ ...require('./package.json'), version: '9.9.9' }))`);
-    write('packages/core/package.json', { ...manifest, scripts: { version: 'node ../../version.js' } });
+    // a script of react, on which no package depends, that Lerna runs after it wrote the version
+    const manifest = JSON.parse(read('packages/react/package.json'));
+    write(
+      'version.js',
+      `require('fs').writeFileSync('package.json', JSON.stringify({ ...require('./package.json'), version: '9.9.9' }))`,
+    );
+    write('packages/react/package.json', { ...manifest, scripts: { version: 'node ../../version.js' } });
     git('add', '.');
-    change('core', 'fix(core): a');
+    change('react', 'fix(react): a');
     const [before, head] = [pushed(), git('rev-parse', 'HEAD')];
     const done = beta();
     expect(done.code).toBe(1);
-    expect(done.output).toContain(`::error::shared version: these packages must have one version: ${full('core')} 9.9.9`);
+    expect(done.output).toContain(
+      `::error::shared version: these packages must have one version: ${full('core')} 2.0.0-beta.32, ${full('react')} 9.9.9`,
+    );
     expect([pushed(), git('rev-parse', 'HEAD')]).toEqual([before, head]);
 
     git('reset', '--quiet', '--hard');
