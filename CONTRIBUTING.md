@@ -771,7 +771,9 @@ knows only one version for all packages or one per package (`lerna.json`: `"vers
 definition of these packages (`node scripts/shared-version.mjs group` prints it). Never call `lerna version` directly.
 
 - **What releases the three:** a change in any of them, or in a package one of them depends on (a change in waystone
-  releases wallet, and so all three). A push that touches none of these releases none of them.
+  releases wallet, and so all three). A push that touches none of these releases none of them. When the sync of a stable
+  release leaves `develop` with exactly the files of that release, the next beta release looks for changes, of every
+  package, since that sync commit.
 - **The number:** counted from the highest version of the three, with the largest bump any of them needs: a `feat` in
   react alone after a stable release gives all three the next minor. A number that one of them already has as a tag or
   on npm, also an unpublished one, is skipped. When npm does not answer, the release fails.

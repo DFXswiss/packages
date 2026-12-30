@@ -15,6 +15,7 @@
 // - every member is counted from the highest version of GROUP, and the highest result, that is the largest bump any of
 //   them needs, applies to all;
 // - that version is raised while a tag of a member (here or on origin) or npm already has it.
+// A beta release also gives Lerna the commit to look for changes since (lastReleased).
 // Lerna then writes the versions, ranges, package-lock.json, changelogs, the commit and the tags as always. The guard
 // runs before the commit, again before the push, and at the end of every run.
 import { execFileSync } from 'node:child_process';
@@ -155,6 +156,18 @@ function resume() {
   console.log(`Going on from the version commit ${tip} of this commit.`);
 }
 
+// The commit a beta release looks for changes since: the newest of the branch with exactly the files of a tagged commit.
+// Mostly that is the tagged commit itself, which Lerna finds too. When the sync of a stable release left develop with
+// exactly its files, it is the sync commit: the stable tags are on the second parent of that merge, and Lerna, which
+// follows first parents only, would count from the beta before them and release every package again. Without such a
+// commit (undefined) Lerna decides.
+function lastReleased() {
+  // annotated tags only, as Lerna
+  const released = new Set(lines(git('for-each-ref', '--format=%(*tree)', 'refs/tags')));
+  const commits = lines(git('log', '--first-parent', '--format=%H %T')).map((line) => line.split(' '));
+  return commits.find(([, tree]) => released.has(tree))?.[0];
+}
+
 async function version(mode, flag) {
   const semver = require('semver');
   const { VersionCommand: LernaVersion } = require('lerna/commands/version');
@@ -245,6 +258,7 @@ async function version(mode, flag) {
     lernaVersion: json('node_modules/lerna/package.json').version, // no export of the package
     conventionalCommits: true,
     ...MODES[mode],
+    ...(mode === 'beta' ? { since: lastReleased() } : {}),
     // Lerna ignores it at a stable release, where every prerelease is released anyway
     ...(differ && mode === 'beta' ? { forcePublish: GROUP } : {}),
     yes: true,
