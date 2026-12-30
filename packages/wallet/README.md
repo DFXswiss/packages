@@ -2420,8 +2420,8 @@ await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); /
   posted nor stored.
 - `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
   wallet-api can add one (`knownWalletSwapAssets`).
-- wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
-  `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
+- wallet-api refuses an invalid swap, one next to a `sale` or one on a Bitcoin test network with 400 `SwapInvalid`, and
+  every swap with 403 `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
 
 ### Sign-in without a click
 

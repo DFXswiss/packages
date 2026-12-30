@@ -378,8 +378,9 @@ export type WalletApiErrorCode =
   | 'WalletFeatureDisabled'
   // The swap through DFX a payment pays (`dfxSwap`). 400: `swap` of a Bitcoin prepare or a Spark send is not a valid
   // {@link WalletPaymentSwap}, names the paid asset or one that `targets` of `GET /wallet/swap/assets` does not list at
-  // that moment as its target, has an amount with more decimals than the target asset, or comes together with a `sale`.
-  // A repeated Spark send with a known `clientRequestId` finds its send also when the target is no longer listed.
+  // that moment as its target, has an amount with more decimals than the target asset, comes together with a `sale`, or
+  // is of a payment on a Bitcoin test network. A repeated Spark send with a known `clientRequestId` finds its send also
+  // when the target is no longer listed.
   | 'SwapInvalid'
   // Portfolio and receipts.
   | 'PortfolioRateLimited'
@@ -2205,8 +2206,8 @@ type WalletBitcoinPrepareTrade =
 /**
  * The swap through DFX a payment pays (feature `dfxSwap`), of a Bitcoin payment and of a Spark send. It marks the
  * payment from the first second and proves nothing. The merged history joins the payment to DFX's transaction only once
- * DFX names the payment itself: its chain transaction, for Lightning the payment hash of the settled payment, for Spark
- * the id of its transfer. Until then the payment is an entry of its own.
+ * DFX names the payment itself: its chain transaction, for Lightning its payment hash, for Spark the id of its transfer
+ * (a Lightning or Spark payment only when it is completed). Until then the payment is an entry of its own.
  */
 export interface WalletPaymentSwap {
   /**
