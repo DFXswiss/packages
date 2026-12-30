@@ -379,6 +379,13 @@ export function sparkLnurlPayRequestUrl(scanned: string): URL | undefined {
 const NOT_PAY_TAGS: readonly string[] = ['withdrawRequest', 'login', 'channelRequest'];
 /** The paths of DFX API payment links that are pay requests as plain URLs, as wallet-api reads them. */
 const DFX_PAY_PATH = /^\/v1\/(?:lnurlp\/[A-Za-z0-9_-]+|plp|paymentLink\/payment)$/;
+/** Those of them that are an OpenCryptoPay link, as wallet-api's `openCryptoPayTarget` reads them. */
+const OPEN_CRYPTO_PAY_PATH = /^\/v1\/(?:lnurlp\/plp?_[A-Za-z0-9_-]+|plp|paymentLink\/payment)$/;
+
+/** Whether a pay request URL is an OpenCryptoPay link: a payment link or a payment of the DFX API of `env`. */
+export function isSparkOpenCryptoPayUrl(url: URL, env: WalletEnv): boolean {
+  return sparkLnurlDirectHost(url, env) && OPEN_CRYPTO_PAY_PATH.test(url.pathname);
+}
 
 /** An LNURL-pay or a Lightning address as the device reads it from the scanned text. */
 export interface SparkLnurlTarget {
