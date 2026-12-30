@@ -94,7 +94,8 @@ export const SINGLE_KEY = new RegExp(String.raw`^(?:(wpkh|pkh|tr)\(${KEY}\)|sh\(
 /** The origin `parseExtendedPublicKey` checks: fingerprint and three hardened steps. */
 const ACCOUNT_ORIGIN = /^\[[0-9a-fA-F]{8}(?:\/\d+['hH]){3}\]$/;
 /** Any other output descriptor (BIP-380 to BIP-386): recognised, but not a single-key account. */
-export const OTHER_DESCRIPTOR = /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
+export const OTHER_DESCRIPTOR =
+  /^(?:sh|wsh|pk|pkh|wpkh|combo|multi|sortedmulti|multi_a|sortedmulti_a|tr|addr|raw|rawtr)\(/;
 
 /** The longest descriptor wallet-api takes. */
 const MAX_DESCRIPTOR_LENGTH = 300;

@@ -355,7 +355,11 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       }
     };
     while (signed.length < MULTISIG_THRESHOLD) {
-      const progress = { signatures: combined ? Math.min(...combined.signatures) : 0, signedBy: signedBy(), ...failure };
+      const progress = {
+        signatures: combined ? Math.min(...combined.signatures) : 0,
+        signedBy: signedBy(),
+        ...failure,
+      };
       failure = undefined;
       const signer = await this.during(run, () => signers(progress));
       // Read once, as everything of the caller's: what the signer is asked with is what was looked at here.

@@ -53,6 +53,16 @@ const notSupported = (options?: { cause: unknown }) =>
     options,
   );
 
+interface Derivation {
+  /** The receive (0) and change (1) node of each key, in the order of the wallet's `keys`. */
+  chains: readonly (readonly [HDKey, HDKey])[];
+  /** The addresses derived so far, by `chain/index`: public data, and deriving one again costs far more. */
+  addresses: Map<string, MultisigAddress>;
+}
+
+/** What the wallets derive from, out of reach of everyone who is handed one: a signer gets the wallet it signs for. */
+const derivations = new WeakMap<MultisigWallet, Derivation>();
+
 /**
  * A 2-of-3 native segwit multisig wallet of own keys, `wsh(sortedmulti(2,…))`: its descriptor in the one form this
  * package writes, its three keys and its addresses. It holds public data only and never changes.
@@ -70,10 +80,6 @@ export class MultisigWallet {
   readonly checksum: string;
   /** The three keys in the order of the descriptor. */
   readonly keys: readonly Readonly<MultisigKey>[];
-  /** The receive (0) and change (1) node of each key, in the order of {@link keys}. */
-  private readonly chains: readonly (readonly [HDKey, HDKey])[];
-  /** The addresses derived so far, by `chain/index`: public data, and deriving one again costs far more. */
-  private readonly derived = new Map<string, MultisigAddress>();
 
   /** `keys`: checked, with their nodes. */
   private constructor(network: BitcoinNetwork, keys: { key: MultisigKey; node: HDKey }[]) {
@@ -81,7 +87,8 @@ export class MultisigWallet {
     const sorted = [...keys].sort((a, b) => (a.key.xpub < b.key.xpub ? -1 : 1));
     this.network = network;
     this.keys = Object.freeze(sorted.map(({ key }) => Object.freeze(key)));
-    this.chains = sorted.map(({ node }) => [node.deriveChild(0), node.deriveChild(1)] as const);
+    const chains = sorted.map(({ node }) => [node.deriveChild(0), node.deriveChild(1)] as const);
+    derivations.set(this, { chains, addresses: new Map() });
     const named = this.keys.map(
       ({ fingerprint, path, xpub }) => `[${fingerprint}${path.slice(1).replace(/'/g, 'h')}]${xpub}/<0;1>/*`,
     );
@@ -164,9 +171,7 @@ export class MultisigWallet {
   /** The position of `key` in {@link keys}, or -1: the same master fingerprint, path and extended public key. */
   position(key: MultisigKey): number {
     const { fingerprint, path, xpub } = key;
-    return this.keys.findIndex(
-      (own) => own.fingerprint === fingerprint && own.path === path && own.xpub === xpub,
-    );
+    return this.keys.findIndex((own) => own.fingerprint === fingerprint && own.path === path && own.xpub === xpub);
   }
 
   /** The address of the receive (0) or change (1) chain at `index`, with its scripts and keys. */
@@ -174,8 +179,9 @@ export class MultisigWallet {
     checkChain(chain);
     checkIndex(index);
     const name = `${chain}/${index}`;
-    const known = this.derived.get(name) ?? this.derive(chain, index);
-    this.derived.set(name, known);
+    const { addresses } = derivations.get(this) as Derivation;
+    const known = addresses.get(name) ?? this.derive(chain, index);
+    addresses.set(name, known);
     // A copy: what a caller does with it never changes the next answer.
     return {
       ...known,
@@ -186,11 +192,12 @@ export class MultisigWallet {
   }
 
   private derive(chain: BitcoinChain, index: number): MultisigAddress {
+    const { chains } = derivations.get(this) as Derivation;
     const keys = this.keys
       .map(({ fingerprint, path }, i) => ({
         fingerprint,
         path: `${path}/${chain}/${index}`,
-        publicKey: this.chains[i][chain].deriveChild(index).publicKey as Uint8Array,
+        publicKey: chains[i][chain].deriveChild(index).publicKey as Uint8Array,
       }))
       .sort((a, b) => (bytesToHex(a.publicKey) < bytesToHex(b.publicKey) ? -1 : 1));
     const { script, address, witnessScript } = p2wsh(

@@ -1,10 +1,5 @@
 import { HARDENED_OFFSET, HDKey } from '@scure/bip32';
-import type {
-  WalletListEntry,
-  WalletReceive,
-  WalletReceiveMissing,
-  WalletUltraWallet,
-} from '@dfx.swiss/core';
+import type { WalletListEntry, WalletReceive, WalletReceiveMissing, WalletUltraWallet } from '@dfx.swiss/core';
 import type { BitcoinNetwork } from '../config/environment';
 import { WALLET_API_BITCOIN_BLOCKCHAINS } from '../config/wallet-api';
 import { BITCOIN_BIP32_VERSIONS, BITCOIN_COIN_TYPE } from '../derivation/bitcoin-keys';

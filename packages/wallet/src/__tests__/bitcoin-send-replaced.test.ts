@@ -287,6 +287,31 @@ describe('a replaced submit', () => {
 });
 
 describe('what a replaced submit says of the payment', () => {
+  it.each(['end', 'cancel'] as const)('counts when it says "unknown" only after an %s', async (act) => {
+    for (const sentByItself of [true, false]) {
+      const { send, seen } = setup('keys');
+      let answered!: () => void;
+      const asked = new Promise<void>((resolve) => (answered = resolve));
+      let fail!: (error: unknown) => void;
+      send.submit = (() => {
+        answered();
+        return new Promise((_, reject) => (fail = reject));
+      }) as never;
+      const run = outcome(() => pay(send, 'keys'));
+      await asked;
+      if (act === 'end') send.end();
+      else await send.cancel(ID);
+      await turn();
+      // It sent the payment by itself, had no answer, and says so long after the flow is over.
+      fail(sentByItself ? new WalletError('submit-unknown', 'no answer') : new Error('nothing was sent'));
+      await run;
+      await turn();
+      const later = await outcome(() => send.send(KEYS_PARAMS, () => false));
+      expect(later.error?.code).toBe(sentByItself ? 'submit-unknown' : 'send-cancelled');
+      expect(seen).toEqual([]);
+    }
+  });
+
   it('counts for later calls, whenever the flow is ended', async () => {
     const codes = new Set<string | undefined>();
     for (let ticks = 0; ticks < 40; ticks++) {
@@ -597,6 +622,39 @@ describe('an end out of the api of the caller', () => {
     expect((await outcome(() => call(send))).error).toMatchObject({ code: 'sign-check-refused' });
     expect(asked).not.toHaveBeenCalled();
     expect(bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('releases what was prepared while the fees have no answer, once and by its owner', async () => {
+    const { feeRateSatPerVb: _rate, ...rest } = KEYS_PARAMS;
+    const chosen = { ...rest, feeRate: 'normal' as const };
+    for (const late of ['answers', 'fails', 'never answers']) {
+      const { api, bitcoinPrepare, bitcoinCancelPrepare } = fakeWalletApi(PREPARE);
+      let settle!: { resolve: (value: unknown) => void; reject: (error: unknown) => void };
+      const fees = new Promise((resolve, reject) => (settle = { resolve, reject }));
+      const send = sending({ ...api, bitcoinFees: jest.fn(() => fees) } as never);
+      const preparing = outcome(() => send.prepare(chosen as never));
+      while (bitcoinPrepare.mock.calls.length === 0) await turn();
+      await turn();
+      send.end();
+      expect((await preparing).error).toMatchObject({ code: 'sign-check-refused' });
+      await turn();
+      expect(bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1])).toEqual([ID]);
+      if (late === 'answers') settle.resolve({ rates: { fast: 3, normal: 2, slow: 1 } });
+      if (late === 'fails') settle.reject(new Error('offline'));
+      await turn();
+      expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+    }
+    // Given up by the caller meanwhile: the run releases it no second time.
+    const { api, bitcoinCancelPrepare } = fakeWalletApi(PREPARE);
+    const send = sending({ ...api, bitcoinFees: jest.fn(() => new Promise(() => undefined)) } as never);
+    const preparing = outcome(() => send.prepare(chosen as never));
+    await turn();
+    await turn();
+    await send.cancel(ID);
+    send.end();
+    await preparing;
+    await turn();
+    expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
   });
 
   it('prepares nothing after the fees were asked', async () => {

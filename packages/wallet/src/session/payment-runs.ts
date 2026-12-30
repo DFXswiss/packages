@@ -228,7 +228,11 @@ export abstract class PaymentRuns<
     signed: S,
     options?: PaymentSubmitErrorOptions<C>,
   ): PaymentSubmitError<P, S, C>;
-  protected abstract confirmationError(payment: P, signed: S, options: { cause: unknown; message: string }): WalletError;
+  protected abstract confirmationError(
+    payment: P,
+    signed: S,
+    options: { cause: unknown; message: string },
+  ): WalletError;
   /** Whether a signed payment is confirmed once more when its confirmation expired or was refused. */
   protected abstract confirmsAgain(): boolean;
   /**
@@ -528,13 +532,7 @@ export abstract class PaymentRuns<
    * its guard and with what `run` knows of the payment, whatever became of `payment` ({@link stepOf}). A submit is known
    * by the `signed` transaction as well.
    */
-  protected hand<T>(
-    run: PaymentRun<P, S>,
-    method: M,
-    payment: P,
-    step: () => T | Promise<T>,
-    signed?: S,
-  ): Promise<T> {
+  protected hand<T>(run: PaymentRun<P, S>, method: M, payment: P, step: () => T | Promise<T>, signed?: S): Promise<T> {
     const replaced = (this as unknown as Record<M, unknown>)[method] !== this.ownStep(method);
     const given = signed ? [payment, signed] : [payment];
     return this.during(run, async () => {

@@ -20,11 +20,7 @@ interface MultisigConfig {
 
 /** The part of `PairedBitBox` of `@bitboxswiss/bitbox-api` the multisig signer uses. */
 export interface MultisigPairedBitBoxLike extends BitBoxBase {
-  btcIsScriptConfigRegistered(
-    coin: BitBoxCoin,
-    scriptConfig: MultisigConfig,
-    keypathAccount: string,
-  ): Promise<boolean>;
+  btcIsScriptConfigRegistered(coin: BitBoxCoin, scriptConfig: MultisigConfig, keypathAccount: string): Promise<boolean>;
   btcRegisterScriptConfig(
     coin: BitBoxCoin,
     scriptConfig: MultisigConfig,
