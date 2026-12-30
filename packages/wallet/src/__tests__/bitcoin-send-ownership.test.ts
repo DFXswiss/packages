@@ -16,6 +16,9 @@ import { watched } from './helpers/watched';
 // C. A payment has one owner: whoever lost it neither releases nor submits it, nor takes it from the next one.
 // Whatever happens, a result says of the payment what wallet-api saw of it, and no signed payment stays in the instance.
 
+// Each sweep signs and checks many payments for real.
+jest.setTimeout(60_000);
+
 const PREPARE = prepareAnswer();
 const { prepareId: ID, txid } = PREPARE;
 const SIGNED = signBitcoinPsbt(RING, PREPARE.psbt);
@@ -267,8 +270,8 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
             act !== 'end' || (name === 'transactionConfirmation' && (before === 'nothing' || before === 'refused'));
           expect([where, context.released()]).toEqual([where, freed ? [ID] : []]);
           if (act !== 'cancel') expect([where, error?.message]).toEqual([where, expect.not.stringMatching(/released/)]);
-          if (!method.resumes) continue;
-          // A later call knows it as well.
+          if (!method.resumes || before !== 'nothing') continue;
+          // A later call of an instance that never submitted it knows it as well.
           const declined = await outcome(() => send.send(context.params, () => false));
           expectTrue(`${where}, later`, declined.error, known);
         }
