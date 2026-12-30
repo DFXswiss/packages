@@ -7,7 +7,7 @@
 #
 # OUT is the output directory outside the checkout (default: $HOME/dfx-release-out).
 # build:   copies these scripts to $OUT/tools (main may not contain them yet), checks out origin/<branch> in a
-#          clean tree, npm ci, lerna version (graduate on main, beta prerelease on develop) without commit,
+#          clean tree, npm ci, shared-version.mjs (lerna version: stable on main, beta on develop) without commit,
 #          tag or push, lerna run lint/format:check/build/test, npm pack for every package whose version
 #          changed. Tarballs, SHA256SUMS, the dist-tag, the source commit and the release diff land in $OUT.
 # publish: checks SHA256SUMS, npm login --auth-type=web, then $OUT/tools/release-publish.mjs (core first,
@@ -40,20 +40,21 @@ case "$cmd" in
     fi
     test -z "$(git status --porcelain)" || { echo "working tree not clean" >&2; exit 1; }
     rm -rf "$OUT" && mkdir -p "$OUT/tools"
-    cp "$here/release-by-hand.sh" "$here/release-publish.mjs" "$OUT/tools/"
+    cp "$here/release-by-hand.sh" "$here/release-publish.mjs" "$here/shared-version.mjs" "$OUT/tools/"
     git fetch --tags origin "$branch"
     git checkout -B "$branch" "origin/$branch" # lerna version refuses a detached HEAD
     npm ci
     if [ "$branch" = main ]; then
-      flags=(--conventional-graduate); tag=latest
+      mode=stable; tag=latest
     else
-      flags=(--conventional-prerelease --preid beta); tag=beta
+      mode=beta; tag=beta
     fi
-    npx lerna version --conventional-commits "${flags[@]}" --yes --no-git-tag-version --no-push
+    node "$OUT/tools/shared-version.mjs" "$mode" --no-commit
     npx lerna run lint
     npx lerna run format:check
     npx lerna run build
     npx lerna run test
+    node "$OUT/tools/shared-version.mjs" check
     git diff > "$OUT/release.diff"
     for dir in $(git diff --name-only -- 'packages/*/package.json' | xargs -n1 dirname); do
       (cd "$dir" && npm pack --pack-destination "$OUT")

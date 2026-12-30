@@ -30,8 +30,6 @@ const MODES = {
   stable: { conventionalGraduate: true },
 };
 const FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
-// another registry only for the tests; publish.yaml never sets it
-const REGISTRY = process.env.SHARED_VERSION_REGISTRY || 'https://registry.npmjs.org';
 const ROOT = process.cwd();
 // from the checkout, not from this file: release-by-hand.sh runs a copy outside of it
 const require = createRequire(join(ROOT, 'package.json'));
@@ -109,7 +107,7 @@ function check({ tagged = false } = {}) {
 
 // Every version of a member that npm has or ever had (an unpublished one stays in `time` and cannot be used again).
 async function published(name) {
-  const url = `${REGISTRY}/${name.replace('/', '%2f')}`;
+  const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}`;
   for (let attempt = 1; ; attempt++) {
     try {
       const answer = await fetch(url, {
