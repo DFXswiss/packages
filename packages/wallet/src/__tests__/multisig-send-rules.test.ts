@@ -3,7 +3,7 @@ import { ApiException } from '@dfx.swiss/core';
 import { MultisigSend } from '../index';
 import type { MultisigSigner, PreparedMultisigSend, SignedMultisigTransaction } from '../index';
 import { signedMultisigPsbt, multisigSignatures } from '../signing/multisig-psbt';
-import { GATE, NOW } from './hardware/fixtures';
+import { GATE } from './hardware/fixtures';
 import { once } from './helpers/once';
 import { reachable } from './helpers/reachable';
 import { spoil } from './helpers/spoil';
@@ -107,7 +107,6 @@ function run(flow: Flow, on: (what: string, args: unknown[], context: { send: Se
     api: api as never,
     bitcoinNetwork: 'regtest',
     gate: GATE,
-    now: () => (hit('now()'), NOW()),
     submitBackoffMs: () => (hit('submitBackoffMs()'), 0),
     confirmTransaction: async (...args) => (hit('gate()', args), PASSKEY),
     beforeSign: async (...args) => (hit('beforeSign()', args), true),
@@ -175,8 +174,7 @@ describe.each(['send', 'confirmAndSubmit'] as const)('A. %s, stopped between any
       const signed = flow === 'confirmAndSubmit' || before.includes('api.ultraCombine');
       expect([where, context.released()]).toEqual([where, prepared && !signed ? [ID] : []]);
     }
-    const expected =
-      flow === 'send' ? [...EFFECTS, 'params.wallet', 'wallet.descriptor', 'now()'] : ['gate()', 'signed.psbt'];
+    const expected = flow === 'send' ? [...EFFECTS, 'params.wallet', 'wallet.descriptor'] : ['gate()', 'signed.psbt'];
     expect([...seen]).toEqual(expect.arrayContaining([...expected, 'api.ultraSubmit']));
   });
 });
@@ -231,7 +229,7 @@ describe('every answer of wallet-api', () => {
       const answer = call.getMockImplementation() as (...args: unknown[]) => Promise<object>;
       call.mockImplementation(async (...args: unknown[]) => once(await answer(...args)));
     }
-    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
+    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE });
     const devices = [fakeSigner(DEVICE_A), fakeSigner(DEVICE_B)];
     await expect(
       send.send(
@@ -246,7 +244,7 @@ describe('every answer of wallet-api', () => {
 describe('C. a payment has one owner', () => {
   it('a later confirmAndSubmit takes it over, and the older call releases nothing', async () => {
     const { api, bitcoinCancelPrepare, ultraSubmit } = fakeUltraApi(PREPARE);
-    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
+    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE });
     let later: Promise<Outcome> | undefined;
     const older = await outcome(() =>
       send.send(
@@ -266,7 +264,7 @@ describe('C. a payment has one owner', () => {
 
   it('nothing is said to be unsent after a submit without an answer', async () => {
     const { api, bitcoinCancelPrepare, ultraSubmit } = fakeUltraApi(PREPARE);
-    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW, submitAttempts: 1 });
+    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, submitAttempts: 1 });
     ultraSubmit.mockRejectedValueOnce(LOST());
     expect((await outcome(() => send.submit(PAYMENT, SIGNED))).error).toMatchObject({ code: 'submit-unknown' });
     // wallet-api answers the same prepare again, and the user declines it.

@@ -25,7 +25,6 @@ import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const PREPARE_ID = '77777777-7777-4777-8777-777777777777';
-const START = Date.parse('2026-11-28T00:00:00.000Z');
 const EXPIRES_AT = '2026-11-28T00:10:00.000Z';
 
 function psbtOf(marker: number): string {
@@ -68,12 +67,10 @@ function prepared(): PreparedBitcoinSend {
 function setup(options: {
   check?: BeforeSignCheck;
   gate?: 'passkey' | 'password' | 'none';
-  during?: (payment: SubmittableBitcoinPayment, clock: { now: number }) => void;
+  during?: (payment: SubmittableBitcoinPayment) => void;
   signer?: boolean;
-  /** No `now` option: the instance reads `Date.now`. */
-  defaultClock?: boolean;
   /** Runs inside `confirm`, while the customer reviews the transaction. */
-  review?: (payment: SubmittableBitcoinPayment, clock: { now: number }) => void;
+  review?: (payment: SubmittableBitcoinPayment) => void;
   /** The app calls `cancel(prepareId)` inside `confirm` or inside the check (the customer leaves the page). */
   cancelIn?: 'confirm' | 'check';
 }) {
@@ -82,19 +79,18 @@ function setup(options: {
     bitcoinCancelPrepare: jest.fn(async (): Promise<void> => undefined),
   };
   const order: string[] = [];
-  const clock = { now: START };
   let current: SubmittableBitcoinPayment | undefined;
   const answer = options.gate === 'password' ? PASSWORD : PASSKEY;
   const gate: TransactionConfirmer<WalletTransactionConfirmation | WalletEmailTransactionConfirmation> = async () => {
     order.push('gate');
-    if (options.during && current) options.during(current, clock);
+    if (options.during && current) options.during(current);
     return answer;
   };
   const keys = KeyRing.fromMnemonic(ABANDON, { bitcoinNetwork: 'regtest', env: 'loc' });
   const check = options.check
     ? jest.fn(async (payment: Parameters<BeforeSignCheck>[0]) => {
         order.push('check');
-        if (options.gate === 'none' && options.during && current) options.during(current, clock);
+        if (options.gate === 'none' && options.during && current) options.during(current);
         if (options.cancelIn === 'check') await send.cancel(PREPARE_ID);
         return (options.check as BeforeSignCheck)(payment);
       })
@@ -104,7 +100,6 @@ function setup(options: {
     api: api as unknown as WalletApi,
     ...(options.signer ? { account: keys, signer: { signPsbt: jest.fn() } } : { keys }),
     token: 'session',
-    ...(options.defaultClock ? {} : { now: () => clock.now }),
     submitBackoffMs: () => 0,
     ...(options.gate === 'none' ? {} : { confirmTransaction: gate }),
     ...(check ? { beforeSign: check } : {}),
@@ -127,7 +122,7 @@ function setup(options: {
   const signAsync = jest.spyOn(send, 'signAsync').mockImplementation(async () => signed());
   const confirm = jest.fn(async () => {
     order.push('review');
-    if (options.review && current) options.review(current, clock);
+    if (options.review && current) options.review(current);
     if (options.cancelIn === 'confirm') await send.cancel(PREPARE_ID);
     return true;
   });
@@ -136,7 +131,7 @@ function setup(options: {
     if (flow === 'cancel') return send.cancelPayment('f'.repeat(64), confirm);
     return send.speedUp({ direction: flow, txid: 'f'.repeat(64) }, confirm, { feeRateSatPerVb: 10 });
   };
-  return { api, send, sign, signAsync, confirm, order, check, run, clock };
+  return { api, send, sign, signAsync, confirm, order, check, run };
 }
 
 /** Nothing was signed or submitted, and the prepared transaction the customer confirmed was released. */
@@ -193,17 +188,20 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
       }
     });
 
-    it.each(FLOWS)('%s: signs nothing when the prepare expired during the ceremony', async (flow) => {
-      for (const late of [0, 1, 60_000]) {
-        const context = setup({
-          check: async () => true,
-          gate,
-          during: (_payment, clock) => {
-            clock.now = Date.parse(EXPIRES_AT) + late;
-          },
-        });
-        await expect(context.run(flow)).rejects.toMatchObject({ code: 'prepare-expired' });
-        expectNothingSigned(context);
+    it.each(FLOWS)('%s: signs however long the review and the ceremony took, on any clock', async (flow) => {
+      const clock = jest.spyOn(Date, 'now');
+      try {
+        // Hours slow, right at the `expiresAt` of an old wallet-api, hours and months fast.
+        for (const hours of [-12, 0, 12, 2_000]) {
+          const later = () => void clock.mockReturnValue(Date.parse(EXPIRES_AT) + hours * 3_600_000);
+          const context = setup({ check: async () => true, gate, review: later, during: later });
+          await context.run(flow);
+          expect(context.order).toEqual(['review', 'gate', 'check', 'sign']);
+          expect(context.api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+          expect(context.api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+        }
+      } finally {
+        clock.mockRestore();
       }
     });
 
@@ -211,7 +209,6 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
       ['another PSBT and txid', { psbt: OTHER_PSBT, txid: OTHER_TXID }],
       ['another txid', { txid: OTHER_TXID }],
       ['another prepareId (superseded)', { prepareId: '88888888-8888-4888-8888-888888888888' }],
-      ['another expiry', { expiresAt: '2026-11-28T00:20:00.000Z' }],
       ['a PSBT as bytes', { psbt: base64.decode(PSBT) as unknown as string }],
     ];
     it.each(FLOWS)('%s: signs nothing when the prepared transaction changed during the ceremony', async (flow) => {
@@ -257,30 +254,18 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
     expect(yes.signAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses a prepare whose expiry cannot be read', async () => {
-    const unreadable = setup({ check: async () => true, gate: 'passkey' });
-    jest.spyOn(unreadable.send, 'prepare').mockImplementation(async () => {
-      const payment = prepared();
-      payment.prepare = { ...payment.prepare, expiresAt: 'never' };
-      return payment;
-    });
-    await expect(unreadable.run('send')).rejects.toMatchObject({ code: 'prepare-expired' });
-    expect(unreadable.sign).not.toHaveBeenCalled();
-  });
-
-  it('reads the expiry against Date.now without a clock of its own', async () => {
-    const now = jest.spyOn(Date, 'now');
-    try {
-      now.mockReturnValue(START);
-      const fresh = setup({ check: async () => true, gate: 'passkey', defaultClock: true });
-      await fresh.run('send');
-      expect(fresh.sign).toHaveBeenCalledTimes(1);
-      now.mockReturnValue(Date.parse(EXPIRES_AT));
-      const late = setup({ check: async () => true, gate: 'passkey', defaultClock: true });
-      await expect(late.run('send')).rejects.toMatchObject({ code: 'prepare-expired' });
-      expectNothingSigned(late);
-    } finally {
-      now.mockRestore();
+  it('refuses nothing for its expiresAt, also when the caller changes it', async () => {
+    for (const expiresAt of [undefined, 'never', '2000-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']) {
+      const context = setup({
+        check: async () => true,
+        gate: 'passkey',
+        review: (payment) => {
+          payment.prepare = { ...payment.prepare, expiresAt };
+        },
+      });
+      await context.run('send');
+      expect(context.sign).toHaveBeenCalledTimes(1);
+      expect(context.api.bitcoinSubmit).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -314,30 +299,6 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
   });
 
   describe('without the option beforeSign, the device re-checks the prepare all the same', () => {
-    it.each(FLOWS)('%s: an expired prepare is prepare-expired, with and without a gate', async (flow) => {
-      for (const gate of ['passkey', 'password', 'none'] as const) {
-        // Expired during the review (with and without a gate) and during the ceremony (with one).
-        const review = setup({
-          gate,
-          review: (_payment, clock) => {
-            clock.now = Date.parse(EXPIRES_AT);
-          },
-        });
-        await expect(review.run(flow)).rejects.toMatchObject({ code: 'prepare-expired' });
-        expect(review.order).toEqual(['review']);
-        expectNothingSigned(review);
-        if (gate === 'none') continue;
-        const ceremony = setup({
-          gate,
-          during: (_payment, clock) => {
-            clock.now = Date.parse(EXPIRES_AT) + 60_000;
-          },
-        });
-        await expect(ceremony.run(flow)).rejects.toMatchObject({ code: 'prepare-expired' });
-        expectNothingSigned(ceremony);
-      }
-    });
-
     it.each(FLOWS)('%s: a changed prepare is prepare-changed, with and without a gate', async (flow) => {
       const superseded = (payment: SubmittableBitcoinPayment) => {
         payment.prepare = { ...payment.prepare, prepareId: '88888888-8888-4888-8888-888888888888' };
@@ -358,7 +319,7 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
       }
     });
 
-    it('signs an unchanged, unexpired prepare as before (the order of the flow is unchanged)', async () => {
+    it('signs an unchanged prepare as before (the order of the flow is unchanged)', async () => {
       for (const gate of ['passkey', 'none'] as const) {
         const context = setup({ gate });
         await context.run('send');

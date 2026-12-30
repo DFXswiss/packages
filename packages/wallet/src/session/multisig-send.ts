@@ -71,7 +71,7 @@ export interface SubmittableMultisigPayment {
   blockchain: WalletBitcoinBlockchain;
   /** The descriptor of the wallet that pays, as this package writes it. */
   descriptor: string;
-  prepare: Pick<WalletUltraPrepare, 'preparedId' | 'expiresAt' | 'psbt' | 'txid'>;
+  prepare: Pick<WalletUltraPrepare, 'preparedId' | 'psbt' | 'txid'> & Partial<Pick<WalletUltraPrepare, 'expiresAt'>>;
 }
 
 /** A payment of a multisig wallet, checked on this device: what the review shows and what is signed. */
@@ -132,11 +132,11 @@ export interface MultisigSendOptions<C extends WalletSubmitConfirmation = Wallet
   bitcoinNetwork: BitcoinNetwork;
   /** Network gate as for `KeyRing`: regtest needs `env` of an enabled non-PRD environment. */
   gate?: BitcoinNetworkGate;
-  /** Attempts of a combine and of a submit on network errors, 408, 429 and 5xx, within the prepare lifetime (default 6). */
+  /** Attempts of a combine and of a submit on network errors, 408, 429 and 5xx (default 6). */
   submitAttempts?: number;
   /** Wait before attempt `attempt + 1` (default 500 ms doubling, at most 8 s). */
   submitBackoffMs?: (attempt: number) => number;
-  /** Clock for the prepare and confirmation expiry (default `Date.now`). */
+  /** @deprecated Without effect and never called: no clock decides about a prepared payment or its confirmation. */
   now?: () => number;
   /** The gate of every payment, as `BitcoinSendCommonOptions.confirmTransaction`: before the first key signs. */
   confirmTransaction?: TransactionConfirmer<C>;
@@ -211,13 +211,13 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
    * `true` declines it (`send-cancelled`). Then the gate (`confirmTransaction`) runs, once and before any key signs.
    *
    * `signers` answers one signer after the other. Each is asked for its key of the wallet, `beforeSign` is awaited, the
-   * device registers the wallet when it does not hold it, the payment is checked against its review and its lifetime
-   * (`prepare-changed`, `prepare-expired`), and then it signs. A signer that is no key of the wallet, or the one that
+   * device registers the wallet when it does not hold it, the payment is checked against its review (`prepare-changed`),
+   * and then it signs, however long the review was open. A signer that is no key of the wallet, or the one that
    * signed already, is asked for nothing and `signers` is asked again. Any other failure of a signer ends the send before
    * the first signature and releases the payment; after it, `signers` is asked for another one with the failure.
    *
-   * With both signatures the payment is submitted; when the confirmation expired meanwhile, or wallet-api refuses it, the
-   * gate runs once more first ({@link MultisigConfirmationError}). Once submitted, a failure is a
+   * With both signatures the payment is submitted; when wallet-api refuses its confirmation (two signers can take longer
+   * than one lives), the gate runs once more and it is submitted again ({@link MultisigConfirmationError}). Once submitted, a failure is a
    * {@link MultisigSubmitError}.
    */
   async send(
@@ -410,7 +410,7 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
     psbts: string[],
     signed: readonly MultisigSignatures[],
   ): Promise<string> {
-    const { prepareId: preparedId, expiresAt } = run.facts as PaymentFacts;
+    const { prepareId: preparedId } = run.facts as PaymentFacts;
     const { api, token } = this.options;
     const { ultraCombine } = api;
     for (let attempt = 0; ; attempt++) {
@@ -425,7 +425,7 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
         // Ended or given up while it was asked: that is the reason.
         this.start(run, 'step');
         const final = walletApiRefusal(error)?.retryable === false;
-        const wait = this.retryWait(attempt, expiresAt);
+        const wait = this.retryWait(attempt);
         if (final || wait === undefined || !(error instanceof ApiException) || !retryableStatus(error.statusCode)) {
           throw error;
         }
@@ -451,8 +451,8 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
   // --- What `PaymentRuns` asks about a payment of a multisig wallet --------------------------------------------------
 
   protected preparedFacts({ prepare }: SubmittableMultisigPayment): Omit<PaymentFacts, 'blockchain'> {
-    const { preparedId: prepareId, expiresAt, psbt, txid } = prepare;
-    return { prepareId, expiresAt, psbt, txid };
+    const { preparedId: prepareId, psbt, txid } = prepare;
+    return { prepareId, psbt, txid };
   }
 
   protected signedBody(signed: SignedMultisigTransaction): string {
@@ -493,11 +493,6 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
     options: { cause: unknown; message: string },
   ) {
     return new MultisigConfirmationError(payment as PreparedMultisigSend, signed, options);
-  }
-
-  /** Two signers can take far longer than a confirmation lives. */
-  protected confirmsAgain(): boolean {
-    return true;
   }
 
   /** At once, also while it waits for the user to connect the next device. */

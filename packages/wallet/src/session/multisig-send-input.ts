@@ -13,18 +13,18 @@ import type {
 // What `MultisigSend` keeps of the objects a caller or wallet-api hands it, by the rules of `bitcoin-send-input.ts`: each
 // property is read once and by its name, and the lists are complete by their types.
 
-const OPTIONS: Names<MultisigSendOptions<WalletSubmitConfirmation>> = {
+/** Without `now`, which nothing reads. */
+const OPTIONS: Omit<Names<MultisigSendOptions<WalletSubmitConfirmation>>, 'now'> = {
   api: true,
   token: true,
   bitcoinNetwork: true,
   gate: true,
   submitAttempts: true,
   submitBackoffMs: true,
-  now: true,
   confirmTransaction: true,
   beforeSign: true,
 };
-const OPTION_FUNCTIONS = ['submitBackoffMs', 'now', 'confirmTransaction', 'beforeSign'] as const;
+const OPTION_FUNCTIONS = ['submitBackoffMs', 'confirmTransaction', 'beforeSign'] as const;
 
 const PARAMS: Names<MultisigSendParams> = {
   wallet: true,

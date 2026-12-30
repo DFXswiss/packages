@@ -354,10 +354,11 @@ export class WalletApi {
 
   /**
    * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
-   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
-   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
-   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
-   * speed-up is in a block instead.
+   * when the prepared payment can no longer be sent: it was released, or, on every kind of submit, an input is an
+   * unconfirmed output of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued,
+   * broadcast or in a block). Nothing was sent, start a new payment. Never because time passed (an older wallet-api
+   * also answers it 10 minutes after the prepare). 404 `PrepareNotFound` when wallet-api does not hold the prepare any
+   * more. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose speed-up is in a block instead.
    */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,

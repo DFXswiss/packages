@@ -3,7 +3,7 @@ import { ApiException } from '@dfx.swiss/core';
 import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
 import type { PreparedBitcoinAccountSend } from '../index';
 import { signBitcoinPsbt } from '../signing/bitcoin-psbt';
-import { ACCOUNT, NOW, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
+import { ACCOUNT, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
 import { reachable } from './helpers/reachable';
 import { watched } from './helpers/watched';
 
@@ -14,11 +14,10 @@ import { watched } from './helpers/watched';
 const PREPARE = prepareAnswer();
 const { prepareId, txid } = PREPARE;
 const SIGNED = signBitcoinPsbt(RING, PREPARE.psbt);
-const PASSKEY_EXPIRES_AT = '2026-11-28T00:01:00.000Z';
 const PASSKEY: WalletTransactionConfirmation = {
   challengeId: 'challenge',
   response: { id: 'c', rawId: 'c', type: 'public-key' } as unknown as WalletTransactionConfirmation['response'],
-  expiresAt: PASSKEY_EXPIRES_AT,
+  expiresAt: '2026-11-28T00:01:00.000Z',
 };
 
 const { wallet: _wallet, ...PAYMENT } = SEND_PARAMS;
@@ -47,15 +46,13 @@ const ERRORS: Record<Exclude<Answer, 'accepted'>, ApiException> = {
 };
 
 /** How wallet-api answers the submits of a payment; every further one is accepted. */
-const SCENARIOS: [name: string, answers: Answer[], expired: boolean][] = [
-  ['is accepted', [], false],
-  ['is accepted after a lost answer', ['lost'], false],
-  ['is lost', ['lost', 'lost'], false],
-  ['is refused for its confirmation', ['refused'], false],
-  ['is refused for its confirmation twice', ['refused', 'refused'], false],
-  ['is refused without a confirmation', ['required'], false],
-  ['comes when the confirmation expired', [], true],
-  ['comes when the confirmation expired, and is refused', ['refused'], true],
+const SCENARIOS: [name: string, answers: Answer[]][] = [
+  ['is accepted', []],
+  ['is accepted after a lost answer', ['lost']],
+  ['is lost', ['lost', 'lost']],
+  ['is refused for its confirmation', ['refused']],
+  ['is refused for its confirmation twice', ['refused', 'refused']],
+  ['is refused without a confirmation', ['required']],
 ];
 
 interface Outcome {
@@ -85,19 +82,11 @@ function expectTrue(where: string, { value, error, seen }: Outcome, other: boole
  * One payment, given up or taken over with `act` by the caller's code: in its `at`-th call or reading, or (`ticks`) from outside after
  * as many microtasks. Checks what must hold however it ended, and answers what was called and read.
  */
-async function drive(options: {
-  signing: Signing;
-  answers: Answer[];
-  expired: boolean;
-  act: Act;
-  at?: number;
-  ticks?: number;
-}) {
-  const { signing, act, expired } = options;
+async function drive(options: { signing: Signing; answers: Answer[]; act: Act; at?: number; ticks?: number }) {
+  const { signing, act } = options;
   const hits: string[] = [];
   const left = [...options.answers];
   const answers: Answer[] = [];
-  const clock = { now: NOW() };
   let running = false;
   let shown = false;
   let gates = 0;
@@ -154,9 +143,10 @@ async function drive(options: {
   const send = new BitcoinSend<WalletSubmitConfirmation>({
     api: wallet.api,
     submitAttempts: 2,
+    // Without effect: it is never called, as `callbacks` shows.
     now: () => {
       hit('now()');
-      return clock.now;
+      return 0;
     },
     submitBackoffMs: () => {
       hit('submitBackoffMs()');
@@ -164,7 +154,7 @@ async function drive(options: {
     },
     confirmTransaction: async () => {
       if (asking) throw new Error('declined');
-      if (++gates === 1 && expired) clock.now = Date.parse(PASSKEY_EXPIRES_AT);
+      gates++;
       hit('confirmTransaction()');
       return watched(PASSKEY, 'confirmation', hit);
     },
@@ -246,10 +236,7 @@ async function drive(options: {
   if (given?.sent === 0) expect([where, error?.code, answers]).toEqual([where, gaveUp, []]);
 
   // Released once at most, and never while its signed form can still be submitted.
-  const byItself =
-    error instanceof BitcoinSubmitError
-      ? last === 'required' || (last === 'refused' && signing === 'keys')
-      : !!error && gates < 2;
+  const byItself = error instanceof BitcoinSubmitError ? last === 'required' : !!error && gates < 2;
   const expected = given && act !== 'end' ? true : byItself;
   expect([where, released]).toEqual([where, expected ? [prepareId] : []]);
   return { hits, answers, given, settledFirst };
@@ -260,11 +247,10 @@ function callbacks(signing: Signing, answers: Answer[]): string[] {
   const accepted = answers[answers.length - 1] === 'accepted';
   return [
     'confirm()',
-    ...['psbt', 'prepareId', 'txid', 'expiresAt'].map((name) => `prepared.prepare.${name}`),
-    'now()',
+    ...['psbt', 'prepareId', 'txid'].map((name) => `prepared.prepare.${name}`),
     'confirmTransaction()',
     'beforeSign()',
-    ...(signing === 'signer' ? ['signer.signPsbt', 'signPsbt()', 'confirmation.expiresAt'] : []),
+    ...(signing === 'signer' ? ['signer.signPsbt', 'signPsbt()'] : []),
     'confirmation.challengeId',
     'confirmation.response',
     'bitcoinSubmit()',
@@ -277,9 +263,9 @@ describe.each(['keys', 'signer'] as const)('a payment signed by the %s', (signin
   describe.each(ACTS)('is what every result says, with "%s"', (act) => {
     it.each(SCENARIOS)(
       'called by any callback or getter of the caller, when the submit %s',
-      async (_name, answers, expired) => {
+      async (_name, answers) => {
         for (let at = 1; ; at++) {
-          const run = await drive({ signing, answers, expired, act, at });
+          const run = await drive({ signing, answers, act, at });
           if (run.given) continue;
           // No further call or reading to do it in: this run was left alone, and shows that none was missed.
           expect(run.hits).toHaveLength(at - 1);
@@ -294,7 +280,7 @@ describe.each(['keys', 'signer'] as const)('a payment signed by the %s', (signin
       let given = 0;
       for (let ticks = 0; ; ticks++) {
         expect(ticks).toBeLessThan(500);
-        const run = await drive({ signing, answers: [], expired: false, act, ticks });
+        const run = await drive({ signing, answers: [], act, ticks });
         if (run.given) given++;
         if (run.settledFirst) break;
       }
@@ -310,7 +296,6 @@ describe('a prepared payment has one run', () => {
     const send = new BitcoinSend<WalletSubmitConfirmation>({
       api: wallet.api,
       keys: RING,
-      now: NOW,
       confirmTransaction: gate,
     });
     return { ...wallet, gate, send };

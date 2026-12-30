@@ -35,8 +35,9 @@ import { signerBitcoinPsbt } from '../signing/bitcoin-psbt';
 
 // The send of a device account: `BitcoinSend` with `account` and `signer` prepares by the id of the wallet, checks what
 // wallet-api chose against the account, can be ended while the device holds the request, and asks for the confirmation a
-// second time when the first one did not outlast the device.
+// second time when wallet-api refuses the first one.
 
+/** Long over: the device compares it with nothing. */
 const PASSKEY_EXPIRES_AT = '2026-11-28T00:01:00.000Z';
 const passkey = (challengeId: string): WalletTransactionConfirmation => ({
   challengeId,
@@ -67,6 +68,13 @@ const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 const refusal = (code: string) =>
   new ApiException(code.endsWith('Required') ? 403 : 400, 'x', code, undefined, false, undefined, 'No.');
 const INVALID = refusal('TransactionConfirmationInvalid');
+const { wallet: _wallet, ...PAYMENT } = SEND_PARAMS;
+/** The same payment from the keys of this device. */
+const KEYS_PARAMS = {
+  ...PAYMENT,
+  addresses: [0, 1].map((index) => RING.bitcoinAddress(0, index).address),
+  changeAddress: RING.bitcoinAddress(1, 0).address,
+};
 
 function setup(
   confirmation: (challengeId: string) => WalletSubmitConfirmation = passkey,
@@ -74,7 +82,6 @@ function setup(
 ) {
   const { prepare = prepareAnswer(), ...sendOptions } = options;
   const wallet = fakeWalletApi(prepare);
-  const clock = { now: NOW() };
   let challenges = 0;
   const gate = jest.fn(
     async (_payment: unknown): Promise<WalletSubmitConfirmation | undefined> =>
@@ -88,13 +95,12 @@ function setup(
     account: ACCOUNT,
     signer: { signPsbt },
     token: 'session',
-    now: () => clock.now,
     submitBackoffMs: () => 0,
     confirmTransaction: gate,
     ...sendOptions,
   });
   const run = () => send.send(SEND_PARAMS, confirm);
-  return { ...wallet, prepare, send, gate, signPsbt, confirm, clock, run };
+  return { ...wallet, prepare, send, gate, signPsbt, confirm, run };
 }
 
 const caught = (run: Promise<unknown>) => run.then(() => undefined).catch((error: unknown) => error);
@@ -102,7 +108,7 @@ const ENDED = { code: 'sign-check-refused' };
 const released = (context: ReturnType<typeof setup>) =>
   context.bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1]);
 
-describe.each(SESSIONS)('a device account of a %s session', (name, confirmation) => {
+describe.each(SESSIONS)('a device account of a %s session', (_name, confirmation) => {
   it('pays from its wallet: names the wallet, signs on the device, submits with the confirmation', async () => {
     const context = setup(confirmation);
     const result = await context.run();
@@ -217,28 +223,50 @@ describe.each(SESSIONS)('a device account of a %s session', (name, confirmation)
     expect(released(context)).toEqual([context.prepare.prepareId]);
   });
 
-  it('asks before the submit when the confirmation expired on the way, if it says when it does', async () => {
-    for (const [passed, expired] of [
-      [-1, false],
-      [0, true],
-      [60_000, true],
-    ] as const) {
-      const context = setup(confirmation);
-      context.gate.mockImplementationOnce(async () => {
-        context.clock.now = Date.parse(PASSKEY_EXPIRES_AT) + passed;
-        return confirmation('first');
-      });
-      const result = await context.run();
-      const again = expired && name !== 'e-mail';
-      expect(context.gate).toHaveBeenCalledTimes(again ? 2 : 1);
-      expect(context.signPsbt).toHaveBeenCalledTimes(1);
-      expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
-      expect(context.bitcoinSubmit.mock.calls[0][1]).toMatchObject({
-        transactionHex: result.signed.hex,
-        confirmation: { challengeId: again ? 'challenge-1' : 'first' },
-      });
-      expect(released(context)).toEqual([]);
+  it('sends the confirmation it got, whatever the clock of the device says: wallet-api decides', async () => {
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      for (const hours of [-12, 0, 12]) {
+        const context = setup(confirmation);
+        context.signPsbt.mockImplementationOnce(async (psbt) => {
+          clock.mockReturnValue(Date.parse(PASSKEY_EXPIRES_AT) + hours * 3_600_000);
+          return new KeyRingPsbtSigner(RING).signPsbt(psbt);
+        });
+        await expect(context.run()).resolves.toMatchObject({ txid: context.prepare.txid });
+        expect(context.gate).toHaveBeenCalledTimes(1);
+        expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
+        expect(context.bitcoinSubmit.mock.calls[0][1]).toMatchObject({ confirmation: { challengeId: 'challenge-1' } });
+      }
+    } finally {
+      clock.mockRestore();
     }
+  });
+
+  it('is confirmed once more also for the keys of this device, when wallet-api refuses the confirmation', async () => {
+    const context = setup(confirmation);
+    const send = new BitcoinSend<WalletSubmitConfirmation>({
+      api: context.api,
+      keys: RING,
+      confirmTransaction: context.gate,
+    });
+    context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
+    const { signed } = await send.send(KEYS_PARAMS, () => true);
+    expect(context.gate).toHaveBeenCalledTimes(2);
+    expect(context.bitcoinSubmit.mock.calls.map(([, request]) => request)).toMatchObject([
+      { transactionHex: signed.hex, confirmation: { challengeId: 'challenge-1' } },
+      { transactionHex: signed.hex, confirmation: { challengeId: 'challenge-2' } },
+    ]);
+    expect(released(context)).toEqual([]);
+
+    // Declined the second time: kept with its signature, until it is confirmed or given up.
+    const declined = new Error('declined');
+    context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
+    context.gate.mockResolvedValueOnce(confirmation('first')).mockRejectedValueOnce(declined);
+    const error = (await caught(send.send(KEYS_PARAMS, () => true))) as BitcoinConfirmationError;
+    expect(error).toBeInstanceOf(BitcoinConfirmationError);
+    expect(error).toMatchObject({ code: 'confirmation-failed', cause: declined });
+    expect(released(context)).toEqual([]);
+    await expect(send.confirmAndSubmit(error.prepared, error.signed)).resolves.toMatchObject({ txid: signed.txid });
   });
 });
 
@@ -356,23 +384,15 @@ describe('what a device account signs', () => {
     expect(context.bitcoinPrepare).not.toHaveBeenCalled();
   });
 
-  it('asks no device for a payment that expired or changed during the review or the confirmation', async () => {
-    const expired = setup();
-    expired.gate.mockImplementationOnce(async () => {
-      expired.clock.now = Date.parse(expired.prepare.expiresAt);
-      return passkey('first');
-    });
-    await expect(expired.run()).rejects.toMatchObject({ code: 'prepare-expired' });
-    const changed = setup();
-    changed.confirm.mockImplementationOnce(async (prepared) => {
+  it('asks no device for a payment that changed during the review', async () => {
+    const context = setup();
+    context.confirm.mockImplementationOnce(async (prepared) => {
       prepared.prepare = { ...prepared.prepare, txid: 'ab'.repeat(32) };
       return true;
     });
-    await expect(changed.run()).rejects.toMatchObject({ code: 'prepare-changed' });
-    for (const context of [expired, changed]) {
-      expect(context.signPsbt).not.toHaveBeenCalled();
-      expect(released(context)).toEqual([context.prepare.prepareId]);
-    }
+    await expect(context.run()).rejects.toMatchObject({ code: 'prepare-changed' });
+    expect(context.signPsbt).not.toHaveBeenCalled();
+    expect(released(context)).toEqual([context.prepare.prepareId]);
   });
 });
 
@@ -598,13 +618,9 @@ describe('a payment is the one that was asked for, whatever the caller changes w
 });
 
 describe('giving a payment up with cancel()', () => {
-  it.each([
-    ['answers', false],
-    ['answers', true],
-    ['throws', false],
-  ])(
-    'while the signer has it drops the signature: no confirmation, nothing sent (it %s later; confirmation expired: %s)',
-    async (late, expired) => {
+  it.each(['answers', 'throws'])(
+    'while the signer has it drops the signature: no confirmation, nothing sent (it %s later)',
+    async (late) => {
       const context = setup();
       const held = pending<string>();
       context.signPsbt.mockReturnValueOnce(held.promise);
@@ -612,7 +628,6 @@ describe('giving a payment up with cancel()', () => {
       await turn();
       expect(context.signPsbt).toHaveBeenCalledTimes(1);
       await context.send.cancel(context.prepare.prepareId);
-      if (expired) context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
       const failure = new Error('The connection was closed');
       if (late === 'answers') held.resolve(await new KeyRingPsbtSigner(RING).signPsbt(context.prepare.psbt));
       else held.reject(failure);
@@ -640,34 +655,24 @@ describe('giving a payment up with cancel()', () => {
     expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it.each([false, true])(
-    'sends or gives up, never both, whenever it is called (confirmation expired on the device: %s)',
-    async (expired) => {
-      let sent = 0;
-      for (let ticks = 0; sent < 3; ticks++) {
-        expect(ticks).toBeLessThan(500);
-        const context = setup(passkey, { beforeSign: async () => true });
-        if (expired) {
-          context.gate.mockImplementationOnce(async () => {
-            context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
-            return passkey('first');
-          });
-        }
-        const run = caught(context.run());
-        for (let i = 0; i < ticks; i++) await Promise.resolve();
-        // Before the payment is shown, the caller knows no `prepareId` to cancel.
-        const shown = context.confirm.mock.calls.length > 0;
-        const submitted = context.bitcoinSubmit.mock.calls.length > 0;
-        if (shown) await context.send.cancel(context.prepare.prepareId);
-        const error = await run;
-        if (submitted) sent++;
-        if (submitted || !shown) expect(error).toBeUndefined();
-        else expect(error).toMatchObject({ code: 'send-cancelled' });
-        expect(context.bitcoinSubmit).toHaveBeenCalledTimes(submitted || !shown ? 1 : 0);
-      }
-    },
-    60_000,
-  );
+  it('sends or gives up, never both, whenever it is called', async () => {
+    let sent = 0;
+    for (let ticks = 0; sent < 3; ticks++) {
+      expect(ticks).toBeLessThan(500);
+      const context = setup(passkey, { beforeSign: async () => true });
+      const run = caught(context.run());
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      // Before the payment is shown, the caller knows no `prepareId` to cancel.
+      const shown = context.confirm.mock.calls.length > 0;
+      const submitted = context.bitcoinSubmit.mock.calls.length > 0;
+      if (shown) await context.send.cancel(context.prepare.prepareId);
+      const error = await run;
+      if (submitted) sent++;
+      if (submitted || !shown) expect(error).toBeUndefined();
+      else expect(error).toMatchObject({ code: 'send-cancelled' });
+      expect(context.bitcoinSubmit).toHaveBeenCalledTimes(submitted || !shown ? 1 : 0);
+    }
+  }, 60_000);
 });
 
 describe('ending a send', () => {
@@ -720,29 +725,20 @@ describe('ending a send', () => {
     expect(context.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
-  it('sends nothing when the clock or the confirmation ends it after the signature', async () => {
-    const byClock = setup(passkey, {
-      now: () => {
-        // After the signature: whether the confirmation outlasted the device.
-        if (byClock.signPsbt.mock.calls.length) byClock.send.end();
-        return NOW();
-      },
-    });
-    const byGetter = setup((challengeId) => ({
+  it('sends nothing when the confirmation ends it after the signature', async () => {
+    const context = setup((challengeId) => ({
       ...passkey(challengeId),
-      get expiresAt() {
-        byGetter.send.end();
-        return PASSKEY_EXPIRES_AT;
+      get challengeId() {
+        context.send.end();
+        return challengeId;
       },
     }));
-    for (const context of [byClock, byGetter]) {
-      const error = await caught(context.run());
-      await turn();
-      expect(context.signPsbt).toHaveBeenCalledTimes(1);
-      expect(context.bitcoinSubmit).not.toHaveBeenCalled();
-      expect(error).toMatchObject(ENDED);
-      expect(released(context)).toEqual([context.prepare.prepareId]);
-    }
+    const error = await caught(context.run());
+    await turn();
+    expect(context.signPsbt).toHaveBeenCalledTimes(1);
+    expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+    expect(error).toMatchObject(ENDED);
+    expect(released(context)).toEqual([context.prepare.prepareId]);
   });
 
   it('leaves a payment whose submit has started to the answer of the submit', async () => {
@@ -768,61 +764,35 @@ describe('ending a send', () => {
     expect(released(other)).toEqual([]);
   });
 
-  it.each([false, true])(
-    'sends or ends, never both, whenever it is called (confirmation expired on the device: %s)',
-    async (expired) => {
-      const outcomes = new Set<string>();
-      for (let ticks = 0, sent = 0; sent < 3; ticks++) {
-        expect(ticks).toBeLessThan(500);
-        const context = setup(passkey, { beforeSign: async () => true });
-        if (expired) {
-          context.gate.mockImplementationOnce(async () => {
-            context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
-            return passkey('first');
-          });
-        }
-        const run = caught(context.run());
-        for (let i = 0; i < ticks; i++) await Promise.resolve();
-        const submitted = context.bitcoinSubmit.mock.calls.length > 0;
-        context.send.end();
-        const error = await run;
-        await turn();
-        if (error === undefined) {
-          sent++;
-          outcomes.add('sent');
-          expect(submitted).toBe(true);
-          expect(released(context)).toEqual([]);
-        } else {
-          expect(error).toMatchObject(ENDED);
-          expect(context.bitcoinSubmit).not.toHaveBeenCalled();
-          const signed = context.gate.mock.calls.length > 1;
-          outcomes.add(signed ? 'ended signed' : 'ended');
-          expect([...new Set(released(context))]).toEqual(signed ? [] : [context.prepare.prepareId]);
-        }
+  it('sends or ends, never both, whenever it is called', async () => {
+    const outcomes = new Set<string>();
+    for (let ticks = 0, sent = 0; sent < 3; ticks++) {
+      expect(ticks).toBeLessThan(500);
+      const context = setup(passkey, { beforeSign: async () => true });
+      const run = caught(context.run());
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      const submitted = context.bitcoinSubmit.mock.calls.length > 0;
+      context.send.end();
+      const error = await run;
+      await turn();
+      if (error === undefined) {
+        sent++;
+        outcomes.add('sent');
+        expect(submitted).toBe(true);
+        expect(released(context)).toEqual([]);
+      } else {
+        expect(error).toMatchObject(ENDED);
+        expect(context.bitcoinSubmit).not.toHaveBeenCalled();
+        outcomes.add('ended');
+        expect([...new Set(released(context))]).toEqual([context.prepare.prepareId]);
       }
-      expect([...outcomes].sort()).toEqual(expired ? ['ended', 'ended signed', 'sent'] : ['ended', 'sent']);
-    },
-    60_000,
-  );
+    }
+    expect([...outcomes].sort()).toEqual(['ended', 'sent']);
+  }, 60_000);
 });
 
 describe('the second confirmation', () => {
-  it('is asked by the clock of the device when the caller names none', async () => {
-    const clock = jest.spyOn(Date, 'now').mockReturnValue(NOW());
-    try {
-      const context = setup(passkey, { now: undefined });
-      context.gate.mockImplementationOnce(async () => {
-        clock.mockReturnValue(Date.parse(PASSKEY_EXPIRES_AT));
-        return passkey('first');
-      });
-      await context.run();
-      expect(context.gate).toHaveBeenCalledTimes(2);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it.each(['expired', 'refused'])('is for the payment that was signed, whatever the check kept (%s)', async (why) => {
+  it('is for the payment that was signed, whatever the check kept', async () => {
     let kept!: PreparedBitcoinAccountSend;
     const beforeSign = jest.fn(async (payment: PreparedBitcoinAccountSend) => {
       kept = payment;
@@ -832,10 +802,9 @@ describe('the second confirmation', () => {
     context.signPsbt.mockImplementationOnce(async (psbt) => {
       // While the device signs, the caller changes the object its check was given.
       Object.assign(kept, { blockchain: 'Bitcoin', prepare: { ...kept.prepare, prepareId: 'another' } });
-      if (why === 'expired') context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
       return new KeyRingPsbtSigner(RING).signPsbt(psbt);
     });
-    if (why === 'refused') context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
+    context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
     const { prepareId, txid } = context.prepare;
     const error = await caught(context.run());
     const asked = { blockchain: 'BitcoinRegtest', prepareId, txid };
@@ -963,22 +932,19 @@ describe('the second confirmation', () => {
     const context = setup();
     context.bitcoinSubmit.mockRejectedValueOnce(INVALID);
     context.gate.mockResolvedValueOnce(passkey('first')).mockRejectedValueOnce(declined);
-    expect(await caught(context.run())).toMatchObject({
+    const error = (await caught(context.run())) as BitcoinConfirmationError;
+    expect(error).toMatchObject({
       code: 'confirmation-failed',
       message: 'The signed payment was not confirmed again: wallet-api refused its submit',
     });
-    const expired = setup();
-    expired.gate
-      .mockImplementationOnce(async () => {
-        expired.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
-        return passkey('first');
-      })
-      .mockRejectedValueOnce(declined);
-    expect(await caught(expired.run())).toMatchObject({
+    // An instance that never submitted it.
+    const fresh = setup();
+    fresh.gate.mockRejectedValueOnce(declined);
+    expect(await caught(fresh.send.confirmAndSubmit(error.prepared, error.signed))).toMatchObject({
       code: 'confirmation-failed',
       message: 'The signed payment was not confirmed again: nothing was sent',
     });
-    expect(expired.bitcoinSubmit).not.toHaveBeenCalled();
+    expect(fresh.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
   it('counts a payment the review itself submitted: a decline releases nothing and does not deny it', async () => {
@@ -1092,26 +1058,5 @@ describe('the second confirmation', () => {
       ['BitcoinRegtest', { prepareId: context.prepare.prepareId, transactionHex: signed.hex }, 'session'],
     ]);
     expect(result.signed.hex).toBe(signed.hex);
-  });
-
-  it('is never asked for a payment the keys of this device sign, also with an expired confirmation', async () => {
-    const context = setup();
-    context.gate.mockImplementation(async () => {
-      context.clock.now = Date.parse(PASSKEY_EXPIRES_AT);
-      return passkey('only');
-    });
-    const send = new BitcoinSend<WalletSubmitConfirmation>({
-      api: context.api,
-      keys: RING,
-      now: () => context.clock.now,
-      confirmTransaction: context.gate,
-    });
-    const { wallet: _wallet, ...payment } = SEND_PARAMS;
-    const addresses = [0, 1].map((index) => RING.bitcoinAddress(0, index).address);
-    const params = { ...payment, addresses, changeAddress: RING.bitcoinAddress(1, 0).address };
-    await expect(send.send(params, () => true)).resolves.toMatchObject({ txid: context.prepare.txid });
-    expect(context.gate).toHaveBeenCalledTimes(1);
-    expect(context.bitcoinSubmit).toHaveBeenCalledTimes(1);
-    expect(context.bitcoinSubmit.mock.calls[0][1]).toMatchObject({ confirmation: { challengeId: 'only' } });
   });
 });

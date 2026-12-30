@@ -33,20 +33,20 @@ export type Names<T> = Readonly<Record<KeysOf<T>, true>>;
 /** Either form of a payment; who signs decides which part of it counts. */
 type EitherSendParams = BitcoinSendParams & BitcoinAccountSendParams;
 
-const OPTIONS: Names<BitcoinSendOptions<WalletSubmitConfirmation>> = {
+/** Without `now`, which nothing reads. */
+const OPTIONS: Omit<Names<BitcoinSendOptions<WalletSubmitConfirmation>>, 'now'> = {
   api: true,
   token: true,
   scan: true,
   submitAttempts: true,
   submitBackoffMs: true,
-  now: true,
   confirmTransaction: true,
   keys: true,
   account: true,
   signer: true,
   beforeSign: true,
 };
-const OPTION_FUNCTIONS = ['submitBackoffMs', 'now', 'confirmTransaction', 'beforeSign'] as const;
+const OPTION_FUNCTIONS = ['submitBackoffMs', 'confirmTransaction', 'beforeSign'] as const;
 
 const PARAMS: Names<BitcoinSendParams | BitcoinAccountSendParams> = {
   addresses: true,
@@ -67,7 +67,7 @@ const PARAMS: Names<BitcoinSendParams | BitcoinAccountSendParams> = {
 const SALE: Names<WalletBitcoinSale> = { currency: true, amount: true, payoutAccount: true };
 const SWAP: Names<WalletPaymentSwap> = { orderUid: true, targetAssetId: true, targetAmount: true };
 
-/** Without `expiresAt`, which is for this device alone. */
+/** Without `expiresAt`, which wallet-api does not take back. */
 const CONFIRMATION: Omit<Names<WalletSubmitConfirmation>, 'expiresAt'> = {
   challengeId: true,
   response: true,

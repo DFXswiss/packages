@@ -12,7 +12,7 @@ import type { MultisigSendOptions, MultisigSigner, MultisigSignProgress, Prepare
 import { KeyRing } from '../derivation/keyring';
 import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../derivation/v1';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
-import { GATE, NOW, ring } from './hardware/fixtures';
+import { GATE, ring } from './hardware/fixtures';
 import {
   DESCRIPTOR,
   DEVICE_A,
@@ -77,7 +77,6 @@ function setup(options: Options = {}, prepare: WalletUltraPrepare = PREPARE) {
     token: 'token',
     bitcoinNetwork: 'regtest',
     gate: GATE,
-    now: NOW,
     submitBackoffMs: () => 0,
     ...options,
   });
@@ -405,21 +404,34 @@ describe('a signer that gives no signature', () => {
 });
 
 describe('the prepared payment is checked again before every signer', () => {
-  it.each([0, 1])('expired before signer %i', async (at) => {
-    let now = NOW();
-    const { pay, signers, released, a, b } = setup({ now: () => now });
-    const next = signers.getMockImplementation() as (asked: MultisigSignProgress) => MultisigSigner;
-    signers.mockImplementation((asked) => {
-      if (asked.signatures === at) now = Date.parse(PREPARE.expiresAt);
-      return next(asked);
-    });
-    expect((await pay()).error).toMatchObject({ code: 'prepare-expired' });
-    expect([a, b][at].signPsbt).not.toHaveBeenCalled();
-    expect(released()).toEqual(at === 0 ? [ID] : []);
+  it('and signed however long it waited, whatever the clock of the device says', async () => {
+    const clock = jest.spyOn(Date, 'now');
+    const now = jest.fn();
+    try {
+      for (const expiresAt of [undefined, '2000-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']) {
+        for (const hours of [-12, 12, 2_000]) {
+          const gate = jest.fn(async () => PASSKEY());
+          const prepare = { ...PREPARE, expiresAt } as WalletUltraPrepare;
+          const { pay, signers, released, ultraSubmit } = setup({ now, confirmTransaction: gate }, prepare);
+          const next = signers.getMockImplementation() as (asked: MultisigSignProgress) => MultisigSigner;
+          signers.mockImplementation((asked) => {
+            clock.mockReturnValue(Date.parse(PREPARE.expiresAt) + hours * 3_600_000);
+            return next(asked);
+          });
+          expect((await pay()).value).toMatchObject({ txid });
+          expect(gate).toHaveBeenCalledTimes(1);
+          expect(ultraSubmit).toHaveBeenCalledTimes(1);
+          expect(released()).toEqual([]);
+        }
+      }
+      expect(now).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each([0, 1])('changed before signer %i', async (at) => {
-    for (const change of [{ psbt: 'x' }, { psbt: undefined }, { preparedId: 'x' }, { txid: 'x' }, { expiresAt: 'x' }]) {
+    for (const change of [{ psbt: 'x' }, { psbt: undefined }, { preparedId: 'x' }, { txid: 'x' }]) {
       let shown: PreparedMultisigSend | undefined;
       let turns = 0;
       const beforeSign = () => {
@@ -472,17 +484,6 @@ describe('combine', () => {
       expect(ultraCombine).toHaveBeenCalledTimes(calls);
       expect(released()).toEqual([]);
     }
-  });
-
-  it('is not repeated once the payment expires', async () => {
-    let now = NOW();
-    const { pay, ultraCombine } = setup({ now: () => now });
-    ultraCombine.mockImplementation(async () => {
-      now = Date.parse(PREPARE.expiresAt);
-      throw LOST();
-    });
-    expect((await pay()).error).toMatchObject({ statusCode: 0 });
-    expect(ultraCombine).toHaveBeenCalledTimes(1);
   });
 
   it('answers the prepared transaction with the signatures counted here, or ends the send', async () => {
@@ -589,26 +590,6 @@ describe('the second confirmation', () => {
       expect(released()).toEqual([]);
     },
   );
-
-  it('is asked for when the first one expired while the devices signed, and only then', async () => {
-    for (const [confirmation, late, gates] of [
-      [PASSKEY, true, 2],
-      [PASSKEY, false, 1],
-      [EMAIL, true, 1],
-    ] as const) {
-      let now = NOW();
-      const gate = jest.fn(async () => confirmation());
-      const { pay, b, ultraSubmit } = setup({ confirmTransaction: gate, now: () => now });
-      const sign = b.signPsbt.getMockImplementation() as typeof b.signPsbt;
-      b.signPsbt.mockImplementation(async (...args) => {
-        if (late) now = Date.parse(EXPIRY);
-        return sign(...args);
-      });
-      expect((await pay()).value).toMatchObject({ txid });
-      expect(gate).toHaveBeenCalledTimes(gates);
-      expect(ultraSubmit).toHaveBeenCalledTimes(1);
-    }
-  });
 
   it('that is declined keeps the signed payment: it is confirmed again, or given up', async () => {
     const gate = jest.fn().mockResolvedValueOnce(PASSKEY()).mockRejectedValue(DECLINED);

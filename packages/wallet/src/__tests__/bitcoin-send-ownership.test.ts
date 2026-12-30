@@ -152,7 +152,7 @@ describe.each(['keys', 'signer'] as const)('A. a call with the %s, stopped by a 
   const speed = (watch: Watch) => watch({ feeRateSatPerVb: 10, maxFee: 10_000, addresses: OWN }, 'options');
   const ofPayment = ['prepared.blockchain', 'prepared.prepare', 'prepare.prepareId', 'prepare.psbt', 'prepare.txid'];
   const none: Gate = async () => undefined;
-  const submitting = [...ofPayment, 'prepare.expiresAt', 'signed.hex', 'signed.txid', 'api.bitcoinSubmit'];
+  const submitting = [...ofPayment, 'signed.hex', 'signed.txid', 'api.bitcoinSubmit'];
   const submit = (outcomeUnknown: boolean): Method => ({
     given: true,
     resumes: outcomeUnknown,
@@ -546,7 +546,7 @@ describe('giving a payment up while wallet-api does not confirm it', () => {
   const NOT_CONFIRMED = {
     code: 'send-cancelled',
     message:
-      'The payment was cancelled here: nothing was sent. wallet-api has not confirmed its release: its coins come free with another cancel() or when the prepared payment expires',
+      'The payment was cancelled here: nothing was sent. wallet-api has not confirmed its release: its coins can stay reserved until another cancel() or a later payment',
   };
   const RELEASED = { code: 'send-cancelled', message: 'The payment was released: nothing was sent' };
   const busy = new ApiException(503, 'x', 'SpendLockBusy', undefined, true, undefined, 'Busy.');

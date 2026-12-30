@@ -263,9 +263,10 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
-  // 410 on every submit (a payment, a cancellation, a speed-up) also when an input is an unconfirmed output of a
-  // version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
-  // block, or it was replaced): nothing was sent, start a new payment.
+  // 410: this prepared payment (a payment, a cancellation, a speed-up) can no longer be sent, prepare a new one. It was
+  // released, or an input is an unconfirmed output of a version of a payment that is out of date (a newer speed-up or
+  // cancellation of it is queued, broadcast or in a block, or it was replaced). Never because time passed; an older
+  // wallet-api also answers it once 10 minutes (DFX Ultra: 60) are over.
   | 'PrepareExpired'
   // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
   | 'PrepareAlreadySubmitted'
@@ -2219,8 +2220,13 @@ export interface WalletBitcoinPrepareOutput {
 }
 
 export interface WalletBitcoinPrepare {
-  /** UUID; valid for 10 minutes. */
+  /** UUID; it can be submitted until wallet-api answers that the payment can no longer be sent (`PrepareExpired`). */
   prepareId: string;
+  /**
+   * @deprecated Without meaning: a prepared payment has no time limit, and wallet-api alone says when it can no longer
+   * be sent. Never compare it with the clock of a device. It is still sent for released apps, as a date in the far
+   * future; an older wallet-api names 10 minutes after the prepare.
+   */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** Unsigned PSBT v0, base64; every input has `witnessUtxo`, no BIP-32 paths. */
@@ -2359,8 +2365,9 @@ export interface WalletTransactionConfirmation {
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
   /**
-   * `expiresAt` of the `confirm/begin` answer, for the device alone: `BitcoinSend` of `@dfx.swiss/wallet` asks for a new
-   * confirmation once it has passed and does not send it. No part of the request; wallet-api ignores it.
+   * `expiresAt` of the `confirm/begin` answer, for information alone: `BitcoinSend` of `@dfx.swiss/wallet` neither
+   * compares it with a clock nor sends it; whether a confirmation still counts is wallet-api's answer to the submit
+   * (`TransactionConfirmationInvalid`). No part of the request; wallet-api ignores it.
    */
   expiresAt?: string;
 }
@@ -3425,7 +3432,10 @@ export interface WalletUltraPrepare {
   psbt: string;
   /** The txid the signed transaction will have. */
   txid: string;
-  /** 60 minutes after the prepare by default: two signers take their time. */
+  /**
+   * @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}: two signers take the time they need. An
+   * older wallet-api names 60 minutes after the prepare.
+   */
   expiresAt: string;
   destination: string;
   /** Sats reaching the destination. */

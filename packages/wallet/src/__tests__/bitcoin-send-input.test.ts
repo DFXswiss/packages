@@ -4,7 +4,6 @@ import { BitcoinSend, KeyRingPsbtSigner } from '../index';
 import {
   ACCOUNT,
   DEVICE_WALLET,
-  NOW,
   RING,
   SEND_PARAMS,
   fakeWalletApi,
@@ -86,7 +85,6 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
   describe('with an instance of a class as its options', () => {
     class Options {
       readonly asked: string[] = [];
-      readonly now = NOW;
       constructor(
         readonly api: WalletApi,
         readonly refuses: 'gate' | 'check' | 'nothing',
@@ -140,28 +138,20 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       wallet.bitcoinSubmit.mockRejectedValueOnce(network);
       class Own extends Both {
         readonly calls: string[] = [];
-        readonly clock = NOW();
         submitBackoffMs(attempt: number) {
           this.calls.push(`backoff ${attempt}`);
           return 0;
         }
       }
       const options = new Own(wallet.api, 'nothing');
-      // A field of the base class, so it cannot be a method of this one.
-      Object.defineProperty(options, 'now', {
-        value(this: Own) {
-          this.calls.push('now');
-          return this.clock;
-        },
-      });
       await pay(sendWith(options), params);
       expect(options.asked).toEqual(['gate', 'check']);
-      expect(options.calls).toEqual(expect.arrayContaining(['now', 'backoff 0']));
+      expect(options.calls).toEqual(['backoff 0']);
     });
   });
 
   describe.each(FORMS)('with %s', (_form, make) => {
-    const OPTIONS = { ...by, now: NOW, submitBackoffMs: () => 0 };
+    const OPTIONS = { ...by, submitBackoffMs: () => 0 };
     const setup = (name: string, value: unknown, base: Values = OPTIONS) => {
       const wallet = walletApi();
       return { ...wallet, send: sendWith(make({ api: wallet.api, ...without(base, name) }, name, value)) };
@@ -234,10 +224,10 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       check.expectNothingSent();
     });
 
-    it('uses its clock, its token and its rules for another attempt', async () => {
-      const expired = setup('now', () => Date.parse(prepareAnswer().expiresAt));
-      expect(await caught(pay(expired.send, params))).toMatchObject({ code: 'prepare-expired' });
-      expired.expectNothingSent();
+    it('uses its token and its rules for another attempt, and never its clock', async () => {
+      const now = jest.fn();
+      await pay(setup('now', now).send, params);
+      expect(now).not.toHaveBeenCalled();
       const token = setup('token', 'session');
       await pay(token.send, params);
       expect(token.bitcoinSubmit.mock.calls[0]).toHaveProperty('2', 'session');
@@ -275,7 +265,6 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       scan: 100,
       submitAttempts: 1,
       submitBackoffMs: () => 0,
-      now: NOW,
       confirmTransaction: async () => PASSKEY,
       beforeSign: async () => true,
       ...by,
@@ -288,7 +277,7 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
   it('is confirmed again and submitted from any kind of object', async () => {
     const wallet = walletApi();
     const confirmation = instance({ ...PASSKEY, expiresAt: '2026-11-28T00:05:00.000Z' });
-    const send = sendWith({ api: wallet.api, ...by, now: NOW, confirmTransaction: async () => confirmation.object });
+    const send = sendWith({ api: wallet.api, ...by, confirmTransaction: async () => confirmation.object });
     const { prepared, signed } = await pay(send, params);
     wallet.bitcoinSubmit.mockClear();
     const prepare = instance({ ...prepared.prepare }).object;
@@ -309,11 +298,11 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
 it.each([undefined, null])('pays from the addresses of the keys when `wallet` is %p', async (none) => {
   const { by, params } = SIGNING.keys;
   const wallet = walletApi();
-  const send = sendWith({ api: wallet.api, ...by, now: NOW });
+  const send = sendWith({ api: wallet.api, ...by });
   await expect(pay(send, { ...params, wallet: none })).resolves.toMatchObject({ txid: wallet.prepare.txid });
   expect(wallet.bitcoinPrepare.mock.calls[0][1]).toMatchObject({ addresses: OWN, changeAddress: CHANGE });
   // For a signer that is a payment without its wallet.
-  const signer = sendWith({ api: wallet.api, ...SIGNING.signer.by, now: NOW });
+  const signer = sendWith({ api: wallet.api, ...SIGNING.signer.by });
   expect(await caught(pay(signer, { ...SEND_PARAMS, wallet: none }))).toMatchObject({ code: 'invalid-options' });
 });
 
@@ -341,7 +330,7 @@ it('takes the account of a signer once: a later answer of it changes no check', 
     bitcoinAccount,
     bitcoinAddress: (chain: 0 | 1, index: number) => RING.bitcoinAddress(chain, index + 1),
   };
-  const send = sendWith({ api: wallet.api, account, signer: new KeyRingPsbtSigner(RING), now: NOW });
+  const send = sendWith({ api: wallet.api, account, signer: new KeyRingPsbtSigner(RING) });
   await expect(pay(send, SEND_PARAMS)).resolves.toMatchObject({ txid: wallet.prepare.txid });
   expect(send.blockchain).toBe('BitcoinRegtest');
   expect(bitcoinAccount).toHaveBeenCalledTimes(1);
