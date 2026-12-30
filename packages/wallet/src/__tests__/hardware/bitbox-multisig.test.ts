@@ -347,35 +347,36 @@ describe('BitBox02MultisigSigner', () => {
     ['the key for signPsbt', 'btcXpub'],
     ['the signature', 'btcSignPSBT'],
   ];
-  it.each(
-    STEPS.flatMap(([waiting], i) => (['end', 'cancel'] as const).map((act) => [act, waiting, i + 1] as const)),
-  )('gets no further request after the %s of a send that waits for %s', async (act, _waiting, at) => {
-    const prepare = multisigPrepare({ wallet: OTHER_ACCOUNT });
-    const row = { ...VIEW.addresses[3], address: OTHER_ACCOUNT.address(1, 0).address };
-    const view = { ...VIEW, descriptor: OTHER_ACCOUNT.descriptor, addresses: [row] };
-    const fake = fakeBitBox();
-    const bitbox = await connected(fake);
-    const { log, answer } = holding(fake, at);
-    const { api, bitcoinCancelPrepare, ultraCombine } = fakeUltraApi(prepare);
-    const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
-    const paying = expect(
-      send.send(
-        { ...PARAMS, wallet: view },
-        () => true,
-        () => bitbox,
-      ),
-    ).rejects.toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
-    while (log.length < at) await turn();
-    if (act === 'end') send.end();
-    else await send.cancel(prepare.preparedId);
-    await paying;
-    // Released while the device still has not answered.
-    await settle();
-    expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
-    answer();
-    await settle();
-    expect(log).toEqual(STEPS.slice(0, at).map(([, request]) => request));
-    expect(ultraCombine).not.toHaveBeenCalled();
+  const WAITING = STEPS.map(([waiting], i) => [waiting, i + 1] as const);
+  describe.each(['end', 'cancel'] as const)('after the %s of a send', (act) => {
+    it.each(WAITING)('gets no further request when it waits for %s', async (_waiting, at) => {
+      const prepare = multisigPrepare({ wallet: OTHER_ACCOUNT });
+      const row = { ...VIEW.addresses[3], address: OTHER_ACCOUNT.address(1, 0).address };
+      const view = { ...VIEW, descriptor: OTHER_ACCOUNT.descriptor, addresses: [row] };
+      const fake = fakeBitBox();
+      const bitbox = await connected(fake);
+      const { log, answer } = holding(fake, at);
+      const { api, bitcoinCancelPrepare, ultraCombine } = fakeUltraApi(prepare);
+      const send = new MultisigSend({ api, bitcoinNetwork: 'regtest', gate: GATE, now: NOW });
+      const paying = expect(
+        send.send(
+          { ...PARAMS, wallet: view },
+          () => true,
+          () => bitbox,
+        ),
+      ).rejects.toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
+      while (log.length < at) await turn();
+      if (act === 'end') send.end();
+      else await send.cancel(prepare.preparedId);
+      await paying;
+      // Released while the device still has not answered.
+      await settle();
+      expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
+      answer();
+      await settle();
+      expect(log).toEqual(STEPS.slice(0, at).map(([, request]) => request));
+      expect(ultraCombine).not.toHaveBeenCalled();
+    });
   });
 
   // Without a send the connection is what ends: a lock disconnects the device.
