@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.38](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.37...@dfx.swiss/wallet@2.0.0-beta.38) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** refuse payments to the savings contracts and complete the texts of the contract calls ([8250163](https://github.com/DFXswiss/packages/commit/825016320a6d3cd0e2d6091b495e75127d1c0910))
+
 # [2.0.0-beta.37](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.36...@dfx.swiss/wallet@2.0.0-beta.37) (2026-12-30)
 
 ### Bug Fixes
