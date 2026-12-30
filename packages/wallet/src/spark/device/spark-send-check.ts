@@ -99,7 +99,10 @@ export type SparkSendMismatch =
   | 'payment-hash'
   /** A prepared send without a package names no leaf swap the user could confirm: no value in whole sats above zero. */
   | 'swap'
-  /** wallet-api answered with another send than the one the device works on (a renewal, a read, a confirmation). */
+  /**
+   * wallet-api answered with another send than the one the device works on (a renewal, a read, a confirmation), or than
+   * the one it posted (a create).
+   */
   | 'send'
   /** The destination the send stores is not the destination the device shows. */
   | 'destination';

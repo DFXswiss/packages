@@ -158,11 +158,9 @@ describe('SparkDeviceSession.send: wallet-api limits the requests of an account 
     expect(api.sparkCreateSend.mock.calls[0][0]).toMatchObject({ clientRequestId: error.clientRequestId });
 
     // A minute later the same intent goes through with the same id.
-    api.sparkCreateSend.mockResolvedValue(row('published'));
-    const again = await session.send(
-      { destination: RECEIVER.address, amountSats: 1000, clientRequestId: error.clientRequestId },
-      () => true,
-    );
+    const { clientRequestId } = error;
+    api.sparkCreateSend.mockResolvedValue({ ...row('published'), clientRequestId });
+    const again = await session.send({ destination: RECEIVER.address, amountSats: 1000, clientRequestId }, () => true);
     expect(again.outcome).toBe('published');
     expect(api.sparkCreateSend.mock.calls[1][0]).toMatchObject({ clientRequestId: error.clientRequestId });
   });

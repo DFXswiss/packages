@@ -242,6 +242,21 @@ function failureOf(error: unknown): SparkWalletFailure {
   };
 }
 
+/** One send of this screen, from `send` until its call of the session ends. */
+interface SendRun {
+  /** The user cancelled it before their yes: its call only closes it now, and nothing of it reaches the state. */
+  cancelled: boolean;
+  /** The user said yes in it: from then on a cancel has no effect. */
+  yes: boolean;
+  /** Answers the confirmation the session waits for, while the send is `confirming`. */
+  decide?: (decision: SparkWalletSendDecision) => void;
+  /** The approval of the send that is `confirming`: its `approve()` is called in the confirming click. */
+  approval?: WalletPaymentApproval;
+}
+
+/** The stages in which `cancelSend` cancels a send: before the user's yes. */
+const CANCELLABLE: readonly string[] = ['checking', 'preparing', 'confirming'];
+
 type Settled<T> = { value: T } | { error: unknown };
 
 function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
@@ -265,10 +280,8 @@ export class SparkWalletStore {
   private refreshRun = 0;
   private receiveRun = 0;
   private destinationRun = 0;
-  /** Answers the confirmation the session waits for, while a send is `confirming`. */
-  private decide?: (decision: SparkWalletSendDecision) => void;
-  /** The approval of the send that is `confirming`: its `approve()` is called in the confirming click. */
-  private approval?: WalletPaymentApproval;
+  /** The send the state shows, while its call of the session runs; a cancelled one is no longer it. */
+  private run?: SendRun;
   private readonly now: () => number;
 
   constructor(private readonly options: SparkWalletStoreOptions) {
@@ -325,16 +338,24 @@ export class SparkWalletStore {
 
   /**
    * Stops everything of this screen: the session listener, the periodic refresh, and a send that waits for the user,
-   * which is declined (nothing is signed for a screen that is gone). The session itself belongs to the app and keeps
-   * running. Results that arrive later change nothing.
+   * which is declined (nothing is signed for a screen that is gone). A send the user has not said yes to yet
+   * (`checking`, `preparing`, `confirming`) is cancelled as by `cancelSend`: the session closes it once it is
+   * prepared. A send after the yes is left to the session, which follows it. The session itself belongs to the app
+   * and keeps running. Results that arrive later change nothing.
    */
   dispose(): void {
+    if (this.run && !this.run.yes) this.run.cancelled = true;
+    this.answer(false);
+    // The cancelled send is detached as by `cancelSend`, so a store started again is free for the next payment.
+    if (this.run?.cancelled) {
+      this.run = undefined;
+      this.set({ sending: { stage: 'idle' } });
+    }
     this.active = false;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
-    this.answer(false);
   }
 
   private pageSize(): number {
@@ -631,12 +652,37 @@ export class SparkWalletStore {
    * (nothing asynchronous runs before `navigator.credentials.get`), which Safari requires.
    */
   readonly confirmSend = (): void => {
-    if (this.decide) this.approval?.approve();
+    const run = this.run;
+    if (run?.decide) {
+      // From the yes on a cancel has no effect.
+      run.yes = true;
+      run.approval?.approve();
+    }
     this.answer(true);
   };
 
-  /** The user declines while `confirming`; nothing is signed and the send is closed. */
+  /**
+   * The user declines while `confirming`; nothing is signed and the send is closed. The state stays on the send until
+   * the session closed it (`failed` with `spark-send-declined`); `cancelSend` frees the screen at once instead.
+   */
   readonly declineSend = (): void => this.answer(false);
+
+  /**
+   * The user cancels the send before their yes: while `checking`, `preparing` or `confirming`. `sending` is `idle` at
+   * once and the screen is free for the next payment; the confirm step is never shown or answered `true` for it,
+   * nothing is confirmed or signed, and the session closes the send as `user-declined` as soon as wallet-api has
+   * prepared it (README "Cancel before the yes"). Its end does not reach `sending`; `sends` is read again then. From
+   * the user's yes (`confirmSend`) on, and in every other stage, it does nothing: a send that is signed or may be signed
+   * is only followed.
+   */
+  readonly cancelSend = (): void => {
+    const run = this.run;
+    if (!run || run.yes || !CANCELLABLE.includes(this.state.sending.stage)) return;
+    run.cancelled = true;
+    this.answer(false);
+    this.run = undefined;
+    this.set({ sending: { stage: 'idle' } });
+  };
 
   /** The user asks for a current package while `confirming`; the new one is shown and confirmed again. */
   readonly renewSend = (): void => this.answer('renew');
@@ -675,16 +721,18 @@ export class SparkWalletStore {
     if (!session) return this.set({ sending: { stage: 'failed', request, code: NO_SESSION } });
     let clientRequestId = request.clientRequestId;
     let sendId: string | undefined;
+    const run: SendRun = { cancelled: false, yes: false };
+    this.run = run;
     this.set({ sending: { stage: 'checking', request, ...(clientRequestId ? { clientRequestId } : {}) } });
     const outcome = await settle(
       session.send(
         request,
         (prepared, approval) =>
           new Promise<SparkWalletSendDecision>((resolve) => {
-            // A screen that is gone confirms nothing.
-            if (!this.active) return resolve(false);
-            this.decide = resolve;
-            this.approval = approval;
+            // A screen that is gone, and a send the user cancelled, confirm nothing.
+            if (!this.active || run.cancelled) return resolve(false);
+            run.decide = resolve;
+            run.approval = approval;
             this.set({
               sending: {
                 stage: 'confirming',
@@ -700,16 +748,23 @@ export class SparkWalletStore {
           onProgress: (progress) => {
             clientRequestId = progress.clientRequestId;
             sendId = progress.sendId ?? sendId;
-            if (progress.stage === 'confirming') return;
+            if (progress.stage === 'confirming' || run.cancelled) return;
             this.set({
               sending: { stage: STAGES[progress.stage], request, clientRequestId, ...(sendId ? { sendId } : {}) },
             });
           },
+          cancelled: () => run.cancelled,
         },
       ),
     );
-    this.decide = undefined;
-    this.approval = undefined;
+    run.decide = undefined;
+    run.approval = undefined;
+    // A cancelled send was closed in the background: the screen moved on, only the list of sends is read again.
+    if (run.cancelled) {
+      void this.refresh();
+      return;
+    }
+    this.run = undefined;
     const known = { request, ...(clientRequestId ? { clientRequestId } : {}) };
     this.set({
       sending:
@@ -721,9 +776,12 @@ export class SparkWalletStore {
   }
 
   private answer(decision: SparkWalletSendDecision): void {
-    const decide = this.decide;
-    this.decide = undefined;
-    this.approval = undefined;
+    const run = this.run;
+    const decide = run?.decide;
+    if (run) {
+      run.decide = undefined;
+      run.approval = undefined;
+    }
     decide?.(decision);
   }
 

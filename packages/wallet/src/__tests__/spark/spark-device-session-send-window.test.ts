@@ -19,7 +19,7 @@ import type { ConfirmableSparkSend, SparkTransactionConfirmer } from '../../spar
 import { createDefaultKeyValueStore } from '../../util/kv-store';
 import type { KeyValueStore } from '../../util/kv-store';
 import { BOLT11_DONATION } from './bolt11-vectors';
-import { katKeys, transferLeaf } from './fake-signers';
+import { apiError, katKeys, transferLeaf } from './fake-signers';
 import {
   flush,
   otherKeys,
@@ -218,8 +218,11 @@ describe('the passkey confirmation of a send is bound to the destination the dev
     const harness = await startSession({ session: { confirmTransaction: gate as SparkTransactionConfirmer } });
     const last = RECEIVER.address.slice(-1);
     const other = `${RECEIVER.address.slice(0, -1)}${last === 'q' ? 'p' : 'q'}`;
-    const row = { ...preparedSend(SEND_1, [transferLeaf('leaf-p')]), destination: other };
-    harness.api.sparkCreateSend.mockResolvedValueOnce(row);
+    const row = preparedSend(SEND_1, [transferLeaf('leaf-p')]);
+    // The create names what was posted; the send is read with another destination once it is prepared.
+    const created = { ...row, status: 'requested', package: null, signContext: null };
+    harness.api.sparkCreateSend.mockResolvedValueOnce(created);
+    harness.api.sparkSend.mockResolvedValue({ ...row, destination: other });
     const confirm = jest.fn(() => true);
     const ended: { error?: unknown } = {};
     void harness.session
@@ -263,6 +266,26 @@ describe('the passkey confirmation of a send is bound to the destination the dev
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(gate.mock.calls.map(([send]) => send.destination)).toEqual([RECEIVER.address]);
+    await harness.session.disconnect();
+  });
+
+  it('binds the confirmation of a send taken up that wallet-api stored without a request id to no request id', async () => {
+    const gate = gateOff();
+    const harness = await startSession({ session: { confirmTransaction: gate as SparkTransactionConfirmer } });
+    const open = { ...preparedSend(SEND_1, [transferLeaf('leaf-p')]), clientRequestId: null };
+    harness.api.sparkCreateSend.mockRejectedValueOnce(
+      Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId: SEND_1.id }),
+    );
+    harness.api.sparkSend.mockResolvedValue(open);
+    harness.api.sparkRenewSend.mockResolvedValueOnce(open);
+    const confirm = jest.fn(() => new Promise<boolean>(() => undefined));
+    const { clientRequestId } = SEND_1;
+    void harness.session
+      .send({ destination: RECEIVER.address, scanned: RECEIVER.address, amountSats: 1005, clientRequestId }, confirm)
+      .catch(() => undefined);
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(gate.mock.calls.map(([send]) => [send.id, send.clientRequestId])).toEqual([[SEND_1.id, null]]);
     await harness.session.disconnect();
   });
 

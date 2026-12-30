@@ -254,9 +254,11 @@ describe('SparkDeviceSession: a signer call that hangs', () => {
       feeSat: 0,
       target: { type: 'spark', address: RECEIVER.address },
     };
+    const clientRequestId = '0b9d0b1c-6c1f-4d6e-9d1e-0c5c7b6a5f01';
     api.sparkCreateSend.mockResolvedValue(
       withSignContext({
         id: 's-1',
+        clientRequestId,
         destination: RECEIVER.address,
         status: 'prepared',
         package: pkg,
@@ -268,7 +270,7 @@ describe('SparkDeviceSession: a signer call that hangs', () => {
       } as unknown as WalletSparkSend),
     );
     const outcome = session
-      .send({ destination: RECEIVER.address, amountSats: 1000 }, () => true)
+      .send({ destination: RECEIVER.address, amountSats: 1000, clientRequestId }, () => true)
       .catch((error: unknown) => codeOf(error));
 
     await flush();
