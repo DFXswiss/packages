@@ -146,6 +146,8 @@ export class DfxHttpClient {
       retryAfterSeconds(body?.retryAfter),
       typeof body?.sendId === 'string' ? body.sendId : undefined,
       typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
+      // Why wallet-api cannot pay a destination (`DestinationUnsupported`).
+      typeof body?.reason === 'string' ? body.reason : undefined,
     );
   }
 

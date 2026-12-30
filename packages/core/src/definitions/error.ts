@@ -41,6 +41,11 @@ export interface ApiError {
    */
   openCryptoPayId?: string;
   /**
+   * wallet-api `DestinationUnsupported`: why the text cannot be paid, e.g. `assetNotListed` or `nameNotSupported`.
+   * Absent otherwise.
+   */
+  reason?: string;
+  /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
    * otherwise.
@@ -68,6 +73,7 @@ export class ApiException extends Error implements ApiError {
     public readonly retryAfter?: number,
     public readonly sendId?: string,
     public readonly openCryptoPayId?: string,
+    public readonly reason?: string,
   ) {
     super(message);
     this.name = 'ApiException';

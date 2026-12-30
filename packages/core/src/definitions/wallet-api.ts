@@ -81,6 +81,9 @@ export const WalletApiUrl = {
     `wallet/prices/btc/value?sats=${encodeURIComponent(sats)}&currency=${encodeURIComponent(currency)}${
       blockchain === undefined ? '' : `&blockchain=${encodeURIComponent(blockchain)}`
     }`,
+  // The value of an amount of any asset of the registry (`fiatValues`).
+  assetValue: (assetId: string, amount: string, currency: WalletFiatCurrency) =>
+    `wallet/prices/value${walletQuery({ assetId, amount, currency })}`,
   // Price, chart and position of one asset; `asset` is the asset key, upper and lower case included.
   assetPrice: (asset: string) => `wallet/assets/${walletAssetSegment(asset)}/price`,
   assetPriceHistory: (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
@@ -111,7 +114,31 @@ export const WalletApiUrl = {
   diagnostics: 'wallet/diagnostics',
   esplora: (blockchain: WalletBitcoinBlockchain, path: string) =>
     `wallet/esplora/${walletSegment(blockchain)}/${walletEsploraPath(path)}`,
+  // Outdated: a wallet-api with the EVM routes below has no JSON-RPC route and answers 404.
   evmRpc: (chainId: number | string) => `wallet/evm/${walletSegment(String(chainId))}/rpc`,
+  // The EVM networks (family `evm`): the account of the session, its payments and their fees.
+  evmAccount: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/account`,
+  evmTransactions: (network: WalletEvmNetworkId, query: WalletEvmTransactionsQuery = {}) =>
+    `wallet/evm/${walletSegment(network)}/transactions${walletQuery({
+      limit: query.limit,
+      cursor: query.cursor,
+      assetId: query.assetId,
+    })}`,
+  evmFees: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/fees`,
+  evmPrepare: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/prepare`,
+  evmCancelPrepare: (network: WalletEvmNetworkId, prepareId: string) =>
+    `wallet/evm/${walletSegment(network)}/prepare/${walletSegment(prepareId)}/cancel`,
+  // The confirmation of one prepared payment (`transactionPasskeyConfirmation`).
+  evmConfirmBegin: (network: WalletEvmNetworkId, prepareId: string) =>
+    `wallet/evm/${walletSegment(network)}/prepare/${walletSegment(prepareId)}/confirm/begin`,
+  evmSubmit: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/submit`,
+  evmPayment: (network: WalletEvmNetworkId, prepareId: string) =>
+    `wallet/evm/${walletSegment(network)}/payments/${walletSegment(prepareId)}`,
+  // A new version of a payment that was sent and is in no block yet.
+  evmPrepareSpeedUp: (network: WalletEvmNetworkId, prepareId: string) =>
+    `wallet/evm/${walletSegment(network)}/payments/${walletSegment(prepareId)}/speed-up`,
+  evmPrepareCancel: (network: WalletEvmNetworkId, prepareId: string) =>
+    `wallet/evm/${walletSegment(network)}/payments/${walletSegment(prepareId)}/cancel`,
   bitcoinAccount: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/account`,
   bitcoinFees: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/fees`,
   bitcoinPrepare: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/prepare`,
@@ -508,7 +535,18 @@ export type WalletApiErrorCode =
   | 'OutputBelowCost'
   | 'AncestryUnknown'
   | 'ParentFeeSufficient'
-  | 'PaymentSpedUp';
+  | 'PaymentSpedUp'
+  // The EVM networks. 403 `WalletNetworkDisabled`: the network is switched off; 404 `EvmNetworkUnknown`: none of the
+  // six; 409 `AddressNotRegistered`: the account has stored no EVM address (`PUT /wallet/addresses`, chain `ethereum`);
+  // 400 `AssetUnsupported`: the asset is not one of this network that can be sent; 409 `NonceTaken`: another payment of
+  // the address took the nonce, nothing was sent, prepare again.
+  | 'WalletNetworkDisabled'
+  | 'EvmNetworkUnknown'
+  | 'AddressNotRegistered'
+  | 'AssetUnsupported'
+  | 'NonceTaken'
+  // 422 of `GET /wallet/prices/value`: the asset has no price source.
+  | 'AssetWithoutPrice';
 
 /**
  * Whether `error` is wallet-api's refusal of a feature that is switched off in this environment (403
@@ -543,6 +581,7 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
  * highest amount in satoshis one payment of the Ultra wallet can send. `sendId` is the Spark send that holds an invoice (`SparkInvoiceSendOpen`).
  * `openCryptoPayId` is the OpenCryptoPay payment that is still being sent (`PaymentUnresolved`): read it with
  * `openCryptoPayPayment`.
+ * `reason` says why a destination cannot be paid (`DestinationUnsupported`; {@link WalletDestinationUnsupportedReason}).
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -555,6 +594,7 @@ export interface WalletApiRefusal {
   replacedBy?: string;
   sendId?: string;
   openCryptoPayId?: string;
+  reason?: string;
 }
 
 /**
@@ -567,6 +607,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
   const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, openCryptoPayId } =
     error as Partial<WalletApiRefusal>;
+  const { reason } = error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -587,6 +628,7 @@ export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
     ...(typeof replacedBy === 'string' ? { replacedBy } : {}),
     ...(typeof sendId === 'string' ? { sendId } : {}),
     ...(typeof openCryptoPayId === 'string' ? { openCryptoPayId } : {}),
+    ...(typeof reason === 'string' ? { reason } : {}),
   };
 }
 
@@ -835,8 +877,21 @@ export type WalletNetworkId =
   | 'BitcoinRegtest'
   | 'Spark'
   | 'Lightning'
-  | 'Ethereum'
+  | WalletEvmNetworkId
   | 'Waystone';
+
+/** The networks of the family `evm`. One address (chain `ethereum` of `PUT /wallet/addresses`) serves all of them. */
+export type WalletEvmNetworkId = 'Ethereum' | 'BinanceSmartChain' | 'Polygon' | 'Arbitrum' | 'Optimism' | 'Base';
+
+/** Every {@link WalletEvmNetworkId}, in the order of the registry. */
+export const WALLET_EVM_NETWORK_IDS: readonly WalletEvmNetworkId[] = Object.freeze([
+  'Ethereum',
+  'BinanceSmartChain',
+  'Polygon',
+  'Arbitrum',
+  'Optimism',
+  'Base',
+] as const);
 
 /** Every {@link WalletNetworkId}, in the order of the registry. */
 export const WALLET_NETWORK_IDS: readonly WalletNetworkId[] = Object.freeze([
@@ -846,7 +901,7 @@ export const WALLET_NETWORK_IDS: readonly WalletNetworkId[] = Object.freeze([
   'BitcoinRegtest',
   'Spark',
   'Lightning',
-  'Ethereum',
+  ...WALLET_EVM_NETWORK_IDS,
   'Waystone',
 ] as const);
 
@@ -1279,19 +1334,30 @@ export interface WalletDestinationRequest {
   blockchain?: WalletBitcoinBlockchain | string;
 }
 
-export type WalletDestinationKind = 'bolt11' | 'sparkAddress' | 'bitcoinAddress';
+/** `evmAddress` (while the evm family is on): an EVM address, or an ERC-681 payment request of a native coin or token. */
+export type WalletDestinationKind = 'bolt11' | 'sparkAddress' | 'bitcoinAddress' | 'evmAddress';
+
+/**
+ * `reason` of a `DestinationUnsupported` for EVM texts: a request that is no payment, or without a valid target; an ENS
+ * name in place of the address; a contract that is not in the registry of the network.
+ */
+export type WalletDestinationUnsupportedReason = 'notAPayment' | 'nameNotSupported' | 'assetNotListed';
 
 /** Where the amount of a destination answer comes from: the BOLT11 invoice, or the `amount` of a BIP-21 URI. */
 export type WalletDestinationAmountSource = 'invoice' | 'uri';
 
-/** The wallet family that pays a destination: `spark` for `bolt11` and `sparkAddress`, `bitcoin` else. */
-export type WalletDestinationFamily = 'spark' | 'bitcoin';
+/**
+ * The wallet family that pays a destination: `spark` for `bolt11` and `sparkAddress`, `bitcoin` for `bitcoinAddress`,
+ * `evm` for `evmAddress`.
+ */
+export type WalletDestinationFamily = 'spark' | 'bitcoin' | 'evm';
 
 /**
  * Answer of `POST /wallet/destination` (200; the route stores nothing). Refusals: 403 `WalletFeatureDisabled`, 401
  * `SessionRequired`/`SessionInvalid`, 400 `BadRequest`, 429 `DestinationRateLimited`, 400 `DestinationUnrecognized`,
- * `DestinationUnsupported`, `DestinationOtherNetwork`, `DestinationExpired` (these five carry `userMessage` and
- * `retryable`, see {@link walletApiRefusal}), 404 `EsploraNotConfigured` for a blockchain the Bitcoin routes do not
+ * `DestinationUnsupported` (for an EVM text with a `reason`), `DestinationOtherNetwork`, `DestinationExpired`,
+ * `DestinationInvalid` (an EVM address with a wrong checksum) (these carry `userMessage` and `retryable`, see
+ * {@link walletApiRefusal}), 404 `EsploraNotConfigured` for a blockchain the Bitcoin routes do not
  * answer for.
  */
 export interface WalletDestination {
@@ -1312,8 +1378,22 @@ export interface WalletDestination {
   openCryptoPay?: boolean;
   /** Only for `lightningAddress`: the address in lower case. */
   address?: string;
-  /** The destination as the send routes take it (`POST /wallet/spark/send`, `POST /wallet/bitcoin/:blockchain/prepare`). */
+  /**
+   * The destination as the send routes take it (`POST /wallet/spark/send`, `POST /wallet/bitcoin/:blockchain/prepare`,
+   * `recipient` of `POST /wallet/evm/:network/prepare`).
+   */
   normalized: string;
+  /** Only for `evmAddress`: the networks that are on and can pay to it. */
+  networks?: WalletEvmNetworkId[];
+  /**
+   * Only for an ERC-681 text: the network it names (Ethereum when it names none), the asset and the amount in its
+   * smallest unit, where the text has one. `@dfx.swiss/wallet` reads the text itself and compares (`bindEvmDestination`).
+   */
+  network?: WalletEvmNetworkId;
+  /** Only for an ERC-681 text; the `id` of `GET /wallet/assets`. */
+  assetId?: string;
+  /** Only for an ERC-681 text: a whole decimal number in the smallest unit of the asset. */
+  amount?: string;
   /** Only for `bitcoinAddress`: the blockchain id of the Bitcoin routes. */
   blockchain?: string;
   /** The amount the destination asks for, in sats: of the invoice, or of a BIP-21 URI. */
@@ -1408,6 +1488,26 @@ export interface WalletBtcValue {
    * `true` when `blockchain` named a test network (`BitcoinTestnet4`, `BitcoinRegtest`): the coins have no market value
    * and are valued at the BTC mainnet price, as `testValue` of the balance history. `false` for `Bitcoin` or without it.
    */
+  testValue: boolean;
+}
+
+/**
+ * `GET /wallet/prices/value?assetId=&amount=&currency=` (public, wallet-api feature `fiatValues`): as
+ * {@link WalletBtcValue}, for every asset of the registry. Errors in this order: 403 `WalletFeatureDisabled`; 400
+ * `CurrencyInvalid`, `AmountInvalid`; 404 `AssetNotFound`; 422 `AssetWithoutPrice`; 503 `PricesNotSynced`.
+ */
+export interface WalletAssetValue {
+  /** The `id` of `GET /wallet/assets`. */
+  assetId: string;
+  /** The amount asked for, a whole decimal number in the smallest unit of the asset. */
+  amount: string;
+  currency: WalletFiatCurrency;
+  /** The value in `currency`: a decimal string with 2 decimals, rounded half-up. */
+  value: string;
+  /** Source time of the price, ISO 8601. */
+  sourceTime: string;
+  stale: boolean;
+  /** `true` for a test asset, valued at the price of the real one (the EVM assets everywhere but in Production). */
   testValue: boolean;
 }
 
@@ -2479,6 +2579,252 @@ export interface WalletBitcoinBalanceHistory {
   testValue: boolean;
 }
 
+// --- EVM networks (family `evm`) ----------------------------------------------------------------------------
+// Every route needs a wallet session and works on the account's one EVM address. In this order they refuse with 403
+// `WalletFamilyDisabled`, 403 `WalletNetworkDisabled` (404 `EvmNetworkUnknown` for another `:network`) and 401. wallet-api
+// answers from its database; its sync service alone reads the chains. Amounts are whole decimal numbers in the smallest
+// unit of the asset, as text; times are ISO 8601.
+
+/** Hex text with `0x`: an address (with the EIP-55 checksum in answers), a hash, call data or a signed transaction. */
+export type WalletHex = `0x${string}`;
+
+export type WalletEvmFeeChoice = 'slow' | 'normal' | 'fast';
+
+export interface WalletEvmBalance {
+  /** The `id` of `GET /wallet/assets`. */
+  assetId: string;
+  amount: string;
+}
+
+/** `GET /wallet/evm/:network/account` (bearer). 409 `AddressNotRegistered`. */
+export interface WalletEvmAccount {
+  network: WalletEvmNetworkId;
+  address: WalletHex;
+  /** The chain id transactions are signed for: the real one in Production, the simulated one elsewhere. */
+  chainId: number;
+  syncedAt: string | null;
+  /** False while the first sync, the old history or an unexplained difference is open. */
+  complete: boolean;
+  /** Every asset of the network the address holds. */
+  balances: WalletEvmBalance[];
+  /**
+   * One row per version of a payment: first those that are `queued` or `broadcast`, then those that ended in the last 7
+   * days, each newest first, together at most 50.
+   */
+  outgoing: WalletEvmPayment[];
+  /** True while a payment is `queued`: a prepare is refused then (`PaymentUnresolved`). */
+  unresolved: boolean;
+}
+
+/** Query of `GET /wallet/evm/:network/transactions`: `limit` 1 to 100, 50 without it; `cursor` is a `nextCursor`. */
+export interface WalletEvmTransactionsQuery {
+  limit?: number;
+  cursor?: string;
+  assetId?: string;
+}
+
+/** `adjustment`: a change of a balance without a transaction that explains it. */
+export type WalletEvmTransactionKind = 'native' | 'internal' | 'token' | 'fee' | 'adjustment';
+
+export interface WalletEvmTransactionEntry {
+  id: string;
+  /** Null only for an `adjustment`. */
+  hash: WalletHex | null;
+  kind: WalletEvmTransactionKind;
+  assetId: string;
+  /** Signed: negative for what left the address. */
+  amount: string;
+  counterparty: WalletHex | null;
+  /** The fee the address paid for the transaction, in the native coin; null when another address paid it. */
+  fee: string | null;
+  time: string;
+  confirmations: number;
+  success: boolean;
+}
+
+/** `GET /wallet/evm/:network/transactions` (bearer), newest first. 409 `AddressNotRegistered`, 400 `BadRequest`. */
+export interface WalletEvmTransactionPage {
+  entries: WalletEvmTransactionEntry[];
+  /** Null on the last page. */
+  nextCursor: string | null;
+  syncedAt: string | null;
+  complete: boolean;
+}
+
+/** `eip1559` on every network but BNB Smart Chain, which uses `legacy`. */
+export type WalletEvmGasPrice =
+  | { type: 'eip1559'; maxFeePerGas: string; maxPriorityFeePerGas: string }
+  | { type: 'legacy'; gasPrice: string };
+
+/**
+ * `GET /wallet/evm/:network/fees` (bearer): the gas price of each choice; `transferCost` is the highest fee of a transfer
+ * of the native coin at this price. 503 `FeeEstimatesUnavailable`.
+ */
+export type WalletEvmFees = Record<WalletEvmFeeChoice, WalletEvmGasPrice & { transferCost: string }> & {
+  syncedAt: string;
+};
+
+/**
+ * `POST /wallet/evm/:network/prepare` (bearer): a payment of `amount`, or of everything (`max`), to `recipient`.
+ * `allowOwnDestination` is needed to pay to the own address (422 `DestinationIsOwnAddress` else).
+ */
+export type WalletEvmPrepareRequest = {
+  assetId: string;
+  recipient: WalletHex;
+  fee: WalletEvmFeeChoice;
+  allowOwnDestination?: boolean;
+} & ({ amount: string; max?: never } | { max: true; amount?: never });
+
+/** What a payment does. A later wallet-api adds types; a device signs none it does not know. */
+export interface WalletEvmAction {
+  type: 'transfer';
+  assetId: string;
+  recipient: WalletHex;
+  /** Null while a `max` payment is `estimating`. */
+  amount: string | null;
+}
+
+/**
+ * `estimating` until the sync service has the gas and the fee; then `prepared` (to sign) or `refused`; `queued` and
+ * `broadcast` after the submit; `confirmed`, `rejected` (never on the chain), `reverted` (mined, but what was confirmed
+ * was not moved), `replaced` and `expired` are ends.
+ */
+export type WalletEvmPaymentState =
+  | 'estimating'
+  | 'prepared'
+  | 'refused'
+  | 'queued'
+  | 'broadcast'
+  | 'confirmed'
+  | 'rejected'
+  | 'reverted'
+  | 'replaced'
+  | 'expired';
+
+export type WalletEvmPaymentKind = 'payment' | 'speedUp' | 'cancel';
+
+/**
+ * Why a payment is `refused`; nothing was signed. `InsufficientFundsForFee` names the native coin: `missing` is what the
+ * address needs for the fee (for a payment of the native coin, `required` includes the amount).
+ */
+export type WalletEvmPaymentRefusal =
+  | { code: 'WouldRevert' }
+  | {
+      code: 'InsufficientFunds' | 'InsufficientFundsForFee';
+      assetId: string;
+      required: string;
+      available: string;
+      missing: string;
+    };
+
+/** The unsigned transaction of a prepared payment. Its access list is always empty. */
+export type WalletEvmUnsignedTransaction = WalletEvmGasPrice & {
+  chainId: number;
+  nonce: number;
+  to: WalletHex;
+  value: string;
+  data: WalletHex;
+  gasLimit: string;
+};
+
+export interface WalletEvmSigning {
+  transaction: WalletEvmUnsignedTransaction;
+  /** A device computes the hash itself, compares it and signs its own, never this one. */
+  signingHash: WalletHex;
+}
+
+/** In the native coin. */
+export interface WalletEvmPaymentFee {
+  assetId: string;
+  /** The highest fee of the payment: gas limit times the highest gas price, plus the L1 data fee with a reserve. */
+  ceiling: string;
+  /** An estimate within `ceiling`; the signature does not bound it (Optimism and Base charge it on top of the gas). */
+  l1DataFee: string;
+}
+
+/** `reason` is the {@link WalletApiErrorCode} the route would answer. */
+export type WalletEvmPossible = { possible: true } | { possible: false; reason: WalletApiErrorCode | string };
+
+/** Decimal strings with 2 decimals; null where the asset has no price in the currency. */
+export interface WalletEvmFiatValue {
+  amount: string | null;
+  /** Value of `fee.ceiling`. */
+  fee: string | null;
+}
+
+/** A currency without any price is absent. */
+export type WalletEvmFiat = Partial<Record<WalletFiatCurrency, WalletEvmFiatValue>> & {
+  sourceTime: string;
+  stale: boolean;
+  /** `true` on a simulated chain (everywhere but Production), where the coins are worth nothing. */
+  testValue: boolean;
+};
+
+/**
+ * One version of a payment: the answer of every payment route. `GET /wallet/evm/:network/payments/:prepareId` (bearer)
+ * reads it; ask again while it is `estimating`. 404 `PrepareNotFound`.
+ */
+export interface WalletEvmPayment {
+  prepareId: string;
+  network: WalletEvmNetworkId;
+  state: WalletEvmPaymentState;
+  kind: WalletEvmPaymentKind;
+  /** For a `speedUp` and a `cancel`: the `prepareId` of the payment itself, its first version. */
+  replaces: string | null;
+  /**
+   * For a `speedUp` and a `cancel` while `signing` is there: the signed transactions of all versions so far, from the
+   * payment itself to the newest, so that a device proves by its own signatures what it replaces. Else empty.
+   */
+  versionTransactions: WalletHex[];
+  /** For a `speedUp` and a `cancel`, the action of the payment they replace. */
+  action: WalletEvmAction;
+  /** There exactly while the state is `prepared`. */
+  signing: WalletEvmSigning | null;
+  /** Null while `estimating`. */
+  fee: WalletEvmPaymentFee | null;
+  /** The values of the amount and of `fee.ceiling`, only while `prepared`; absent without any price. */
+  fiat?: WalletEvmFiat;
+  speedUp: WalletEvmPossible;
+  cancel: WalletEvmPossible;
+  /** Only while `refused`. */
+  refusal: WalletEvmPaymentRefusal | null;
+  /** Until when it can be submitted. */
+  expiresAt: string;
+  hash: WalletHex | null;
+  confirmations: number;
+}
+
+/** `POST /wallet/evm/:network/payments/:prepareId/speed-up` (bearer). */
+export interface WalletEvmSpeedUpRequest {
+  fee: WalletEvmFeeChoice;
+}
+
+/**
+ * `POST /wallet/evm/:network/prepare/:prepareId/confirm/begin` (bearer, feature `transactionPasskeyConfirmation`; 403
+ * `WalletFeatureDisabled` while it is off), as {@link WalletTransactionConfirmationBeginResponse} for Bitcoin, with
+ * another digest and without a `txid` (the transaction hash covers the signature). The last 32 bytes of the challenge are
+ * SHA-256 of the UTF-8 text `dfx-wallet-evm-confirmation:v1` + `\n` + network id + `\n` + lower-case `prepareId` + `\n` +
+ * lower-case signing hash with `0x` (no trailing newline). A device confirms only that digest of the payment it signs.
+ */
+export interface WalletEvmConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
+  prepareId: string;
+  /** `passkey` or `password`, as {@link WalletTransactionConfirmationBeginResponse.kind}. */
+  kind?: 'passkey' | 'password';
+  /** Until when wallet-api takes the confirmation. */
+  expiresAt?: string;
+  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
+  keyParameters?: WalletEmailConfirmationKeyParameters;
+}
+
+/**
+ * `POST /wallet/evm/:network/submit` (bearer). Without `transaction` the answer is the outcome of an earlier submit (409
+ * `PaymentNotSubmitted` when none arrived). Repeating a submit is safe: the first stored transaction counts.
+ */
+export type WalletEvmSubmitRequest = { prepareId: string } & (
+  | { transaction: WalletHex; confirmation?: WalletSubmitConfirmation }
+  | { transaction?: never; confirmation?: never }
+);
+
 // --- Asset registry (switch `assetList`) --------------------------------------------------------------------
 
 /** Wallet families of the registry (`WalletFamilies` keys). */
@@ -3095,7 +3441,8 @@ export interface WalletDfxLinkRequest {
 /**
  * `deposit` is an unassigned bank deposit or a deposit to the fiat balance; `payout` is a bank payout from the fiat
  * balance of the linked DFX account (the payout of a sale stays part of its `sell`); `buy` and `sell` are also a buy
- * from and a sale into the fiat balance.
+ * from and a sale into the fiat balance. `adjustment` (an EVM network) is a change of a balance without a transaction
+ * that explains it: one leg, no fee and no chain transaction, nobody is known to have paid.
  */
 export type WalletHistoryKind =
   | 'buy'
@@ -3106,7 +3453,8 @@ export type WalletHistoryKind =
   | 'receive'
   | 'self'
   | 'referral'
-  | 'payout';
+  | 'payout'
+  | 'adjustment';
 
 export type WalletHistoryState = 'pending' | 'processing' | 'completed' | 'failed' | 'returned' | 'unassigned';
 
@@ -3173,6 +3521,20 @@ export interface WalletHistoryEntry {
    * the fiat balance with neither.
    */
   dfxReference: string | null;
+  /** The own EVM payment the entry is or contains, in the list and in the detail. Absent on every other entry. */
+  evm?: WalletHistoryEvmPayment;
+}
+
+/**
+ * The own EVM payment of a history entry: with `network` and `prepareId` a screen reads the payment (`evmPayment`) and
+ * opens its speed-up and cancel. All versions of a payment are one entry.
+ */
+export interface WalletHistoryEvmPayment {
+  network: WalletEvmNetworkId;
+  /** The `prepareId` of the payment itself, its first version. */
+  prepareId: string;
+  /** `reverted`: mined, but what was confirmed was not moved; `cancelled`: an own cancel was mined; null while open. */
+  outcome: 'sent' | 'reverted' | 'cancelled' | null;
 }
 
 /** Query of `GET /wallet/history`: `limit` 1..100; `cursor` is the `nextCursor` of the previous page. */
@@ -4424,7 +4786,7 @@ export type WalletSparkLightningAddress =
 
 // --- Proxies ------------------------------------------------------------------------------------------------
 
-/** JSON-RPC request or batch item for `POST /wallet/evm/:chainId/rpc`. */
+/** JSON-RPC request or batch item for `POST /wallet/evm/:chainId/rpc`, a route wallet-api no longer has. */
 export interface WalletEvmRpcRequest {
   jsonrpc: '2.0';
   id: number | string;

@@ -283,10 +283,12 @@ describe('DfxHttpClient', () => {
           userMessage: 1,
           sendId: 9,
           openCryptoPayId: 3,
+          reason: 9,
         }),
       }),
     );
     const odd = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(odd.reason).toBeUndefined();
     expect(odd.retryable).toBeUndefined();
     expect(odd.prepareId).toBeUndefined();
     expect(odd.userMessage).toBeUndefined();
@@ -312,6 +314,20 @@ describe('DfxHttpClient', () => {
       code: 'SparkInvoiceSendOpen',
       sendId: '5d3c6f0e-8f2b-4a7e-9c55-2c1d7e0a9b11',
       prepareId: undefined,
+    });
+
+    // DestinationUnsupported says why an EVM text cannot be paid.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 400,
+        json: async () => ({ statusCode: 400, message: 'x', code: 'DestinationUnsupported', reason: 'assetNotListed' }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'DestinationUnsupported',
+      reason: 'assetNotListed',
+      openCryptoPayId: undefined,
     });
 
     // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the bounds of a custom fee rate, in 0.1 sat/vB
