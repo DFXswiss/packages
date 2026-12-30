@@ -1,5 +1,6 @@
 import type {
   WalletDestination,
+  WalletPaymentSwap,
   WalletSparkAmountFiat,
   WalletSparkCreateReceiveRequest,
   WalletSparkPayments,
@@ -97,6 +98,12 @@ export interface SparkWalletSendRequest {
    * a second send. The session makes one when it is absent and reports it with the first progress.
    */
   clientRequestId?: string;
+  /**
+   * The swap through DFX whose deposit this send pays (wallet-api feature `dfxSwap`): wallet-api keeps it with the
+   * send, so the wallet shows the payment as a swap from the first second. Every repetition of the intent names the
+   * same swap.
+   */
+  swap?: WalletPaymentSwap;
 }
 
 /**
@@ -296,22 +303,26 @@ export function sparkSendResume(
 
 /**
  * The request that takes an unsigned send of the list up again, from its row alone: the destination as stored, the
- * amount as it was entered (`amountFiat` when the amount was entered in fiat, else `amountSats`) and the
- * `clientRequestId` of the payment intent, which makes wallet-api answer the same send. `undefined` unless the row is
+ * amount as it was entered (`amountFiat` when the amount was entered in fiat, else `amountSats`), the swap through DFX
+ * it pays (`dfxSwap`), if any, and the `clientRequestId` of the payment intent, which makes wallet-api answer the same
+ * send (another or no swap under the same id is refused there). `undefined` unless the row is
  * `takeUp` ({@link sparkSendResume}). The device does not pay the row's destination and amount: it runs the send as
  * the record it stored when the user started it (`sendRecords` of `SparkDeviceSession`), and lists a send it holds no
  * record of without its request id, so it is decline-only.
  */
 export function sparkSendRequestOfSend(
-  send: Pick<WalletSparkSend, 'status' | 'signedAt' | 'clientRequestId' | 'destination' | 'amountSats' | 'amountFiat'>,
+  send: Pick<
+    WalletSparkSend,
+    'status' | 'signedAt' | 'clientRequestId' | 'destination' | 'amountSats' | 'amountFiat' | 'dfxSwap'
+  >,
 ): SparkWalletSendRequest | undefined {
   if (sparkSendResume(send) !== 'takeUp') return undefined;
-  const { destination, amountFiat, amountSats } = send;
-  const clientRequestId = send.clientRequestId as string;
+  const { destination, amountFiat, amountSats, dfxSwap } = send;
+  const intent = { clientRequestId: send.clientRequestId as string, ...(dfxSwap ? { swap: dfxSwap } : {}) };
   if (amountFiat) {
-    return { destination, amountFiat: { amount: amountFiat.amount, currency: amountFiat.currency }, clientRequestId };
+    return { destination, amountFiat: { amount: amountFiat.amount, currency: amountFiat.currency }, ...intent };
   }
-  return { destination, ...(typeof amountSats === 'number' ? { amountSats } : {}), clientRequestId };
+  return { destination, ...(typeof amountSats === 'number' ? { amountSats } : {}), ...intent };
 }
 
 /**

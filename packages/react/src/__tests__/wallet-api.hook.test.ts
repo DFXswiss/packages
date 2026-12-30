@@ -18,6 +18,20 @@ import { useSell } from '../hooks/sell.hook';
 // Through the package root, so that a missing export fails these tests (CONTRIBUTING.md).
 import { useWalletApi } from '../index';
 import type {
+  WalletAssetContractPrice,
+  WalletAssetPosition,
+  WalletAssetPositionNetwork,
+  WalletAssetPositionPrice,
+  WalletAssetPositionPriceChange,
+  WalletAssetPositionState,
+  WalletAssetPrice,
+  WalletAssetPriceChange,
+  WalletAssetPriceHistory,
+  WalletAssetPriceHistoryReason,
+  WalletAssetPricePoint,
+  WalletAssetPriceReason,
+  WalletAssetPriceSource,
+  WalletAssetPriceState,
   WalletDescriptorWalletRequest,
   WalletEmailLoginRequest,
   WalletEmailPasswordRequest,
@@ -278,6 +292,130 @@ describe('useWalletApi', () => {
     expect(lastCall()[0]).toMatch(/\/v1\/wallet\/prices\/btc\/value\?sats=10&currency=eur&blockchain=BitcoinRegtest$/);
   });
 
+  it('loads the price and the price history of an asset without any token and keeps an unknown price null', async () => {
+    const api = useWalletApi('wallet-session');
+    const price: WalletAssetPrice = {
+      asset: 'test:BTC',
+      state: 'unknown',
+      reason: 'not_synced',
+      source: 'market',
+      chf: null,
+      eur: null,
+      usd: null,
+      contractPrice: null,
+      sourceTime: null,
+      syncedAt: null,
+      simulated: false,
+      testValue: true,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => price });
+    await expect(api.getAssetPrice('test:BTC')).resolves.toEqual(price);
+    let [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/assets\/test%3ABTC\/price$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+
+    // The price of a contract without a price in fiat.
+    const contractPrice: WalletAssetContractPrice = { price: '1311.09', asset: 'ZCHF' };
+    const share: WalletAssetPrice = {
+      ...price,
+      asset: 'FPS',
+      reason: 'quote_unknown',
+      source: 'contract',
+      contractPrice,
+      testValue: false,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => share });
+    await expect(api.getAssetPrice('FPS')).resolves.toEqual(share);
+
+    const point: WalletAssetPricePoint = { time: 1, price: 2 };
+    const change: WalletAssetPriceChange = { absolute: 1, percent: 50, from: 1, to: 2, wholePeriod: false };
+    const history: WalletAssetPriceHistory = {
+      asset: 'ETH',
+      currency: 'chf',
+      period: '1w',
+      state: 'stale',
+      reason: null,
+      source: 'market',
+      points: [point, { time: 2, price: 3 }],
+      change,
+      simulated: false,
+      testValue: false,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => history });
+    await expect(api.getAssetPriceHistory('ETH', 'chf', '1w')).resolves.toEqual(history);
+    [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/assets\/ETH\/price\/history\?currency=chf&period=1w$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('');
+
+    const reason: WalletAssetPriceHistoryReason = 'not_synced';
+    const empty: WalletAssetPriceHistory = { ...history, state: 'unknown', reason, points: [], change: null };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => empty });
+    await expect(api.getAssetPriceHistory('ETH', 'chf', '1w')).resolves.toEqual(empty);
+  });
+
+  it('reads the position of an asset with the wallet session, never the customer session', async () => {
+    const state: WalletAssetPriceState = 'unknown';
+    const reason: WalletAssetPriceReason = 'quote_unknown';
+    const source: WalletAssetPriceSource = 'contract';
+    const change: WalletAssetPositionPriceChange | null = null;
+    const price: WalletAssetPositionPrice = { state, reason, source, price: null, sourceTime: null, change };
+    const network: WalletAssetPositionNetwork = {
+      network: 'Ethereum',
+      amount: '1000000000000000000',
+      decimals: 18,
+      value: null,
+      share: 100,
+      state: 'synced',
+    };
+    const synced: WalletAssetPositionState = 'synced';
+    const position: WalletAssetPosition = {
+      asset: 'nDEPS',
+      currency: 'eur',
+      state: synced,
+      decimals: 18,
+      amount: '1000000000000000000',
+      value: null,
+      networks: [network],
+      price,
+      syncedAt: '2026-12-30T16:10:20.000Z',
+      simulated: false,
+      testValue: false,
+    };
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => position });
+    await expect(useWalletApi('wallet-session').getAssetPosition('nDEPS', 'eur', 'all')).resolves.toEqual(position);
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/assets\/nDEPS\/position\?currency=eur&period=all$/);
+    expect(init.method).toBe('GET');
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    await useWalletApi().getAssetPosition('nDEPS', 'eur', 'all');
+    expect(authorization(lastCall()[1])).toBe('');
+  });
+
+  it('rejects an asset wallet-api does not know with its code, and an asset key that leaves wallet/', async () => {
+    const api = useWalletApi('wallet-session');
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: async () => ({ statusCode: 404, code: 'AssetNotFound', message: 'AssetNotFound' }),
+    });
+    const notFound = { statusCode: 404, code: 'AssetNotFound' };
+    await expect(api.getAssetPrice('X')).rejects.toMatchObject(notFound);
+    await expect(api.getAssetPriceHistory('X', 'chf', '1w')).rejects.toMatchObject(notFound);
+    await expect(api.getAssetPosition('X', 'chf', '1w')).rejects.toMatchObject(notFound);
+
+    mockFetch.mockClear();
+    await expect(api.getAssetPrice('..')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.getAssetPriceHistory('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.getAssetPosition('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.getAssetPrice('')).rejects.toThrow('Asset key is empty');
+    await expect(api.getAssetPriceHistory('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
+    await expect(api.getAssetPosition('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('posts the Bitcoin balance history with the wallet session', async () => {
     const request = { addresses: ['bcrt1q…'], currency: 'eur' as const, period: 'all' as const };
     await useWalletApi('wallet-session').getBitcoinBalanceHistory('BitcoinRegtest', request);
@@ -490,6 +628,41 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const api = await rootApi('wallet-session');
     await api.getAssets();
     expectCall(/\/v1\/wallet\/assets$/, 'GET', '');
+  });
+
+  it('loads what can be swapped through DFX without any token', async () => {
+    const answer: import('../index').WalletSwapAssets = {
+      updated: null,
+      sources: [{ assetId: 'Spark:BTC', networkId: 'Lightning', dfxAssetId: 2, payment: 'lightning' }],
+      targets: [{ assetId: 'Bitcoin:BTC', networkId: 'Bitcoin', dfxAssetId: 1, login: 'bitcoin' }],
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+    const api = await rootApi('wallet-session');
+    await expect(api.getSwapAssets()).resolves.toEqual(answer);
+    expectCall(/\/v1\/wallet\/swap\/assets$/, 'GET', '');
+  });
+
+  it('answers the code of a switched-off swap, as of every feature', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ statusCode: 403, code: 'WalletFeatureDisabled', message: 'Off' }),
+    });
+    const api = await rootApi();
+    await expect(api.getSwapAssets()).rejects.toMatchObject({ statusCode: 403, code: 'WalletFeatureDisabled' });
+  });
+
+  it('prepares the payment of a swap with the swap in the request', async () => {
+    const swap: import('../index').WalletPaymentSwap = {
+      orderUid: 'Q1',
+      targetAssetId: 'Spark:BTC',
+      targetAmount: '0.01',
+    };
+    const request = { addresses: ['a'], changeAddress: 'c', destination: 'd', amount: '1000', swap };
+    const api = await rootApi('wallet-session');
+    await api.prepareBitcoinSend('Bitcoin', request);
+    expectCall(/\/v1\/wallet\/bitcoin\/Bitcoin\/prepare$/, 'POST', 'Bearer wallet-session', request);
   });
 
   it('reads the portfolio and its history with the wallet session', async () => {

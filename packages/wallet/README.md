@@ -561,7 +561,8 @@ seed, and only as ciphertext (section "Imported seeds").
     is never signed, renewed, declined or paid again while it is not final.
   - `takeUp` (`requested`, `prepared` with a `clientRequestId`): `send(sparkSendRequestOfSend(row), confirm)`. The row
     carries everything `send()` needs: `destination`, the amount as it was entered (`amountFiat`, else `amountSats`;
-    none for an invoice without a stored amount) and `clientRequestId`, which makes wallet-api answer the same send.
+    none for an invoice without a stored amount), the swap through DFX it pays (`dfxSwap` of the row, `swap` of the
+    request), if any, and `clientRequestId`, which makes wallet-api answer the same send.
     It is prepared, checked and confirmed again like a new one. `maxTotalSats` is not stored and not needed (the
     confirmation binds the total).
   - `declineOnly`: an unsigned row without `clientRequestId` (a send made without one) cannot be taken up through
@@ -2366,6 +2367,25 @@ coins of the payment, and so ends it, is wallet-api's word until its answer carr
 device then proves. A device account (hardware wallet) cannot pay this
 way yet, since the routes take addresses and no wallet of the list.
 
+### Swap through DFX
+
+wallet-api's feature `dfxSwap` (its only switch) marks the payment of a swap's deposit with the order it pays, so the
+wallet shows one swap and not a payment to a third party. `WalletApi.swapAssets()` (public) lists what can be swapped.
+The app creates the order at the DFX API and pays its deposit as any other payment, with `swap` in the request:
+
+```typescript
+const swap = { orderUid: order.uid, targetAssetId: 'Spark:BTC', targetAmount: '0.00098' }; // DFX's estimate
+await send.send({ addresses, changeAddress, destination, amount, swap }, confirmOnScreen); // BitcoinSend
+await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); // SparkDeviceSession
+```
+
+- It changes nothing the device checks, confirms or signs, needs no key, and is the same for a PRF session and a
+  password session.
+- wallet-api answers it as `swap` of a Bitcoin payment (a speed-up carries the same) and as `dfxSwap` of a Spark send,
+  whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
+- wallet-api refuses an invalid swap, or one next to a `sale`, with 400 `SwapInvalid`, and every swap with 403
+  `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
+
 ### Sign-in without a click
 
 `login()` asks the passkey only inside a user activation of the page and throws `user-activation-missing` without one.
@@ -2445,6 +2465,116 @@ await spark.send(request, (prepared, approval) => {
 
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.
+
+## EVM transactions
+
+`signEvmTransaction` signs a prepared transaction on the device, after the device found in it exactly what the user
+confirmed. It is synchronous and opens no connection; sending the result is not its job. `checkEvmTransaction` runs the
+same check without a key and returns what the transaction does, for the confirmation screen.
+
+```typescript
+import { checkEvmTransaction, signEvmTransaction } from '@dfx.swiss/wallet';
+
+// What the user confirmed: base units and wei as bigint or decimal text.
+const intent = {
+  action: 'transfer',
+  chainId: 1,
+  from: keys.evm(0).address,
+  asset: { token: '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB' }, // or 'native'
+  recipient: '0x3535353535353535353535353535353535353535',
+  amount: 5_000_000_000_000_000_000n,
+  maxFee: 3_000_000_000_000_000n,
+} as const;
+// The unsigned transaction as a server prepared it: every number a JSON-RPC quantity.
+const prepared = {
+  type: '0x2',
+  chainId: '0x1',
+  from: intent.from,
+  nonce: '0x9',
+  to: '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB',
+  value: '0x0',
+  data: '0xa9059cbb…',
+  gasLimit: '0xfde8',
+  maxFeePerGas: '0x6fc23ac00',
+  maxPriorityFeePerGas: '0x3b9aca00',
+} as const;
+
+const summary = checkEvmTransaction(intent, prepared); // call, recipient, amount, token, maxFee, signingHash
+const { rawTransaction, hash, from } = signEvmTransaction(keys, { intent, prepared });
+
+// While that payment is pending: the same one with a higher fee, or a cancel. Both are prepared and signed as above.
+const replacedNonce = summary.nonce;
+const speedUp = { ...intent, action: 'speedUp', replacedNonce, maxFee: 4_000_000_000_000_000n } as const;
+const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_000_000_000_000_000n } as const;
+```
+
+- **Networks.** `EVM_NETWORKS`: Ethereum (1), BNB Smart Chain (56), Polygon (137), Arbitrum One (42161), Optimism (10)
+  and Base (8453), mainnets only and the same in every environment. All of them take EIP-1559 (type 2). BNB Smart Chain
+  also takes legacy transactions with EIP-155 (type `0x0`): its base fee is zero and its nodes quote one gas price.
+- **Tokens.** `EVM_TOKENS` pins the ERC-20 contracts per network, generated by `scripts/evm/tokens.mjs` from the DFX
+  asset list; the file names the state of the list. A token that is not pinned is not signed.
+- **Allowed transactions.** A native transfer (no call data) and ERC-20 `transfer(address,uint256)` of a pinned token,
+  each also as a speed-up, and a cancel. The device decodes the call data itself. The list is a constant of the package
+  (`src/evm/evm-calls.ts`); neither a server answer nor a caller adds to it. No exported function signs an arbitrary
+  hash, message, typed data or call data with an EVM key; the only message it signs is the DFX login text
+  (`LoginAutoSigner`).
+- **Speed up and cancel.** Of two transactions of a sender with the same nonce the network takes one. Both intents
+  therefore name the nonce of the transaction they replace, and the device refuses every other one: a wrong server
+  answer cannot turn a replacement into a second payment. `speedUp` has the fields and the checks of `transfer`; a
+  `transfer` that names a `replacedNonce` is refused (`evm-invalid-intent`). `cancel` accepts only a native transfer of
+  zero from the sender to itself without call data. The app keeps the confirmed intent and `nonce` of the summary with
+  every payment it signs and builds the replacement from them, never from a server answer: the package stores nothing
+  and cannot tell what the first payment was. Whether the new fee is high enough for the network to take the
+  replacement is not checked.
+- **Prepared fields.** Every number is `0x` and lower-case hex digits without leading zeros, `0x0` for zero. Addresses
+  are lower case or carry the right EIP-55 checksum. `from` names the sender the nonce was read for. `accessList` is
+  absent or empty. Any other field is refused. Every field is read once.
+- **Fee.** Gas limit times `maxFeePerGas` (`gasPrice` of a legacy transaction) must not exceed `maxFee`. Optimism and
+  Base charge the L1 data fee on top of it, outside the fields of the transaction: the device cannot bound that part,
+  and the confirmed `maxFee` does not contain it.
+- **Recipient.** The device cannot tell whether an address is a contract: that takes a network call. A native transfer
+  to a contract is therefore signed like any other. Only the zero address and the pinned token contracts are refused as
+  recipients.
+- **Wallets.** The seed of a passkey (PRF) session, of a password session and of an e-mail account sign alike, and so
+  does the ring of an opened imported seed: each is a `KeyRing`, whose EVM accounts are `m/44'/60'/0'/0/i`. An imported
+  private key is a Bitcoin WIF key without a ring, and hardware wallets sign Bitcoin only.
+
+A refusal is a `WalletError` with one of these codes:
+
+| Code                         | Refused                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `evm-invalid-intent`         | an unknown action or asset, an invalid number, a payment of zero              |
+| `evm-missing-replaced-nonce` | a `speedUp` or `cancel` that does not name the nonce it replaces              |
+| `evm-unsupported-chain`      | a chain id outside `EVM_NETWORKS`                                             |
+| `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                |
+| `evm-invalid-recipient`      | the zero address or a pinned token contract as recipient                      |
+| `evm-unsupported-type`       | every type but `0x0` and `0x2`, such as access list, blob and EIP-7702 ones   |
+| `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                    |
+| `evm-unexpected-field`       | a field the device does not know for this type                                |
+| `evm-access-list`            | an access list that is not empty                                              |
+| `evm-wrong-chain`            | another chain id than the confirmed one                                       |
+| `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to |
+| `evm-missing-nonce`          | no nonce                                                                      |
+| `evm-wrong-nonce`            | a `speedUp` or `cancel` with another nonce than the one it replaces           |
+| `evm-contract-creation`      | no `to`                                                                       |
+| `evm-invalid-quantity`       | a missing number, another spelling, or a value out of range                   |
+| `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                        |
+| `evm-priority-fee-too-high`  | `maxPriorityFeePerGas` above `maxFeePerGas`                                   |
+| `evm-fee-too-high`           | a possible fee above the confirmed maximum                                    |
+| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes                              |
+| `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                    |
+| `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                        |
+| `evm-wrong-contract`         | another contract than the confirmed token                                     |
+| `evm-unknown-call`           | a function that is not on the list                                            |
+| `evm-call-data-length`       | short or trailing call data                                                   |
+| `evm-dirty-address`          | bytes in the padding of an address argument                                   |
+| `evm-unexpected-value`       | native coins on a token transfer                                              |
+| `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender  |
+| `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                  |
+
+A wiped ring fails with `keyring-wiped`, an invalid `accountIndex` with `invalid-derivation-path`. The signature is
+deterministic (RFC 6979) with a low s, and the signer recovers the sender from the signed bytes before it returns them
+(`evm-signature-invalid`). `scripts/evm/vectors.mjs` generates the test vectors with ethers and viem.
 
 ## Hardware wallets
 

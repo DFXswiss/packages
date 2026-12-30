@@ -3,6 +3,9 @@ import {
   WalletAddress,
   WalletAddressWalletRequest,
   WalletApiUrl,
+  WalletAssetPosition,
+  WalletAssetPrice,
+  WalletAssetPriceHistory,
   WalletAssetRegistry,
   WalletEncryptedSecret,
   WalletEmailLoginRequest,
@@ -130,6 +133,7 @@ import {
   WalletSparkSignRequests,
   WalletSparkStartSessionRequest,
   WalletSparkState,
+  WalletSwapAssets,
   WalletUpsertAddressRequest,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
@@ -266,6 +270,30 @@ export class WalletApi {
     blockchain?: WalletBitcoinBlockchain,
   ): Promise<WalletBtcValue> {
     return this.publicCall({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' });
+  }
+
+  /** Current price of one asset in CHF, EUR and USD; public. An unknown price is null with its `reason`, never 0. */
+  async assetPrice(asset: string): Promise<WalletAssetPrice> {
+    return this.publicCall({ url: WalletApiUrl.assetPrice(asset), method: 'GET' });
+  }
+
+  /** Price series of one asset over `period` in `currency` (at most 120 points) with its change; public. */
+  async assetPriceHistory(
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ): Promise<WalletAssetPriceHistory> {
+    return this.publicCall({ url: WalletApiUrl.assetPriceHistory(asset, currency, period), method: 'GET' });
+  }
+
+  /** The account's balance of one asset over all networks, its value and the change of the price over `period`. */
+  async assetPosition(
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+    token?: string,
+  ): Promise<WalletAssetPosition> {
+    return this.sessionCall({ url: WalletApiUrl.assetPosition(asset, currency, period), method: 'GET' }, token);
   }
 
   async ensAddress<T = unknown>(name: string): Promise<T> {
@@ -484,6 +512,11 @@ export class WalletApi {
   /** The supported networks and assets (`GET wallet/assets`, public; switch `assetList`). */
   async assets(): Promise<WalletAssetRegistry> {
     return this.publicCall({ url: WalletApiUrl.assets, method: 'GET' });
+  }
+
+  /** What can be swapped through DFX (`GET wallet/swap/assets`, public; switch `dfxSwap`). */
+  async swapAssets(): Promise<WalletSwapAssets> {
+    return this.publicCall({ url: WalletApiUrl.swapAssets, method: 'GET' });
   }
 
   /** Balances and values of every wallet of the account in `currency` (switch `portfolioHistory`). */

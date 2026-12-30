@@ -475,7 +475,8 @@ deviations of this repository.
 Local facts: the gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`; this repository
 runs no A38 guard workflow, and `lifecycle.auto_ready` is false. A change below `.github/workflows/` is never
 approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability
-and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
+and the required check: `.github/pr-guard.json`. Classes of auto-merge: `.github/auto-merge.json`. The Hub reads the
+last two from the default branch. Which reviews a pull request needs: "Reviews" below.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
@@ -490,6 +491,25 @@ gate of the release pull requests are excluded. Two steps of the part `packages`
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
+
+### Reviews
+
+A pull request into `develop` gets Review 1 and then Review 2. Which of them Ready and a merge need, and who decides
+that, is defined by A38
+([Which reviews Ready and a merge need](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#which-reviews-ready-and-a-merge-need)).
+This section is the one place of this repository on that question; every other text refers to it. Local facts:
+
+- **Merge setting:** the value of the organization's merge setting for this repository and a base is read on the page
+  `/o/<org>/settings/merge-rules` of agent.dfx.swiss or with `agent-platform repo merge-rule list --org <org_id>`. No
+  document of this repository repeats it.
+- **Records:** the reviews of this repository are records of the platform, no comments. What counts as one, and whether
+  it stays valid at a new head, says only
+  [Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
+- **`one_review_authors`** in `.github/pr-guard.json` waives no review on the platform: neither Ready nor the merge of
+  the Hub depends on it. The local `agent` CLI of DFXswiss/agent still reads the list from the default branch. For a
+  pull request whose opener is listed, it can close its own task without a second review, and its coordinator, outside
+  its A38 mode, can take the pull request out of draft without one. The A38 guard and the approval gate act on the
+  list only where reviews are comments, which they are not here.
 
 ### GitHub Actions
 
@@ -581,24 +601,16 @@ on a comment and after `pr.yaml` with a token that may write commit statuses; it
 out nothing and runs no code of a pull request. Every action from outside this repository is pinned to a
 full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. Ready does not start CI. When a pull
-request becomes Ready is defined by A38
-([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)).
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. Who takes a pull
+request out of draft is defined by A38
+([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)); which
+reviews that needs: see "Reviews".
 
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy,
 [ADR-871](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
 of DFXswiss/agent, phase 2), a maintainer with write access approves them once the review
-records for the current head exist.
-
-Which reviews a pull request needs and what counts as one is defined by A38
-([Reviews and how long they stay valid](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#reviews-and-how-long-they-stay-valid)).
-Local fact: the reviews of this repository are records, so the list
-`one_review_authors` in `.github/pr-guard.json` waives no review
-([Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records)). Give the review records for the current
-head before asking a maintainer to approve held fork runs: with them the
-review rule is met. Whether a review stays valid at a new head is decided only by
-[the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
+records for the current head exist (see "Reviews"); give the records before asking for the approval.
 
 #### Default CI budget
 

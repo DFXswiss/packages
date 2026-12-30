@@ -5,6 +5,9 @@ import {
   WalletAddressWalletRequest,
   WalletApiPrices,
   WalletApiUrl,
+  WalletAssetPosition,
+  WalletAssetPrice,
+  WalletAssetPriceHistory,
   WalletAssetRegistry,
   WalletEncryptedSecret,
   WalletList,
@@ -101,6 +104,7 @@ import {
   WalletDestination,
   WalletDestinationRequest,
   WalletSparkSend,
+  WalletSwapAssets,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
   WalletUpsertAddressRequest,
@@ -125,6 +129,23 @@ export interface WalletApiInterface {
     currency: WalletFiatCurrency,
     blockchain?: WalletBitcoinBlockchain,
   ) => Promise<WalletBtcValue>;
+  /**
+   * Current price of one asset in CHF, EUR and USD (`GET wallet/assets/:asset/price`, public). An unknown price is null
+   * with its `reason`, never 0.
+   */
+  getAssetPrice: (asset: string) => Promise<WalletAssetPrice>;
+  /** Price series of one asset and its change, at most 120 points (`GET …/:asset/price/history`, public). */
+  getAssetPriceHistory: (
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ) => Promise<WalletAssetPriceHistory>;
+  /** The account's balance of one asset over all networks, with its value (`GET wallet/assets/:asset/position`). */
+  getAssetPosition: (
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ) => Promise<WalletAssetPosition>;
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
@@ -210,6 +231,8 @@ export interface WalletApiInterface {
    * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
    */
   getAssets: () => Promise<WalletAssetRegistry>;
+  /** What can be swapped through DFX (`GET wallet/swap/assets`, public, switch `dfxSwap`). */
+  getSwapAssets: () => Promise<WalletSwapAssets>;
   /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
   getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
   /** The pre-computed value history, at most 120 points (`GET wallet/portfolio/history`). */
@@ -396,6 +419,27 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [publicCall],
   );
 
+  // Async, so that a refused asset key (`walletSegment`) rejects instead of throwing while a screen renders.
+  const getAssetPrice = useCallback(
+    async (asset: string) => publicCall<WalletAssetPrice>({ url: WalletApiUrl.assetPrice(asset), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getAssetPriceHistory = useCallback(
+    async (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      publicCall<WalletAssetPriceHistory>({
+        url: WalletApiUrl.assetPriceHistory(asset, currency, period),
+        method: 'GET',
+      }),
+    [publicCall],
+  );
+
+  const getAssetPosition = useCallback(
+    async (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      sessionCall<WalletAssetPosition>({ url: WalletApiUrl.assetPosition(asset, currency, period), method: 'GET' }),
+    [sessionCall],
+  );
+
   const getCredentials = useCallback(
     () => sessionCall<WalletCredential[]>({ url: WalletApiUrl.credentials, method: 'GET' }),
     [sessionCall],
@@ -549,6 +593,11 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   const getAssets = useCallback(
     () => publicCall<WalletAssetRegistry>({ url: WalletApiUrl.assets, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getSwapAssets = useCallback(
+    () => publicCall<WalletSwapAssets>({ url: WalletApiUrl.swapAssets, method: 'GET' }),
     [publicCall],
   );
 
@@ -919,6 +968,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
@@ -940,6 +990,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getBtcValue,
+      getAssetPrice,
+      getAssetPriceHistory,
+      getAssetPosition,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -997,6 +1050,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
@@ -1018,6 +1072,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getBtcValue,
+      getAssetPrice,
+      getAssetPriceHistory,
+      getAssetPosition,
       getCredentials,
       logout,
       getSessionReloadSecret,

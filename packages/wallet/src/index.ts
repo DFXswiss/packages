@@ -123,6 +123,15 @@ export type {
 } from './signing/multisig-psbt';
 export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
 export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';
+// EVM transactions (README "EVM transactions"): checked against the confirmed intent, then signed; no other EVM signer.
+export { EVM_NETWORKS, findEvmNetwork, findEvmToken } from './evm/evm-networks';
+export type { EvmNetwork, EvmToken, EvmTransactionType } from './evm/evm-networks';
+export { EVM_TOKENS } from './evm/evm-tokens';
+export type { EvmCancelIntent, EvmIntent, EvmSpeedUpIntent, EvmTransferIntent } from './evm/evm-intent';
+export { checkEvmTransaction } from './evm/evm-check';
+export type { EvmTransactionSummary, PreparedEvmTransaction } from './evm/evm-check';
+export { signEvmTransaction } from './evm/evm-signer';
+export type { EvmSignRequest, SignedEvmTransaction } from './evm/evm-signer';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {

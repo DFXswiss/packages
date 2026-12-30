@@ -1021,6 +1021,45 @@ describe('BitcoinSend', () => {
     expect(api.bitcoinPrepare.mock.calls[0][1]).toEqual(passwordRequest.bitcoinPrepare.mock.calls[0][1]);
   });
 
+  // The swap needs no key either: both sessions name it alike.
+  const SWAP = { orderUid: 'Q1A2B3', targetAssetId: 'Spark:BTC', targetAmount: '0.00098' };
+
+  it('prepares the payment of a swap with a password session, and names the swap only then', async () => {
+    const api = fakeApi(serverPrepare());
+    const prepared = await sendWith(api, ring()).prepare({ ...PARAMS, swap: SWAP });
+    expect(prepared.request).toMatchObject({ swap: SWAP });
+    expect(prepared.request).not.toHaveProperty('sale');
+    expect(api.bitcoinPrepare.mock.calls[0][1]).toMatchObject({ swap: SWAP });
+
+    const ordinary = fakeApi(serverPrepare());
+    await sendWith(ordinary, ring()).prepare(PARAMS);
+    expect(ordinary.bitcoinPrepare.mock.calls[0][1]).not.toHaveProperty('swap');
+  });
+
+  it('names the swap with a PRF session alike', async () => {
+    // As with the sale above: the PRF ring refuses the password ring's coins, after the same request.
+    const api = fakeApi(serverPrepare());
+    await expect(sendWith(api, prfRing()).prepare({ ...PARAMS, swap: SWAP })).rejects.toMatchObject({
+      code: 'prepare-mismatch',
+    });
+    const passwordRequest = fakeApi(serverPrepare());
+    await sendWith(passwordRequest, ring()).prepare({ ...PARAMS, swap: SWAP });
+    expect(api.bitcoinPrepare.mock.calls[0][1]).toEqual(passwordRequest.bitcoinPrepare.mock.calls[0][1]);
+  });
+
+  it.each([
+    [400, 'SwapInvalid'],
+    [403, 'WalletFeatureDisabled'],
+  ])('answers the refusal of a swap as wallet-api gives it (%i %s)', async (status, code) => {
+    const refused = new ApiException(status, 'refused', code);
+    const api = fakeApi(serverPrepare());
+    api.bitcoinPrepare.mockRejectedValueOnce(refused);
+    // Also with a sale at once: both go to wallet-api, which decides.
+    await expect(sender(api).prepare({ ...PARAMS, sale: SALE, swap: SWAP })).rejects.toBe(refused);
+    expect(api.bitcoinPrepare.mock.calls[0][1]).toMatchObject({ sale: SALE, swap: SWAP });
+    expect(api.bitcoinSubmit).not.toHaveBeenCalled();
+  });
+
   it('refuses a prepared fee above maxFee', async () => {
     // The honest fee is 442 sat.
     await expect(sender(fakeApi(serverPrepare())).prepare({ ...PARAMS, maxFee: 441 })).rejects.toMatchObject({

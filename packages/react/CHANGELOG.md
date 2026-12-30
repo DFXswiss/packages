@@ -3,6 +3,29 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.23...@dfx.swiss/react@2.0.0-beta.24) (2026-12-30)
+
+### Features
+
+- **core,react,wallet:** name the DFX swap a payment pays, and read the swap assets ([e5abf81](https://github.com/DFXswiss/packages/commit/e5abf817bc6365ae24bc27f862c3ebda269882f1))
+
+# [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.22...@dfx.swiss/react@2.0.0-beta.23) (2026-12-30)
+
+### Features
+
+- **core,react:** add price, price history and position of every wallet asset ([f2c5225](https://github.com/DFXswiss/packages/commit/f2c5225feead16e58bd1498d3e74382ad0f8dfdd))
+- **core,react:** match the asset price types with the routes of wallet-api ([a590aa1](https://github.com/DFXswiss/packages/commit/a590aa1db278011a42be4f450bc47344cb95eb38))
+
+# [2.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.21...@dfx.swiss/react@2.0.0-beta.22) (2026-12-30)
+
+### Bug Fixes
+
+- **core:** say that only parts names the entries of a holding ([040c9ee](https://github.com/DFXswiss/packages/commit/040c9ee4b9cb3a46e1654876d38f03a8ca40f09d))
+
+### Features
+
+- **core,react:** type the portfolio by asset ([f4c4066](https://github.com/DFXswiss/packages/commit/f4c4066df9a25e27bcadc52a297ffea79b7d3bc7))
+
 # [2.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.20...@dfx.swiss/react@2.0.0-beta.21) (2026-12-30)
 
 ### Bug Fixes

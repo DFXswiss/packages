@@ -13,6 +13,7 @@ import type {
   SparkWalletStopReason,
   WalletApi,
   WalletPaymentApproval,
+  WalletPaymentSwap,
   WalletSparkAmountFiat,
   WalletSparkCreateReceiveRequest,
   WalletSparkCreateSendRequest,
@@ -564,12 +565,16 @@ export function sparkSendResult(send: WalletSparkSend): SparkSendResult {
   return { send, outcome, final: mayPayAgain || outcome === 'published', mayPayAgain };
 }
 
-/** What a `send` call fixed before it asked wallet-api: the amount as entered and the request id of the intent. */
+/**
+ * What a `send` call fixed before it asked wallet-api: the amount as entered, the request id of the intent and the swap
+ * through DFX the send pays, if any.
+ */
 interface SendIntent {
   amountSats?: number;
   amountFiat?: WalletSparkAmountFiat;
   maxTotalSats?: number;
   clientRequestId: string;
+  swap?: WalletPaymentSwap;
 }
 
 /** What the session keeps of a receive the user started. */
@@ -2355,6 +2360,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       throw new WalletError('spark-request-id-invalid', 'The request id of a send must be a UUID');
     }
     const { maxTotalSats } = request;
+    // As given: wallet-api checks it (400 `SwapInvalid`).
+    const swap = request.swap && { ...request.swap };
     if (request.amountFiat !== undefined) {
       if (request.amountSats !== undefined) throw invalid('Give the amount in sats or in fiat, not both');
       if (destination.kind === 'bolt11' && destination.amountSats !== undefined) {
@@ -2365,7 +2372,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         throw invalid('The maximum must be whole sats');
       }
       const { amount, currency } = request.amountFiat;
-      return { amountFiat: { amount, currency }, maxTotalSats, clientRequestId };
+      return { amountFiat: { amount, currency }, maxTotalSats, clientRequestId, swap };
     }
     const amountSats = confirmedAmountSats({ destination, amountSats: request.amountSats, maxTotalSats: 0 });
     if (
@@ -2376,7 +2383,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     ) {
       throw invalid('Amount and maximum must be whole sats, the maximum not below');
     }
-    return { amountSats, maxTotalSats, clientRequestId };
+    return { amountSats, maxTotalSats, clientRequestId, swap };
   }
 
   /**
@@ -2426,9 +2433,11 @@ export class SparkDeviceSession implements SparkWalletSession {
     const { api, token } = this.options;
     const text = destinationText(destination);
     const ownAmount = destination.kind === 'bolt11' && destination.amountSats !== undefined;
+    // The swap through DFX is part of the intent: a repetition without it is another send to wallet-api.
+    const swap = intent.swap === undefined ? {} : { swap: intent.swap };
     // A send of a lookup names only the lookup: wallet-api takes its invoice, whose amount the device checked.
     const body: WalletSparkCreateSendRequest = lookupId
-      ? { lookupId, clientRequestId: intent.clientRequestId }
+      ? { lookupId, clientRequestId: intent.clientRequestId, ...swap }
       : {
           destination: text,
           ...(intent.amountFiat
@@ -2437,6 +2446,7 @@ export class SparkDeviceSession implements SparkWalletSession {
               ? {}
               : { amountSats: intent.amountSats }),
           clientRequestId: intent.clientRequestId,
+          ...swap,
         };
     for (let attempt = 1; ; attempt++) {
       try {

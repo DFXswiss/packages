@@ -195,6 +195,7 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       ['includeUnconfirmed', true],
       ['allowOwnDestination', true],
       ['sale', { currency: 'CHF', amount: '30.50' }],
+      ['swap', { orderUid: 'Q1', targetAssetId: 'Spark:BTC', targetAmount: '0.01' }],
     ])('asks wallet-api for %s', async (name, value) => {
       const wallet = walletApi();
       await sendWith({ api: wallet.api, ...OPTIONS }).prepare(make(params, name, value) as typeof SEND_PARAMS);
@@ -210,6 +211,18 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       const [, request] = wallet.bitcoinPrepare.mock.calls[0];
       expect(request.sale).toStrictEqual({ currency: 'CHF', amount: '30.50', payoutAccount: 'CH…2957' });
       expect(request.importId).toBe(signing === 'signer' ? DEVICE_WALLET.id : undefined);
+    });
+
+    it('names all of the swap and nothing else of it', async () => {
+      const wallet = walletApi();
+      const swap = make({ orderUid: 'Q1', targetAssetId: 'Spark:BTC', note: 'x' }, 'targetAmount', '0.01');
+      const payment = { ...params, swap };
+      await sendWith({ api: wallet.api, ...OPTIONS }).prepare(payment as unknown as typeof SEND_PARAMS);
+      expect(wallet.bitcoinPrepare.mock.calls[0][1].swap).toStrictEqual({
+        orderUid: 'Q1',
+        targetAssetId: 'Spark:BTC',
+        targetAmount: '0.01',
+      });
     });
 
     it('asks its confirmation and its check', async () => {
