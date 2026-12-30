@@ -543,7 +543,8 @@ export class WalletApiAuth {
 
     const assertion = await this.deps.ceremonies.assert({
       challenge: base64UrlDecode(options.challenge),
-      credentialId: pinned,
+      // A copy: the answer is compared with `pinned` afterwards.
+      credentialId: pinned && new Uint8Array(pinned),
       continueCeremony: true,
       ...(withoutPrf ? { withoutPrf: true } : {}),
     });
@@ -580,11 +581,12 @@ export class WalletApiAuth {
     credentialId: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     requireCredential(credentialId);
+    // Taken before anything is asked: what is begun is what is checked, for the passkey that was named.
+    const pinned = new Uint8Array(credentialId);
+    const { blockchain, prepareId, txid } = payment;
     let options: WalletTransactionConfirmationBeginResponse;
     try {
-      options = confirmBeginAnswer(
-        await this.deps.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, token),
-      );
+      options = confirmBeginAnswer(await this.deps.api.bitcoinConfirmBegin(blockchain, prepareId, token));
     } catch (error) {
       if (isWalletFeatureDisabled(error)) {
         throw new WalletError(
@@ -595,8 +597,8 @@ export class WalletApiAuth {
       }
       throw error;
     }
-    checkConfirmationChallenge(options, payment);
-    const response = await this.stepUpAssertion(options, credentialId, true);
+    checkConfirmationChallenge(options, { blockchain, prepareId, txid });
+    const response = await this.stepUpAssertion(options, pinned, true);
     const { challengeId, expiresAt } = options;
     // For this device: `BitcoinSend` asks again when it passed before the submit.
     return { challengeId, response, ...(expiresAt !== undefined ? { expiresAt } : {}) };

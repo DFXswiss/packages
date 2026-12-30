@@ -4,6 +4,8 @@ import { BitcoinSend, BitcoinSubmitError, KeyRingPsbtSigner } from '../index';
 import type { PreparedBitcoinAccountSend } from '../index';
 import { signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { ACCOUNT, NOW, RING, SEND_PARAMS, fakeWalletApi, prepareAnswer } from './hardware/fixtures';
+import { reachable } from './helpers/reachable';
+import { watched } from './helpers/watched';
 
 // `end()`, `cancel()` and a second `confirmAndSubmit()` out of the caller's own code: every callback and every getter
 // `BitcoinSend` calls or reads can call them, in the middle of a step. Whenever that is, what each call says about the
@@ -28,8 +30,12 @@ const KEYS_PARAMS = {
 const DEVICE = new KeyRingPsbtSigner(RING);
 
 type Signing = 'keys' | 'signer';
-/** `again`: `confirmAndSubmit` of the same payment by another call; `declined`: its confirmation is declined. */
-type Act = 'end' | 'cancel' | 'again' | 'declined';
+/**
+ * `cancel refused`: wallet-api does not release the payment; `again`: `confirmAndSubmit` of the same payment by another
+ * call; `declined`: its confirmation is declined.
+ */
+const ACTS = ['end', 'cancel', 'cancel refused', 'again', 'declined'] as const;
+type Act = (typeof ACTS)[number];
 type Answer = 'accepted' | 'refused' | 'required' | 'lost';
 
 const refusal = (status: number, code: string) =>
@@ -51,20 +57,6 @@ const SCENARIOS: [name: string, answers: Answer[], expired: boolean][] = [
   ['comes when the confirmation expired', [], true],
   ['comes when the confirmation expired, and is refused', ['refused'], true],
 ];
-
-/** An object of a class: every property is a getter that tells `read` when it is read. */
-function watched<T extends object>(values: T, name: string, read: (what: string) => void): T {
-  const type = {};
-  for (const [key, value] of Object.entries(values)) {
-    Object.defineProperty(type, key, {
-      get: () => {
-        read(`${name}.${key}`);
-        return value;
-      },
-    });
-  }
-  return Object.create(type);
-}
 
 interface Outcome {
   value?: object;
@@ -123,7 +115,7 @@ async function drive(options: {
   const give = (what: string) => {
     given = { what, sent: answers.length };
     if (act === 'end') send.end();
-    else if (act === 'cancel') void send.cancel(prepareId);
+    else if (act === 'cancel' || act === 'cancel refused') send.cancel(prepareId).catch(() => undefined);
     else {
       // Its gate is asked before the call returns.
       asking = act === 'declined';
@@ -138,6 +130,7 @@ async function drive(options: {
   };
 
   const wallet = fakeWalletApi(PREPARE);
+  if (act === 'cancel refused') wallet.bitcoinCancelPrepare.mockRejectedValue(new Error('SpendLockBusy'));
   wallet.bitcoinSubmit.mockImplementation(async () => {
     const answer = left.shift() ?? 'accepted';
     answers.push(answer);
@@ -210,6 +203,10 @@ async function drive(options: {
   const released = wallet.bitcoinCancelPrepare.mock.calls.map((call) => (call as unknown[])[1]);
 
   expectTrue(where, first, !!other);
+  // Released, says the result only when wallet-api confirmed it.
+  if (act === 'cancel refused') expect([where, error?.message]).not.toEqual([where, expect.stringMatching(/released/)]);
+  // The calls are over: nobody keeps the signed payment.
+  expect([where, reachable(send, [SIGNED.hex, SIGNED.psbt])]).toEqual([where, []]);
   // No two submits of the payment at the same time, whoever asks for them.
   expect([where, mostOpen <= 1]).toEqual([where, true]);
   if (other) {
@@ -253,7 +250,7 @@ async function drive(options: {
     error instanceof BitcoinSubmitError
       ? last === 'required' || (last === 'refused' && signing === 'keys')
       : !!error && gates < 2;
-  const expected = given && act === 'cancel' ? true : byItself;
+  const expected = given && act !== 'end' ? true : byItself;
   expect([where, released]).toEqual([where, expected ? [prepareId] : []]);
   return { hits, answers, given, settledFirst };
 }
@@ -277,7 +274,7 @@ function callbacks(signing: Signing, answers: Answer[]): string[] {
 }
 
 describe.each(['keys', 'signer'] as const)('a payment signed by the %s', (signing) => {
-  describe.each(['end', 'cancel', 'again', 'declined'] as const)('is what every result says, with "%s"', (act) => {
+  describe.each(ACTS)('is what every result says, with "%s"', (act) => {
     it.each(SCENARIOS)(
       'called by any callback or getter of the caller, when the submit %s',
       async (_name, answers, expired) => {
@@ -329,11 +326,13 @@ describe('a prepared payment has one run', () => {
     await expect(send.send(KEYS_PARAMS, () => true)).resolves.toMatchObject({ txid });
     // The first run adopted the payment before: the second one took it over, and sent it.
     answer(true);
-    expect(await first).toMatchObject({
+    const error = await first;
+    expect(error).toMatchObject({
       code: 'submit-unknown',
       message: expect.stringMatching(/^A later call has the payment, but it was submitted;/),
-      signed: { txid },
     });
+    // It never signed the payment itself.
+    expect(error).not.toHaveProperty('signed');
     expect(bitcoinSubmit).toHaveBeenCalledTimes(1);
     expect(bitcoinCancelPrepare).not.toHaveBeenCalled();
   });

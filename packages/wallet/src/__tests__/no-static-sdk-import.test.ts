@@ -15,7 +15,8 @@ const LAZY_SDKS: { pattern: RegExp; loader: string }[] = [
   { pattern: /^ledger-bitcoin$/, loader: 'hardware/sdk/ledger-app.ts' },
   { pattern: /^@trezor\/connect-web$/, loader: 'hardware/sdk/trezor-connect.ts' },
   { pattern: /^@bitboxswiss\/bitbox-api$/, loader: 'hardware/sdk/bitbox.ts' },
-  { pattern: /^(@ledgerhq\/|@trezor\/|ledger-bitcoin\/|@bitboxswiss\/)/, loader: '' },
+  // `bitbox-api`: the name of the BitBox02 library before `@bitboxswiss/bitbox-api`.
+  { pattern: /^(@ledgerhq\/|@trezor\/|ledger-bitcoin\/|@bitboxswiss\/|bitbox-api(\/|$))/, loader: '' },
 ];
 
 const SRC = join(__dirname, '..');
@@ -123,8 +124,11 @@ describe('lazy SDK imports', () => {
     expect(findViolations('hardware/sdk/trezor-connect.ts', `const l = () => import('@trezor/connect');`)).toHaveLength(
       1,
     );
-    const other = `const l = () => import('@bitboxswiss/bitbox-api/webhid');`;
-    expect(findViolations('hardware/sdk/bitbox.ts', other)).toHaveLength(1);
+    for (const other of ['@bitboxswiss/bitbox-api/webhid', 'bitbox-api', 'bitbox-api/webhid']) {
+      expect(findViolations('hardware/sdk/bitbox.ts', `const l = () => import('${other}');`)).toHaveLength(1);
+      expect(findViolations('hardware/bitbox.ts', `import x from '${other}';`)).toHaveLength(1);
+    }
+    expect(findViolations('session/wallet.ts', `import { x } from 'bitbox-api-other';`)).toEqual([]);
     expect(findViolations('session/wallet.ts', `import { x } from 'ledger-bitcoin-other';`)).toEqual([]);
   });
 

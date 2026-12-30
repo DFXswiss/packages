@@ -1990,17 +1990,37 @@ before it. So `end()` and `cancel(prepareId)` may be called at any time, also ou
 either the submit had started and the result is the submit's, or nothing was sent and the error says so
 (`sign-check-refused` after `end()`, `send-cancelled` after `cancel()`). A new step belongs behind that guard as well.
 
+Three rules hold for every public method that prepares, confirms, signs or submits, also when the app calls it by itself:
+
+- It registers its call before it reads any property of an argument, so `end()` and `cancel()` reach it from then on, also
+  out of a getter of its own arguments.
+- What the caller's code was given (the review, the gate, `beforeSign`, a signer, the methods of `api`) is a copy, or is
+  not read again: ids, txid and amounts are kept privately before. The one exception is the comparison
+  `prepare-changed` below, which can only refuse.
+- A payment has one owner, the call that has it. Only the owner submits and releases it; a call that lost it does neither.
+
+`end()` ends every such call that has not started its submit, `prepare()`, `transactionConfirmation()` and `signAsync()`
+included, and releases what the call had prepared or asked to confirm. The signed transaction lives in the call alone: once
+that is over, ended or given up, the instance holds nothing of it, only whether and how the payment was submitted.
+
 **What an error says about the payment.** An instance keeps, per `prepareId`, whether it ever handed a submit off and
 what came of it, and every statement follows that record (`notSent`). "Nothing was sent" is said only while it never did.
 After a submit wallet-api refused, the message is "wallet-api refused its submit". When wallet-api may have the payment
-(an answer was lost or is still open, or the submit was accepted), a call that ends without a submit of its own is a
-`BitcoinSubmitError` `submit-unknown`, whatever ended it (`end()`, `cancel()`, a declined review or confirmation), with
-`prepared` and `signed`: ask `outcome(prepareId)` or `submit` the same payment again, never prepare a new one. Such a
+(an answer was lost or is still open, or the submit was accepted), a call that ends without a submit of its own is
+`submit-unknown`, whatever ended it (`end()`, `cancel()`, a declined review or confirmation): ask `outcome(prepareId)` or
+`submit` the same payment again, never prepare a new one. It is a `BitcoinSubmitError` with `prepared` and `signed` when
+the call had the signed transaction, else a plain `WalletError` without them. Such a
 payment is not released by itself either, and a refusal that proves nothing then (a 4xx without `retryable`, a refused
 confirmation) is `submit-unknown` too.
 
+"The payment was released" is said only when wallet-api confirmed a `cancel(prepareId)`. While it has not answered, or
+when it refused (503 `SpendLockBusy`) or its answer was lost, the message is "The payment was cancelled here: nothing was
+sent", and that the release is not confirmed: the coins come free with another `cancel(prepareId)` or when the prepared
+payment expires. The call ends in either case, and `cancel()` itself rejects with wallet-api's error.
+
 A payment belongs to one call. A later `confirmAndSubmit` or `transactionConfirmation` of it takes it over only before a
-submit was handed off (the earlier call ends with `send-cancelled`, "A later call has the payment"). After that the later
+submit was handed off (the earlier call ends with `send-cancelled`, "A later call has the payment", records no success of
+its gate and releases nothing, also when its gate rejects). After that the later
 call asks for no confirmation, sends nothing and is `submit-unknown` ("Another call submits this payment"): the result of
 the call that submits counts. `submit` itself sends the same payment again at any time, as before.
 
@@ -2079,7 +2099,8 @@ exactly those bytes, so a `prepared` object whose PSBT changed after the gate is
 or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
-its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
+its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A run that was replaced releases nothing
+when it rejects, and the success of the later one stays. A new run also voids an earlier unused
 success of the same payment. Another flow that signs a prepared payment (for example a speed-up) calls the gate with one line,
 `const confirmation = await send.transactionConfirmation(prepared)`, then `send.sign(prepared)` and
 `send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`. `BitcoinSubmitError.confirmation` keeps the

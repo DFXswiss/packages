@@ -98,14 +98,17 @@ export function emailPasswordConfirmer(input: {
   askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
   argon2id?: Argon2idFunction;
 }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
-  return async (payment): Promise<WalletEmailTransactionConfirmation> => {
-    const options = confirmBeginAnswer(
-      await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token),
-    );
+  return async (given): Promise<WalletEmailTransactionConfirmation> => {
+    // Taken before anything is asked: the payment that is begun is the one that is checked and shown, whatever becomes
+    // of the caller's object meanwhile.
+    const { blockchain, prepareId, txid } = given;
+    const payment = { ...given, blockchain, prepareId, txid };
+    const { api, wallet, token, askPassword, argon2id } = input;
+    const options = confirmBeginAnswer(await api.bitcoinConfirmBegin(blockchain, prepareId, token));
     const challenge = checkConfirmationChallenge(options, payment, 'password');
     const { kdf } = emailKeyParameters(options);
-    const password = await checkedPassword(input.wallet, input.askPassword, payment);
-    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id: input.argon2id });
+    const password = await checkedPassword(wallet, askPassword, payment);
+    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });
     return { challengeId: options.challengeId, signature };
   };
 }

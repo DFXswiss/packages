@@ -271,6 +271,22 @@ export function sentConfirmation(confirmation: WalletSubmitConfirmation): Wallet
   return named(confirmation, CONFIRMATION);
 }
 
+/**
+ * A copy of `value` that shares no list and no plain object with it, so nobody who has one of the two can change the
+ * other. Anything else (a text, a number, bytes, an instance of a class) is taken as it is.
+ */
+export function detached<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((entry) => detached(entry)) as T;
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, detached(entry)])) as T;
+}
+
+/** A {@link detached} copy of a prepared payment with every field it has; its `prepare` is frozen. */
+export function ownPayment<P extends SubmittableBitcoinPayment>(prepared: P): P {
+  const { prepare, ...rest } = prepared;
+  return { ...detached(rest), prepare: Object.freeze(detached({ ...prepare })) } as unknown as P;
+}
+
 /** A prepared payment and its signed transaction as a caller hands them back, which nothing outside can change. */
 export function signedPayment<P extends SubmittableBitcoinPayment>(
   prepared: P,
@@ -278,7 +294,6 @@ export function signedPayment<P extends SubmittableBitcoinPayment>(
 ): { payment: P; transaction: SignedBitcoinTransaction } {
   const payment = named(prepared, PAYMENT);
   payment.prepare = named(payment.prepare, PREPARE);
-  const transaction = named(signed, SIGNED);
-  for (const copy of [payment.prepare, payment, transaction]) Object.freeze(copy);
-  return { payment, transaction };
+  const transaction = detached(named(signed, SIGNED));
+  return { payment: Object.freeze(ownPayment(payment)), transaction: Object.freeze(transaction) };
 }

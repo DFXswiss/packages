@@ -260,6 +260,19 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
     await expect(gate(PAYMENT)).resolves.toEqual(expected);
   });
 
+  it('checks and shows the payment it was asked for, whatever is changed while it waits', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, askPassword, api } = await gateOver({ keyParameters });
+    const answer = await api.bitcoinConfirmBegin();
+    const payment = { ...PAYMENT };
+    api.bitcoinConfirmBegin.mockImplementationOnce(async () => {
+      Object.assign(payment, { prepareId: 'another', txid: 'cd'.repeat(32) });
+      return answer;
+    });
+    await expect(gate(payment)).resolves.toMatchObject({ challengeId: 'c' });
+    expect(askPassword).toHaveBeenCalledWith(PAYMENT);
+  });
+
   it('refuses Argon2id parameters below the floor in the key parameters and signs nothing', async () => {
     const { gate } = await gateOver({
       keyParameters: {

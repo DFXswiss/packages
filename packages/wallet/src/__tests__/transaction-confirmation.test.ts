@@ -784,6 +784,27 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
     }
   });
 
+  it('checks the payment and the passkey it was asked for, whatever is changed while it waits', async () => {
+    const { api, ceremonies, flow } = auth();
+    const payment = { ...PAYMENT };
+    api.bitcoinConfirmBegin.mockImplementationOnce(async () => {
+      Object.assign(payment, { prepareId: 'another', txid: 'cd'.repeat(32) });
+      return begin();
+    });
+    await expect(flow.transactionConfirmation('session', payment, CREDENTIAL)).resolves.toMatchObject({
+      challengeId: 'challenge-id',
+    });
+    // A ceremony that writes its own passkey into the one it was pinned to.
+    ceremonies.assert.mockImplementationOnce((async (options: { credentialId: Uint8Array }) => {
+      options.credentialId.fill(7);
+      return { ...assertion, credentialId: new Uint8Array([7, 7, 7]) };
+    }) as never);
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
+      code: 'credential-mismatch',
+    });
+    expect(CREDENTIAL).toEqual(new Uint8Array([9, 9, 9]));
+  });
+
   it('refuses an assertion of another passkey than the session passkey', async () => {
     const { flow } = auth({ ...assertion, credentialId: new Uint8Array([7]) });
     await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).rejects.toMatchObject({
@@ -808,7 +829,7 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toMatchObject({
         challengeId: 'challenge-id',
       });
-      expect((ceremonies.assert.mock.calls[0] as unknown as [{ credentialId?: Uint8Array }])[0].credentialId).toBe(
+      expect((ceremonies.assert.mock.calls[0] as unknown as [{ credentialId?: Uint8Array }])[0].credentialId).toEqual(
         CREDENTIAL,
       );
     }

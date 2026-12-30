@@ -51,6 +51,7 @@ const NETWORK_MODULES: RegExp[] = [
   /^ledger-bitcoin(\/|$)/,
   /^@trezor\//,
   /^@bitboxswiss\//,
+  /^bitbox-api(\/|$)/,
 ];
 
 /**
@@ -659,6 +660,12 @@ describe('wallet client rule: @dfx.swiss/wallet talks to wallet-api only', () =>
       expect(findViolations('a.ts', `import x from '${module}';`, clients)).toEqual([
         `a.ts:1: imports '${module}', which opens its own connections`,
       ]);
+    }
+    // The BitBox02 library under its old name has no loader, not even the module of the new one.
+    for (const module of ['bitbox-api', 'bitbox-api/webhid']) {
+      const old = findViolations('hardware/sdk/bitbox.ts', `const a = () => import('${module}');`, clients);
+      expect(old).toHaveLength(1);
+      expect(old.filter((finding) => !isHardwareTransport(finding))).toEqual(old);
     }
   });
 
