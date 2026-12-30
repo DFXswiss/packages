@@ -832,8 +832,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   /** The `send` calls that run, each from the moment its request id is fixed. */
   private readonly sendCalls = new Set<SendCall>();
   /**
-   * The sends a cancelled `send` call of this session closed: their jobs get no renewal of a leaf signed, also once that
-   * call has ended. A call that is not cancelled and takes the send up again removes it; `disconnect` clears them.
+   * The sends a cancelled `send` call of this session sent a refusal for (`closeCancelled`): their jobs get no renewal
+   * of a leaf signed, also once that call has ended. Removed when the send turns out signed in that close, or when a
+   * call that is not cancelled takes the send up again; `disconnect` clears them.
    */
   private readonly cancelledSends = new Set<string>();
 
@@ -1608,8 +1609,16 @@ export class SparkDeviceSession implements SparkWalletSession {
         // another key ring meanwhile refuses nothing and keeps the record. Nor is a send refused that this device
         // signed a package of meanwhile (another call of the send, or a stored record; unreadable records count as
         // signed): the mark of this session is read again in the same synchronous step as the refusal starts.
-        if (attempt > 1 && (await this.signedByDevice(row.id).catch(() => true))) return;
-        if (gone() || this.signedSends.has(row.id)) return;
+        const signed = attempt > 1 && (await this.signedByDevice(row.id).catch(() => true));
+        if (gone()) return;
+        if (signed || this.signedSends.has(row.id)) {
+          // A signed send is only followed: its job gets its renewals again (this run only, checked just above).
+          this.cancelledSends.delete(row.id);
+          return;
+        }
+        // From the first refusal on, the job of the send gets no renewal of a leaf signed, also once this call has
+        // ended (`closingSend`); until then this running call holds them back itself.
+        this.cancelledSends.add(row.id);
         try {
           await this.options.api.sparkRefuseSend(row.id, { code: 'user-declined' }, this.options.token);
           break;
@@ -1682,6 +1691,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     const lookupId = lookup && request.lookupId;
     const posted = (send: WalletSparkSend) => this.postedAs(send, destination, intent, lookupId);
     let row: WalletSparkSend;
+    /** The send answered is read once more before anything else is done with it (a cancel during a wait below). */
+    let readAgain = false;
     for (;;) {
       try {
         row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call, keys));
@@ -1701,11 +1712,11 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (call.cancelled() || ![...this.sendCalls].some(closing)) break;
       await this.waitForClosing(ofSend, call, call.cancelled);
       this.requireSameRun(keys, call.generation);
-      // Cancelled while it waited: the send answered goes the normal way of a cancel. It is read again (the other
-      // call may have closed it meanwhile), refused once prepared, only followed when signed, and left as it is when
-      // refused, failed or expired, so a send of this call never stays open.
+      // Cancelled while it waited: the send answered goes the normal way of a cancel, with one read before it is
+      // closed (the other call may have closed it meanwhile). When that read does not return, the send is closed as
+      // answered: refused when `prepared`. A send answered as signed is only followed.
       if (call.cancelled()) {
-        if (!isSigned(row)) row = { ...row, status: 'requested' };
+        readAgain = !isSigned(row);
         break;
       }
     }
@@ -1858,7 +1869,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         let swapping = false;
         // Waits while the sync service prepares the send, and while it carries out the leaf swap the user confirmed
         // and stores the package that follows it.
-        while (row.status === 'requested' || isSwapRunning(row)) {
+        while (readAgain || row.status === 'requested' || isSwapRunning(row)) {
           if (!swapping && isSwapRunning(row)) {
             swapping = true;
             progress('swapping', row.id);
@@ -1872,6 +1883,8 @@ export class SparkDeviceSession implements SparkWalletSession {
             throw new WalletError('spark-timeout', 'The send was not prepared in time');
           }
           await wait(SPARK_REQUEST_POLL_MS);
+          // One read only: when it does not return, the row keeps the status it was answered with.
+          readAgain = false;
           try {
             row = same(await api.sparkSend(row.id, token));
           } catch (error) {
@@ -2151,15 +2164,10 @@ export class SparkDeviceSession implements SparkWalletSession {
       const signedElsewhere = !markedHere && (await this.signedByDevice(row.id).catch(() => true));
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
         this.unbind(row.id, markedHere);
-        // A send whose call the user's cancel ended is closed as declined, with its record, and its job gets no
-        // renewal of a leaf signed, also once this call has ended (`closingSend`).
-        if (closing.by !== undefined) {
-          this.cancelledSends.add(row.id);
-          await this.closeCancelled(row, call, keys);
-        } else if (row.status === 'prepared') {
-          // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
-          await this.refuseSend(row.id, error);
-        }
+        // A send whose call the user's cancel ended is closed as declined, with its record.
+        if (closing.by !== undefined) await this.closeCancelled(row, call, keys);
+        // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
+        else if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
       throw error;
     }
