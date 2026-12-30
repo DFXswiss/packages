@@ -503,10 +503,10 @@ interface SendCall {
   /** The user cancelled it before their yes: from then on it only closes its send, and a new send of the same payment waits for it. */
   cancelled: () => boolean;
   /**
-   * The run of the session (`connect`/`disconnect`) the call started in: nothing is refused or removed for it in a later
-   * run, also not one started again with the same key ring.
+   * The session stopped since the call started: it ended, was started again (for another key ring or with the same one),
+   * or was stopped by wallet-api or a lock. Nothing is posted, bound, refused or removed for the call from then on.
    */
-  generation: number;
+  stopped: () => boolean;
   /** Settles once the call has ended. */
   done: Promise<void>;
   end: () => void;
@@ -834,7 +834,11 @@ export class SparkDeviceSession implements SparkWalletSession {
   private readonly cancelledSends = new Set<string>();
   /** Ends the waits of the sends that are being prepared or swapped; called when the session stops. */
   private readonly sendWaits = new Set<() => void>();
-  /** Counts the stops of the session, so a send also notices one that came while none of its waits was running. */
+  /**
+   * Counts the stops of the session, so a send also notices one that came while none of its waits was running. It
+   * changes with every change of the key ring or the run (`connect`, `disconnect`) and with every {@link stop}, so it is
+   * the one answer to whether the session a `send` call started in still runs ({@link SendCall.stopped}).
+   */
   private sendStops = 0;
 
   /** The Spark network of this session, checked against the environment of the build. */
@@ -909,6 +913,9 @@ export class SparkDeviceSession implements SparkWalletSession {
     await this.disconnect();
     this.held = new SparkHeldLeafRule();
     const generation = ++this.generation;
+    // Another `connect` may have started a session while this one waited for the end of the session before: the sends
+    // of that session end with it.
+    this.endSendWaits();
     if (this.options.enabled !== true) {
       this.setState({ status: 'stopped', attempt: 0, error: 'disabled' });
       return;
@@ -1455,26 +1462,24 @@ export class SparkDeviceSession implements SparkWalletSession {
     // The key ring of this call, taken before any await: waiting for a cancelled call below can take as long as its
     // close, and a session started for another wallet meanwhile ends this call instead of lending it its ring.
     const keys = this.keys;
-    // The run of the session this call starts in: one started again meanwhile (also with the same key ring) ends it.
-    const generation = this.generation;
     const id = request.clientRequestId;
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameId = (other: SendCall) => sameRequestId(id, other.clientRequestId);
     // Once the cancel answered `true` it holds for this call, whatever it answers later.
     let cancelledOnce = false;
-    const cancelled = () => (cancelledOnce ||= options.cancelled?.() === true);
+    // Made before any await: a session that stops from here on, also one started again with the same key ring, ends it.
+    const call = this.sendCall(() => (cancelledOnce ||= options.cancelled?.() === true));
     // A cancelled call of the same request id removes the record once it has closed its send, and a request taken up
     // again runs as that record: it is bound before that call is waited for.
     const cancelledSame = [...this.sendCalls].some((other) => sameId(other) && other.cancelled());
     const early = cancelledSame ? await this.boundRequest(request) : undefined;
     // A call cancelled while it waits stops waiting; `sendBound` ends it before anything is stored or created.
-    if (id !== undefined) await this.waitForClosing(sameId, undefined, cancelled);
+    if (id !== undefined) await this.waitForClosing(sameId, call);
     // Checked after the wait, so the signed records of another run are not read for this call, and again after that
-    // read: the call runs in the run it started in.
-    this.requireSameRun(keys, generation);
+    // read: the call runs in the session it started in.
+    this.requireNotStopped(call);
     await this.refuseSigned(request.clientRequestId);
-    this.requireSameRun(keys, generation);
-    const call = this.sendCall(cancelled, generation);
+    this.requireNotStopped(call);
     try {
       return await this.settled(
         await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys),
@@ -1485,14 +1490,15 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
   }
 
-  private sendCall(cancelled: () => boolean, generation: number): SendCall {
+  private sendCall(cancelled: () => boolean): SendCall {
+    const stops = this.sendStops;
     let end!: () => void;
     const done = new Promise<void>((resolve) => (end = resolve));
     const call: SendCall = {
       clientRequestId: '',
       yes: false,
       cancelled: () => !call.yes && cancelled(),
-      generation,
+      stopped: () => this.sendStops !== stops,
       done,
       end: () => end(),
     };
@@ -1500,19 +1506,15 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * Before a call works on a send of a payment (`match`) that a call of this session the user cancelled is still
-   * closing: waits until every such call has ended (its send refused, the close failed, the session stopped or the
-   * deadline ran out). Nothing is taken over from it. Stops waiting as soon as `cancelled()` answers `true` (asked
-   * every {@link SPARK_REQUEST_POLL_MS}); the caller checks that. Answers whether it waited.
+   * Before the call `self` works on a send of a payment (`match`) that a call of this session the user cancelled is
+   * still closing: waits until every such call has ended (its send refused, the close failed, the session stopped or
+   * the deadline ran out). Nothing is taken over from it. Stops waiting as soon as `self` is cancelled or its session
+   * stopped (asked every {@link SPARK_REQUEST_POLL_MS}); the caller checks both. Answers whether it waited.
    */
-  private async waitForClosing(
-    match: (call: SendCall) => boolean,
-    self: SendCall | undefined,
-    cancelled: () => boolean,
-  ): Promise<boolean> {
+  private async waitForClosing(match: (call: SendCall) => boolean, self: SendCall): Promise<boolean> {
     let waited = false;
     for (;;) {
-      if (cancelled()) return waited;
+      if (self.stopped() || self.cancelled()) return waited;
       const closing = [...this.sendCalls].find((call) => call !== self && match(call) && call.cancelled());
       if (!closing) return waited;
       waited = true;
@@ -1521,13 +1523,11 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * After a wait for a cancelled call: the session still runs with the key ring `keys` and in the run `generation` the
-   * call began in. A session ended, started for another key ring, or started again with the same one ends the call
-   * with `spark-session-not-running`: nothing is posted, bound, unbound or removed for it in another run.
+   * After a wait of `call`: ends it with `spark-session-not-running` once its session stopped, so nothing is posted,
+   * bound, unbound or removed for it in another run.
    */
-  private requireSameRun(keys: KeyRing | undefined, generation: number): void {
-    this.requireSameKeys(keys);
-    if (this.generation !== generation) {
+  private requireNotStopped(call: SendCall): void {
+    if (call.stopped()) {
       throw new WalletError('spark-session-not-running', 'The Spark session was ended or started again meanwhile');
     }
   }
@@ -1559,34 +1559,26 @@ export class SparkDeviceSession implements SparkWalletSession {
    * all the same: it is looked up in wallet-api's list by its request id and what was posted (`posted`: destination,
    * amount, lookup), so it can be closed. Otherwise the call ends cancelled and removes no record: one of a send that
    * was never created goes with the cleanup of `sends()` after {@link SPARK_SEND_RECORD_KEEP_MS}, and one stored for a
-   * send that is still open stays for it. Nothing is bound once the session belongs to another key ring or none, or was
-   * started again since the call began (`spark-session-not-running` after a wait).
+   * send that is still open stays for it. Nothing is looked up or bound once the session stopped since the call began
+   * (`spark-session-not-running` after a wait).
    */
   private async cancelledCreate(
     call: SendCall,
     error: unknown,
-    keys: KeyRing | undefined,
     posted: (row: WalletSparkSend) => boolean,
   ): Promise<WalletSparkSend> {
-    // The session started again since the call began (also with the same key ring): nothing is bound or removed.
-    const requireSameSession = () => {
-      this.requireSameKeys(keys);
-      if (this.generation !== call.generation) {
-        throw new WalletError('spark-session-not-running', 'The Spark session was ended or started again meanwhile');
-      }
-    };
     if (isLostAnswer(error)) {
       for (let attempt = 1; attempt <= SPARK_SEND_CREATE_ATTEMPTS; attempt++) {
         await wait(SPARK_REQUEST_POLL_MS);
-        requireSameSession();
+        this.requireNotStopped(call);
         const listed = await this.options.api.sparkSends({}, this.options.token).catch(() => undefined);
-        requireSameSession();
+        this.requireNotStopped(call);
         const row = listed?.sends.find(
           (send) => sameRequestId(send.clientRequestId, call.clientRequestId) && posted(send),
         );
         if (row) {
           await this.refuseSignedSend(row.id);
-          requireSameSession();
+          this.requireNotStopped(call);
           this.know(row.id);
           return row;
         }
@@ -1598,28 +1590,21 @@ export class SparkDeviceSession implements SparkWalletSession {
   /**
    * Closes the send of a call the user cancelled before their yes, which signed nothing: refused as `user-declined`
    * while it is prepared (a lost answer is asked again), and its record removed as for a declined send. Nothing is
-   * closed once the session belongs to another key ring or none, or was started again since the call began (the device
-   * cannot read the records of this wallet then, which would name a package it signed), nor once it `stopped` (a stop
-   * is no decision about the send, which the next session lists as open); a refusal already sent is not withdrawn.
+   * closed once the session stopped since the call began ({@link SendCall.stopped}): a stop is no decision about the
+   * send, which the next session lists as open, and in a session of another key ring or none the device cannot read the
+   * records of this wallet, which would name a package it signed. A refusal already sent is not withdrawn.
    * Its caller never gives it a send wallet-api answers as signed: that one is only followed.
    */
-  private async closeCancelled(
-    row: WalletSparkSend,
-    call: SendCall,
-    keys: KeyRing | undefined,
-    stopped: () => boolean,
-  ): Promise<void> {
-    // The session ended, stopped, or runs again (also with the same key ring) since the call started: nothing is closed.
-    const gone = () => this.keys !== keys || this.generation !== call.generation || stopped();
-    if (gone()) return;
+  private async closeCancelled(row: WalletSparkSend, call: SendCall): Promise<void> {
+    if (call.stopped()) return;
     if (row.status === 'prepared') {
       for (let attempt = 1; ; attempt++) {
-        // Checked again before every attempt, after the wait for a lost answer: a session that ended or belongs to
-        // another key ring meanwhile refuses nothing and keeps the record. Nor is a send refused that this device
+        // Checked again before every attempt, after the wait for a lost answer: a session that stopped meanwhile
+        // refuses nothing and keeps the record. Nor is a send refused that this device
         // signed a package of meanwhile (another call of the send, or a stored record; unreadable records count as
         // signed): the mark of this session is read again in the same synchronous step as the refusal starts.
         const signed = attempt > 1 && (await this.signedByDevice(row.id).catch(() => true));
-        if (gone()) return;
+        if (call.stopped()) return;
         if (signed || this.signedSends.has(row.id)) {
           // A signed send is only followed: its job gets its renewals again (this run only, checked just above).
           this.cancelledSends.delete(row.id);
@@ -1637,7 +1622,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         }
       }
     }
-    if (gone()) return;
+    if (call.stopped()) return;
     // Only the record the closed send belongs to goes, as for a declined send: the one of its request id (the row was
     // checked to be this send). That is the call's own record when the send was made for its request id, or the record
     // of the payment that made a send taken up through `SparkInvoiceSendOpen`; the call's own record then names no
@@ -1658,10 +1643,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     keys: KeyRing | undefined,
   ): Promise<SparkSendResult> {
     this.requireRunning();
-    this.requireSameKeys(keys);
-    const stops = this.sendStops;
-    /** The session stopped since this call started, whatever the call was waiting for then. */
-    const stopped = () => this.sendStops !== stops;
+    this.requireNotStopped(call);
     // A send of a scanned link: the device reads the lookup and checks its invoice itself before anything is created.
     // A send of an invoice the device fetched itself from a third-party server (D2): checked again here, before anything
     // is created, and handed to wallet-api as exactly that invoice.
@@ -1700,8 +1682,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameRequest = (other: SendCall) => sameRequestId(other.clientRequestId, intent.clientRequestId);
     // A call of the same request id cancelled meanwhile closes its send first.
-    await this.waitForClosing(sameRequest, call, call.cancelled);
-    this.requireSameRun(keys, call.generation);
+    await this.waitForClosing(sameRequest, call);
+    this.requireNotStopped(call);
     progress('creating');
     // Cancelled while the record was written or a close was waited for, or on the progress just reported: nothing is
     // created and no record is removed (an unsigned one of a send never created goes with the cleanup of `sends()`
@@ -1714,12 +1696,12 @@ export class SparkDeviceSession implements SparkWalletSession {
     let readAgain = false;
     for (;;) {
       try {
-        row = await this.creatingRequest(() => this.createSend(destination, intent, stopped, lookupId, call, keys));
+        row = await this.creatingRequest(() => this.createSend(destination, intent, lookupId, call));
       } catch (error) {
-        // A session that ended or was started again ends the call as such, also once it is cancelled.
+        // A session that stopped ends the call as such, also once it is cancelled.
         const ended = error instanceof WalletError && error.code === 'spark-session-not-running';
         if (!call.cancelled() || ended) throw error;
-        row = await this.cancelledCreate(call, error, keys, posted);
+        row = await this.cancelledCreate(call, error, posted);
       }
       // A cancelled call of the same request id, or one closing the send answered (a take-up of it under another
       // request id), cancelled during the create: nothing is taken over from it. Its close is waited for, and the
@@ -1729,8 +1711,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       const ofSend = (other: SendCall) => sameRequest(other) || other.sendId === answered;
       const closing = (other: SendCall) => other !== call && ofSend(other) && other.cancelled();
       if (call.cancelled() || ![...this.sendCalls].some(closing)) break;
-      await this.waitForClosing(ofSend, call, call.cancelled);
-      this.requireSameRun(keys, call.generation);
+      await this.waitForClosing(ofSend, call);
+      this.requireNotStopped(call);
       // Cancelled while it waited: the send answered goes the normal way of a cancel, with one read before it is
       // closed (the other call may have closed it meanwhile). When that read does not return, the send is closed as
       // answered: refused when `prepared`. A send answered as signed is only followed.
@@ -1803,7 +1785,7 @@ export class SparkDeviceSession implements SparkWalletSession {
      * is bound or posted for the send, which may be taken up and confirmed in the next session by then.
      */
     const endIfStopped = () => {
-      if (!stopped()) return;
+      if (!call.stopped()) return;
       stoppedWaiting = true;
       throw new WalletError('spark-session-not-running', 'The Spark session stopped while the send was prepared');
     };
@@ -1950,15 +1932,11 @@ export class SparkDeviceSession implements SparkWalletSession {
           // Nothing is read once the session stopped, also not when it stopped while the send was being created, renewed
           // or confirmed. Checked before the deadline, whose end refuses a prepared send.
           endIfStopped();
-          if (cancelling()) {
-            // A cancelled call waits only to close its send: not for a session that ended or belongs to another wallet
-            // meanwhile.
-            this.requireSameKeys(keys);
-            // It waits for the preparation until its own time to close the send, not until the deadline of the call.
-            if (until !== closing.by) {
-              until = closing.by as number;
-              waiting = waitUntil(until);
-            }
+          // A cancelled call waits for the preparation until its own time to close the send, not until the deadline of
+          // the call.
+          if (cancelling() && until !== closing.by) {
+            until = closing.by as number;
+            waiting = waitUntil(until);
           }
           if (this.now() >= until) throw new WalletError('spark-timeout', 'The send was not prepared in time');
           // The one read after a cancel during a wait answers at once: wallet-api holds a long poll on an unchanged send
@@ -2245,7 +2223,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       if (!signedTransfer && !(error instanceof SparkSendSignedError) && !signedElsewhere) {
         this.unbind(row.id, markedHere);
         // A send whose call the user's cancel ended is closed as declined, with its record.
-        if (closing.by !== undefined) await this.closeCancelled(row, call, keys, stopped);
+        if (closing.by !== undefined) await this.closeCancelled(row, call);
         // A prepared send this device will not sign is closed at once, so it does not count as open until it expires.
         else if (row.status === 'prepared') await this.refuseSend(row.id, error);
       }
@@ -2398,15 +2376,14 @@ export class SparkDeviceSession implements SparkWalletSession {
    * For a `call` the user cancelled meanwhile a lost answer is not asked again and another send is not taken up; a
    * send of the invoice that a cancelled call of this session still closes is not taken over: its close is waited for,
    * and the request posted again.
-   * Once the session `stopped`, the send is only answered: neither known to the session that follows nor renewed.
+   * Once the session of the `call` stopped, a send wallet-api created is only answered, not known to the session that
+   * follows, and one that holds the invoice is neither taken up nor renewed (`spark-session-not-running`).
    */
   private async createSend(
     destination: SparkDestination,
     intent: SendIntent,
-    stopped: () => boolean,
     lookupId: string | undefined,
     call: SendCall,
-    keys: KeyRing | undefined,
   ): Promise<WalletSparkSend> {
     const { api, token } = this.options;
     const text = destinationText(destination);
@@ -2428,7 +2405,7 @@ export class SparkDeviceSession implements SparkWalletSession {
         const created = await api.sparkCreateSend(body, token);
         // A send this device signed a package of before, under any request id, is never signed again.
         await this.refuseSignedSend(created.id);
-        if (!stopped()) this.know(created.id);
+        if (!call.stopped()) this.know(created.id);
         return created;
       } catch (error) {
         const sendId = (error as { sendId?: unknown } | null)?.sendId;
@@ -2446,10 +2423,9 @@ export class SparkDeviceSession implements SparkWalletSession {
           // it does not count as an attempt).
           const closing = (other: SendCall) =>
             other.sendId === open.id || sameRequestId(open.clientRequestId, other.clientRequestId);
-          const waited = await this.waitForClosing(closing, call, call.cancelled);
-          // Nothing is posted again, nor taken up, for a session started for another wallet, or started again, during
-          // that wait.
-          this.requireSameRun(keys, call.generation);
+          const waited = await this.waitForClosing(closing, call);
+          // Nothing is posted again, nor taken up, once the session stopped during the read or that wait.
+          this.requireNotStopped(call);
           // Nor for a payment the user cancelled during the read or the wait.
           if (call.cancelled()) throw new SparkSendCancelledError(undefined, error);
           if (waited) {
@@ -2460,7 +2436,6 @@ export class SparkDeviceSession implements SparkWalletSession {
           call.sendId = open.id;
           // Taken up by a call that is not cancelled: an earlier cancel of the send no longer holds back its signatures.
           this.cancelledSends.delete(open.id);
-          if (stopped()) return open;
           this.know(open.id);
           if (open.status === 'requested') return open;
           try {
@@ -3105,7 +3080,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
   }
 
-  /** The session stopped for good: nothing more is prepared for a yes on this device, so no send waits for it. */
+  /**
+   * The session stopped, or another run starts: nothing more is prepared for a yes given in it, so no send waits for
+   * it, and every running `send` call has lost its session ({@link SendCall.stopped}).
+   */
   private endSendWaits(): void {
     this.sendStops++;
     for (const end of [...this.sendWaits]) end();

@@ -667,6 +667,29 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeDefined();
     });
 
+    it('looks up, binds and removes nothing when wallet-api stopped the session during the lookup of a lost answer', async () => {
+      const h = await start();
+      const created = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+      h.api.sparkSends.mockResolvedValue({ sends: [prepared()] });
+      const { cancel, ended } = startSend(h, requested());
+      await flush();
+      cancel.now = true;
+      created.reject(lost());
+      await flush();
+
+      // wallet-api ends the session (same key ring, same run) while the call waits to look the send up.
+      h.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
+      await h.idle();
+      expect(h.session.sessionState).toMatchObject({ status: 'stopped' });
+      for (let i = 0; i < SPARK_SEND_CREATE_ATTEMPTS; i++) await tick();
+
+      expect(ended.error).toMatchObject({ code: 'spark-session-not-running' });
+      expect(h.api.sparkSends).not.toHaveBeenCalled();
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(await record(h)).toBeDefined();
+    });
+
     it('removes no record when the session was started again with the same key ring before the create failed', async () => {
       const h = await start();
       const created = deferred<WalletSparkSend>();
@@ -997,6 +1020,35 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
       expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
       expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expectNothingSigned(h);
+      expect(await record(h)).toBeDefined();
+    });
+
+    it('refuses nothing when an earlier connect that still waited for the end of the session before takes over', async () => {
+      const h = await start();
+      const end = deferred<void>();
+      h.api.sparkEndSession.mockReturnValueOnce(end.promise);
+      // The first connect waits until wallet-api ended the session before; the second one starts a session meanwhile.
+      const earlier = h.session.connect(h.keys);
+      await h.session.connect(h.keys);
+      await flush();
+      expect(h.session.sessionState).toMatchObject({ status: 'running' });
+      const created = deferred<WalletSparkSend>();
+      h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
+      const { cancel, confirm, ended } = startSend(h, requested());
+      await flush();
+      expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
+
+      // The first connect goes on: another run starts, and the send belongs to the one before.
+      end.resolve();
+      await earlier;
+      cancel.now = true;
+      created.resolve(prepared());
+      await flush();
+
+      expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+      expect(h.api.sparkRefuseSend).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
       expectNothingSigned(h);
       expect(await record(h)).toBeDefined();
     });
@@ -1623,6 +1675,43 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
         expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
         expect(second.confirm).not.toHaveBeenCalled();
         expectNothingSigned(h);
+      },
+    );
+
+    it.each([
+      ['the same request id', () => requested(), 1],
+      ['the same destination', () => requested(SEND_2), 2],
+    ])(
+      'of %s stops waiting and ends spark-session-not-running when wallet-api stops the session while it waits',
+      async (_name, row, creates) => {
+        const h = await start();
+        const refusal = deferred<WalletSparkSend>();
+        h.api.sparkRefuseSend.mockReturnValueOnce(refusal.promise);
+        const first = await cancelledThenPrepared(h);
+
+        h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id)).mockResolvedValue(prepared(SEND_2));
+        const second = startSend(h, row());
+        await flush();
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
+        expect(second.ended.done).toBe(false);
+
+        // wallet-api ends the session (same key ring, same run) while the refusal of the cancelled send is on its way.
+        h.api.sparkSignRequests.mockRejectedValue(apiError('SessionInvalid', 401));
+        await h.idle();
+        expect(h.session.sessionState).toMatchObject({ status: 'stopped' });
+        await tick();
+
+        // The new call does not wait for the cancelled one any more.
+        expect(second.ended.error).toMatchObject({ code: 'spark-session-not-running' });
+        expect(first.ended.done).toBe(false);
+        refusal.resolve({ ...requested(), status: 'refused' });
+        await flush();
+        expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+        expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
+        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(creates);
+        expect(second.confirm).not.toHaveBeenCalled();
+        expectNothingSigned(h);
+        expect(await record(h)).toBeDefined();
       },
     );
 

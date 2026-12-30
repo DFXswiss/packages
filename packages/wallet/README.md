@@ -646,8 +646,8 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   - a lost create answer: the request is not posted again; the send the lost answer may have stored is looked up by its
     request id in `GET sends` (`SPARK_SEND_CREATE_ATTEMPTS` reads, one second apart) and closed only when it names what
     was posted (destination, amount, lookup); no such send there, or any other refusal of the create: nothing was
-    stored, the call ends; a session for another key ring started meanwhile ends the lookup
-    (`spark-session-not-running`), and nothing is bound or removed;
+    stored, the call ends; a session that stops meanwhile (see below) ends the lookup (`spark-session-not-running`), and
+    nothing is bound or removed;
   - a lost read while it waits, and a lost answer of the refusal: asked again (the refusal
     `SPARK_SEND_CREATE_ATTEMPTS` times, never once this device signed a package of the send meanwhile); any other
     refusal ends the closing, the record goes all the same (unless another call of the same request id goes on with
@@ -656,9 +656,10 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   - the preparation runs out: a cancelled send is waited for up to `SPARK_SEND_CANCEL_CLOSE_MS` (5 minutes) from the
     cancel, beyond `timeoutMs`; then the call ends with `spark-timeout` and the send stays open at wallet-api until it
     expires there, listed decline-only;
-  - the session ends (`disconnect`, or `connect` for another key ring): the call stops waiting and posts no refusal
-    from then on, while the send is still `requested` or once it is `prepared` and before its refusal was sent, because
-    the device can no longer read the records of this wallet that would name a package it signed; a refusal already
+  - the session stops (`disconnect`, a new `connect`, also with the same key ring, a lock, or a stop by wallet-api): the
+    call stops waiting and posts no refusal from then on, while the send is still `requested` or once it is `prepared`
+    and before its refusal was sent, because a stop is no decision about the payment, and without its key ring the
+    device can no longer read the records of this wallet that would name a package it signed; a refusal already
     sent is neither withdrawn nor sent again. The record stays, and the next session lists the send as open (take it
     up or decline it) only when no refusal reached wallet-api;
   - wallet-api answers the send as signed (for example signed by an earlier call of its request id), also a `prepared`
@@ -676,9 +677,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself while it
   waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before goes the
   way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not return,
-  only followed when signed). When the session is started again during
-  the wait (for another key ring, or again with the same one), it ends `spark-session-not-running` once the wait has
-  ended, and nothing is posted, asked or signed for it. The request id matches in any case. A send of another payment starts at once and
+  only followed when signed). When the session stops during the wait (also when it is started again, for another key
+  ring or with the same one), it stops waiting and ends `spark-session-not-running`, and nothing is posted, asked or
+  signed for it. The request id matches in any case. A send of another payment starts at once and
   never waits for a cancelled one.
 - **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
   followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
