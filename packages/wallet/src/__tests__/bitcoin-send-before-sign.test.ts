@@ -146,19 +146,23 @@ function expectNothingSigned(context: ReturnType<typeof setup>) {
 
 describe('BitcoinSend checks the transaction again between the passkey confirmation and the signature', () => {
   it.each(FLOWS)('%s: asks wallet-api right before the signature whether it can still be sent', async (flow) => {
-    const context = setup({ check: async () => true, gate: 'none' });
-    const { bitcoinCheckPrepare } = context.api;
-    bitcoinCheckPrepare.mockImplementationOnce(async () => void context.order.push('wallet-api'));
-    await context.run(flow);
-    expect(context.order).toEqual(['review', 'check', 'wallet-api', 'sign']);
-    expect(bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', PREPARE_ID, 'session');
+    // With a confirmation as well: the payment can end between its begin and the signature.
+    for (const gate of ['none', 'passkey', 'password'] as const) {
+      const context = setup({ check: async () => true, gate });
+      const { bitcoinCheckPrepare } = context.api;
+      bitcoinCheckPrepare.mockImplementationOnce(async () => void context.order.push('wallet-api'));
+      await context.run(flow);
+      const gated = gate === 'none' ? [] : ['gate'];
+      expect(context.order).toEqual(['review', ...gated, 'check', 'wallet-api', 'sign']);
+      expect(bitcoinCheckPrepare.mock.calls).toEqual([['BitcoinRegtest', PREPARE_ID, 'session']]);
 
-    // After a long review a newer version of the payment, or another device, ended this one.
-    const ended = new ApiException(410, 'x', 'PrepareExpired', undefined, false, undefined, 'It ended.');
-    const refused = setup({ gate: 'none' });
-    refused.api.bitcoinCheckPrepare.mockRejectedValueOnce(ended);
-    await expect(refused.run(flow)).rejects.toMatchObject({ code: 'prepare-expired', cause: ended });
-    expectNothingSigned(refused);
+      // After a long review a newer version of the payment, or another device, ended this one.
+      const ended = new ApiException(410, 'x', 'PrepareExpired', undefined, false, undefined, 'It ended.');
+      const refused = setup({ gate });
+      refused.api.bitcoinCheckPrepare.mockRejectedValueOnce(ended);
+      await expect(refused.run(flow)).rejects.toMatchObject({ code: 'prepare-expired', cause: ended });
+      expectNothingSigned(refused);
+    }
   });
 
   // `passkey`: the ceremony of a PRF session and of a password session alike; `password`: an e-mail session.

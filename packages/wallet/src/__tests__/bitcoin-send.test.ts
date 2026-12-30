@@ -1090,7 +1090,8 @@ describe('BitcoinSend', () => {
       const retrying = new BitcoinSend({ api: failing as unknown as WalletApi, keys: ring(), submitAttempts: 7 });
       expect((await submitError(retrying.send(PARAMS, CONFIRM))).code).toBe('submit-unknown');
       expect(failing.bitcoinSubmit).toHaveBeenCalledTimes(7);
-      expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 8000]);
+      // First the limit of the check before the signature.
+      expect(delays).toEqual([10_000, 500, 1000, 2000, 4000, 8000, 8000]);
     } finally {
       timer.mockRestore();
     }

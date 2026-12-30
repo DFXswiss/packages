@@ -108,7 +108,8 @@ export interface MultisigSignProgress {
   /**
    * Why the last signer gave no signature, when it gave none: `multisig-signer-unknown` (none of the three keys),
    * `multisig-already-signed` (the key that signed before), or, after the first signature, whatever the signer failed
-   * with.
+   * with, or wallet-api's refusal that can pass (409 `PaymentUnresolved`; read it with `walletApiRefusal`). The signer
+   * was not asked to sign then, and the first signature is kept: resolve the other payment, then answer the signer again.
    */
   failure?: unknown;
 }
@@ -136,6 +137,8 @@ export interface MultisigSendOptions<C extends WalletSubmitConfirmation = Wallet
   submitAttempts?: number;
   /** Wait before attempt `attempt + 1` (default 500 ms doubling, at most 8 s). */
   submitBackoffMs?: (attempt: number) => number;
+  /** How long wallet-api's check before each signer may take, as `BitcoinSendCommonOptions.checkTimeoutMs`. */
+  checkTimeoutMs?: number;
   /** @deprecated Without effect and never called: no clock decides about a prepared payment or its confirmation. */
   now?: () => number;
   /** The gate of every payment, as `BitcoinSendCommonOptions.confirmTransaction`: before the first key signs. */
@@ -215,7 +218,9 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
    * (`prepare-expired` with its refusal as `cause` when it can not), the payment is checked against its review
    * (`prepare-changed`), and then it signs, however long the review was open. A signer that is no key of the wallet, or the one that
    * signed already, is asked for nothing and `signers` is asked again. Any other failure of a signer ends the send before
-   * the first signature and releases the payment; after it, `signers` is asked for another one with the failure.
+   * the first signature and releases the payment; after it, `signers` is asked for another one with the failure. The same
+   * holds for a refusal of wallet-api's check that can pass (409 `PaymentUnresolved`): after the first signature no signer
+   * signs and nothing is submitted until a later check allows it.
    *
    * With both signatures the payment is submitted; when wallet-api refuses its confirmation (two signers can take longer
    * than one lives), the gate runs once more and it is submitted again ({@link MultisigConfirmationError}). Once submitted, a failure is a
@@ -384,7 +389,14 @@ export class MultisigSend<C extends WalletSubmitConfirmation = WalletTransaction
       if (!(await asked(() => register?.call(signer, wallet, requireLive)))) continue;
       await this.checkSignable(run, this.options.beforeSign, payment);
       // Before each of the two: the user may look for the second device for hours.
-      await this.checkSendable(run);
+      try {
+        await this.checkSendable(run);
+      } catch (refused) {
+        // Refused for now only: the first signature is kept, and the next signer waits until a check allows it.
+        if (signed.length === 0 || !walletApiRefusal(refused)?.retryable) throw refused;
+        failure = { failure: refused };
+        continue;
+      }
       const request = signerMultisigPsbt(wallet, psbt);
       const context = { wallet, key, summary: request.summary, requireLive };
       // The last thing before the signer is asked, in the same tick.

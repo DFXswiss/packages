@@ -265,6 +265,7 @@ describe.each(Object.keys(SIGNING))('a payment signed by the %s', (signing) => {
       scan: 100,
       submitAttempts: 1,
       submitBackoffMs: () => 0,
+      checkTimeoutMs: 1_000,
       confirmTransaction: async () => PASSKEY,
       beforeSign: async () => true,
       ...by,

@@ -40,6 +40,7 @@ const OPTIONS: Omit<Names<BitcoinSendOptions<WalletSubmitConfirmation>>, 'now'> 
   scan: true,
   submitAttempts: true,
   submitBackoffMs: true,
+  checkTimeoutMs: true,
   confirmTransaction: true,
   keys: true,
   account: true,

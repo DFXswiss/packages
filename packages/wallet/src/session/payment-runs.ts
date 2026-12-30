@@ -28,6 +28,11 @@ const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
 /** wallet-api's refusals that end a prepared payment for good: the app prepares a new one. */
 const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound']);
 
+/** How long the check before a signature waits for wallet-api unless the caller says otherwise. */
+const CHECK_TIMEOUT_MS = 10_000;
+/** The longest wait a timer can have; a longer one would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /** Submitting failed after a payment was signed; see `BitcoinSubmitError` and `MultisigSubmitError`. */
 export class PaymentSubmitError<P, S, C extends WalletSubmitConfirmation> extends WalletError {
   /** The submit answer, when the server answered with another txid. */
@@ -77,6 +82,7 @@ export interface PaymentRunOptions<C extends WalletSubmitConfirmation> {
   token?: string;
   submitAttempts?: number;
   submitBackoffMs?: (attempt: number) => number;
+  checkTimeoutMs?: number;
   confirmTransaction?: TransactionConfirmer<C>;
 }
 
@@ -130,8 +136,13 @@ export interface PaymentRun<P, S> {
   ended: boolean;
   /** Why it has its payment no more: given up by `cancel()`, or taken over by a later call. */
   lost?: 'cancelled' | 'taken';
-  /** Its payment carries a signature that can still be used, so the run does not give it up by itself. */
+  /**
+   * Its payment carries a signature that can still be used, or waits for another one to be resolved
+   * ({@link PaymentRuns.keepsUnresolved}), so the run does not give it up by itself.
+   */
   kept: boolean;
+  /** wallet-api's last refusal of the check that can pass: it stands until a later check allows the payment. */
+  unresolved?: unknown;
   /** Its submit started, so only the answer of the submit says how the payment ended. */
   submitting: boolean;
   /** It releases its payment by itself: the error it ends with is the reason, not the release. */
@@ -239,6 +250,13 @@ export abstract class PaymentRuns<
    * and none was sent.
    */
   protected releasesUnconfirmed(): boolean {
+    return false;
+  }
+  /**
+   * Whether an unsigned payment stays prepared when wallet-api refuses it only for now (409 `PaymentUnresolved`): only
+   * where the caller can go on with the same prepared payment later.
+   */
+  protected keepsUnresolved(): boolean {
     return false;
   }
   /** What the caller gets of wallet-api's answer to an accepted submit, whose txid was compared. */
@@ -882,23 +900,43 @@ export abstract class PaymentRuns<
    * Asks wallet-api right before a signature whether the payment of `run` can still be sent, so that nobody signs what
    * was released, replaced or spent meanwhile. Only a refusal of its catalog stops the payment. No answer, a 5xx, 408 or
    * 429, and an older wallet-api without the route (a 404 that is no refusal) say nothing about it: the submit checks the
-   * same again. A payment that carries a signature already is not dropped for a refusal that can pass (409
-   * `PaymentUnresolved`) either: its submit can be repeated.
+   * same again. A refusal of an earlier check of this run that can pass (409 `PaymentUnresolved`) stands until a check
+   * allows the payment: such an answer does not lift it.
+   *
+   * The wait is bounded (`checkTimeoutMs`), so a request that never settles blocks no signature. That is the time limit
+   * of one request, counted by a timer, and no decision about the payment by the clock of the device: once it is over
+   * the check counts as without an answer. An answer that comes later changes nothing.
    */
   protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
-    const { api, token } = this.options;
+    const { api, token, checkTimeoutMs = 0 } = this.options;
     const { bitcoinCheckPrepare } = api;
     const { prepareId } = run.facts as PaymentFacts;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unanswered = new Promise<boolean>((resolve) => {
+      const wait = checkTimeoutMs > 0 ? Math.min(checkTimeoutMs, MAX_TIMER_MS) : CHECK_TIMEOUT_MS;
+      timer = setTimeout(() => resolve(false), wait);
+    });
+    // An `api` of the caller's own without this method is as an older wallet-api without the route.
+    const asked = async () => {
+      await bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token);
+      return true;
+    };
+    let allowed = false;
     try {
-      // An `api` of the caller's own without this method is as an older wallet-api without the route.
-      await this.during(run, () => bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token));
+      allowed = await this.during(run, () => Promise.race([asked(), unanswered]));
     } catch (error) {
       // Ended or given up while it was asked: that is the reason.
       this.start(run, 'step');
       const refusal = walletApiRefusal(error);
-      if (!refusal || retryableStatus(refusal.statusCode) || (run.kept && refusal.retryable)) return;
-      throw this.beforeSignature(run, error);
+      if (refusal && !retryableStatus(refusal.statusCode)) {
+        if (refusal.retryable) run.unresolved = error;
+        throw this.beforeSignature(run, error);
+      }
+    } finally {
+      clearTimeout(timer);
     }
+    if (allowed) run.unresolved = undefined;
+    else if (run.unresolved) throw run.unresolved;
   }
 
   /** The gate of `run` before anything is signed; the begin of its confirmation may refuse as {@link checkSendable}. */
@@ -912,12 +950,21 @@ export abstract class PaymentRuns<
 
   /**
    * What a failure before the signature is: `prepare-expired` with wallet-api's refusal as `cause` when wallet-api says
-   * that the prepared payment can no longer be sent, anything else unchanged.
+   * that the prepared payment can no longer be sent, anything else unchanged. After a refusal that can pass (409
+   * `PaymentUnresolved`) the payment stays prepared where the caller can go on with it ({@link keepsUnresolved}): the
+   * unresolved payment comes first, and nothing is wrong with this one.
    */
   private beforeSignature(run: PaymentRun<P, S>, cause: unknown): unknown {
-    if (!ENDED_REFUSALS.has(walletApiRefusal(cause)?.code ?? '')) return cause;
-    // Given up here meanwhile: that is why wallet-api ended it.
+    const refusal = walletApiRefusal(cause);
+    if (!refusal) return cause;
+    const passes = refusal.retryable && !retryableStatus(refusal.statusCode);
+    if (!passes && !ENDED_REFUSALS.has(refusal.code)) return cause;
+    // Given up here meanwhile: that is why wallet-api refuses it.
     this.start(run, 'step');
+    if (passes) {
+      run.kept ||= this.keepsUnresolved();
+      return cause;
+    }
     const what = 'wallet-api can no longer send the prepared payment';
     return this.notSent(run, 'prepare-expired', what, ': nothing was sent, prepare a new one', { cause });
   }

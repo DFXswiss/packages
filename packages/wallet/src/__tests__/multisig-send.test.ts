@@ -294,19 +294,54 @@ describe('wallet-api is asked before each signer whether the payment can still b
     expect(signers).not.toHaveBeenCalled();
   });
 
-  it('a refusal that can pass stops it before the first signature only', async () => {
-    const before = setup();
-    before.bitcoinCheckPrepare.mockRejectedValueOnce(UNRESOLVED);
-    expect((await before.pay()).error).toBe(UNRESOLVED);
-    expect(before.a.signPsbt).not.toHaveBeenCalled();
+  it('a refusal that can pass ends it before the first signature', async () => {
+    const { pay, a, bitcoinCheckPrepare, released } = setup();
+    bitcoinCheckPrepare.mockRejectedValueOnce(UNRESOLVED);
+    expect((await pay()).error).toBe(UNRESOLVED);
+    expect(a.signPsbt).not.toHaveBeenCalled();
+    // Nothing signed, and no way to go on with this prepared payment.
+    expect(released()).toEqual([ID]);
+  });
 
-    // The first signature is not thrown away: both are kept with the refusal of the submit, which can be repeated.
-    const after = setup();
-    after.bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(UNRESOLVED);
-    after.ultraSubmit.mockRejectedValueOnce(UNRESOLVED);
-    const { error } = await after.pay();
-    expect(error).toMatchObject({ code: 'submit-refused', refusal: { code: 'PaymentUnresolved', retryable: true } });
-    await expect(after.send.submit(error?.prepared as never, error?.signed as never)).resolves.toMatchObject({ txid });
+  it('a refusal that can pass keeps the first signature, and nobody signs until a check allows it', async () => {
+    const { pay, a, b, queue, progress, bitcoinCheckPrepare, ultraPrepare, ultraSubmit, released } = setup();
+    queue.push(b, b);
+    // No answer to the next check does not lift the refusal.
+    bitcoinCheckPrepare
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(UNRESOLVED)
+      .mockRejectedValueOnce(LOST())
+      .mockImplementationOnce(async () => {
+        expect(b.signPsbt).not.toHaveBeenCalled();
+        expect(ultraSubmit).not.toHaveBeenCalled();
+      });
+    const { value } = await pay();
+    expect(value).toMatchObject({ txid, signed: { signedBy: [DEVICE_A, DEVICE_B] } });
+    const first = { signatures: 1, signedBy: [DEVICE_A] };
+    expect(progress).toEqual([
+      { signatures: 0, signedBy: [] },
+      first,
+      { ...first, failure: UNRESOLVED },
+      { ...first, failure: UNRESOLVED },
+    ]);
+    expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(4);
+    for (const once of [a.signPsbt, b.signPsbt, ultraPrepare, ultraSubmit]) expect(once).toHaveBeenCalledTimes(1);
+    expect(released()).toEqual([]);
+
+    // An app that answers no further signer ends the send: nothing is submitted, and the payment stays prepared.
+    const left = setup();
+    left.bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(UNRESOLVED);
+    expect((await left.pay()).error).toMatchObject({ code: 'send-cancelled' });
+    expect(left.b.signPsbt).not.toHaveBeenCalled();
+    expect(left.ultraSubmit).not.toHaveBeenCalled();
+    expect(left.released()).toEqual([]);
+  });
+
+  it('a check that never answers blocks no signer', async () => {
+    const { pay, bitcoinCheckPrepare } = setup({ checkTimeoutMs: 1 });
+    bitcoinCheckPrepare.mockImplementation(() => new Promise<void>(() => undefined));
+    expect((await pay()).value).toMatchObject({ txid });
+    expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
   });
 
   it('no answer, and a wallet-api without the route, leave it to the submit', async () => {

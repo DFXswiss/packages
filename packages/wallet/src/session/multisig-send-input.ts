@@ -21,6 +21,7 @@ const OPTIONS: Omit<Names<MultisigSendOptions<WalletSubmitConfirmation>>, 'now'>
   gate: true,
   submitAttempts: true,
   submitBackoffMs: true,
+  checkTimeoutMs: true,
   confirmTransaction: true,
   beforeSign: true,
 };
