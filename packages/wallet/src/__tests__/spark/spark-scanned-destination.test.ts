@@ -261,6 +261,28 @@ describe("the device binds wallet-api's answer to the scanned text", () => {
     expect(bindSparkScannedDestination(`bitcoin:${BTC_A}`, bitcoin(BTC_A), PRD).uriAmountSats).toBeUndefined();
   });
 
+  it('accepts an OpenCryptoPay link that only Bitcoin can pay, and no other target of the Bitcoin family', () => {
+    const only = { family: 'bitcoin', openCryptoPay: true, resolver: 'service' };
+    expect(bindSparkScannedDestination(encodeLnurl(LINK), lnurl('lnurlPay', LINK, only), PRD).paid).toEqual({
+      kind: 'lnurlPay',
+      url: LINK,
+      resolver: 'service',
+    });
+    const other = LINK.replace('pl_', 'plx_');
+    const thirdParty = 'https://pay.example.com/lnurlp/x';
+    const refused: [string, WalletDestination, string][] = [
+      [LINK, lnurl('lnurlPay', LINK, { ...only, openCryptoPay: undefined }), 'kind'],
+      [LINK, lnurl('lnurlPay', LINK, { ...only, family: 'evm' }), 'kind'],
+      [LINK, lnurl('lnurlPay', other, only), 'destination'],
+      [LINK, bitcoin(BTC_A, { openCryptoPay: true }), 'kind'],
+      [encodeLnurl(thirdParty), lnurl('lnurlPay', thirdParty, only), 'kind'],
+      [ADDRESS, lnurl('lightningAddress', ADDRESS_URL, { ...only, address: ADDRESS }), 'kind'],
+    ];
+    for (const [scanned, answer, expected] of refused) {
+      expect(mismatchOf(() => bindSparkScannedDestination(scanned, answer, PRD))).toBe(expected);
+    }
+  });
+
   // The reviewer's attacks: wallet-api names another destination or amount than the one scanned.
   it.each([
     ['scanned Spark address A, wallet-api names B', SPARK_A, spark(SPARK_B), 'destination'],

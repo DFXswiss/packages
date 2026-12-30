@@ -197,9 +197,15 @@ function sameAmount(answered: unknown, expected: number | undefined): boolean {
   return answered === expected;
 }
 
+/** An OpenCryptoPay link that only Bitcoin on-chain can pay (`family` `bitcoin`): a link of the DFX API, nothing else. */
+function bitcoinOnlyLink(read: SparkScannedLightning, answer: WalletDestination): boolean {
+  const link = read.kind === 'lnurlPay' && read.resolver === 'service';
+  return link && answer.openCryptoPay === true && answer.family === 'bitcoin';
+}
+
 /** wallet-api's answer names exactly this Lightning or Spark destination, with the amount `uriAmount` of a URI. */
 function bindLightning(read: SparkScannedLightning, answer: WalletDestination, uriAmount: number | undefined): void {
-  if (answer.family !== 'spark' || answer.kind !== read.kind) fail('kind');
+  if ((answer.family !== 'spark' && !bitcoinOnlyLink(read, answer)) || answer.kind !== read.kind) fail('kind');
   if (read.kind === 'bolt11') {
     if (answer.normalized !== read.invoice) fail('destination');
     const own = read.amountSats;
