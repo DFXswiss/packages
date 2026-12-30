@@ -394,36 +394,27 @@ describe('what a replaced submit says of the payment', () => {
   });
 });
 
-describe('a replaced method that waits until the payment expired', () => {
+describe('a replaced method that waits for hours', () => {
   it.each([
     ['sign', 'keys'],
     ['signAsync', 'signer'],
-  ] as const)('gets no signature: %s with the %s', async (step, signing) => {
-    for (const copied of [false, true]) {
-      let now = NOW();
-      const { api, bitcoinSubmit, bitcoinCancelPrepare } = fakeWalletApi(PREPARE);
-      const device = new KeyRingPsbtSigner(RING);
-      const signPsbt = jest.fn((...args: Parameters<KeyRingPsbtSigner['signPsbt']>) => device.signPsbt(...args));
-      const send: Send = new BitcoinSend<WalletSubmitConfirmation>({
-        api,
-        now: () => now,
-        confirmTransaction: async () => PASSKEY,
-        ...(signing === 'keys' ? { keys: RING } : { account: ACCOUNT, signer: { signPsbt } }),
-      } as never);
-      const original = send[step].bind(send) as (given: unknown) => unknown;
-      const asked = jest.fn((given: PreparedBitcoinAccountSend) => {
-        now = Date.parse(PREPARE.expiresAt);
-        return original(copied ? copyOf(given) : given);
-      });
-      send[step] = asked as never;
-      expect((await outcome(() => pay(send, signing))).error).toMatchObject({ code: 'prepare-expired' });
-      expect(asked).toHaveBeenCalledTimes(1);
-      expect(signPsbt).not.toHaveBeenCalled();
-      expect(bitcoinSubmit).not.toHaveBeenCalled();
-      expect(bitcoinCancelPrepare).toHaveBeenCalledTimes(1);
-      // An app that signs by itself decides so by itself, as before.
-      await send.transactionConfirmation(payment());
-      expect((await outcome(() => original(payment()))).value).toMatchObject({ txid });
+  ] as const)('gets its signature: %s with the %s', async (step, signing) => {
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      for (const copied of [false, true]) {
+        const { send, released } = setup(signing, [], async () => PASSKEY);
+        const original = send[step].bind(send) as (given: unknown) => unknown;
+        const asked = jest.fn((given: PreparedBitcoinAccountSend) => {
+          clock.mockReturnValue(Date.parse(PREPARE.expiresAt) + 12 * 3_600_000);
+          return original(copied ? copyOf(given) : given);
+        });
+        send[step] = asked as never;
+        expect((await outcome(() => pay(send, signing))).value).toMatchObject({ txid });
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(released()).toEqual([]);
+      }
+    } finally {
+      clock.mockRestore();
     }
   });
 });

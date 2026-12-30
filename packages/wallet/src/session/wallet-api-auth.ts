@@ -599,7 +599,8 @@ export class WalletApiAuth {
     }
     checkConfirmationChallenge(options, { blockchain, prepareId, txid });
     const response = await this.stepUpAssertion(options, pinned, true);
-    // wallet-api's answer names no end, so none is kept: `BitcoinSend` asks again when wallet-api refuses the confirmation.
+    // wallet-api's answer names no end, so none is handed on: whether the confirmation still counts is its answer to the
+    // submit.
     return { challengeId: options.challengeId, response };
   }
 

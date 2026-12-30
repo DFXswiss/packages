@@ -4,7 +4,6 @@ import type {
   WalletBitcoinBlockchain,
   WalletBitcoinSubmitResponse,
   WalletSubmitConfirmation,
-  WalletTransactionConfirmation,
 } from '@dfx.swiss/core';
 import { ApiException, walletApiRefusal } from '@dfx.swiss/core';
 import { WalletError } from '../util/errors';
@@ -16,13 +15,27 @@ import { detached, ownPayment, sentConfirmation, submitAnswer } from './bitcoin-
 // - a public method registers its run before it reads an argument, so `end()` and `cancel()` reach it from then on;
 // - what a caller's code got is never read again, except to refuse (`checkShown`);
 // - a payment has one owner, and only the owner submits or releases it (`may`, asked right before every effect);
-// - whether a payment was sent is only ever said from the record of its submits (`notSent`).
+// - whether a payment was sent is only ever said from the record of its submits (`notSent`);
+// - no clock of this device decides anything: whether a payment can still be sent, and whether its confirmation still
+//   counts, is wallet-api's answer alone. The one exception is no end of the payment but of the merchant's quote it pays
+//   (`BitcoinSend.checkQuote`).
 
 /** wallet-api's refusals of a submit for its passkey confirmation; it answers them only for a payment it did not queue. */
 const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
   'TransactionConfirmationRequired',
   'TransactionConfirmationInvalid',
 ]);
+
+/**
+ * wallet-api's refusals that end a prepared payment for good: the app prepares a new one. `OpenCryptoPayExpired`: the
+ * quote of the merchant it pays ended (also as `BitcoinSend.checkQuote` says it).
+ */
+const ENDED_REFUSALS: ReadonlySet<string> = new Set(['PrepareExpired', 'PrepareNotFound', 'OpenCryptoPayExpired']);
+
+/** How long the check before a signature waits for wallet-api unless the caller says otherwise. */
+const CHECK_TIMEOUT_MS = 10_000;
+/** The longest wait a timer can have; a longer one would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** Submitting failed after a payment was signed; see `BitcoinSubmitError` and `MultisigSubmitError`. */
 export class PaymentSubmitError<P, S, C extends WalletSubmitConfirmation> extends WalletError {
@@ -63,7 +76,6 @@ export interface PaymentSubmitErrorOptions<C extends WalletSubmitConfirmation> {
 export interface PaymentFacts {
   readonly blockchain: WalletBitcoinBlockchain;
   readonly prepareId: string;
-  readonly expiresAt: string;
   readonly psbt: string;
   readonly txid: string;
 }
@@ -74,7 +86,7 @@ export interface PaymentRunOptions<C extends WalletSubmitConfirmation> {
   token?: string;
   submitAttempts?: number;
   submitBackoffMs?: (attempt: number) => number;
-  now?: () => number;
+  checkTimeoutMs?: number;
   confirmTransaction?: TransactionConfirmer<C>;
 }
 
@@ -128,12 +140,15 @@ export interface PaymentRun<P, S> {
   ended: boolean;
   /** Why it has its payment no more: given up by `cancel()`, or taken over by a later call. */
   lost?: 'cancelled' | 'taken';
-  /** Its payment carries a signature that can still be used, so the run does not give it up by itself. */
+  /**
+   * Its payment carries a signature that can still be used, or waits for another one to be resolved
+   * ({@link PaymentRuns.keepsUnresolved}), so the run does not give it up by itself.
+   */
   kept: boolean;
+  /** wallet-api's last refusal of the check that can pass: it stands until a later check allows the payment. */
+  unresolved?: unknown;
   /** Its submit started, so only the answer of the submit says how the payment ended. */
   submitting: boolean;
-  /** Its payment was shown for review, so it is signed only before it expires. */
-  reviewed: boolean;
   /** It releases its payment by itself: the error it ends with is the reason, not the release. */
   givingUp: boolean;
   /** It handed a submit off, also one that was refused since: no later confirmation takes the payment from it. */
@@ -160,12 +175,6 @@ interface HandedStep<P, S, M> {
 
 /** A submitted payment: wallet-api's answer with what was prepared and signed. */
 export type PaymentResult<P, S> = WalletBitcoinSubmitResponse & { prepared: P; signed: S };
-
-export function checkUnexpired({ expiresAt }: PaymentFacts, now: number): void {
-  if (!(now < Date.parse(expiresAt))) {
-    throw new WalletError('prepare-expired', 'The prepared transaction expired before its signature');
-  }
-}
 
 /**
  * The runs of one send: `P` the prepared payment, `S` its signed form, `C` the confirmation, `M` the public methods a
@@ -233,8 +242,6 @@ export abstract class PaymentRuns<
     signed: S,
     options: { cause: unknown; message: string },
   ): WalletError;
-  /** Whether a signed payment is confirmed once more when its confirmation expired or was refused. */
-  protected abstract confirmsAgain(): boolean;
   /**
    * Whether {@link cancel} ends a call at once instead of at its next step. A signed payment only waits for a new
    * confirmation, which nobody needs any more.
@@ -249,6 +256,13 @@ export abstract class PaymentRuns<
   protected releasesUnconfirmed(): boolean {
     return false;
   }
+  /**
+   * Whether an unsigned payment stays prepared when wallet-api refuses it only for now (409 `PaymentUnresolved`): only
+   * where the caller can go on with the same prepared payment later.
+   */
+  protected keepsUnresolved(): boolean {
+    return false;
+  }
   /** What the caller gets of wallet-api's answer to an accepted submit, whose txid was compared. */
   protected acceptedAnswer(answer: WalletBitcoinSubmitResponse, _prepareId: string): WalletBitcoinSubmitResponse {
     return answer;
@@ -259,9 +273,8 @@ export abstract class PaymentRuns<
   // --- The public methods both sends have ---------------------------------------------------------------------------
 
   /**
-   * Releases a prepared payment that will not be submitted (the user declined its review): wallet-api frees its coins
-   * for the next prepare at once instead of keeping them reserved for the prepare's lifetime, and a later submit of it
-   * is refused (410 `PrepareExpired`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
+   * Releases a prepared payment that will not be submitted (the user declined its review): wallet-api ends it at once,
+   * and a later submit of it is refused (410 `PrepareExpired`, `reason` `released`). A repeat answers the same. A refusal is wallet-api's `ApiException`: 404
    * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (a submitted payment is never released), 503 `SpendLockBusy` (try
    * again). A send calls it by itself, best-effort, for every payment it will not submit and that carries no signature:
    * the `fees()` rate of the chosen class is missing or cannot be read, this device refuses the server's PSBT, the user
@@ -412,7 +425,7 @@ export abstract class PaymentRuns<
       return this.notSent(run, 'send-cancelled', 'The payment was released', ': nothing was sent', options);
     }
     const said =
-      ' here: nothing was sent. wallet-api has not confirmed its release: its coins come free with another cancel() or when the prepared payment expires';
+      ' here: nothing was sent. wallet-api has not confirmed its release: another cancel() or a later payment ends it there';
     return this.notSent(run, 'send-cancelled', 'The payment was cancelled', said, options);
   }
 
@@ -444,8 +457,7 @@ export abstract class PaymentRuns<
 
   /**
    * The one guard of everything a run does to the outside ({@link PaymentEffect}). It is asked immediately before
-   * the effect, in the same tick: what a callback, a clock, a getter of the caller or an answer gives is read before, so
-   * nothing can end the run or take its payment in between. From the moment it allows the submit, {@link end} leaves the
+   * the effect, in the same tick: what a callback, a getter of the caller or an answer gives is read before, so nothing can end the run or take its payment in between. From the moment it allows the submit, {@link end} leaves the
    * payment to the answer of the submit.
    */
   private may(run: PaymentRun<P, S>, effect: PaymentEffect): boolean {
@@ -469,14 +481,14 @@ export abstract class PaymentRuns<
     if (!this.may(run, effect)) throw this.stopped(run);
   }
 
-  /** {@link cancel} for the owner of a payment, without its failures: the coins come free at the prepare's expiry anyway. */
+  /** {@link cancel} for the owner of a payment, without its failures: a later prepare ends it as well. */
   protected async release(run: PaymentRun<P, S>, effect: 'give up' | 'refused'): Promise<void> {
     if (!this.may(run, effect)) return;
     run.givingUp = true;
     try {
       await this.cancel((run.facts as PaymentFacts).prepareId);
     } catch {
-      // Nothing to do: the prepare expires by itself.
+      // Nothing to do: the error the run ends with is the reason, and nothing of the payment was sent.
     }
   }
 
@@ -491,14 +503,7 @@ export abstract class PaymentRuns<
     });
     // Whoever waits for it hears it; a call that is over needs nobody to.
     stopped.catch(() => undefined);
-    const state = {
-      ended: false,
-      kept: false,
-      submitting: false,
-      reviewed: false,
-      givingUp: false,
-      handedOff: false,
-    };
+    const state = { ended: false, kept: false, submitting: false, givingUp: false, handedOff: false };
     const run: PaymentRun<P, S> = { ...state, reading, cancelled: new Set(), stop, stopped };
     this.runs.add(run);
     return run;
@@ -526,7 +531,7 @@ export abstract class PaymentRuns<
         if (!run.handedOff) this.start(run, 'step');
         return value;
       } catch (error) {
-        // Not submitted (declined, refused, not signed, ended): its coins are free again at once. `may` knows what is
+        // Not submitted (declined, refused, not signed, ended): released on wallet-api at once. `may` knows what is
         // somebody else's, kept or submitted already.
         await this.release(run, 'give up');
         throw error;
@@ -606,7 +611,7 @@ export abstract class PaymentRuns<
    */
   private async submitSigned(run: PaymentRun<P, S>, confirmation: C | undefined): Promise<WalletBitcoinSubmitResponse> {
     // Read once: every attempt sends the same, whatever the caller does with its objects in between.
-    const { prepareId, expiresAt: expiry } = run.facts as PaymentFacts;
+    const { prepareId } = run.facts as PaymentFacts;
     const { given: signed, body, txid } = run.signed as NonNullable<PaymentRun<P, S>['signed']>;
     const prepared = run.payment as P;
     const kept: { confirmation?: C } = confirmation ? { confirmation } : {};
@@ -650,8 +655,8 @@ export abstract class PaymentRuns<
             // no earlier lost answer: it checks it only for a payment it has not queued, so nothing was sent, and the
             // prepared payment is released at once. Only an instance with a gate, or a submit that carried a
             // confirmation, does so: without either, a refused submit keeps the prepared payment as every other final
-            // refusal does ({@link releasesUnconfirmed}: not of a multisig wallet). A payment a signer signed is kept as
-            // well while a new confirmation can still submit it.
+            // refusal does ({@link releasesUnconfirmed}: not of a multisig wallet). A payment is kept as well while a new
+            // confirmation can still submit it.
             const released = confirmationRefused && !this.keepsRefusedConfirmation(refusal);
             if (released && (this.options.confirmTransaction || confirmation || this.releasesUnconfirmed())) {
               await this.release(run, 'refused');
@@ -685,7 +690,7 @@ export abstract class PaymentRuns<
           }
           // Network error, 5xx or anything that is not an API answer: the server may have broadcast it.
           proved(record, 'unknown');
-          const wait = this.retryWait(attempt, expiry);
+          const wait = this.retryWait(attempt);
           if (!retryable || wait === undefined) {
             throw this.failed(
               'submit-unknown',
@@ -718,15 +723,13 @@ export abstract class PaymentRuns<
 
   /**
    * How long to wait before attempt `attempt + 1` of a call wallet-api answers the same when it is repeated; undefined
-   * when there is none: all attempts are used up, or the payment expires before it.
+   * when all attempts are used up.
    */
-  protected retryWait(attempt: number, expiry: string): number | undefined {
+  protected retryWait(attempt: number): number | undefined {
     const attempts = Math.max(1, Math.floor(this.options.submitAttempts ?? 6));
     const backoff = this.options.submitBackoffMs ?? ((n: number) => Math.min(500 * 2 ** n, 8000));
     const wait = Math.max(0, backoff(attempt));
-    const expiresAt = Date.parse(expiry);
-    const expired = !Number.isFinite(expiresAt) || this.now() + wait >= expiresAt;
-    return expired || attempt + 1 >= attempts ? undefined : wait;
+    return attempt + 1 >= attempts ? undefined : wait;
   }
 
   /** One step of a run: rejects as soon as the run is stopped, and starts nothing for a run that was. */
@@ -807,22 +810,16 @@ export abstract class PaymentRuns<
   }
 
   /**
-   * The submit of a payment this run just signed. A device can take longer than a confirmation lives, so when the send
-   * confirms again ({@link confirmsAgain}: a `signer`, a multisig wallet) the gate runs once more when `expiresAt` of the
-   * confirmation has passed, and once when wallet-api refuses the confirmation (`TransactionConfirmationInvalid`) before
-   * it queued anything. With the `keys` of this device nothing is asked again.
+   * The submit of a payment this run just signed. A signature can take longer than a confirmation lives; only wallet-api
+   * knows whether it did. So the confirmation is always sent, and the gate runs once more, for the same signed payment,
+   * when wallet-api refuses it (`TransactionConfirmationInvalid`) before it queued anything.
    */
   protected async submitConfirmed<Q extends P>(
     run: PaymentRun<P, S>,
     confirmation: C | undefined,
   ): Promise<PaymentResult<Q, S>> {
-    let expired = false;
-    if (this.confirmsAgain()) {
-      const expiresAt = Date.parse((confirmation as WalletTransactionConfirmation | undefined)?.expiresAt ?? '');
-      expired = this.now() >= expiresAt;
-    }
     try {
-      return await (expired ? this.confirmSigned<Q>(run) : this.sentPayment<Q>(run, confirmation));
+      return await this.sentPayment<Q>(run, confirmation);
     } catch (error) {
       const again =
         error instanceof PaymentSubmitError &&
@@ -839,45 +836,30 @@ export abstract class PaymentRuns<
     }
   }
 
-  /** A signed payment of a `signer` whose confirmation wallet-api refused: kept for a new confirmation, not released. */
+  /** A signed payment whose confirmation wallet-api refused: with a gate kept for a new confirmation, not released. */
   private keepsRefusedConfirmation(refusal: WalletApiRefusal | undefined): boolean {
-    return (
-      refusal?.code === 'TransactionConfirmationInvalid' && this.confirmsAgain() && !!this.options.confirmTransaction
-    );
+    return refusal?.code === 'TransactionConfirmationInvalid' && !!this.options.confirmTransaction;
   }
 
   /**
    * Refuses the payment of `run` (the copy shown for review) when it may not be signed now: ended or given up since its
-   * run began ({@link start}), the caller's `prepared.prepare` no longer the one shown (same `prepareId`, `txid`,
-   * `expiresAt` and PSBT text; a PSBT that is no string counts as changed: `prepare-changed`), or `now` not before its
-   * `expiresAt` (`prepare-expired`). The caller's object and clock are read first, because either may end or give up the
-   * payment. This is the one reading of an object the caller had before: it can only refuse, and no value of it is used.
+   * run began ({@link start}), or the caller's `prepared.prepare` no longer the one shown (same `prepareId`, `txid` and
+   * PSBT text; a PSBT that is no string counts as changed: `prepare-changed`). How long the review was open does not
+   * count. The caller's object is read first, because it may end or give up the payment. This is the one reading of an
+   * object the caller had before: it can only refuse, and no value of it is used.
    */
   protected checkShown(run: PaymentRun<P, S>, prepared: P): void {
     const shown = run.facts as PaymentFacts;
-    const { psbt, prepareId, txid, expiresAt } = this.preparedFacts(prepared);
-    const now = this.now();
+    const { psbt, prepareId, txid } = this.preparedFacts(prepared);
     this.start(run, 'step');
-    if (
-      typeof psbt !== 'string' ||
-      psbt !== shown.psbt ||
-      prepareId !== shown.prepareId ||
-      txid !== shown.txid ||
-      expiresAt !== shown.expiresAt
-    ) {
+    if (typeof psbt !== 'string' || psbt !== shown.psbt || prepareId !== shown.prepareId || txid !== shown.txid) {
       throw new WalletError('prepare-changed', 'The prepared transaction changed after its review');
     }
-    checkUnexpired(shown, now);
-  }
-
-  /** The clock of the caller. */
-  protected now(): number {
-    return (this.options.now ?? Date.now)();
   }
 
   /**
    * The review of the payment of `run`: `payment` is the private copy every later step works with, `prepared` the object
-   * the caller is shown. Anything but `true` declines. Given up, changed or expired during the review refuses it.
+   * the caller is shown. Anything but `true` declines. Given up or changed during the review refuses it.
    */
   protected async review<Q extends P>(
     run: PaymentRun<P, S>,
@@ -891,8 +873,7 @@ export abstract class PaymentRuns<
     if ((await this.during(run, () => confirm(prepared))) !== true) {
       throw this.notSent(run, 'send-cancelled', declined, '');
     }
-    run.reviewed = true;
-    // Given up, changed or expired during the review: no ceremony for it.
+    // Given up or changed during the review: no ceremony for it.
     this.checkShown(run, prepared);
   }
 
@@ -917,6 +898,82 @@ export abstract class PaymentRuns<
     // Ended or given up while the check ran: that is the reason, whatever the check answered.
     this.start(run, 'step');
     if (refused) throw this.notSent(run, 'sign-check-refused', refused, ': nothing was signed', options);
+  }
+
+  /**
+   * Asks wallet-api right before a signature whether the payment of `run` can still be sent, so that nobody signs what
+   * was released, replaced or spent meanwhile. Only a refusal of its catalog stops the payment. No answer, a 5xx, 408 or
+   * 429, and an older wallet-api without the route (a 404 that is no refusal) say nothing about it: the submit checks the
+   * same again. A refusal of an earlier check of this run that can pass (409 `PaymentUnresolved`) stands until a check
+   * allows the payment: a later check without an answer does not lift it.
+   *
+   * The wait is bounded (`checkTimeoutMs`), so a request that never settles blocks no signature. That is the time limit
+   * of one request, counted by a timer, and no decision about the payment by the clock of the device: once it is over
+   * the check counts as without an answer. An answer that comes later changes nothing.
+   */
+  protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
+    const { api, token, checkTimeoutMs = 0 } = this.options;
+    const { prepareId } = run.facts as PaymentFacts;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unanswered = new Promise<boolean>((resolve) => {
+      const wait = checkTimeoutMs > 0 ? Math.min(checkTimeoutMs, MAX_TIMER_MS) : CHECK_TIMEOUT_MS;
+      timer = setTimeout(() => resolve(false), wait);
+    });
+    // An `api` of the caller's own without this method, or that fails when it is read, is as an older wallet-api without
+    // the route.
+    const asked = async () => {
+      const { bitcoinCheckPrepare } = api;
+      // Reading it may have ended the run.
+      this.start(run, 'step');
+      await bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token);
+      return true;
+    };
+    let allowed = false;
+    try {
+      allowed = await this.during(run, () => Promise.race([asked(), unanswered]));
+    } catch (error) {
+      // Ended or given up while it was asked: that is the reason.
+      this.start(run, 'step');
+      const refusal = walletApiRefusal(error);
+      if (refusal && !retryableStatus(refusal.statusCode)) {
+        if (refusal.retryable) run.unresolved = error;
+        throw this.beforeSignature(run, error);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (allowed) run.unresolved = undefined;
+    else if (run.unresolved) throw run.unresolved;
+  }
+
+  /** The gate of `run` before anything is signed; the begin of its confirmation may refuse as {@link checkSendable}. */
+  protected async gated<T>(run: PaymentRun<P, S>, gate: () => T | Promise<T>): Promise<T> {
+    try {
+      return await this.during(run, gate);
+    } catch (error) {
+      throw this.beforeSignature(run, error);
+    }
+  }
+
+  /**
+   * What a failure before the signature is: `prepare-expired` with wallet-api's refusal as `cause` when wallet-api says
+   * that the prepared payment can no longer be sent, anything else unchanged. After a refusal that can pass (409
+   * `PaymentUnresolved`) the payment stays prepared where the caller can go on with it ({@link keepsUnresolved}): the
+   * unresolved payment comes first, and nothing is wrong with this one.
+   */
+  protected beforeSignature(run: PaymentRun<P, S>, cause: unknown): unknown {
+    const refusal = walletApiRefusal(cause);
+    if (!refusal) return cause;
+    const passes = refusal.retryable && !retryableStatus(refusal.statusCode);
+    if (!passes && !ENDED_REFUSALS.has(refusal.code)) return cause;
+    // Given up here meanwhile: that is why wallet-api refuses it.
+    this.start(run, 'step');
+    if (passes) {
+      run.kept ||= this.keepsUnresolved();
+      return cause;
+    }
+    const what = 'wallet-api can no longer send the prepared payment';
+    return this.notSent(run, 'prepare-expired', what, ': nothing was sent, prepare a new one', { cause });
   }
 
   /** The body of the public `submit` of both sends. */

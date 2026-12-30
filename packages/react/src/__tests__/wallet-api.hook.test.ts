@@ -448,6 +448,44 @@ describe('useWalletApi', () => {
     expect(authorization(init)).toBe('Bearer wallet-session');
   });
 
+  it('checks a prepared Bitcoin payment with the wallet session, and keeps why it can no longer be sent', async () => {
+    const { useWalletApi: rootUseWalletApi } = jest.requireActual<typeof import('../index')>('../index');
+    await rootUseWalletApi('wallet-session').checkBitcoinSend('BitcoinRegtest', 'p-1');
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/wallet\/bitcoin\/BitcoinRegtest\/prepare\/p-1\/check$/);
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(authorization(init)).toBe('Bearer wallet-session');
+
+    for (const [reason, kept] of [
+      ['superseded', 'superseded'],
+      [7, undefined],
+    ]) {
+      // Each text goes to its own field, and one of another type to none.
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'x', code: 'PaymentUnresolved', openCryptoPayId: reason }),
+      });
+      const unresolved = await useWalletApi('wallet-session')
+        .checkBitcoinSend('BitcoinRegtest', 'p-1')
+        .catch((caught: unknown) => caught);
+      expect((unresolved as { openCryptoPayId?: unknown }).openCryptoPayId).toBe(kept);
+      expect((unresolved as { reason?: unknown }).reason).toBeUndefined();
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 410,
+        json: async () => ({ statusCode: 410, message: 'x', code: 'PrepareExpired', reason }),
+      });
+      const error = await useWalletApi('wallet-session')
+        .checkBitcoinSend('BitcoinRegtest', 'p-1')
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: 'PrepareExpired' });
+      expect((error as { reason?: unknown }).reason).toBe(kept);
+    }
+  });
+
   it('begins the passkey confirmation of a prepared payment with the wallet session (through the package root)', async () => {
     const root = jest.requireActual<typeof import('../index')>('../index');
     const begin: import('../index').WalletTransactionConfirmationBeginResponse = {

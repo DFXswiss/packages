@@ -559,6 +559,7 @@ export type {
   WalletAddress,
   WalletApiErrorCode,
   WalletApiRefusal,
+  WalletPrepareExpiredReason,
   WalletApiPrices,
   WalletAuthenticateBeginRequest,
   WalletAuthenticateBeginResponse,
