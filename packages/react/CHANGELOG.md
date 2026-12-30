@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.19...@dfx.swiss/react@2.0.0-beta.20) (2026-12-30)
+
+### Features
+
+- **wallet:** wait for the next status of a Spark send with a long poll ([#434](https://github.com/DFXswiss/packages/issues/434)) ([32778a4](https://github.com/DFXswiss/packages/commit/32778a4ce94ae8cdba869dc1cbd32f53f5dbf4ab))
+
 # [2.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.18...@dfx.swiss/react@2.0.0-beta.19) (2026-12-30)
 
 ### Bug Fixes
