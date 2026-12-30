@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.32](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.31...@dfx.swiss/wallet@2.0.0-beta.32) (2026-12-30)
+
+### Features
+
+- **core,react,wallet:** name the DFX swap a payment pays, and read the swap assets ([e5abf81](https://github.com/DFXswiss/packages/commit/e5abf817bc6365ae24bc27f862c3ebda269882f1))
+
+# [2.0.0-beta.31](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.30...@dfx.swiss/wallet@2.0.0-beta.31) (2026-12-30)
+
+### Features
+
+- **wallet:** sign checked EVM transfers on the device ([70c54bf](https://github.com/DFXswiss/packages/commit/70c54bf8565fcb61b3795e5f3a03199f7a0bfd71))
+- **wallet:** sign EVM speed-ups and cancels only for the nonce they replace ([7430338](https://github.com/DFXswiss/packages/commit/74303381483da5ad81b4361fe8787757d0d74aae))
+
 # [2.0.0-beta.30](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.29...@dfx.swiss/wallet@2.0.0-beta.30) (2026-12-30)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

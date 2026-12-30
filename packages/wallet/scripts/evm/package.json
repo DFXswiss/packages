@@ -1,0 +1,19 @@
+{
+  "name": "dfx-wallet-evm-vectors",
+  "private": true,
+  "description": "Generates the pinned EVM token list and the EVM signing vectors of @dfx.swiss/wallet. Not a workspace member, not run in CI.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "npm install --no-package-lock --ignore-scripts",
+    "tokens": "node tokens.mjs",
+    "vectors": "node vectors.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.18.0",
+    "viem": "2.58.16"
+  }
+}
