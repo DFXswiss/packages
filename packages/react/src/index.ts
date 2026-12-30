@@ -438,6 +438,7 @@ export type {
   WalletAssetPrice,
   WalletAssetPriceChange,
   WalletAssetPriceHistory,
+  WalletAssetPriceHistoryReason,
   WalletAssetPricePoint,
   WalletAssetPriceReason,
   WalletAssetPriceSource,

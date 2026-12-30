@@ -50,6 +50,14 @@ export function walletEsploraPath(path: string): string {
   }
 }
 
+/** The asset key of a price, chart or position route as a path segment; an empty key is refused like `.` and `..`. */
+function walletAssetSegment(asset: string): string {
+  if (asset === '') {
+    throw new Error('Asset key is empty');
+  }
+  return walletSegment(asset);
+}
+
 /** Routes of wallet-api, relative to the versioned DFX API URL (`/v1`). */
 export const WalletApiUrl = {
   registerBegin: 'wallet/register/begin',
@@ -74,11 +82,11 @@ export const WalletApiUrl = {
       blockchain === undefined ? '' : `&blockchain=${encodeURIComponent(blockchain)}`
     }`,
   // Price, chart and position of one asset; `asset` is the asset key, upper and lower case included.
-  assetPrice: (asset: string) => `wallet/assets/${walletSegment(asset)}/price`,
+  assetPrice: (asset: string) => `wallet/assets/${walletAssetSegment(asset)}/price`,
   assetPriceHistory: (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
-    `wallet/assets/${walletSegment(asset)}/price/history${walletQuery({ currency, period })}`,
+    `wallet/assets/${walletAssetSegment(asset)}/price/history${walletQuery({ currency, period })}`,
   assetPosition: (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
-    `wallet/assets/${walletSegment(asset)}/position${walletQuery({ currency, period })}`,
+    `wallet/assets/${walletAssetSegment(asset)}/position${walletQuery({ currency, period })}`,
   ensAddress: 'wallet/ens/address',
   ensName: 'wallet/ens/name',
   lnurl: 'wallet/lnurl',
@@ -275,7 +283,7 @@ export type WalletApiErrorCode =
   | 'BroadcastRejected'
   | 'CurrencyInvalid'
   | 'PeriodInvalid'
-  // 404 of the price, price history and position of an asset: the registry does not have the asset key.
+  // 404 of the price, price history and position of an asset: no asset with this key is listed.
   | 'AssetNotFound'
   | 'WalletFamilyDisabled'
   | 'SparkAddressMissing'
@@ -1370,10 +1378,13 @@ export type WalletAssetPriceState = 'known' | 'stale' | 'unknown';
 
 /**
  * Why a price is not known. `no_source`: the asset has no price source. `not_synced`: no price is stored yet.
- * `outdated`: the source time is more than 24 hours old. `quote_unknown`: the contract answered, but the asset it counts
- * in has no known price. `simulated`: only a simulated price of a real asset is stored.
+ * `outdated`: the source time is more than 24 hours old. `quote_unknown`: the price of a contract is stored
+ * (`contractPrice`), but none of it in CHF, EUR or USD. `simulated`: only a simulated price of a real asset is stored.
  */
 export type WalletAssetPriceReason = 'no_source' | 'not_synced' | 'outdated' | 'quote_unknown' | 'simulated';
+
+/** Why a price history has no points: a stale or simulated history is still answered. */
+export type WalletAssetPriceHistoryReason = Extract<WalletAssetPriceReason, 'no_source' | 'not_synced'>;
 
 /** `market`: the market data provider; `contract`: the price the asset's own contract states. */
 export type WalletAssetPriceSource = 'market' | 'contract';
@@ -1398,17 +1409,23 @@ export interface WalletAssetPrice {
   reason: WalletAssetPriceReason | null;
   /** Null when the asset has no price source. */
   source: WalletAssetPriceSource | null;
-  /** Price of one whole unit of the asset; null while unknown, never 0. */
+  /**
+   * Price of one whole unit of the asset; null, never 0, while it is unknown. One currency can be null while `state` is
+   * `known` or `stale`: only that currency has no price then.
+   */
   chf: number | null;
   eur: number | null;
   usd: number | null;
-  /** Null for a market price. Still answered when `reason` is `quote_unknown`. */
+  /** Null for a market price and while the contract's price is not known. Set when `reason` is `quote_unknown`. */
   contractPrice: WalletAssetContractPrice | null;
-  /** ISO 8601; null while no price is stored. */
+  /**
+   * ISO 8601, the oldest of the answered prices, or of those that are `outdated`; null without either (nothing stored,
+   * or only a withheld simulated price).
+   */
   sourceTime: string | null;
-  /** ISO 8601; null while no price is stored. */
+  /** ISO 8601, of the same prices as `sourceTime`. */
   syncedAt: string | null;
-  /** The price comes from wallet-api's simulator (never on production). */
+  /** The price comes from wallet-api's simulator (never on production); also true when it is withheld for that. */
   simulated: boolean;
   /** A test coin, shown at the price of the real coin. */
   testValue: boolean;
@@ -1431,7 +1448,7 @@ export interface WalletAssetPriceChange {
   from: number;
   /** Unix seconds of the last point. */
   to: number;
-  /** False when the history starts later than the period. */
+  /** False when the history starts later than the period, by more than a fiftieth of it. */
   wholePeriod: boolean;
 }
 
@@ -1446,13 +1463,14 @@ export interface WalletAssetPriceHistory {
   period: WalletHistoryPeriod;
   /** The state of the history, not of the current price; `unknown` exactly without points. */
   state: WalletAssetPriceState;
-  /** `no_source` or `not_synced` while `state` is `unknown`, else null. */
-  reason: WalletAssetPriceReason | null;
+  /** Null unless `state` is `unknown`. */
+  reason: WalletAssetPriceHistoryReason | null;
   source: WalletAssetPriceSource | null;
   /** At most 120 points, oldest first. */
   points: WalletAssetPricePoint[];
   /** Null with fewer than two points. */
   change: WalletAssetPriceChange | null;
+  /** Follows the stored current price; false without points. */
   simulated: boolean;
   testValue: boolean;
 }

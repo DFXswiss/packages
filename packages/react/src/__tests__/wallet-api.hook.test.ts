@@ -18,6 +18,7 @@ import { useSell } from '../hooks/sell.hook';
 // Through the package root, so that a missing export fails these tests (CONTRIBUTING.md).
 import { useWalletApi } from '../index';
 import type {
+  WalletAssetContractPrice,
   WalletAssetPosition,
   WalletAssetPositionNetwork,
   WalletAssetPositionPrice,
@@ -26,6 +27,7 @@ import type {
   WalletAssetPrice,
   WalletAssetPriceChange,
   WalletAssetPriceHistory,
+  WalletAssetPriceHistoryReason,
   WalletAssetPricePoint,
   WalletAssetPriceReason,
   WalletAssetPriceSource,
@@ -313,6 +315,19 @@ describe('useWalletApi', () => {
     expect(init.method).toBe('GET');
     expect(authorization(init)).toBe('');
 
+    // The price of a contract without a price in fiat.
+    const contractPrice: WalletAssetContractPrice = { price: '1311.09', asset: 'ZCHF' };
+    const share: WalletAssetPrice = {
+      ...price,
+      asset: 'FPS',
+      reason: 'quote_unknown',
+      source: 'contract',
+      contractPrice,
+      testValue: false,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => share });
+    await expect(api.getAssetPrice('FPS')).resolves.toEqual(share);
+
     const point: WalletAssetPricePoint = { time: 1, price: 2 };
     const change: WalletAssetPriceChange = { absolute: 1, percent: 50, from: 1, to: 2, wholePeriod: false };
     const history: WalletAssetPriceHistory = {
@@ -333,6 +348,11 @@ describe('useWalletApi', () => {
     expect(url).toMatch(/\/v1\/wallet\/assets\/ETH\/price\/history\?currency=chf&period=1w$/);
     expect(init.method).toBe('GET');
     expect(authorization(init)).toBe('');
+
+    const reason: WalletAssetPriceHistoryReason = 'not_synced';
+    const empty: WalletAssetPriceHistory = { ...history, state: 'unknown', reason, points: [], change: null };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => empty });
+    await expect(api.getAssetPriceHistory('ETH', 'chf', '1w')).resolves.toEqual(empty);
   });
 
   it('reads the position of an asset with the wallet session, never the customer session', async () => {
@@ -390,6 +410,9 @@ describe('useWalletApi', () => {
     await expect(api.getAssetPrice('..')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.getAssetPriceHistory('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.getAssetPosition('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.getAssetPrice('')).rejects.toThrow('Asset key is empty');
+    await expect(api.getAssetPriceHistory('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
+    await expect(api.getAssetPosition('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

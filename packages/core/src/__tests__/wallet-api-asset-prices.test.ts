@@ -15,6 +15,7 @@ import {
   type WalletAssetPrice,
   type WalletAssetPriceChange,
   type WalletAssetPriceHistory,
+  type WalletAssetPriceHistoryReason,
   type WalletAssetPricePoint,
   type WalletAssetPriceReason,
   type WalletAssetPriceSource,
@@ -188,6 +189,10 @@ describe('WalletApi price, chart and position of an asset', () => {
     await expect(api.assetPrice('..')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.assetPriceHistory('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
     await expect(api.assetPosition('..', 'chf', '1w')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.assetPrice('.')).rejects.toThrow('Path segment leaves wallet-api');
+    await expect(api.assetPrice('')).rejects.toThrow('Asset key is empty');
+    await expect(api.assetPriceHistory('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
+    await expect(api.assetPosition('', 'chf', '1w')).rejects.toThrow('Asset key is empty');
     expect(mock.request).not.toHaveBeenCalled();
   });
 
@@ -208,8 +213,9 @@ describe('WalletApi price, chart and position of an asset', () => {
       chf: null,
       eur: null,
       usd: null,
-      sourceTime: null,
-      syncedAt: null,
+      sourceTime: reason === 'outdated' ? '2026-08-03T10:00:00.000Z' : null,
+      syncedAt: reason === 'outdated' ? PRICE.syncedAt : null,
+      simulated: reason === 'simulated',
     };
     const fetchFn = jest.fn().mockResolvedValue(jsonResponse(unknown));
     const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
@@ -219,11 +225,24 @@ describe('WalletApi price, chart and position of an asset', () => {
     expect([answer.chf, answer.eur, answer.usd]).toEqual([null, null, null]);
   });
 
-  it('keeps an empty history without a change', async () => {
+  it('keeps the one currency without a price null in a known price', async () => {
+    const partial: WalletAssetPrice = { ...PRICE, asset: 'ETH', source: 'market', contractPrice: null, chf: null };
+    const fetchFn = jest.fn().mockResolvedValue(jsonResponse(partial));
+    const client = new DfxApiClient({ apiUrl: 'https://stg.api.dfx.swiss/v1', fetchFn });
+
+    const answer = await client.wallet.assetPrice('ETH');
+    expect([answer.state, answer.chf, answer.eur, answer.usd]).toEqual(['known', null, 1425.2, 1507.8]);
+  });
+
+  it.each<[WalletAssetPriceHistoryReason, WalletAssetPriceSource | null]>([
+    ['no_source', null],
+    ['not_synced', 'market'],
+  ])('keeps an empty history without a change and with the reason %s', async (reason, source) => {
     const empty: WalletAssetPriceHistory = {
       ...HISTORY,
       state: 'unknown',
-      reason: 'not_synced',
+      reason,
+      source,
       points: [],
       change: null,
     };
