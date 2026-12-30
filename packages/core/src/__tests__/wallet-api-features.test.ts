@@ -24,8 +24,11 @@ import {
   type WalletListQuery,
   type WalletPassphraseSlotRequest,
   type WalletPortfolio,
+  type WalletPortfolioAsset,
   type WalletPortfolioHistory,
+  type WalletPortfolioHolding,
   type WalletPrivateKeyWalletRequest,
+  type WalletRegistryAsset,
   type WalletSeedPasswordRequest,
   type WalletSeedRequest,
   type WalletSeedState,
@@ -67,6 +70,132 @@ describe('WalletApi asset registry, portfolio and receipts', () => {
     api.setSessionToken('wallet-token');
     await expect(api.assets()).resolves.toBe(registry);
     expect(lastCall(mock)).toEqual({ url: 'wallet/assets', method: 'GET', token: false });
+  });
+
+  it('names the asset every registry entry is a network form of', async () => {
+    const bitcoin: WalletRegistryAsset = {
+      id: 'Bitcoin:BTC',
+      asset: 'BTC',
+      network: 'Bitcoin',
+      family: 'bitcoin',
+      symbol: 'BTC',
+      name: 'Bitcoin',
+      decimals: 8,
+      type: 'native',
+      contractAddress: null,
+      send: true,
+      receive: true,
+      sortOrder: 1,
+    };
+    const spark: WalletRegistryAsset = { ...bitcoin, id: 'Spark:BTC', network: 'Spark', family: 'spark', sortOrder: 2 };
+    const registry: WalletAssetRegistry = {
+      networks: [],
+      assets: [bitcoin, spark],
+      updatedAt: '2026-12-30T00:00:00.000Z',
+    };
+    const answer = await new WalletApi(createMockHttpClient(registry)).assets();
+    expect(answer.assets.map((entry) => [entry.id, entry.asset])).toEqual([
+      ['Bitcoin:BTC', 'BTC'],
+      ['Spark:BTC', 'BTC'],
+    ]);
+  });
+
+  it('answers one holding per asset with the entries it sums', async () => {
+    const onBitcoin: WalletPortfolioAsset = {
+      assetId: 'Bitcoin:BTC',
+      source: 'chain',
+      balance: '150000',
+      value: 120,
+      state: 'synced',
+      testValue: false,
+    };
+    const onSpark: WalletPortfolioAsset = {
+      ...onBitcoin,
+      assetId: 'Spark:BTC',
+      balance: null,
+      value: null,
+      state: 'syncing',
+    };
+    // 1.5 with 6 decimals and 2 with 18 decimals.
+    const sixDecimals: WalletPortfolioAsset = { ...onBitcoin, assetId: 'A:USDC', balance: '1500000', value: 1.2 };
+    const eighteenDecimals: WalletPortfolioAsset = {
+      ...onBitcoin,
+      assetId: 'B:USDC',
+      balance: '2000000000000000000',
+      value: 1.6,
+    };
+    const euro: WalletPortfolioAsset = {
+      ...onBitcoin,
+      assetId: 'fiat:EUR',
+      source: 'fiat',
+      balance: '12000',
+      value: 108,
+    };
+    const holdings: WalletPortfolioHolding[] = [
+      // One side is not synced: no partial sum.
+      {
+        asset: 'BTC',
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        decimals: 8,
+        balance: null,
+        value: null,
+        state: 'syncing',
+        testValue: false,
+        parts: [onBitcoin, onSpark],
+      },
+      {
+        asset: 'USDC',
+        symbol: 'USDC',
+        name: 'USD Coin',
+        decimals: 18,
+        balance: '3500000000000000000',
+        value: 2.8,
+        state: 'synced',
+        testValue: false,
+        parts: [sixDecimals, eighteenDecimals],
+      },
+      {
+        asset: 'fiat:EUR',
+        symbol: 'EUR',
+        name: 'Euro',
+        decimals: 2,
+        balance: '12000',
+        value: 108,
+        state: 'synced',
+        testValue: false,
+        parts: [euro],
+      },
+    ];
+    const portfolio: WalletPortfolio = {
+      currency: 'chf',
+      state: 'syncing',
+      syncedAt: null,
+      pricesSyncedAt: null,
+      pricesStale: false,
+      testValue: false,
+      total: null,
+      assets: [onBitcoin, onSpark, sixDecimals, eighteenDecimals, euro],
+      holdings,
+    };
+    const answer = await new WalletApi(createMockHttpClient(portfolio)).portfolio('chf');
+    expect(answer.holdings).toBe(holdings);
+    expect(answer.holdings?.flatMap((holding) => holding.parts)).toEqual(answer.assets);
+  });
+
+  it('reads an answer of an older wallet-api, which has no holdings', async () => {
+    const older: WalletPortfolio = {
+      currency: 'chf',
+      state: 'synced',
+      syncedAt: null,
+      pricesSyncedAt: null,
+      pricesStale: false,
+      testValue: false,
+      total: 0,
+      assets: [],
+    };
+    const answer = await new WalletApi(createMockHttpClient(older)).portfolio('chf');
+    expect(answer.holdings).toBeUndefined();
   });
 
   it('reads the portfolio and its history with the wallet session, explicit token first', async () => {

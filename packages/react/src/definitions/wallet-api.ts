@@ -120,6 +120,7 @@ export type {
   WalletPortfolioAsset,
   WalletPortfolioFiatAssetId,
   WalletPortfolioHistory,
+  WalletPortfolioHolding,
   WalletPortfolioPoint,
   WalletPortfolioSource,
   WalletPortfolioStatus,

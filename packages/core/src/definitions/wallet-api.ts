@@ -2206,6 +2206,11 @@ export interface WalletRegistryNetwork {
 export interface WalletRegistryAsset {
   /** Stable key `<network id>:<symbol>`, e.g. `Bitcoin:BTC`; the `assetId` of the portfolio. */
   id: string;
+  /**
+   * Key of the asset this entry is a network form of, stated by the registry, e.g. `BTC` for `Bitcoin:BTC` and
+   * `Spark:BTC`; the `asset` of a {@link WalletPortfolioHolding}. Opaque: never derive it from the symbol or the id.
+   */
+  asset: string;
   network: string;
   family: WalletAssetFamily;
   symbol: string;
@@ -2259,6 +2264,30 @@ export interface WalletPortfolioAsset {
   testValue: boolean;
 }
 
+/**
+ * One asset of the portfolio overview, summed by wallet-api over all its networks; a fiat balance is a holding with one
+ * part. Coins of test networks are holdings of their own and never add to real money.
+ */
+export interface WalletPortfolioHolding {
+  /** `asset` of the asset registry, or `fiat:EUR` / `fiat:CHF` for a fiat balance. */
+  asset: WalletPortfolioFiatAssetId | string;
+  /** E.g. `BTC`; `EUR` / `CHF` for a fiat balance. */
+  symbol: string;
+  name: string;
+  /** The unit of `balance`: the largest number of decimals of the asset over its networks, 2 for a fiat balance. */
+  decimals: number;
+  /** Sum over the networks in the unit of `decimals`, an integer as a decimal string; null unless every part is known. */
+  balance: string | null;
+  /** Sum of the parts' values in the currency of the portfolio; null unless every part's value is known. */
+  value: number | null;
+  /** `syncing` while any part is (`balance` and `value` are then null, never a partial sum), else `stale` likewise. */
+  state: WalletSyncState;
+  /** Coins of a test network, as in {@link WalletPortfolioAsset}. */
+  testValue: boolean;
+  /** The entries of `assets` summed here, each balance in the unit of its own registry entry. */
+  parts: WalletPortfolioAsset[];
+}
+
 /** The fields both portfolio answers share. */
 export interface WalletPortfolioStatus {
   currency: WalletFiatCurrency;
@@ -2278,7 +2307,13 @@ export interface WalletPortfolioStatus {
 export interface WalletPortfolio extends WalletPortfolioStatus {
   /** Null while any asset's value is unknown (never a partial sum). */
   total: number | null;
+  /** One entry per network and asset. The overview lists `holdings`, never these. */
   assets: WalletPortfolioAsset[];
+  /**
+   * The overview: one entry per asset, in display order; every entry of `assets` is a part of exactly one. Absent from
+   * an older wallet-api: the overview is then not available, and a client never sums `assets` itself.
+   */
+  holdings?: WalletPortfolioHolding[];
 }
 
 export interface WalletPortfolioPoint {
