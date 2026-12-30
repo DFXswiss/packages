@@ -713,6 +713,31 @@ function swapsEqual(one: WalletPaymentSwap | null | undefined, other: WalletPaym
 }
 
 /**
+ * What wallet-api is asked to pay for `request`, as text: its lookup, or its destination and amount. A repetition that
+ * wallet-api answers with the same send gives the same text (`10.5` is `10.50`; an invoice in any case and with or
+ * without `lightning:`; the amount of an invoice with its own is that one, named or not).
+ */
+function paymentText(request: SparkSendRecord['request'], network: SparkNetwork): string {
+  if (request.lookupId !== undefined) return `lookup ${request.lookupId}`;
+  const text = request.lnurlInvoice ? request.lnurlInvoice.bolt11 : (request.destination as string);
+  const destination = parseSparkDestination(text, network);
+  const { amountFiat } = request;
+  const amount = amountFiat
+    ? `${fiatAmountCents(amountFiat)} ${amountFiat.currency}`
+    : confirmedAmountSats({ destination, amountSats: request.amountSats, maxTotalSats: 0 });
+  return `${destinationText(destination)} ${amount}`;
+}
+
+/** Whether two requests are the same payment: one lookup, or one destination and amount, and one swap or none. */
+function samePayment(
+  one: SparkSendRecord['request'],
+  other: SparkSendRecord['request'],
+  network: SparkNetwork,
+): boolean {
+  return paymentText(one, network) === paymentText(other, network) && swapsEqual(one.swap, other.swap);
+}
+
+/**
  * Whether wallet-api's `row` pays the swap through DFX the user started (`swap`), or none when they started none. A
  * row without the field `dfxSwap` (the feature is off) says nothing about a swap; it counts as none here, so where the
  * row may be of another payment, the device's own record decides (`paysSwapOf`).
@@ -865,6 +890,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    * keeps its own request id, so the mark also holds by send id, whichever request id or record names the send.
    */
   private readonly signedSends = new Set<string>();
+  /** The end of the newest write of an unsigned record, per wallet and request id in lower case ({@link inRecordTurn}). */
+  private readonly recordTurns = new Map<string, Promise<void>>();
   /**
    * The hashes the device computed for the leaves of the `prepareClaim` and `prepareTransfer` sign requests it
    * answered, per job: the only hashes `signFrost` signs besides those of {@link packageSighashes} (README "FROST
@@ -1332,28 +1359,51 @@ export class SparkDeviceSession implements SparkWalletSession {
     const { clientRequestId: _id, ...bound } = request;
     // `storedAt` is the last time the user acted on the payment here (started, taken up, signed).
     const record: SparkSendRecord = { request: bound, storedAt: this.now(), ...signed };
-    // A request id stays with the swap through DFX it was started for, or with none. A request that names another one
-    // is refused here, before anything is posted or its record replaced: wallet-api compares the swap only while its
-    // feature `dfxSwap` is on, and its refusal would come after the record of the first payment was gone. wallet-api
-    // reads a request id in any case, so a record under the same id in another case counts too.
-    for (const id of await store.keys(namespace)) {
-      if (id === clientRequestId || !sameRequestId(id, clientRequestId)) continue;
-      const other = await store.get<SparkSendRecord>(namespace, id);
-      if (other && !swapsEqual(other.request.swap, bound.swap)) throw new SparkSendMismatchError('send');
+    const other = (stored: SparkSendRecord | undefined) =>
+      stored !== undefined && !samePayment(stored.request, bound, this.network);
+    const write = async () => {
+      // A request id stays with the payment it was started for: its destination, amount and swap through DFX, or none.
+      // A request that names another one is refused here, before anything is posted or its record replaced: wallet-api
+      // refuses it too (409 `SparkRequestIdConflict`; the swap only while its feature `dfxSwap` is on), but only after
+      // the record of the first payment was gone. wallet-api reads a request id in any case, so a record under the same
+      // id in another case counts too.
+      for (const id of await store.keys(namespace)) {
+        if (id === clientRequestId || !sameRequestId(id, clientRequestId)) continue;
+        if (other(await store.get<SparkSendRecord>(namespace, id))) throw new SparkSendMismatchError('send');
+      }
+      await store.set(SPARK_SEND_RECORD_INDEX, namespace.slice(SPARK_SEND_RECORD_INDEX.length + 1), true);
+      // A record marked signed is never replaced or downgraded: read right before the write, after every await of the
+      // caller (another call of the same request id may have signed meanwhile). This call ends as signed instead.
+      const stored = await store.get<SparkSendRecord>(namespace, clientRequestId);
+      if (stored?.signedAt !== undefined) throw new SparkSendSignedError();
+      if (other(stored)) throw new SparkSendMismatchError('send');
+      // A signed record is written without a turn (below), so one of this session may be written after the read above.
+      // Its call marks the request signed (`markSignedNow`) before it writes, so the mark is checked here,
+      // synchronously and with no await before the write starts (`signingHere`, the same check as before every delete
+      // of a record): an unsigned record never replaces the signed one of this session.
+      if (signed === undefined && this.signingHere(clientRequestId, stored)) throw new SparkSendSignedError();
+      await store.set(namespace, clientRequestId, record);
+    };
+    // The first record of a call binds the request id, so its check and its write are one step. The signed one binds
+    // nothing new (the call was bound before it was created) and waits for no other call of the payment.
+    await (signed ? write() : this.inRecordTurn(`${namespace} ${clientRequestId.toLowerCase()}`, write));
+  }
+
+  /**
+   * Runs `write` after every earlier one of the same `key` (a request id, in any case) has ended: of two calls that
+   * start at once with one request id the second reads the record the first wrote. It holds within this session; another
+   * tab has a session of its own.
+   */
+  private async inRecordTurn(key: string, write: () => Promise<void>): Promise<void> {
+    const turn = (this.recordTurns.get(key) ?? Promise.resolve()).then(write);
+    // A refused or failed write ends its turn as well.
+    const ended = turn.catch(() => undefined);
+    this.recordTurns.set(key, ended);
+    try {
+      await turn;
+    } finally {
+      if (this.recordTurns.get(key) === ended) this.recordTurns.delete(key);
     }
-    await store.set(SPARK_SEND_RECORD_INDEX, namespace.slice(SPARK_SEND_RECORD_INDEX.length + 1), true);
-    // A record marked signed is never replaced or downgraded: read right before the write, after every await of the
-    // caller (another call of the same request id may have signed meanwhile). This call ends as signed instead.
-    const stored = await store.get<SparkSendRecord>(namespace, clientRequestId);
-    if (stored?.signedAt !== undefined) throw new SparkSendSignedError();
-    // The swap of the record under exactly this id, as above; read here, so a call that wrote it meanwhile counts.
-    if (stored && !swapsEqual(stored.request.swap, bound.swap)) throw new SparkSendMismatchError('send');
-    // The read above is no lock: a call of this session that signs meanwhile writes its signed record after it. That
-    // call marks the request signed (`markSignedNow`) before it writes, so the mark is checked here, synchronously and
-    // with no await before the write starts (`signingHere`, the same check as before every delete of a record): an
-    // unsigned record never replaces the signed one of this session.
-    if (signed === undefined && this.signingHere(clientRequestId, stored)) throw new SparkSendSignedError();
-    await store.set(namespace, clientRequestId, record);
   }
 
   /**
@@ -1407,12 +1457,13 @@ export class SparkDeviceSession implements SparkWalletSession {
   /**
    * Whether the open send `row` of another payment pays the swap through DFX `swap`, or none like it. While
    * wallet-api's feature `dfxSwap` is off a row has no field for its swap: then only the device's own record of that
-   * send can say that it pays none, and without one it counts as another payment.
+   * send can say that it pays none, and without one it counts as another payment. An earlier version may have left
+   * several records of one request id in different cases: then every one of them must say so.
    */
   private async paysSwapOf(row: WalletSparkSend, swap: WalletPaymentSwap | undefined): Promise<boolean> {
     if (row.dfxSwap !== undefined || swap) return paysSwap(row, swap);
-    const own = [...(await this.recordIds())].find(([id]) => sameRequestId(row.clientRequestId, id));
-    return own !== undefined && !own[1].request.swap;
+    const own = [...(await this.recordIds())].filter(([id]) => sameRequestId(row.clientRequestId, id));
+    return own.length > 0 && own.every(([, record]) => !record.request.swap);
   }
 
   /** Refuses a send this device signed a package of before (in this session or in its record). */
