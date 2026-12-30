@@ -686,12 +686,12 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   requests are used up; `SparkRequestClosed` then) and goes on with what wallet-api answers: a send of its own for the
   invoice; for the same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go
   through, the send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself
-  while it waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before goes
-  the way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not return,
-  only followed when signed). When the session stops during the wait (also when it is started again, for another key
-  ring or with the same one), it stops waiting and ends `spark-session-not-running`, and nothing is posted, asked or
-  signed for it. The request id matches in any case. A send of another payment starts at once and
-  never waits for a cancelled one.
+  while it waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before
+  goes the way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not
+  return, only followed when signed). When the session stops during the wait (also when it is started again, for
+  another key ring or with the same one), it stops waiting and ends `spark-session-not-running`, and nothing is posted,
+  asked or signed for it. The request id matches in any case. A send of another payment starts at once and never waits
+  for a cancelled one.
 - **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
   followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
   signed, or may have signed, is never refused, only followed.
@@ -1530,10 +1530,11 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   record is removed. A send answered as signed under the posted request id is only followed. Before the signature, an
   answer of a renewal, a read or a confirmation that names another send ends the call with `spark-send-mismatch`
   (`mismatch` `send`), the send unsigned and refused when it is prepared, so no other send is ever confirmed or signed
-  on the user's yes. A send taken up whose first renewal names another send is left as it is, not refused. While a signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read
-  again until the deadline (`pending` then), so the call never ends with an error that says nothing was signed after
-  the signature. The yes is used up by the package it signed: it still covers the FROST shares of that package's
-  refunds, but no second package, no leaf swap and no new yes of the same send.
+  on the user's yes. A send taken up whose first renewal names another send is left as it is, not refused. While a
+  signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read again until the
+  deadline (`pending` then), so the call never ends with an error that says nothing was signed after the signature. The
+  yes is used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second
+  package, no leaf swap and no new yes of the same send.
 - Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
