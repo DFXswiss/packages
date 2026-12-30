@@ -513,9 +513,10 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
 
 /**
  * Why a prepared payment can no longer be sent (`reason` of 410 `PrepareExpired`): `released`, given up by a cancel, by a
- * submit without a signed transaction, or with its imported wallet; `superseded`, a newer prepare of the account ended it;
- * `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, its fee is too low for the network now. A
- * wallet-api can add values: show the refusal's `userMessage` for one this list does not name.
+ * submit without a signed transaction, or with its imported wallet; `superseded`, a newer prepare of the account ended it
+ * (also the oldest one when 20 are open); `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, its
+ * fee rate is below what the network accepts now. An older wallet-api names none, and a newer one can add values: treat
+ * both as the general case and show the refusal's `userMessage`.
  */
 export type WalletPrepareExpiredReason = 'released' | 'superseded' | 'inputsSpent' | 'feeTooLow';
 

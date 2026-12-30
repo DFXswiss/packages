@@ -190,6 +190,21 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     await expect(own.run()).resolves.toMatchObject({ txid: own.prepare.txid });
   });
 
+  it('works with a wallet-api without the check route, before and after its 10 minutes', async () => {
+    const context = setup(by, '2026-11-28T00:10:00.000Z', false);
+    context.bitcoinCheckPrepare.mockRejectedValue(new ApiException(404, 'Cannot POST'));
+    await expect(context.run()).resolves.toMatchObject({ txid: context.prepare.txid });
+
+    const late = setup(by, '2026-11-28T00:10:00.000Z', false);
+    late.bitcoinCheckPrepare.mockRejectedValue(new ApiException(404, 'Cannot POST'));
+    late.bitcoinSubmit.mockRejectedValueOnce(EXPIRED);
+    const error = (await caught(late.run())) as BitcoinSubmitError;
+    expect(error).toMatchObject({ code: 'submit-refused', refusal: { code: 'PrepareExpired', retryable: false } });
+    expect(error.refusal).not.toHaveProperty('reason');
+    expect(late.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(late.bitcoinPrepare).toHaveBeenCalledTimes(1);
+  });
+
   it('says that it was given up when the app did so during the check or the confirmation', async () => {
     const released = refusal(410, 'PrepareExpired', false, 'released');
     for (const asked of ['bitcoinCheckPrepare', 'gate'] as const) {

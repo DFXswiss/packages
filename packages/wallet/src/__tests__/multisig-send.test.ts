@@ -316,6 +316,14 @@ describe('wallet-api is asked before each signer whether the payment can still b
       expect((await pay()).value).toMatchObject({ txid });
       expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
     }
+    // A wallet-api without the route, once its own time limit has passed: no `reason`, and nothing is sent.
+    const { pay, bitcoinCheckPrepare, ultraSubmit, ultraPrepare } = setup();
+    bitcoinCheckPrepare.mockRejectedValue(new ApiException(404, 'Cannot POST'));
+    ultraSubmit.mockRejectedValueOnce(refusal('PrepareExpired', 410));
+    const { error } = await pay();
+    expect(error).toMatchObject({ code: 'submit-refused', refusal: { code: 'PrepareExpired', retryable: false } });
+    expect(ultraSubmit).toHaveBeenCalledTimes(1);
+    expect(ultraPrepare).toHaveBeenCalledTimes(1);
   });
 });
 
