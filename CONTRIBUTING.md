@@ -494,14 +494,14 @@ under "Coverage gate".
 
 ### Reviews
 
-A pull request into `develop` gets Review 1 and then Review 2. What Ready and a merge need of them is defined by A38
+A pull request into `develop` gets Review 1 and then Review 2. Which of them Ready and a merge need, and who decides
+that, is defined by A38
 ([Which reviews Ready and a merge need](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#which-reviews-ready-and-a-merge-need)).
 This section is the one place of this repository on that question; every other text refers to it. Local facts:
 
-- **When the Hub merges:** the organization's merge setting per repository and base decides when the Hub of
-  agent.dfx.swiss takes a pull request out of draft and merges it, also whether Review 2 may follow the merge; it is
-  owed either way. This document does not repeat the value: `agent-platform repo merge-rule list --org <org_id>` and the
-  page `/o/<org>/settings/merge-rules` show it, and only an admin of the organization changes it.
+- **Merge setting:** the value of the organization's merge setting for this repository and a base is read on the page
+  `/o/<org>/settings/merge-rules` of agent.dfx.swiss or with `agent-platform repo merge-rule list --org <org_id>`. No
+  document of this repository repeats it.
 - **Records:** the reviews of this repository are records of the platform, no comments. What counts as one, and whether
   it stays valid at a new head, says only
   [Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
