@@ -1336,10 +1336,10 @@ export class SparkDeviceSession implements SparkWalletSession {
     // is refused here, before anything is posted or its record replaced: wallet-api compares the swap only while its
     // feature `dfxSwap` is on, and its refusal would come after the record of the first payment was gone. wallet-api
     // reads a request id in any case, so a record under the same id in another case counts too.
-    for (const [id, other] of await this.recordIds()) {
-      if (id !== clientRequestId && sameRequestId(id, clientRequestId) && !swapsEqual(other.request.swap, bound.swap)) {
-        throw new SparkSendMismatchError('send');
-      }
+    for (const id of await store.keys(namespace)) {
+      if (id === clientRequestId || !sameRequestId(id, clientRequestId)) continue;
+      const other = await store.get<SparkSendRecord>(namespace, id);
+      if (other && !swapsEqual(other.request.swap, bound.swap)) throw new SparkSendMismatchError('send');
     }
     await store.set(SPARK_SEND_RECORD_INDEX, namespace.slice(SPARK_SEND_RECORD_INDEX.length + 1), true);
     // A record marked signed is never replaced or downgraded: read right before the write, after every await of the
