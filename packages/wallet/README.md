@@ -2458,8 +2458,8 @@ const { rawTransaction, hash, from } = signEvmTransaction(keys, { intent, prepar
   asset list; the file names the state of the list. A token that is not pinned is not signed.
 - **Allowed transactions.** A native transfer (no call data) and ERC-20 `transfer(address,uint256)` of a pinned token.
   The device decodes the call data itself. The list is a constant of the package (`src/evm/evm-calls.ts`); neither a
-  server answer nor a caller adds to it. No function of the package signs an arbitrary hash, message, typed data or
-  call data.
+  server answer nor a caller adds to it. No exported function signs an arbitrary hash, message, typed data or call data
+  with an EVM key; the only message it signs is the DFX login text (`LoginAutoSigner`).
 - **Prepared fields.** Every number is `0x` and lower-case hex digits without leading zeros, `0x0` for zero. Addresses
   are lower case or carry the right EIP-55 checksum. `from` names the sender the nonce was read for. `accessList` is
   absent or empty. Any other field is refused. Every field is read once.
