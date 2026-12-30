@@ -100,6 +100,12 @@ export const DEURO_FRANKENCOIN_CALLS = Object.freeze({
 
 export type DeuroFrankencoinCall = keyof typeof DEURO_FRANKENCOIN_CALLS;
 
+/** Whether an address in EIP-55 spelling is one of the contracts of these calls, tokens and savings alike. */
+export function isDeuroFrankencoinContract(chainId: number, address: EvmAddress): boolean {
+  const contracts = Object.values(DEURO_FRANKENCOIN_CALLS).map(({ contract }) => contract);
+  return chainId === ETHEREUM_CHAIN_ID && contracts.includes(address);
+}
+
 /** The one call of a confirmed step and the confirmed values it must have. */
 export interface ConfirmedContractCall extends CallTarget {
   action: DeuroFrankencoinCall;
