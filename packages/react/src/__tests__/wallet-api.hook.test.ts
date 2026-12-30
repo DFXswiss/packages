@@ -851,6 +851,11 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     const descriptor = { descriptor: 'wsh(sortedmulti(2,a,b,c))' };
     await api.registerUltraDescriptor('BitcoinRegtest', descriptor);
     expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/descriptor$/, 'POST', 'Bearer wallet-session', descriptor);
+    const challenge = { descriptor: 'wsh(sortedmulti(2,a,b,c))' };
+    await api.getUltraDescriptorChallenge('Bitcoin', challenge);
+    expectCall(/\/v1\/wallet\/ultra\/Bitcoin\/descriptor\/challenge$/, 'POST', 'Bearer wallet-session', challenge);
+    await api.deleteUltraDescriptor('Bitcoin', { id: 'u-1' });
+    expectCall(/\/v1\/wallet\/ultra\/Bitcoin\/descriptor\/delete$/, 'POST', 'Bearer wallet-session', { id: 'u-1' });
     await api.getUltraAccount('BitcoinRegtest');
     expectCall(/\/v1\/wallet\/ultra\/BitcoinRegtest\/account$/, 'POST', 'Bearer wallet-session', {});
     await api.getUltraAccount('Bitcoin', { id: 'u-1', historyLimit: 5 });

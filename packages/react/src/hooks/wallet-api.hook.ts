@@ -59,6 +59,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -297,6 +300,16 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraDescriptorRequest,
   ) => Promise<WalletUltraDescriptorResponse>;
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  getUltraDescriptorChallenge: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+  ) => Promise<WalletUltraDescriptorChallenge>;
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  deleteUltraDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+  ) => Promise<void>;
   getUltraAccount: (
     blockchain: WalletBitcoinBlockchain,
     request?: WalletUltraAccountRequest,
@@ -789,6 +802,22 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getUltraDescriptorChallenge = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorChallengeRequest) =>
+      sessionCall<WalletUltraDescriptorChallenge>({
+        url: WalletApiUrl.ultraDescriptorChallenge(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const deleteUltraDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorDeleteRequest) =>
+      sessionCall<void>({ url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getUltraAccount = useCallback(
     (blockchain: WalletBitcoinBlockchain, request: WalletUltraAccountRequest = {}) =>
       sessionCall<WalletUltraAccount>({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }),
@@ -882,6 +911,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,
@@ -958,6 +989,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,
