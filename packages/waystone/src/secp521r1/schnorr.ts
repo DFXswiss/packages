@@ -1,8 +1,7 @@
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/abstract/utils';
 import { p521 } from '@noble/curves/p521';
-import { sha256 } from '@noble/hashes/sha2';
 import { randomBytes } from '@noble/hashes/utils';
-import { concatBytes, utf8ToBytes, wipe } from '../bytes';
+import { concatBytes, wipe } from '../bytes';
 import { WaystoneError } from '../errors';
 import { taggedHash } from '../tagged-hash';
 

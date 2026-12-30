@@ -71,7 +71,6 @@ export interface WayscriptExecution {
 
 const OP_PUSHDATA1 = 0x4c;
 const OP_PUSHDATA4 = 0x4e;
-const OP_1NEGATE = 0x4f;
 const OP_16 = 0x60;
 const OP_IF = 0x63;
 const OP_NOTIF = 0x64;
