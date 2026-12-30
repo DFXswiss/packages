@@ -2207,8 +2207,9 @@ export interface WalletRegistryAsset {
   /** Stable key `<network id>:<symbol>`, e.g. `Bitcoin:BTC`; the `assetId` of the portfolio. */
   id: string;
   /**
-   * Key of the asset this entry is a network form of, stated by the registry, e.g. `BTC` for `Bitcoin:BTC` and
-   * `Spark:BTC`; the `asset` of a {@link WalletPortfolioHolding}. Opaque: never derive it from the symbol or the id.
+   * Key of the asset this entry is a form of, e.g. `BTC` for `Bitcoin:BTC` and `Spark:BTC`: entries with the same key
+   * are the same asset on different networks. Opaque: compare it, never read a meaning from it or from the symbol. It
+   * does not say which holding of the portfolio an entry is in; only `parts` of {@link WalletPortfolioHolding} does.
    */
   asset: string;
   network: string;
@@ -2242,10 +2243,11 @@ export interface WalletAssetRegistry {
 export type WalletSyncState = 'synced' | 'syncing' | 'stale';
 
 /**
- * Where a portfolio asset comes from: `chain` (the wallets synced from the chain) or `fiat` (the EUR and CHF balances
- * of the linked DFX account, while the switches `fiatBalances` and `dfxHistory` are on).
+ * Where a portfolio asset comes from: `chain` (the wallets synced from the chain), `spark` (the account's Spark wallet,
+ * while the family `spark` is on) or `fiat` (the EUR and CHF balances of the linked DFX account, while the switches
+ * `fiatBalances` and `dfxHistory` are on).
  */
-export type WalletPortfolioSource = 'chain' | 'fiat';
+export type WalletPortfolioSource = 'chain' | 'spark' | 'fiat';
 
 /** The portfolio assets of the fiat balances (source `fiat`); their balance is in cents. */
 export type WalletPortfolioFiatAssetId = 'fiat:EUR' | 'fiat:CHF';
@@ -2269,7 +2271,12 @@ export interface WalletPortfolioAsset {
  * part. Coins of test networks are holdings of their own and never add to real money.
  */
 export interface WalletPortfolioHolding {
-  /** `asset` of the asset registry, or `fiat:EUR` / `fiat:CHF` for a fiat balance. */
+  /**
+   * Opaque key of the holding: an asset of the registry, e.g. `BTC` or `test:BTC`; `fiat:EUR` / `fiat:CHF` for a fiat
+   * balance; the `assetId` of its one part where the registry states no asset. It can differ from the registry's
+   * `asset` of a part: `Spark:BTC` (registry `BTC`) is in `test:BTC` while Spark runs on a test network. Never match a
+   * holding by the registry's `asset`; `parts` names its entries.
+   */
   asset: WalletPortfolioFiatAssetId | string;
   /** E.g. `BTC`; `EUR` / `CHF` for a fiat balance. */
   symbol: string;

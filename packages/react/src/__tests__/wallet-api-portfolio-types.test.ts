@@ -14,9 +14,9 @@ describe('wallet-api types of the portfolio by asset through @dfx.swiss/react', 
       testValue: false,
     };
     // One side is zero.
-    const onSpark: WalletPortfolioAsset = { ...onBitcoin, assetId: entry.id, balance: '0', value: 0 };
+    const onSpark: WalletPortfolioAsset = { ...onBitcoin, assetId: entry.id, source: 'spark', balance: '0', value: 0 };
     const holding: WalletPortfolioHolding = {
-      asset: entry.asset,
+      asset: 'BTC',
       symbol: 'BTC',
       name: 'Bitcoin',
       decimals: 8,

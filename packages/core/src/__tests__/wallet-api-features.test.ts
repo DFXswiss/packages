@@ -112,6 +112,7 @@ describe('WalletApi asset registry, portfolio and receipts', () => {
     const onSpark: WalletPortfolioAsset = {
       ...onBitcoin,
       assetId: 'Spark:BTC',
+      source: 'spark',
       balance: null,
       value: null,
       state: 'syncing',
