@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.22...@dfx.swiss/react@2.0.0-beta.23) (2026-12-30)
+
+### Features
+
+- **core,react:** add price, price history and position of every wallet asset ([f2c5225](https://github.com/DFXswiss/packages/commit/f2c5225feead16e58bd1498d3e74382ad0f8dfdd))
+- **core,react:** match the asset price types with the routes of wallet-api ([a590aa1](https://github.com/DFXswiss/packages/commit/a590aa1db278011a42be4f450bc47344cb95eb38))
+
 # [2.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.21...@dfx.swiss/react@2.0.0-beta.22) (2026-12-30)
 
 ### Bug Fixes
