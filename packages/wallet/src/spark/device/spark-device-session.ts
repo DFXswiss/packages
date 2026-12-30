@@ -503,6 +503,11 @@ interface SendCall {
    * one of the payment that made it for a send taken up through `SparkInvoiceSendOpen`. No later answer changes it.
    */
   recordId?: string | null;
+  /**
+   * For a send taken up: whether the stored record is one of its payment. `recordId` is wallet-api's word then, so a
+   * record that does not match stays. Absent for a send made for the call, whose record the call wrote itself.
+   */
+  recordMatches?: (record: SparkSendRecord) => boolean;
   /** The user said yes in this call: from then on a cancel is no longer asked. */
   yes: boolean;
   /** The user cancelled it before their yes: from then on it only closes its send, and a new send of the same payment waits for it. */
@@ -1489,7 +1494,8 @@ export class SparkDeviceSession implements SparkWalletSession {
     try {
       const result = await this.sendBound(early ?? (await this.boundRequest(request)), confirm, options, call, keys);
       // A signed send is followed beyond a stop of the session: the records read now may be those of another wallet.
-      return call.stopped() ? result : await this.settled(result, call.recordId);
+      if (result.final && !call.stopped()) await this.dropRecordOf(call, ended(result.send.id));
+      return result;
     } finally {
       this.sendCalls.delete(call);
       call.end();
@@ -1542,10 +1548,48 @@ export class SparkDeviceSession implements SparkWalletSession {
    * `call` works on the send `sendId`, whose record is the one of the request id `recordId`. Set before the send is made
    * known to the policy of the sign requests (`know`), so a cancel of the call holds back its renewals at once.
    */
-  private worksOn(call: SendCall, sendId: string, recordId: string | null | undefined): void {
+  private worksOn(
+    call: SendCall,
+    sendId: string,
+    recordId: string | null | undefined,
+    recordMatches?: (record: SparkSendRecord) => boolean,
+  ): void {
     call.sendId = sendId;
     // wallet-api answers a request id in lower case; the record is stored as the caller gave it.
     call.recordId = sameRequestId(recordId, call.clientRequestId) ? call.clientRequestId : (recordId ?? null);
+    call.recordMatches = recordMatches;
+  }
+
+  /**
+   * Removes the record of the send `call` works on ({@link SendCall.recordId}) when `due` holds for it and, for a send
+   * taken up, when it is a record of that payment ({@link SendCall.recordMatches}). Answers whether it removed it.
+   */
+  private dropRecordOf(call: SendCall, due: (record: SparkSendRecord) => boolean): Promise<boolean> {
+    const { recordId, recordMatches } = call;
+    return this.dropRecordIf(recordId, (record) => due(record) && (!recordMatches || recordMatches(record)));
+  }
+
+  /**
+   * Whether `record` is one of the payment that made the send `open`, which holds the destination this call checked and
+   * is taken up: compared as a listed send with what was posted ({@link postedAs}). A record that names no destination
+   * the device can read is not; one of a lookup names no invoice, so it is one only for the lookup this call checked.
+   */
+  private recordOfOpen(
+    record: SparkSendRecord,
+    open: WalletSparkSend,
+    destination: SparkDestination,
+    lookupId: string | undefined,
+  ): boolean {
+    const { request } = record;
+    try {
+      const own =
+        lookupId !== undefined && request.lookupId === lookupId
+          ? destination
+          : parseSparkDestination(request.lnurlInvoice?.bolt11 ?? (request.destination as string), this.network);
+      return this.postedAs(open, own, request, request.lookupId);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1647,7 +1691,7 @@ export class SparkDeviceSession implements SparkWalletSession {
     // wiped meanwhile): the call ends cancelled all the same.
     const id = call.recordId;
     if (typeof id === 'string' && !this.sharedRequest(call, id)) {
-      await this.dropRecordIf(id, unsigned).catch(() => false);
+      await this.dropRecordOf(call, unsigned).catch(() => false);
     }
   }
 
@@ -2259,11 +2303,11 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /**
    * A send that ended needs no record on this device any more, unless the record names another send of its request id
-   * as signed (or a call of this session is signing under it): that record stays. `recordId` names the record; a `send`
-   * call gives the one it fixed ({@link SendCall.recordId}).
+   * as signed (or a call of this session is signing under it): that record stays. A `send` call removes the record it
+   * fixed instead ({@link dropRecordOf}).
    */
-  private async settled(result: SparkSendResult, recordId = result.send.clientRequestId): Promise<SparkSendResult> {
-    if (result.final) await this.dropRecordIf(recordId, ended(result.send.id));
+  private async settled(result: SparkSendResult): Promise<SparkSendResult> {
+    if (result.final) await this.dropRecordIf(result.send.clientRequestId, ended(result.send.id));
     return result;
   }
 
@@ -2373,7 +2417,7 @@ export class SparkDeviceSession implements SparkWalletSession {
   private postedAs(
     row: WalletSparkSend,
     destination: SparkDestination,
-    intent: SendIntent,
+    intent: Pick<SendIntent, 'amountSats' | 'amountFiat'>,
     lookupId: string | undefined,
   ): boolean {
     if (row.destination !== destinationText(destination)) return false;
@@ -2454,7 +2498,10 @@ export class SparkDeviceSession implements SparkWalletSession {
             continue;
           }
           // A cancel during the renewal finds the send by `sendId`, so no leaf renewal of it is signed.
-          this.worksOn(call, open.id, open.clientRequestId);
+          // The request id is only wallet-api's word: the record it names is removed only when it is of this payment.
+          this.worksOn(call, open.id, open.clientRequestId, (record) =>
+            this.recordOfOpen(record, open, destination, lookupId),
+          );
           // Taken up by a call that is not cancelled: an earlier cancel of the send no longer holds back its signatures.
           this.cancelledSends.delete(open.id);
           this.know(open.id);

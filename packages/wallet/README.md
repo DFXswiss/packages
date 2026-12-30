@@ -632,7 +632,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
   it as `user-declined` as soon as it is `prepared`. Only the record of the send it closed is removed, as for a declined
   send: the record of its request id, which for a send taken up through `SparkInvoiceSendOpen` is the record of the
   payment that made it (a record marked signed always stays, and so does the record while another call of the same
-  request id goes on with it), so a send that stays open is listed decline-only.
+  request id goes on with it), so a send that stays open is listed decline-only. For a send taken up, the record
+  wallet-api names is removed only when the device finds in it the payment of that send (its destination and amount, or
+  the lookup this call checked); otherwise it stays.
   The call ends with
   `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except as the races below
   name: a read that fails other than with a lost answer ends with that error, a preparation that runs out with
@@ -665,8 +667,9 @@ until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx
     sent is neither withdrawn nor sent again. The record stays, and the next session lists the send as open (take it
     up or decline it) only when no refusal reached wallet-api;
   - wallet-api answers the send as signed (for example signed by an earlier call of its request id), also a `prepared`
-    send with a signature the user cancels while asked: it is never refused or unbound, only followed, its records
-    stay, and the call answers its result;
+    send with a signature the user cancels while asked: it is never refused or unbound, only followed, and the call
+    answers its result; the cancel itself removes no record of it, and the ordinary cleanup at its final result still
+    applies in the same session;
   - a renewal of the send on its way when the user cancels: after a lost answer the send is read again and refused
     only once it is read as `prepared`; after any other refusal it is closed as it was read.
 - **A new `send` while the cancelled one is closing** never takes the cancelled send over. Only a send of the same
@@ -1523,7 +1526,8 @@ does not take that answer's word for it: it reads the scanned text itself and pa
 - Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
-  wallet-api lists. After that week a signed send that wallet-api still lists unsigned is decline-only without the
+  wallet-api lists. A `send` that ends after its session stopped, or that took up a send whose named record is not of
+  that payment, leaves the record to the cleanup of `sends()`. After that week a signed send that wallet-api still lists unsigned is decline-only without the
   `deviceSigned` warning (its invoice has long run out). `forgetSparkSendRecords(store)` removes the records of every
   wallet on the device (an index `spark-send-records` names the wallets); the app calls it at the sign-out and when
   the user switches to another passkey on the device, not at the idle lock, after which the same wallet resumes.

@@ -83,6 +83,11 @@ const FETCHED = {
   amountSats: SATS,
 };
 const invoiceOpen = (sendId: string) => Object.assign(apiError('SparkInvoiceSendOpen', 409), { sendId });
+/** The unsigned record of the payment that made the send of {@link SEND_1}. */
+const RECORD_1 = {
+  request: { destination: RECEIVER.address, scanned: RECEIVER.address, amountSats: requested().amountSats },
+  storedAt: 1,
+};
 
 /** An honest renewal of a leaf (Breez SDK Spark 0.28.3, `fixtures/spark-renewal-vectors.json`): its leaf and jobs. */
 const RENEWAL = fixture.vectors.filter((vector) => vector.kind === 'refund')[0];
@@ -229,7 +234,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       '%s whose read names the request id of another payment: only the record of its own payment goes',
       async (_label, cancels, status) => {
         const h = await start();
-        const another = { request: { destination: SEND_2.id }, storedAt: 1 };
+        const another = { request: { destination: lnurlInvoice() }, storedAt: 1 };
         await h.records.set(h.namespace, SEND_2.clientRequestId, another);
         h.api.sparkCreateSend.mockResolvedValueOnce(requested());
         h.api.sparkSend.mockResolvedValue(requested());
@@ -1578,7 +1583,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
     it('of the same destination removes the record of the send it took up when it closes it, not its own', async () => {
       const h = await start();
       // The send another payment of this device made for the same invoice, with its record.
-      await h.records.set(h.namespace, SEND_1.clientRequestId, { request: { destination: SEND_1.id }, storedAt: 1 });
+      await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
       h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
       h.api.sparkSend.mockResolvedValue(requested());
       const { cancel, ended } = startSend(h, requested(SEND_2));
@@ -1597,7 +1602,7 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
 
     it('of the same destination removes no record when the send it took up names no request id, whatever a later read names', async () => {
       const h = await start();
-      await h.records.set(h.namespace, SEND_1.clientRequestId, { request: { destination: SEND_1.id }, storedAt: 1 });
+      await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
       h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
       h.api.sparkSend.mockResolvedValue({ ...requested(), clientRequestId: null });
       const { cancel, ended } = startSend(h, requested(SEND_2));
@@ -1611,6 +1616,70 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h, SEND_1.clientRequestId)).toBeDefined();
       expect(await record(h, SEND_2.clientRequestId)).toBeDefined();
     });
+
+    it.each([
+      ['closes it after a cancel', true, 'prepared'],
+      ['ends as it failed', false, 'failed'],
+    ])(
+      'of the same destination keeps the record of another payment the first read of the send it took up named (%s)',
+      async (_label, cancels, status) => {
+        const h = await start();
+        const another = { request: { destination: lnurlInvoice(), scanned: lnurlInvoice() }, storedAt: 1 };
+        await h.records.set(h.namespace, SEND_1.clientRequestId, RECORD_1);
+        await h.records.set(h.namespace, SEND_2.clientRequestId, another);
+        h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+        h.api.sparkSend.mockResolvedValueOnce({ ...requested(), clientRequestId: SEND_2.clientRequestId });
+        h.api.sparkSend.mockResolvedValue(requested());
+        const third = { id: 's-3', clientRequestId: '0193002d-0000-7000-8000-0000000000a3' };
+        const { cancel, ended } = startSend(h, requested(third));
+        await flush();
+        cancel.now = cancels;
+        h.api.sparkSend.mockResolvedValue({ ...prepared(), status });
+        await tick();
+
+        if (cancels) expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+        else expect(ended.result).toMatchObject({ outcome: 'failed' });
+        expect(h.api.sparkRefuseSend.mock.calls.map(([id]) => id)).toEqual(cancels ? [SEND_1.id] : []);
+        expect(await record(h, SEND_2.clientRequestId)).toEqual(another);
+        expectNothingSigned(h);
+      },
+    );
+
+    const ADDRESS = { destination: RECEIVER.address, scanned: RECEIVER.address, amountSats: 1005 };
+    const LOOKUP = { lookupId: LOOKUP_ID, scanned: LINK };
+    const INVOICE = { destination: lnurlInvoice() };
+    const OF_LOOKUP = { ...INVOICE, lnurl: { lookupId: LOOKUP_ID } };
+    it.each<[string, Partial<SparkSendRequest>, object, object, boolean]>([
+      ['its address, written otherwise', ADDRESS, {}, { ...ADDRESS, destination: ` ${RECEIVER.address} ` }, true],
+      ['another amount to its address', ADDRESS, {}, { ...ADDRESS, amountSats: 1006 }, false],
+      ['its invoice, fetched by the device', { lnurlInvoice: FETCHED }, INVOICE, { lnurlInvoice: FETCHED }, true],
+      ['the lookup this call checked', LOOKUP, OF_LOOKUP, LOOKUP, true],
+      ['another lookup', LOOKUP, OF_LOOKUP, { ...LOOKUP, lookupId: 'another-lookup' }, false],
+      ['a lookup this call did not check', { lnurlInvoice: FETCHED }, OF_LOOKUP, LOOKUP, false],
+    ])(
+      'of the same destination closes the send it took up, whose named record holds %s: that record goes only when it is of that payment',
+      async (_label, request, change, stored, goes) => {
+        const h = await start({ lnurlDirectCheck: { get: jest.fn() } });
+        h.api.lnurlLookup.mockResolvedValue(lnurlLookup());
+        await h.records.set(h.namespace, SEND_1.clientRequestId, { request: stored, storedAt: 1 });
+        h.api.sparkCreateSend.mockRejectedValueOnce(invoiceOpen(SEND_1.id));
+        h.api.sparkSend.mockResolvedValue({ ...requested(), ...change });
+        const cancel = { now: false };
+        const ended: { error?: unknown } = {};
+        void h.session
+          .send({ ...request, clientRequestId: SEND_2.clientRequestId }, unanswered(), { cancelled: () => cancel.now })
+          .catch((error: unknown) => Object.assign(ended, { error }));
+        await flush();
+        cancel.now = true;
+        h.api.sparkSend.mockResolvedValue({ ...prepared(), ...change });
+        await tick();
+
+        expect(ended.error).toMatchObject({ code: 'spark-send-cancelled', sendId: SEND_1.id });
+        expect(h.api.sparkRefuseSend).toHaveBeenCalledWith(SEND_1.id, { code: 'user-declined' }, 'tok');
+        expect((await record(h, SEND_1.clientRequestId)) === undefined).toBe(goes);
+        expectNothingSigned(h);
+      },
+    );
 
     it('of the same request id waits for a refusal on its way, then answers the closed send', async () => {
       const h = await start();
