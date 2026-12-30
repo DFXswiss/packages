@@ -831,12 +831,6 @@ export class SparkDeviceSession implements SparkWalletSession {
   private readonly tooLarge = new Map<string, true>();
   /** The `send` calls that run, each from the moment its request id is fixed. */
   private readonly sendCalls = new Set<SendCall>();
-  /**
-   * Request ids, exactly as stored, whose record a `send` call of this session wrote and no call of it (in any case)
-   * has posted yet: a cancel before the create removes those records, and only those, also when the call that wrote
-   * one was cancelled first. Kept while a call of the request id runs.
-   */
-  private readonly unpostedRecords = new Set<string>();
 
   /** The Spark network of this session, checked against the environment of the build. */
   readonly network: SparkNetwork;
@@ -1479,26 +1473,8 @@ export class SparkDeviceSession implements SparkWalletSession {
       );
     } finally {
       this.sendCalls.delete(call);
-      if (![...this.sendCalls].some((other) => sameRequestId(other.clientRequestId, call.clientRequestId))) {
-        this.forgetUnposted(call.clientRequestId);
-      }
       call.end();
     }
-  }
-
-  /**
-   * Forgets the request ids of `unpostedRecords` that name the payment of `id` (in any case) and answers them, exactly
-   * as stored.
-   */
-  private forgetUnposted(id: string): string[] {
-    const written = [...this.unpostedRecords].filter((stored) => sameRequestId(stored, id));
-    for (const stored of written) this.unpostedRecords.delete(stored);
-    return written;
-  }
-
-  /** Removes the unsigned records calls of this session wrote for the payment of `id` and no call of it posted. */
-  private async dropUnposted(id: string): Promise<void> {
-    for (const written of this.forgetUnposted(id)) await this.dropRecordIf(written, unsigned);
   }
 
   private sendCall(cancelled: () => boolean, generation: number): SendCall {
@@ -1606,8 +1582,6 @@ export class SparkDeviceSession implements SparkWalletSession {
     }
     if (this.keys === keys && this.generation === call.generation && !this.sharedRequest(call, call.clientRequestId)) {
       await this.dropRecordIf(call.clientRequestId, unsigned);
-      // Records cancelled calls of this payment wrote under another case and never posted.
-      await this.dropUnposted(call.clientRequestId);
     }
     throw error instanceof SparkSendCancelledError ? error : new SparkSendCancelledError(undefined, error);
   }
@@ -1641,11 +1615,7 @@ export class SparkDeviceSession implements SparkWalletSession {
       }
     }
     if (gone()) return;
-    if (!this.sharedRequest(call, call.clientRequestId)) {
-      await this.dropRecordIf(call.clientRequestId, unsigned);
-      // Records cancelled calls of this payment wrote under another case and never posted.
-      await this.dropUnposted(call.clientRequestId);
-    }
+    if (!this.sharedRequest(call, call.clientRequestId)) await this.dropRecordIf(call.clientRequestId, unsigned);
     // A send taken up through `SparkInvoiceSendOpen` carries the request id of the payment that made it (the row was
     // checked to be this send): its unsigned record goes too, so it is listed decline-only like the call's own, unless
     // another call goes on under that request id.
@@ -1700,7 +1670,6 @@ export class SparkDeviceSession implements SparkWalletSession {
 
     // What the user started is kept on this device, so a send taken up again is bound to it, not to wallet-api's row.
     const fresh = await this.keepRecord(intent.clientRequestId, request);
-    if (fresh) this.unpostedRecords.add(intent.clientRequestId);
     // The same request id in any case (wallet-api answers it in lower case, a caller may give it in upper case).
     const sameRequest = (other: SendCall) => sameRequestId(other.clientRequestId, intent.clientRequestId);
     // A call of the same request id cancelled meanwhile closes its send first.
@@ -1708,16 +1677,14 @@ export class SparkDeviceSession implements SparkWalletSession {
     this.requireSameRun(keys, call.generation);
     progress('creating');
     // Cancelled while the record was written or a close was waited for, or on the progress just reported: nothing is
-    // created, and the record a call of this session wrote goes, also when that call was cancelled first (one stored
-    // before every call of it stays, and so does one another call of the same request id goes on with).
+    // created, and the record goes only when this call wrote it and no call of the same request id that is not cancelled
+    // goes on; any other unsigned record is left to the cleanup of `sends()` after `SPARK_SEND_RECORD_KEEP_MS`.
     if (call.cancelled()) {
-      // The records calls of this session wrote, under the exact ids they wrote them with.
-      if (!this.sharedRequest(call, intent.clientRequestId)) await this.dropUnposted(intent.clientRequestId);
+      if (fresh && !this.sharedRequest(call, intent.clientRequestId)) {
+        await this.dropRecordIf(intent.clientRequestId, unsigned);
+      }
       throw new SparkSendCancelledError();
     }
-    // Posted from now on: the record of this exact id may name a send wallet-api stored. Records other calls wrote under
-    // another case of it stay unposted, and go when this call is cancelled too.
-    this.unpostedRecords.delete(intent.clientRequestId);
     const lookupId = lookup && request.lookupId;
     const posted = (send: WalletSparkSend) => this.postedAs(send, destination, intent, lookupId);
     let row: WalletSparkSend;

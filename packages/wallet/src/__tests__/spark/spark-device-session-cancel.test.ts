@@ -1704,135 +1704,22 @@ describe.each(RINGS)('with %s', (_session, keysOf) => {
       expect(await record(h)).toBeUndefined();
     });
 
-    it('of the same request id removes the record when the call that wrote it is cancelled first and the other one afterwards, both before the create', async () => {
+    it('creates nothing and keeps a record stored before the call when it is cancelled before the create', async () => {
       const h = await start();
-      // The second call is held while it writes its record, so the first one writes it.
-      const held = deferred<void>();
-      const set = h.records.set.bind(h.records);
-      jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
-        await held.promise;
-        return set(...args);
-      }) as never);
-      // Each call is cancelled on its own progress `creating`.
-      const cancelOn = (cancel: { now: boolean }) => ({
-        onProgress: ({ stage }: { stage: string }) => {
-          if (stage === 'creating') cancel.now = true;
-        },
-      });
-      const secondCancel = { now: false };
-      const second = startSend(h, requested(), unanswered(), cancelOn(secondCancel), secondCancel);
-      await flush();
-      const firstCancel = { now: false };
-      const first = startSend(h, requested(), unanswered(), cancelOn(firstCancel), firstCancel);
-      await flush();
-      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-      // The second call still runs: the record stays for it.
-      expect(await record(h)).toBeDefined();
-
-      held.resolve();
-      await flush();
-      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-      expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      expect(await record(h)).toBeUndefined();
-    });
-
-    it('of the same request id in two cases removes only the record a call wrote, not one stored before, when both are cancelled before the create', async () => {
-      const h = await start();
-      // Stored before every current call, under the request id in lower case.
       const before = { request: { destination: SEND_1.destination }, storedAt: 1 };
       await h.records.set(h.namespace, SEND_1.clientRequestId, before);
-      const upper = SEND_1.clientRequestId.toUpperCase();
-      // The second call (lower case) is held while it writes, so the first one (upper case) writes its record first.
-      const held = deferred<void>();
-      const set = h.records.set.bind(h.records);
-      jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
-        await held.promise;
-        return set(...args);
-      }) as never);
-      const cancelOn = (cancel: { now: boolean }) => ({
-        onProgress: ({ stage }: { stage: string }) => {
-          if (stage === 'creating') cancel.now = true;
-        },
-      });
-      const secondCancel = { now: false };
-      const second = startSend(h, requested(), unanswered(), cancelOn(secondCancel), secondCancel);
+      const cancel = { now: false };
+      const onProgress = ({ stage }: { stage: string }) => {
+        if (stage === 'creating') cancel.now = true;
+      };
+      const { ended } = startSend(h, requested(), unanswered(), { onProgress }, cancel);
       await flush();
-      const firstCancel = { now: false };
-      const first = startSend(
-        h,
-        { ...requested(), clientRequestId: upper },
-        unanswered(),
-        cancelOn(firstCancel),
-        firstCancel,
-      );
-      await flush();
-      expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-      expect(await record(h, upper)).toBeDefined();
 
-      held.resolve();
-      await flush();
-      expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
+      expect(ended.error).toBeInstanceOf(SparkSendCancelledError);
       expect(h.api.sparkCreateSend).not.toHaveBeenCalled();
-      // The record the first call wrote goes; the one stored before every current call stays.
-      expect(await record(h, upper)).toBeUndefined();
+      // The call did not write this record: it is left to the cleanup of `sends()`.
       expect(await record(h)).toBeDefined();
     });
-
-    it.each(['its create fails', 'its send is refused'])(
-      'of the same request id in two cases removes the record a call cancelled before the create wrote when the other call posts and is cancelled and %s',
-      async (ending) => {
-        const h = await start();
-        const upper = SEND_1.clientRequestId.toUpperCase();
-        const created = deferred<WalletSparkSend>();
-        h.api.sparkCreateSend.mockReturnValueOnce(created.promise);
-        h.api.sparkSend.mockResolvedValue(requested());
-        // The second call (lower case) is held while it writes, so the first one (upper case) writes its record first.
-        const held = deferred<void>();
-        const set = h.records.set.bind(h.records);
-        jest.spyOn(h.records, 'set').mockImplementationOnce((async (...args: Parameters<typeof set>) => {
-          await held.promise;
-          return set(...args);
-        }) as never);
-        const second = startSend(h, requested());
-        await flush();
-        const firstCancel = { now: false };
-        const onProgress = ({ stage }: { stage: string }) => {
-          if (stage === 'creating') firstCancel.now = true;
-        };
-        const first = startSend(
-          h,
-          { ...requested(), clientRequestId: upper },
-          unanswered(),
-          { onProgress },
-          firstCancel,
-        );
-        await flush();
-        expect(first.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-        // The second call still runs: the record the first one wrote stays for it.
-        expect(await record(h, upper)).toBeDefined();
-
-        // The second call writes its own record, posts and is cancelled during the create.
-        held.resolve();
-        await flush();
-        expect(h.api.sparkCreateSend).toHaveBeenCalledTimes(1);
-        second.cancel.now = true;
-        if (ending === 'its create fails') {
-          created.reject(apiError('SparkInvalidRequest', 400));
-          await flush();
-        } else {
-          created.resolve(requested());
-          await tick();
-          h.api.sparkSend.mockResolvedValue(prepared());
-          await tick();
-          expect(h.api.sparkRefuseSend).toHaveBeenCalledTimes(1);
-        }
-
-        expect(second.ended.error).toMatchObject({ code: 'spark-send-cancelled' });
-        expect(await record(h)).toBeUndefined();
-        expect(await record(h, upper)).toBeUndefined();
-        expectNothingSigned(h);
-      },
-    );
 
     it('of the same request id cancelled while it waits after a create answered as signed follows that send and keeps its binding', async () => {
       const h = await start();
