@@ -6,20 +6,25 @@ import type {
 } from '@dfx.swiss/core';
 import {
   checkP2mrInput,
-  P2MR_SPEC,
+  loadShrincs,
   serializeRawTx,
+  WAYSTONE_REGTEST_HASH_TYPE,
   WAYSTONE_UNSUPPORTED,
+  wayscriptPublicKeyOf,
   waystoneRegtestSpend,
+  type Shrincs,
   type WaystoneRegtestSpend,
   type WaystoneUnsupported,
 } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
-import { bytesToHex, wipeBytes } from '../util/bytes';
+import { bytesToHex, concatBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
 /**
- * The regtest-only Waystone/P2MR experiment of the passkey wallet (wallet-api switch `waystoneRegtest`).
+ * The regtest-only Waystone experiment of the passkey wallet (wallet-api switch `waystoneRegtest`): one P2MR spend by the
+ * published BIP drafts with Wayscript key type 0x01 (secp256k1 alone). The wallet's own key is never of that type
+ * (`WaystoneTripleWallet`). The drafts are not active on Bitcoin.
  *
  * The device makes a disposable secp256k1 key from the CSPRNG for one run. It is never derived from the wallet seed,
  * never stored and never sent; it is zeroed when the run ends. wallet-api builds the P2MR output of a two-leaf tree over
@@ -70,6 +75,8 @@ export interface WaystoneRegtestReport {
 }
 
 const SPENT_LEAF = 0;
+/** The Wayscript key type of the disposable key: secp256k1 alone. */
+const KEY_TYPE = 0x01;
 
 /** The fields of a prepare answer the device signs on; a malformed answer throws. */
 function projection(value: WalletWaystonePrepare): string {
@@ -105,7 +112,7 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
     network: 'regtest',
     blockchain: 'BitcoinRegtest',
     broadcast: false,
-    sources: { bip360: { version: P2MR_SPEC.version, commit: P2MR_SPEC.commit } },
+    sources: {},
     output: {
       merkleRoot: bytesToHex(expected.tree.merkleRoot),
       scriptPubKey: bytesToHex(expected.scriptPubKey),
@@ -125,7 +132,7 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
         scriptPubKey: bytesToHex(prevout.script),
       })),
       leafIndex: SPENT_LEAF,
-      hashType: 0,
+      hashType: WAYSTONE_REGTEST_HASH_TYPE,
       sigHash: bytesToHex(expected.sigHash),
     },
     unsupported: [],
@@ -158,9 +165,16 @@ export class WaystoneRegtestExperiment {
   async run(): Promise<WaystoneRegtestReport> {
     const { api, env, regtestEnvs } = this.deps;
     if (!isRegtestAllowed(env, regtestEnvs)) throw new WalletError('waystone-regtest-unavailable');
+    let shrincs: Shrincs;
+    try {
+      // The check of a witness covers every key type of the drafts, so it takes the SHRINCS module for this one too.
+      shrincs = await loadShrincs();
+    } catch (cause) {
+      throw new WalletError('waystone-request-failed', undefined, { cause });
+    }
     const privateKey = (this.deps.randomPrivateKey ?? schnorr.utils.randomPrivateKey)();
     try {
-      const publicKey = schnorr.getPublicKey(privateKey);
+      const publicKey = wayscriptPublicKeyOf(KEY_TYPE, { secp256k1: privateKey });
       const expected = waystoneRegtestSpend(publicKey);
       const prepared = await api.waystoneRegtestPrepare({ publicKey: bytesToHex(publicKey) }).catch((error) => {
         throw apiError(error);
@@ -168,7 +182,8 @@ export class WaystoneRegtestExperiment {
       if (!sameAnswer(prepared, expected)) throw new WalletError('waystone-prepare-mismatch');
 
       const leaf = expected.tree.leaves[SPENT_LEAF];
-      const signature = schnorr.sign(expected.sigHash, privateKey);
+      const hashType = Uint8Array.of(WAYSTONE_REGTEST_HASH_TYPE);
+      const signature = concatBytes(schnorr.sign(expected.sigHash, privateKey), hashType);
       const tampered = signature.slice();
       tampered[0] ^= 0x01;
       const witnessOf = (sig: Uint8Array) => [sig, leaf.script, leaf.controlBlock];
@@ -178,6 +193,7 @@ export class WaystoneRegtestExperiment {
             { ...expected.tx, inputs: [{ ...expected.tx.inputs[0], witness: witnessOf(sig) }] },
             0,
             expected.prevouts,
+            shrincs,
           ),
         );
       const walletApiCheck = async (sig: Uint8Array) =>

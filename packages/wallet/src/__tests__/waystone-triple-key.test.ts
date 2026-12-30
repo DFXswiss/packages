@@ -1,12 +1,10 @@
-import { loadShrincs, p521DemoPublicKey } from '@dfx.swiss/waystone';
-import { schnorr } from '@noble/curves/secp256k1';
-import { KeyRing, withPrivateKey, withWaystoneSharedKey, withWaystoneTripleSecrets } from '../derivation/keyring';
+import { loadShrincs, secp521r1SecretKeyFromScalar, waystoneTriplePublicKey } from '@dfx.swiss/waystone';
+import { KeyRing, withPrivateKey, withWaystoneTripleSecrets } from '../derivation/keyring';
 import { seedFromMnemonic } from '../derivation/v1';
 import { WAYSTONE_TRIPLE_V2, waystoneTripleSecretsV2 } from '../derivation/waystone-triple-key';
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import fixture from './fixtures/waystone-triple-v2.json';
-import v1 from './fixtures/waystone-shared-v1.json';
 
 describe('WAYSTONE_TRIPLE_V2', () => {
   it('pins the frozen constants', () => {
@@ -21,11 +19,6 @@ describe('WAYSTONE_TRIPLE_V2', () => {
     expect(Object.isFrozen(WAYSTONE_TRIPLE_V2.hkdfInfo) && Object.isFrozen(WAYSTONE_TRIPLE_V2.hkdfBytes)).toBe(true);
   });
 
-  it('leaves version 1 as it is: its vectors and constants are unchanged beside version 2', () => {
-    expect(v1.version).toBe('waystone-shared/v1');
-    expect(v1.hkdfSalt).not.toBe(WAYSTONE_TRIPLE_V2.hkdfSalt);
-  });
-
   it.each(fixture.vectors)('matches the independently computed vector of "$mnemonic"', async (vector) => {
     const seed = seedFromMnemonic(vector.mnemonic);
     expect(bytesToHex(seed)).toBe(vector.seed);
@@ -36,11 +29,10 @@ describe('WAYSTONE_TRIPLE_V2', () => {
     const shrincs = await loadShrincs();
     const shrincsKeys = shrincs.keygen(secrets.shrincsSeed);
     expect(bytesToHex(shrincsKeys.secretKey)).toBe(vector.shrincsSecretKey);
-    const publicKey =
-      bytesToHex(schnorr.getPublicKey(secrets.secp256k1SecretKey)) +
-      bytesToHex(p521DemoPublicKey(secrets.secp521r1SecretKey)) +
-      bytesToHex(shrincsKeys.publicKey);
-    expect(publicKey).toBe(vector.publicKey);
+    // The derived scalar in the secret key encoding of the draft.
+    const secp521r1SecretKey = secp521r1SecretKeyFromScalar(secrets.secp521r1SecretKey);
+    const publicKey = waystoneTriplePublicKey({ ...secrets, secp521r1SecretKey }, shrincsKeys.publicKey);
+    expect(bytesToHex(publicKey)).toBe(vector.publicKey);
   });
 
   it('refuses anything but a 64-byte seed', () => {
@@ -89,19 +81,17 @@ describe('withWaystoneTripleSecrets', () => {
     expect(() => withWaystoneTripleSecrets(keys, () => 1)).toThrow(expect.objectContaining({ code: 'keyring-wiped' }));
   });
 
-  it('is independent of version 1 and of every key of the ring', () => {
+  it('is independent of every key of the ring', () => {
     const keys = ring();
     const own = withWaystoneTripleSecrets(keys, (s) =>
       [s.secp256k1SecretKey, s.secp521r1SecretKey, s.shrincsSeed].map(bytesToHex),
     );
-    const v1Key = withWaystoneSharedKey(keys, bytesToHex);
     const ringKeys = [
       withPrivateKey(keys, { family: 'bitcoin', chain: 0, index: 0 }, bytesToHex),
       withPrivateKey(keys, { family: 'evm', index: 0 }, bytesToHex),
       withPrivateKey(keys, { family: 'spark' }, bytesToHex),
     ];
-    expect(new Set([...own, v1Key, ...ringKeys]).size).toBe(own.length + 1 + ringKeys.length);
-    for (const key of own)
-      for (const other of [v1Key, ...ringKeys]) expect(other.includes(key.slice(0, 32))).toBe(false);
+    expect(new Set([...own, ...ringKeys]).size).toBe(own.length + ringKeys.length);
+    for (const key of own) for (const other of ringKeys) expect(other.includes(key.slice(0, 32))).toBe(false);
   });
 });

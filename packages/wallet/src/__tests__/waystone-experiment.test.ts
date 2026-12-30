@@ -4,22 +4,23 @@ import type {
   WalletWaystoneVerify,
   WalletWaystoneVerifyRequest,
 } from '@dfx.swiss/core';
-import { waystoneRegtestSpend } from '@dfx.swiss/waystone';
+import * as waystone from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
 import { WAYSTONE_UNSUPPORTED, WaystoneRegtestExperiment, type WaystoneRegtestApi, type WalletEnv } from '../index';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
-// The known-answer vector of @dfx.swiss/waystone (computed with the BIP-340 and BIP-360 reference implementations).
+// The known-answer vector of @dfx.swiss/waystone (computed by its Python generator from the Waystone drafts).
 import kat from '../../../waystone/src/__tests__/fixtures/waystone-regtest-kat.json';
 
-// The answer wallet-api gives for the key of the known-answer vector, written from the vector of the reference
-// implementations, not from the package's own code.
+// The answer wallet-api gives for the key of the known-answer vector, written from that vector, not from the
+// package's own code.
 function katAnswer(): WalletWaystonePrepare {
   return {
     network: 'regtest',
     blockchain: 'BitcoinRegtest',
     broadcast: false,
-    sources: { bip360: { version: '0.13.0', commit: '01b72c1d9261c9c8fef2708387824180c217ee4f' } },
+    rulesVersion: 3,
+    sources: { wayscript: { commit: '411ae09456b249a0410ce0a06d2600cd4137f228' } },
     output: { merkleRoot: kat.merkleRoot, scriptPubKey: kat.scriptPubKey, address: kat.address },
     leaves: kat.leaves.map((leaf) => ({ ...leaf })),
     spend: {
@@ -27,11 +28,17 @@ function katAnswer(): WalletWaystonePrepare {
       inputIndex: 0,
       prevouts: [{ amountSats: 100000, scriptPubKey: kat.scriptPubKey }],
       leafIndex: 0,
-      hashType: 0,
+      hashType: 1,
       sigHash: kat.sigHash,
     },
-    unsupported: [{ part: 'waystoneLeafType', reason: 'server text, not compared' }],
+    unsupported: [{ part: 'generalScripts', reason: 'server text, not compared' }],
   };
+}
+
+/** BIP 340 on the x-only key inside the public key, by noble alone; the last byte of the signature is SIGHASH_ALL. */
+function verifies(signature: Uint8Array): boolean {
+  const [body, publicKey] = [signature.subarray(0, 64), hexToBytes(kat.publicKey)];
+  return signature[64] === 1 && schnorr.verify(body, hexToBytes(kat.sigHash), publicKey.subarray(1));
 }
 
 function mockApi(
@@ -44,9 +51,9 @@ function mockApi(
       verify ??
         (async (request: WalletWaystoneVerifyRequest) => {
           const signature = hexToBytes(request.witness[0]);
-          return schnorr.verify(signature, hexToBytes(kat.sigHash), hexToBytes(kat.publicKey))
-            ? { valid: true, leafVersion: 192, merkleRoot: kat.merkleRoot }
-            : { valid: false, error: 'invalid-signature', leafVersion: 192, merkleRoot: kat.merkleRoot };
+          return verifies(signature)
+            ? { valid: true, leafVersion: 194, merkleRoot: kat.merkleRoot }
+            : { valid: false, error: 'invalid-signature', leafVersion: 194, merkleRoot: kat.merkleRoot };
         }),
     ),
   };
@@ -65,7 +72,7 @@ async function runError(experiment: WaystoneRegtestExperiment): Promise<WalletEr
 
 describe('WaystoneRegtestExperiment', () => {
   it('signs only what it computed itself, checks both witnesses on the device and at wallet-api, and wipes the key', async () => {
-    const privateKey = hexToBytes(kat.privateKey);
+    const privateKey = hexToBytes(kat.secretKey);
     const api = mockApi(async () => katAnswer());
     const report = await new WaystoneRegtestExperiment({
       api,
@@ -94,9 +101,8 @@ describe('WaystoneRegtestExperiment', () => {
     });
     expect(report.unsupported).toBe(WAYSTONE_UNSUPPORTED);
     expect(report.witness.slice(1)).toEqual([kat.leaves[0].script, kat.leaves[0].controlBlock]);
-    expect(schnorr.verify(hexToBytes(report.witness[0]), hexToBytes(kat.sigHash), hexToBytes(kat.publicKey))).toBe(
-      true,
-    );
+    expect(report.witness[0]).toHaveLength(65 * 2);
+    expect(verifies(hexToBytes(report.witness[0]))).toBe(true);
 
     const [good, tampered] = api.waystoneRegtestVerify.mock.calls.map(([request]) => request);
     expect(good).toEqual({
@@ -109,8 +115,8 @@ describe('WaystoneRegtestExperiment', () => {
     expect(tampered.witness.slice(1)).toEqual(good.witness.slice(1));
     // The disposable key is zeroed when the run ends; it never left the device.
     expect(privateKey.every((byte) => byte === 0)).toBe(true);
-    expect(JSON.stringify(api.waystoneRegtestPrepare.mock.calls)).not.toContain(kat.privateKey);
-    expect(JSON.stringify(api.waystoneRegtestVerify.mock.calls)).not.toContain(kat.privateKey);
+    expect(JSON.stringify(api.waystoneRegtestPrepare.mock.calls)).not.toContain(kat.secretKey);
+    expect(JSON.stringify(api.waystoneRegtestVerify.mock.calls)).not.toContain(kat.secretKey);
   });
 
   it('makes a fresh key from the CSPRNG for every run', async () => {
@@ -118,7 +124,7 @@ describe('WaystoneRegtestExperiment', () => {
     const api = mockApi(
       async ({ publicKey }) => {
         keys.push(publicKey);
-        const spend = waystoneRegtestSpend(hexToBytes(publicKey));
+        const spend = waystone.waystoneRegtestSpend(hexToBytes(publicKey));
         return {
           ...katAnswer(),
           output: {
@@ -143,6 +149,7 @@ describe('WaystoneRegtestExperiment', () => {
     expect((await runError(experiment)).code).toBe('waystone-prepare-mismatch');
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe(keys[1]);
+    for (const key of keys) expect(key).toMatch(/^01[0-9a-f]{64}$/);
     expect(api.waystoneRegtestVerify).not.toHaveBeenCalled();
   });
 
@@ -158,7 +165,7 @@ describe('WaystoneRegtestExperiment', () => {
         api,
         env,
         regtestEnvs,
-        randomPrivateKey: () => hexToBytes(kat.privateKey),
+        randomPrivateKey: () => hexToBytes(kat.secretKey),
       });
       expect((await runError(experiment)).code).toBe('waystone-regtest-unavailable');
       expect(api.waystoneRegtestPrepare).not.toHaveBeenCalled();
@@ -172,7 +179,7 @@ describe('WaystoneRegtestExperiment', () => {
     [new Error('network'), 'waystone-request-failed'],
     [undefined, 'waystone-request-failed'],
   ])('maps a failed prepare (%j) to %s and wipes the key', async (failure, expected) => {
-    const privateKey = hexToBytes(kat.privateKey);
+    const privateKey = hexToBytes(kat.secretKey);
     const api = mockApi(() => Promise.reject(failure));
     const error = await runError(
       new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
@@ -180,6 +187,24 @@ describe('WaystoneRegtestExperiment', () => {
     expect(error.code).toBe(expected);
     expect(error.cause).toBe(failure);
     expect(privateKey.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('makes no key and asks nothing when the SHRINCS module does not load', async () => {
+    const refusal = new Error('wasm blocked');
+    const spy = jest.spyOn(waystone, 'loadShrincs').mockRejectedValueOnce(refusal);
+    const randomPrivateKey = jest.fn(() => hexToBytes(kat.secretKey));
+    try {
+      const api = mockApi(async () => katAnswer());
+      const error = await runError(
+        new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey }),
+      );
+      expect(error.code).toBe('waystone-request-failed');
+      expect(error.cause).toBe(refusal);
+      expect(randomPrivateKey).not.toHaveBeenCalled();
+      expect(api.waystoneRegtestPrepare).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('maps a failed verify', async () => {
@@ -191,7 +216,7 @@ describe('WaystoneRegtestExperiment', () => {
       api,
       env: 'dev',
       regtestEnvs: ['dev'],
-      randomPrivateKey: () => hexToBytes(kat.privateKey),
+      randomPrivateKey: () => hexToBytes(kat.secretKey),
     });
     expect((await runError(experiment)).code).toBe('waystone-feature-disabled');
   });
@@ -205,7 +230,7 @@ describe('WaystoneRegtestExperiment', () => {
       'another sighash',
       (answer: WalletWaystonePrepare) => ({ ...answer, spend: { ...answer.spend, sigHash: '00'.repeat(32) } }),
     ],
-    ['another hash type', (answer: WalletWaystonePrepare) => ({ ...answer, spend: { ...answer.spend, hashType: 1 } })],
+    ['another hash type', (answer: WalletWaystonePrepare) => ({ ...answer, spend: { ...answer.spend, hashType: 0 } })],
     [
       'another amount',
       (answer: WalletWaystonePrepare) => ({
@@ -228,7 +253,7 @@ describe('WaystoneRegtestExperiment', () => {
     ],
     ['no answer', () => undefined as unknown as WalletWaystonePrepare],
   ])('signs nothing when wallet-api answers %s', async (_name, change) => {
-    const privateKey = hexToBytes(kat.privateKey);
+    const privateKey = hexToBytes(kat.secretKey);
     const api = mockApi(async () => change(katAnswer()));
     const error = await runError(
       new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
@@ -247,7 +272,7 @@ describe('WaystoneRegtestExperiment', () => {
       api,
       env: 'stg',
       regtestEnvs: ['stg'],
-      randomPrivateKey: () => hexToBytes(kat.privateKey),
+      randomPrivateKey: () => hexToBytes(kat.secretKey),
     }).run();
     expect(report.device).toEqual({ valid: true });
     expect(report.walletApi).toEqual({ valid: false, error: 'unsupported-script' });

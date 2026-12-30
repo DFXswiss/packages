@@ -27,6 +27,8 @@ import { createHash } from 'crypto';
 import {
   KeyRing,
   PasswordWallet,
+  WAYSTONE_RULES_VERSION,
+  WAYSTONE_SPECS,
   WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_TRIPLE_ENVS,
   WAYSTONE_TRIPLE_KEY_TYPE,
@@ -112,6 +114,7 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
     waystoneLivePrepare: jest.fn(async (_request: WalletWaystoneLivePrepareRequest) => prepared),
     waystoneLiveSubmit: jest.fn(
       async (request: WalletWaystoneLiveSubmitRequest): Promise<WalletWaystoneLiveSubmit> => ({
+        rulesVersion: 3,
         paymentId: 'pay-1',
         txid: submitTxid ? submitTxid(request.signedTx) : independentTxid(prepared.unsignedTx),
         status: 'queued',
@@ -138,6 +141,7 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
     confirmations: 5,
   }));
   const account: WalletWaystoneLiveAccount = {
+    rulesVersion: 3,
     address: wallet.ownAddress,
     keyType: 'secp256k1+secp521r1+shrincs',
     balanceSats: COIN * count,
@@ -162,12 +166,13 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
       lockTime: 0,
     };
     const value: WalletWaystoneLivePrepare = {
+      rulesVersion: 3,
       prepareId: 'prep-1',
       unsignedTx: bytesToHex(serializeRawTx(tx)),
       prevouts: utxos.map((utxo) => ({ amountSats: utxo.amountSats, scriptPubKey: spk })),
-      inputs: utxos.map((_, index) => ({ index, leafScript: bytesToHex(leafScript), controlBlock: 'c3' })),
+      inputs: utxos.map((_, index) => ({ index, leafScript: bytesToHex(leafScript), controlBlock: 'c2' })),
       hashType: 1,
-      keyVersion: 0xa7,
+      keyVersion: 0x43,
       feeSats,
       changeSats,
       expiresAt: '2026-12-20T00:05:00.000Z',
@@ -184,6 +189,7 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
   );
   let submitTxid: ((signedTx: string) => string) | undefined;
   const registered: WalletWaystoneLiveAddress = {
+    rulesVersion: 3,
     address: wallet.ownAddress,
     scriptPubKey: spk,
     keyType: 'secp256k1+secp521r1+shrincs',
@@ -216,6 +222,8 @@ async function registeredSetup(extra: Partial<WaystoneTripleWalletOptions> = {},
 describe('WaystoneTripleWallet: public surface', () => {
   it('exports the version, the environments and the one key type', async () => {
     expect(WAYSTONE_TRIPLE_VERSION).toBe('waystone-triple/v2');
+    expect(WAYSTONE_RULES_VERSION).toBe(3);
+    expect(WAYSTONE_SPECS).toBe(waystone.WAYSTONE_SPECS);
     expect(WAYSTONE_TRIPLE_ENVS).toEqual(['dev']);
     expect(Object.isFrozen(WAYSTONE_TRIPLE_ENVS)).toBe(true);
     const keyType: WaystoneTripleKeyType = WAYSTONE_TRIPLE_KEY_TYPE;
@@ -272,15 +280,12 @@ describe('WaystoneTripleWallet: stable identity', () => {
     expect(new Set([before, unlocked, other])).toEqual(new Set([VECTOR.address]));
   });
 
-  it('is recovered by the same passkey output, and differs from wallet to wallet and from version 1', async () => {
+  it('is recovered by the same passkey output, and differs from wallet to wallet', async () => {
     const prf = new Uint8Array(32).fill(7);
     const onDevice = await WaystoneTripleWallet.open({ ...baseOptions(), keys: ring(mnemonicFromPrfV1(prf)) });
     const recovered = await WaystoneTripleWallet.open({ ...baseOptions(), keys: ring(mnemonicFromPrfV1(prf.slice())) });
     expect(recovered.ownAddress).toBe(onDevice.ownAddress);
     expect(onDevice.ownAddress).not.toBe(OTHER.address);
-    const v1 = (await import('./fixtures/waystone-shared-v1.json')).vectors[0];
-    expect(v1.mnemonic).toBe(VECTOR.mnemonic);
-    expect(v1.address).not.toBe(VECTOR.address);
   });
 });
 
@@ -299,8 +304,8 @@ describe('WaystoneTripleWallet: gates', () => {
       'waystone-feature-disabled',
     ],
     ['a networks table without Waystone', { config: { ...ON, networks: {} } }, 'waystone-feature-disabled'],
-    ['the key type of version 1', { keyType: 'secp521r1' }, 'waystone-triple-key-type'],
-    ['the demo hybrid key type', { keyType: 'secp256k1+secp521r1' }, 'waystone-triple-key-type'],
+    ['secp521r1 alone', { keyType: 'secp521r1' }, 'waystone-triple-key-type'],
+    ['the hybrid of two keys', { keyType: 'secp256k1+secp521r1' }, 'waystone-triple-key-type'],
     ['no api', { api: undefined as unknown as WaystoneTripleApi }, 'waystone-request-failed'],
     ['no gate', { confirmPayment: undefined as unknown as WaystoneTripleConfirmer }, 'waystone-request-failed'],
     ['no key ring', { keys: undefined as unknown as KeyRing }, 'waystone-triple-locked'],
@@ -390,7 +395,7 @@ describe('WaystoneTripleWallet: lock', () => {
 });
 
 describe('WaystoneTripleWallet: registration and account', () => {
-  it('registers the 146-byte key with stableAddress true and answers the welcome grant', async () => {
+  it('registers the 147-byte key with stableAddress true and answers the welcome grant', async () => {
     const { wallet, api, registered } = await setup();
     const grant: WalletWaystoneWelcomeGrant = {
       status: 'pending',
@@ -404,12 +409,13 @@ describe('WaystoneTripleWallet: registration and account', () => {
     api.waystoneLiveAddress.mockResolvedValueOnce({ ...registered, welcomeGrant: grant });
     const answer: WaystoneTripleAddress = await wallet.address();
     expect(api.waystoneLiveAddress).toHaveBeenCalledWith({
+      rulesVersion: 3,
       keyType: 'secp256k1+secp521r1+shrincs',
       publicKey: VECTOR.publicKey,
       address: VECTOR.address,
       stableAddress: true,
     });
-    expect(VECTOR.publicKey).toHaveLength(146 * 2);
+    expect(VECTOR.publicKey).toHaveLength(147 * 2);
     expect(answer).toEqual({
       address: VECTOR.address,
       scriptPubKey: VECTOR.scriptPubKey,
@@ -419,16 +425,13 @@ describe('WaystoneTripleWallet: registration and account', () => {
     expect((await wallet.address()).welcomeGrant).toBeNull();
   });
 
-  it.each<[string, Partial<WalletWaystoneLiveAddress> | undefined]>([
+  it.each<[string, Partial<WalletWaystoneLiveAddress>]>([
     ['another address', { address: OTHER.address }],
     ['another script', { scriptPubKey: OTHER.scriptPubKey }],
-    ['the key type of version 1', { keyType: 'secp521r1' }],
-    ['no answer', undefined],
+    ['a key type of an earlier generation', { keyType: 'secp521r1' }],
   ])('refuses a registration answer with %s', async (_name, change) => {
     const { wallet, api, registered } = await setup();
-    api.waystoneLiveAddress.mockResolvedValueOnce(
-      (change ? { ...registered, ...change } : undefined) as WalletWaystoneLiveAddress,
-    );
+    api.waystoneLiveAddress.mockResolvedValueOnce({ ...registered, ...change });
     expect((await failure(() => wallet.address())).code).toBe('waystone-live-address-mismatch');
     expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-no-address');
   });
@@ -453,6 +456,93 @@ describe('WaystoneTripleWallet: registration and account', () => {
     expect((await failure(() => wallet.account())).code).toBe('waystone-live-address-mismatch');
     api.waystoneLiveAccount.mockResolvedValueOnce({ ...account, keyType: 'secp521r1' });
     expect((await failure(() => wallet.account())).code).toBe('waystone-live-address-mismatch');
+  });
+});
+
+describe('WaystoneTripleWallet: a wallet-api of another rules generation', () => {
+  // What a wallet-api without the drafts answers: no rules generation, another one, or nothing at all.
+  const earlier = <T extends object>(answer: T): [string, T][] => [
+    ['none', { ...answer, rulesVersion: undefined }],
+    ['2', { ...answer, rulesVersion: 2 }],
+    ['"3"', { ...answer, rulesVersion: '3' }],
+    ['no answer', undefined as unknown as T],
+  ];
+
+  it('has no Waystone: nothing is registered, prepared, signed or submitted there', async () => {
+    const { wallet, api, account } = await setup();
+    for (const [, answer] of earlier(account)) {
+      api.waystoneLiveAccount.mockResolvedValue(answer);
+      const error = await failure(() => wallet.address());
+      expect(error.code).toBe('waystone-node-unavailable');
+      expect(error.cause).toBeUndefined();
+      expect((await failure(() => wallet.account())).code).toBe('waystone-node-unavailable');
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-no-address');
+    }
+    expect(api.waystoneLiveAddress).not.toHaveBeenCalled();
+    expect(api.waystoneLivePrepare).not.toHaveBeenCalled();
+    expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+  });
+
+  it('stays unregistered when the registration answers another generation', async () => {
+    const { wallet, api, registered } = await setup();
+    for (const [, answer] of earlier(registered)) {
+      api.waystoneLiveAddress.mockResolvedValueOnce(answer);
+      expect((await failure(() => wallet.address())).code).toBe('waystone-node-unavailable');
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-no-address');
+    }
+  });
+
+  it('asks no confirmation and signs nothing when wallet-api changed after the registration', async () => {
+    const { wallet, api, account, build, spk, confirmPayment } = await registeredSetup();
+    const prepared = build([{ script: spk, amount: 1_000 }], 0);
+    for (const [, answer] of earlier(prepared)) {
+      api.waystoneLivePrepare.mockResolvedValueOnce(answer);
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-node-unavailable');
+    }
+    for (const [, answer] of earlier(account)) {
+      api.waystoneLiveAccount.mockResolvedValueOnce(answer);
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-node-unavailable');
+    }
+    expect(confirmPayment).not.toHaveBeenCalled();
+    expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+  });
+
+  it('is the same code as a node that does not answer, and shows no result of a submit without the generation', async () => {
+    const { wallet, api } = await registeredSetup();
+    const refusal = new ApiException(503, 'no node', 'WaystoneNodeUnavailable');
+    api.waystoneLivePrepare.mockRejectedValueOnce(refusal);
+    const error = await failure(() => wallet.send(sendRequest()));
+    expect(error.code).toBe('waystone-node-unavailable');
+    expect(error.cause).toBe(refusal);
+    api.waystoneLiveSubmit.mockResolvedValueOnce(undefined as unknown as WalletWaystoneLiveSubmit);
+    expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-node-unavailable');
+  });
+
+  it('registers nothing when the wallet is locked while the account is read', async () => {
+    const { wallet, api, keys, account } = await setup();
+    api.waystoneLiveAccount.mockImplementationOnce(async () => {
+      keys.wipe();
+      return account;
+    });
+    expect((await failure(() => wallet.address())).code).toBe('waystone-triple-locked');
+    expect(api.waystoneLiveAddress).not.toHaveBeenCalled();
+  });
+
+  it('keeps the history of an earlier generation in the account', async () => {
+    const { wallet, api, account } = await setup();
+    const payment = {
+      id: 'p0',
+      txid: 'dd'.repeat(32),
+      status: 'confirmed' as const,
+      blockHash: 'ee'.repeat(32),
+      height: 103,
+      reason: null,
+      createdAt: '2026-12-18T00:01:00.000Z',
+      rulesVersion: 2,
+    };
+    const answer = { ...account, address: null, keyType: null, utxos: [], payments: [payment] };
+    api.waystoneLiveAccount.mockResolvedValueOnce(answer);
+    expect(await wallet.account()).toBe(answer);
   });
 });
 
@@ -485,7 +575,7 @@ describe('WaystoneTripleWallet: send', () => {
       expect(bytesToHex(input.witness[1])).toBe(VECTOR.leafScript);
       expect(checkWaystoneTripleInput(signed, index, prevouts, shrincs).valid).toBe(true);
     }
-    expect(result).toEqual({ paymentId: 'pay-1', txid, status: 'queued', confirmedTxid: txid });
+    expect(result).toEqual({ rulesVersion: 3, paymentId: 'pay-1', txid, status: 'queued', confirmedTxid: txid });
   });
 
   it('pays from eight coins and computes the exact signed size', async () => {
@@ -569,7 +659,7 @@ describe('WaystoneTripleWallet: send', () => {
         ),
     ],
     [
-      'the change to the version 1 address',
+      'the change to another address',
       (p) =>
         p.build(
           [
@@ -580,7 +670,7 @@ describe('WaystoneTripleWallet: send', () => {
         ),
     ],
     [
-      'the demo key version 0xa1',
+      'the key version of the generation before',
       (p) => ({
         ...p.build(
           [
@@ -589,7 +679,7 @@ describe('WaystoneTripleWallet: send', () => {
           ],
           p.change,
         ),
-        keyVersion: 0xa1,
+        keyVersion: 0xa7,
       }),
     ],
     [
@@ -602,7 +692,7 @@ describe('WaystoneTripleWallet: send', () => {
           ],
           p.change,
         );
-        return { ...value, inputs: value.inputs.map((input) => ({ ...input, controlBlock: `c3${'00'.repeat(32)}` })) };
+        return { ...value, inputs: value.inputs.map((input) => ({ ...input, controlBlock: `c2${'00'.repeat(32)}` })) };
       },
     ],
   ])('refuses a prepare with %s and asks no confirmation', async (_name, make) => {
@@ -689,11 +779,9 @@ describe('WaystoneTripleWallet: send', () => {
     expect((await failure(() => none.wallet.send(sendRequest()))).code).toBe('waystone-request-failed');
   });
 
-  it('reports another txid of wallet-api, also a missing answer, as a mismatch', async () => {
+  it('reports another txid of wallet-api as a mismatch', async () => {
     const parts = await registeredSetup();
     parts.setSubmitTxid(() => 'ff'.repeat(32));
-    expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-triple-txid-mismatch');
-    parts.api.waystoneLiveSubmit.mockResolvedValueOnce(undefined as unknown as WalletWaystoneLiveSubmit);
     expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-triple-txid-mismatch');
   });
 

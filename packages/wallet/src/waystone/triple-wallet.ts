@@ -12,26 +12,20 @@ import {
   type WalletWaystoneWelcomeGrant,
 } from '@dfx.swiss/core';
 import {
-  checkWaystoneTripleInput,
   loadShrincs,
-  serializeRawTx,
-  signWaystoneTripleInput,
-  WAYSTONE_TRIPLE_FLAG,
+  secp521r1SecretKeyFromScalar,
   WAYSTONE_TRIPLE_KEY_TYPE,
-  WAYSTONE_TRIPLE_MAX_INPUTS,
-  WAYSTONE_TRIPLE_SIGNATURE_BYTES,
   waystoneTripleOutput,
-  waystoneTriplePublicKeys,
+  waystoneTriplePublicKey,
   type P2mrLeaf,
-  type RawTx,
   type Shrincs,
-  type WaystoneTriplePublicKeys,
+  type WaystoneTripleSecretKeys,
 } from '@dfx.swiss/waystone';
 import type { ConfirmableBitcoinPayment } from '../session/bitcoin-send';
 import { isRegtestAllowed, isWalletEnv, type WalletEnv } from '../config/environment';
 import { withWaystoneTripleSecrets, type KeyRing } from '../derivation/keyring';
 import { WAYSTONE_TRIPLE_V2 } from '../derivation/waystone-triple-key';
-import { bytesToHex, concatBytes, wipeBytes } from '../util/bytes';
+import { bytesToHex, wipeBytes } from '../util/bytes';
 import type { WalletError } from '../util/errors';
 import {
   call,
@@ -40,49 +34,51 @@ import {
   destinationScript,
   liveError,
   rawTxid,
-  WAYSTONE_LIVE_MAX_FEE_SATS,
-  type CheckedPrepare,
-  type PrepareLimits,
+  signChecked,
+  WAYSTONE_RULES_VERSION,
 } from './live-core';
 import type { WaystoneLiveAccount, WaystoneLiveErrorCode, WaystoneLiveSendRequest } from './live-wallet';
 import { isWaystoneOffered } from './availability';
 
 /**
- * The wallet's stable Waystone identity on the shared DEV network, DFX test network v2: one key type only,
- * secp256k1 + secp521r1 + SHRINCS (`@dfx.swiss/waystone`, flag 0xa7), one P2MR address of a single leaf. It replaces
- * `WaystoneSharedWallet` in the app; there is no other key type, no option for one and no fallback to the keys of
- * version 1, whatever wallet-api holds for the account (hard cut: coins of the version 1 address stay there).
+ * The wallet's stable Waystone identity on the shared DEV network, DFX test network v3: one key only, key type 0x43 of
+ * Wayscript (secp256k1, secp521r1 and SHRINCS, all three required; `@dfx.swiss/waystone`), one P2MR address of a single
+ * leaf. There is no other key type, no option for one and no fallback to an earlier one, whatever wallet-api holds for
+ * the account. The rules are published BIP drafts, not active on Bitcoin; the coins have no value.
  *
  * - The keys come from the unlocked wallet's seed (`WAYSTONE_TRIPLE_V2`, three independent HKDF outputs), so the address
  *   is the same after a lock and unlock, a reload and a recovery of the same wallet. No key of a real chain is used.
- * - SHRINCS is the pinned implementation embedded in `@dfx.swiss/waystone` as WebAssembly (no network). Loading it is
- *   asynchronous, hence `open()`; key generation and signing are synchronous after that, and every secret (the three
- *   keys, the SHRINCS seed and secret key) exists only during one synchronous call and is wiped right after.
- * - The object keeps only the public keys, the address, the loaded SHRINCS module and the unlocked `KeyRing` it was
+ *   They are the keys of the test network before this one. The drafts encode them in another way, so the address of a
+ *   wallet changed once; coins of the address before belong to the ended chain.
+ * - SHRINCS is the pinned implementation embedded in `@dfx.swiss/waystone` as WebAssembly (no network). It signs
+ *   statelessly only: a counter of the stateful form must never be used twice, which a wallet on several devices cannot
+ *   guarantee. Loading it is asynchronous, hence `open()`; key generation and signing are synchronous after that, and
+ *   every secret (the three keys, the SHRINCS seed and secret key) exists only during one synchronous call and is wiped
+ *   right after.
+ * - The object keeps only the public key, the address, the loaded SHRINCS module and the unlocked `KeyRing` it was
  *   given. When the ring is wiped (lock) or the object disposed, every call fails with `waystone-triple-locked`.
- * - DEV only, as `WaystoneSharedWallet`: any other environment, and one where regtest is not allowed, is refused before
- *   anything is derived (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest` must be on.
+ * - DEV only: any other environment, and one where regtest is not allowed, is refused before anything is derived
+ *   (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest` must be on.
+ * - A wallet-api whose answers do not name rules generation 3 has no Waystone for this wallet: every call fails with
+ *   `waystone-node-unavailable`, and nothing is registered, signed or submitted there (`address()` reads the account
+ *   first, which changes nothing).
  * - A payment: wallet-api prepares it; the device checks it (only own listed coins, at most 8 inputs, exactly the
- *   destination and the own change, own leaf and key version 0xa7, SIGHASH_ALL, a fee of at most
+ *   destination and the own change, own leaf and key type 0x43, SIGHASH_ALL, a fee of at most
  *   max(1000 sats, 2 sat/vB of the exact signed size)); the user confirms the payment the device computed
  *   (`confirmPayment`, a refusal signs nothing); then all three signatures of every input are made, the device checks
- *   every witness with the same verifier as the node and that the txid is unchanged, and submits with the confirmation.
+ *   every witness by the rules of the drafts and that the txid is unchanged, and submits with the confirmation.
  *
  * It needs no key of the secrets slot: a PRF session and a password session open the same `KeyRing` and use it alike;
  * the gate is the app's confirmation (passkey, or the password of an e-mail account).
  */
 
-/** The version of the stable identity; the app may show it and must not branch on anything but equality. */
+/** The version of the key derivation; the app may show it and must not branch on anything but equality. */
 export const WAYSTONE_TRIPLE_VERSION = WAYSTONE_TRIPLE_V2.version;
 /** The environments the identity runs in. A fixed safety rule, no feature switch. */
 export const WAYSTONE_TRIPLE_ENVS: readonly WalletEnv[] = Object.freeze(['dev'] as const);
 /** The confirmation target of a payment, as the established payment confirmation names the chain. */
 export const WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN = 'BitcoinRegtest' as const;
-/**
- * The fee rate bound of the device's check, sat/vB of the exact signed size, with a floor of 1000 sats; wallet-api's
- * fee, the signed vsize at 1 sat/vB and at least 1000 sats, is within it.
- */
-export const WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB = 2;
+export { WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB, waystoneTripleSignedVsize } from './live-core';
 
 export type WaystoneTripleKeyType = typeof WAYSTONE_TRIPLE_KEY_TYPE;
 
@@ -127,7 +123,7 @@ export interface WaystoneTriplePayment extends ConfirmableBitcoinPayment {
 }
 
 /**
- * The gate of every payment, as for `WaystoneSharedWallet`: `WalletApiAuth.transactionConfirmation` (passkey) or
+ * The gate of every payment: `WalletApiAuth.transactionConfirmation` (passkey) or
  * `emailPasswordConfirmer` (e-mail account); `undefined` only while `transactionPasskeyConfirmation` is off.
  */
 export type WaystoneTripleConfirmer = (payment: WaystoneTriplePayment) => Promise<WalletSubmitConfirmation | undefined>;
@@ -168,22 +164,6 @@ function tripleError(code: WaystoneTripleErrorCode, cause?: unknown): WalletErro
   return liveError(code, cause);
 }
 
-/** The serialized witness of one input: count, signature, script and control block with their lengths. */
-const WITNESS_BYTES_PER_INPUT = 1 + 3 + WAYSTONE_TRIPLE_SIGNATURE_BYTES + 1 + 150 + 1 + 1;
-
-/** The exact virtual size of `tx` once every input carries its triple witness. */
-export function waystoneTripleSignedVsize(tx: RawTx): number {
-  const base = serializeRawTx({ ...tx, inputs: tx.inputs.map((input) => ({ ...input, witness: [] })) }, false).length;
-  const weight = base * 4 + 2 + tx.inputs.length * WITNESS_BYTES_PER_INPUT;
-  return Math.ceil(weight / 4);
-}
-
-const TRIPLE_LIMITS: PrepareLimits = Object.freeze({
-  maxInputs: WAYSTONE_TRIPLE_MAX_INPUTS,
-  maxFeeSats: (tx: RawTx) =>
-    BigInt(Math.max(WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB * waystoneTripleSignedVsize(tx))),
-});
-
 /** wallet-api's refusals of a submit for its confirmation; it queues nothing then. */
 const CONFIRMATION_REFUSALS: ReadonlySet<string> = new Set([
   'TransactionConfirmationRequired',
@@ -200,7 +180,7 @@ function isSubmitConfirmation(value: unknown): value is WalletSubmitConfirmation
   );
 }
 
-/** Refuses before anything is derived; the same checks as the constructor of `WaystoneSharedWallet`. */
+/** Refuses before anything is derived. */
 function checkOptions(options: WaystoneTripleWalletOptions): void {
   const env = options?.env;
   if (!isWalletEnv(env) || !WAYSTONE_TRIPLE_ENVS.includes(env) || !isRegtestAllowed(env, options.regtestEnvs)) {
@@ -214,12 +194,32 @@ function checkOptions(options: WaystoneTripleWalletOptions): void {
   if (!options.keys || options.keys.wiped) throw tripleError('waystone-triple-locked');
 }
 
+/**
+ * The secret keys of the wallet in the encodings of the drafts, and the SHRINCS public key, for one synchronous `use`;
+ * every secret is wiped afterwards, also when `use` throws.
+ */
+function withTripleKeys<T>(
+  keys: KeyRing,
+  shrincs: Shrincs,
+  use: (secretKeys: WaystoneTripleSecretKeys, shrincsPublicKey: Uint8Array) => T,
+): T {
+  return withWaystoneTripleSecrets(keys, (secrets) => {
+    const { secretKey: shrincsSecretKey, publicKey } = shrincs.keygen(secrets.shrincsSeed);
+    const secp521r1SecretKey = secp521r1SecretKeyFromScalar(secrets.secp521r1SecretKey);
+    try {
+      return use({ secp256k1SecretKey: secrets.secp256k1SecretKey, secp521r1SecretKey, shrincsSecretKey }, publicKey);
+    } finally {
+      wipeBytes(secp521r1SecretKey, shrincsSecretKey);
+    }
+  });
+}
+
 export class WaystoneTripleWallet {
   readonly version = WAYSTONE_TRIPLE_VERSION;
   readonly keyType: WaystoneTripleKeyType = WAYSTONE_TRIPLE_KEY_TYPE;
   /** The wallet's regtest P2MR address on the shared DEV network (`bcrt1z...`). */
   readonly ownAddress: string;
-  private readonly publicKeys: WaystoneTriplePublicKeys;
+  private readonly publicKey: Uint8Array;
   private readonly scriptPubKey: Uint8Array;
   private readonly leaf: P2mrLeaf;
   private readonly api: WaystoneTripleApi;
@@ -232,7 +232,7 @@ export class WaystoneTripleWallet {
   /**
    * Opens the identity: refuses as the options say (`waystone-triple-unavailable`, `waystone-feature-disabled`,
    * `waystone-triple-key-type`, `waystone-request-failed`, `waystone-triple-locked`), loads the embedded SHRINCS module
-   * (`waystone-triple-shrincs-unavailable`), then derives the public keys. `waystone-triple-locked` when the ring was
+   * (`waystone-triple-shrincs-unavailable`), then derives the public key. `waystone-triple-locked` when the ring was
    * wiped meanwhile, `waystone-triple-aborted` when `signal` aborted; nothing is derived then.
    */
   static async open(
@@ -249,22 +249,18 @@ export class WaystoneTripleWallet {
     }
     if (signal?.aborted) throw tripleError('waystone-triple-aborted');
     if (options.keys.wiped) throw tripleError('waystone-triple-locked');
-    const publicKeys = withWaystoneTripleSecrets(options.keys, (secrets) => {
-      const shrincsKeys = shrincs.keygen(secrets.shrincsSeed);
-      wipeBytes(shrincsKeys.secretKey);
-      return waystoneTriplePublicKeys(secrets, shrincsKeys.publicKey);
-    });
-    return new WaystoneTripleWallet(options, shrincs, publicKeys);
+    const publicKey = withTripleKeys(options.keys, shrincs, waystoneTriplePublicKey);
+    return new WaystoneTripleWallet(options, shrincs, publicKey);
   }
 
-  private constructor(options: WaystoneTripleWalletOptions, shrincs: Shrincs, publicKeys: WaystoneTriplePublicKeys) {
+  private constructor(options: WaystoneTripleWalletOptions, shrincs: Shrincs, publicKey: Uint8Array) {
     this.api = options.api;
     this.config = options.config;
     this.confirmPayment = options.confirmPayment;
     this.keys = options.keys;
     this.shrincs = shrincs;
-    this.publicKeys = publicKeys;
-    const output = waystoneTripleOutput(publicKeys);
+    this.publicKey = publicKey;
+    const output = waystoneTripleOutput(publicKey);
     this.leaf = output.leaf;
     this.scriptPubKey = output.scriptPubKey;
     this.ownAddress = output.address;
@@ -289,7 +285,8 @@ export class WaystoneTripleWallet {
   }
 
   /**
-   * Registers the stable address (key type, the 146-byte public key, address; `stableAddress: true`) at wallet-api;
+   * Registers the stable address (key type, the 147-byte public key, address; `stableAddress: true`) at wallet-api, once
+   * the account it reads first shows that wallet-api follows the same rules (`waystone-node-unavailable` otherwise);
    * again after every unlock is fine. `waystone-live-address-mismatch` when wallet-api answers another address. A
    * refusal keeps wallet-api's error as `cause` (e.g. 409 `WaystoneStableAddressLocked` with its `retryAfter`).
    */
@@ -300,16 +297,18 @@ export class WaystoneTripleWallet {
       scriptPubKey: bytesToHex(this.scriptPubKey),
       keyType: this.keyType,
     };
-    const publicKey = concatBytes(this.publicKeys.secp256k1, this.publicKeys.secp521r1, this.publicKeys.shrincs);
+    await call(() => this.api.waystoneLiveAccount());
+    this.unlocked();
     const answer = await call(() =>
       this.api.waystoneLiveAddress({
+        rulesVersion: WAYSTONE_RULES_VERSION,
         keyType: own.keyType,
-        publicKey: bytesToHex(publicKey),
+        publicKey: bytesToHex(this.publicKey),
         address: own.address,
         stableAddress: true,
       }),
     );
-    if (answer?.address !== own.address || answer.scriptPubKey !== own.scriptPubKey || answer.keyType !== own.keyType) {
+    if (answer.address !== own.address || answer.scriptPubKey !== own.scriptPubKey || answer.keyType !== own.keyType) {
       throw tripleError('waystone-live-address-mismatch');
     }
     this.registered = true;
@@ -336,17 +335,14 @@ export class WaystoneTripleWallet {
     const { destination, amountSats } = request;
     const destinationHex = bytesToHex(destinationScript(destination));
     checkAmount(amountSats);
-    const prepared = await call(() => this.api.waystoneLivePrepare({ destination, amountSats }));
+    const prepared = await call(() =>
+      this.api.waystoneLivePrepare({ rulesVersion: WAYSTONE_RULES_VERSION, destination, amountSats }),
+    );
     const account = await call(() => this.api.waystoneLiveAccount());
     this.unlocked();
 
-    const own = {
-      address: this.ownAddress,
-      scriptPubKey: this.scriptPubKey,
-      leaf: this.leaf,
-      flag: WAYSTONE_TRIPLE_FLAG,
-    };
-    const checked = checkPrepare(own, prepared, account, destinationHex, amountSats, TRIPLE_LIMITS);
+    const own = { address: this.ownAddress, scriptPubKey: this.scriptPubKey, leaf: this.leaf };
+    const checked = checkPrepare(own, prepared, account, destinationHex, amountSats);
     const txid = rawTxid(checked.tx);
     const confirmation = await this.confirm({
       blockchain: WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
@@ -361,7 +357,9 @@ export class WaystoneTripleWallet {
     });
     // The wallet may have been locked while the user confirmed.
     const keys = this.unlocked();
-    const signedTx = this.sign(keys, checked, txid);
+    const signedTx = withTripleKeys(keys, this.shrincs, (secretKeys) =>
+      signChecked(checked, this.leaf, secretKeys, this.shrincs),
+    );
     let submitted: WalletWaystoneLiveSubmit;
     try {
       submitted = await call(() =>
@@ -378,38 +376,8 @@ export class WaystoneTripleWallet {
       }
       throw error;
     }
-    if (submitted?.txid !== txid) throw tripleError('waystone-triple-txid-mismatch');
+    if (submitted.txid !== txid) throw tripleError('waystone-triple-txid-mismatch');
     return { ...submitted, confirmedTxid: txid };
-  }
-
-  /**
-   * Signs every input with the three keys of the seed (synchronously; the SHRINCS secret key and the other secrets are
-   * wiped before it returns), checks every witness and the unchanged txid, and answers the signed transaction (hex).
-   */
-  private sign(keys: KeyRing, { tx, prevouts }: CheckedPrepare, txid: string): string {
-    const { script, controlBlock } = this.leaf;
-    withWaystoneTripleSecrets(keys, (secrets) => {
-      const shrincsKeys = this.shrincs.keygen(secrets.shrincsSeed);
-      try {
-        tx.inputs.forEach((input, inputIndex) => {
-          const signature = signWaystoneTripleInput({
-            tx,
-            inputIndex,
-            prevouts,
-            script,
-            keys: { ...secrets, shrincsSecretKey: shrincsKeys.secretKey },
-            shrincs: this.shrincs,
-          });
-          input.witness = [signature, script, controlBlock];
-        });
-      } finally {
-        wipeBytes(shrincsKeys.secretKey);
-      }
-    });
-    // The device's own check of every witness with the node's rules; a refusal means nothing is submitted.
-    const valid = tx.inputs.every((_, index) => checkWaystoneTripleInput(tx, index, prevouts, this.shrincs).valid);
-    if (!valid || rawTxid(tx) !== txid) throw tripleError('waystone-live-prepare-mismatch');
-    return bytesToHex(serializeRawTx(tx));
   }
 
   /** The gate: the standard confirmation, or `undefined` only while the switch is off. Anything else signs nothing. */
