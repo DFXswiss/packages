@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.24...@dfx.swiss/react@2.0.0-beta.25) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** keep a Spark payment with the DFX swap it was started for ([7317f08](https://github.com/DFXswiss/packages/commit/7317f082400475b9475b6e2571c8b007a8d2e7a6))
+
 # [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.23...@dfx.swiss/react@2.0.0-beta.24) (2026-12-30)
 
 ### Features
