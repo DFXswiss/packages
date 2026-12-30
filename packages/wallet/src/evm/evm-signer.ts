@@ -37,7 +37,11 @@ export interface SignedEvmTransaction {
  */
 export function signEvmTransaction(keys: KeyRing, request: EvmSignRequest): SignedEvmTransaction {
   // A missing request is a request without an intent: refused by the check, not by a TypeError.
-  const given = readFields(isObject(request) ? request : {}, ['intent', 'prepared', 'env']) as unknown as EvmSignRequest;
+  const given = readFields(isObject(request) ? request : {}, [
+    'intent',
+    'prepared',
+    'env',
+  ]) as unknown as EvmSignRequest;
   const { intent, transaction } = checkEvmTransactionWith(EVM_CALLS, given.intent, given.prepared, given.env);
   const { from, accountIndex: index } = intent;
   if (keys.evm(index).address !== from) {

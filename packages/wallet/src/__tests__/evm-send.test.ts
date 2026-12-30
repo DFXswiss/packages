@@ -128,8 +128,15 @@ describe('EvmSend', () => {
 
   it('asks for everything with max, shows the amount wallet-api names, and passes the other parameters on', async () => {
     const { server, evm, send, confirm } = setup();
-    evm.change.prepare = (answer) => ({ ...answer, fiat: { CHF: { amount: '1.00', fee: null }, testValue: true } });
-    const params: EvmSendParams = { ...TOKEN, asset: 'native', amount: 'max', allowOwnDestination: true, maxFee: 10n ** 18n };
+    const fiat = { chf: { amount: '1.00', fee: null }, eur: { amount: '1.05', fee: '0.01' }, testValue: true };
+    evm.change.prepare = (answer) => ({ ...answer, fiat });
+    const params: EvmSendParams = {
+      ...TOKEN,
+      asset: 'native',
+      amount: 'max',
+      allowOwnDestination: true,
+      maxFee: 10n ** 18n,
+    };
     const { review, kept } = await send.send(params, confirm);
     expect(JSON.parse(server.requests[1].body as string)).toEqual({
       assetId: 'Ethereum:ETH',
@@ -139,7 +146,7 @@ describe('EvmSend', () => {
       allowOwnDestination: true,
     });
     expect(review.summary.amount).toBe(evm.balance - review.feeCeiling);
-    expect(review.fiat).toMatchObject({ CHF: { amount: '1.00' }, testValue: true });
+    expect(review.fiat).toEqual(fiat);
     expect(kept).toMatchObject({ asset: 'native', amount: String(review.summary.amount) });
   });
 
@@ -388,7 +395,11 @@ describe('EvmSend', () => {
       ['another network', 'evm-unsupported-chain', { network: 'Bitcoin' }],
       ['another fee choice', 'evm-invalid-intent', { fee: undefined }],
       ['a kept payment that is none', 'evm-invalid-intent', { kept: 'payment' }],
-      ['a kept payment without a nonce', 'evm-invalid-intent', { kept: { asset: 'native', recipient: 'r', amount: '1' } }],
+      [
+        'a kept payment without a nonce',
+        'evm-invalid-intent',
+        { kept: { asset: 'native', recipient: 'r', amount: '1' } },
+      ],
       ['a kept payment without an asset', 'evm-invalid-intent', { kept: { recipient: 'r', amount: '1', nonce: '1' } }],
     ])('refuses a speed-up of %s with %s before anything is asked', async (_title, code, change) => {
       const { server, send, confirm } = setup();
@@ -436,22 +447,24 @@ describe('EvmSend', () => {
       }
     });
 
-    it('signs nothing when the clock itself ends the payment right before the signature', async () => {
-      let isLast = false;
-      const { evm, send } = setup({
-        now: () => {
-          if (isLast) send.end();
-          return Date.now();
-        },
-        confirmTransaction: async () => {
-          isLast = true;
-          return CONFIRMATION;
-        },
-      });
-      expect((await refusalOf(send.send(TOKEN, () => true))).code).toBe('sign-check-refused');
-      expect(evm.submitted).toEqual([]);
-      await settled();
-      expect(evm.released).toEqual([FIRST]);
+    it('asks and signs nothing more when the payment is ended between two steps', async () => {
+      // The clock is read right before the confirmation, and again right before the signature.
+      for (const endAt of [1, 2]) {
+        let reads = 0;
+        const gate = jest.fn(async () => CONFIRMATION);
+        const { evm, send } = setup({
+          now: () => {
+            if (++reads === endAt) send.end();
+            return Date.now();
+          },
+          confirmTransaction: gate,
+        });
+        expect((await refusalOf(send.send(TOKEN, () => true))).code).toBe('sign-check-refused');
+        expect(gate).toHaveBeenCalledTimes(endAt - 1);
+        expect(evm.submitted).toEqual([]);
+        await settled();
+        expect(evm.released).toEqual([FIRST]);
+      }
     });
 
     it('releases a payment whose prepare answers after the end', async () => {
@@ -674,7 +687,12 @@ describe('EvmSend', () => {
     it('refuses a state of another payment, network or transaction', async () => {
       const { evm, send, confirm } = setup();
       const { signed } = await send.send(TOKEN, confirm);
-      for (const change of [{ prepareId: SECOND }, { network: 'Base' }, { hash: `0x${'ab'.repeat(32)}` }, { hash: null }]) {
+      for (const change of [
+        { prepareId: SECOND },
+        { network: 'Base' },
+        { hash: `0x${'ab'.repeat(32)}` },
+        { hash: null },
+      ]) {
         evm.change = {
           payment: (answer: WalletEvmPayment) => ({ ...answer, ...change }),
           submit: (answer: WalletEvmPayment) => ({ ...answer, ...change }),

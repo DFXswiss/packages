@@ -2,14 +2,7 @@ import type { WalletEnv } from '../config/environment';
 import type { EvmAddress } from '../derivation/evm-keys';
 import { WalletError } from '../util/errors';
 import { isObject, parseEvmAddress, readFields, UINT256_LIMIT } from './evm-fields';
-import {
-  checkEvmRecipient,
-  evmAssetId,
-  EvmNetwork,
-  evmNetworksOf,
-  findEvmNetwork,
-  findEvmToken,
-} from './evm-networks';
+import { checkEvmRecipient, evmAssetId, EvmNetwork, evmNetworksOf, findEvmNetwork, findEvmToken } from './evm-networks';
 
 // The device's own reading of a scanned, pasted or typed EVM destination (README "EVM destination"). Pure functions
 // without a connection: what the app shows and pays is what was scanned, whatever a server answers about it.

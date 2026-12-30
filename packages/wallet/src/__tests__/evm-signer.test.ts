@@ -693,7 +693,8 @@ describe('the chains of an environment', () => {
     (_name, { mnemonic, intent, prepared, rawTransaction, hash, signingHash }) => {
       const keys = rings[mnemonic];
       for (const env of OTHERS) {
-        expect(signEvmTransaction(keys, { intent, prepared, env })).toEqual({ rawTransaction, hash, from: intent.from });
+        const { from } = intent;
+        expect(signEvmTransaction(keys, { intent, prepared, env })).toEqual({ rawTransaction, hash, from });
         expect(checkEvmTransaction(intent, prepared, { env }).signingHash).toBe(signingHash);
       }
       for (const env of ['prd', undefined, 'test'] as never[]) {

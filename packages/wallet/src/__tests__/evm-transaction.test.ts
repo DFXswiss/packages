@@ -180,10 +180,8 @@ describe('the sender of a signed transaction', () => {
     const key = new Uint8Array(32).fill(7);
     /** Signs any list of fields, as only another program would. */
     const signed = (items: RlpItem[]) => {
-      const { r: sr, s: ss, recovery } = secp256k1.sign(
-        keccak_256(concatBytes(Uint8Array.of(2), encodeRlp(items))),
-        key,
-      );
+      const hash = keccak_256(concatBytes(Uint8Array.of(2), encodeRlp(items)));
+      const { r: sr, s: ss, recovery } = secp256k1.sign(hash, key);
       const signature = [BigInt(recovery), sr, ss].map(integerBytes);
       return concatBytes(Uint8Array.of(2), encodeRlp([...items, ...signature]));
     };

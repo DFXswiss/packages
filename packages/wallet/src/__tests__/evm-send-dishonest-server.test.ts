@@ -175,9 +175,7 @@ describe('EvmSend against a dishonest wallet-api', () => {
       evm.change[kind] = change;
       const target = { network: 'Ethereum' as const, prepareId: FIRST, ...params };
       const run =
-        kind === 'speedUp'
-          ? send.speedUp({ ...target, fee: 'fast' }, confirm)
-          : send.cancelPayment(target, confirm);
+        kind === 'speedUp' ? send.speedUp({ ...target, fee: 'fast' }, confirm) : send.cancelPayment(target, confirm);
       const error = (await run.catch((caught: unknown) => caught)) as WalletError;
       expect(error).toBeInstanceOf(WalletError);
       expect(confirm).not.toHaveBeenCalled();
@@ -191,10 +189,14 @@ describe('EvmSend against a dishonest wallet-api', () => {
       ['an empty list', undefined, versions()],
       ['more than 25 versions', undefined, versions(...Array<string>(26).fill(own))],
       ['something that is no transaction', 'invalid-evm-transaction', versions('0xzz')],
-      ['a payment to someone else', 'evm-wrong-recipient', (answer) => action({ recipient: ATTACKER })(answer) as Answer],
+      ['a payment to someone else', 'evm-wrong-recipient', action({ recipient: ATTACKER })],
       ['a payment of another amount', 'evm-wrong-amount', action({ amount: '1' })],
       ['a transaction on the mainnet', 'evm-wrong-chain', versions(rawOf('Ethereum: EIP-1559, ZCHF'))],
-      ['a second transaction with another nonce', 'evm-wrong-nonce', versions(own, rawOf('Simulated Ethereum: EIP-1559, native'))],
+      [
+        'a second transaction with another nonce',
+        'evm-wrong-nonce',
+        versions(own, rawOf('Simulated Ethereum: EIP-1559, native')),
+      ],
     ])('refuses both when the answer proves the replaced payment with %s', async (_title, cause, change) => {
       for (const kind of ['speedUp', 'cancel'] as const) {
         const error = await replacement(kind, change);

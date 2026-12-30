@@ -2692,22 +2692,23 @@ Refusals of wallet-api are passed on as the `ApiException` they are (`WalletFami
 `PaymentUnresolved`, `ChainSyncStale`, …). The device's own are a `WalletError`, with the codes of
 [EVM transactions](#evm-transactions) and these:
 
-| Code                         | Refused                                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `evm-payment-refused`        | wallet-api prepares nothing; `refusal` says why, `refusal.missing` how much lacks  |
-| `evm-estimate-timeout`       | the estimate of the fee did not come in time                                       |
-| `account-mismatch`           | the session's EVM account is not the one of this wallet                            |
-| `prepare-mismatch`           | an answer about another payment, network, asset, recipient, amount, fee coin       |
-| `evm-unknown-action`         | an action the device does not know                                                 |
-| `evm-invalid-number`         | a number that is not spelled as wallet-api writes it                               |
-| `evm-wrong-signing-hash`     | a signing hash that is not that of the transaction                                 |
-| `evm-replacement-unproven`   | a replaced transaction the device did not sign for this payment; `cause` says more |
-| `evm-fee-not-raised`         | a replacement that does not pay more than the newest version, in both fees         |
-| `send-cancelled`             | the review was declined, or the payment released                                   |
-| `prepare-expired`            | the prepared payment ran out before its signature                                  |
-| `sign-check-refused`         | `end()` ended the call                                                             |
-| `invalid-evm-transaction`    | a signed transaction that is no lower-case hex, or is too long                     |
-| `submit-refused` / `-unknown` | see "Submit"                                                                       |
+| Code                       | Refused                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `evm-payment-refused`      | wallet-api prepares nothing; `refusal` says why, `refusal.missing` how much is short |
+| `evm-estimate-timeout`     | the estimate of the fee did not come in time                                         |
+| `account-mismatch`         | the session's EVM account is not the one of this wallet                              |
+| `prepare-mismatch`         | an answer about another payment, network, asset, recipient, amount or fee coin       |
+| `evm-unknown-action`       | an action the device does not know                                                   |
+| `evm-invalid-number`       | a number that is not spelled as wallet-api writes it                                 |
+| `evm-wrong-signing-hash`   | a signing hash that is not that of the transaction                                   |
+| `evm-replacement-unproven` | a replaced transaction the device did not sign for this payment; `cause` says more   |
+| `evm-fee-not-raised`       | a replacement that does not pay more than the newest version, in both fees           |
+| `send-cancelled`           | the review was declined, or the payment released                                     |
+| `prepare-expired`          | the prepared payment ran out before its signature                                    |
+| `sign-check-refused`       | `end()` ended the call                                                               |
+| `invalid-evm-transaction`  | a signed transaction that is no lower-case hex, or is too long                       |
+| `submit-refused`           | wallet-api refused the signed transaction: nothing was sent                          |
+| `submit-unknown`           | whether the signed transaction was sent is not known                                 |
 
 ## Hardware wallets
 

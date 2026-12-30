@@ -229,7 +229,8 @@ export class FakeEvm {
     const text = `dfx-wallet-evm-confirmation:v1\n${network}\n${payment.prepareId}\n${signingHash}`;
     const digest = createHash('sha256').update(text, 'utf8').digest();
     this.challenge = base64UrlEncode(new Uint8Array([...new Uint8Array(32).fill(5), ...digest]));
-    return { challenge: this.challenge, challengeId: 'evm-challenge', prepareId: payment.prepareId, ...this.beginExtra };
+    const { prepareId } = payment;
+    return { challenge: this.challenge, challengeId: 'evm-challenge', prepareId, ...this.beginExtra };
   }
 
   private submit(data: Json): WalletEvmPayment {

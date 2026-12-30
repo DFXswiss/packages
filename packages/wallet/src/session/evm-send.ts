@@ -198,7 +198,7 @@ const PAYMENT: AnswerFields = {
   action: {},
   signing: { transaction: {} },
   fee: {},
-  fiat: { CHF: {}, EUR: {}, USD: {} },
+  fiat: { chf: {}, eur: {}, usd: {} },
   speedUp: {},
   cancel: {},
   refusal: {},
@@ -477,7 +477,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
     let answer = await this.step(run, () => this.preparedFor(run, request));
     const { prepareId } = answer;
     for (let polls = 0; answer.state === 'estimating'; polls++) {
-      if (polls === ESTIMATE_POLLS) throw new WalletError('evm-estimate-timeout', 'The fee estimate did not come in time');
+      if (polls === ESTIMATE_POLLS) throw new WalletError('evm-estimate-timeout', 'The fee estimate took too long');
       await this.step(run, () => sleep(pollMs));
       try {
         const read = await this.step(run, () => api.evmPayment(blockchain, prepareId, token));
