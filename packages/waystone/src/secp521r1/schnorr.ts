@@ -170,6 +170,7 @@ export function secp521r1Sign(
 
 /** Verifies a signature: `s * G = R + e * P`. Never throws; false for every malformed input. */
 export function secp521r1Verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+  if (![signature, message, publicKey].every((bytes) => bytes instanceof Uint8Array)) return false;
   if (signature.length !== SECP521R1_SIGNATURE_BYTES) return false;
   const pointBits = HEADER_POINT | HEADER_X | HEADER_Y;
   const p = pointFromBytes(publicKey);

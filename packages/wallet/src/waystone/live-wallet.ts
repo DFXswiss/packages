@@ -77,7 +77,10 @@ export type WaystoneLiveSendResult = WalletWaystoneLiveSubmit;
 export type WaystoneLiveErrorCode =
   | 'waystone-feature-disabled'
   | 'waystone-regtest-unavailable'
-  /** wallet-api's node does not answer, or wallet-api does not follow rules generation 3: Waystone is not available. */
+  /**
+   * wallet-api's node does not answer (also when only the account says so at a payment, which signs nothing then), or
+   * wallet-api does not follow rules generation 3: Waystone is not available.
+   */
   | 'waystone-node-unavailable'
   | 'waystone-faucet-limited'
   | 'waystone-live-address-mismatch'

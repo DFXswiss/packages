@@ -1,4 +1,4 @@
-import { Utils, retryAfterSeconds } from '@dfx.swiss/core';
+import { Utils, retryAfterSeconds, statusConflict } from '@dfx.swiss/core';
 import jwtDecode from 'jwt-decode';
 import { useCallback, useMemo } from 'react';
 import { useAuthContext } from '../contexts/auth.context';
@@ -117,7 +117,8 @@ export function useApi(): ApiInterface {
               // As DfxHttpClient: a wallet-api refusal keeps its retry hint, its payment, its user sentence, the
               // bounds of `FeeRateOutOfRange`, the speed-up of `PaymentSpedUp` and the seconds to wait (`retryAfter`).
               throw new ApiException(
-                body?.statusCode ?? response.status,
+                // The status of the answer, never the one its body names: a 401 below ends the session.
+                response.status,
                 body?.message ?? response.statusText ?? 'Unknown error',
                 body?.code,
                 body?.switchToCode,
@@ -135,6 +136,7 @@ export function useApi(): ApiInterface {
                 // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared
                 // payment (`PrepareExpired`).
                 typeof body?.reason === 'string' ? body.reason : undefined,
+                statusConflict(body?.statusCode, response.status),
               );
             });
         });

@@ -44,6 +44,7 @@ import {
 } from '../index';
 import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { httpError } from './helpers/http-error';
 
 const families = { bitcoin: true, spark: false, evm: false };
 // The tests set the switch themselves; no shipped value is pinned.
@@ -314,6 +315,10 @@ describe('WaystoneLiveWallet', () => {
     ['a code that is no text', Object.assign(new Error('x'), { code: 42, statusCode: 409 })],
     ['a code without a status', Object.assign(new Error('x'), { code: 'WaystoneWitnessInvalid' })],
     ['a rejection without a reason', undefined],
+    ...['400', 400.5, NaN, null, [400], true].map((statusCode): [string, unknown] => [
+      `the malformed status ${typeof statusCode} ${statusCode}`,
+      Object.assign(new Error('x'), { code: 'WaystoneWitnessInvalid', statusCode }),
+    ]),
   ])('leaves the outcome open after %s, and submits once', async (_name, cause) => {
     const s = await ready();
     s.api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
@@ -321,6 +326,44 @@ describe('WaystoneLiveWallet', () => {
     expect(error.code).toBe('waystone-live-submit-unknown');
     expect(error.cause).toBe(cause);
     expect(s.api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, number, unknown, WaystoneLiveErrorCode]>([
+    ['502 with the body of a refusal', 502, 400, 'waystone-live-submit-unknown'],
+    ['400 with a body that names 502', 400, 502, 'waystone-live-submit-unknown'],
+    ['400 with a body that names another refusal', 400, 409, 'waystone-live-submit-unknown'],
+    ['400 with a status as text in the body', 400, '400', 'waystone-live-submit-unknown'],
+    ['400 with the status null in the body', 400, null, 'waystone-live-submit-unknown'],
+    ['400 with the same status in the body', 400, 400, 'waystone-live-submit-refused'],
+    ['400 without a status in the body', 400, undefined, 'waystone-live-submit-refused'],
+  ])('reads the answer of the real client: %s', async (_name, status, statusCode, code) => {
+    const s = await ready();
+    const cause = await httpError(status, { statusCode, code: 'WaystoneWitnessInvalid', message: 'x' });
+    s.api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
+    const error = await failure(() => s.wallet.send(PAYMENT));
+    expect(error.code).toBe(code);
+    expect(error.cause).toBe(cause);
+    expect(s.api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['unavailable', { status: 'unavailable', height: null }],
+    ['unavailable, with its last height', { status: 'unavailable', height: 106 }],
+    ['of another status', { status: 'OK', height: 106 }],
+    ['without a status', { height: 106 }],
+    ['null', null],
+    ['missing', undefined],
+  ])('signs and submits nothing while the node of the account is %s', async (_name, node) => {
+    const s = await ready();
+    s.account.node = node as unknown as WaystoneLiveAccount['node'];
+    const sign = jest.spyOn(waystone, 'signWaystoneTripleInput');
+    try {
+      expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-node-unavailable');
+      expect(sign).not.toHaveBeenCalled();
+      expect(s.api.waystoneLiveSubmit).not.toHaveBeenCalled();
+    } finally {
+      sign.mockRestore();
+    }
   });
 
   it('reports 503 WaystoneNodeUnavailable of a submit as not sent: wallet-api answers it before it queues', async () => {

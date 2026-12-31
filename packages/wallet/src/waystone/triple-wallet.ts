@@ -62,7 +62,8 @@ import { isWaystoneOffered } from './availability';
  *   (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest` must be on.
  * - A wallet-api whose answers do not name rules generation 3 has no Waystone for this wallet: every call fails with
  *   `waystone-node-unavailable`, and nothing is registered, signed or submitted there (`address()` reads the account
- *   first, which changes nothing).
+ *   first, which changes nothing). A payment fails with the same code while the account names its node as anything but
+ *   `ok`, before the user is asked.
  * - A payment: wallet-api prepares it; the device checks it (only own listed coins, at most 8 inputs, exactly the
  *   destination and the own change, own leaf and key type 0x43, SIGHASH_ALL, a fee of at most
  *   max(1000 sats, 2 sat/vB of the exact signed size)); the user confirms the payment the device computed

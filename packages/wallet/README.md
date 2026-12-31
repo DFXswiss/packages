@@ -1759,8 +1759,9 @@ experiments with key types of their own, and their chain has ended. The two wall
 registration and prepare, and read it from every answer of wallet-api (`rulesVersion`). A wallet-api that does not
 answer 3 has no Waystone for them: the call fails with `waystone-node-unavailable`, the same code as for 503
 `WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()` reads the account before
-it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. A submit whose
-answer does not name generation 3 is an open outcome (below). `WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
+it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. `send` fails with
+the same code while the account it reads names its `node` as anything but `ok`: nothing is confirmed or signed then. A
+submit whose answer does not name generation 3 is an open outcome (below). `WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
 generation in `payments`, `faucet.requests` and `welcomeGrant` carry `rulesVersion` 2 and are history.
 
 A submit has three outcomes, and none is guessed:
@@ -1768,7 +1769,8 @@ A submit has three outcomes, and none is guessed:
 - **sent**: the answer names rules generation 3, a `paymentId`, `status` `queued` and exactly the txid the device signed;
 - **refused, nothing sent**: wallet-api itself refused it, a 4xx with its error code or 503 `WaystoneNodeUnavailable`;
 - **open**, `waystone-live-submit-unknown`: everything else, such as a lost connection, another 5xx, 408, an error without
-  a code of wallet-api, an incomplete answer or another txid. 409 `WaystonePrepareUsed` belongs here as well: a payment of
+  a code of wallet-api, an incomplete answer or another txid, and an error whose status is malformed or whose body names
+  another `statusCode` than the HTTP status (`ApiException.statusConflict`; `statusCode` is always the HTTP status). 409 `WaystonePrepareUsed` belongs here as well: a payment of
   this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
   `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 
@@ -1848,8 +1850,8 @@ password session and a PRF session use it alike.
 `faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
 `dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
 `waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503 `WaystoneNodeUnavailable`,
-or an answer without rules generation 3), `waystone-faucet-limited` (429; `cause` is the `ApiException` with
-`retryAfter`), `waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+an answer without rules generation 3, or a payment while the account names its node not `ok`),
+`waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`), `waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
 `waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
 `waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410, also
 404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`),

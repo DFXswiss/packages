@@ -11,6 +11,7 @@ import { PasskeyRefusedError } from '../session/passkey-auth';
 import { WalletApiAuth } from '../session/wallet-api-auth';
 import * as bytes from '../util/bytes';
 import { isWalletError as isPublicWalletError } from '../index';
+import { httpError } from './helpers/http-error';
 import { FAKE_CHALLENGE, identityChallenges } from './spark/fake-signers';
 
 const RP_ID = 'stg-app.dfx.swiss';
@@ -515,7 +516,10 @@ describe('WalletApiAuth.register', () => {
     ['a server error', new ApiException(503, 'Service unavailable')],
     ['a timeout', new ApiException(408, 'Request timeout')],
     ['an already stored credential', new ApiException(409, 'Already registered', 'PasskeyCredentialAlreadyRegistered')],
-  ])('logs the new credential in once after %s', async (_name, failure) => {
+    // The status of the answer counts, not the one its body names.
+    ['a 502 whose body names a 4xx', httpError(502, { statusCode: 400, code: 'BadRequest', message: 'Bad' })],
+  ])('logs the new credential in once after %s', async (_name, answer) => {
+    const failure = await answer;
     const { api, credentials, flow, signalUnknown } = setup();
     credentials.nextCreate = fakeCredential(PRF);
     credentials.nextGet = fakeCredential(PRF);

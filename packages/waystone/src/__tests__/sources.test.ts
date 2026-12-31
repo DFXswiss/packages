@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { SHRINCS_C_SOURCE, WAYSTONE_SPECS, WAYSTONE_UNSUPPORTED } from '../index';
+import { SHRINCS_C_SOURCE, SHRINCS_SPEC, WAYSTONE_SPECS, WAYSTONE_UNSUPPORTED } from '../index';
 
 const VENDOR = join(__dirname, '../../shrincs/vendor/shrincs-c');
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -18,6 +18,18 @@ describe('pinned sources', () => {
     for (const [name, spec] of Object.entries({ waystone, wayscript, secp521r1_schnorr: secp521r1, shrincs }))
       expect(drafts[name]).toMatchObject({ repository: spec.repository, commit: spec.commit, file: spec.path });
     expect(Object.keys(drafts)).toHaveLength(4);
+  });
+
+  it('names the same commits in the README and in the links of SHRINCS_SPEC', () => {
+    const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8');
+    const rows = [...readme.matchAll(/^\|[^|]+\| `([^`]+)@([^`]+)` +\| `([^`]+)` +\|$/gm)].map((row) => row.slice(1));
+    const pinned = Object.values(WAYSTONE_SPECS).map((spec) => [spec.repository, spec.commit, spec.path]);
+    expect(rows.sort()).toEqual(pinned.sort());
+    const { repository, commit } = SHRINCS_C_SOURCE;
+    expect(readme).toContain(`shrincs-c of 21 Fruits at\n\`${commit}\``);
+    const bip = WAYSTONE_SPECS.shrincs;
+    expect(SHRINCS_SPEC.implementation).toBe(`https://github.com/${repository}/tree/${commit}`);
+    expect(SHRINCS_SPEC.reference).toContain(`/${bip.repository}/blob/${bip.commit}/`);
   });
 
   it('says what it does not do', () => {

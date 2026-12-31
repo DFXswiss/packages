@@ -13,6 +13,7 @@ import { KeyRing } from '../derivation/keyring';
 import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../derivation/v1';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
 import { GATE, ring } from './hardware/fixtures';
+import { httpError } from './helpers/http-error';
 import {
   DESCRIPTOR,
   DEVICE_A,
@@ -585,6 +586,9 @@ describe('combine', () => {
       [new ApiException(400, 'x', 'BadRequest'), 1],
       [new Error('no answer of an API'), 1],
       [LOST(), 3],
+      // The status of the answer counts, not the one its body names.
+      [await httpError(502, { statusCode: 400, code: 'BadRequest', message: 'x' }), 3],
+      [await httpError(400, { statusCode: 502, code: 'BadGateway', message: 'x' }), 1],
     ] as const) {
       const { pay, ultraCombine, released } = setup({ submitAttempts: 3 });
       ultraCombine.mockRejectedValue(error);

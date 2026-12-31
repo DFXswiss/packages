@@ -1,4 +1,4 @@
-import { ApiError, ApiException, retryAfterSeconds } from '../definitions/error';
+import { ApiError, ApiException, retryAfterSeconds, statusConflict } from '../definitions/error';
 import { Utils } from '../utils';
 
 export enum ResponseType {
@@ -130,7 +130,8 @@ export class DfxHttpClient {
 
     const body: Partial<ApiError> | undefined = await response.json().then(unlessAborted, throwIfAborted);
     throw new ApiException(
-      body?.statusCode ?? response.status,
+      // The status of the answer, never the one its body names: callers decide by it whether a payment may be under way.
+      response.status,
       body?.message ?? response.statusText ?? 'Unknown error',
       body?.code,
       body?.switchToCode,
@@ -149,6 +150,7 @@ export class DfxHttpClient {
       // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared payment
       // (`PrepareExpired`).
       typeof body?.reason === 'string' ? body.reason : undefined,
+      statusConflict(body?.statusCode, response.status),
     );
   }
 

@@ -94,7 +94,7 @@ export type {
 } from './custody';
 export { CountryUrl, TaxTinRequirement } from './country';
 export type { Country } from './country';
-export { ApiException, retryAfterSeconds } from './error';
+export { ApiException, retryAfterSeconds, statusConflict } from './error';
 export type { ApiError } from './error';
 export type { Fees } from './fees';
 export { FiatUrl } from './fiat';

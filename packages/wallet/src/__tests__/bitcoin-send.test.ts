@@ -15,6 +15,7 @@ import {
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
+import { httpError } from './helpers/http-error';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECEIVE0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
@@ -727,6 +728,24 @@ describe('BitcoinSend', () => {
     const unknown = await submitError(sender(unknownApi).send(PARAMS, CONFIRM));
     expect(unknown.code).toBe('submit-unknown');
     expect(unknownApi.bitcoinSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes by the HTTP status of an answer, not by the one its body names', async () => {
+    const prepare = serverPrepare();
+    const api = fakeApi(prepare);
+    // A gateway that passed the payment on and answers 502 with a 4xx body: repeated, not taken for a refusal.
+    api.bitcoinSubmit.mockRejectedValueOnce(await httpError(502, { statusCode: 400, message: 'Bad', code: 'Bad' }));
+    await expect(sender(api).send(PARAMS, CONFIRM)).resolves.toMatchObject({ txid: prepare.txid });
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(2);
+
+    const down = fakeApi(prepare);
+    down.bitcoinSubmit.mockRejectedValue(await httpError(502, { statusCode: 400, message: 'Bad', code: 'Bad' }));
+    expect((await submitError(sender(down).send(PARAMS, CONFIRM))).code).toBe('submit-unknown');
+
+    const refused = fakeApi(prepare);
+    refused.bitcoinSubmit.mockRejectedValue(await httpError(400, { statusCode: 502, message: 'Bad' }));
+    expect((await submitError(sender(refused).send(PARAMS, CONFIRM))).code).toBe('submit-refused');
+    expect(refused.bitcoinSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('reports a 4xx on a resume after submit-unknown as unknown, not refused', async () => {

@@ -11,6 +11,7 @@ import { signEip191 } from '../signing/auto-signer';
 import { signBitcoinMessageBip137 } from '../signing/bitcoin-message';
 import { buildLoginMessage, LOGIN_TEMPLATES } from '../signing/login-messages';
 import { WalletError } from '../util/errors';
+import { httpError } from './helpers/http-error';
 
 const PRF = hexToBytes(fixture.vectors[0].prfOutput);
 const OTHER_PRF = hexToBytes(fixture.vectors[1].prfOutput);
@@ -295,6 +296,17 @@ describe('register', () => {
     expect(second.challengeId).toBe('d'.repeat(64));
     expect(second.credential).toBe(first.credential);
     expect(credentials.got).toHaveLength(2);
+    expect(signalUnknown).not.toHaveBeenCalled();
+  });
+
+  it('keeps the credential and retries after a 502 whose body names a 4xx: the registration may be stored', async () => {
+    const { flow, credentials, registerFinish, signalUnknown } = auth();
+    credentials.nextCreate = fakeCredential(PRF);
+    credentials.nextGet = fakeCredential(PRF);
+    registerFinish.mockRejectedValueOnce(await httpError(502, { statusCode: 400, message: 'Bad Request' }));
+
+    expect((await flow.register({ mail: 'user@example.com' })).state).toBe('unlocked');
+    expect(registerFinish).toHaveBeenCalledTimes(2);
     expect(signalUnknown).not.toHaveBeenCalled();
   });
 

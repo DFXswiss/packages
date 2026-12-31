@@ -702,6 +702,19 @@ describe('EvmSend', () => {
       }
     });
 
+    it('goes by the HTTP status of an answer, not by the one its body names', async () => {
+      const { evm, send, confirm } = setup({ submitAttempts: 2 });
+      // A gateway that passed the payment on and answers 502 with a 4xx body: repeated, not taken for a refusal.
+      const gateway = { status: 502, code: 'BadRequest', statusCode: 400 };
+      evm.failures.submit = [gateway];
+      expect((await send.send(TOKEN, confirm)).payment.state).toBe('queued');
+      evm.failures.submit = [gateway, gateway];
+      expect((await refusalOf(send.send(TOKEN, confirm))).code).toBe('submit-unknown');
+      evm.failures.submit = [{ status: 400, code: 'BadRequest', statusCode: 502 }];
+      expect((await refusalOf(send.send(TOKEN, confirm))).code).toBe('submit-refused');
+      expect(evm.released).toEqual([]);
+    });
+
     it('takes a final refusal for the outcome also after a lost answer, but no other one', async () => {
       const { evm, send, confirm } = setup();
       evm.failures.submit = ['offline', REFUSED];

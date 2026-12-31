@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
 import { bytesToHex, equalBytes, wipe as wipeArrays } from '../bytes';
 import { WaystoneError } from '../errors';
+import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../sources';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
 /**
@@ -16,10 +17,13 @@ import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
  * its whole stack before it returns, also when it fails.
  */
 
+const BIP = WAYSTONE_SPECS.shrincs;
+
+/** Both links point to the commits `sources.ts` pins. */
 export const SHRINCS_SPEC = Object.freeze({
   bip: 'BIP 363 (draft) 0.2.0',
-  reference: 'https://github.com/bitcoin/bips/blob/19e39029f73ff8a1b096ec67798d8d9675955406/bip-0363/impl/shrincs.py',
-  implementation: 'https://github.com/21Fruits/shrincs-c/tree/34992dc17533c29c7f61d58eebd37ee740e4ab3a',
+  reference: `https://github.com/${BIP.repository}/blob/${BIP.commit}/bip-0363/impl/shrincs.py`,
+  implementation: `https://github.com/${SHRINCS_C_SOURCE.repository}/tree/${SHRINCS_C_SOURCE.commit}`,
   license: 'MIT (shrincs-c), CC0-1.0 OR MIT (BIP 363 reference)',
   wasmSha256: SHRINCS_WASM_SHA256,
 });

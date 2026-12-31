@@ -51,6 +51,7 @@ import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import fixture from './fixtures/waystone-triple-v2.json';
 import { FakeWalletServer } from './helpers/fake-wallet-server';
+import { httpError } from './helpers/http-error';
 
 const families = { bitcoin: true, spark: false, evm: false };
 // The tests set the switches themselves; no shipped value is pinned.
@@ -807,6 +808,39 @@ describe('WaystoneTripleWallet: send', () => {
     expect(error.code).toBe('waystone-live-submit-unknown');
     expect(error.cause).toBe(cause);
     expect(api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('never reports a payment as not sent when status and body of the answer contradict each other', async () => {
+    for (const [status, statusCode] of [
+      [502, 400],
+      [400, 502],
+      [400, '400'],
+      [403, null],
+    ]) {
+      for (const code of ['WaystoneWitnessInvalid', 'TransactionConfirmationInvalid']) {
+        const { wallet, api } = await registeredSetup();
+        const cause = await httpError(status as number, { statusCode, code, message: code });
+        api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
+        const error = await failure(() => wallet.send(sendRequest()));
+        expect(error.code).toBe('waystone-live-submit-unknown');
+        expect(error.cause).toBe(cause);
+        expect(api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
+
+  it.each([
+    ['unavailable', { status: 'unavailable', height: null }],
+    ['without a status', { height: 106 }],
+    ['missing', undefined],
+  ])('asks no confirmation and signs nothing while the node of the account is %s', async (_name, node) => {
+    const { wallet, api, account, confirmPayment } = await registeredSetup();
+    account.node = node as unknown as WalletWaystoneLiveAccount['node'];
+    expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-node-unavailable');
+    expect(confirmPayment).not.toHaveBeenCalled();
+    expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
+    // The account itself stays readable, with what wallet-api says of its node.
+    expect(await wallet.account()).toBe(account);
   });
 
   it('never reports a payment as sent or not sent when the answer does not say that it is queued', async () => {

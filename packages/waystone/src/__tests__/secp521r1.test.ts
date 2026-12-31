@@ -218,6 +218,15 @@ describe('secp521r1 Schnorr signatures: keys and signing', () => {
       expect.objectContaining({ code: 'secp521r1-invalid-aux' }),
     );
     expect(secp521r1Verify(new Uint8Array(130), new Uint8Array(32), publicKey)).toBe(false);
+    const message = new Uint8Array(32);
+    const signature = secp521r1Sign(message, secretKey);
+    expect(secp521r1Verify(signature, message, publicKey)).toBe(true);
+    // No bytes at all: false, nothing thrown. An array of the right length is none either.
+    for (const other of [undefined, null, 'text', 131, Array.from(signature)] as unknown as Uint8Array[]) {
+      expect(secp521r1Verify(other, message, publicKey)).toBe(false);
+      expect(secp521r1Verify(signature, other, publicKey)).toBe(false);
+      expect(secp521r1Verify(signature, message, other)).toBe(false);
+    }
     expect(isSecp521r1PublicKey('key' as unknown as Uint8Array)).toBe(false);
     expect(isSecp521r1PublicKey(publicKey.subarray(1))).toBe(false);
   });

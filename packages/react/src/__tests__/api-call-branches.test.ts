@@ -285,11 +285,39 @@ describe('useApi responses', () => {
     });
     expect(mockSetAuthToken).not.toHaveBeenCalled();
   });
+
+  it.each<[string, number, unknown, true | undefined]>([
+    ['a gateway answers 502 with the body of a refusal', 502, 400, true],
+    ['a refusal names a server error', 400, 502, true],
+    ['the body names the status as text', 400, '400', true],
+    ['the body names null', 400, null, true],
+    ['the body names the same status', 400, 400, undefined],
+    ['the body names none', 400, undefined, undefined],
+  ])('keeps the status of the answer when %s', async (_label, status, statusCode, conflict) => {
+    const json = async () => ({ statusCode, message: 'x', code: 'X' });
+    mockFetch.mockResolvedValueOnce(response({ ok: false, status, json }));
+    await expect(useApi().call({ url: 'a', method: 'POST' })).rejects.toMatchObject({
+      statusCode: status,
+      code: 'X',
+      statusConflict: conflict,
+    });
+  });
 });
 
 describe('useApi 401 handling', () => {
   const unauthorized = () =>
     response({ ok: false, status: 401, json: async () => ({ statusCode: 401, message: 'Unauthorized' }) });
+
+  it('ends the session by the status of the answer, not by the one its body names', async () => {
+    const answer = (status: number, statusCode: number) =>
+      response({ ok: false, status, json: async () => ({ statusCode, message: 'x' }) });
+    mockFetch.mockResolvedValueOnce(answer(502, 401));
+    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 502 });
+    expect(mockSetAuthToken).not.toHaveBeenCalled();
+    mockFetch.mockResolvedValueOnce(answer(401, 502));
+    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 401 });
+    expect(mockSetAuthToken).toHaveBeenCalledWith(undefined);
+  });
 
   it('leaves the session alone when the call skips auth handling', async () => {
     mockFetch.mockResolvedValueOnce(unauthorized());
