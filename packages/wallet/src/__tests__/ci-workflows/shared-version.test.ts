@@ -35,15 +35,19 @@ const OTHERS = { waystone: '0.2.0-beta.4', 'bip322-multisig': '0.2.2-beta.0', 'r
 const full = (name: string) => `@dfx.swiss/${name}`;
 const shared = (version: string) => ({ core: version, react: version, wallet: version });
 
-// npm: a file of name -> versions, 404 for another name; no wait of a second before a retry
+// npm: a file of name -> versions, 404 for another name, and one of name -> unpublished versions, which only `time` has;
+// no answer without these files; no wait of a second before a retry
 const FAKE_FETCH = `import { readFileSync } from 'node:fs';
+const read = (file, name) => JSON.parse(readFileSync(file, 'utf8'))[name];
+const keys = (versions, value) => Object.fromEntries(versions.map((version) => [version, value]));
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 1000 ? 0 : ms, ...args);
 globalThis.fetch = async (url) => {
   const name = decodeURIComponent(url.replace(/^https:\\/\\/registry\\.npmjs\\.org\\//, ''));
-  const versions = JSON.parse(readFileSync(process.env.FAKE_NPM, 'utf8'))[name];
+  const versions = read(process.env.FAKE_NPM, name);
   if (!versions) return new Response('{}', { status: 404 });
-  return Response.json({ time: Object.fromEntries(versions.map((v) => [v, ''])) });
+  const unpublished = read(process.env.FAKE_NPM + '.unpublished', name) ?? [];
+  return Response.json({ versions: keys(versions, {}), time: keys([...versions, ...unpublished], '') });
 };
 `;
 // Knows only the two commands of a beta and a stable run and moves the dist-tag of each.
@@ -204,6 +208,7 @@ beforeEach(() => {
   npm = join(dir, 'npm.json');
   writeFileSync(npm, '{}');
   writeFileSync(`${npm}.tags`, '{}');
+  writeFileSync(`${npm}.unpublished`, '{}');
   writeFileSync(join(dir, 'fetch.mjs'), FAKE_FETCH);
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'npx'), FAKE_NPX, { mode: 0o755 });
@@ -256,6 +261,9 @@ describe('the beta release', () => {
   it('releases all three for a change in wallet or in waystone, and none for another package', () => {
     workspace(shared('2.0.0-beta.31'));
     change('wallet', 'chore(wallet): a');
+    // annotated tags that name no release: the change up to them is still released (Lerna itself refuses one at HEAD)
+    for (const tag of ['nightly', 'nightly@today']) git('tag', tag, '-m', tag);
+    git('commit', '--quiet', '--allow-empty', '-m', 'docs: a');
     expect(script('beta').code).toBe(0);
     expect(versions()).toEqual({ ...OTHERS, ...shared('2.0.0-beta.32') });
     // the changelog lists no chore, but wallet has a change
@@ -311,15 +319,36 @@ describe('the beta release', () => {
     const latest = () => Object.keys(PACKAGES).map((name) => [name, distTags()[full(name)].latest]);
     expect(Object.fromEntries(latest())).toEqual(synced);
 
+    // the publish alone, with only core missing: unpublished, so that just `time` has 2.0.0, or not known to npm at all
     git('checkout', '--quiet', 'develop');
+    const [complete, tags] = [published(), distTags()];
+    const publishBeta = (env = {}) => run(process.execPath, ['scripts/shared-version.mjs', 'publish-beta'], env);
+    writeFileSync(`${npm}.unpublished`, JSON.stringify({ [full('core')]: ['2.0.0'] }));
+    const { [full('core')]: core, ...without } = complete;
+    for (const have of [{ ...without, [full('core')]: core.filter((v) => v !== '2.0.0') }, without]) {
+      writeFileSync(npm, JSON.stringify(have));
+      const refused = publishBeta();
+      const text = `npm lacks stable versions, so this run publishes nothing: ${full('core')}@2.0.0. Dispatch`;
+      expect([refused.code, refused.output]).toEqual([1, expect.stringContaining(text)]);
+      expect([published(), distTags()]).toEqual([have, tags]);
+    }
+    writeFileSync(npm, JSON.stringify(complete));
+    // npm does not answer: the head of develop fails, a run that develop overtook ends with its notice
+    const silent = { FAKE_NPM: join(dir, 'none') };
+    expect(publishBeta(silent)).toMatchObject({ code: 1, output: expect.stringContaining('npm did not answer for') });
+    git('reset', '--quiet', '--hard', 'HEAD~1');
+    const notice = expect.stringContaining('::notice::develop moved on from');
+    expect(publishBeta(silent)).toMatchObject({ code: 0, output: notice });
+    git('reset', '--quiet', '--hard', 'origin/develop');
+
     change('bip322-multisig', 'fix(bip322-multisig): a');
     expect(beta().code).toBe(0);
     expect(versions()).toEqual({ ...synced, 'bip322-multisig': '0.2.3-beta.0' });
     expect(Object.fromEntries(latest())).toEqual(synced);
     expect(distTags()[full('bip322-multisig')].beta).toBe('0.2.3-beta.0');
 
-    // taken: beta.0 on npm by wallet, beta.1 by a tag that only origin has
-    writeFileSync(npm, JSON.stringify({ ...published(), [full('wallet')]: ['2.0.0', '2.1.0-beta.0'] }));
+    // taken: beta.0 by an unpublished version of wallet, beta.1 by a tag that only origin has
+    writeFileSync(`${npm}.unpublished`, JSON.stringify({ [full('wallet')]: ['2.1.0-beta.0'] }));
     git('tag', `${full('core')}@2.1.0-beta.1`, '-m', 'x');
     git('push', '--quiet', 'origin', '--tags');
     git('tag', '-d', `${full('core')}@2.1.0-beta.1`);

@@ -108,8 +108,10 @@ function check({ tagged = false } = {}) {
   return version;
 }
 
-// Every version of a package that npm has or ever had (an unpublished one stays in `time` and cannot be used again).
-async function published(name) {
+// The versions of a package on npm: `offered` now, which is what `lerna publish from-package` looks at, and `used`, also
+// the unpublished ones, which stay in `time` and cannot be used again. A package npm does not know (404) is a failure,
+// or with `unknownIsEmpty` one without versions.
+async function published(name, { unknownIsEmpty = false } = {}) {
   const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}`;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -117,9 +119,11 @@ async function published(name) {
         headers: { accept: 'application/json', 'cache-control': 'no-cache' },
         signal: AbortSignal.timeout(10_000),
       });
+      if (unknownIsEmpty && answer.status === 404) return { offered: [], used: [] };
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
       const { versions = {}, time = {} } = await answer.json();
-      return [...Object.keys(versions), ...Object.keys(time)];
+      const offered = Object.keys(versions);
+      return { offered, used: [...offered, ...Object.keys(time)] };
     } catch (error) {
       if (attempt === 3) throw new Error(`npm did not answer for ${name}, so nothing is released: ${error.message}`);
       await sleep(1000);
@@ -132,7 +136,7 @@ async function published(name) {
 async function takenVersions() {
   const remote = lines(git('ls-remote', '--tags', 'origin')).map((line) => line.split('\trefs/tags/')[1]);
   const tags = new Set([...lines(git('tag', '--list')), ...remote]);
-  const onNpm = new Set((await Promise.all(GROUP.map(published))).flat());
+  const onNpm = new Set((await Promise.all(GROUP.map((name) => published(name)))).flatMap(({ used }) => used));
   return (version) => onNpm.has(version) || GROUP.some((name) => tags.has(`${name}@${version}`));
 }
 
@@ -163,8 +167,15 @@ function resume() {
 // follows first parents only, would count from the beta before them and release every package again. Without such a
 // commit (undefined) Lerna decides.
 function lastReleased() {
-  // annotated tags only, as Lerna
-  const released = new Set(lines(git('for-each-ref', '--format=%(*tree)', 'refs/tags')));
+  const { valid } = require('semver');
+  // annotated tags only, as Lerna, and only those named <package name>@<version>: another one marks no release, and the
+  // changes before it would be left out
+  const released = new Set(
+    lines(git('for-each-ref', '--format=%(refname:strip=2) %(*tree)', 'refs/tags'))
+      .map((line) => line.split(' '))
+      .filter(([tag, tree]) => tree && /^.+@/.test(tag) && valid(tag.slice(tag.lastIndexOf('@') + 1)))
+      .map(([, tree]) => tree),
+  );
   const commits = lines(git('log', '--first-parent', '--format=%H %T')).map((line) => line.split(' '));
   return commits.find(([, tree]) => released.has(tree))?.[0];
 }
@@ -274,14 +285,21 @@ async function version(mode, flag) {
 // from-package (not from-git) publishes every version of a package.json that npm lacks, also without a tag on HEAD, so a
 // re-run or a dispatch recovers a partly failed publish. It would also publish a stable version that the stable release
 // did not bring to npm, under beta, and the next dispatch on main would find nothing to put under latest: so then this
-// run fails. The stable release needs no such checks. When main moved on, an old run fails before the publish: at the
-// existing tags when it versions the dispatched commit again, else at the atomic push of main, which is rejected.
+// run fails. The stable release needs no such checks. When main moved on, an old run fails before the publish: when it
+// versions the dispatched commit again, at the existing tags or, when no tag collides, at the atomic push of main, which
+// is rejected; else always at that push.
 async function publishBeta() {
   check();
   const { prerelease } = require('semver');
   const stable = workspaces().filter(({ manifest }) => !manifest.private && !prerelease(manifest.version));
-  const onNpm = await Promise.all(stable.map(({ manifest }) => published(manifest.name)));
-  const missing = stable.filter(({ manifest }, i) => !onNpm[i].includes(manifest.version));
+  let missing = [];
+  let failure; // thrown only after the comparison below: a run that the branch overtook needs no answer of npm
+  try {
+    const onNpm = await Promise.all(stable.map(({ manifest }) => published(manifest.name, { unknownIsEmpty: true })));
+    missing = stable.filter(({ manifest }, i) => !onNpm[i].offered.includes(manifest.version));
+  } catch (error) {
+    failure = error;
+  }
 
   const branch = git('symbolic-ref', '--short', 'HEAD');
   const head = git('rev-parse', 'HEAD');
@@ -293,6 +311,7 @@ async function publishBeta() {
     );
     return;
   }
+  if (failure) throw failure;
   if (missing.length > 0) {
     const names = missing.map(({ manifest }) => `${manifest.name}@${manifest.version}`).join(', ');
     throw new Error(
