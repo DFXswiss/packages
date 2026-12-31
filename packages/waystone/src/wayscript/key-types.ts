@@ -1,5 +1,5 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { concatBytes } from '../bytes';
+import { concatBytes, isBytes } from '../bytes';
 import { WaystoneError } from '../errors';
 import { isSecp521r1PublicKey, SECP521R1_PUBLIC_KEY_BYTES, SECP521R1_SIGNATURE_BYTES } from '../secp521r1/schnorr';
 import { SHRINCS_PUBLIC_KEY_BYTES } from '../shrincs/shrincs';
@@ -110,7 +110,7 @@ function isComponentKey(scheme: WayscriptScheme, key: Uint8Array): boolean {
  * exist. Consensus is laxer (an unknown key type accepts any signature), so never fund a key that fails this check.
  */
 export function isWayscriptPublicKey(publicKey: Uint8Array): boolean {
-  if (!(publicKey instanceof Uint8Array)) return false;
+  if (!isBytes(publicKey)) return false;
   const keyType = wayscriptKeyType(publicKey[0]);
   if (!keyType || publicKey.length !== keyType.publicKeyBytes) return false;
   const keys = splitWayscriptKey(keyType, publicKey);
@@ -123,7 +123,7 @@ export function wayscriptPublicKey(type: number, keys: WayscriptParts): Uint8Arr
   if (!keyType) throw new WaystoneError('wayscript-invalid-key');
   const parts = keyType.components.map(({ scheme, keyBytes }) => {
     const key = keys[scheme];
-    if (!(key instanceof Uint8Array) || key.length !== keyBytes) throw new WaystoneError('wayscript-invalid-key');
+    if (!isBytes(key) || key.length !== keyBytes) throw new WaystoneError('wayscript-invalid-key');
     return key;
   });
   const publicKey = concatBytes(Uint8Array.of(type), ...parts);

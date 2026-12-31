@@ -1,5 +1,5 @@
 import { bech32m } from '@scure/base';
-import { concatBytes, equalBytes } from './bytes';
+import { concatBytes, equalBytes, isBytes } from './bytes';
 import { WaystoneError } from './errors';
 import { taggedHash } from './tagged-hash';
 
@@ -125,7 +125,7 @@ function buildNode(node: P2mrTreeNode, depth: number, options: P2mrTreeOptions):
     };
   }
   const leaf = node as P2mrLeafInput;
-  if (!(leaf?.script instanceof Uint8Array)) throw new WaystoneError('p2mr-invalid-tree');
+  if (!isBytes(leaf?.script)) throw new WaystoneError('p2mr-invalid-tree');
   if (!isLeafVersion(leaf.leafVersion)) throw new WaystoneError('p2mr-invalid-leaf-version');
   if (leaf.leafVersion !== WAYSCRIPT_LEAF_VERSION && !options.allowUndefinedLeafVersions) {
     throw new WaystoneError('p2mr-undefined-leaf-version');

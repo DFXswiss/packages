@@ -1,5 +1,5 @@
 import { schnorr } from '@noble/curves/secp256k1';
-import { concatBytes, utf8ToBytes } from '../bytes';
+import { concatBytes, isBytes, utf8ToBytes } from '../bytes';
 import { WaystoneError } from '../errors';
 import { secp521r1PublicKey, secp521r1Sign, secp521r1Verify } from '../secp521r1/schnorr';
 import type { Shrincs } from '../shrincs/shrincs';
@@ -75,7 +75,7 @@ export type WayscriptSecretKeys = WayscriptParts;
 
 function secretKey(keys: WayscriptSecretKeys, scheme: WayscriptScheme): Uint8Array {
   const key = keys[scheme];
-  if (!(key instanceof Uint8Array)) throw new WaystoneError('wayscript-invalid-key');
+  if (!isBytes(key)) throw new WaystoneError('wayscript-invalid-key');
   return key;
 }
 

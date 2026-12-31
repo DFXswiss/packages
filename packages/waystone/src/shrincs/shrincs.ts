@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
-import { bytesToHex, equalBytes, wipe as wipeArrays } from '../bytes';
+import { bytesToHex, equalBytes, isBytes, wipe as wipeArrays } from '../bytes';
 import { WaystoneError } from '../errors';
 import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../sources';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
@@ -91,7 +91,7 @@ function runtime(): ShrincsWasmRuntime {
 }
 
 function checkBytes(value: Uint8Array, length: number): void {
-  if (!(value instanceof Uint8Array) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
+  if (!isBytes(value) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
 }
 
 /** Wraps an instantiated module; every input goes through its I/O buffer, which is wiped with the stack afterwards. */
@@ -169,7 +169,7 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     signStateless(message, context, secretKey, optRand) {
       checkBytes(secretKey, SHRINCS_SECRET_KEY_BYTES);
       if (optRand !== undefined) checkBytes(optRand, 16);
-      if (!(message instanceof Uint8Array) || !(context instanceof Uint8Array)) {
+      if (!isBytes(message) || !isBytes(context)) {
         throw new WaystoneError('shrincs-invalid-input');
       }
       if (context.length > SHRINCS_MAX_CONTEXT_BYTES) throw new WaystoneError('shrincs-invalid-input');
@@ -205,8 +205,8 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     verify(message, signature, context, publicKey) {
       try {
         checkBytes(publicKey, SHRINCS_PUBLIC_KEY_BYTES);
-        if (!(message instanceof Uint8Array) || !(signature instanceof Uint8Array)) return false;
-        if (!(context instanceof Uint8Array) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
+        if (!isBytes(message) || !isBytes(signature)) return false;
+        if (!isBytes(context) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
         return run(() => {
           const [messageAt, sigAt, contextAt, publicAt] = place([message, signature, context, publicKey]);
           return (

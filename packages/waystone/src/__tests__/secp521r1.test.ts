@@ -4,6 +4,7 @@ import { cshake128 } from '@noble/hashes/sha3-addons';
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { runInNewContext } from 'vm';
 import {
   bytesToHex,
   hexToBytes,
@@ -229,5 +230,21 @@ describe('secp521r1 Schnorr signatures: keys and signing', () => {
     }
     expect(isSecp521r1PublicKey('key' as unknown as Uint8Array)).toBe(false);
     expect(isSecp521r1PublicKey(publicKey.subarray(1))).toBe(false);
+  });
+
+  it('takes the byte arrays of another realm, such as those of a frame', () => {
+    const Foreign = runInNewContext('Uint8Array') as Uint8ArrayConstructor;
+    const foreign = (bytes: Uint8Array) => Foreign.from(bytes);
+    const message = new Uint8Array(32).fill(5);
+    const aux = new Uint8Array(32).fill(6);
+    const secretKey = secp521r1SecretKey(scalar(7n));
+    const publicKey = secp521r1PublicKey(secretKey);
+    const signature = secp521r1Sign(message, secretKey, aux);
+    expect(foreign(message)).not.toBeInstanceOf(Uint8Array);
+    expect(secp521r1PublicKey(foreign(secretKey))).toEqual(publicKey);
+    expect(isSecp521r1PublicKey(foreign(publicKey))).toBe(true);
+    expect(secp521r1Sign(foreign(message), foreign(secretKey), foreign(aux))).toEqual(signature);
+    expect(secp521r1Verify(foreign(signature), foreign(message), foreign(publicKey))).toBe(true);
+    expect(secp521r1Verify(foreign(signature), foreign(aux), foreign(publicKey))).toBe(false);
   });
 });

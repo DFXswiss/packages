@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { runInNewContext } from 'vm';
 import {
   SHRINCS_SPEC,
   SHRINCS_STATELESS_SIGNATURE_BYTES,
@@ -155,6 +156,19 @@ describe('SHRINCS module', () => {
     const message = new Uint8Array(32);
     const signature = shrincs.signStateless(message, CONTEXT, secretKey);
     expect(shrincs.verify(message, signature, CONTEXT, publicKey)).toBe(true);
+  });
+
+  it('takes the byte arrays of another realm, such as those of a frame', () => {
+    const Foreign = runInNewContext('Uint8Array') as Uint8ArrayConstructor;
+    const foreign = (bytes: Uint8Array) => Foreign.from(bytes);
+    const seed = new Uint8Array(48).fill(3);
+    const message = new Uint8Array(32).fill(5);
+    const { secretKey, publicKey } = shrincs.keygen(seed);
+    expect(foreign(seed)).not.toBeInstanceOf(Uint8Array);
+    expect(shrincs.keygen(foreign(seed))).toEqual({ secretKey, publicKey });
+    const signature = shrincs.signStateless(foreign(message), foreign(CONTEXT), foreign(secretKey));
+    expect(signature).toEqual(shrincs.signStateless(message, CONTEXT, secretKey));
+    expect(shrincs.verify(foreign(message), foreign(signature), foreign(CONTEXT), foreign(publicKey))).toBe(true);
   });
 
   it('answers false for malformed input to verification, never throws', () => {

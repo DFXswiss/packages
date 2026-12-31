@@ -1,4 +1,4 @@
-import { equalBytes } from '../bytes';
+import { equalBytes, isBytes } from '../bytes';
 import { WaystoneError } from '../errors';
 import {
   p2mrAddress,
@@ -88,7 +88,7 @@ export function waystoneTripleLeafScript(publicKey: Uint8Array): Uint8Array {
 
 /** The public key of a leaf script of this key type, or undefined for any other script. */
 export function parseWaystoneTripleLeaf(script: Uint8Array): Uint8Array | undefined {
-  if (!(script instanceof Uint8Array) || script.length !== WAYSTONE_TRIPLE_SCRIPT_BYTES) return undefined;
+  if (!isBytes(script) || script.length !== WAYSTONE_TRIPLE_SCRIPT_BYTES) return undefined;
   const publicKey = script.slice(2, 2 + WAYSTONE_TRIPLE_PUBLIC_KEY_BYTES);
   if (!isWaystoneTriplePublicKey(publicKey)) return undefined;
   return equalBytes(wayscriptChecksigScript(publicKey), script) ? publicKey : undefined;

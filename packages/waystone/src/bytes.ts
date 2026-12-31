@@ -1,6 +1,6 @@
-import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
+import { bytesToHex, concatBytes, hexToBytes, isBytes, utf8ToBytes } from '@noble/hashes/utils';
 
-export { bytesToHex, concatBytes, hexToBytes, utf8ToBytes };
+export { bytesToHex, concatBytes, hexToBytes, isBytes, utf8ToBytes };
 
 /** Zeroes byte arrays that held a secret. */
 export function wipe(...arrays: Uint8Array[]): void {
