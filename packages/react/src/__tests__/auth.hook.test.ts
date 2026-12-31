@@ -10,10 +10,10 @@ jest.mock('../hooks/api.hook', () => ({
   useApi: () => ({ call: mockCall }),
 }));
 
-import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
+import { AccountMergeReason, AccountMergeStatus } from '../definitions/auth';
 import { TfaLevel } from '../definitions/kyc';
 // Through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
-import { useAuth } from '../index';
+import { AuthWalletType, useAuth } from '../index';
 import type { AccountMergePreview, AddressStatus, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
 
 describe('useAuth', () => {
@@ -303,6 +303,15 @@ describe('useAuth', () => {
         language: undefined,
       },
     });
+  });
+
+  it('authenticates with the wallet type of the web wallet', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.authenticate('0x123', '0xabc', undefined, undefined, undefined, undefined, AuthWalletType.WEB_WALLET);
+    expect(mockCall.mock.calls[0][0].data.walletType).toBe('WebWallet');
   });
 
   it('signs up with a non-numeric wallet as wallet name', async () => {

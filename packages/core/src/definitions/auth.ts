@@ -122,4 +122,5 @@ export enum AuthWalletType {
   ALBY = 'Alby',
   WALLET_CONNECT = 'WalletConnect',
   DFX_TARO = 'DfxTaro',
+  WEB_WALLET = 'WebWallet',
 }

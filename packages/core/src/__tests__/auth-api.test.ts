@@ -395,6 +395,25 @@ describe('AuthApi', () => {
       });
     });
 
+    it('sends the wallet type of the web wallet with authenticate, sign in and sign up', async () => {
+      const { client, requests } = createRootClient([{ accessToken: 'a' }, { accessToken: 'b' }, { accessToken: 'c' }]);
+      const params: AuthenticateParams = {
+        address: '0x123',
+        signature: '0xabc',
+        walletType: AuthWalletType.WEB_WALLET,
+      };
+
+      await client.auth.authenticate(params);
+      await client.auth.signIn(params);
+      await client.auth.signUp(params);
+
+      expect(requests().map(({ url, body }) => [url, body.walletType])).toEqual([
+        ['https://api.dfx.swiss/v1/auth', 'WebWallet'],
+        ['https://api.dfx.swiss/v1/auth/signIn', 'WebWallet'],
+        ['https://api.dfx.swiss/v1/auth/signUp', 'WebWallet'],
+      ]);
+    });
+
     it('signs up with a numeric wallet as walletId', async () => {
       const mockHttp = createMockHttpClient([{ resolve: { accessToken: 'token' } }]);
       const api = new AuthApi(mockHttp);
