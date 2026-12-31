@@ -63,6 +63,13 @@ const broken = <T extends object>(value: T, name: string): T =>
   Object.defineProperty({ ...value }, name, { get: throwing, enumerable: true });
 const UNREADABLE = { code: 'evm-unreadable-input', message: 'The given object cannot be read' };
 const GIVEN: ConfirmableEvmPayment = { network: 'Ethereum', prepareId: PREPARE_ID, signingHash: '0x' };
+const NO_TEXT = { code: 'evm-invalid-intent', message: 'A field that has to be a text is none' };
+/** `GIVEN` with each of its fields, one at a time, as something that is no text. */
+const NOT_TEXTS = ['network', 'prepareId', 'signingHash'].flatMap((name) =>
+  [undefined, null, 7, ['0x'], { toLowerCase: () => '0x' }].map(
+    (value) => ({ ...GIVEN, [name]: value }) as ConfirmableEvmPayment,
+  ),
+);
 
 function expectNothingSent(evm: FakeEvm) {
   expect(evm.submitted).toEqual([]);
@@ -179,6 +186,19 @@ describe('a passkey session', () => {
     expect(ceremonies.assert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['PRF', undefined],
+    ['password', { backupEligible: true, backedUp: true }],
+  ])('of a %s wallet begins nothing for a payment with a field that is no text', async (_kind, answer) => {
+    const { server, auth, ceremonies } = passkey(answer);
+    for (const payment of NOT_TEXTS) {
+      const run = auth.evmTransactionConfirmation('session', payment, CREDENTIAL);
+      await expect(run).rejects.toMatchObject(NO_TEXT);
+    }
+    expect(server.requests).toEqual([]);
+    expect(ceremonies.assert).not.toHaveBeenCalled();
+  });
+
   it('signs nothing while wallet-api has the confirmation off, and passes any other refusal on', async () => {
     for (const [code, expected] of [
       ['WalletFeatureDisabled', { code: 'confirmation-unavailable', cause: expect.any(ApiException) }],
@@ -260,6 +280,22 @@ describe('an e-mail account', () => {
     }
     for (const name of ['network', 'prepareId', 'signingHash']) {
       await expect(emailEvmConfirmer(own)(broken(GIVEN, name))).rejects.toMatchObject(UNREADABLE);
+    }
+    expect(askPassword).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(requests);
+  });
+
+  it('asks nothing for a payment with a field that is no text', async () => {
+    const askPassword = jest.fn(async () => PASSWORD);
+    const { server, account, wallet, token } = await email(askPassword);
+    const requests = server.requests.length;
+    const input = { wallet, token, askPassword };
+    const gates = [
+      account.evmTransactionConfirmer(input),
+      emailEvmConfirmer({ ...input, api: server.api, argon2id: fast }),
+    ];
+    for (const gate of gates) {
+      for (const payment of NOT_TEXTS) await expect(gate(payment)).rejects.toMatchObject(NO_TEXT);
     }
     expect(askPassword).not.toHaveBeenCalled();
     expect(server.requests).toHaveLength(requests);

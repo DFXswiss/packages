@@ -1,7 +1,7 @@
 import type { WalletEvmNetworkId, WalletSubmitConfirmation, WalletTransactionConfirmation } from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import { utf8ToBytes } from '../util/bytes';
-import { readFields } from './evm-fields';
+import { readFields, readText } from './evm-fields';
 
 /** The prepared payment a confirmation is bound to: its network, `prepareId` and what is about to be signed. */
 export interface ConfirmableEvmPayment {
@@ -22,9 +22,17 @@ export type EvmTransactionConfirmer<C extends WalletSubmitConfirmation = WalletT
   payment: ConfirmableEvmPayment,
 ) => Promise<C | undefined>;
 
-/** The payment of a gate, each field read once; one that cannot be read is `evm-unreadable-input`. */
+/**
+ * The payment of a gate, each field read once and checked before anything is asked: one that cannot be read is
+ * `evm-unreadable-input`, one with a field that is no text `evm-invalid-intent`.
+ */
 export function readConfirmablePayment(given: ConfirmableEvmPayment): ConfirmableEvmPayment {
-  return readFields(given, ['network', 'prepareId', 'signingHash']) as ConfirmableEvmPayment;
+  const { network, prepareId, signingHash } = readFields(given, ['network', 'prepareId', 'signingHash']);
+  return {
+    network: readText(network) as WalletEvmNetworkId,
+    prepareId: readText(prepareId),
+    signingHash: readText(signingHash),
+  };
 }
 
 /** The domain of wallet-api's confirmation digest of an EVM payment. */

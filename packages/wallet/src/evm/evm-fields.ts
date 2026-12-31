@@ -80,6 +80,12 @@ export function parseQuantity(value: unknown, field: string, limit: bigint = UIN
   return quantity;
 }
 
+/** A field of the caller that has to be a text, such as an id or a hash. The message never shows the value. */
+export function readText(value: unknown): string {
+  if (typeof value !== 'string') throw new WalletError('evm-invalid-intent', 'A field that has to be a text is none');
+  return value;
+}
+
 /** An amount the user confirmed: a bigint or a decimal text without sign, leading zeros or separators. */
 export function parseAmount(value: unknown, field: string): bigint {
   const isDecimal = typeof value === 'string' && value.length <= UINT256_DIGITS && /^(0|[1-9][0-9]*)$/.test(value);

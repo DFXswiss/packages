@@ -315,8 +315,9 @@ export type WalletApiErrorCode =
   | 'TransactionMismatch'
   // Feature `transactionPasskeyConfirmation`: a signed submit without `confirmation` (403), or with one wallet-api
   // refused (400: another payment, account or session, used, expired, no user verification, a revoked passkey).
-  // Nothing was queued. While the feature is on, the Spark send (`POST spark/send` and `send/:id/signature`) answers
-  // 403 `TransactionConfirmationRequired` too and stores nothing: it takes no confirmation yet.
+  // Nothing was queued. A Spark send is confirmed before its signature: while the feature is on, `send/:id/confirm`
+  // answers the same two codes for its `confirmation`, and `send/:id/signature` answers 403
+  // `TransactionConfirmationRequired` for a package whose amount and fee were not confirmed there, and stores nothing.
   | 'TransactionConfirmationRequired'
   | 'TransactionConfirmationInvalid'
   // 409 of `confirm/begin` for an e-mail account that has no confirmation key yet (created before the key): the app asks
@@ -1375,8 +1376,9 @@ export type WalletDestinationFamily = 'spark' | 'bitcoin' | 'evm';
 /**
  * Answer of `POST /wallet/destination` (200; the route stores nothing). Refusals: 403 `WalletFeatureDisabled`, 401
  * `SessionRequired`/`SessionInvalid`, 400 `BadRequest`, 429 `DestinationRateLimited`, 400 `DestinationUnrecognized`,
- * `DestinationUnsupported` (for a host that is not listed and for an EVM text with a `reason`,
- * {@link WalletDestinationUnsupportedReason}), `DestinationOtherNetwork`, `DestinationExpired`,
+ * `DestinationUnsupported` (its `reason` is `hostNotAllowed`, for a host that is not listed; the reasons for an EVM text
+ * exist only in wallet-api's design, {@link WalletDestinationUnsupportedReason}), `DestinationOtherNetwork`,
+ * `DestinationExpired`,
  * `DestinationInvalid` (an EVM address with a wrong checksum) (these carry `userMessage` and `retryable`, see
  * {@link walletApiRefusal}), 404 `EsploraNotConfigured` for a blockchain the Bitcoin routes do not
  * answer for.

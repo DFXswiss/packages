@@ -127,7 +127,7 @@ const EVM_INPUT = ['api', 'wallet', 'token', 'askPassword', 'argon2id'] as const
  * `WalletApiAuth.evmTransactionConfirmation`: the same steps and refusals as {@link emailPasswordConfirmer}, with a
  * challenge that is bound to the signing hash this device computed (`evmConfirmationDigest`). The begin's answer must name
  * the `kind` `password`: one without a `kind` is refused like one of another. An input or a payment that cannot be read
- * is `evm-unreadable-input`, before anything is asked.
+ * is `evm-unreadable-input`, and a payment with a field that is no text `evm-invalid-intent`, before anything is asked.
  */
 export function emailEvmConfirmer(input: {
   api: WalletApi;
