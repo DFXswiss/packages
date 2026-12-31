@@ -109,6 +109,7 @@ export class AuthApi {
    *
    * With `accountId` or `token` it sends exactly one request, for that account and with that session: a repeat without
    * the session would open a separate account. A refusal reaches the caller unchanged (`ApiException` with its `code`).
+   * An empty string as `token` counts as given: that one request then sends no session.
    */
   async authenticate(params: AuthenticateParams & AuthenticateAccount): Promise<SignIn> {
     const { accountId, token } = params;
