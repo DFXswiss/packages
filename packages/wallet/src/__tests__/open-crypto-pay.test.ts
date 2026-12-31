@@ -21,6 +21,7 @@ import {
   PRF_OUTPUT_BYTES,
   type OpenCryptoPayRecoveryOptions,
 } from '../index';
+import { RECOVERY_RATE } from '../session/recovery-rate';
 import { bitcoinOutputScript, bitcoinPsbtTxid, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
 
@@ -353,6 +354,79 @@ describe('the recovery of an OpenCryptoPay payment', () => {
     await refused(recovery(ring), { code: 'invalid-fee-rate' }, { fees: rates() });
     const offline = new ApiException(0, 'offline');
     await refused(recovery(ring), offline, { fees: () => Promise.reject(offline) });
+  });
+
+  it('reads the class rates alongside the prepare, so a change after it refuses no honest recovery', async () => {
+    const { txid } = signedBy(ring);
+    const answer = recovery(ring, { fee: 550 });
+    const api = server(answer);
+    // wallet-api prices the recovery at 5 sat/vB, and names 2 sat/vB from then on.
+    let normal = 5;
+    api.bitcoinFees.mockImplementation(async () => ({ rates: { fast: 5, normal, slow: 0.5 } }));
+    api.openCryptoPayRecoverPrepare.mockImplementation(async () => {
+      normal = 2;
+      return answer;
+    });
+    const send = sender(api, ring, { of: unknown(txid), recovery: { changeAddress: change(ring) } });
+    await expect(send.prepareCancel(txid)).resolves.toMatchObject({ summary: { fee: 550n } });
+    expect(api.bitcoinFees).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+
+    // An own rate needs no class rate.
+    const exact = { changeAddress: change(ring), feeRateSatPerVb: 5 };
+    await sender(api, ring, { of: unknown(txid), recovery: exact }).prepareCancel(txid);
+    expect(api.bitcoinFees).toHaveBeenCalledTimes(1);
+  });
+
+  it('prepares nothing when it is ended while the class rates are asked for', async () => {
+    const { txid } = signedBy(ring);
+    const api = server(recovery(ring));
+    const send = sender(api, ring, { of: unknown(txid), recovery: { changeAddress: change(ring) } });
+    api.bitcoinFees.mockImplementation(async () => {
+      send.end();
+      throw new Error('offline');
+    });
+    await expect(send.prepareCancel(txid)).rejects.toMatchObject({ code: 'sign-check-refused' });
+    expect(api.openCryptoPayRecoverPrepare).not.toHaveBeenCalled();
+  });
+
+  it('is refused and released when its asked rate does not reach the device', async () => {
+    const { txid } = signedBy(ring);
+    const api = server(recovery(ring));
+    const adapter = openCryptoPayRecoveryApi(api as unknown as WalletApi, unknown(txid), {
+      changeAddress: change(ring),
+    });
+    // As an adapter of an older version of this package answers.
+    const rateless = Object.create(adapter, { [RECOVERY_RATE]: { value: undefined } }) as WalletApi;
+    const gate = jest.fn();
+    const send = new BitcoinSend({ api: rateless, keys: ring, token: TOKEN, confirmTransaction: gate });
+    const sign = jest.spyOn(send, 'sign');
+    const confirm = jest.fn(YES);
+    await expect(send.cancelPayment(txid, confirm)).rejects.toMatchObject({
+      ...MISMATCH,
+      message: expect.stringContaining('names no requested fee rate'),
+    });
+    for (const step of [confirm, gate, sign, api.openCryptoPayRecoverSubmit]) expect(step).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
+  });
+
+  it('is checked the same when the app loaded this package twice', async () => {
+    let copy!: { openCryptoPayRecoveryApi: typeof openCryptoPayRecoveryApi };
+    jest.isolateModules(() => {
+      copy = jest.requireActual('../session/open-crypto-pay');
+    });
+    expect(copy.openCryptoPayRecoveryApi).not.toBe(openCryptoPayRecoveryApi);
+
+    const { txid } = signedBy(ring);
+    const recover = (answer: WalletOpenCryptoPayRecoverPrepare) => {
+      const api = server(answer) as unknown as WalletApi;
+      const adapter = copy.openCryptoPayRecoveryApi(api, unknown(txid), { changeAddress: change(ring) });
+      return new BitcoinSend({ api: adapter, keys: ring, token: TOKEN }).prepareCancel(txid);
+    };
+    await expect(recover(recovery(ring))).resolves.toMatchObject({ replaced: { fee: BigInt(PAYMENT_FEE) } });
+    await expect(recover(recovery(ring, { fee: RECOVERY_FEE + 1 }))).rejects.toThrow(`exceeds ${RECOVERY_FEE} sat`);
+    const unproven = { ...recovery(ring), originalTransaction: undefined as unknown as string };
+    await expect(recover(unproven)).rejects.toThrow('did not send the payment');
   });
 
   it('is not asked for with a rate that is none', () => {

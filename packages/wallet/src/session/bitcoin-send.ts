@@ -998,14 +998,21 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       const maxFee = limit === undefined ? undefined : toSats(limit, 'maxFee');
       const { api, token } = this.options;
       const { bitcoinPrepareCancel } = api;
-      this.start(run, 'step');
-      const prepare = this.made(run, await bitcoinPrepareCancel.call(api, this.blockchain, txid, token));
       // Only the recovery of an OpenCryptoPay payment names one; the fee of any other cancellation is the caller's to cap.
       const { [RECOVERY_RATE]: asked } = api as RecoveringWalletApi;
-      const feeRate =
-        asked?.feeRate === undefined
-          ? asked?.feeRateSatPerVb
-          : feeRateOfChoice(await this.during(run, () => this.fees()), asked.feeRate);
+      const choice = asked?.feeRate;
+      let feeRate = asked?.feeRateSatPerVb;
+      this.start(run, 'step');
+      // Alongside, as for a payment: wallet-api prices the recovery with the rate of that class at the same time.
+      const fees = Promise.allSettled([choice !== undefined ? this.fees() : undefined]);
+      // Asked for the fees, the caller's `api` may have ended the run.
+      this.start(run, 'step');
+      const prepare = this.made(run, await bitcoinPrepareCancel.call(api, this.blockchain, txid, token));
+      if (choice !== undefined) {
+        const [feesResult] = await this.during(run, () => fees);
+        if (feesResult.status === 'rejected') throw feesResult.reason;
+        feeRate = feeRateOfChoice(feesResult.value, choice);
+      }
       const summary = verifyBitcoinCancelPrepare(keys, prepare, {
         blockchain: this.blockchain,
         txid,
@@ -1471,7 +1478,9 @@ export function verifyBitcoinPrepare(
  * so a missing `originalTransaction` is refused, and the fee is at most the highest of what wallet-api prices a
  * replacement with: `ceil(feeRate × vsize)`, the lowest fee above that pays for the replacement (both as for a speed-up,
  * {@link verifyBitcoinSpeedUpPrepare}), and one satoshi above the payment's fee rate. A rate above
- * {@link MAX_PREPARE_FEE_RATE} is refused, also when it is a class rate wallet-api named.
+ * {@link MAX_PREPARE_FEE_RATE} is refused, also when it is a class rate wallet-api named. An answer that names a
+ * `paymentId` is such a recovery and is refused without a `feeRate`: nobody would have bounded its fee or asked for the
+ * payment itself.
  */
 export function verifyBitcoinCancelPrepare(
   keys: KeyRing,
@@ -1487,6 +1496,9 @@ export function verifyBitcoinCancelPrepare(
     fail(`Prepared for ${prepare.blockchain}, not ${expected.blockchain}`);
   if (prepare.replacesTxid?.toLowerCase() !== expected.txid.toLowerCase()) {
     fail('The prepared cancellation replaces another payment');
+  }
+  if ('paymentId' in prepare && expected.feeRate === undefined) {
+    fail('The recovery of an OpenCryptoPay payment names no requested fee rate');
   }
   if (!findBitcoinKey(keys, prepare.refundAddress, scan)) fail('The refund address is not an address of this wallet');
 

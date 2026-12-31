@@ -2417,7 +2417,8 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
 - The fee of a recovery is at least what replaces the payment (its fee plus 0.1 sat/vB for the recovery's own size, at a
   higher rate) and at most the highest of that, the asked rate for its size, as for a speed-up, and one satoshi above the
   payment's rate, as wallet-api prices it. The asked rate is `feeRateSatPerVb`, or the `fees()` rate of `feeRate`
-  (`normal` without one), and never above 1000 sat/vB. `maxFee` of `cancelPayment` caps it further.
+  (`normal` without one, read alongside the prepare), and never above 1000 sat/vB. `maxFee` of `cancelPayment` caps it
+  further. A recovery whose asked rate `BitcoinSend` does not know is refused (`cancel-mismatch`) and released.
 - After a reload the app finds the payment again in the account answer: `unfinishedOpenCryptoPayIds(account)` of
   `@dfx.swiss/core` lists the ids of the payments still being sent, oldest first by `createdAt` (`openCryptoPayId` of
   `unresolvedPayment` and `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
@@ -2432,8 +2433,10 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
 
 **Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
 payment: wallet-api's word is what is shown and signed. That neither the mempool nor a block has a payment whose coins are
-taken back is wallet-api's word too, and so are the class rates of `fees()` up to 1000 sat/vB. A device account (hardware
-wallet) cannot pay this way yet, since the routes take addresses and no wallet of the list.
+taken back is wallet-api's word too, and so are the class rates of `fees()` up to 1000 sat/vB. A recovery is compared with
+`payment.bitcoin.txid` of wallet-api's answer, not with a txid the device stored: which of the transactions this wallet
+signed counts as the payment stays wallet-api's word. No coins can leave the wallet this way, and the fee stays bounded. A
+device account (hardware wallet) cannot pay this way yet, since the routes take addresses and no wallet of the list.
 
 ### Swap through DFX
 

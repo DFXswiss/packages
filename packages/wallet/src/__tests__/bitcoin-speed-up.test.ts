@@ -1673,8 +1673,10 @@ describe.each([
   const parentTxid = () => parent(ring).txid;
 
   it('prepares, shows, signs and submits a replace-by-fee speed-up under its prepareId', async () => {
-    const api = fakeApi(ring);
+    const api = { ...fakeApi(ring), bitcoinFees: jest.fn() };
     const confirm = jest.fn(async (prepared: PreparedBitcoinSpeedUp) => {
+      // The requested rate alone bounds the fee: no class rate is asked for.
+      expect(api.bitcoinFees).not.toHaveBeenCalled();
       expect(prepared).toMatchObject({
         direction: 'outgoing',
         feeRate: 10,
