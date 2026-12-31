@@ -3,7 +3,16 @@
 // (run.sh makes it). The commands that build and start services run only in the harness itself (README.md, "Tests").
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -246,6 +255,124 @@ test('the network code comes from the pinned commit of waystone.info, before the
   const fetch = readFileSync(CHECKOUT_SCRIPT, 'utf8');
   assert.match(fetch, /fixtures\/waystone\.info\/manifest\.json"$/m);
   assert.match(fetch, /fetch -q --depth 1 https:\/\/github\.com\/waystoneinfo\/waystone\.info\.git "\$\{commit\}"/);
+});
+
+/**
+ * Runs waystone-info.sh in an empty directory without the internet: `npm` does nothing, and `git` is a stand-in that
+ * "fetches" one file, or fails with FETCH_FAILS, and answers HEAD as the commit it is at.
+ */
+const withCheckout = (body) => {
+  const base = mkdtempSync(join(tmpdir(), 'waystone-info-'));
+  const bin = join(base, 'bin');
+  const git = [
+    '#!/bin/sh',
+    'case "$3" in',
+    '  fetch) if [ -n "$FETCH_FAILS" ]; then echo "no route to host" >&2; exit 128; fi ;;',
+    '  checkout) echo fetched >"$2/content" ;;',
+    '  rev-parse) echo "$HEAD" ;;',
+    'esac',
+  ];
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `${git.join('\n')}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'npm'), '#!/bin/sh\n', { mode: 0o755 });
+  const parent = join(base, 'src');
+  mkdirSync(parent);
+  const directory = join(parent, 'waystone.info');
+  const commitFile = join(base, 'commit');
+  const manifest = new URL('../../../src/__tests__/fixtures/waystone.info/manifest.json', import.meta.url);
+  const { commit } = JSON.parse(readFileSync(manifest, 'utf8'));
+  const checkout = (env = {}) =>
+    spawnSync('bash', [CHECKOUT_SCRIPT, directory, commitFile], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, HEAD: commit, ...env },
+    });
+  const local = (path) => {
+    mkdirSync(join(path, 'harness/site'), { recursive: true });
+    writeFileSync(join(path, 'harness/site/run-site.sh'), '');
+    writeFileSync(join(path, 'content'), 'local');
+    return path;
+  };
+  try {
+    body({ base, parent, directory, commitFile, commit, checkout, local });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+const contentOf = (directory) => readFileSync(join(directory, 'content'), 'utf8').trim();
+
+test('the checkout of waystone.info is replaced as a whole, by the pinned commit or a local copy', () => {
+  withCheckout(({ base, parent, directory, commitFile, commit, checkout, local }) => {
+    const first = checkout();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(contentOf(directory), 'fetched');
+    assert.equal(readFileSync(commitFile, 'utf8').trim(), commit);
+
+    writeFileSync(join(directory, 'stale'), '');
+    const source = local(join(base, 'local'));
+    const second = checkout({ WAYSTONE_INFO_DIR: source });
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(contentOf(directory), 'local');
+    assert.equal(existsSync(join(directory, 'stale')), false);
+    assert.equal(readFileSync(commitFile, 'utf8').trim(), `local copy of ${source}`);
+    assert.equal(contentOf(source), 'local');
+    assert.deepEqual(readdirSync(parent), ['waystone.info']);
+  });
+});
+
+test('a failed fetch or a wrong commit keeps the checkout before, with which `down` stops the site', () => {
+  withCheckout(({ parent, directory, commitFile, commit, checkout }) => {
+    const none = checkout({ FETCH_FAILS: '1' });
+    assert.notEqual(none.status, 0);
+    assert.deepEqual(readdirSync(parent), []);
+
+    assert.equal(checkout().status, 0);
+    writeFileSync(join(directory, 'content'), 'before');
+    const wrong = '0'.repeat(40);
+    for (const [env, message] of [
+      [{ FETCH_FAILS: '1' }, /no route to host/],
+      [{ HEAD: wrong }, new RegExp(`fetched ${wrong} instead of ${commit}`)],
+    ]) {
+      const failed = checkout(env);
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, message);
+      assert.equal(contentOf(directory), 'before');
+      assert.equal(readFileSync(commitFile, 'utf8').trim(), commit);
+      assert.deepEqual(readdirSync(parent), ['waystone.info']);
+    }
+  });
+});
+
+test('a directory waystone-info.sh did not create is refused and stays as it is', () => {
+  withCheckout(({ parent, directory, checkout, local }) => {
+    local(directory);
+    for (const env of [{}, { WAYSTONE_INFO_DIR: directory }]) {
+      const refused = checkout(env);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /was not created by this script \(no \.created-by-waystone-info in it\)/);
+      assert.equal(contentOf(directory), 'local');
+      assert.deepEqual(readdirSync(parent), ['waystone.info']);
+    }
+  });
+});
+
+test('a WAYSTONE_INFO_DIR that is, holds or is in the directory to replace, or is no checkout, is refused', () => {
+  withCheckout(({ base, parent, directory, checkout, local }) => {
+    assert.equal(checkout().status, 0);
+    const inside = join(directory, 'mine');
+    const link = join(base, 'link');
+    for (const path of [directory, inside, parent]) local(path);
+    symlinkSync(inside, link);
+    for (const path of [directory, inside, parent, link]) {
+      const refused = checkout({ WAYSTONE_INFO_DIR: path });
+      assert.equal(refused.status, 1, path);
+      assert.match(refused.stderr, /are the same or one is in the other; nothing was changed/, path);
+      assert.equal(contentOf(path), 'local');
+    }
+    const missing = checkout({ WAYSTONE_INFO_DIR: join(base, 'missing') });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /is no checkout of waystone\.info; nothing was changed/);
+    assert.equal(contentOf(directory), 'local');
+  });
 });
 
 test('the long build steps have limits that cover a cold build on 2 cores', () => {

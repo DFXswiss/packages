@@ -6,33 +6,69 @@
 #
 #   bash waystone-info.sh DIRECTORY COMMIT_FILE
 #
-# DIRECTORY is replaced as a whole. COMMIT_FILE gets the commit, for the evidence. WAYSTONE_INFO_DIR names a local checkout
-# to copy instead of fetching the commit; COMMIT_FILE then says so. Needs git, tar, Node.js and npm, and the internet.
+# DIRECTORY is replaced as a whole, and only once the new checkout beside it is complete: after any failure the one before
+# is still there. It must be new or carry the mark of this script (MARKER); any other directory is refused. COMMIT_FILE
+# gets the commit, for the evidence. WAYSTONE_INFO_DIR names a local checkout to copy instead of fetching the commit;
+# COMMIT_FILE then says so. Neither of the two directories may be inside the other. Needs git, tar, Node.js and npm, and
+# the internet.
 set -euo pipefail
+
+die() {
+  echo "waystone-info.sh: $*" >&2
+  exit 1
+}
 
 if (($# != 2)); then
   echo "usage: waystone-info.sh DIRECTORY COMMIT_FILE" >&2
   exit 2
 fi
-DIRECTORY="$1"
+DIRECTORY="$(realpath -m -- "$1")"
 COMMIT_FILE="$2"
 MANIFEST="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/src/__tests__/fixtures/waystone.info/manifest.json"
+MARKER=.created-by-waystone-info
 
-rm -rf "${DIRECTORY}"
-mkdir -p "${DIRECTORY}"
+# Everything is checked before anything is changed.
+if [[ -e "${DIRECTORY}" && ! -f "${DIRECTORY}/${MARKER}" ]]; then
+  die "${DIRECTORY} was not created by this script (no ${MARKER} in it); nothing was changed"
+fi
 if [[ -n "${WAYSTONE_INFO_DIR:-}" ]]; then
-  tar -C "${WAYSTONE_INFO_DIR}" --exclude=./node_modules --exclude=./.git -cf - . | tar -C "${DIRECTORY}" -xf -
+  source_dir="$(realpath -m -- "${WAYSTONE_INFO_DIR}")"
+  [[ -f "${source_dir}/harness/site/run-site.sh" ]] ||
+    die "WAYSTONE_INFO_DIR ${WAYSTONE_INFO_DIR} is no checkout of waystone.info; nothing was changed"
+  if [[ "${source_dir}/" == "${DIRECTORY}/"* || "${DIRECTORY}/" == "${source_dir}/"* ]]; then
+    die "WAYSTONE_INFO_DIR ${WAYSTONE_INFO_DIR} and ${DIRECTORY} are the same or one is in the other; nothing was changed"
+  fi
   commit="local copy of ${WAYSTONE_INFO_DIR}"
 else
   commit="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).commit' "${MANIFEST}")"
-  [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || {
-    echo "waystone-info.sh: no commit in ${MANIFEST}" >&2
-    exit 1
-  }
-  git -C "${DIRECTORY}" init -q
-  git -C "${DIRECTORY}" fetch -q --depth 1 https://github.com/waystoneinfo/waystone.info.git "${commit}"
-  git -C "${DIRECTORY}" checkout -q --detach "${commit}"
+  [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || die "no commit in ${MANIFEST}"
 fi
-(cd "${DIRECTORY}" && npm ci --omit=dev --no-audit --no-fund >/dev/null)
+
+# The new checkout is made beside DIRECTORY, on the same file system, so that it takes its place by a rename.
+mkdir -p "$(dirname "${DIRECTORY}")"
+WORK="$(mktemp -d "${DIRECTORY}.XXXXXX")"
+# shellcheck disable=SC2317,SC2329 # called by the trap
+cleanup() {
+  # Stopped between the two renames: the checkout before goes back.
+  if [[ -e "${WORK}/old" && ! -e "${DIRECTORY}" ]]; then mv -T -- "${WORK}/old" "${DIRECTORY}"; fi
+  rm -rf "${WORK}"
+}
+trap cleanup EXIT
+NEW="${WORK}/new"
+mkdir "${NEW}"
+if [[ -n "${WAYSTONE_INFO_DIR:-}" ]]; then
+  tar -C "${source_dir}" --exclude=./node_modules --exclude=./.git -cf - . | tar -C "${NEW}" -xf -
+else
+  git -C "${NEW}" init -q
+  git -C "${NEW}" fetch -q --depth 1 https://github.com/waystoneinfo/waystone.info.git "${commit}"
+  git -C "${NEW}" checkout -q --detach "${commit}"
+  head="$(git -C "${NEW}" rev-parse HEAD)"
+  [[ "${head}" == "${commit}" ]] || die "fetched ${head} instead of ${commit}"
+fi
+(cd "${NEW}" && npm ci --omit=dev --no-audit --no-fund >/dev/null)
+: >"${NEW}/${MARKER}"
+
+if [[ -e "${DIRECTORY}" ]]; then mv -T -- "${DIRECTORY}" "${WORK}/old"; fi
+mv -T -- "${NEW}" "${DIRECTORY}"
 echo "${commit}" >"${COMMIT_FILE}"
 echo "== waystoneinfo/waystone.info: ${commit}"
