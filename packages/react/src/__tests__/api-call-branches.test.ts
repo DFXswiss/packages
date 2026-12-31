@@ -293,30 +293,37 @@ describe('useApi responses', () => {
     ['the body names null', 400, null, true],
     ['the body names the same status', 400, 400, undefined],
     ['the body names none', 400, undefined, undefined],
-  ])('keeps the status of the answer when %s', async (_label, status, statusCode, conflict) => {
-    const json = async () => ({ statusCode, message: 'x', code: 'X' });
-    mockFetch.mockResolvedValueOnce(response({ ok: false, status, json }));
-    await expect(useApi().call({ url: 'a', method: 'POST' })).rejects.toMatchObject({
-      statusCode: status,
-      code: 'X',
-      statusConflict: conflict,
-    });
-  });
+  ])(
+    'keeps the status of the body, and beside it the one of the answer, when %s',
+    async (_l, status, named, conflict) => {
+      const json = async () => ({ statusCode: named, message: 'x', code: 'X' });
+      mockFetch.mockResolvedValueOnce(response({ ok: false, status, json }));
+      await expect(useApi().call({ url: 'a', method: 'POST' })).rejects.toMatchObject({
+        statusCode: named ?? status,
+        httpStatus: status,
+        code: 'X',
+        statusConflict: conflict,
+      });
+    },
+  );
 });
 
 describe('useApi 401 handling', () => {
   const unauthorized = () =>
     response({ ok: false, status: 401, json: async () => ({ statusCode: 401, message: 'Unauthorized' }) });
 
-  it('ends the session by the status of the answer, not by the one its body names', async () => {
-    const answer = (status: number, statusCode: number) =>
-      response({ ok: false, status, json: async () => ({ statusCode, message: 'x' }) });
-    mockFetch.mockResolvedValueOnce(answer(502, 401));
-    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 502 });
-    expect(mockSetAuthToken).not.toHaveBeenCalled();
-    mockFetch.mockResolvedValueOnce(answer(401, 502));
-    await expect(useApi().call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ statusCode: 401 });
-    expect(mockSetAuthToken).toHaveBeenCalledWith(undefined);
+  it('sends nothing again and keeps the session after a 401 whose body names a 502', async () => {
+    const refreshed = token({ account: 1, exp: 2 });
+    for (const current of [token({ account: 1, exp: 1 }), refreshed]) {
+      mockFetch.mockClear();
+      mockGetAuthToken.mockReturnValueOnce(token({ account: 1, exp: 1 })).mockReturnValue(current);
+      const json = async () => ({ statusCode: 502, message: 'x' });
+      mockFetch.mockResolvedValueOnce(response({ ok: false, status: 401, json }));
+      const error = { statusCode: 502, httpStatus: 401 };
+      await expect(useApi().call({ url: 'a', method: 'POST', data: { a: 1 } })).rejects.toMatchObject(error);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockSetAuthToken).not.toHaveBeenCalled();
+    }
   });
 
   it('leaves the session alone when the call skips auth handling', async () => {

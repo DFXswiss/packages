@@ -35,7 +35,7 @@ import { decodeEvmTransaction, evmTransactionHash } from '../evm/evm-transaction
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { AnswerFields, answered, detached, Names, named, sentConfirmation } from './bitcoin-send-input';
-import { contradictsItself, retryableStatus } from './payment-runs';
+import { contradictsItself, retryableStatus, submitStatus } from './payment-runs';
 
 export interface EvmSendOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   api: WalletApi;
@@ -581,7 +581,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
       } catch (error) {
         // Neither a refusal, final or not, nor a reason to repeat; its sentence is only in the `cause`.
         if (contradictsItself(error)) throw unknownOutcome(signed, { cause: error });
-        const status = error instanceof ApiException ? error.statusCode : undefined;
+        const status = submitStatus(error);
         const refusal = walletApiRefusal(error);
         const options = { cause: error, refusal };
         if (refusal && !refusal.retryable) {

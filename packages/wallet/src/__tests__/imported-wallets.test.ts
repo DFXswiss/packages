@@ -339,8 +339,8 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
       [Object.assign(new Error('lost'), { statusCode: 0 }), undefined, true],
       [Object.assign(new Error('timeout'), { statusCode: 408 }), undefined, true],
       [Object.assign(new Error('down'), { statusCode: 502 }), undefined, true],
-      // The status of the answer counts, not the one its body names.
-      [await httpError(502, { statusCode: 400, code: 'EncryptedSecretInvalid', message: 'x' }), undefined, true],
+      // The status the body names counts: a 400 that names a 503 may have stored the seed, so it is deleted again.
+      [await httpError(400, { statusCode: 503, message: 'x' }), undefined, true],
       [new Error('network'), undefined, true],
       [Object.assign(new Error('bad'), { code: 'EncryptedSecretInvalid', statusCode: 400 }), undefined, false],
     ];

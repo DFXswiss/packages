@@ -586,9 +586,9 @@ describe('combine', () => {
       [new ApiException(400, 'x', 'BadRequest'), 1],
       [new Error('no answer of an API'), 1],
       [LOST(), 3],
-      // The status of the answer counts, not the one its body names.
-      [await httpError(502, { statusCode: 400, code: 'BadRequest', message: 'x' }), 3],
-      [await httpError(400, { statusCode: 502, code: 'BadGateway', message: 'x' }), 1],
+      // This step sends nothing, so it goes by the status the body names, as every call but a submit.
+      [await httpError(502, { statusCode: 400, code: 'BadRequest', message: 'x' }), 1],
+      [await httpError(400, { statusCode: 502, code: 'BadGateway', message: 'x' }), 3],
     ] as const) {
       const { pay, ultraCombine, released } = setup({ submitAttempts: 3 });
       ultraCombine.mockRejectedValue(error);
@@ -808,14 +808,17 @@ describe('the submit', () => {
     expect(released()).toEqual([]);
   });
 
-  it('is an unknown outcome when status and body of the answer differ, and nothing is repeated', async () => {
-    const { pay, ultraSubmit, released } = setup();
-    const said = { statusCode: 410, code: 'PrepareExpired', message: 'x', userMessage: 'Expired.', retryable: false };
-    ultraSubmit.mockRejectedValueOnce(await httpError(502, said));
-    expect((await pay()).error).toMatchObject({ code: 'submit-unknown', refusal: undefined });
-    expect(ultraSubmit).toHaveBeenCalledTimes(1);
-    expect(released()).toEqual([]);
-  });
+  it.each(SESSIONS)(
+    'of a %s session is an unknown outcome when status and body of the answer differ, and nothing is repeated',
+    async (_session, confirmation) => {
+      const { pay, ultraSubmit, released } = setup({ confirmTransaction: async () => confirmation() });
+      const said = { statusCode: 410, code: 'PrepareExpired', message: 'x', userMessage: 'Expired.', retryable: false };
+      ultraSubmit.mockRejectedValueOnce(await httpError(502, said));
+      expect((await pay()).error).toMatchObject({ code: 'submit-unknown', refusal: undefined });
+      expect(ultraSubmit).toHaveBeenCalledTimes(1);
+      expect(released()).toEqual([]);
+    },
+  );
 
   it('runs through the method of the instance, which an app may replace', async () => {
     const { pay, send, ultraSubmit } = setup({ confirmTransaction: async () => PASSKEY() });

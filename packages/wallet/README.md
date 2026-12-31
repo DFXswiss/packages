@@ -1770,7 +1770,7 @@ A submit has three outcomes, and none is guessed:
 - **refused, nothing sent**: wallet-api itself refused it, a 4xx with its error code or 503 `WaystoneNodeUnavailable`;
 - **open**, `waystone-live-submit-unknown`: everything else, such as a lost connection, another 5xx, 408, an error without
   a code of wallet-api, an incomplete answer or another txid, and an error whose status is malformed or whose body names
-  another `statusCode` than the HTTP status (`ApiException.statusConflict`; `statusCode` is always the HTTP status). 409 `WaystonePrepareUsed` belongs here as well: a payment of
+  another `statusCode` than the HTTP status (`ApiException.statusConflict`, with the HTTP status in `httpStatus`). 409 `WaystonePrepareUsed` belongs here as well: a payment of
   this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
   `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 

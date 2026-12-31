@@ -715,7 +715,7 @@ describe('EvmSend', () => {
         evm.failures.submit = [failure];
         const error = (await refusalOf(send.send(TOKEN, confirm))) as EvmSubmitError;
         expect(error).toMatchObject({ code: 'submit-unknown', refusal: undefined, signed: { prepareId: FIRST } });
-        expect(error.cause).toMatchObject({ statusCode: failure.status, statusConflict: true });
+        expect(error.cause).toMatchObject({ httpStatus: failure.status, statusConflict: true });
         expect(error.message).not.toMatch(/nothing was sent/i);
         expect(evm.log.filter((entry) => entry === 'submit')).toHaveLength(1);
         expect(evm.released).toEqual([]);

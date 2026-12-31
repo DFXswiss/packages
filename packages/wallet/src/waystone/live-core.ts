@@ -87,14 +87,15 @@ export async function call<T extends { rulesVersion?: number }>(request: () => P
  * be a whole number, and a body that names another one than the answer has (`statusConflict`) says nothing clear either.
  */
 function submitRefusal(error: unknown): string | undefined {
-  const { code, statusCode, statusConflict } = (error ?? {}) as {
+  const { code, statusCode, httpStatus, statusConflict } = (error ?? {}) as {
     code?: unknown;
     statusCode?: unknown;
+    httpStatus?: unknown;
     statusConflict?: unknown;
   };
   if (typeof code !== 'string' || code === '' || code === 'WaystonePrepareUsed') return undefined;
-  if (!Number.isInteger(statusCode) || statusConflict) return undefined;
-  const status = statusCode as number;
+  const status = (httpStatus ?? statusCode) as number;
+  if (!Number.isInteger(status) || statusConflict) return undefined;
   const refused = status >= 400 && status < 500 && status !== 408;
   if (!refused && !(status === 503 && code === 'WaystoneNodeUnavailable')) return undefined;
   return API_ERRORS.get(code) ?? 'waystone-request-failed';

@@ -299,11 +299,11 @@ describe('register', () => {
     expect(signalUnknown).not.toHaveBeenCalled();
   });
 
-  it('keeps the credential and retries after a 502 whose body names a 4xx: the registration may be stored', async () => {
+  it('keeps the credential and retries after a 400 whose body names a 503: the registration may be stored', async () => {
     const { flow, credentials, registerFinish, signalUnknown } = auth();
     credentials.nextCreate = fakeCredential(PRF);
     credentials.nextGet = fakeCredential(PRF);
-    registerFinish.mockRejectedValueOnce(await httpError(502, { statusCode: 400, message: 'Bad Request' }));
+    registerFinish.mockRejectedValueOnce(await httpError(400, { statusCode: 503, message: 'Unavailable' }));
 
     expect((await flow.register({ mail: 'user@example.com' })).state).toBe('unlocked');
     expect(registerFinish).toHaveBeenCalledTimes(2);

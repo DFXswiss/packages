@@ -1,6 +1,6 @@
 export interface ApiError {
   /**
-   * The HTTP status of the answer itself, never the `statusCode` a body names (`statusConflict` says when that differs).
+   * HTTP status code from the API response.
    * A value of 0 indicates a network-level error (e.g., server unreachable, CORS, timeout).
    */
   statusCode: number;
@@ -53,6 +53,11 @@ export interface ApiError {
    */
   retryAfter?: number;
   /**
+   * The HTTP status of the answer itself. `statusCode` is the one its body names, where it names one. Absent when there
+   * was no answer.
+   */
+  httpStatus?: number;
+  /**
    * True when the body names a `statusCode` that is not the HTTP status of the answer (another number, or no number at
    * all): body and status then come from different places, for example a gateway that answers 502 with the body of an
    * API. Absent when the body names none or the same.
@@ -86,6 +91,7 @@ export class ApiException extends Error implements ApiError {
     public readonly sendId?: string,
     public readonly openCryptoPayId?: string,
     public readonly reason?: string,
+    public readonly httpStatus?: number,
     public readonly statusConflict?: boolean,
   ) {
     super(message);

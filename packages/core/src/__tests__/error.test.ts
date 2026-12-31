@@ -74,7 +74,8 @@ describe('ApiException', () => {
     expect(statusConflict(502, 502)).toBeUndefined();
     expect(statusConflict(undefined, 502)).toBeUndefined();
     for (const value of [400, 0, '502', null, Number.NaN]) expect(statusConflict(value, 502)).toBe(true);
-    expect(new ApiException(400, 'Bad').statusConflict).toBeUndefined();
+    const plain = new ApiException(400, 'Bad');
+    expect([plain.httpStatus, plain.statusConflict]).toEqual([undefined, undefined]);
   });
 
   it('carries switchToCode when provided', () => {

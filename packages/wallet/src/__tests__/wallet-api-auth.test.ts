@@ -516,8 +516,7 @@ describe('WalletApiAuth.register', () => {
     ['a server error', new ApiException(503, 'Service unavailable')],
     ['a timeout', new ApiException(408, 'Request timeout')],
     ['an already stored credential', new ApiException(409, 'Already registered', 'PasskeyCredentialAlreadyRegistered')],
-    // The status of the answer counts, not the one its body names.
-    ['a 502 whose body names a 4xx', httpError(502, { statusCode: 400, code: 'BadRequest', message: 'Bad' })],
+    ['a 400 whose body names a 503', httpError(400, { statusCode: 503, message: 'Unavailable' })],
   ])('logs the new credential in once after %s', async (_name, answer) => {
     const failure = await answer;
     const { api, credentials, flow, signalUnknown } = setup();

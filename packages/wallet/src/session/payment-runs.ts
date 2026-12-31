@@ -127,6 +127,11 @@ export function contradictsItself(error: unknown): boolean {
   return error instanceof ApiException && error.statusConflict === true;
 }
 
+/** The HTTP status of the answer to a submit (0: no answer); undefined for an error that is no answer of an API. */
+export function submitStatus(error: unknown): number | undefined {
+  return error instanceof ApiException ? (error.httpStatus ?? error.statusCode) : undefined;
+}
+
 /**
  * One call of a public method, from before it reads its arguments until the last of its work is done. `end()` and
  * `cancel()` find it here, and it holds what the call knows of its payment.
@@ -649,7 +654,7 @@ export abstract class PaymentRuns<
               { cause: error, ...kept },
             );
           }
-          const status = error instanceof ApiException ? error.statusCode : undefined;
+          const status = submitStatus(error);
           const retryable = retryableStatus(status);
           const refusal = walletApiRefusal(error);
           // A final refusal is wallet-api's stored outcome of this prepareId, also after a lost answer.
