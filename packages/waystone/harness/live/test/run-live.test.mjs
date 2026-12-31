@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -258,8 +259,9 @@ test('the network code comes from the pinned commit of waystone.info, before the
 });
 
 /**
- * Runs waystone-info.sh in an empty directory without the internet: `npm` does nothing, and `git` is a stand-in that
- * "fetches" one file, or fails with FETCH_FAILS, and answers HEAD as the commit it is at.
+ * Runs waystone-info.sh in an empty directory without the internet: `npm` empties and fills node_modules as the real one
+ * does, also through a link, with a file that names its arguments, and `git` is a stand-in that "fetches" a few files,
+ * with the links of PLANT, or fails with FETCH_FAILS, and answers HEAD as the commit it is at.
  */
 const withCheckout = (body) => {
   const base = mkdtempSync(join(tmpdir(), 'waystone-info-'));
@@ -268,28 +270,33 @@ const withCheckout = (body) => {
     '#!/bin/sh',
     'case "$3" in',
     '  fetch) if [ -n "$FETCH_FAILS" ]; then echo "no route to host" >&2; exit 128; fi ;;',
-    '  checkout) echo fetched >"$2/content" ;;',
+    '  checkout)',
+    '    for file in content package.json package-lock.json; do echo fetched >"$2/$file"; done',
+    '    if [ -n "$PLANT" ]; then',
+    '      ln -s "$PLANT/sentinel" "$2/.created-by-waystone-info"; ln -s "$PLANT" "$2/node_modules"',
+    '    fi ;;',
     '  rev-parse) echo "$HEAD" ;;',
     'esac',
   ];
   mkdirSync(bin);
   writeFileSync(join(bin, 'git'), `${git.join('\n')}\n`, { mode: 0o755 });
-  writeFileSync(join(bin, 'npm'), '#!/bin/sh\n', { mode: 0o755 });
+  const npm = '#!/bin/sh\nrm -rf node_modules/*\nmkdir -p node_modules\necho "$@" >node_modules/arguments\n';
+  writeFileSync(join(bin, 'npm'), npm, { mode: 0o755 });
   const parent = join(base, 'src');
   mkdirSync(parent);
   const directory = join(parent, 'waystone.info');
   const commitFile = join(base, 'commit');
   const manifest = new URL('../../../src/__tests__/fixtures/waystone.info/manifest.json', import.meta.url);
   const { commit } = JSON.parse(readFileSync(manifest, 'utf8'));
-  const checkout = (env = {}) =>
-    spawnSync('bash', [CHECKOUT_SCRIPT, directory, commitFile], {
+  const checkout = (env = {}, evidence = commitFile) =>
+    spawnSync('bash', [CHECKOUT_SCRIPT, directory, evidence], {
       encoding: 'utf8',
       env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, HEAD: commit, ...env },
     });
   const local = (path) => {
     mkdirSync(join(path, 'harness/site'), { recursive: true });
     writeFileSync(join(path, 'harness/site/run-site.sh'), '');
-    writeFileSync(join(path, 'content'), 'local');
+    for (const name of ['content', 'package.json', 'package-lock.json']) writeFileSync(join(path, name), 'local');
     return path;
   };
   try {
@@ -372,6 +379,77 @@ test('a WAYSTONE_INFO_DIR that is, holds or is in the directory to replace, or i
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /is no checkout of waystone\.info; nothing was changed/);
     assert.equal(contentOf(directory), 'local');
+  });
+});
+
+const MARK = '.created-by-waystone-info';
+/** A directory outside the checkout with a file that nothing may change; `intact` checks that it is as it was. */
+const outside = (base) => {
+  const directory = join(base, 'outside');
+  const sentinel = join(directory, 'sentinel');
+  mkdirSync(directory);
+  writeFileSync(sentinel, 'untouched');
+  const intact = () => {
+    assert.deepEqual(readdirSync(directory), ['sentinel']);
+    assert.equal(readFileSync(sentinel, 'utf8'), 'untouched');
+  };
+  return { directory, sentinel, intact };
+};
+
+test('links in a local or fetched checkout at the names the script writes are replaced, never followed', () => {
+  withCheckout(({ base, directory, commitFile, commit, checkout, local }) => {
+    const target = outside(base);
+    const source = local(join(base, 'local'));
+    symlinkSync(target.sentinel, join(source, MARK));
+    symlinkSync(target.directory, join(source, 'node_modules'));
+    for (const name of ['package.json', 'package-lock.json']) {
+      rmSync(join(source, name));
+      symlinkSync(target.sentinel, join(source, name));
+    }
+    for (const [env, evidence] of [
+      [{ WAYSTONE_INFO_DIR: source }, `local copy of ${source}`],
+      [{ PLANT: target.directory }, commit],
+    ]) {
+      rmSync(commitFile, { force: true });
+      symlinkSync(target.sentinel, commitFile);
+      const result = checkout(env);
+      assert.equal(result.status, 0, result.stderr);
+      target.intact();
+      for (const file of [join(directory, MARK), commitFile]) {
+        assert.ok(lstatSync(file).isFile(), file);
+        assert.equal(readFileSync(file, 'utf8').trim(), evidence);
+      }
+      assert.ok(lstatSync(join(directory, 'node_modules')).isDirectory());
+      assert.match(readFileSync(join(directory, 'node_modules/arguments'), 'utf8'), /^ci .*--ignore-scripts/);
+    }
+  });
+});
+
+test('a mark that is a link does not make a directory the own one of the script', () => {
+  withCheckout(({ base, directory, checkout, local }) => {
+    const target = outside(base);
+    symlinkSync(target.sentinel, join(local(directory), MARK));
+    const refused = checkout();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /was not created by this script/);
+    assert.equal(contentOf(directory), 'local');
+    target.intact();
+  });
+});
+
+test('a COMMIT_FILE in the checkout, also through a link, or without a place is refused', () => {
+  withCheckout(({ base, parent, directory, checkout }) => {
+    assert.equal(checkout().status, 0);
+    writeFileSync(join(directory, 'content'), 'before');
+    const link = join(base, 'link');
+    symlinkSync(directory, link);
+    for (const evidence of [join(directory, 'commit'), join(link, 'commit'), base, join(base, 'missing/commit')]) {
+      const refused = checkout({}, evidence);
+      assert.equal(refused.status, 1, evidence);
+      assert.match(refused.stderr, /COMMIT_FILE .* nothing was changed/, evidence);
+      assert.equal(contentOf(directory), 'before');
+      assert.deepEqual(readdirSync(parent), ['waystone.info']);
+    }
   });
 });
 
