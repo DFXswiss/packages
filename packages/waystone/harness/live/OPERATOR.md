@@ -126,15 +126,15 @@ docker-proxy) and Chromium, whoever runs it (so also a distro service such as ng
 `info` for everything else (sshd, the platform's guest agent, the resolver); then the proof of the sync's
 least-privilege node login (section 3). Any `FAIL` line, or a port nothing listens on, exits 1.
 
-| Check                        | Command                                                                                                                                                         | Expected                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Patched node                 | `runuser -u waystone-explorer -- /var/lib/waystone-explorer/bin/bitcoin-cli -regtest -datadir=/var/lib/waystone-explorer/node -rpcport=18443 getblockchaininfo` | `"chain": "regtest"`, `"waystone_rules_version": 3` |
-| No peer                      | same with `getnetworkinfo`                                                                                                                                      | `"connections": 0`                                  |
-| wallet-api switch            | `curl -s http://127.0.0.1:3100/v1/wallet/config`                                                                                                                | `"features": {… "waystoneRegtest": true …}`         |
-| front-api forwards to it     | `curl -s http://127.0.0.1:3000/v1/wallet/config`                                                                                                                | the same body as wallet-api's                       |
-| Live routes reach wallet-api | `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/wallet/waystone/regtest/live/account`                                                        | `401` (no session; with the switch off it is `403`) |
-| Sync service                 | `curl -s http://127.0.0.1:3101/health`                                                                                                                          | a JSON health answer                                |
-| Explorer API                 | `curl -s http://127.0.0.1:4080/api/blocks/tip/height`                                                                                                           | the node's height (same as `getblockcount`)         |
+| Check                        | Command                                                                                                                                                         | Expected                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Patched node                 | `runuser -u waystone-explorer -- /var/lib/waystone-explorer/bin/bitcoin-cli -regtest -datadir=/var/lib/waystone-explorer/node -rpcport=18443 getblockchaininfo` | `"chain": "regtest"` and, as `waystone_rules_version`, the rules version of the [standard](https://waystone.info/standard/) |
+| No peer                      | same with `getnetworkinfo`                                                                                                                                      | `"connections": 0`                                                                                                          |
+| wallet-api switch            | `curl -s http://127.0.0.1:3100/v1/wallet/config`                                                                                                                | `"features": {… "waystoneRegtest": true …}`                                                                                 |
+| front-api forwards to it     | `curl -s http://127.0.0.1:3000/v1/wallet/config`                                                                                                                | the same body as wallet-api's                                                                                               |
+| Live routes reach wallet-api | `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/wallet/waystone/regtest/live/account`                                                        | `401` (no session; with the switch off it is `403`)                                                                         |
+| Sync service                 | `curl -s http://127.0.0.1:3101/health`                                                                                                                          | a JSON health answer                                                                                                        |
+| Explorer API                 | `curl -s http://127.0.0.1:4080/api/blocks/tip/height`                                                                                                           | the node's height (same as `getblockcount`)                                                                                 |
 
 ## 5. Reaching it
 
@@ -160,15 +160,15 @@ two ways:
   with `retryAfter`. Limits: 2 faucet payments per account per hour, 20 per hour over all accounts. A payment is one
   coinbase: the sync service mines one block to the live address over the node's private loopback RPC (with its
   `walletsync` login, section 3) and then 100
-  blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
+  blocks to a burn address, so the coins are spendable at once.
 - **Harness-internal mining** for the tests only: the site's chain fill mines over the same private loopback RPC with
   the node's cookie, which only root and `waystone-explorer` on this machine can read; its block producer is off during
   the harness's runs (`WAYSTONE_BLOCK_INTERVAL_S=0`), so the site smoke mines the blocks its checks wait for itself,
   and the tests mine through the faucet and payment paths only.
   There is no route to it from outside the machine.
 
-The chain of rules generation 3 halves the block subsidy every 210 000 blocks, so every faucet payment of a run is worth
-50 BTC.
+A run is far too short to reach a halving, so every faucet payment is worth the initial block subsidy of the
+[standard](https://waystone.info/standard/).
 
 - Every payment is mined alone into one block (`generateblock`) to the burn address; the fee is 1 sat/vB of the signed
   size (1670 sats for one input).
@@ -182,11 +182,11 @@ These are the steps of the app's former live section; the present app shows Ways
    the browser creates a passkey (relying party `localhost`) and the wallet desk opens.
 2. **Settings** → **Waystone experiment (regtest)** (shown only while the switch is on). The page states the limits;
    the section **Live regtest wallet** is near the bottom.
-3. The keys (secp256k1, secp521r1 and SHRINCS, key type 0x43) exist only in this tab; another session or leaving the page
+3. The keys (one of each scheme of the wallet profile, [standard](https://waystone.info/standard/)) exist only in this tab; another session or leaving the page
    wipes them and registers a new address.
-4. The test address (`bcrt1z…`, P2MR) appears once wallet-api registered it.
+4. The test address (P2MR) appears once wallet-api registered it.
 5. **Get regtest coins from the faucet** (the wallet's authenticated live faucet, not a public one): the faucet row turns `Paid in block …` and the balance shows the sats.
-6. **Send regtest coins**: a `bcrt1z…` destination and at least 1000 sats. The payment row goes from `Queued` to
+6. **Send regtest coins**: a P2MR address of the test network as destination and at least 1000 sats. The payment row goes from `Queued` to
    `Confirmed in block <height>` (or `Rejected` with the node's reason) and shows the txid and block hash.
 7. **Transaction in the explorer** and **Block in the explorer** open the same tx and block on `http://127.0.0.1:4080/`.
 8. If the node cannot be reached, the section says so and offers **Try again**; queued payments stay queued.
@@ -245,7 +245,7 @@ six system users of the site stay.
 
 `up` marks `/var/lib/waystone-live` with the file `.created-by-run-live`, and `/var/lib/waystone-explorer` (and the site
 its `/var/lib/waystone-site`) with the file `.created-by-run-site`. A directory without its file is never used, stopped or deleted: `up` and `down` end with an error that names it. Remove
-the state of a harness from before rules generation 3 by hand; its chain is another one and cannot be continued.
+the state of a harness with an earlier rules version by hand; its chain is another one and cannot be continued.
 
 ## 11. Contract test and integration suite (`contract`, `test`)
 
@@ -296,7 +296,7 @@ labelled SNAPSHOT and EXPERIMENTAL.
 ## 13. Measurements
 
 From the acceptance run of 2026-12-18 with the rules of generation 1, before the BIP drafts (two starts on one work VM,
-the site through `run-site.sh`, key type `secp521r1`, 100 000 sats). Generation 3 was not measured. "not measured" marks what this run did not time on its own.
+the site through `run-site.sh`, key type `secp521r1`, 100 000 sats). The present rules were not measured. "not measured" marks what this run did not time on its own.
 
 | Measurement                                      | Value                                                                                                             |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |

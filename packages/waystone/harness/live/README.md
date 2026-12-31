@@ -18,11 +18,12 @@ node and the site of [waystoneinfo/waystone.info](https://github.com/waystoneinf
 That repository holds the network's own code and defines the Waystone standard
 (<https://waystone.info/standard/>); there is no copy of the code here. [`waystone-info.sh`](waystone-info.sh) fetches
 the commit that `src/__tests__/fixtures/waystone.info/manifest.json` names, or copies the local checkout in
-`WAYSTONE_INFO_DIR`. Below, `run-site.sh` is `harness/site/run-site.sh` of that checkout.
+`WAYSTONE_INFO_DIR`, which must be outside the state directory's own checkout. A failed fetch keeps the checkout before.
+Below, `run-site.sh` is `harness/site/run-site.sh` of that checkout.
 
 The parts are this checkout of DFXswiss/packages and `develop` of DFXswiss/wallet-api, front-api and app
-(`WAYSTONE_LIVE_BRANCH` names another branch that all three have). Every request and answer of the live path belongs to
-rules generation 3 (`rulesVersion: 3`).
+(`WAYSTONE_LIVE_BRANCH` names another branch that all three have). Every request and answer of the live path names the
+rules version of the [standard](https://waystone.info/standard/) (`rulesVersion`).
 
 ## Run (root on a disposable Ubuntu machine, for example a work VM; Node.js 24)
 
@@ -85,8 +86,8 @@ a missing field of an answer fails in minutes. First, there is no anonymous fund
 without a session (the packed `WalletApi` without a token) and with a forged bearer or basic credential, at wallet-api
 and, with the full stack, through front-api. Accounts are registered through wallet-api's real passkey ceremony with a
 software passkey ([`lib/soft-passkey.mjs`](lib/soft-passkey.mjs): P-256, attestation `none`, origin
-`http://localhost:3001`). For the one key type, `secp256k1+secp521r1+shrincs`
-(0x43): `address()` answers exactly the address, scriptPubKey and key type the
+`http://localhost:3001`). For the one key type, that of the wallet profile of the
+[standard](https://waystone.info/standard/): `address()` answers exactly the address, scriptPubKey and key type the
 client computed; faucet to `paid`; every field and type of the account answer ([`lib/account-shape.mjs`](lib/account-shape.mjs));
 a payment whose tampered copy wallet-api refuses first (`400 WaystoneWitnessInvalid` → `waystone-live-submit-refused`)
 to `confirmed` with txid and block hash; requests of an earlier rules generation (`503 WaystoneNodeUnavailable`) and its
@@ -105,7 +106,7 @@ and starts the browser suite only when it passed. Its report: `contract.junit.xm
 **It does not run against the present app.** The app replaced its live section (`waystone-live-*`) by the Waystone row of
 the wallet, and the spec still drives the former section: `test` runs the contract test, then the browser suite fails at
 its first look at that section. The app covers its own Waystone path in `e2e-stack/specs/`. The spec follows the contract
-of rules generation 3 and needs only the new names of the UI in `lib/contract.mjs` and the steps around them.
+of the present rules version and needs only the new names of the UI in `lib/contract.mjs` and the steps around them.
 
 `test` copies [`waystone-live.spec.ts`](waystone-live.spec.ts), its configuration and `lib/` into the harness copy of
 the app as `e2e-stack/waystone-live/` and runs it with the app's own Playwright, so that it imports the app's passkey
@@ -118,7 +119,7 @@ per account). The cases run in this order:
 | Case                        | What it proves                                                                                                                                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `anonymous-funding-refused` | no public faucet: the live faucet without a session and with a forged bearer answers `401`, at wallet-api and through front-api; A's fresh passkey session without a registered address gets `409 WaystoneAddressMissing`                  |
-| `receive-and-faucet`        | two new passkey wallets, the live section reached through Settings, P2MR receive addresses (`bcrt1z…`), A's faucet request `paid` and A's balance                                                                                          |
+| `receive-and-faucet`        | two new passkey wallets, the live section reached through Settings, P2MR receive addresses, A's faucet request `paid` and A's balance                                                                                                      |
 | `tampered-signature`        | A's submit is intercepted in the browser and one signature byte flipped ([`lib/tamper.mjs`](lib/tamper.mjs)); wallet-api checks the witness and answers `400 WaystoneWitnessInvalid`, so it never reaches the node                         |
 | `confirmed-payment`         | A pays B: the row is `confirmed`; txid, block hash and height from the UI equal the explorer API's (`/api/tx/:txid`, `/api/block/:hash`, `/txids`); the app's explorer links open the tx and block pages; B's balance shows the coins      |
 | `replay-submit`             | the submit of the confirmed payment sent again: `409 WaystonePrepareUsed`                                                                                                                                                                  |

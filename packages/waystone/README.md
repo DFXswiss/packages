@@ -42,9 +42,9 @@ vectors pass `allowUndefinedLeafVersions`.
 for Wayscript, and answers the first rule that is broken. `executed: false` marks a spend that is valid only because its
 leaf version is undefined.
 
-`signWayscriptInput` signs one input for any of the seven key types (`WAYSCRIPT_KEY_TYPES`). `wayscriptPublicKeyOf` and
+`signWayscriptInput` signs one input for any key type of the standard (`WAYSCRIPT_KEY_TYPES`). `wayscriptPublicKeyOf` and
 `wayscriptChecksigScript` make the public key and the leaf script of a key, `wayscriptSigMsg` and `wayscriptSigHash` the
-message. secp256k1 alone (0x01) is supported, but gives no protection against a quantum computer; the wallet never uses
+message. secp256k1 alone is supported, but gives no protection against a quantum computer; the wallet never uses
 it for an output that holds coins.
 
 SHRINCS signatures are made statelessly only. A stateful counter must never be used twice, and a wallet that runs on
