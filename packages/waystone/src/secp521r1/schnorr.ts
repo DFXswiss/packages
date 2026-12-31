@@ -93,7 +93,7 @@ function scalarOfUniformBytes(bytes: Uint8Array, code: string): bigint {
  */
 export function secp521r1SecretKey(random?: Uint8Array): Uint8Array {
   const bytes = random ?? randomBytes(SECP521R1_SECRET_KEY_BYTES);
-  if (bytes.length !== SECP521R1_SECRET_KEY_BYTES) throw new WaystoneError('secp521r1-invalid-key');
+  if (!isBytes(bytes) || bytes.length !== SECP521R1_SECRET_KEY_BYTES) throw new WaystoneError('secp521r1-invalid-key');
   return scalarToBytes(scalarOfUniformBytes(bytes, 'secp521r1-invalid-key'));
 }
 
