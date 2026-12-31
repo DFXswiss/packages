@@ -330,7 +330,14 @@ describe('WaystoneTripleWallet: gates', () => {
     ['no gate', { confirmPayment: undefined as unknown as WaystoneTripleConfirmer }, 'waystone-request-failed'],
     ['no key ring', { keys: undefined as unknown as KeyRing }, 'waystone-triple-locked'],
   ])('refuses %s before anything is derived', async (_name, extra, code) => {
-    expect((await failure(() => WaystoneTripleWallet.open({ ...baseOptions(), ...extra }))).code).toBe(code);
+    // Every derivation needs the module, so a refusal that never asked for it came first.
+    const load = jest.spyOn(waystone, 'loadShrincs');
+    try {
+      expect((await failure(() => WaystoneTripleWallet.open({ ...baseOptions(), ...extra }))).code).toBe(code);
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
   });
 
   it.each<WalletEnv>(['dev', 'stg', 'prd'])(

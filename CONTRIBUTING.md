@@ -8,10 +8,11 @@ packages to npm:
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
 - `@dfx.swiss/wallet`
-- `@dfx.swiss/waystone` (follows the Waystone standard, which waystone.info alone defines:
-  <https://waystone.info/standard/>; no package here defines a rule, version or chain parameter of its own; depends on no
-  other package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
-  depends on it)
+- `@dfx.swiss/waystone` (applies the [Waystone standard](https://waystone.info/standard/); depends on no other package of
+  this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet` depends on it)
+
+waystone.info alone defines the Waystone standard. The packages here follow it: a rule, version or chain parameter of
+Waystone in this repository is a copy of the standard's, never one of our own.
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
 `DFXswiss/app`), so breaking changes ripple downstream through those version
@@ -370,8 +371,8 @@ The rules for feature switches are those of A38
 
 Local facts: this repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
-safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
-says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
+safety rule (decision D28: Bitcoin and Spark regtest are never offered in production and are refused in code whatever
+the list says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
 override the list), so it stays outside this rule. So is `WAYSTONE_TRIPLE_ENVS`
 (`packages/wallet/src/waystone/triple-wallet.ts`): the stable Waystone identity, which derives keys of a test network
 only, opens on DEV, STG and PRD where the app names the environment; it is the sole exception to the refusal of regtest

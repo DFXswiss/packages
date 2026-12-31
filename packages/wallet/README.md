@@ -1698,7 +1698,9 @@ A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`,
 `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
 is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
 build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
-regtest experiment of its own; the network of the wallet-api wallet is never regtest in a hosted environment. The sole
+regtest experiment of its own. A list opens regtest for everything it is passed to, so an app that names `dev` or `stg`
+for `WaystoneTripleWallet` alone passes that list to nothing else. The network of the wallet-api wallet is never regtest
+in a hosted environment. The sole
 exception to the refusal of regtest on PRD is no Bitcoin regtest ring: `WaystoneTripleWallet` below, which derives keys of
 the Waystone test network only, has a gate of its own and opens on DEV, STG and PRD where `regtestEnvs` names the
 environment. The rule is about regtest alone: rings of testnet4 and Mutinynet pass no such gate in any environment.
@@ -1741,7 +1743,8 @@ DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly f
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
 `Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. On PRD these
-endpoints never answer for `BitcoinRegtest`.
+endpoints never answer for `BitcoinRegtest`, with one exception: the payment confirmation of a Waystone prepare, which
+names `BitcoinRegtest` as its chain (`WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN`, below).
 
 ## Waystone test network
 
@@ -1760,8 +1763,8 @@ with one in the environments it names, and on PRD they are refused in code whate
 ### Which wallet-api the wallets work with
 
 `WAYSTONE_RULES_VERSION` is a copy of the rules version that waystone.info names. wallet-api names its own as
-`rulesVersion`. The two wallets below name it in every registration and prepare, and read it from every answer. A
-wallet-api that answers another one, or none, has no Waystone for them: the call fails with `waystone-node-unavailable`,
+`rulesVersion`. The two wallets below send `WAYSTONE_RULES_VERSION` in every registration and prepare, and compare the
+`rulesVersion` of every answer with it. A wallet-api that answers another one, or none, has no Waystone for them: the call fails with `waystone-node-unavailable`,
 the same code as for 503 `WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()`
 reads the account before it registers, so nothing is registered, signed or submitted at such a wallet-api. `send` fails
 with the same code while the account it reads names its `node` as anything but `ok`: nothing is confirmed or signed then. A
@@ -3033,7 +3036,7 @@ What each device does:
 | -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                    |
+| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                   |
 
 Only BIP-84 P2WPKH accounts so far, and the BitBox02 as a key of a multisig wallet (next section); taproot (BIP-86),
 nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other wallet policies that need registration.
@@ -3043,14 +3046,14 @@ nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other walle
 A 2-of-3 native segwit multisig, `wsh(sortedmulti(2,…))`, of three BitBox02, or of two and the key of the open wallet.
 No key of DFX is in it, and wallet-api holds public data only.
 
-| Export                                           | What it does                                                                                                             |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `MultisigWallet`                                 | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes   |
-| `KeyRing.bitcoinMultisigAccount()`               | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)      |
-| `KeyRingMultisigSigner`, `signMultisigKeyProof`  | sign a payment and wallet-api's proof request with that key                                                              |
-| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                  |
-| `MultisigSend`                                   | a payment from prepare to submit with two signers in turn                                                                |
-| `walletReceiveAddress`                           | the address to show, checked as for every wallet                                                                         |
+| Export                                             | What it does                                                                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MultisigWallet`                                   | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes |
+| `KeyRing.bitcoinMultisigAccount()`                 | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)    |
+| `KeyRingMultisigSigner`, `signMultisigKeyProof`    | sign a payment and wallet-api's proof request with that key                                                            |
+| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                |
+| `MultisigSend`                                     | a payment from prepare to submit with two signers in turn                                                              |
+| `walletReceiveAddress`                             | the address to show, checked as for every wallet                                                                       |
 
 ```typescript
 import { KeyRingMultisigSigner, MultisigSend, MultisigWallet, signMultisigKeyProof } from '@dfx.swiss/wallet';
@@ -3064,7 +3067,9 @@ const wallet = MultisigWallet.create([walletKey, deviceKey, otherDeviceKey], 'ma
 await device.register(wallet); // the user confirms the three keys on each device
 
 // Prove to wallet-api that the keys are the user's, and register the wallet.
-const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', { descriptor: wallet.descriptor });
+const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', {
+  descriptor: wallet.descriptor,
+});
 const proofs = [signMultisigKeyProof(keyRing, wallet, message), await device.signKeyProof(wallet, message)];
 await api.wallet.ultraRegisterDescriptor('Bitcoin', { descriptor: wallet.descriptor, challengeId, proofs });
 
