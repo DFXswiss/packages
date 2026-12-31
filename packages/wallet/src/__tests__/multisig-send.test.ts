@@ -344,6 +344,27 @@ describe('wallet-api is asked before each signer whether the payment can still b
     expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['first', 'second'])('a cancel before the %s signature aborts the check at once', async (signature) => {
+    const { pay, send, a, b, bitcoinCheckPrepare, ultraSubmit, released } = setup();
+    if (signature === 'second') bitcoinCheckPrepare.mockResolvedValueOnce(undefined);
+    const asked = pending<AbortSignal>();
+    bitcoinCheckPrepare.mockImplementationOnce((...args) => {
+      asked.resolve(args[3] as AbortSignal);
+      return new Promise<void>(() => undefined);
+    });
+    const paying = pay();
+    const signal = await asked.promise;
+    expect(signal.aborted).toBe(false);
+    await send.cancel(ID);
+    // Long before the time limit of the check (10 s).
+    expect((await paying).error).toMatchObject({ code: 'send-cancelled' });
+    await turn();
+    expect(signal.aborted).toBe(true);
+    expect(a.signPsbt).toHaveBeenCalledTimes(signature === 'second' ? 1 : 0);
+    for (const never of [b.signPsbt, ultraSubmit]) expect(never).not.toHaveBeenCalled();
+    expect(released()).toEqual([ID]);
+  });
+
   it('no answer, and a wallet-api without the route, leave it to the submit', async () => {
     for (const answer of [LOST(), new ApiException(404, 'Cannot POST')]) {
       const { pay, bitcoinCheckPrepare } = setup();
