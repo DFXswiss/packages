@@ -557,10 +557,12 @@ def annex_cases(c):
 
     taproot = sha(b"dfx.swiss/waystone/kat/v3/taproot")
     p2tr = c.coin(b"\x51\x20" + c.bips["bip340"].pubkey_gen(taproot))
+    # Not zero bytes: an all-zero program leaves a false stack top, which fails the input before any witness rule.
+    v3 = b"\x53\x20" + sha(b"dfx.swiss/waystone/kat/v3/segwit-v3")
     for what, make in (
         ("P2TR", lambda tail: Input(p2tr, [bytes(64)] + tail)),
         ("P2A", lambda tail: Input(c.coin(b"\x51\x02\x4e\x73"), [b"\x01"] * bool(tail) + tail)),
-        ("SegWit version 3", lambda tail: Input(c.coin(b"\x53\x20" + bytes(32)), [b"\x01"] * bool(tail) + tail)),
+        ("SegWit version 3", lambda tail: Input(c.coin(v3), [b"\x01"] * bool(tail) + tail)),
     ):
         tx, _, _ = c.signed(key, others=[make([])])
         for note, tail in (("without", []), ("with", [one])):
