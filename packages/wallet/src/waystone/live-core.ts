@@ -23,7 +23,7 @@ import { WalletError } from '../util/errors';
 
 /**
  * Package-internal: what the disposable `WaystoneLiveWallet` and the stable `WaystoneTripleWallet` share - the rules
- * generation, the error mapping of wallet-api's refusals, the destination check, the check of a prepared payment against
+ * version, the error mapping of wallet-api's refusals, the destination check, the check of a prepared payment against
  * what the device knows, and signing with the device's own check of every witness.
  */
 
@@ -65,7 +65,7 @@ export function liveError(code: string, cause?: unknown): WalletError {
 
 /**
  * Calls the live path of wallet-api. A refusal becomes a `WalletError` whose `cause` is the original error (an
- * `ApiException`). An answer that does not name rules generation 3 comes from a wallet-api of an earlier generation:
+ * `ApiException`). An answer that does not name `WAYSTONE_RULES_VERSION` comes from a wallet-api with other rules:
  * Waystone is not available there (`waystone-node-unavailable`, as when its node does not answer).
  */
 export async function call<T extends { rulesVersion?: number }>(request: () => Promise<T>): Promise<T> {
@@ -103,8 +103,8 @@ function submitRefusal(error: unknown): string | undefined {
 }
 
 /**
- * Submits a signed payment and answers only when wallet-api says that exactly this one is queued: rules generation 3, a
- * payment id, `status` `queued` and the txid the device signed. From the submit on, only a clear refusal
+ * Submits a signed payment and answers only when wallet-api says that exactly this one is queued:
+ * `WAYSTONE_RULES_VERSION`, a payment id, `status` `queued` and the txid the device signed. From the submit on, only a clear refusal
  * (`submitRefusal`) says that nothing was sent. Everything else leaves the outcome open, so it is
  * `waystone-live-submit-unknown` (the cause attached): the payment may be queued, and the payments of the account show
  * it. It is never sent again from here.
@@ -148,7 +148,7 @@ export function checkAmount(amountSats: number): void {
   }
 }
 
-/** The own output of the device: its regtest P2MR address, its scriptPubKey and its single leaf (key type 0x43). */
+/** The own output of the device: its regtest P2MR address, its scriptPubKey and its single leaf. */
 export interface WaystoneOwnOutput {
   address: string;
   scriptPubKey: Uint8Array;
@@ -182,7 +182,7 @@ const maxFeeSats = (tx: RawTx) =>
  * The prepared transaction and its prevouts when it is exactly the payment asked for: it spends only coins of the own
  * address that the account lists, each once and at most `WAYSTONE_TRIPLE_MAX_INPUTS` of them, pays exactly the
  * destination and the change to the own address, the fee is at most max(1000 sats, 2 sat/vB of the exact signed size),
- * and every input reveals the own leaf with its control block under key type 0x43 and SIGHASH_ALL. Every amount of the
+ * and every input reveals the own leaf with its control block, key type and hash type. Every amount of the
  * prepare and of the account's coins is a whole, exact, not negative number of sats, and the inputs are exactly the
  * payment, the change and the fee. Anything else is `waystone-live-prepare-mismatch`.
  *
