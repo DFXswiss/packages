@@ -647,7 +647,11 @@ describe('EvmSend', () => {
           const error = (await refusalOf(run)) as EvmSubmitError;
           expect(error).toBeInstanceOf(EvmSubmitError);
           expect(error).toMatchObject({ code: 'submit-unknown', cause: expect.any(ApiException) });
-          expect(error.signed).toMatchObject({ prepareId: FIRST, transaction: vector.rawTransaction, hash: vector.hash });
+          expect(error.signed).toMatchObject({
+            prepareId: FIRST,
+            transaction: vector.rawTransaction,
+            hash: vector.hash,
+          });
           return error.signed;
         };
         evm.failures.submit = ['lost', 'lost'];
