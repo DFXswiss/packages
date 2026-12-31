@@ -17,7 +17,7 @@ const PLAYWRIGHT = process.env.WAYSTONE_PLAYWRIGHT;
 if (!DIST || !PLAYWRIGHT) throw new Error('run through test/render.sh (WAYSTONE_EXPLORER_DIST, WAYSTONE_PLAYWRIGHT)');
 const { chromium } = createRequire(join(PLAYWRIGHT, 'package.json'))('playwright');
 
-const { keyInput, p2mrInput, checksig, filler, transaction } = spends;
+const { keyInput, p2mrInput, push, checksig, wayscriptKey, wayscriptSignature, filler, transaction } = spends;
 const ONE = spends.ONE.txid;
 const TWO = spends.TWO.txid;
 const GRANT = spends.GRANT.txid;
@@ -152,6 +152,21 @@ const SINGLE = spending(keyInput(0x01, { path: PATH, annex: '50aabb' }));
 const STATEFUL = spending(keyInput(0x42, { depth: 20, hashType: 0x83 }));
 const UNDEFINED = spending(keyInput(0x43, { version: 0xc0 }));
 const UNKNOWN = spending(p2mrInput(checksig('04aa'), ['01']));
+/** A mandatory SHRINCS key, then one of two secp256k1 keys. */
+const MIXED = spending(
+  p2mrInput(
+    `${push(wayscriptKey(0x40, 'a'))}ad${checksig(wayscriptKey(0x01, 'b'))}${push(wayscriptKey(0x01, 'c'))}ba519c`,
+    ['', wayscriptSignature(0x01), wayscriptSignature(0x40)],
+  ),
+);
+/** A mandatory check of an unknown key type, then one of a secp256k1 key and another unknown one. */
+const MIXED_UNKNOWN = spending(
+  p2mrInput(`${push('04aa')}ad${checksig(wayscriptKey(0x01, 'b'))}${push('04bb')}ba51a2`, [
+    '',
+    wayscriptSignature(0x01),
+    'ff',
+  ]),
+);
 const DEEP = spending(keyInput(0x02, { path: Array.from({ length: 128 }, (_, i) => filler(`deep ${i}`, 32)) }));
 const NOTE = (tooltip) => ({ kind: 'unrecognized', tooltip });
 const KEY = { kind: 'sighash-1', tooltip: LABEL };
@@ -221,7 +236,7 @@ const CASES = [
     'unknown key type 0x04',
     UNKNOWN,
     [],
-    [NOTE('unknown key type 0x04: every non-empty signature succeeds')],
+    [NOTE('unknown key type 0x04: every non-empty element succeeds, no signature is needed')],
     [],
   ],
   [
@@ -418,6 +433,21 @@ test('the panel of a revealed leaf: Merkle path, control block, annex, key type,
     assert.match(undefinedLeaf.text, /Undefined leaf version 0xc0/);
     assert.equal(await undefinedLeaf.panel.locator('tr.key').count(), 0);
     assert.match((await open(UNKNOWN)).text, /Unknown key type 0x04/);
+    const mixed = await open(MIXED);
+    assert.match(mixed.text, /Key 0x40 required, and exactly 1 of 2 other keys/);
+    assert.doesNotMatch(mixed.text, /recommend that every spending path/);
+    assert.match(mixed.text, /0x40 · SHRINCS · required/);
+    assert.match(mixed.text, /0x01 · secp256k1 · exactly 1 of 2/);
+    await mixed.chart.getByText('1 required + exactly 1 of 2', { exact: false }).waitFor();
+    const mixedUnknown = await open(MIXED_UNKNOWN);
+    assert.match(mixedUnknown.text, /Check of key 0x04 required, and at least 1 of 2 other key checks/);
+    assert.match(mixedUnknown.text, /its check needs no signature/);
+    assert.match(mixedUnknown.text, /0x04 · unknown key type · check required/);
+    assert.match(mixedUnknown.text, /0x01 · secp256k1 · at least 1 of 2/);
+    await mixedUnknown.chart.getByText('1 required + at least 1 of 2', { exact: false }).waitFor();
+    assert.match(mixedUnknown.text, /Element 1 bytes/);
+    assert.match(mixedUnknown.text, /Element Empty/);
+    assert.doesNotMatch(mixedUnknown.text, /must sign/);
     const deep = await open(DEEP);
     assert.equal(await deep.panel.locator('tr.path').count(), 128);
     await deep.chart.getByText('123 more levels', { exact: false }).waitFor();

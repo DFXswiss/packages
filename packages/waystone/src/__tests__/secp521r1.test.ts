@@ -4,6 +4,7 @@ import { cshake128 } from '@noble/hashes/sha3-addons';
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { runInNewContext } from 'vm';
 import {
   bytesToHex,
   hexToBytes,
@@ -19,6 +20,7 @@ import * as api from '../index';
 import { concatBytes, utf8ToBytes } from '../bytes';
 import { pointFromBytes, pointToBytes } from '../secp521r1/schnorr';
 import * as xof from '../secp521r1/xof';
+import { notBytes } from './helpers/not-bytes';
 
 type NonceFunction = typeof xof.xsha256;
 const { xsha256 } = xof;
@@ -218,7 +220,62 @@ describe('secp521r1 Schnorr signatures: keys and signing', () => {
       expect.objectContaining({ code: 'secp521r1-invalid-aux' }),
     );
     expect(secp521r1Verify(new Uint8Array(130), new Uint8Array(32), publicKey)).toBe(false);
+    const message = new Uint8Array(32);
+    const signature = secp521r1Sign(message, secretKey);
+    expect(secp521r1Verify(signature, message, publicKey)).toBe(true);
+    // No bytes at all: false, nothing thrown. An array of the right length is none either.
+    for (const other of [undefined, null, 'text', 131, Array.from(signature)] as unknown as Uint8Array[]) {
+      expect(secp521r1Verify(other, message, publicKey)).toBe(false);
+      expect(secp521r1Verify(signature, other, publicKey)).toBe(false);
+      expect(secp521r1Verify(signature, message, other)).toBe(false);
+    }
     expect(isSecp521r1PublicKey('key' as unknown as Uint8Array)).toBe(false);
     expect(isSecp521r1PublicKey(publicKey.subarray(1))).toBe(false);
+  });
+
+  it('refuses what only looks like a byte array, in every argument', () => {
+    const message = new Uint8Array(32);
+    const secretKey = secp521r1SecretKey(scalar(7n));
+    const publicKey = secp521r1PublicKey(secretKey);
+    const signature = secp521r1Sign(message, secretKey);
+    const refusal = (call: () => unknown) => {
+      try {
+        return call();
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    };
+    for (const length of [32, 66, 131]) {
+      for (const [name, other] of notBytes(length)) {
+        expect([name, refusal(() => secp521r1Sign(other, secretKey))]).toEqual([name, 'secp521r1-invalid-message']);
+        expect([name, refusal(() => secp521r1Sign(message, other))]).toEqual([name, 'secp521r1-invalid-key']);
+        expect([name, refusal(() => secp521r1Sign(message, secretKey, other))]).toEqual([
+          name,
+          'secp521r1-invalid-aux',
+        ]);
+        expect([name, refusal(() => secp521r1PublicKey(other))]).toEqual([name, 'secp521r1-invalid-key']);
+        expect([name, refusal(() => secp521r1SecretKey(other))]).toEqual([name, 'secp521r1-invalid-key']);
+        expect([name, secp521r1Verify(other, message, publicKey)]).toEqual([name, false]);
+        expect([name, secp521r1Verify(signature, other, publicKey)]).toEqual([name, false]);
+        expect([name, secp521r1Verify(signature, message, other)]).toEqual([name, false]);
+        expect([name, isSecp521r1PublicKey(other)]).toEqual([name, false]);
+      }
+    }
+  });
+
+  it('takes the byte arrays of another realm, such as those of a frame', () => {
+    const Foreign = runInNewContext('Uint8Array') as Uint8ArrayConstructor;
+    const foreign = (bytes: Uint8Array) => Foreign.from(bytes);
+    const message = new Uint8Array(32).fill(5);
+    const aux = new Uint8Array(32).fill(6);
+    const secretKey = secp521r1SecretKey(scalar(7n));
+    const publicKey = secp521r1PublicKey(secretKey);
+    const signature = secp521r1Sign(message, secretKey, aux);
+    expect(foreign(message)).not.toBeInstanceOf(Uint8Array);
+    expect(secp521r1PublicKey(foreign(secretKey))).toEqual(publicKey);
+    expect(isSecp521r1PublicKey(foreign(publicKey))).toBe(true);
+    expect(secp521r1Sign(foreign(message), foreign(secretKey), foreign(aux))).toEqual(signature);
+    expect(secp521r1Verify(foreign(signature), foreign(message), foreign(publicKey))).toBe(true);
+    expect(secp521r1Verify(foreign(signature), foreign(aux), foreign(publicKey))).toBe(false);
   });
 });

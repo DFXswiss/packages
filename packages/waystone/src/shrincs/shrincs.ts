@@ -1,7 +1,8 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
-import { bytesToHex, equalBytes, wipe as wipeArrays } from '../bytes';
+import { bytesToHex, equalBytes, isBytes, wipe as wipeArrays } from '../bytes';
 import { WaystoneError } from '../errors';
+import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../sources';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
 /**
@@ -16,10 +17,13 @@ import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
  * its whole stack before it returns, also when it fails.
  */
 
+const BIP = WAYSTONE_SPECS.shrincs;
+
+/** Both links point to the commits `sources.ts` pins. */
 export const SHRINCS_SPEC = Object.freeze({
   bip: 'BIP 363 (draft) 0.2.0',
-  reference: 'https://github.com/bitcoin/bips/blob/19e39029f73ff8a1b096ec67798d8d9675955406/bip-0363/impl/shrincs.py',
-  implementation: 'https://github.com/21Fruits/shrincs-c/tree/34992dc17533c29c7f61d58eebd37ee740e4ab3a',
+  reference: `https://github.com/${BIP.repository}/blob/${BIP.commit}/bip-0363/impl/shrincs.py`,
+  implementation: `https://github.com/${SHRINCS_C_SOURCE.repository}/tree/${SHRINCS_C_SOURCE.commit}`,
   license: 'MIT (shrincs-c), CC0-1.0 OR MIT (BIP 363 reference)',
   wasmSha256: SHRINCS_WASM_SHA256,
 });
@@ -87,7 +91,7 @@ function runtime(): ShrincsWasmRuntime {
 }
 
 function checkBytes(value: Uint8Array, length: number): void {
-  if (!(value instanceof Uint8Array) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
+  if (!isBytes(value) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
 }
 
 /** Wraps an instantiated module; every input goes through its I/O buffer, which is wiped with the stack afterwards. */
@@ -165,7 +169,7 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     signStateless(message, context, secretKey, optRand) {
       checkBytes(secretKey, SHRINCS_SECRET_KEY_BYTES);
       if (optRand !== undefined) checkBytes(optRand, 16);
-      if (!(message instanceof Uint8Array) || !(context instanceof Uint8Array)) {
+      if (!isBytes(message) || !isBytes(context)) {
         throw new WaystoneError('shrincs-invalid-input');
       }
       if (context.length > SHRINCS_MAX_CONTEXT_BYTES) throw new WaystoneError('shrincs-invalid-input');
@@ -201,8 +205,8 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     verify(message, signature, context, publicKey) {
       try {
         checkBytes(publicKey, SHRINCS_PUBLIC_KEY_BYTES);
-        if (!(message instanceof Uint8Array) || !(signature instanceof Uint8Array)) return false;
-        if (!(context instanceof Uint8Array) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
+        if (!isBytes(message) || !isBytes(signature)) return false;
+        if (!isBytes(context) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
         return run(() => {
           const [messageAt, sigAt, contextAt, publicAt] = place([message, signature, context, publicKey]);
           return (

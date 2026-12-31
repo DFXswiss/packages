@@ -29,7 +29,7 @@ and the waystone.info explorer, Postgres, wallet-api and its sync service, front
 | Bitcoin Core release tarball         | `bitcoin-31.3.tar.gz`, SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` (checked by `run.sh`)                                                                                                                                               |
 | Node patch                           | `waystone-experimental-v31.3.patch`; its SHA-256 is in `../regtest-node/README.md` (`run.sh` rebuilds when it changes)                                                                                                                                                |
 | mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-site.sh`)                                                                                                                                                                            |
-| Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `da22ec367e077342dc785ebefc99ed5e372d44a83eb6587eb5d4f4633af2e600`                                                                                                                                                          |
+| Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `ceae075b8cb9fa3f84e14edc18fa2bfa497388b25c60340bb610b937761a6734`                                                                                                                                                          |
 | Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18); on arm64 `postgres:16@sha256:7229cf5d4a92515ec73652a78deff3f5de4ee54d2b7f304c38a8805fb9b7f579` (linux/arm64/v8 of the same tag) |
 | rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13`; aarch64-unknown-linux-gnu, SHA-256 `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` (checked by `up`)                                 |
 | Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root                                                                                                                                               |
@@ -203,6 +203,10 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh sync stop    
 WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh switch off    # or on; restarts wallet-api and sync
 WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh vanilla on    # or off; relay to an unpatched node
 ```
+
+Put nothing into `/var/lib/waystone-explorer/node/regtest`, and let no RPC such as `dumptxoutset` write there: the patched
+node refuses to start with a file or directory in it that it does not create itself (`../regtest-node/README.md`, "Data
+directory").
 
 waystone.info: `http://127.0.0.1:4080/` (blocks, `/tx/<txid>`, `/block/<hash>`); its API under `/api/`
 (`/api/blocks`, `/api/block/<hash>`, `/api/block/<hash>/txids`, `/api/tx/<txid>`, `/api/blocks/tip/height`).

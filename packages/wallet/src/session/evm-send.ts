@@ -35,7 +35,7 @@ import { decodeEvmTransaction, evmTransactionHash } from '../evm/evm-transaction
 import { bytesToHex } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { AnswerFields, answered, detached, Names, named, sentConfirmation } from './bitcoin-send-input';
-import { retryableStatus } from './payment-runs';
+import { contradictsItself, retryableStatus, submitStatus } from './payment-runs';
 
 export interface EvmSendOptions<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   api: WalletApi;
@@ -137,7 +137,7 @@ export class EvmPaymentRefusedError extends WalletError {
 /**
  * A submit failed after the payment was signed. `submit-refused`: wallet-api refused it, nothing was sent.
  * `submit-unknown`: it may have been sent; submit `signed` again (`outcomeUnknown: true`) or ask for the outcome, and
- * prepare no new payment before that.
+ * prepare no new payment before that. An answer whose body names another status than its own is always the latter.
  */
 export class EvmSubmitError<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> extends WalletError {
   readonly refusal?: WalletApiRefusal;
@@ -579,7 +579,9 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
         const request = { prepareId, transaction: transaction as WalletHex, ...detached(sent) };
         answer = readPaymentAnswer(await api.evmSubmit(network, request, token));
       } catch (error) {
-        const status = error instanceof ApiException ? error.statusCode : undefined;
+        // Neither a refusal, final or not, nor a reason to repeat; its sentence is only in the `cause`.
+        if (contradictsItself(error)) throw unknownOutcome(signed, { cause: error });
+        const status = submitStatus(error);
         const refusal = walletApiRefusal(error);
         const options = { cause: error, refusal };
         if (refusal && !refusal.retryable) {

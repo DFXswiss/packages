@@ -435,4 +435,22 @@ describe('DfxHttpClient', () => {
       message: 'Unknown error',
     });
   });
+
+  it.each<[string, number, unknown, true | undefined]>([
+    ['a gateway answers 502 with the body of a refusal', 502, 400, true],
+    ['a refusal names a server error', 400, 502, true],
+    ['the body names the status as text', 400, '400', true],
+    ['the body names null', 400, null, true],
+    ['the body names the same status', 400, 400, undefined],
+    ['the body names none', 400, undefined, undefined],
+  ])(
+    'keeps the status of the body, and beside it the one of the answer, when %s',
+    async (_l, status, named, conflict) => {
+      const json = async () => ({ statusCode: named, message: 'x', code: 'X' });
+      const http = client(jest.fn().mockResolvedValue(response({ ok: false, status, json })));
+      const error = (await http.request({ url: 'a', method: 'POST' }).catch((e) => e)) as ApiException;
+      expect(error).toMatchObject({ statusCode: named ?? status, httpStatus: status, message: 'x', code: 'X' });
+      expect(error.statusConflict).toBe(conflict);
+    },
+  );
 });

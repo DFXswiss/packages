@@ -1,5 +1,5 @@
 // Through the package root, so a missing export fails these tests.
-import { ApiException, retryAfterSeconds } from '../index';
+import { ApiException, retryAfterSeconds, statusConflict } from '../index';
 
 describe('ApiException', () => {
   it('has correct statusCode and message', () => {
@@ -68,6 +68,14 @@ describe('ApiException', () => {
     for (const value of [undefined, null, '5', 1.5, -1, Number.NaN, Infinity, 2 ** 60]) {
       expect(retryAfterSeconds(value)).toBeUndefined();
     }
+  });
+
+  it('tells a status of the body that is not the one of the answer', () => {
+    expect(statusConflict(502, 502)).toBeUndefined();
+    expect(statusConflict(undefined, 502)).toBeUndefined();
+    for (const value of [400, 0, '502', null, Number.NaN]) expect(statusConflict(value, 502)).toBe(true);
+    const plain = new ApiException(400, 'Bad');
+    expect([plain.httpStatus, plain.statusConflict]).toEqual([undefined, undefined]);
   });
 
   it('carries switchToCode when provided', () => {

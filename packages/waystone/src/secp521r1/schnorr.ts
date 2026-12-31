@@ -1,7 +1,7 @@
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/abstract/utils';
 import { p521 } from '@noble/curves/p521';
 import { randomBytes } from '@noble/hashes/utils';
-import { concatBytes, wipe } from '../bytes';
+import { concatBytes, isBytes, wipe } from '../bytes';
 import { WaystoneError } from '../errors';
 import { taggedHash } from '../tagged-hash';
 import { xsha256 } from './xof';
@@ -69,7 +69,7 @@ function scalarFromBytes(header: number, bytes: Uint8Array): bigint | undefined 
 
 function secretScalar(secretKey: Uint8Array): bigint {
   const d =
-    secretKey instanceof Uint8Array && secretKey.length === SECP521R1_SECRET_KEY_BYTES
+    isBytes(secretKey) && secretKey.length === SECP521R1_SECRET_KEY_BYTES
       ? scalarFromBytes(secretKey[0], secretKey.subarray(1))
       : undefined;
   if (!d) throw new WaystoneError('secp521r1-invalid-key');
@@ -93,13 +93,13 @@ function scalarOfUniformBytes(bytes: Uint8Array, code: string): bigint {
  */
 export function secp521r1SecretKey(random?: Uint8Array): Uint8Array {
   const bytes = random ?? randomBytes(SECP521R1_SECRET_KEY_BYTES);
-  if (bytes.length !== SECP521R1_SECRET_KEY_BYTES) throw new WaystoneError('secp521r1-invalid-key');
+  if (!isBytes(bytes) || bytes.length !== SECP521R1_SECRET_KEY_BYTES) throw new WaystoneError('secp521r1-invalid-key');
   return scalarToBytes(scalarOfUniformBytes(bytes, 'secp521r1-invalid-key'));
 }
 
 /** The encoded secret key of a scalar in [1, n-1] given as 66 big-endian bytes. */
 export function secp521r1SecretKeyFromScalar(scalar: Uint8Array): Uint8Array {
-  if (!(scalar instanceof Uint8Array) || scalar.length !== SECP521R1_SECRET_KEY_BYTES) {
+  if (!isBytes(scalar) || scalar.length !== SECP521R1_SECRET_KEY_BYTES) {
     throw new WaystoneError('secp521r1-invalid-key');
   }
   const value = bytesToNumberBE(scalar);
@@ -114,12 +114,12 @@ export function secp521r1PublicKey(secretKey: Uint8Array): Uint8Array {
 
 /** Whether `publicKey` encodes a point of the curve. */
 export function isSecp521r1PublicKey(publicKey: Uint8Array): boolean {
-  return publicKey instanceof Uint8Array && pointFromBytes(publicKey) !== undefined;
+  return isBytes(publicKey) && pointFromBytes(publicKey) !== undefined;
 }
 
 /** An own copy of the caller's bytes. */
 function snapshot(bytes: Uint8Array, code: string): Uint8Array {
-  if (!(bytes instanceof Uint8Array)) throw new WaystoneError(code);
+  if (!isBytes(bytes)) throw new WaystoneError(code);
   return new Uint8Array(bytes);
 }
 
@@ -170,6 +170,7 @@ export function secp521r1Sign(
 
 /** Verifies a signature: `s * G = R + e * P`. Never throws; false for every malformed input. */
 export function secp521r1Verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+  if (![signature, message, publicKey].every((bytes) => isBytes(bytes))) return false;
   if (signature.length !== SECP521R1_SIGNATURE_BYTES) return false;
   const pointBits = HEADER_POINT | HEADER_X | HEADER_Y;
   const p = pointFromBytes(publicKey);

@@ -125,7 +125,7 @@ export {
   CreatableCustodyOrderType,
   CustodyPdfQuery,
 } from './definitions/custody';
-export { ApiError, ApiException, retryAfterSeconds } from './definitions/error';
+export { ApiError, ApiException, retryAfterSeconds, statusConflict } from './definitions/error';
 export { Fiat, FiatUrl } from './definitions/fiat';
 export { CustomFile } from './definitions/file';
 export {

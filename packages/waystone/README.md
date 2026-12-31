@@ -155,7 +155,7 @@ holds only `dist`).
 
 **Copied, never edited here.** `harness/regtest-node`, `harness/fixtures`, `harness/explorer`, `harness/site` and
 `harness/sources.json` are written in [waystoneinfo/waystone.info](https://github.com/waystoneinfo/waystone.info) and are
-an unchanged copy of its commit `d3433d189ae8fee24c6a007c383a591c503d4f4d`, file modes included. A change is made there
+an unchanged copy of its commit `7193a29264d71219d6db7d2e7b5daece2548b3fd`, file modes included. A change is made there
 and copied here as a whole, with the new commit named in this line. Commands in these files start at the directory that
 holds `harness/`, which is `packages/waystone` here; `npm ci` belongs to the root of this repository.
 

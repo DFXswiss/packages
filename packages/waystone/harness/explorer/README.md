@@ -29,13 +29,16 @@ What the explorer proves and what it only shows:
   spent output commits to the leaf. Without that proof the input is an "unrecognized signature" and no rule is shown.
 - A leaf version other than `0xc2` is undefined: its script does not run and the spend succeeds.
 - Under `0xc2` it reads the scripts that check keys in a fixed order (`<key> CHECKSIG`, `CHECKSIGVERIFY` chains,
-  `CHECKSIGADD` thresholds, with time locks); any other script shows its leaf without a decoded rule.
-- Each key is one of the seven defined key types or an unknown one, whose non-empty signature always succeeds. The
-  signature of a defined key type is split by the fixed sizes into secp256k1 (64), secp521r1 (131) and SHRINCS (the
+  `CHECKSIGADD` thresholds, with time locks). Keys checked with `CHECKSIGVERIFY` before a threshold are shown as required
+  next to it, not counted in it. A threshold below the number of its keys reads "exactly n of m" with `NUMEQUAL` and
+  "at least n of m" with `GREATERTHANOREQUAL`. Any other script, also one that repeats a key, shows its leaf without a decoded rule.
+- Each key is one of the seven defined key types or an unknown one, whose check needs no signature: every non-empty
+  element succeeds. With an unknown key type in a script the panel counts checks that must succeed, not keys that must
+  sign. The signature of a defined key type is split by the fixed sizes into secp256k1 (64), secp521r1 (131) and SHRINCS (the
   remainder: stateless with first byte `0xff`, else stateful with the depth that byte gives), followed by the hash type.
   A size or hash type that no node accepts makes the input "unrecognized".
 - **It verifies no signature; the node does.** Every label says so.
-- Where a revealed path is satisfied by secp256k1 keys or unknown key types alone, the panel repeats the drafts'
+- Where secp256k1 keys or unknown key types alone can satisfy a decoded script, the panel repeats the drafts'
   recommendation that every spending path requires at least one secp521r1 or SHRINCS signature.
 
 In the signature column a signed input shows one key per signature with a tooltip such as `SIGHASH_ALL (Wayscript 0x43:

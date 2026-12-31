@@ -1,5 +1,5 @@
 import { schnorr } from '@noble/curves/secp256k1';
-import { concatBytes, utf8ToBytes } from '../bytes';
+import { concatBytes, isBytes, utf8ToBytes } from '../bytes';
 import { WaystoneError } from '../errors';
 import { secp521r1PublicKey, secp521r1Sign, secp521r1Verify } from '../secp521r1/schnorr';
 import type { Shrincs } from '../shrincs/shrincs';
@@ -45,14 +45,14 @@ function verifyComponent(
   key: Uint8Array,
   shrincs: Shrincs,
 ): boolean {
-  if (scheme === 'secp256k1') return schnorr.verify(signature, message, key);
+  if (scheme === 'secp256k1') return signature.length === 64 && schnorr.verify(signature, message, key);
   if (scheme === 'secp521r1') return secp521r1Verify(signature, message, key);
   return shrincs.verify(message, signature, SHRINCS_CONTEXT, key);
 }
 
 /**
  * Verifies component signatures over the message `m` under a public key of the right size, each on its own message.
- * SHRINCS accepts stateless and stateful signatures alike.
+ * SHRINCS accepts stateless and stateful signatures alike. Never throws; false for every malformed input.
  */
 export function verifyWayscriptSignature(
   keyType: WayscriptKeyType,
@@ -61,6 +61,8 @@ export function verifyWayscriptSignature(
   m: Uint8Array,
   shrincs: Shrincs,
 ): boolean {
+  if (![publicKey, m, ...signatures].every((bytes) => isBytes(bytes))) return false;
+  if (publicKey.length !== keyType.publicKeyBytes || signatures.length !== keyType.components.length) return false;
   const keys = splitWayscriptKey(keyType, publicKey);
   let message = m;
   return keyType.components.every(({ scheme }, index) => {
@@ -75,7 +77,7 @@ export type WayscriptSecretKeys = WayscriptParts;
 
 function secretKey(keys: WayscriptSecretKeys, scheme: WayscriptScheme): Uint8Array {
   const key = keys[scheme];
-  if (!(key instanceof Uint8Array)) throw new WaystoneError('wayscript-invalid-key');
+  if (!isBytes(key)) throw new WaystoneError('wayscript-invalid-key');
   return key;
 }
 
@@ -110,8 +112,9 @@ export interface WayscriptSigning extends WayscriptSigMsgInput {
  * makes nor keeps keys.
  */
 export function signWayscriptInput({ keys, shrincs, auxRand, ...input }: WayscriptSigning): Uint8Array {
-  const keyType = wayscriptKeyType(input.publicKey[0]);
+  const keyType = isBytes(input.publicKey) ? wayscriptKeyType(input.publicKey[0]) : undefined;
   if (!keyType || input.publicKey.length !== keyType.publicKeyBytes) throw new WaystoneError('wayscript-invalid-key');
+  if (auxRand !== undefined && !isBytes(auxRand)) throw new WaystoneError('wayscript-invalid-aux');
   let message = wayscriptSigHash(input);
   const signatures = keyType.components.map(({ scheme }) => {
     const key = secretKey(keys, scheme);

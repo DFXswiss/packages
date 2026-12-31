@@ -218,6 +218,9 @@ export function bitcoinFeeRateSteps(rate: unknown): number | undefined {
  *   sent) says nothing about an earlier attempt of this `prepareId`: `submit-refused` when no attempt had an unknown
  *   outcome, else `submit-unknown`, each with `refusal`.
  *
+ * An answer whose body names another status than its own (`ApiException.statusConflict`) is `submit-unknown` whatever
+ * it says, without `refusal` and without another attempt.
+ *
  * A network error or a 5xx without `retryable` stays `submit-unknown`. Show `refusal.userMessage` when there is one,
  * except for a refusal of the passkey confirmation on `submit-unknown` (above); offer to submit again only on
  * `submit-unknown` without such a refusal, or when `refusal.retryable` is true.
@@ -798,8 +801,9 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * stored outcome, also after a lost answer); a retryable refusal on a status this loop retries (408, 429, 5xx) is
    * retried; any other retryable refusal (409 `PaymentUnresolved`) and any 4xx without `retryable` are
    * `submit-refused` when no attempt for this `prepareId` had an unknown outcome before, else `submit-unknown`;
-   * `submit-unknown` also when the outcome stays unknown or the server answers with another txid. Never call `send()` again for the same payment; submit
-   * the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
+   * `submit-unknown` also when the outcome stays unknown, when the server answers with another txid, and at once when
+   * the body of a failed answer names another status than the answer has. Never call `send()` again for the same payment;
+   * submit the same payment again only on `submit-unknown` or when `refusal.retryable` is true.
    *
    * Every kind of submit (a payment, a cancellation, a speed-up) can be refused with 410 `PrepareExpired` (final:
    * `submit-refused`, `refusal.reason` says why; never because time passed) also when one of its inputs is an unconfirmed output of a version of a payment that is out of

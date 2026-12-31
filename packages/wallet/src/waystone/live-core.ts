@@ -83,12 +83,19 @@ export async function call<T extends { rulesVersion?: number }>(request: () => P
  * The `WalletError` code of a clear refusal of a submit, undefined for every other error. Clear is only an answer of
  * wallet-api itself, told by its error code, that says nothing was queued: a 4xx, or 503 `WaystoneNodeUnavailable`,
  * which it answers before it queues. `WaystonePrepareUsed` is none: a payment of this prepare is queued already. An
- * answer without a code may come from a proxy that passed the payment on, and 408 says nothing about it.
+ * answer without a code may come from a proxy that passed the payment on, and 408 says nothing about it. The status must
+ * be a whole number, and a body that names another one than the answer has (`statusConflict`) says nothing clear either.
  */
 function submitRefusal(error: unknown): string | undefined {
-  const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+  const { code, statusCode, httpStatus, statusConflict } = (error ?? {}) as {
+    code?: unknown;
+    statusCode?: unknown;
+    httpStatus?: unknown;
+    statusConflict?: unknown;
+  };
   if (typeof code !== 'string' || code === '' || code === 'WaystonePrepareUsed') return undefined;
-  const status = Number(statusCode);
+  const status = (httpStatus ?? statusCode) as number;
+  if (!Number.isInteger(status) || statusConflict) return undefined;
   const refused = status >= 400 && status < 500 && status !== 408;
   if (!refused && !(status === 503 && code === 'WaystoneNodeUnavailable')) return undefined;
   return API_ERRORS.get(code) ?? 'waystone-request-failed';
@@ -177,6 +184,9 @@ const maxFeeSats = (tx: RawTx) =>
  * and every input reveals the own leaf with its control block under key type 0x43 and SIGHASH_ALL. Every amount of the
  * prepare and of the account's coins is a whole, exact, not negative number of sats, and the inputs are exactly the
  * payment, the change and the fee. Anything else is `waystone-live-prepare-mismatch`.
+ *
+ * An account whose node is not named `ok` lists coins nobody confirmed just now, and its node could not take the
+ * payment: `waystone-node-unavailable`, before anything is confirmed or signed.
  */
 export function checkPrepare(
   own: WaystoneOwnOutput,
@@ -185,6 +195,7 @@ export function checkPrepare(
   destinationHex: string,
   amountSats: number,
 ): CheckedPrepare {
+  if (account.node?.status !== 'ok') throw liveError('waystone-node-unavailable');
   let checked: CheckedPrepare | undefined;
   try {
     checked = matchPrepare(own, prepared, account, destinationHex, amountSats);

@@ -32,9 +32,10 @@ signed. Test coins exist only
 ## Run
 
 On a disposable machine with root (a work VM), never on a host whose chain must be kept: `reset` and `down` delete it.
-`up` creates the two state directories itself and puts the file `.created-by-run-site` into each. `up`, `reset` and
-`down` refuse an existing directory without that file before they stop, change or delete anything; remove the state of an
-older version of this script by hand. When neither directory exists, `down` does nothing.
+`up` creates the two state directories itself and puts the file `.created-by-run-site` into each. `up`,
+`smoke`, `reset` and `down` refuse an existing directory without that file before they stop, change or delete anything;
+remove the state of an older version of this script by hand. `status` and `logs` only read and do not ask for it. When
+neither directory exists, `down` does nothing and `smoke` refuses.
 
 ```bash
 npm ci
@@ -64,7 +65,8 @@ and electrs are cached in `WAYSTONE_CORE_DIR`. The live harness can call `run-si
 The live harness ([DFX integration](https://github.com/DFXswiss/packages/tree/1d96ad8fe187feb987eed6d58d37cd2336be124e/packages/waystone/harness/live)) runs the real site and explorer together with the app UI
 and the live wallet on the same chain: its `up` calls `run-site.sh up` (directly or through `../explorer/run-explorer.sh
 up`), its `down` calls `run-site.sh down`. `up` is idempotent: when `status.json` already answers it only prints the
-status.
+status, after it has checked that the state directories are its own and that their node runs this network (chain
+`regtest`, rules version 3, the genesis block). It fails for any other site on the port and changes nothing.
 
 | What                         | Value                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -194,8 +196,8 @@ Each tick mines exactly one block: `generateblock(<burn address>, [queued raw tx
 wait, else the burn block. When the node refuses that block, the tick mines the burn block instead (the cadence holds)
 and the batch is isolated: the next ticks mine one of its transactions per block, oldest first. A transaction the node
 refuses alone is `rejected` with the node's reason (for example `TestBlockValidity failed:
-block-script-verify-flag-failed (Invalid Schnorr signature)` or `bad-txns-premature-spend-of-coinbase`) and never
-retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
+block-script-verify-flag-failed (Invalid secp256k1 component signature)` or `bad-txns-premature-spend-of-coinbase`)
+and never retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
 (timeout, connection) is never taken for a refusal: the next tick first looks for the transactions (or the funding
 coinbase) in the blocks since the attempt (`getblockhash`, `getblock`, at most the newest 1000) before anything is sent
 again, also after a restart, and a transaction the node refuses alone because it is already in the chain is `mined`.
@@ -261,7 +263,7 @@ Evidence: `smoke.json`, `dns.pcap`, `peer.json`, `listeners.txt`, `firewall.txt`
 of `lib/` and `bin/`, and static checks of `run-site.sh`, `nginx.conf.in` and `run-explorer.sh` (ports, pins and node
 flags against `lib/network.mjs`; no RPC, DFX or faucet upstream in nginx; every funding path of `lib/network.mjs`
 resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; the explorer's customization,
-patch and assets; shellcheck). One test runs `up`, `reset` and `down` with stubs in place of every program that could
+patch and assets; shellcheck). One test runs `up`, `smoke`, `reset` and `down` with stubs in place of every program that could
 change the machine: they touch only state directories that `up` created.
 
 ## Build resources

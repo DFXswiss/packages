@@ -64,6 +64,7 @@ export {
   // Error
   ApiException,
   retryAfterSeconds,
+  statusConflict,
   // Fiat
   FiatUrl,
   // JWT

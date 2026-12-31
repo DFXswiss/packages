@@ -99,10 +99,10 @@ test('queue: a refused batch is isolated one transaction per block; a refused si
   queue.markMined(one.entries, 'h1', 1);
   const two = queue.nextBatch({ maxTxs: 25, maxBytes: 400_000 });
   assert.deepEqual([two.isolate, two.entries.map((e) => e.wtxid)], [true, ['wb']]);
-  queue.markRefused(two.entries, 'block-script-verify-flag-failed (Invalid Schnorr signature)');
+  queue.markRefused(two.entries, 'block-script-verify-flag-failed (Invalid secp256k1 component signature)');
   const rejected = queue.get('b'.repeat(64));
   assert.equal(rejected.status, 'rejected');
-  assert.equal(rejected.reason, 'block-script-verify-flag-failed (Invalid Schnorr signature)');
+  assert.equal(rejected.reason, 'block-script-verify-flag-failed (Invalid secp256k1 component signature)');
   assert.equal(rejected.isolate, false);
   // isolation done: the normal batch again, the rejected one never again
   const rest = queue.nextBatch({ maxTxs: 25, maxBytes: 400_000 });

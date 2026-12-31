@@ -15,6 +15,7 @@ import {
 import { bitcoinOutputScript, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
+import { httpError } from './helpers/http-error';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECEIVE0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
@@ -727,6 +728,32 @@ describe('BitcoinSend', () => {
     const unknown = await submitError(sender(unknownApi).send(PARAMS, CONFIRM));
     expect(unknown.code).toBe('submit-unknown');
     expect(unknownApi.bitcoinSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<[string, number, Record<string, unknown>]>([
+    ['a 502 with the body of a 400', 502, { statusCode: 400, code: 'Bad' }],
+    ['a 400 with the body of a 502', 400, { statusCode: 502 }],
+    ['a 400 with a malformed status', 400, { statusCode: '400' }],
+    ['a final refusal', 502, { statusCode: 410, code: 'PrepareExpired', userMessage: 'Expired.', retryable: false }],
+    [
+      'a refused confirmation',
+      502,
+      { statusCode: 400, code: 'TransactionConfirmationInvalid', userMessage: 'Nothing was sent.', retryable: false },
+    ],
+    ['a retryable refusal', 409, { statusCode: 503, code: 'SpendLockBusy', userMessage: 'Busy.', retryable: true }],
+  ])('leaves the outcome open and repeats nothing when status and body differ: %s', async (_name, status, body) => {
+    const api = fakeApi(serverPrepare());
+    const cause = await httpError(status, { message: 'x', ...body });
+    api.bitcoinSubmit.mockRejectedValueOnce(cause);
+    const send = sender(api);
+    const error = await submitError(send.send(PARAMS, CONFIRM));
+    expect(error).toMatchObject({ code: 'submit-unknown', cause, refusal: undefined });
+    expect(error.message).not.toMatch(/nothing was sent/i);
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+    // The open outcome is remembered: a later 4xx does not prove that nothing was sent.
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(404, 'Prepare not found', 'PrepareNotFound'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-unknown');
   });
 
   it('reports a 4xx on a resume after submit-unknown as unknown, not refused', async () => {

@@ -1,4 +1,4 @@
-import { ApiError, ApiException, retryAfterSeconds } from '../definitions/error';
+import { ApiError, ApiException, retryAfterSeconds, statusConflict } from '../definitions/error';
 import { Utils } from '../utils';
 
 export enum ResponseType {
@@ -149,6 +149,8 @@ export class DfxHttpClient {
       // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared payment
       // (`PrepareExpired`).
       typeof body?.reason === 'string' ? body.reason : undefined,
+      response.status,
+      statusConflict(body?.statusCode, response.status),
     );
   }
 

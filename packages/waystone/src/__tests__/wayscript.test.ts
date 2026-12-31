@@ -1,3 +1,4 @@
+import { runInNewContext } from 'vm';
 import {
   executeWayscript,
   hexToBytes,
@@ -17,7 +18,10 @@ import {
   wayscriptSignatureCost,
   type Shrincs,
 } from '../index';
+import { verifyWayscriptSignature } from '../wayscript/signature';
+import { wayscriptSigHash } from '../wayscript/signature-message';
 import kat from './fixtures/wayscript-kat.json';
+import { notBytes } from './helpers/not-bytes';
 
 const coded = (code: string) => expect.objectContaining({ code });
 
@@ -63,6 +67,7 @@ describe('Wayscript key types', () => {
     expect(isWayscriptPublicKey(triple.subarray(1))).toBe(false);
     expect(isWayscriptPublicKey(Uint8Array.of(0x05, ...triple.subarray(1, 33)))).toBe(false);
     expect(isWayscriptPublicKey('key' as unknown as Uint8Array)).toBe(false);
+    for (const [, other] of notBytes(triple.length)) expect(isWayscriptPublicKey(other)).toBe(false);
     const offCurve = triple.slice();
     offCurve.fill(0xff, 1, 33);
     expect(isWayscriptPublicKey(offCurve)).toBe(false);
@@ -140,6 +145,50 @@ describe('Wayscript signature message and signing', () => {
     expect(() => signWayscriptInput({ ...input, keys: {}, shrincs })).toThrow(invalid);
     expect(() => signWayscriptInput({ ...input, publicKey: Uint8Array.of(0x04), keys, shrincs })).toThrow(invalid);
     expect(() => signWayscriptInput({ ...input, publicKey: Uint8Array.of(0x01), keys, shrincs })).toThrow(invalid);
+  });
+
+  it('refuses to sign with what only looks like a byte array, and verifies nothing of it', () => {
+    const triple = kat.signing[6];
+    const { secp256k1, secp521r1, shrincs: stateless } = triple.secretKeys;
+    const keys = {
+      secp256k1: hexToBytes(secp256k1 as string),
+      secp521r1: hexToBytes(secp521r1 as string),
+      shrincs: hexToBytes(stateless as string),
+    };
+    const own = { ...input, publicKey: hexToBytes(triple.publicKey) };
+    const invalid = coded('wayscript-invalid-key');
+    for (const scheme of ['secp256k1', 'secp521r1', 'shrincs'] as const) {
+      for (const [, other] of notBytes(keys[scheme].length)) {
+        expect(() => signWayscriptInput({ ...own, keys: { ...keys, [scheme]: other }, shrincs })).toThrow(invalid);
+      }
+    }
+    for (const [, other] of notBytes(own.publicKey.length)) {
+      expect(() => signWayscriptInput({ ...own, publicKey: other, keys, shrincs })).toThrow(invalid);
+    }
+    for (const [, other] of notBytes(32)) {
+      const aux = coded('wayscript-invalid-aux');
+      expect(() => signWayscriptInput({ ...own, keys, shrincs, auxRand: other })).toThrow(aux);
+      expect(() => signWayscriptInput({ ...own, leafHash: other, keys, shrincs })).toThrow();
+    }
+
+    const keyType = WAYSCRIPT_KEY_TYPES[6];
+    const message = wayscriptSigHash(own);
+    const signature = signWayscriptInput({ ...own, keys, shrincs });
+    const parts = splitWayscriptSignature(keyType, signature.subarray(0, -1)) as Uint8Array[];
+    const verify = (publicKey: Uint8Array, signatures: Uint8Array[], m: Uint8Array) =>
+      verifyWayscriptSignature(keyType, publicKey, signatures, m, shrincs);
+    expect(verify(own.publicKey, parts, message)).toBe(true);
+    const foreign = (bytes: Uint8Array) => (runInNewContext('Uint8Array') as Uint8ArrayConstructor).from(bytes);
+    expect(verify(foreign(own.publicKey), parts.map(foreign), foreign(message))).toBe(true);
+    for (const [, other] of notBytes(own.publicKey.length)) expect(verify(other, parts, message)).toBe(false);
+    for (const [, other] of notBytes(32)) expect(verify(own.publicKey, parts, other)).toBe(false);
+    parts.forEach((part, index) => {
+      for (const [, other] of [...notBytes(part.length), ['a cut one', part.subarray(1)] as const]) {
+        expect(verify(own.publicKey, Object.assign([...parts], { [index]: other }), message)).toBe(false);
+      }
+    });
+    expect(verify(own.publicKey.subarray(1), parts, message)).toBe(false);
+    expect(verify(own.publicKey, parts.slice(1), message)).toBe(false);
   });
 
   it.each(kat.signing.filter((item) => item.secretKeys.shrincs))(

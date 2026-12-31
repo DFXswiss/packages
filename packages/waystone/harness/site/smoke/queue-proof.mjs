@@ -297,7 +297,7 @@ try {
   must((await admin('gettxout', [coin.txid, coin.vout])) === null, 'the coin is spent');
   must(
     tamperedRecord.status === 'rejected' &&
-      /block-script-verify-flag-failed \(Invalid Schnorr signature\)/.test(tamperedRecord.reason),
+      /block-script-verify-flag-failed \(Invalid secp256k1 component signature\)/.test(tamperedRecord.reason),
     'the tampered spend is rejected with the consensus reason',
   );
   evidence.isolationLog = producerLog.filter((line) => /refused|queued tx/.test(line));

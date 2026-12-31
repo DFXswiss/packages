@@ -1,4 +1,4 @@
-import { Utils, retryAfterSeconds } from '@dfx.swiss/core';
+import { Utils, retryAfterSeconds, statusConflict } from '@dfx.swiss/core';
 import jwtDecode from 'jwt-decode';
 import { useCallback, useMemo } from 'react';
 import { useAuthContext } from '../contexts/auth.context';
@@ -135,6 +135,8 @@ export function useApi(): ApiInterface {
                 // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared
                 // payment (`PrepareExpired`).
                 typeof body?.reason === 'string' ? body.reason : undefined,
+                response.status,
+                statusConflict(body?.statusCode, response.status),
               );
             });
         });

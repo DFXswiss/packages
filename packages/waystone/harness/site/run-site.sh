@@ -106,7 +106,9 @@ die() {
 }
 
 # `down` and `reset` delete the two state directories, whose default paths a public deployment may use as well. `up`
-# therefore creates them itself and marks them; a directory without the marker is never used, stopped or deleted.
+# therefore creates them itself and marks them. `up`, `smoke` (it mines and replaces ${STATE}/peer), `reset` and `down`
+# refuse a directory without the marker before they change anything. `status` and `logs` do not ask for it: they only
+# read.
 MARKER=.created-by-run-site
 require_own_state() {
   local dir
@@ -404,15 +406,24 @@ node_config() {
   chmod 0644 "${SYNC_TARGET}"
 }
 
+# The node of this state directory runs this network: chain regtest, the rules version and the genesis block above.
+require_network_node() {
+  local info genesis
+  info="$(node_cli getblockchaininfo 2>/dev/null)" || die "the node of ${STATE}/node does not answer on port ${RPC_PORT}"
+  [[ "${info}" == *'"chain": "regtest",'* ]] || die "the node does not run the chain regtest"
+  [[ "${info}" == *"\"waystone_rules_version\": ${RULES_VERSION},"* ]] ||
+    die "the node does not enforce rules version ${RULES_VERSION}"
+  genesis="$(node_cli getblockhash 0 2>/dev/null)" || die "the node does not answer getblockhash"
+  [[ "${genesis}" == "${GENESIS_HASH}" ]] || die "the node runs another chain (genesis block)"
+}
+
 start_node() {
   as_user "${CORE_BIN}/bitcoind" -regtest -datadir="${STATE}/node" -waystoneexperimental=1 -txindex=1 -listen=1 \
     -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 \
     -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="${RPC_PORT}" -daemon
   for _ in $(seq 1 60); do node_cli getblockcount >/dev/null 2>&1 && break; sleep 0.5; done
   node_cli getblockcount >/dev/null 2>&1 || die "the node did not start"
-  [[ "$(node_cli getblockhash 0)" == "${GENESIS_HASH}" ]] || die "the node runs another chain (genesis block)"
-  node_cli getblockchaininfo | grep -q "\"waystone_rules_version\": ${RULES_VERSION}," ||
-    die "the node does not enforce rules version ${RULES_VERSION}"
+  require_network_node
 }
 
 # A fresh chain gets the harness scenario: P2MR funding, valid spends of the key types, rejected blocks. It runs
@@ -536,7 +547,12 @@ start_services() {
 }
 
 up() {
+  require_own_state
   if curl -sf --max-time 3 "http://127.0.0.1:${PORT}/status.json" >/dev/null; then
+    # A site that already answers is a success only when it is this one: the state of `up`, with a node of this network.
+    [[ -e "${STATE}" && -e "${SITE_STATE}" ]] ||
+      die "a site with other directories than ${STATE} and ${SITE_STATE} answers on port ${PORT}; nothing was changed"
+    require_network_node
     log "waystone.info already runs on 127.0.0.1:${PORT}"
     status
     return 0
@@ -696,6 +712,9 @@ walletsync_check() {
 }
 
 smoke() {
+  require_own_state
+  # The site that answers on the port may belong to a deployment with other directories.
+  [[ -e "${STATE}" && -e "${SITE_STATE}" ]] || die "${STATE} and ${SITE_STATE} do not exist; start the site with up"
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
   # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.

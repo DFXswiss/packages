@@ -3,8 +3,8 @@
 // in the harness itself (README.md, "Tests").
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,12 @@ const SCRIPT = fileURLToPath(new URL('../run-live.sh', import.meta.url));
 const EXPLORER = fileURLToPath(new URL('../../explorer/run-explorer.sh', import.meta.url));
 const SITE = fileURLToPath(new URL('../../site/run-site.sh', import.meta.url));
 const source = readFileSync(SCRIPT, 'utf8');
+// Every program of this repository's harness; ../site, ../explorer and ../regtest-node are copies with their own tests.
+const SCRIPTS = ['..', '../lib', '../../explorer-snapshot'].flatMap((directory) => {
+  const path = fileURLToPath(new URL(directory, import.meta.url));
+  const names = readdirSync(path).filter((name) => /\.(sh|mjs|cjs|ts)$/.test(name));
+  return names.map((name) => [name, readFileSync(join(path, name), 'utf8')]);
+});
 
 const run = (args, env = {}) =>
   spawnSync('bash', [SCRIPT, ...args], {
@@ -94,6 +100,62 @@ test('the patched node restarts with exactly the flags of the site, the vanilla 
   assert.ok(
     !vanilla.some((flag) => flag.startsWith('-bind') || flag === '-listen=1' || flag === '-waystoneexperimental=1'),
   );
+});
+
+test('no node gets a setting the patch refuses: a path outside its data directory or other rules of regtest', () => {
+  // ../regtest-node/README.md, "Data directory": the node writes only to its own directory, on the command line and in
+  // the bitcoin.conf that walletsync_login writes before the first start.
+  const refused = ['blocksdir', 'settings', 'debuglogfile', 'pid', 'rpccookiefile', 'walletdir', 'includeconf'];
+  // Other rules, or script checks skipped below an assumed valid block.
+  const rules = ['testactivationheight', 'vbparams', 'test', 'assumevalid'];
+  for (const [name, text] of SCRIPTS) {
+    for (const option of [...refused, ...rules]) {
+      assert.doesNotMatch(text, new RegExp(`(^|[\\s"'\`(])-?-${option}=`, 'm'), `${name}: ${option}`);
+      assert.doesNotMatch(text, new RegExp(`echo "${option}=`), `${name}: ${option}`);
+    }
+  }
+  // Two chains, two directories: neither is in the other.
+  const defaults = ['STATE', 'EXPLORER_STATE'].map(
+    (name) => new RegExp(`^${name}=".*:-(\\S+)\\}"$`, 'm').exec(source)[1],
+  );
+  assert.deepEqual(defaults, ['/var/lib/waystone-live', '/var/lib/waystone-explorer']);
+  assert.match(source, /-datadir="\$\{EXPLORER_STATE\}\/node"/);
+  assert.match(source, /^ {2}local dir="\$\{STATE\}\/vanilla"$/m);
+});
+
+test('nothing of the harness is put into the network directory of a node, which would refuse its next start', () => {
+  // The one line that names a file in it reads the log.
+  const named = source.split('\n').filter((line) => /(node|dir\})"?\/regtest\b/.test(line));
+  assert.equal(named.length, 1, named.join('\n'));
+  assert.match(named[0], /^ {2}tail -n 2000 "\$\{EXPLORER_STATE\}\/node\/regtest\/debug\.log" >"\$\{EVIDENCE\}\//);
+  // Options and RPCs that make the node write a file or directory of another name.
+  for (const [name, text] of SCRIPTS) {
+    assert.doesNotMatch(text, /capturemessages|dumptxoutset|loadtxoutset|savemempool|createwallet|backupwallet/, name);
+  }
+
+  // What is put into the data directory before the first start, and again before a later one: bitcoin.conf alone.
+  const base = mkdtempSync(join(tmpdir(), 'waystone-login-'));
+  const login = /^walletsync_login\(\) \{[\s\S]*?^\}/m.exec(source)[0];
+  const script = `set -euo pipefail\ndie() { echo "$*" >&2; exit 1; }\n${login}\nwalletsync_login "$1" "$2"`;
+  const datadir = join(base, 'node');
+  const env = {
+    PATH: process.env.PATH,
+    PACKAGE: fileURLToPath(new URL('../../..', import.meta.url)),
+    EXPLORER_USER: userInfo().username,
+  };
+  try {
+    for (let start = 0; start < 2; start += 1) {
+      const args = ['-c', script, 'bash', datadir, join(base, 'login', '.cookie')];
+      const result = spawnSync('bash', args, { encoding: 'utf8', env });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(readdirSync(datadir), ['bitcoin.conf']);
+      const lines = readFileSync(join(datadir, 'bitcoin.conf'), 'utf8').trim().split('\n');
+      const settings = lines.filter((line) => !line.startsWith('#')).map((line) => line.split('=')[0]);
+      assert.deepEqual(settings, ['[regtest]', 'rpcwhitelistdefault', 'rpcauth', 'rpcwhitelist']);
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('the services-only node directory carries the marker without which the site refuses to stop or delete it', () => {
