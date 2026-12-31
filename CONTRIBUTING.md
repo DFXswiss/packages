@@ -771,7 +771,9 @@ knows only one version for all packages or one per package (`lerna.json`: `"vers
 definition of these packages (`node scripts/shared-version.mjs group` prints it). Never call `lerna version` directly.
 
 - **What releases the three:** a change in any of them, or in a package one of them depends on (a change in waystone
-  releases wallet, and so all three). A push that touches none of these releases none of them.
+  releases wallet, and so all three). A push that touches none of these releases none of them. When the sync of a stable
+  release leaves `develop` with exactly the files of that release, the next beta release looks for changes, of every
+  package, since that sync commit.
 - **The number:** counted from the highest version of the three, with the largest bump any of them needs: a `feat` in
   react alone after a stable release gives all three the next minor. A number that one of them already has as a tag or
   on npm, also an unpublished one, is skipped. When npm does not answer, the release fails.
@@ -816,7 +818,13 @@ to an older version:
   GitHub right before the publish. When they differ, the run ends green with a notice, and the run of the newer commit
   publishes what is missing. When there is no such run, dispatch on `develop`. While the versions of core, react and
   wallet differ, the guard fails such a run instead.
-- **Stable:** the push of `main` right before the publish is rejected, and the run fails. Dispatch on `main` instead.
+- **Stable:** the run fails before the publish. When its first attempt already pushed the release, the re-run versions the
+  dispatched commit again and stops at the existing tags; otherwise the push of `main` right before the publish is
+  rejected. Dispatch on `main` instead.
+
+A beta run on `develop` fails and publishes nothing while npm lacks a stable version that `develop` carries, as after a
+stable release whose publish failed: it would publish that version under `beta` instead of `latest`. Dispatch on `main`
+first, then on `develop`.
 
 The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
 and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
