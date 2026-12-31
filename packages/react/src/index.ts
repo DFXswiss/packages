@@ -631,6 +631,7 @@ export type {
   WalletOpenCryptoPayPayment,
   WalletOpenCryptoPayPrepare,
   WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverPrepare,
   WalletOpenCryptoPayRecoverRequest,
   WalletOpenCryptoPaySelectRequest,
   WalletOpenCryptoPayStatus,

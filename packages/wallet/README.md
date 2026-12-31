@@ -2057,7 +2057,8 @@ per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from
 cancellation must then keep the replacement rules against it: at least the payment's fee plus
 `INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
 receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
-signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent (the recovery of an
+[OpenCryptoPay payment](#opencryptopay-on-bitcoin) is refused then, and its fee bounded here). It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
@@ -2399,23 +2400,35 @@ await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, fee
   not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
 - The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`); a minimum that is no rate up
   to 1000 sat/vB is `open-crypto-pay-mismatch`.
-- While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back, with
-  `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
+- While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back:
+  wallet-api names one hour after the last hand-over while the outcome is unknown, and 14 days after it once the provider
+  accepted the payment. The app shows that time and computes none itself.
+- The coins are taken back with `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
   `openCryptoPayRecoveryApi(api.wallet, payment, { changeAddress, feeRate })`: one output, to that address of this
-  wallet. It spends the same coins as the payment, so only one of the two can ever be in a block. It is priced and
-  checked as a cancellation: its fee can be above the requested rate, and the app caps it as the fee of a cancellation.
+  wallet. It spends the same coins as the payment, so only one of the two can ever be in a block. It is checked as a
+  cancellation (`cancel-mismatch`), and never signed on wallet-api's word alone: `originalTransaction` must be there, hash
+  to the payment's txid, be signed by this wallet and spend exactly the coins of the recovery, and `originalFee` must be
+  the fee it proves. The payment comes to `confirm` as `prepared.replaced`.
+- The fee of a recovery is at least what replaces the payment (its fee plus 0.1 sat/vB for the recovery's own size, at a
+  higher rate) and at most the highest of that, the asked rate for its size, as for a speed-up, and one satoshi above the
+  payment's rate, as wallet-api prices it. The asked rate is `feeRateSatPerVb`, or the `fees()` rate of `feeRate`
+  (`normal` without one), and never above 1000 sat/vB. `maxFee` of `cancelPayment` caps it further.
 - After a reload the app finds the payment again in the account answer: `unfinishedOpenCryptoPayIds(account)` of
-  `@dfx.swiss/core` lists the ids of the payments that did not end (`openCryptoPayId` of `unresolvedPayment` and
-  `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
-  (`walletApiRefusal(error)?.openCryptoPayId`). `openCryptoPayPayment(id)` then gives its status and `recoverableAt`.
+  `@dfx.swiss/core` lists the ids of the payments still being sent, oldest first by `createdAt` (`openCryptoPayId` of
+  `unresolvedPayment` and `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
+  (`walletApiRefusal(error)?.openCryptoPayId`). `openCryptoPayPayment(id)` then gives its status and `recoverableAt`. A
+  payment the provider accepted is found by the `openCryptoPayId` of its row in `outgoing[]`.
+- Read `lightning.lookupId` from every answer: once a Spark send of the payment is signed it names the lookup of that
+  send, which a renewal of the lookup changes, also while Bitcoin is the chosen method. An offer that names no payment of
+  the provider has Lightning not `available` (`providerUnavailable`). On `loc` the method `Bitcoin:BTC` names the network
+  `BitcoinRegtest` and the asset `BitcoinRegtest:BTC`.
 - It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
   the account confirms.
 
 **Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
-payment: wallet-api's word is what is shown and signed. A recovery is known to pay only this wallet; that it spends the
-coins of the payment, and so ends it, is wallet-api's word until its answer carries `originalTransaction`, which the
-device then proves. A device account (hardware wallet) cannot pay this
-way yet, since the routes take addresses and no wallet of the list.
+payment: wallet-api's word is what is shown and signed. That neither the mempool nor a block has a payment whose coins are
+taken back is wallet-api's word too, and so are the class rates of `fees()` up to 1000 sat/vB. A device account (hardware
+wallet) cannot pay this way yet, since the routes take addresses and no wallet of the list.
 
 ### Swap through DFX
 

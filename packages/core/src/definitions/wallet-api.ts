@@ -4656,16 +4656,22 @@ export type WalletOpenCryptoPayErrorCode =
 
 /** One way to pay the link. A client leaves out a `family` it does not know. */
 export interface WalletOpenCryptoPayMethod {
+  /** Opaque, for `select`: `Lightning:BTC` or `Bitcoin:BTC`, the latter also where regtest coins pay. */
   id: string;
   family: 'spark' | 'bitcoin' | string;
-  network: string;
+  /** The network that pays. wallet-api names `BitcoinRegtest` on `loc` only, and `Bitcoin` everywhere else. */
+  network: 'Lightning' | 'Bitcoin' | 'BitcoinRegtest' | string;
+  /** The asset of the registry that pays: `Spark:BTC`, `Bitcoin:BTC` or, on `loc`, `BitcoinRegtest:BTC`. */
   assetId: string;
   symbol: string;
   decimals: number;
   /** In base units of the asset, a decimal string. */
   amount: string;
   available: boolean;
-  /** Why it is not available. */
+  /**
+   * Why it is not available. Lightning is `providerUnavailable` also when the offer names no payment of the provider:
+   * without it wallet-api cannot tell whether an invoice pays what the user was offered.
+   */
   reason: 'networkOff' | 'providerUnavailable' | string | null;
 }
 
@@ -4678,7 +4684,11 @@ export interface WalletOpenCryptoPayBitcoin {
   txid: string | null;
   /** The provider's answer to the signed transaction is not known: it may still pay. Start no other payment. */
   outcomeUnknown: boolean;
-  /** From when the coins of a payment with an unknown outcome can be taken back; null while they cannot. */
+  /**
+   * From when the coins can be taken back, null while they cannot: one hour after the last hand-over to the provider
+   * while the outcome is unknown, 14 days after it once the provider accepted the payment (`accepted`), and only while
+   * wallet-api sees the transaction neither in the mempool nor in a block. Read it, never compute it.
+   */
   recoverableAt: string | null;
 }
 
@@ -4700,7 +4710,11 @@ export interface WalletOpenCryptoPayPayment {
   selectedMethodId: string | null;
   /** After a renewal: the merchant asks for another amount than before. Show it and ask for a new confirmation. */
   amountChanged: boolean;
-  /** Paid over Lightning: the lookup a Spark send names (`lookupId` of `POST /wallet/spark/send`). */
+  /**
+   * The lookup a Spark send names (`lookupId` of `POST /wallet/spark/send`), while Lightning is chosen. Once a Spark send
+   * of the payment is signed and has not come back, it is the lookup of that send, whichever method is chosen: after a
+   * renewal of the lookup another one than before. Read it from each answer, never keep it.
+   */
   lightning: { lookupId: string } | null;
   bitcoin: WalletOpenCryptoPayBitcoin | null;
   createdAt: string;
@@ -4730,8 +4744,8 @@ export type WalletOpenCryptoPayPrepareRequest = {
 } & WalletBitcoinPrepareFeeRate;
 
 /**
- * `POST /wallet/open-crypto-pay/payments/:id/recover/prepare` (bearer): spends the coins of a payment with an unknown
- * outcome back to `changeAddress`, the one output of the transaction.
+ * `POST /wallet/open-crypto-pay/payments/:id/recover/prepare` (bearer): from `recoverableAt` on, spends the coins of a
+ * payment back to `changeAddress`, the one output of the transaction; 409 `OpenCryptoPayNotRecoverable` before.
  */
 export type WalletOpenCryptoPayRecoverRequest = { changeAddress: string } & WalletBitcoinPrepareFeeRate;
 
@@ -4742,10 +4756,14 @@ export type WalletOpenCryptoPayRecoverRequest = { changeAddress: string } & Wall
  */
 export interface WalletOpenCryptoPayPrepare extends WalletBitcoinPrepare {
   paymentId: string;
-  /** Of a recovery, when wallet-api names it: the fee of the payment it takes back, in satoshis. */
-  originalFee?: number;
-  /** Of a recovery, when wallet-api names it: the signed transaction of that payment, hex. */
-  originalTransaction?: string;
+}
+
+/** The answer of `POST …/:id/recover/prepare` (201): the recovery, and the payment whose coins it takes back. */
+export interface WalletOpenCryptoPayRecoverPrepare extends WalletOpenCryptoPayPrepare {
+  /** Satoshis; the fee of that payment (wallet-api's word; `@dfx.swiss/wallet` proves it from `originalTransaction`). */
+  originalFee: number;
+  /** The transaction of that payment as the device signed it, hex; its txid is `bitcoin.txid` of the payment. */
+  originalTransaction: string;
 }
 
 /**
@@ -4770,12 +4788,20 @@ export interface WalletOpenCryptoPaySubmitResponse extends WalletBitcoinSubmitRe
  * oldest first: how a client finds a payment again after a reload. Read each with `openCryptoPayPayment`, which says how
  * it stands and from when its coins can be taken back. Both fields are read: wallet-api names a payment in
  * `unresolvedPayment` only while it holds back other payments, and in `outgoing` as long as it is `queued`.
+ *
+ * The order is that of `createdAt`, by the oldest listed transaction of each payment, whichever field names it:
+ * `unresolvedPayment` can be newer than a payment that holds back no other one any more. At the same time the later one
+ * of `outgoing` (newest first) counts as the older. A payment the provider accepted is not listed; its row of `outgoing`
+ * names it (`openCryptoPayId`).
  */
 export function unfinishedOpenCryptoPayIds(
   account: Pick<WalletBitcoinAccount, 'unresolvedPayment' | 'outgoing'>,
 ): string[] {
   const queued = (account.outgoing ?? []).filter(({ status }) => status === 'queued').reverse();
-  const ids = [account.unresolvedPayment, ...queued].map((row) => row?.openCryptoPayId);
+  const rows = account.unresolvedPayment ? [...queued, account.unresolvedPayment] : queued;
+  const ids = rows
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .map(({ openCryptoPayId }) => openCryptoPayId);
   return ids.filter((id, i): id is string => typeof id === 'string' && ids.indexOf(id) === i);
 }
 
