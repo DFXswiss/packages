@@ -182,6 +182,8 @@ class Machine {
   private readonly stack: Uint8Array[];
   private readonly altStack: Uint8Array[] = [];
   private readonly conditions: boolean[] = [];
+  /** How many of `conditions` are false, so that no opcode has to walk through all of them. */
+  private falseConditions = 0;
   private codeSeparatorPosition = NO_CODE_SEPARATOR;
   private budget: number;
 
@@ -212,7 +214,7 @@ class Machine {
   private step({ opcode, push }: Instruction, position: number): void {
     // Checked in a branch that is not executed as well.
     if (push && push.length > WAYSCRIPT_MAX_PUSH_BYTES) fail('push-size');
-    const executing = this.conditions.every(Boolean);
+    const executing = this.falseConditions === 0;
     if (opcode >= OP_IF && opcode <= OP_ENDIF) this.conditional(opcode, executing);
     else if (!executing) return;
     else if (push) this.stack.push(push);
@@ -232,14 +234,20 @@ class Machine {
         if (condition.length > 0 && !equalBytes(condition, TRUE)) fail('minimal-if');
         value = (condition.length === 1) === (opcode === OP_IF);
       }
-      this.conditions.push(value);
+      this.enter(value);
     } else if (opcode === OP_ELSE || opcode === OP_ENDIF) {
       const condition = this.conditions.pop();
       if (condition === undefined) fail('unbalanced-conditional');
-      if (opcode === OP_ELSE) this.conditions.push(!condition);
+      this.falseConditions -= Number(!condition);
+      if (opcode === OP_ELSE) this.enter(!condition);
     } else {
       fail('bad-opcode');
     }
+  }
+
+  private enter(condition: boolean): void {
+    this.conditions.push(condition);
+    this.falseConditions += Number(!condition);
   }
 
   private need(elements: number): void {
@@ -494,8 +502,7 @@ class Machine {
     const { tx, inputIndex, prevouts, leafHash, controlBlock, shrincs } = this.execution;
     const hashType = signature[signature.length - 1];
     if (!isWayscriptHashType(hashType, tx, inputIndex)) fail('invalid-hash-type');
-    const signatures = splitWayscriptSignature(keyType, signature.subarray(0, -1));
-    if (!signatures) fail('signature-size');
+    // The order of step 3: the message first, then the sizes of the component signatures.
     const m = wayscriptSigHash({
       tx,
       inputIndex,
@@ -506,6 +513,8 @@ class Machine {
       publicKey,
       codeSeparatorPosition: this.codeSeparatorPosition,
     });
+    const signatures = splitWayscriptSignature(keyType, signature.subarray(0, -1));
+    if (!signatures) fail('signature-size');
     if (!verifyWayscriptSignature(keyType, publicKey, signatures, m, shrincs)) fail('invalid-signature');
     return true;
   }

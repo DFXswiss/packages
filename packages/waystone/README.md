@@ -59,7 +59,10 @@ several devices cannot guarantee that (`WAYSTONE_UNSUPPORTED`).
 
 `secp521r1SecretKey`, `secp521r1SecretKeyFromScalar`, `secp521r1PublicKey`, `secp521r1Sign` and `secp521r1Verify` follow
 the draft: 66-byte keys and 131-byte signatures with a header byte, a 256-bit challenge and the nonce function xSHA256.
-Every published vector passes (`src/__tests__/fixtures/secp521r1/`, unchanged).
+`secp521r1Sign` works on its own copies of message, key and auxiliary randomness, verifies the signature before it
+answers it, and wipes every byte array that held a secret. The draft lets a signer choose another nonce function; this
+package has no such option, because a weak one gives the key away. Every published vector passes, those with cSHAKE128
+and SHAKE128 through a test double of the internal nonce function (`src/__tests__/fixtures/secp521r1/`, unchanged).
 
 ## SHRINCS (`src/shrincs/`)
 
@@ -71,6 +74,11 @@ compares byte for byte). `loadShrincs()` instantiates it once after checking its
 the FXMSS structure {0x00, 0x01}. Each call wipes the module's input buffer and stack. In a browser, a Content Security
 Policy that sets `script-src` must allow `'wasm-unsafe-eval'`. The node patch compiles the same files, so the browser and
 the node run the same code.
+
+A serialized secret key contains both roots, and signing uses them unchecked. BIP 363 therefore lets only a key sign that
+equals the output of key generation for its own seed and structure. `signStateless`, and with it `signWayscriptInput` and
+`signWaystoneTripleInput`, generates the key again on every call, compares all 82 bytes and refuses any other key
+(`shrincs-invalid-key`).
 
 It is checked against the authors' published vectors (`src/__tests__/fixtures/shrincs/`, their upstream SHA-256
 fingerprints pinned) and against the Python reference of the pinned commit through the known-answer file below.

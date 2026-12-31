@@ -1764,15 +1764,18 @@ experiments with key types of their own, and their chain has ended. The two wall
 registration and prepare, and read it from every answer of wallet-api (`rulesVersion`). A wallet-api that does not
 answer 3 has no Waystone for them: the call fails with `waystone-node-unavailable`, the same code as for 503
 `WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()` reads the account before
-it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. The answer of a
-submit is the one exception: the prepare named the generation, and from the submit on only the outcome counts (below).
-`WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
+it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. A submit whose
+answer does not name generation 3 is an open outcome (below). `WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
 generation in `payments`, `faucet.requests` and `welcomeGrant` carry `rulesVersion` 2 and are history.
 
-A submitted payment is never reported as not sent while that is open. An answer with the txid the device signed is a sent
-payment. A code of the live path or any other 4xx is a definite refusal. Everything else, a lost connection, an
-unexplained 5xx or an answer without a txid, is `waystone-live-submit-unknown`: the payment may be queued, so an app says
-that its state is unknown and has the user check `payments` of `account()` before paying again.
+A submit has three outcomes, and none is guessed:
+
+- **sent**: the answer names rules generation 3, a `paymentId`, `status` `queued` and exactly the txid the device signed;
+- **refused, nothing sent**: wallet-api itself refused it, a 4xx with its error code or 503 `WaystoneNodeUnavailable`;
+- **open**, `waystone-live-submit-unknown`: everything else, such as a lost connection, another 5xx, 408, an error without
+  a code of wallet-api, an incomplete answer or another txid. 409 `WaystonePrepareUsed` belongs here as well: a payment of
+  this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
+  `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 
 Both wallets use one key only, Wayscript key type 0x43: secp256k1, secp521r1 and SHRINCS, all three signatures required.
 The public key has 147 bytes (`43`, then the three keys), the address is P2MR with the single leaf
@@ -1815,7 +1818,8 @@ address, the module and the ring. Once the ring is wiped (the lock) or after `di
   payment and checks it before anything is signed: at most 8 inputs, only coins of the own address that the account
   lists, exactly the destination and the change to the own address, a fee of at most max(1000 sats, 2 sat/vB
   (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size, `waystoneTripleSignedVsize`), the own leaf and control
-  block, key type 0x43 and SIGHASH_ALL; otherwise `waystone-live-prepare-mismatch`. Then it asks the established payment
+  block, key type 0x43 and SIGHASH_ALL, and every amount a whole, not negative and exact number of sats that adds up;
+  otherwise `waystone-live-prepare-mismatch`. Then it asks the established payment
   confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain` `BitcoinRegtest`
   (`WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus `version`,
   `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
@@ -1825,7 +1829,7 @@ address, the module and the ring. Once the ring is wiped (the lock) or after `di
   an answer that is no confirmation is `waystone-triple-confirmation-refused`, and nothing is signed. It then signs every
   input with all three keys, checks every witness by the rules of the drafts and that the txid is unchanged, submits, and
   answers `{ paymentId, txid, status, confirmedTxid }`. wallet-api's refusal of the confirmation is
-  `waystone-triple-confirmation-rejected`, another txid than the confirmed one `waystone-triple-txid-mismatch`.
+  `waystone-triple-confirmation-rejected`.
 
 A PRF session and a password session open the same ring and get the same identity; no key of the secrets slot is needed.
 Its codes are `WaystoneTripleErrorCode`: those above and the codes of `WaystoneLiveWallet` except
@@ -1853,9 +1857,9 @@ or an answer without rules generation 3), `waystone-faucet-limited` (429; `cause
 `retryAfter`), `waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
 `waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
 `waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410, also
-404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`), `waystone-live-prepare-used` (409),
+404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`),
 `waystone-live-submit-refused` (400 `WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`),
-`waystone-live-submit-unknown` (the outcome of a submit is open, or it answers another txid),
+`waystone-live-submit-unknown` (the outcome of a submit is open, also 409 `WaystonePrepareUsed`),
 `waystone-live-prepare-mismatch`, `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a
 SHRINCS module that does not load).
 

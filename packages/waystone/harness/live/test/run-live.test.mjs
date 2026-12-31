@@ -3,7 +3,9 @@
 // in the harness itself (README.md, "Tests").
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PORTS } from '../lib/contract.mjs';
@@ -104,6 +106,53 @@ test('the services-only node directory carries the marker without which the site
   const mark = body.indexOf(': >"${EXPLORER_STATE}/${SITE_MARKER}"');
   assert.ok(refusal > 0 && refusal < body.indexOf('regtest-node/run.sh'));
   assert.ok(mark > refusal && mark < body.indexOf('"${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"'));
+});
+
+test('a state directory it did not create is refused by every command and never deleted', () => {
+  const base = mkdtempSync(join(tmpdir(), 'waystone-live-'));
+  // Nothing of the machine is reached: `docker` is a stand-in that leaves a trace, and there is no explorer state.
+  const bin = join(base, 'bin');
+  const state = join(base, 'state');
+  const trace = join(base, 'docker-called');
+  mkdirSync(bin);
+  mkdirSync(state);
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "$@" >>"${trace}"\n`, { mode: 0o755 });
+  writeFileSync(join(state, 'precious'), 'data');
+  const env = {
+    PATH: `${bin}:${process.env.PATH}`,
+    WAYSTONE_HARNESS: '1',
+    WAYSTONE_LIVE_DIR: state,
+    WAYSTONE_EXPLORER_DIR: join(base, 'no-explorer'),
+    WAYSTONE_EVIDENCE_DIR: join(base, 'evidence'),
+  };
+  try {
+    const commands = ['up', 'contract', 'site-smoke', 'test', 'down', 'status', 'check', 'node', 'sync', 'switch'];
+    for (const command of [...commands, 'vanilla']) {
+      const refused = run([command, 'stop'], env);
+      assert.equal(refused.status, 1, command);
+      assert.match(refused.stderr, /was not created by this script \(no \.created-by-run-live in it\)/, command);
+    }
+    assert.equal(readFileSync(join(state, 'precious'), 'utf8'), 'data');
+    assert.equal(existsSync(trace), false);
+
+    // Its own directory, the one with the mark, is deleted as a whole.
+    writeFileSync(join(state, '.created-by-run-live'), '');
+    const down = run(['down'], env);
+    assert.equal(down.status, 0, down.stderr);
+    assert.equal(existsSync(state), false);
+    assert.equal(existsSync(trace), true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('up marks a new state directory before anything is put into it', () => {
+  const create = /^create_state\(\) \{[\s\S]*?^\}/m.exec(source)[0];
+  assert.ok(create.indexOf('require_own_state') < create.indexOf('mkdir'));
+  assert.ok(create.indexOf(': >"${STATE}/${MARKER}"') > create.indexOf('mkdir -m 0755 "${STATE}"'));
+  const preflight = /^preflight\(\) \{[\s\S]*?^\}/m.exec(source)[0];
+  assert.ok(preflight.indexOf('create_state') > 0);
+  assert.ok(preflight.indexOf('create_state') < preflight.indexOf('"${RUN}" "${LOGS}" "${SRC}"'));
 });
 
 test('wallet-api and the sync get only the walletsync login, never a node cookie', () => {

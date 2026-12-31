@@ -68,8 +68,8 @@ import { isWaystoneOffered } from './availability';
  *   max(1000 sats, 2 sat/vB of the exact signed size)); the user confirms the payment the device computed
  *   (`confirmPayment`, a refusal signs nothing); then all three signatures of every input are made, the device checks
  *   every witness by the rules of the drafts and that the txid is unchanged, and submits with the confirmation. From
- *   then on an open outcome is never reported as not sent (`waystone-live-submit-unknown`); an answer with the confirmed
- *   txid is a sent payment, whatever rules generation it names.
+ *   then on it is sent only when wallet-api answers that exactly the confirmed txid is queued, and not sent only when
+ *   wallet-api clearly refuses it; every other outcome is open (`waystone-live-submit-unknown`).
  *
  * It needs no key of the secrets slot: a PRF session and a password session open the same `KeyRing` and use it alike;
  * the gate is the app's confirmation (passkey, or the password of an e-mail account).
@@ -98,9 +98,7 @@ export type WaystoneTripleErrorCode =
   | 'waystone-triple-shrincs-unavailable'
   | 'waystone-triple-confirmation-refused'
   /** wallet-api refused the submit for its confirmation (403 `TransactionConfirmationRequired`, 400 `...Invalid`). */
-  | 'waystone-triple-confirmation-rejected'
-  /** wallet-api answered the submit with another txid than the confirmed one; the payment may still be queued. */
-  | 'waystone-triple-txid-mismatch';
+  | 'waystone-triple-confirmation-rejected';
 
 /** The routes of wallet-api the identity uses (`WalletApi` of `@dfx.swiss/core` has them); no faucet. */
 export interface WaystoneTripleApi {
@@ -365,7 +363,7 @@ export class WaystoneTripleWallet {
     );
     let submitted: WalletWaystoneLiveSubmit;
     try {
-      submitted = await submitPayment(() =>
+      submitted = await submitPayment(txid, () =>
         this.api.waystoneLiveSubmit({
           prepareId: prepared.prepareId,
           signedTx,
@@ -373,13 +371,13 @@ export class WaystoneTripleWallet {
         }),
       );
     } catch (error) {
-      const code = ((error as WalletError).cause as { code?: unknown } | undefined)?.code;
-      if (CONFIRMATION_REFUSALS.has(code as string)) {
-        throw tripleError('waystone-triple-confirmation-rejected', (error as WalletError).cause);
+      const { code, cause } = error as WalletError;
+      // Only a clear refusal: the same codes on an answer that leaves the outcome open stay an open outcome.
+      if (code === 'waystone-request-failed' && CONFIRMATION_REFUSALS.has((cause as { code: string }).code)) {
+        throw tripleError('waystone-triple-confirmation-rejected', cause);
       }
       throw error;
     }
-    if (submitted.txid !== txid) throw tripleError('waystone-triple-txid-mismatch');
     return { ...submitted, confirmedTxid: txid };
   }
 

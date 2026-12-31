@@ -240,8 +240,8 @@ Rust installed by `up` (`~/.cargo`, `~/.rustup`; remove it with `rustup self uni
 (`swapoff /swapfile-waystone-live && rm /swapfile-waystone-live`). The
 six system users of the site stay.
 
-`up` marks `/var/lib/waystone-explorer` (and the site its `/var/lib/waystone-site`) with the file `.created-by-run-site`.
-A directory without that file is never used, stopped or deleted: `up` and `down` end with an error that names it. Remove
+`up` marks `/var/lib/waystone-live` with the file `.created-by-run-live`, and `/var/lib/waystone-explorer` (and the site
+its `/var/lib/waystone-site`) with the file `.created-by-run-site`. A directory without its file is never used, stopped or deleted: `up` and `down` end with an error that names it. Remove
 the state of a harness from before rules generation 3 by hand; its chain is another one and cannot be continued.
 
 ## 11. Contract test and integration suite (`contract`, `test`)

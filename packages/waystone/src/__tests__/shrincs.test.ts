@@ -121,6 +121,31 @@ describe('SHRINCS module', () => {
     expect(() => shrincs.signStateless(new Uint8Array(20_000), CONTEXT, secretKey)).toThrow(invalid);
   });
 
+  // 0 sk_seed, 16 sk_prf, 32 pk_seed, 48 sl_root, 64 sf_structure, 66 sf_root
+  it.each<[string, (key: Uint8Array) => unknown]>([
+    ['another sl_root', (key) => (key[48] ^= 1)],
+    ['another last byte of sl_root', (key) => (key[63] ^= 0x80)],
+    ['sl_root zeroed (the stateless component disabled)', (key) => key.fill(0, 48, 64)],
+    ['another sf_root', (key) => (key[81] ^= 1)],
+    ['sf_root zeroed (the stateful component disabled)', (key) => key.fill(0, 66)],
+    ['another sk_seed', (key) => (key[0] ^= 1)],
+    ['another sk_prf', (key) => (key[16] ^= 1)],
+    ['another pk_seed', (key) => (key[32] ^= 1)],
+    ['another structure', (key) => (key[65] = 2)],
+    ['a structure that does not exist', (key) => (key[64] = 2)],
+    ['a balanced structure too deep to check', (key) => key.set([1, 9], 64)],
+  ])('refuses to sign with a secret key that key generation does not make: %s', (_name, alter) => {
+    const { secretKey } = shrincs.keygen(new Uint8Array(48).fill(3));
+    const genuine = secretKey.slice();
+    expect(shrincs.signStateless(new Uint8Array(32), CONTEXT, secretKey)).toHaveLength(5777);
+    // The key of the caller stays as it is: the module wipes only its own copies.
+    expect(secretKey).toEqual(genuine);
+    alter(secretKey);
+    expect(() => shrincs.signStateless(new Uint8Array(32), CONTEXT, secretKey)).toThrow(
+      expect.objectContaining({ code: 'shrincs-invalid-key' }),
+    );
+  });
+
   it('answers false for malformed input to verification, never throws', () => {
     const { publicKey } = shrincs.keygen(new Uint8Array(48));
     const message = new Uint8Array(1);

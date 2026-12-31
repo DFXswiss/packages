@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
-import { bytesToHex } from '../bytes';
+import { bytesToHex, equalBytes, wipe as wipeArrays } from '../bytes';
 import { WaystoneError } from '../errors';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
@@ -45,7 +45,12 @@ export interface Shrincs {
    * one (2 bytes, a balanced depth of at most 8) exists only to reproduce the authors' key generation vectors.
    */
   keygen(seed: Uint8Array, structure?: Uint8Array): ShrincsKeyPair;
-  /** A 5777-byte stateless signature; `optRand` (16 bytes) or deterministic without it. */
+  /**
+   * A 5777-byte stateless signature; `optRand` (16 bytes) or deterministic without it. BIP 363 lets only a secret key
+   * sign that equals the output of key generation for the seed and the structure it holds (signing uses the roots in it
+   * without recomputing them), so every call generates the key again and compares all 82 bytes: `shrincs-invalid-key`
+   * for any difference, and for a structure `keygen` refuses.
+   */
   signStateless(message: Uint8Array, context: Uint8Array, secretKey: Uint8Array, optRand?: Uint8Array): Uint8Array;
   /** Never throws: false for any malformed input. */
   verify(message: Uint8Array, signature: Uint8Array, context: Uint8Array, publicKey: Uint8Array): boolean;
@@ -115,31 +120,46 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     }
   };
 
-  return {
-    keygen(seed, structure) {
-      checkBytes(seed, SHRINCS_SEED_BYTES);
-      // A balanced tree of depth d costs 2^d leaves; nothing but the vectors (depth 8 at most) needs another structure.
-      if (structure !== undefined) {
-        checkBytes(structure, 2);
-        if (structure[0] === 0x01 && structure[1] > 8) throw new WaystoneError('shrincs-invalid-input');
+  const keygen = (seed: Uint8Array, structure?: Uint8Array): ShrincsKeyPair => {
+    checkBytes(seed, SHRINCS_SEED_BYTES);
+    // A balanced tree of depth d costs 2^d leaves; nothing but the vectors (depth 8 at most) needs another structure.
+    if (structure !== undefined) {
+      checkBytes(structure, 2);
+      if (structure[0] === 0x01 && structure[1] > 8) throw new WaystoneError('shrincs-invalid-input');
+    }
+    return run(() => {
+      const [seedAt, secretAt, publicAt, structureAt] = place([
+        seed,
+        new Uint8Array(SHRINCS_SECRET_KEY_BYTES),
+        new Uint8Array(SHRINCS_PUBLIC_KEY_BYTES),
+        structure ?? new Uint8Array(0),
+      ]);
+      if (api.ws_keygen(secretAt, publicAt, seedAt, structure ? structureAt : 0) !== 0) {
+        throw new WaystoneError('shrincs-keygen-failed');
       }
-      return run(() => {
-        const [seedAt, secretAt, publicAt, structureAt] = place([
-          seed,
-          new Uint8Array(SHRINCS_SECRET_KEY_BYTES),
-          new Uint8Array(SHRINCS_PUBLIC_KEY_BYTES),
-          structure ?? new Uint8Array(0),
-        ]);
-        if (api.ws_keygen(secretAt, publicAt, seedAt, structure ? structureAt : 0) !== 0) {
-          throw new WaystoneError('shrincs-keygen-failed');
-        }
-        const bytes = memory();
-        return {
-          secretKey: bytes.slice(secretAt, secretAt + SHRINCS_SECRET_KEY_BYTES),
-          publicKey: bytes.slice(publicAt, publicAt + SHRINCS_PUBLIC_KEY_BYTES),
-        };
-      });
-    },
+      const bytes = memory();
+      return {
+        secretKey: bytes.slice(secretAt, secretAt + SHRINCS_SECRET_KEY_BYTES),
+        publicKey: bytes.slice(publicAt, publicAt + SHRINCS_PUBLIC_KEY_BYTES),
+      };
+    });
+  };
+
+  /** Refuses a secret key (seed 48, sl_root 16, sf_structure 2, sf_root 16) that key generation does not make. */
+  const checkSecretKey = (key: Uint8Array): void => {
+    let made: ShrincsKeyPair;
+    try {
+      made = keygen(key.subarray(0, SHRINCS_SEED_BYTES), key.subarray(64, 66));
+    } catch (cause) {
+      throw new WaystoneError('shrincs-invalid-key', undefined, { cause });
+    }
+    const same = equalBytes(made.secretKey, key);
+    wipeArrays(made.secretKey);
+    if (!same) throw new WaystoneError('shrincs-invalid-key');
+  };
+
+  return {
+    keygen,
 
     signStateless(message, context, secretKey, optRand) {
       checkBytes(secretKey, SHRINCS_SECRET_KEY_BYTES);
@@ -148,26 +168,33 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
         throw new WaystoneError('shrincs-invalid-input');
       }
       if (context.length > SHRINCS_MAX_CONTEXT_BYTES) throw new WaystoneError('shrincs-invalid-input');
-      return run(() => {
-        const [sigAt, messageAt, contextAt, secretAt, randAt] = place([
-          new Uint8Array(SHRINCS_STATELESS_SIGNATURE_BYTES),
-          message,
-          context,
-          secretKey,
-          optRand ?? new Uint8Array(0),
-        ]);
-        const length = api.ws_sign_stateless(
-          sigAt,
-          messageAt,
-          message.length,
-          contextAt,
-          context.length,
-          secretAt,
-          optRand ? randAt : 0,
-        );
-        if (length !== SHRINCS_STATELESS_SIGNATURE_BYTES) throw new WaystoneError('shrincs-sign-failed');
-        return memory().slice(sigAt, sigAt + length);
-      });
+      // The checked key is the one that signs: a copy, whatever becomes of the caller's bytes.
+      const key = new Uint8Array(secretKey);
+      try {
+        checkSecretKey(key);
+        return run(() => {
+          const [sigAt, messageAt, contextAt, secretAt, randAt] = place([
+            new Uint8Array(SHRINCS_STATELESS_SIGNATURE_BYTES),
+            message,
+            context,
+            key,
+            optRand ?? new Uint8Array(0),
+          ]);
+          const length = api.ws_sign_stateless(
+            sigAt,
+            messageAt,
+            message.length,
+            contextAt,
+            context.length,
+            secretAt,
+            optRand ? randAt : 0,
+          );
+          if (length !== SHRINCS_STATELESS_SIGNATURE_BYTES) throw new WaystoneError('shrincs-sign-failed');
+          return memory().slice(sigAt, sigAt + length);
+        });
+      } finally {
+        wipeArrays(key);
+      }
     },
 
     verify(message, signature, context, publicKey) {

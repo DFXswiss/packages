@@ -1,4 +1,4 @@
-import type { WalletWaystoneLiveAccount, WalletWaystoneLivePrepare } from '@dfx.swiss/core';
+import type { WalletWaystoneLiveAccount, WalletWaystoneLivePrepare, WalletWaystoneLiveSubmit } from '@dfx.swiss/core';
 import {
   checkWaystoneTripleInput,
   decodeP2mrAddress,
@@ -54,7 +54,6 @@ const API_ERRORS: ReadonlyMap<string, string> = new Map([
   ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
   ['WaystonePrepareExpired', 'waystone-live-prepare-expired'],
   ['WaystonePrepareStale', 'waystone-live-prepare-expired'],
-  ['WaystonePrepareUsed', 'waystone-live-prepare-used'],
   ['WaystoneTransactionMismatch', 'waystone-live-submit-refused'],
   ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
 ]);
@@ -81,21 +80,44 @@ export async function call<T extends { rulesVersion?: number }>(request: () => P
 }
 
 /**
- * Submits a signed payment. Once it is on its way to wallet-api, only a definite refusal says that nothing was sent: a
- * code of the live path or another 4xx. A lost connection, an unexplained 5xx or an answer without a txid leaves open
- * whether the payment was queued (`waystone-live-submit-unknown`: read the account before paying again). The rules
- * generation of the answer decides nothing here: the prepare named it, and the caller compares the txid.
+ * The `WalletError` code of a clear refusal of a submit, undefined for every other error. Clear is only an answer of
+ * wallet-api itself, told by its error code, that says nothing was queued: a 4xx, or 503 `WaystoneNodeUnavailable`,
+ * which it answers before it queues. `WaystonePrepareUsed` is none: a payment of this prepare is queued already. An
+ * answer without a code may come from a proxy that passed the payment on, and 408 says nothing about it.
  */
-export async function submitPayment<T extends { txid: string }>(request: () => Promise<T>): Promise<T> {
-  let answer: T;
+function submitRefusal(error: unknown): string | undefined {
+  const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+  if (typeof code !== 'string' || code === '' || code === 'WaystonePrepareUsed') return undefined;
+  const status = Number(statusCode);
+  const refused = status >= 400 && status < 500 && status !== 408;
+  if (!refused && !(status === 503 && code === 'WaystoneNodeUnavailable')) return undefined;
+  return API_ERRORS.get(code) ?? 'waystone-request-failed';
+}
+
+/**
+ * Submits a signed payment and answers only when wallet-api says that exactly this one is queued: rules generation 3, a
+ * payment id, `status` `queued` and the txid the device signed. From the submit on, only a clear refusal
+ * (`submitRefusal`) says that nothing was sent. Everything else leaves the outcome open, so it is
+ * `waystone-live-submit-unknown` (the cause attached): the payment may be queued, and the payments of the account show
+ * it. It is never sent again from here.
+ */
+export async function submitPayment(
+  txid: string,
+  request: () => Promise<WalletWaystoneLiveSubmit>,
+): Promise<WalletWaystoneLiveSubmit> {
+  let answer: WalletWaystoneLiveSubmit;
   try {
     answer = await request();
   } catch (error) {
-    const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
-    const refused = Number(statusCode) >= 400 && Number(statusCode) < 500 ? 'waystone-request-failed' : undefined;
-    throw liveError(API_ERRORS.get(code as string) ?? refused ?? 'waystone-live-submit-unknown', error);
+    throw liveError(submitRefusal(error) ?? 'waystone-live-submit-unknown', error);
   }
-  if (typeof answer?.txid !== 'string') throw liveError('waystone-live-submit-unknown');
+  const queued =
+    answer?.rulesVersion === WAYSTONE_RULES_VERSION &&
+    typeof answer.paymentId === 'string' &&
+    answer.paymentId !== '' &&
+    answer.status === 'queued' &&
+    answer.txid === txid;
+  if (!queued) throw liveError('waystone-live-submit-unknown');
   return answer;
 }
 
@@ -130,6 +152,9 @@ export interface CheckedPrepare {
   prevouts: P2mrPrevout[];
 }
 
+/** An amount as wallet-api must name it: a number, whole, not negative and exact. */
+const isSats = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 const outputKey = (script: string, amount: bigint) => `${script}:${amount}`;
 
 /** The serialized witness of one input: count, signature, script and control block with their lengths. */
@@ -149,8 +174,9 @@ const maxFeeSats = (tx: RawTx) =>
  * The prepared transaction and its prevouts when it is exactly the payment asked for: it spends only coins of the own
  * address that the account lists, each once and at most `WAYSTONE_TRIPLE_MAX_INPUTS` of them, pays exactly the
  * destination and the change to the own address, the fee is at most max(1000 sats, 2 sat/vB of the exact signed size),
- * and every input reveals the own leaf with its control block under key type 0x43 and SIGHASH_ALL. Anything else is
- * `waystone-live-prepare-mismatch`.
+ * and every input reveals the own leaf with its control block under key type 0x43 and SIGHASH_ALL. Every amount of the
+ * prepare and of the account's coins is a whole, exact, not negative number of sats, and the inputs are exactly the
+ * payment, the change and the fee. Anything else is `waystone-live-prepare-mismatch`.
  */
 export function checkPrepare(
   own: WaystoneOwnOutput,
@@ -182,6 +208,9 @@ function matchPrepare(
   if (account.address !== own.address) return undefined;
   if (prepared.hashType !== WAYSTONE_TRIPLE_HASH_TYPE) return undefined;
   if (prepared.keyVersion !== WAYSTONE_TRIPLE_KEY_TYPE_BYTE) return undefined;
+  if (typeof prepared.prepareId !== 'string' || prepared.prepareId === '') return undefined;
+  const amounts = [prepared.feeSats, prepared.changeSats, ...prepared.prevouts.map((prevout) => prevout.amountSats)];
+  if (![...amounts, ...account.utxos.map((utxo) => utxo.amountSats)].every(isSats)) return undefined;
   const tx = parseRawTx(hexToBytes(prepared.unsignedTx));
   const count = tx.inputs.length;
   if (count > WAYSTONE_TRIPLE_MAX_INPUTS) return undefined;
@@ -210,7 +239,7 @@ function matchPrepare(
   const outputs = tx.outputs.map((output) => outputKey(bytesToHex(output.script), output.amount));
   if (outputs.sort().join() !== wanted.sort().join()) return undefined;
   const fee = inputSum - tx.outputs.reduce((sum, output) => sum + output.amount, 0n);
-  if (fee !== BigInt(prepared.feeSats) || fee < 0n || fee > maxFeeSats(tx)) return undefined;
+  if (fee !== BigInt(prepared.feeSats) || fee > maxFeeSats(tx)) return undefined;
 
   const prevouts = prepared.prevouts.map((entry) => ({
     amount: BigInt(entry.amountSats),

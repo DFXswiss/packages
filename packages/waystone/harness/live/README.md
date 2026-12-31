@@ -61,7 +61,8 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
    listed as info).
 
 The per-run database passwords and session secret are random, stay in `<state>/run/env` (mode 0600) and are never
-printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`). `down` stops every process, removes the
+printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`), marked by `up` with the file
+`.created-by-run-live`; a directory without that file is never used, changed or deleted. `down` stops every process, removes the
 database container, runs `../site/run-site.sh down` and deletes the state directory; the evidence directory
 stays. The build cache of the patched node (`WAYSTONE_CORE_DIR`, see `../regtest-node`) stays as well.
 
@@ -88,7 +89,7 @@ key types (`400 WaystoneKeyTypeRetired`), which change nothing; and the mapping 
 `WaystoneAddressMissing` (faucet before the address) → `waystone-live-no-address`, `WaystoneDestinationInvalid` →
 `waystone-live-destination-invalid`, `WaystoneAmountInvalid` below 1000 and above the maximum →
 `waystone-live-amount-invalid`, `WaystonePrepareNotFound` → `waystone-live-prepare-expired`, a replayed submit `409
-WaystonePrepareUsed` → `waystone-live-prepare-used`, `409 WaystoneUtxoLocked` → `waystone-live-utxo-locked`, the third
+WaystonePrepareUsed` with no second payment in the account, `409 WaystoneUtxoLocked` → `waystone-live-utxo-locked`, the third
 faucet request `429 WaystoneFaucetLimited` with `retryAfter` → `waystone-faucet-limited`. With the full stack (`up`) one
 case runs through front-api. `up --services-only` skips front-api, the app and the explorer: it starts the patched node
 alone, as the explorer would (same user, firewall rule, data directory and flags). `test` runs the contract test first

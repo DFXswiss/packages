@@ -107,6 +107,11 @@ describe('Waystone triple spends', () => {
     expect(checkWaystoneTripleInput(fresh, 0, prevouts, shrincs)).toMatchObject({ valid: true, executed: true });
     const other = { ...leaf, script: leaf.script.subarray(1) };
     expect(() => signWaystoneTripleInput({ ...signing, leaf: other })).toThrow(coded('waystone-triple-invalid-script'));
+    // A serialized SHRINCS key whose root was altered signs nothing (sl_root at 48, sf_root at 66).
+    for (const at of [48, 66]) {
+      const altered = { ...KEYS, shrincsSecretKey: change(KEYS.shrincsSecretKey, at, KEYS.shrincsSecretKey[at] ^ 1) };
+      expect(() => signWaystoneTripleInput({ ...signing, keys: altered })).toThrow(coded('shrincs-invalid-key'));
+    }
   });
 
   it('refuses what consensus refuses', () => {

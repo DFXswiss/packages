@@ -7,7 +7,6 @@ import {
   formatSats,
   formatTime,
   isP2mr,
-  keyTypeName,
   outputType,
   parseRoute,
   renderRoute,
@@ -15,6 +14,7 @@ import {
   shortHash,
   spendInfo,
   start,
+  templateKeyType,
 } from '../view.mjs';
 import { chain, fakeDocument, fakeNode, findAll, ids, links, P2MR_SPK } from './fixture.mjs';
 
@@ -56,37 +56,69 @@ test('P2MR outputs and types', () => {
 });
 
 test('spendInfo reads leaf version, key type and signature size of P2MR inputs', () => {
-  const info = spend.vin.map(spendInfo);
-  assert.deepEqual(info[0], {
-    leafVersion: 'Wayscript 0xc2',
-    keyType: 'secp521r1 (key type 0x02)',
-    signatureBytes: 132,
-    controlBlockBytes: 33,
-  });
-  assert.equal(info[1].keyType, 'secp256k1 + secp521r1 + SHRINCS (key type 0x43)');
-  assert.equal(info[1].signatureBytes, 5973);
-  assert.equal(info[1].controlBlockBytes, 1);
-  assert.deepEqual(info[2], {
-    leafVersion: 'Wayscript 0xc2',
-    keyType: 'secp256k1 (key type 0x01)',
-    signatureBytes: 65,
-    controlBlockBytes: 33,
-  });
-  assert.equal(info[3].leafVersion, 'no script path');
-  assert.equal(info[4], undefined);
-  assert.equal(info[5].leafVersion, '0xc0 (undefined)');
-  assert.equal(info[5].keyType, '—');
-  assert.equal(info[6].keyType, 'no defined key type');
-  assert.equal(info[6].signatureBytes, 0);
-  assert.equal(info[7].leafVersion, 'no script path');
+  assert.deepEqual(spend.vin.map(spendInfo), [
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp521r1 (key type 0x02)', signatureBytes: 132 },
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp256k1 + secp521r1 + SHRINCS (key type 0x43)', signatureBytes: 5973 },
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp256k1 (key type 0x01)', signatureBytes: 65 },
+    undefined,
+    undefined,
+    { leafVersion: '0xc0 (undefined)' },
+    { leafVersion: 'Wayscript 0xc2' },
+    undefined,
+  ]);
   assert.equal(spendInfo({ is_coinbase: true, prevout: null }), undefined);
 });
 
-test('keyTypeName names the seven defined key types and no other', () => {
-  const defined = Array.from({ length: 256 }, (_, byte) => byte).filter((byte) => /0x/.test(keyTypeName(byte)));
-  assert.deepEqual(defined, [0x01, 0x02, 0x03, 0x40, 0x41, 0x42, 0x43]);
-  assert.equal(keyTypeName(0x42), 'secp521r1 + SHRINCS (key type 0x42)');
-  assert.equal(keyTypeName(NaN), 'no defined key type');
+const push = (key) => (key.length / 2 > 75 ? `4c${(key.length / 2).toString(16)}` : (key.length / 2).toString(16));
+const publicKey = (type, bytes) => type + 'ab'.repeat(bytes);
+
+test('templateKeyType names the seven defined key types by their exact script and no other', () => {
+  const keys = [
+    publicKey('01', 32),
+    publicKey('02', 66),
+    publicKey('03', 98),
+    publicKey('40', 48),
+    publicKey('41', 80),
+    publicKey('42', 114),
+    publicKey('43', 146),
+  ];
+  const names = keys.map((key) => templateKeyType(`${push(key)}${key}ac`));
+  assert.deepEqual(names, [
+    'secp256k1 (key type 0x01)',
+    'secp521r1 (key type 0x02)',
+    'secp256k1 + secp521r1 (key type 0x03)',
+    'SHRINCS (key type 0x40)',
+    'secp256k1 + SHRINCS (key type 0x41)',
+    'secp521r1 + SHRINCS (key type 0x42)',
+    'secp256k1 + secp521r1 + SHRINCS (key type 0x43)',
+  ]);
+});
+
+test('a script that only looks like a template is not described', () => {
+  const key = publicKey('01', 32);
+  const triple = publicKey('43', 146);
+  const scripts = {
+    'another opcode after the key': `21${key}ad`,
+    'more after OP_CHECKSIG': `21${key}ac51`,
+    'something before the key': `5121${key}ac`,
+    'a key of the size of another type': `21${publicKey('02', 32)}ac`,
+    'an undefined key type': `21${publicKey('04', 32)}ac`,
+    'a longer push than needed': `4c21${key}ac`,
+    'a push with OP_PUSHDATA2': `4d9300${triple}ac`,
+    'another length than the push names': `4c92${triple}ac`,
+    'a key hash': `a820${'01'.repeat(32)}87`,
+    'an empty script': '',
+  };
+  const spendOf = (...witness) => spendInfo({ prevout: { scriptpubkey: P2MR_SPK }, witness });
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.equal(templateKeyType(script), undefined, name);
+    assert.deepEqual(spendOf('aa'.repeat(65), script, 'c2'), { leafVersion: 'Wayscript 0xc2' }, name);
+  }
+  // The template with no element or more than one is not described either, and a malformed control block shows nothing.
+  assert.deepEqual(spendOf(`21${key}ac`, 'c2'), { leafVersion: 'Wayscript 0xc2' });
+  assert.deepEqual(spendOf('aa', 'bb', `21${key}ac`, 'c2'), { leafVersion: 'Wayscript 0xc2' });
+  assert.equal(spendOf('aa', `21${key}ac`, 'c2ff'), undefined);
+  assert.equal(spendOf('aa', `21${key}ac`, ''), undefined);
 });
 
 test('parseRoute', () => {
@@ -163,6 +195,8 @@ test('a transaction page shows status, inputs with their spend details and outpu
   assert.match(text, /0\.00010000 BTC/);
   assert.match(text, /Wayscript 0xc2, secp521r1 \(key type 0x02\), signature 132 B/);
   assert.match(text, /0 witness items/);
+  assert.match(text, /0xc0 \(undefined\)(?!,)/);
+  assert.equal(text.match(/, signature \d+ B/g).length, 3);
   assert.match(text, /P2MR \(witness v2\)/);
   assert.match(text, /op_return/);
   assert.match(text, /6a0568656c6c6f/);

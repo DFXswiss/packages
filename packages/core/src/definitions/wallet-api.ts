@@ -499,6 +499,8 @@ export type WalletApiErrorCode =
   // 400: an amount that is no whole number of sats or below the smallest payment.
   | 'WaystoneAmountInvalid'
   | 'WaystoneFaucetLimited'
+  // 403: the shared network has no faucet (`faucet.available` false).
+  | 'WaystoneFaucetUnavailable'
   | 'WaystoneDestinationInvalid'
   | 'WaystoneUtxoLocked'
   | 'WaystoneInsufficientFunds'
@@ -1264,8 +1266,13 @@ export interface WalletWaystoneLivePayment {
   id: string;
   txid: string;
   status: 'queued' | 'confirmed' | 'rejected';
+  /** Sats to the destination. */
+  amountSats: number;
+  feeSats: number;
   blockHash: string | null;
   height: number | null;
+  /** 0 unless the payment is `confirmed` on the present chain and the height of the node is known. */
+  confirmations: number;
   /** The node's rejection text for `rejected`. */
   reason: string | null;
   /** ISO 8601. */
@@ -1275,9 +1282,25 @@ export interface WalletWaystoneLivePayment {
 }
 
 /**
+ * One output that the chain paid to the registered address: the welcome grant, the change of an own payment, or
+ * `received` for everything else.
+ */
+export interface WalletWaystoneLiveIncoming {
+  txid: string;
+  vout: number;
+  amountSats: number;
+  height: number;
+  confirmations: number;
+  kind: 'received' | 'change' | 'welcomeGrant';
+}
+
+/** `isolated`: wallet-api's own node with a faucet. `shared`: the shared DEV network, without a faucet. */
+export type WalletWaystoneLiveMode = 'isolated' | 'shared';
+
+/**
  * `GET /wallet/waystone/regtest/live/account` (bearer): the registered address (null before `address`, also for
- * an address of an earlier rules generation), its coins on wallet-api's regtest node, the faucet budget and the
- * payments. `node` is `unavailable` while the node does not answer; never cached.
+ * an address of an earlier rules generation), its coins on wallet-api's regtest node, the faucet budget, the
+ * payments and what it received. `node` is `unavailable` while the node does not answer; never cached.
  */
 export interface WalletWaystoneLiveAccount {
   rulesVersion?: number;
@@ -1285,13 +1308,18 @@ export interface WalletWaystoneLiveAccount {
   keyType: WalletWaystoneKeyType | null;
   balanceSats: number;
   utxos: WalletWaystoneLiveUtxo[];
+  mode: WalletWaystoneLiveMode;
   faucet: {
+    /** Whether there is a faucet at all: false in the mode `shared`. */
+    available: boolean;
     remaining: number;
     /** ISO 8601; null while a request is possible. */
     nextAt: string | null;
     requests: WalletWaystoneLiveFaucetEntry[];
   };
   payments: WalletWaystoneLivePayment[];
+  /** Newest first, at most 20; always empty in the mode `isolated`. */
+  incoming: WalletWaystoneLiveIncoming[];
   node: { status: 'ok' | 'unavailable'; height: number | null };
   /** The address page of the regtest explorer, where one is configured. */
   explorerUrl: string | null;
@@ -1341,8 +1369,9 @@ export interface WalletWaystoneLivePrepare {
 
 /**
  * `POST /wallet/waystone/regtest/live/submit` (bearer): the signed transaction (hex) of a prepare. 410
- * `WaystonePrepareExpired`, 409 `WaystonePrepareUsed` and `WaystonePrepareStale`, 400 `WaystoneTransactionMismatch` (not the prepared
- * transaction) and `WaystoneWitnessInvalid` (wallet-api's own check refused a witness), 503 `WaystoneNodeUnavailable`.
+ * `WaystonePrepareExpired`, 409 `WaystonePrepareStale`, 400 `WaystoneTransactionMismatch` (not the prepared transaction)
+ * and `WaystoneWitnessInvalid` (wallet-api's own check refused a witness), 503 `WaystoneNodeUnavailable`: nothing is
+ * queued then. 409 `WaystonePrepareUsed` is no such refusal: a payment of this prepare is queued already.
  */
 export interface WalletWaystoneLiveSubmitRequest {
   prepareId: string;
@@ -1359,7 +1388,10 @@ export interface WalletWaystoneLiveSubmitRequest {
   confirmation?: WalletSubmitConfirmation;
 }
 
-/** Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node. */
+/**
+ * Answer of `POST /wallet/waystone/regtest/live/submit`: the payment, queued for the next block of the node, with the
+ * txid of the signed transaction. Any other answer says nothing about the payment.
+ */
 export interface WalletWaystoneLiveSubmit {
   rulesVersion?: number;
   paymentId: string;

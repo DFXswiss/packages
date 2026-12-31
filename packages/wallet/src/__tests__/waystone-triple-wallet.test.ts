@@ -146,8 +146,10 @@ async function setup(extra: Partial<WaystoneTripleWalletOptions> = {}, count = 2
     keyType: 'secp256k1+secp521r1+shrincs',
     balanceSats: COIN * count,
     utxos,
-    faucet: { remaining: 0, nextAt: null, requests: [] },
+    mode: 'shared',
+    faucet: { available: false, remaining: 0, nextAt: null, requests: [] },
     payments: [],
+    incoming: [],
     node: { status: 'ok', height: 106 },
     explorerUrl: null,
     welcomeGrant: null,
@@ -516,13 +518,12 @@ describe('WaystoneTripleWallet: a wallet-api of another rules generation', () =>
     expect(error.cause).toBe(refusal);
   });
 
-  it('reports a payment as sent when the submit answers its txid, whatever generation the answer names', async () => {
+  it('leaves the outcome of a submit open when its answer names another generation', async () => {
     for (const rulesVersion of [undefined, 2]) {
       const { wallet, api } = await registeredSetup();
       const submit = api.waystoneLiveSubmit.getMockImplementation() as typeof api.waystoneLiveSubmit;
       api.waystoneLiveSubmit.mockImplementationOnce(async (request) => ({ ...(await submit(request)), rulesVersion }));
-      const result = await wallet.send(sendRequest());
-      expect(result).toMatchObject({ paymentId: 'pay-1', status: 'queued', txid: result.confirmedTxid });
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-submit-unknown');
     }
   });
 
@@ -542,6 +543,9 @@ describe('WaystoneTripleWallet: a wallet-api of another rules generation', () =>
       id: 'p0',
       txid: 'dd'.repeat(32),
       status: 'confirmed' as const,
+      amountSats: 5_000,
+      feeSats: 1_670,
+      confirmations: 0,
       blockHash: 'ee'.repeat(32),
       height: 103,
       reason: null,
@@ -792,26 +796,51 @@ describe('WaystoneTripleWallet: send', () => {
     ['a 500', new ApiException(500, 'Internal server error')],
     ['a 502 of a proxy', new ApiException(502, 'Bad gateway')],
     ['a rejection without a reason', undefined],
+    ['a 4xx without a code', new ApiException(403, 'Forbidden')],
+    ['408', new ApiException(408, 'Timeout', 'RequestTimeout')],
+    ['a 5xx with the code of a refused confirmation', new ApiException(502, 'x', 'TransactionConfirmationInvalid')],
+    ['409 WaystonePrepareUsed: a payment of this prepare is queued', new ApiException(409, 'u', 'WaystonePrepareUsed')],
   ])('never reports a payment as not sent after %s', async (_name, cause) => {
     const { wallet, api } = await registeredSetup();
     api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
     const error = await failure(() => wallet.send(sendRequest()));
     expect(error.code).toBe('waystone-live-submit-unknown');
     expect(error.cause).toBe(cause);
+    expect(api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it('never reports a payment as not sent when the answer cannot be read', async () => {
-    for (const answer of [undefined, {}]) {
+  it('never reports a payment as sent or not sent when the answer does not say that it is queued', async () => {
+    const queued = { rulesVersion: 3, paymentId: 'pay-1', status: 'queued' };
+    for (const change of [{ status: 'rejected' }, { status: undefined }, { paymentId: '' }, { txid: undefined }]) {
+      const { wallet, api } = await registeredSetup();
+      api.waystoneLiveSubmit.mockImplementationOnce(async () => {
+        const prepared = (await api.waystoneLivePrepare.mock.results[0].value) as WalletWaystoneLivePrepare;
+        const answer = { ...queued, txid: independentTxid(prepared.unsignedTx), ...change };
+        return answer as unknown as WalletWaystoneLiveSubmit;
+      });
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-submit-unknown');
+    }
+    for (const answer of [undefined, null, {}, 'queued']) {
       const { wallet, api } = await registeredSetup();
       api.waystoneLiveSubmit.mockResolvedValueOnce(answer as unknown as WalletWaystoneLiveSubmit);
       expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-submit-unknown');
     }
   });
 
-  it('reports another txid of wallet-api as a mismatch', async () => {
+  it('leaves the outcome open when wallet-api answers another txid than the confirmed one', async () => {
     const parts = await registeredSetup();
     parts.setSubmitTxid(() => 'ff'.repeat(32));
-    expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-triple-txid-mismatch');
+    expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-live-submit-unknown');
+  });
+
+  it('asks no confirmation for a prepare whose amounts are no whole sats', async () => {
+    for (const change of [{ feeSats: '1000' }, { feeSats: 1_000.5 }, { changeSats: -1 }, { changeSats: null }]) {
+      const parts = await registeredSetup();
+      const prepared = await parts.api.waystoneLivePrepare({} as never);
+      parts.setPrepared({ ...prepared, ...change } as unknown as WalletWaystoneLivePrepare);
+      expect((await failure(() => parts.wallet.send(sendRequest()))).code).toBe('waystone-live-prepare-mismatch');
+      expect(parts.confirmPayment).not.toHaveBeenCalled();
+    }
   });
 
   it('runs the same for a password session: created, locked, unlocked elsewhere, and it pays', async () => {

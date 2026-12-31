@@ -110,6 +110,9 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
     id: 'p0',
     txid: 'dd'.repeat(32),
     status: 'confirmed',
+    amountSats: 5_000,
+    feeSats: 1_670,
+    confirmations: 0,
     blockHash: 'ee'.repeat(32),
     height: 103,
     reason: null,
@@ -122,8 +125,10 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
     keyType: KEY_TYPE,
     balanceSats: 50_000,
     utxos: UTXOS.map((utxo) => ({ ...utxo })),
-    faucet: { remaining: 2, nextAt: null, requests: [faucetEntry] },
+    mode: 'isolated',
+    faucet: { available: true, remaining: 2, nextAt: null, requests: [faucetEntry] },
     payments: [payment],
+    incoming: [],
     node: { status: 'ok', height: 106 },
     explorerUrl: null,
   };
@@ -278,18 +283,50 @@ describe('WaystoneLiveWallet', () => {
     });
   });
 
-  it('reports a payment as sent only with its own txid, and an open outcome as open', async () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['another txid', { txid: 'cc'.repeat(32) }],
+    ['no txid', { txid: undefined }],
+    ['no rules generation', { rulesVersion: undefined }],
+    ['another rules generation', { rulesVersion: 2 }],
+    ['no payment id', { paymentId: undefined }],
+    ['an empty payment id', { paymentId: '' }],
+    ['no status', { status: undefined }],
+    ['another status', { status: 'rejected' }],
+  ])('leaves the outcome open for a submit answer with %s, and submits once', async (_name, change) => {
     const s = await ready();
-    s.api.waystoneLiveSubmit.mockImplementationOnce(async ({ signedTx }) => ({
-      paymentId: 'pay-1',
-      txid: txidOf(signedTx),
-      status: 'queued',
-    }));
-    await expect(s.wallet.send(PAYMENT)).resolves.toMatchObject({ paymentId: 'pay-1' });
-    s.api.waystoneLiveSubmit.mockResolvedValueOnce({ ...s.submitted, txid: 'cc'.repeat(32) });
+    s.api.waystoneLiveSubmit.mockImplementationOnce(
+      async ({ signedTx }) =>
+        ({ ...s.submitted, txid: txidOf(signedTx), ...change }) as unknown as WaystoneLiveSendResult,
+    );
     expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-live-submit-unknown');
-    s.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(0, 'Network error: reset'));
-    expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-live-submit-unknown');
+    expect(s.api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, unknown]>([
+    ['a lost connection', new ApiException(0, 'Network error: reset')],
+    ['409 WaystonePrepareUsed: a payment of this prepare is queued', new ApiException(409, 'u', 'WaystonePrepareUsed')],
+    ['a 5xx', new ApiException(502, 'Bad gateway')],
+    ['503 of a proxy', new ApiException(503, 'Unavailable')],
+    ['a 5xx with the code of a refusal', new ApiException(500, 'x', 'WaystoneWitnessInvalid')],
+    ['408', new ApiException(408, 'Timeout', 'RequestTimeout')],
+    ['a 4xx without a code', new ApiException(403, 'Forbidden')],
+    ['a 4xx with an empty code', new ApiException(400, 'Bad', '')],
+    ['a code that is no text', Object.assign(new Error('x'), { code: 42, statusCode: 409 })],
+    ['a code without a status', Object.assign(new Error('x'), { code: 'WaystoneWitnessInvalid' })],
+    ['a rejection without a reason', undefined],
+  ])('leaves the outcome open after %s, and submits once', async (_name, cause) => {
+    const s = await ready();
+    s.api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
+    const error = await failure(() => s.wallet.send(PAYMENT));
+    expect(error.code).toBe('waystone-live-submit-unknown');
+    expect(error.cause).toBe(cause);
+    expect(s.api.waystoneLiveSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports 503 WaystoneNodeUnavailable of a submit as not sent: wallet-api answers it before it queues', async () => {
+    const s = await ready();
+    s.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(503, 'no node', 'WaystoneNodeUnavailable'));
+    expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-node-unavailable');
   });
 
   it('submits nothing when its own witness check refuses a signature', async () => {
@@ -415,6 +452,40 @@ describe('WaystoneLiveWallet', () => {
         }),
       ],
       ['a malformed answer', withPrepared((x) => ((x as { prevouts?: unknown }).prevouts = undefined))],
+      ['no prepare id', withPrepared((x) => ((x as { prepareId?: unknown }).prepareId = undefined))],
+      ['an empty prepare id', withPrepared((x) => (x.prepareId = ''))],
+      ...[-1_000, 1_000.5, NaN, Number.MAX_SAFE_INTEGER + 1, '1000', 1_000n, null, undefined].map(
+        (fee): [string, Change] => [`the fee ${typeof fee} ${fee}`, withPrepared((x) => (x.feeSats = fee as number))],
+      ),
+      ...[9_000.5, NaN, '9000', 9_000n, null, undefined].map((change): [string, Change] => [
+        `the change ${typeof change} ${change}`,
+        withPrepared((x) => (x.changeSats = change as number)),
+      ]),
+      // Without a change output in the transaction, so that nothing but the amount itself is wrong.
+      ...[-1, '0', null, undefined, false].map((change): [string, Change] => [
+        `the change ${typeof change} ${change} of a payment without change`,
+        withParts((p, s) => {
+          p.outputs.pop();
+          p.utxos = [{ ...UTXOS[0], amountSats: 41_000 }];
+          s.account.utxos = p.utxos;
+          p.changeSats = change as number;
+        }),
+      ]),
+      ...['30000', 30_000n, 30_000.5, -30_000, null].map((amount): [string, Change] => [
+        `a coin of ${typeof amount} ${amount} in prepare and account alike`,
+        (s) => {
+          const { prepared } = s.build(s.parts());
+          prepared.prevouts[0].amountSats = amount as number;
+          s.account.utxos[0].amountSats = amount as number;
+          s.setPrepared(prepared);
+        },
+      ]),
+      [
+        'another coin of the account without a whole amount',
+        (s) => {
+          s.account.utxos.push({ ...UTXOS[0], txid: '33'.repeat(32), amountSats: '5' as unknown as number });
+        },
+      ],
     ];
 
     it.each(cases)('%s', async (_name, change) => {
@@ -459,11 +530,9 @@ describe('WaystoneLiveWallet', () => {
     ['WaystoneUtxoLocked', 'waystone-live-utxo-locked'],
     ['WaystonePrepareExpired', 'waystone-live-prepare-expired'],
     ['WaystonePrepareStale', 'waystone-live-prepare-expired'],
-    ['WaystonePrepareUsed', 'waystone-live-prepare-used'],
     ['WaystoneTransactionMismatch', 'waystone-live-submit-refused'],
     ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
     ['SessionInvalid', 'waystone-request-failed'],
-    [42, 'waystone-request-failed'],
   ] as [unknown, WaystoneLiveErrorCode][])('maps the wallet-api error %s to %s', async (apiCode, walletCode) => {
     const s = await ready();
     const refusal = Object.assign(new Error('refused'), { code: apiCode, statusCode: 409 });

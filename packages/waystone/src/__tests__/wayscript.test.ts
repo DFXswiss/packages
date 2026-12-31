@@ -1,4 +1,5 @@
 import {
+  executeWayscript,
   hexToBytes,
   isWayscriptHashType,
   isWayscriptPublicKey,
@@ -139,5 +140,40 @@ describe('Wayscript signature message and signing', () => {
     expect(() => signWayscriptInput({ ...input, keys: {}, shrincs })).toThrow(invalid);
     expect(() => signWayscriptInput({ ...input, publicKey: Uint8Array.of(0x04), keys, shrincs })).toThrow(invalid);
     expect(() => signWayscriptInput({ ...input, publicKey: Uint8Array.of(0x01), keys, shrincs })).toThrow(invalid);
+  });
+
+  it.each(kat.signing.filter((item) => item.secretKeys.shrincs))(
+    'signs nothing for key type $name with a SHRINCS key whose root was altered',
+    (item) => {
+      const part = (hex: string | undefined) => (hex === undefined ? undefined : hexToBytes(hex));
+      const { secp256k1, secp521r1 } = item.secretKeys;
+      const altered = hexToBytes(item.secretKeys.shrincs as string);
+      altered[48] ^= 1;
+      const keys = { secp256k1: part(secp256k1), secp521r1: part(secp521r1), shrincs: altered };
+      expect(() => signWayscriptInput({ ...input, publicKey: hexToBytes(item.publicKey), keys, shrincs })).toThrow(
+        coded('shrincs-invalid-key'),
+      );
+    },
+  );
+
+  it('keeps the state of nested conditions: only a branch whose conditions are all true runs', () => {
+    const run = (script: string) =>
+      executeWayscript({
+        tx: { ...tx, inputs: [{ ...tx.inputs[0], witness: [] }] },
+        inputIndex: 0,
+        prevouts: input.prevouts,
+        script: hexToBytes(script),
+        stack: [],
+        leafHash: input.leafHash,
+        controlBlock: input.controlBlock,
+        shrincs,
+      });
+    // 1 IF 0 IF RETURN ELSE 0 NOTIF 7 ELSE RETURN ENDIF ENDIF ELSE RETURN ENDIF
+    expect(run('516300636a67006457676a6868676a68')).toBeUndefined();
+    // 0 IF 1 IF RETURN ELSE RETURN ENDIF ELSE 1 ENDIF: neither branch of the inner condition runs.
+    expect(run('006351636a676a68675168')).toBeUndefined();
+    // OP_ELSE twice toggles twice.
+    expect(run('5163516700675168')).toBe('clean-stack');
+    expect(run('0063676a6768')).toBe('op-return');
   });
 });

@@ -259,10 +259,14 @@ describe(`live contract, key type ${KEY_TYPE}`, { concurrency: false }, () => {
     },
   );
 
-  test('replay of the submit: 409 WaystonePrepareUsed -> waystone-live-prepare-used', CASE, async () => {
+  test('replay of the submit: 409 WaystonePrepareUsed, and the payment is in the account once', CASE, async () => {
     const submitted = recorder.last('waystoneLiveSubmit').args[0];
-    const error = await refused(acc.api.waystoneLiveSubmit(submitted), 409, 'WaystonePrepareUsed');
-    assert.equal(await walletCodeOf(acc, error), 'waystone-live-prepare-used');
+    const before = (await wallet.account()).payments;
+    await refused(acc.api.waystoneLiveSubmit(submitted), 409, 'WaystonePrepareUsed');
+    // Why the wallets report it as an open outcome and point to the payments: this one was queued before.
+    const after = (await wallet.account()).payments;
+    assert.equal(after.length, before.length);
+    assert.ok(after.length > 0);
   });
 
   test('unknown prepare: 404 WaystonePrepareNotFound -> waystone-live-prepare-expired', CASE, async () => {

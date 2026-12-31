@@ -87,9 +87,11 @@ export type WaystoneLiveErrorCode =
   | 'waystone-live-insufficient-funds'
   | 'waystone-live-utxo-locked'
   | 'waystone-live-prepare-expired'
-  | 'waystone-live-prepare-used'
   | 'waystone-live-submit-refused'
-  /** The payment was handed over and its outcome is open: it may be queued. Check the payments before paying again. */
+  /**
+   * The payment was handed over and its outcome is open: it may be queued, and for 409 `WaystonePrepareUsed` (the cause)
+   * a payment of the same prepare is. Check the payments of the account before paying again.
+   */
   | 'waystone-live-submit-unknown'
   | 'waystone-live-prepare-mismatch'
   | 'waystone-live-disposed'
@@ -244,10 +246,8 @@ export class WaystoneLiveWallet {
     const own = { address: this.ownAddress, scriptPubKey: this.scriptPubKey, leaf: this.leaf };
     const checked = checkPrepare(own, prepared, account, destinationHex, amountSats);
     const signedTx = signChecked(checked, this.leaf, this.keys, this.shrincs);
-    const submitted = await submitPayment(() =>
+    return submitPayment(rawTxid(checked.tx), () =>
       this.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }),
     );
-    if (submitted.txid !== rawTxid(checked.tx)) throw liveError('waystone-live-submit-unknown');
-    return submitted;
   }
 }

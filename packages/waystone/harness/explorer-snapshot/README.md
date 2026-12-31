@@ -22,8 +22,9 @@ cd packages/waystone/harness/explorer-snapshot && python3 -m http.server --bind 
 
 The page lists the blocks (the blocks of the live run marked), and shows a block with its transactions and a transaction
 with its inputs and outputs: P2MR outputs (`OP_2 <32 bytes>`), and for a P2MR input its leaf version (0xc2
-Wayscript, every other one undefined), key type (the first byte of the public key) and signature size. Search by txid, block
-hash or height.
+Wayscript, every other one undefined). Key type and signature size appear only where the script is exactly
+`<public key> OP_CHECKSIG` with a public key of a defined key type and its size, spent with one signature; any other
+script is not described. Search by txid, block hash or height.
 
 ## Capture
 

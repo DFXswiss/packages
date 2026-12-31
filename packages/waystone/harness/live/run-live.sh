@@ -103,6 +103,25 @@ bounded() {
   return "${rc}"
 }
 
+# The mark of a state directory this script created (as run-site.sh marks its own). `down` deletes the directory as root,
+# so a directory without it, for example a wrong WAYSTONE_LIVE_DIR, is never used, changed or deleted.
+MARKER=.created-by-run-live
+require_own_state() {
+  if [[ -e "${STATE}" && ! -f "${STATE}/${MARKER}" ]]; then
+    die "${STATE} was not created by this script (no ${MARKER} in it); nothing was stopped, changed or deleted"
+  fi
+}
+
+create_state() {
+  require_own_state
+  if [[ ! -e "${STATE}" ]]; then
+    mkdir -p "$(dirname "${STATE}")"
+    # Fails when something else created it meanwhile.
+    mkdir -m 0755 "${STATE}"
+    : >"${STATE}/${MARKER}"
+  fi
+}
+
 usage() {
   echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off|site-smoke" >&2
   exit 2
@@ -174,6 +193,7 @@ preflight() {
   fi
   rust
   swap
+  create_state
   mkdir -p "${RUN}" "${LOGS}" "${SRC}"
 }
 
@@ -756,7 +776,13 @@ down() {
   log "live harness stopped; ${STATE} deleted (evidence kept in ${EVIDENCE})"
 }
 
+# Every command works in the state directory: a foreign one is refused before anything else.
 case "${1:-}" in
+  up | contract | site-smoke | test | down | status | check | node | sync | switch | vanilla) require_own_state ;;
+  *) usage ;;
+esac
+
+case "$1" in
   up) up "${2:-}" ;;
   contract) run_contract ;;
   site-smoke) site_smoke ;;
@@ -768,5 +794,4 @@ case "${1:-}" in
   sync) sync_control "${2:-}" ;;
   switch) switch_control "${2:-}" ;;
   vanilla) vanilla_control "${2:-}" ;;
-  *) usage ;;
 esac

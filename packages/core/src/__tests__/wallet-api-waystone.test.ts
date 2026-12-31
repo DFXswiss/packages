@@ -15,7 +15,9 @@ import {
   type WalletWaystoneLiveAddressRequest,
   type WalletWaystoneLiveFaucet,
   type WalletWaystoneLiveFaucetEntry,
+  type WalletWaystoneLiveIncoming,
   type WalletWaystoneLiveInput,
+  type WalletWaystoneLiveMode,
   type WalletWaystoneLivePayment,
   type WalletWaystoneLivePrepare,
   type WalletWaystoneLivePrepareRequest,
@@ -119,6 +121,7 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystoneNodeUnavailable',
       'WaystoneAddressMismatch',
       'WaystoneFaucetLimited',
+      'WaystoneFaucetUnavailable',
       'WaystoneDestinationInvalid',
       'WaystoneUtxoLocked',
       'WaystoneInsufficientFunds',
@@ -134,7 +137,7 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystoneStableAddressLocked',
       'WaystonePrepareStale',
     ];
-    expect(codes).toHaveLength(21);
+    expect(codes).toHaveLength(22);
     const config: WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { [feature]: true },
@@ -168,8 +171,11 @@ describe('WalletApi live Waystone regtest path', () => {
     id: 'p1',
     txid: 'cc'.repeat(32),
     status: 'rejected',
+    amountSats: 10000,
+    feeSats: 1670,
     blockHash: null,
     height: null,
+    confirmations: 0,
     reason: 'block-script-verify-flag-failed (Invalid Schnorr signature)',
     createdAt: '2026-12-18T00:00:00.000Z',
     rulesVersion: 3,
@@ -180,8 +186,10 @@ describe('WalletApi live Waystone regtest path', () => {
     keyType,
     balanceSats: 50000,
     utxos: [utxo],
-    faucet: { remaining: 2, nextAt: null, requests: [faucetEntry] },
+    mode: 'isolated',
+    faucet: { available: true, remaining: 2, nextAt: null, requests: [faucetEntry] },
     payments: [payment],
+    incoming: [],
     node: { status: 'ok', height: 101 },
     explorerUrl: null,
   };
@@ -249,8 +257,17 @@ describe('WalletApi live Waystone regtest path', () => {
     }
   });
 
-  it('reads an account with a welcome grant of null', async () => {
-    const withGrant: WalletWaystoneLiveAccount = { ...account, welcomeGrant: null };
+  it('reads an account of the shared network: no faucet, what it received, a welcome grant of null', async () => {
+    const mode: WalletWaystoneLiveMode = 'shared';
+    const kinds: WalletWaystoneLiveIncoming['kind'][] = ['received', 'change', 'welcomeGrant'];
+    const incoming: WalletWaystoneLiveIncoming[] = kinds.map((kind, vout) => ({ ...utxo, vout, kind }));
+    const withGrant: WalletWaystoneLiveAccount = {
+      ...account,
+      mode,
+      faucet: { available: false, remaining: 0, nextAt: null, requests: [] },
+      incoming,
+      welcomeGrant: null,
+    };
     await expectSessionCall((api, token) => api.waystoneLiveAccount(token), withGrant, {
       url: 'wallet/waystone/regtest/live/account',
       method: 'GET',

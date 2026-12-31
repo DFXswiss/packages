@@ -4,6 +4,7 @@ import { randomBytes } from '@noble/hashes/utils';
 import { concatBytes, wipe } from '../bytes';
 import { WaystoneError } from '../errors';
 import { taggedHash } from '../tagged-hash';
+import { xsha256 } from './xof';
 
 /**
  * Schnorr signatures for secp521r1 as the draft pinned in `WAYSTONE_SPECS.secp521r1` defines them. Not BIP 340 on
@@ -29,17 +30,6 @@ const HEADER_SCALAR = 0x10;
 const BIT_520 = 1n << 520n;
 const MASK_520 = BIT_520 - 1n;
 const MASK_521 = (1n << 521n) - 1n;
-
-/** A customizable extendable-output function: `length` bytes for a tag and an input. */
-export type Cxof = (tag: string, message: Uint8Array, length: number) => Uint8Array;
-
-/** `xSHA256` of the draft: tagged SHA-256 of `len(message) || message || i` for i = 0, 1, ..., cut to `length`. */
-export const xsha256: Cxof = (tag, message, length) => {
-  const u32be = (value: number) => numberToBytesBE(value, 4);
-  const prefix = concatBytes(u32be(message.length), message);
-  const blocks = Array.from({ length: Math.ceil(length / 32) }, (_, i) => taggedHash(tag, prefix, u32be(i)));
-  return concatBytes(...blocks).slice(0, length);
-};
 
 /** The 66-byte encoding of a point other than infinity. */
 export function pointToBytes(point: CurvePoint): Uint8Array {
@@ -127,32 +117,54 @@ export function isSecp521r1PublicKey(publicKey: Uint8Array): boolean {
   return publicKey instanceof Uint8Array && pointFromBytes(publicKey) !== undefined;
 }
 
+/** An own copy of the caller's bytes. */
+function snapshot(bytes: Uint8Array, code: string): Uint8Array {
+  if (!(bytes instanceof Uint8Array)) throw new WaystoneError(code);
+  return new Uint8Array(bytes);
+}
+
+/** 66 bytes of the nonce function. Another width is a defect: fewer bytes would make a short, guessable nonce. */
+function expand(tag: string, input: Uint8Array): Uint8Array {
+  const bytes = xsha256(tag, input, 66);
+  if (bytes.length !== 66) throw new WaystoneError('secp521r1-nonce');
+  return bytes;
+}
+
 /**
- * The 131-byte signature of a message. `auxRand` (32 bytes) defaults to fresh randomness. `cxof` derives the nonce;
- * the draft leaves it to the signer, and verification does not depend on it.
+ * The 131-byte signature of a message. `auxRand` (32 bytes) defaults to fresh randomness. Nonce, challenge and the
+ * check of the finished signature all use copies of the three inputs taken at entry, so one nonce can never serve two
+ * messages. The nonce function is xSHA256 and cannot be replaced. Every byte array that held a secret is wiped; integers
+ * and the copies inside the hash function cannot be.
  */
 export function secp521r1Sign(
   message: Uint8Array,
   secretKey: Uint8Array,
   auxRand: Uint8Array = randomBytes(32),
-  cxof: Cxof = xsha256,
 ): Uint8Array {
-  const d = secretScalar(secretKey);
-  if (auxRand.length !== 32) throw new WaystoneError('secp521r1-invalid-aux');
-  const publicKey = pointToBytes(Point.BASE.multiply(d));
-  const masked = numberToBytesBE(d, 66);
-  cxof('secp521r1-schnorr/aux', concatBytes(auxRand, publicKey), 66).forEach((byte, i) => (masked[i] ^= byte));
-  const nonce = cxof('secp521r1-schnorr/nonce', concatBytes(masked, publicKey, message), 66);
+  const secrets: Uint8Array[] = [];
+  const secret = (bytes: Uint8Array) => {
+    secrets.push(bytes);
+    return bytes;
+  };
   try {
+    const m = snapshot(message, 'secp521r1-invalid-message');
+    const d = secretScalar(secret(snapshot(secretKey, 'secp521r1-invalid-key')));
+    const aux = secret(snapshot(auxRand, 'secp521r1-invalid-aux'));
+    if (aux.length !== 32) throw new WaystoneError('secp521r1-invalid-aux');
+    const publicKey = pointToBytes(Point.BASE.multiply(d));
+    const mask = secret(expand('secp521r1-schnorr/aux', secret(concatBytes(aux, publicKey))));
+    const masked = secret(numberToBytesBE(d, 66));
+    mask.forEach((byte, i) => (masked[i] ^= byte));
+    const nonce = secret(expand('secp521r1-schnorr/nonce', secret(concatBytes(masked, publicKey, m))));
     const k = scalarOfUniformBytes(nonce, 'secp521r1-nonce');
     const noncePoint = pointToBytes(Point.BASE.multiply(k));
-    const s = scalarToBytes((k + challenge(noncePoint, publicKey, message) * d) % N);
+    const s = scalarToBytes((k + challenge(noncePoint, publicKey, m) * d) % N);
     const signature = concatBytes(Uint8Array.of(noncePoint[0] | s[0]), noncePoint.subarray(1), s.subarray(1));
     /* istanbul ignore next -- unreachable without a computation fault, which the draft wants caught before it leaks d */
-    if (!secp521r1Verify(signature, message, publicKey)) throw new WaystoneError('secp521r1-sign-failed');
+    if (!secp521r1Verify(signature, m, publicKey)) throw new WaystoneError('secp521r1-sign-failed');
     return signature;
   } finally {
-    wipe(masked, nonce);
+    wipe(...secrets);
   }
 }
 

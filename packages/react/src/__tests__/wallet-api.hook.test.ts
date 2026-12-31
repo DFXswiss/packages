@@ -1103,8 +1103,15 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
       keyType,
       balanceSats: 0,
       utxos: [] as import('../index').WalletWaystoneLiveUtxo[],
-      faucet: { remaining: 3, nextAt: null, requests: [] as import('../index').WalletWaystoneLiveFaucetEntry[] },
+      mode: 'shared' as import('../index').WalletWaystoneLiveMode,
+      faucet: {
+        available: false,
+        remaining: 0,
+        nextAt: null,
+        requests: [] as import('../index').WalletWaystoneLiveFaucetEntry[],
+      },
       payments: [] as import('../index').WalletWaystoneLivePayment[],
+      incoming: [] as import('../index').WalletWaystoneLiveIncoming[],
       node: { status: 'unavailable', height: null },
       explorerUrl: null,
     };
