@@ -35,9 +35,10 @@ test('the app and the API are the loc relying party on localhost; every port onc
   assert.equal(new Set(Object.values(PORTS)).size, Object.values(PORTS).length);
 });
 
-test('the key type is the triple key of @dfx.swiss/waystone, under rules generation 3', () => {
+test('the key type is the triple key of @dfx.swiss/waystone, under the rules version of the standard', () => {
   assert.equal(KEY_TYPE, w.WAYSTONE_TRIPLE_KEY_TYPE);
-  assert.equal(RULES_VERSION, 3);
+  const definition = require('../../../src/__tests__/fixtures/waystone.info/sources.json');
+  assert.equal(RULES_VERSION, definition.rulesVersion);
   assert.equal(new Set(Object.values(UI)).size, Object.values(UI).length);
 });
 
