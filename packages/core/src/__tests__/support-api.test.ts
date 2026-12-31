@@ -1,6 +1,7 @@
 import { SupportApi } from '../client/SupportApi';
 import { DfxHttpClient } from '../client/DfxHttpClient';
 import { ApiException } from '../definitions/error';
+import { SupportIssueType } from '../index';
 
 function createMockHttpClient(response: { resolve?: any; reject?: any }) {
   const requestMock = jest
@@ -16,6 +17,22 @@ function createMockHttpClient(response: { resolve?: any; reject?: any }) {
     getToken: jest.fn(),
   } as unknown as DfxHttpClient & { request: jest.Mock };
 }
+
+describe('SupportIssueType', () => {
+  it('holds exactly the values the API takes', () => {
+    expect(Object.values(SupportIssueType)).toEqual([
+      'GenericIssue',
+      'TransactionIssue',
+      'VerificationCall',
+      'KycIssue',
+      'LimitRequest',
+      'PartnershipRequest',
+      'NotificationOfChanges',
+      'BugReport',
+      'SecurityIssue',
+    ]);
+  });
+});
 
 describe('SupportApi', () => {
   describe('setProvisionalApproval', () => {

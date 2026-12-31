@@ -19,6 +19,7 @@ export enum SupportIssueType {
   PARTNERSHIP_REQUEST = 'PartnershipRequest',
   NOTIFICATION_OF_CHANGES = 'NotificationOfChanges',
   BUG_REPORT = 'BugReport',
+  SECURITY_ISSUE = 'SecurityIssue',
 }
 
 export enum SupportIssueReason {
