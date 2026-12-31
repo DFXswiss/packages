@@ -45,6 +45,10 @@ export const WAYSTONE_SPECS = Object.freeze({
  * same files. Compared with `bip-0363/impl/shrincs.py` at the commit pinned above on 2026-12-30: keys, stateful signatures
  * (structures of depth 1 to 5) and stateless signatures are byte-identical, and both accept and refuse the same
  * signatures, valid and altered, also of unbalanced structures up to depth 255.
+ *
+ * `shrincs.h` names 64 as the greatest balanced depth (`SHRINCS_BXMSS_MAX_DEPTH` and the comment of
+ * `SHRINCS_ERR_STRUCTURE`). That constant is stale and unused: `shrincs.c` enforces the 32 of BIP 363
+ * (`BXMSS_MAX_DEPTH`). The file stays as upstream has it, so that its hash and the node's copy stay the same.
  */
 export const SHRINCS_C_SOURCE = Object.freeze({
   repository: '21Fruits/shrincs-c',

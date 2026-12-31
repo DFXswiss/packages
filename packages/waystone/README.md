@@ -120,6 +120,9 @@ What is independent of what:
 - `judge` runs a third implementation over the file, the Python interpreter of waystoneinfo/waystone.info, which has
   the same Python references for secp521r1 and SHRINCS but its own BIP 340. It agrees on all 431 cases it can judge; it
   leaves out the scriptSig case, OP_RIPEMD160 with OP_HASH160, and OP_CHECKSEQUENCEVERIFY.
+- The patched node replayed the whole file and agreed on all 440 cases, and this package agreed on all 314 cases of the
+  node's own scenario (node patch of waystoneinfo/waystone.info at `3c5477a3`, this file at `95c0adbb`). The node runs
+  the same SHRINCS C sources as this package, so for SHRINCS it is no independent check.
 
 ```bash
 BIPS=...        # bitcoin/bips at the commit above
