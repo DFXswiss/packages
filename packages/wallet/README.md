@@ -1774,11 +1774,9 @@ A submit has three outcomes, and none is guessed:
   this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
   `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 
-Both wallets use one key only, Wayscript key type 0x43: secp256k1, secp521r1 and SHRINCS, all three signatures required.
-The public key has 147 bytes (`43`, then the three keys), the address is P2MR with the single leaf
-`<public key> OP_CHECKSIG` (leaf version 0xc2, control block `c2`), and the hash type is SIGHASH_ALL. SHRINCS signs
-statelessly only: the counter of its stateful form must never be used twice, which a wallet on several devices cannot
-guarantee. A key of secp256k1 alone (0x01) is supported by `@dfx.swiss/waystone` and never used by a wallet.
+Both wallets use one key only, the wallet profile of the [standard](https://waystone.info/standard/) (key type 0x43): all
+three signatures, of secp256k1, secp521r1 and SHRINCS, are required. SHRINCS signs statelessly only. A key of secp256k1
+alone is supported by `@dfx.swiss/waystone` and never used by a wallet.
 
 ### `WaystoneTripleWallet`
 
