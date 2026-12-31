@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.58](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.57...@dfx.swiss/react@2.0.0-beta.58) (2026-12-31)
+
+### Features
+
+- **core:** add the support issue type SecurityIssue ([fa2228c](https://github.com/DFXswiss/packages/commit/fa2228cdc82e295c375dde61998d684af1b5ec90))
+
 # [2.0.0-beta.57](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.56...@dfx.swiss/react@2.0.0-beta.57) (2026-12-31)
 
 ### Features
