@@ -433,6 +433,14 @@ describe('the payment a cancellation replaces', () => {
     );
   });
 
+  it('asks for the rate of an answer that names an OpenCryptoPay payment', () => {
+    const payment = signedPayment();
+    const recovery = { ...cancelOf(payment), paymentId: 'pay-1' };
+    const expected = { ...EXPECTED, txid: payment.txid };
+    expect(() => verifyBitcoinCancelPrepare(ring(), recovery, expected)).toThrow('names no requested fee rate');
+    expect(verifyBitcoinCancelPrepare(ring(), recovery, { ...expected, feeRate: 3.6 }).fee).toBe(392n);
+  });
+
   it('refuses a reported fee of the payment that differs from the proven one', () => {
     const payment = signedPayment();
     expect(() =>
@@ -703,6 +711,16 @@ describe('BitcoinSend cancellation of a sent payment', () => {
       { prepareId: serverCancel().prepareId, transactionHex: result.signed.hex },
       'session',
     );
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('asks for no class rates, and leaves the cap of the fee to the caller', async () => {
+    const payment = signedPayment();
+    // 1,000 sat for 110 vB, far above what replaces the payment (293 sat).
+    const api = { ...fakeApi(cancelOf(payment, 282, { fee: 1_000, feeRate: 9.1 })), bitcoinFees: jest.fn() };
+    const { prepared } = await sender(api).cancelPayment(payment.txid, () => true);
+    expect(prepared).toMatchObject({ summary: { fee: 1_000n }, replaced: { fee: 282n } });
+    expect(api.bitcoinFees).not.toHaveBeenCalled();
     expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
   });
 
