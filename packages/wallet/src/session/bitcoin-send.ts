@@ -686,7 +686,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * With a passkey gate, requires the gate's success for exactly this prepared payment, and leaves it unused: the
    * recorded txid must be the prepared `txid` and the txid of these PSBT bytes, so a `prepared` object whose PSBT
    * changed after the gate is `confirmation-required` before any key or signer sees it. A PSBT that is no string (bytes
-   * a caller could still change) is `confirmation-required` as well. So is any success but the one `run` saw when it was
+   * a caller could still change) or a `txid` that is none is `confirmation-required` as well. So is any success but the one `run` saw when it was
    * required first: a later one is for a later call. Without a gate nothing is checked.
    */
   private requireConfirmation(run: BitcoinSendRun): void {
@@ -695,10 +695,13 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
     const success = this.confirmedPayments.get(prepareId);
     const seen = this.seenConfirmations.get(run) ?? success;
     const recorded = success?.txid;
-    // Only an immutable string: bytes (which the PSBT helpers also take) could be changed by a caller while a hardware
-    // signer waits, after this check.
+    // Only immutable strings: bytes (which the PSBT helpers also take) could be changed by a caller while a hardware
+    // signer waits, after this check, and a `txid` with a `toLowerCase` of its own could use the success up in here.
     const confirmed =
-      typeof psbt === 'string' && recorded === txid.toLowerCase() && recorded === psbtTxidOrUndefined(psbt);
+      typeof psbt === 'string' &&
+      typeof txid === 'string' &&
+      recorded === txid.toLowerCase() &&
+      recorded === psbtTxidOrUndefined(psbt);
     if (!success || success !== seen || !confirmed) {
       throw new WalletError(
         'confirmation-required',

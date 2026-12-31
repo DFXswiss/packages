@@ -910,8 +910,10 @@ export abstract class PaymentRuns<
    * The wait is bounded (`checkTimeoutMs`), so a request that never settles blocks no signature. That is the time limit
    * of one request, counted by a timer, and no decision about the payment by the clock of the device: once it is over
    * the check counts as without an answer. An answer that comes later changes nothing. The request is aborted at that
-   * limit, also for a run that ended before. One that reached wallet-api by then still counts against its limit of
-   * checks (429).
+   * limit, and at once when the run is stopped: by {@link end}, and by {@link cancel} where that stops it at once
+   * ({@link stopsAtCancel}), as always in `MultisigSend`. In `BitcoinSend` a `cancel` of an unsigned payment does not:
+   * the run ends with the answer of the check or at the limit. An aborted request that reached wallet-api still counts
+   * against its limit of checks (429).
    */
   protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
     const { api, token, checkTimeoutMs = 0 } = this.options;
