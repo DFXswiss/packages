@@ -1,8 +1,10 @@
 // The block producer of the Waystone network: one block every `intervalMs`, so transactions relayed through POST
 // /api/tx confirm (as Mutinynet's 30-second blocks). In a shared install it is the only process that mines (the
 // wallet-api sync login of such an install has no mining method; only the isolated harness's own `walletsync` login and
-// its smoke test mine besides it). Each tick mines exactly one block:
+// its smoke test mine besides it). Each tick first requires a node of this network (lib/node-check.mjs) and mines
+// nothing on any other; then it mines exactly one block:
 // - a pending operator funding request (site.mjs fund): generatetoaddress(1, <that address>), one coinbase, nothing else;
+//   the request is dropped and logged when that coinbase would pay nothing;
 // - else, with transactions in the private submission queue (lib/queue.mjs, off unless configured):
 //   generateblock(<burn address>, [their raw hex, oldest first]); when the node refuses that block, the batch is
 //   isolated (one transaction per block in the next ticks) and this tick mines the burn block, so the cadence holds;
@@ -16,6 +18,7 @@
 // submitted transaction and no funding address.
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
+import { nextSubsidySats, requireNetworkNode } from './node-check.mjs';
 import { COINBASE_MATURITY, finishFundRequest, markFundAttempt, readFundRequest, scriptHexOf } from './queue.mjs';
 
 /**
@@ -106,6 +109,11 @@ export function createProducer({
         return null;
       }
     }
+    if ((await nextSubsidySats(rpc, request.address)) === 0) {
+      finishFundRequest(fundDir, null);
+      log(`producer: funding request for ${request.address} dropped: the coinbase of block ${tip + 1} pays 0 sats`);
+      return null;
+    }
     markFundAttempt(fundDir, request, tip);
     const [hash] = await rpc('generatetoaddress', [1, request.address]);
     recordFunding(request, hash, tip + 1);
@@ -153,7 +161,7 @@ export function createProducer({
     if (running) return state;
     running = true;
     try {
-      const tip = (await rpc('getblockchaininfo')).blocks;
+      const tip = (await requireNetworkNode(rpc)).blocks;
       let block = await fundingBlock(tip);
       const result = block ? null : await queueBlock(tip);
       const failure = result?.failed ? result : null;

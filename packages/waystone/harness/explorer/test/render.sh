@@ -3,10 +3,10 @@
 #
 # The rendering test of the explorer patch: builds the patched frontend the way ../../site/run-site.sh build_explorer
 # does (pinned commit, waystone-branding-v3.3.2.patch, mempool-frontend-config.json, waystone-customize.json, assets,
-# branded index) and runs render.e2e.mjs, which renders the transaction list of the fixture transactions in Chromium at
-# 390 and 1280 px, in the default signature mode and with ?sigs=all. The test answers every API request itself from
-# test/fixtures; the build reads the public upstream repository and the npm registry. Needs Node.js 26 (the pinned
-# frontend's .nvmrc), git, the root `npm ci` of this monorepo (for site.mjs brand), about 8 GiB of RAM for the Angular
+# branded index) and runs render.e2e.mjs, which renders the transactions of spends.mjs in Chromium at 390 and 1280 px, in
+# the default signature mode and with ?sigs=all, and the panel of the revealed leaves. The test answers every API request
+# itself; the build reads the public upstream repository and the npm registry. Needs Node.js 26 (the pinned
+# frontend's .nvmrc), git, the root `npm ci` of this repository (for site.mjs brand), about 8 GiB of RAM for the Angular
 # build, and the system libraries of Chromium (`npx playwright install-deps chromium`). WAYSTONE_EXPLORER_DIST names an
 # existing build of the same patch instead (its dist/mempool/browser directory).
 set -euo pipefail
@@ -33,6 +33,7 @@ if [[ -z "${dist}" ]]; then
   git -C "${src}" apply "${PATCH}"
   cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${src}/frontend/"
   cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${src}/frontend/src/resources/"
+  cp "${EXPLORER_DIR}/assets/waystone-network.css" "${src}/frontend/src/resources/"
   cp "${src}/frontend/src/index.mempool.html" "${src}/frontend/src/index.mempool.waystone.html"
   WAYSTONE_SITE_URL=http://127.0.0.1/ node "${SITE_DIR}/bin/site.mjs" brand "${src}/frontend/src/index.mempool.waystone.html"
   (

@@ -16,6 +16,7 @@ import {
   readSubmitToken,
 } from '../lib/submit.mjs';
 import { listenLoopback } from '../lib/http.mjs';
+import { GENESIS_HASH } from '../lib/network.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-submit-'));
 const TOKEN = 'a'.repeat(64);
@@ -23,7 +24,9 @@ const txidOf = (hex) => createHash('sha256').update(hex.replace(/^ff/, '')).dige
 
 /** A node that decodes like decoderawtransaction: the txid ignores a leading `ff` (a "witness" of the test). */
 function fakeRpc(state = {}) {
-  return async (method, [hex]) => {
+  return async (method, [hex] = []) => {
+    if (method === 'getblockchaininfo') return { chain: 'regtest', waystone_rules_version: state.rules ?? 3 };
+    if (method === 'getblockhash') return GENESIS_HASH;
     assert.equal(method, 'decoderawtransaction');
     if (state.down) throw Object.assign(new Error('decoderawtransaction: HTTP 500'), { code: 500 });
     if (hex.startsWith('00')) throw Object.assign(new Error('decoderawtransaction: TX decode failed'), { code: -22 });
@@ -174,6 +177,14 @@ test('POST: queued once per txid (also with another witness), validation, bounds
   const down = await call('POST', '/v1/submit', { body: '{"hex":"1122"}' });
   assert.deepEqual([down.status, down.json], [503, { error: 'node-unavailable' }]);
   state.down = false;
+  // a node of another network takes nothing into the queue
+  state.rules = 0;
+  const wrong = await call('POST', '/v1/submit', { body: '{"hex":"1122"}' });
+  assert.deepEqual(
+    [wrong.status, wrong.json],
+    [503, { error: 'node-unavailable', reason: 'wrong node: waystone_rules_version 0 instead of 3' }],
+  );
+  state.rules = 3;
   // queue bound: 2 waiting at most; 429 with Retry-After of one interval
   assert.equal((await call('POST', '/v1/submit', { body: '{"hex":"1122"}' })).status, 202);
   const full = await call('POST', '/v1/submit', { body: '{"hex":"3344"}' });
@@ -267,9 +278,9 @@ test('defaults: log, rates and interval', async () => {
   server.close();
 });
 
-test('Waystone v2: an 8-input triple spend of the shared known-answer file fits the body limit, queue and batch', async () => {
+test('key type 0x43: an 8-input triple spend of the shared known-answer file fits the body limit, queue and batch', async () => {
   const kat = JSON.parse(
-    readFileSync(new URL('../../../src/__tests__/fixtures/waystone-v2-triple-kat.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../fixtures/spends.json', import.meta.url), 'utf8'),
   );
   const eight = kat.spends.find((spend) => spend.inputs === 8);
   const body = JSON.stringify({ hex: eight.signedTx });

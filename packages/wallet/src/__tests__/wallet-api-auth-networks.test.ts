@@ -391,13 +391,12 @@ describe('the Waystone wallets and the networks of the wallet config', () => {
     expect(isWaystoneOffered(undefined)).toBe(false);
   });
 
-  it('builds the live wallet while Waystone is on', () => {
-    const wallet = new WaystoneLiveWallet({
+  it('opens the live wallet while Waystone is on', async () => {
+    const wallet = await WaystoneLiveWallet.open({
       api: {} as never,
       env: 'dev',
       regtestEnvs: ['dev'],
       config: { families: ALL, features, networks: only('Waystone') },
-      keyType: 'secp521r1',
     });
     wallet.dispose();
   });

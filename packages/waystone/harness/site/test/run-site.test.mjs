@@ -1,17 +1,23 @@
-// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, and shellcheck. The commands
-// that build and start services run only in run-site.sh itself (see README.md).
+// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, the guard of the state
+// directories with stubs in place of every program that could change the machine, and shellcheck. The commands that
+// build and start services run only in run-site.sh itself (see README.md).
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   CLOSED_PATHS,
   FUNDING_PATHS,
+  GENESIS_HASH,
   NODE_FLAGS,
   PEER_FLAGS,
   PORTS,
   RPC_WHITELIST,
+  RULES_VERSION,
   SERVICE_USERS,
   SOURCES,
 } from '../lib/network.mjs';
@@ -47,6 +53,8 @@ test('ports and pins of run-site.sh agree with lib/network.mjs', () => {
   assert.equal(variable('ELECTRS_TAG'), SOURCES.electrs.tag);
   assert.equal(variable('ELECTRS_COMMIT'), SOURCES.electrs.commit);
   assert.equal(variable('CORE_VERSION'), SOURCES.core.version);
+  assert.equal(variable('GENESIS_HASH'), GENESIS_HASH);
+  assert.equal(Number(variable('RULES_VERSION')), RULES_VERSION);
   assert.match(NODE, new RegExp(`TARBALL_SHA256=${SOURCES.core.sha256}`));
 });
 
@@ -146,7 +154,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
   assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status', 'walletsync']);
-  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
+  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getblockhash', 'getnetworkinfo', 'getmempoolinfo']);
   assert.deepEqual(RPC_WHITELIST.producer, [
     'getblockchaininfo',
     'getblockhash',
@@ -213,7 +221,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /start_service status "\$\{SITE_USER\}"/);
 });
 
-test('explorer: branding by configuration, a minimal patch, Waystone v2 signatures, no statistics, no upstream services', () => {
+test('explorer: branding by configuration, a minimal patch, P2MR inputs, no statistics, no upstream services', () => {
   const explorer = (name) => readFileSync(file(`../../explorer/${name}`), 'utf8');
   const config = JSON.parse(explorer('mempool-frontend-config.json'));
   assert.equal(config.CUSTOMIZATION, 'waystone-customize.json');
@@ -226,8 +234,9 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
   assert.equal(customize.enterprise, 'waystone');
   assert.equal(customize.branding.site_id, undefined, 'site_id would load statistics from the upstream');
   assert.equal(customize.branding.title, 'waystone.info');
-  assert.equal(customize.branding.header_img, '/resources/waystone-logo.svg');
-  assert.equal(customize.branding.footer_img, '/resources/waystone-logo.svg');
+  const logoHash = createHash('sha256').update(explorer('assets/waystone-logo.svg')).digest('hex').slice(0, 12);
+  assert.equal(customize.branding.header_img, `/resources/waystone-logo.svg?v=${logoHash}`);
+  assert.equal(customize.branding.footer_img, customize.branding.header_img);
   const safe = ['fees', 'difficulty', 'blocks', 'transactions', 'incoming', 'replacements', 'goggles'];
   for (const widget of customize.dashboard.widgets) assert.ok(safe.includes(widget.component), widget.component);
   const patch = explorer('waystone-branding-v3.3.2.patch');
@@ -235,26 +244,40 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
     [...patch.matchAll(/^\+\+\+ b\/(\S+)/gm)].map((m) => m[1]),
     [
       'backend/src/index.ts',
+      'frontend/src/app/components/address/address.component.html',
+      'frontend/src/app/components/address/address.component.ts',
+      'frontend/src/app/components/search-form/search-form.component.html',
+      'frontend/src/app/components/search-form/search-form.component.scss',
+      'frontend/src/app/components/search-form/search-form.component.ts',
+      'frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts',
+      'frontend/src/app/components/tracker/tracker.component.html',
+      'frontend/src/app/components/transaction/transaction.component.html',
+      'frontend/src/app/components/transaction/transaction.component.ts',
       'frontend/src/app/components/transactions-list/transactions-list.component.html',
       'frontend/src/app/components/transactions-list/transactions-list.component.scss',
       'frontend/src/app/components/transactions-list/transactions-list.component.ts',
+      'frontend/src/app/graphs/graphs.module.ts',
+      'frontend/src/app/services/seo.service.ts',
       'frontend/src/app/shared/components/global-footer/global-footer.component.html',
       'frontend/src/app/shared/transaction.utils.ts',
+      'frontend/src/app/shared/waystone/model.ts',
+      'frontend/src/app/shared/waystone/overview.component.html',
+      'frontend/src/app/shared/waystone/overview.component.scss',
+      'frontend/src/app/shared/waystone/overview.component.ts',
+      'frontend/src/app/shared/waystone/search.ts',
+      'frontend/src/app/shared/waystone/wayscript.ts',
     ],
   );
   assert.match(patch, /^\+ {4}this\.server\.listen\(config\.MEMPOOL\.HTTP_PORT, '127\.0\.0\.1'/m);
   assert.match(patch, /GNU AGPL v3[\s\S]*9b75f724f8002fdb78d6e6e5ba004cc75b06bf51/);
-  // The signature column of Waystone v2 inputs (../explorer/test/run.sh tests it on the patched source): a P2MR
-  // witness is read only through the exact encoding and the upstream leaf commitment, never as a blanket "signed".
-  assert.match(patch, /^\+export function parseWaystoneV2Input\(vin: Vin\): WaystoneV2Input \| null \{$/m);
+  // The reading of P2MR inputs (../explorer/test/run.sh tests it on the patched source): a witness is read only after
+  // the output is proven to commit to its leaf, and no label claims a verified signature.
+  assert.match(patch, /^\+export function parseP2mrInput\(vin: Vin\): P2mrInput \| null \{$/m);
   assert.match(
     patch,
-    /^\+ {4}\|\| computeLeafHash\(script, WAYSTONE_V2_LEAF_VERSION\) !== scriptpubkey\.slice\(4\)\) \{$/m,
+    /^\+ {2}if \(computeMerkleRoot\(script, version, path\) !== root\) \{ return unrecognized\(\); \}$/m,
   );
-  assert.match(
-    patch,
-    /^\+export const WAYSTONE_V2_SIGNATURE_LABEL = 'SIGHASH_ALL \(Waystone v2: [^']*not verified by the explorer\)';$/m,
-  );
+  assert.match(patch, /^\+ {2}return `[^`]*not verified by the explorer\)`;$/m);
   assert.doesNotMatch(
     patch,
     /^-.*(?:sighash: decodeSighashFlag|case 'v1_p2tr'|case 'v0_p2wpkh')/m,
@@ -269,6 +292,27 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
   );
   assert.match(SITE, /rm -rf "\$\{EXPLORER_ROOT\}\/resources\/favicons"/);
   assert.match(SITE, /node "\$\{APP\}\/site\/bin\/site\.mjs" brand/);
+});
+
+test('the rollout runbook names the hashes of the two patches and the network', (t) => {
+  // A copy of the harness in another repository has no runbook.
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  for (const path of [
+    'harness/regtest-node/waystone-experimental-v31.3.patch',
+    'harness/explorer/waystone-branding-v3.3.2.patch',
+  ]) {
+    const hash = createHash('sha256')
+      .update(readFileSync(file(`../../../${path}`)))
+      .digest('hex');
+    const row = text.split('\n').find((line) => line.startsWith('|') && line.includes(`\`${path}\``));
+    assert.ok(row?.includes(`\`${hash}\``), `${path} has the hash ${hash}`);
+  }
+  assert.ok(text.includes(SOURCES.core.sha256) && text.includes(GENESIS_HASH));
 });
 
 test('memory-safe builds: sequential, cached, one Angular worker, a RAM-sized heap, few cargo jobs, swap on small VMs', () => {
@@ -339,6 +383,76 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
     env: { PATH: process.env.PATH, WAYSTONE_HARNESS: '1' },
   });
   assert.equal(usage.status, 2);
+});
+
+test('up, reset and down touch only state directories that up created itself', () => {
+  const root = mkdtempSync(join(tmpdir(), 'waystone-run-site-'));
+  const stubs = join(root, 'stubs');
+  const calls = join(root, 'calls');
+  mkdirSync(stubs);
+  // Every program that could reach the machine only records its call and fails; `rm` deletes below `root` alone.
+  const stub = (name, body) => writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const recorded =
+    'apt-get bash curl fallocate git install ip6tables iptables mkswap nginx node pgrep pkill runuser rustup ' +
+    'swapoff systemctl useradd';
+  for (const name of recorded.split(' ')) stub(name, `echo "${name} $*" >>"${calls}"\nexit 1`);
+  stub('swapon', 'echo present'); // so `up` makes no swap file
+  stub('sleep', 'exit 0');
+  stub('rm', `case "$*" in "-rf ${root}/"*) exec /bin/rm "$@" ;; esac`);
+  const state = join(root, 'explorer');
+  const site = join(root, 'site');
+  const run = (command) => {
+    writeFileSync(calls, '');
+    const result = spawnSync('/bin/bash', [file('../run-site.sh'), command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${stubs}:${process.env.PATH}`,
+        HOME: root,
+        WAYSTONE_HARNESS: '1',
+        WAYSTONE_EXPLORER_DIR: state,
+        WAYSTONE_SITE_DIR: site,
+      },
+    });
+    return { ...result, calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) };
+  };
+  const marker = '.created-by-run-site';
+
+  // no state: nothing is stopped
+  const none = run('down');
+  assert.equal(none.status, 0, none.stderr);
+  assert.match(none.stdout, /nothing to stop or delete/);
+  assert.deepEqual(none.calls, []);
+
+  // a directory of someone else, either of the two: refused before anything is stopped, changed or deleted
+  for (const foreign of [state, site]) {
+    mkdirSync(join(foreign, 'node'), { recursive: true });
+    writeFileSync(join(foreign, 'node', 'blk00000.dat'), 'chain');
+    for (const command of ['down', 'reset', 'up']) {
+      const refused = run(command);
+      assert.equal(refused.status, 1, command);
+      assert.ok(refused.stderr.includes(`${foreign} was not created by this script`), refused.stderr);
+      // `up` first asks whether the site already runs
+      assert.ok(
+        refused.calls.every((call) => command === 'up' && call.startsWith('curl ')),
+        refused.calls.join('\n'),
+      );
+      assert.equal(readFileSync(join(foreign, 'node', 'blk00000.dat'), 'utf8'), 'chain');
+      assert.equal(existsSync(join(foreign, marker)), false);
+      assert.equal(existsSync(foreign === state ? site : state), false);
+    }
+    rmSync(foreign, { recursive: true });
+  }
+
+  // `up` marks what it creates (the build is a stub that fails), and `down` deletes it
+  const up = run('up');
+  assert.equal(up.status, 1);
+  assert.ok(up.calls.at(-1).includes('regtest-node/run.sh build'), up.calls.join('\n'));
+  for (const dir of [state, site]) assert.deepEqual(readdirSync(dir), [marker]);
+  const down = run('down');
+  assert.equal(down.status, 0, down.stderr);
+  assert.ok(down.calls.some((call) => call.startsWith('pkill ')));
+  for (const dir of [state, site]) assert.equal(existsSync(dir), false);
+  rmSync(root, { recursive: true });
 });
 
 test('shellcheck (when installed)', (t) => {

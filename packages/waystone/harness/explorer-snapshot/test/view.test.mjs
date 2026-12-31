@@ -14,6 +14,7 @@ import {
   shortHash,
   spendInfo,
   start,
+  templateKeyType,
 } from '../view.mjs';
 import { chain, fakeDocument, fakeNode, findAll, ids, links, P2MR_SPK } from './fixture.mjs';
 
@@ -32,9 +33,9 @@ const data = {
   blocks: chain.blocks.map(sanitizeBlock),
   blockTxids,
   txs,
-  highlights: { txids: [ids.demo, ids.live], blocks: [ids.b2] },
+  highlights: { txids: [ids.spend, ids.live], blocks: [ids.b2] },
 };
-const demo = chain.blockTxs[ids.b2][1];
+const spend = chain.blockTxs[ids.b2][1];
 
 test('formatting', () => {
   assert.equal(shortHash(ids.b1), '1111111111…11111111');
@@ -55,28 +56,69 @@ test('P2MR outputs and types', () => {
 });
 
 test('spendInfo reads leaf version, key type and signature size of P2MR inputs', () => {
-  const info = demo.vin.map(spendInfo);
-  assert.deepEqual(info[0], {
-    leafVersion: 'demo leaf 0xc2 (EXPERIMENTAL)',
-    keyType: 'secp521r1 (demo)',
-    signatureBytes: 132,
-    controlBlockBytes: 33,
-  });
-  assert.equal(info[1].keyType, 'secp256k1 + secp521r1 (demo)');
-  assert.equal(info[1].signatureBytes, 196);
-  assert.deepEqual(info[2], {
-    leafVersion: 'tapscript 0xc0 (BIP-360)',
-    keyType: 'secp256k1 (BIP-340)',
-    signatureBytes: 64,
-    controlBlockBytes: 33,
-  });
-  assert.equal(info[3].leafVersion, 'no script path');
-  assert.equal(info[4], undefined);
-  assert.equal(info[5].leafVersion, '0xc6');
-  assert.equal(info[6].keyType, 'unknown prefix 0xa5');
-  assert.equal(info[6].signatureBytes, 0);
-  assert.equal(info[7].leafVersion, 'no script path');
+  assert.deepEqual(spend.vin.map(spendInfo), [
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp521r1 (key type 0x02)', signatureBytes: 132 },
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp256k1 + secp521r1 + SHRINCS (key type 0x43)', signatureBytes: 5973 },
+    { leafVersion: 'Wayscript 0xc2', keyType: 'secp256k1 (key type 0x01)', signatureBytes: 65 },
+    undefined,
+    undefined,
+    { leafVersion: '0xc0 (undefined)' },
+    { leafVersion: 'Wayscript 0xc2' },
+    undefined,
+  ]);
   assert.equal(spendInfo({ is_coinbase: true, prevout: null }), undefined);
+});
+
+const push = (key) => (key.length / 2 > 75 ? `4c${(key.length / 2).toString(16)}` : (key.length / 2).toString(16));
+const publicKey = (type, bytes) => type + 'ab'.repeat(bytes);
+
+test('templateKeyType names the seven defined key types by their exact script and no other', () => {
+  const keys = [
+    publicKey('01', 32),
+    publicKey('02', 66),
+    publicKey('03', 98),
+    publicKey('40', 48),
+    publicKey('41', 80),
+    publicKey('42', 114),
+    publicKey('43', 146),
+  ];
+  const names = keys.map((key) => templateKeyType(`${push(key)}${key}ac`));
+  assert.deepEqual(names, [
+    'secp256k1 (key type 0x01)',
+    'secp521r1 (key type 0x02)',
+    'secp256k1 + secp521r1 (key type 0x03)',
+    'SHRINCS (key type 0x40)',
+    'secp256k1 + SHRINCS (key type 0x41)',
+    'secp521r1 + SHRINCS (key type 0x42)',
+    'secp256k1 + secp521r1 + SHRINCS (key type 0x43)',
+  ]);
+});
+
+test('a script that only looks like a template is not described', () => {
+  const key = publicKey('01', 32);
+  const triple = publicKey('43', 146);
+  const scripts = {
+    'another opcode after the key': `21${key}ad`,
+    'more after OP_CHECKSIG': `21${key}ac51`,
+    'something before the key': `5121${key}ac`,
+    'a key of the size of another type': `21${publicKey('02', 32)}ac`,
+    'an undefined key type': `21${publicKey('04', 32)}ac`,
+    'a longer push than needed': `4c21${key}ac`,
+    'a push with OP_PUSHDATA2': `4d9300${triple}ac`,
+    'another length than the push names': `4c92${triple}ac`,
+    'a key hash': `a820${'01'.repeat(32)}87`,
+    'an empty script': '',
+  };
+  const spendOf = (...witness) => spendInfo({ prevout: { scriptpubkey: P2MR_SPK }, witness });
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.equal(templateKeyType(script), undefined, name);
+    assert.deepEqual(spendOf('aa'.repeat(65), script, 'c2'), { leafVersion: 'Wayscript 0xc2' }, name);
+  }
+  // The template with no element or more than one is not described either, and a malformed control block shows nothing.
+  assert.deepEqual(spendOf(`21${key}ac`, 'c2'), { leafVersion: 'Wayscript 0xc2' });
+  assert.deepEqual(spendOf('aa', 'bb', `21${key}ac`, 'c2'), { leafVersion: 'Wayscript 0xc2' });
+  assert.equal(spendOf('aa', `21${key}ac`, 'c2ff'), undefined);
+  assert.equal(spendOf('aa', `21${key}ac`, ''), undefined);
 });
 
 test('parseRoute', () => {
@@ -85,7 +127,7 @@ test('parseRoute', () => {
   assert.deepEqual(parseRoute('#'), { view: 'blocks' });
   assert.deepEqual(parseRoute('#/'), { view: 'blocks' });
   assert.deepEqual(parseRoute(`#/block/${ids.b1}`), { view: 'block', id: ids.b1 });
-  assert.deepEqual(parseRoute(`#/tx/${ids.demo}`), { view: 'tx', id: ids.demo });
+  assert.deepEqual(parseRoute(`#/tx/${ids.spend}`), { view: 'tx', id: ids.spend });
   assert.deepEqual(parseRoute('#/height/12'), { view: 'height', id: 12 });
   assert.deepEqual(parseRoute('#/height/x'), { view: 'notfound', id: 'x' });
   assert.deepEqual(parseRoute('#/tx/xyz'), { view: 'notfound', id: 'xyz' });
@@ -94,7 +136,7 @@ test('parseRoute', () => {
 
 test('searchRoute', () => {
   assert.equal(searchRoute(data, ' 7 '), '#/height/7');
-  assert.equal(searchRoute(data, ids.demo.toUpperCase()), `#/tx/${ids.demo}`);
+  assert.equal(searchRoute(data, ids.spend.toUpperCase()), `#/tx/${ids.spend}`);
   assert.equal(searchRoute(data, ids.b1), `#/block/${ids.b1}`);
   assert.equal(searchRoute(data, '<b>'), '#/notfound/%3Cb%3E');
   // A hash of digits only is a hash, not a height: in the snapshot it leads to its block, else to not found.
@@ -143,16 +185,24 @@ test('a block page shows its facts and transactions', () => {
     textOf(render(`#/block/${ids.b1}`, { ...data, txs: plainTxs, highlights: undefined })),
     /P2MR|live run/,
   );
+  // A block whose only transaction spends P2MR and pays none is marked.
+  const [input] = txs[ids.spend].vin;
+  const spendTxs = { ...txs, [ids.cb1]: { ...plainTxs[ids.cb1], vin: [input] } };
+  const spending = textOf(render(`#/block/${ids.b1}`, { ...data, txs: spendTxs }));
+  assert.match(spending, /1 in \/ 1 out/);
+  assert.match(spending, /P2MR/);
 });
 
 test('a transaction page shows status, inputs with their spend details and outputs', () => {
-  const page = render(`#/tx/${ids.demo}`);
+  const page = render(`#/tx/${ids.spend}`);
   const text = textOf(page);
   assert.match(text, /Confirmed in block 2/);
   assert.match(text, /1 confirmations at capture/);
   assert.match(text, /0\.00010000 BTC/);
-  assert.match(text, /demo leaf 0xc2 \(EXPERIMENTAL\), secp521r1 \(demo\), signature 132 B/);
+  assert.match(text, /Wayscript 0xc2, secp521r1 \(key type 0x02\), signature 132 B/);
   assert.match(text, /0 witness items/);
+  assert.match(text, /0xc0 \(undefined\)(?!,)/);
+  assert.equal(text.match(/, signature \d+ B/g).length, 3);
   assert.match(text, /P2MR \(witness v2\)/);
   assert.match(text, /op_return/);
   assert.match(text, /6a0568656c6c6f/);
@@ -182,7 +232,7 @@ test('start renders the location, follows hash changes and searches', () => {
     search: null,
     query: fakeNode('input'),
   });
-  const win = { location: { hash: `#/tx/${ids.demo}` }, listeners: {} };
+  const win = { location: { hash: `#/tx/${ids.spend}` }, listeners: {} };
   win.addEventListener = (type, listener) => (win.listeners[type] = listener);
   const started = start(doc, win);
   assert.equal(started.tip, 2);

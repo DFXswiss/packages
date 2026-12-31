@@ -1,4 +1,6 @@
-# waystone.info local explorer (EXPERIMENTAL, localhost only)
+# Waystone explorer
+
+The transaction overview groups inputs, outputs and fees without attributing individual coins. On an address the movement is the sum of matching outputs minus matching prevouts. Only loaded spends with a matching commitment reveal a rule. The native search resolves both block and transaction candidates and verifies address checksums before navigation.
 
 The explorer is one part of the waystone.info network site; [`../site`](../site/README.md) builds and runs it together
 with electrs, the block producer, the status service and the static pages (no public faucet).
@@ -15,33 +17,46 @@ No upstream source is vendored here. `../site/run-site.sh` clones the pinned tag
 - the backend's HTTP port bound to `127.0.0.1` (upstream listens on every interface);
 - the AGPL source notice in the footer (upstream, tag, commit, where the changes live) in place of the upstream's
   social links;
-- the signature column of the transaction list for Waystone v2 inputs (`frontend/src/app/shared/transaction.utils.ts`
-  `parseWaystoneV2Input`, used by `processInputSignatures`, and the `transactions-list` component). Upstream has no
-  case for a P2MR prevout (witness version 2, type `unknown` in esplora), so every such input showed the red open lock
-  "unsigned". An input is read as signed only when it spends `OP_2 OP_PUSHBYTES_32 <program>` and its witness is
-  exactly `[signature, leaf script, c3]` in lower-case hex: a 150-byte leaf script `4c93a7 … ac`, whose leaf hash
-  (version 0xc2, upstream `computeLeafHash`) is the program, and a 5973-byte signature whose SHRINCS part starts with
-  the stateless byte `ff` and which ends in SIGHASH_ALL `01`. It then shows one green key with the tooltip
-  `SIGHASH_ALL (Waystone v2: secp256k1 + P-521 + SHRINCS; not verified by the explorer)`: the explorer checks the
-  encoding and the commitment and verifies no signature (the node does). Like every SIGHASH_ALL signature it hides
-  the column in the default `interesting` mode; `?sigs=all` shows it. A P2MR input with no witness, or with that
-  witness and an empty signature, stays "unsigned"; any other witness of a P2MR input shows a grey question mark,
-  "unrecognized signature", and does not count as unsigned (`allInputsUnsigned`, which decides with the upstream rule
-  whether the default mode shows the column for a transaction whose every input is unsigned). Inputs of every other
-  type are read as upstream reads them.
+- the reading of P2MR inputs under the BIP drafts Waystone and Wayscript
+  (`frontend/src/app/shared/waystone/wayscript.ts` `parseP2mrInput`), used by the signature column of the transaction
+  list and by the panel "Waystone · P2MR" of a transaction and an address. Upstream has no case for a P2MR prevout
+  (witness version 2, type `unknown` in esplora), so every such input showed the red open lock "unsigned".
+
+What the explorer proves and what it only shows:
+
+- It strips the annex (last of two or more elements, first byte `0x50`), takes the whole first byte of the control
+  block as the leaf version (no parity bit) and the rest as the Merkle path (0 to 128 hashes), and proves that the
+  spent output commits to the leaf. Without that proof the input is an "unrecognized signature" and no rule is shown.
+- A leaf version other than `0xc2` is undefined: its script does not run and the spend succeeds.
+- Under `0xc2` it reads the scripts that check keys in a fixed order (`<key> CHECKSIG`, `CHECKSIGVERIFY` chains,
+  `CHECKSIGADD` thresholds, with time locks); any other script shows its leaf without a decoded rule.
+- Each key is one of the seven defined key types or an unknown one, whose non-empty signature always succeeds. The
+  signature of a defined key type is split by the fixed sizes into secp256k1 (64), secp521r1 (131) and SHRINCS (the
+  remainder: stateless with first byte `0xff`, else stateful with the depth that byte gives), followed by the hash type.
+  A size or hash type that no node accepts makes the input "unrecognized".
+- **It verifies no signature; the node does.** Every label says so.
+- Where a revealed path is satisfied by secp256k1 keys or unknown key types alone, the panel repeats the drafts'
+  recommendation that every spending path requires at least one secp521r1 or SHRINCS signature.
+
+In the signature column a signed input shows one key per signature with a tooltip such as `SIGHASH_ALL (Wayscript 0x43:
+secp256k1 + secp521r1 + SHRINCS stateless; not verified by the explorer)`. An input without a witness or with only empty
+signatures stays "unsigned"; undefined leaf versions, unknown key types and unrecognized witnesses show a grey question
+mark with the reason and do not count as unsigned (`allInputsUnsigned`). Like upstream, the default `interesting` mode
+hides the column when every signature is SIGHASH_ALL; `?sigs=all` shows it. Inputs of every other type are read as
+upstream reads them.
 
 `test/run.sh` checks the patch: it clones the pinned commit, applies the patch, bundles the patched
-`transaction.utils.ts` with the frontend's locked esbuild and `@noble/secp256k1`, and runs `test/*.test.mjs` on it with
-the public waystone.info transactions in `test/fixtures/` (single- and two-input Waystone v2 transfers, a P2WPKH grant)
-and the Waystone v2 known-answer file of the package (`src/__tests__/fixtures/waystone-v2-triple-kat.json`: its
-signed spends of one, two and eight inputs and its negative cases). Needs Node.js 22 or later, git and network access to GitHub and npm.
+`transaction.utils.ts` and `waystone/` with the frontend's locked esbuild and `@noble/secp256k1`, and runs
+`test/*.test.mjs` on it. The transactions come from `test/spends.mjs`, which builds them from the encoding rules of the
+drafts, independent of the patch: scripts, commitments, addresses and sizes are real, keys and signatures are filler
+bytes, because the explorer verifies none. The known-answer files of `../fixtures`, which the node of `../regtest-node`
+judges, are read as well: the explorer has to agree wherever the witness and the spent output alone decide. Needs Node.js 22 or later, git and network access to GitHub and npm.
 
 `test/render.sh` renders the patch: it builds the patched frontend as `../site/run-site.sh` does and runs
 `test/render.e2e.mjs` in Chromium (Playwright 1.65.1) at 390 and 1280 px, in the default mode and with `?sigs=all`,
-every API request answered from `test/fixtures`: the one- and two-input transfers, the grant, a malformed witness
-(control block `c2`), a two-input transaction whose first witness is malformed, an input without witness, the grant
-signed `SIGHASH_SINGLE | ANYONECANPAY` (shown in the default mode) and a coinbase input. It checks
-the icons and their tooltips per input, in the signature column and inline in the witness rows of the details view. Needs Node.js 26 (the pinned frontend's `.nvmrc`), the root `npm ci` of this
+every API request answered from `test/spends.mjs`. It checks the icons and their tooltips per input, in the signature
+column and inline in the witness rows of the details view, and the panel of the revealed leaves (Merkle path, control
+block, annex, key type, signature parts). Needs Node.js 26 (the pinned frontend's `.nvmrc`), the root `npm ci` of this
 repository, about 8 GiB of RAM and the system libraries of Chromium.
 
 Everything else is configuration:

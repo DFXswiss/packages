@@ -727,9 +727,9 @@ export type {
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
 
-// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
-// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
-// are re-exported from it so an app needs only this package.
+// The Waystone test network of the published BIP drafts, which are not active on Bitcoin (wallet-api switch
+// `waystoneRegtest`): the wallet glue. The rules live in `@dfx.swiss/waystone`; the constants below are re-exported from
+// it so an app needs only this package.
 export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
 export type {
   WaystoneCheck,
@@ -737,9 +737,7 @@ export type {
   WaystoneRegtestExperimentDeps,
   WaystoneRegtestReport,
 } from './waystone/regtest-experiment';
-export { runWaystoneOfflineDemo } from './waystone/offline-demo';
-export type { WaystoneDemoOptions } from './waystone/offline-demo';
-export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export { WAYSTONE_LIVE_MIN_AMOUNT_SATS, WAYSTONE_RULES_VERSION, WaystoneLiveWallet } from './waystone/live-wallet';
 export type {
   WaystoneLiveAccount,
   WaystoneLiveAddress,
@@ -754,28 +752,8 @@ export type {
   WaystoneLiveUtxo,
   WaystoneLiveWalletOptions,
 } from './waystone/live-wallet';
-// The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
-// from its seed; DEV only, switch `waystoneRegtest`).
-export {
-  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
-  WAYSTONE_SHARED_ENVS,
-  WAYSTONE_SHARED_KEY_TYPE,
-  WAYSTONE_SHARED_VERSION,
-  WaystoneSharedWallet,
-} from './waystone/shared-wallet';
-export type {
-  WaystoneSharedAddress,
-  WaystoneSharedApi,
-  WaystoneSharedConfirmer,
-  WaystoneSharedErrorCode,
-  WaystoneSharedKeyType,
-  WaystoneSharedPayment,
-  WaystoneSharedSendResult,
-  WaystoneSharedWalletOptions,
-} from './waystone/shared-wallet';
-// The wallet's stable Waystone identity of the DFX test network v2 on the shared DEV network: the one key type
-// secp256k1 + secp521r1 + SHRINCS (flag 0xa7), no other type and no fallback; it replaces `WaystoneSharedWallet` in the
-// app (DEV only, switch `waystoneRegtest`).
+// The wallet's stable Waystone identity on the shared DEV network, DFX test network v3: the one key type secp256k1 +
+// secp521r1 + SHRINCS (0x43), no other type and no fallback (DEV only, switch `waystoneRegtest`).
 export {
   WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_TRIPLE_ENVS,
@@ -795,17 +773,10 @@ export type {
   WaystoneTripleSendResult,
   WaystoneTripleWalletOptions,
 } from './waystone/triple-wallet';
-export { WAYSTONE_TRIPLE_KEY_TYPE } from '@dfx.swiss/waystone';
 export {
-  P2MR_SPEC,
-  WAYSTONE_DEMO_ASSUMPTIONS,
-  WAYSTONE_DEMO_KEY_TYPES,
   WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_SPECS,
+  WAYSTONE_TRIPLE_KEY_TYPE,
   WAYSTONE_UNSUPPORTED,
 } from '@dfx.swiss/waystone';
-export type {
-  WaystoneDemoKeyType,
-  WaystoneDemoReport,
-  WaystoneUnsupported,
-  WaystoneUnsupportedPart,
-} from '@dfx.swiss/waystone';
+export type { WaystoneUnsupported, WaystoneUnsupportedPart } from '@dfx.swiss/waystone';

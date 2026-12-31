@@ -3,7 +3,7 @@
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
 # whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
-# and its sync service, front-api and the app, every one at the branch of the experiment, every listener on 127.0.0.1,
+# and its sync service, front-api and the app, every one at the same branch, every listener on 127.0.0.1,
 # and drives it with Playwright in Chromium (waystone-live.spec.ts).
 #
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up      # build and start everything
@@ -26,7 +26,7 @@ PACKAGE="$(cd "${HERE}/../.." && pwd)"
 REPO="$(cd "${PACKAGE}/../.." && pwd)"
 STATE="${WAYSTONE_LIVE_DIR:-/var/lib/waystone-live}"
 EVIDENCE="${WAYSTONE_EVIDENCE_DIR:-${HOME}/waystone-live-evidence}"
-BRANCH="${WAYSTONE_LIVE_BRANCH:-feat/waystone-regtest-01a286a3}"
+BRANCH="${WAYSTONE_LIVE_BRANCH:-develop}"
 EXPLORER_STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
 SITE_STATE="${WAYSTONE_SITE_DIR:-/var/lib/waystone-site}"
 SITE_SCRIPT="${PACKAGE}/harness/site/run-site.sh"
@@ -103,6 +103,25 @@ bounded() {
   return "${rc}"
 }
 
+# The mark of a state directory this script created (as run-site.sh marks its own). `down` deletes the directory as root,
+# so a directory without it, for example a wrong WAYSTONE_LIVE_DIR, is never used, changed or deleted.
+MARKER=.created-by-run-live
+require_own_state() {
+  if [[ -e "${STATE}" && ! -f "${STATE}/${MARKER}" ]]; then
+    die "${STATE} was not created by this script (no ${MARKER} in it); nothing was stopped, changed or deleted"
+  fi
+}
+
+create_state() {
+  require_own_state
+  if [[ ! -e "${STATE}" ]]; then
+    mkdir -p "$(dirname "${STATE}")"
+    # Fails when something else created it meanwhile.
+    mkdir -m 0755 "${STATE}"
+    : >"${STATE}/${MARKER}"
+  fi
+}
+
 usage() {
   echo "usage: run-live.sh up [--services-only|--no-explorer]|contract|test|down|status|check|node stop|start|sync stop|start|switch on|off|vanilla on|off|site-smoke" >&2
   exit 2
@@ -174,6 +193,7 @@ preflight() {
   fi
   rust
   swap
+  create_state
   mkdir -p "${RUN}" "${LOGS}" "${SRC}"
 }
 
@@ -234,7 +254,7 @@ secrets() {
   source "${RUN}/env"
 }
 
-# The source of a repository at the branch of the experiment, or a copy of WAYSTONE_<NAME>_DIR (a local checkout).
+# The source of a repository at WAYSTONE_LIVE_BRANCH, or a copy of WAYSTONE_<NAME>_DIR (a local checkout).
 fetch_source() {
   local name="$1" repo="$2" override="$3" dir="${SRC}/$1"
   if [[ -n "${override}" ]]; then
@@ -360,9 +380,14 @@ site_smoke() {
 
 # `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
 # (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
-# the node controls and ../site/run-site.sh down work on it unchanged.
+# the node controls and ../site/run-site.sh down work on it unchanged. The site only touches a state directory that holds
+# its marker file, so this one gets the marker when it is created, and one without the marker is refused here as well.
+SITE_MARKER=.created-by-run-site
 bare_node_up() {
   local login="${STATE}/walletsync/.cookie"
+  if [[ -e "${EXPLORER_STATE}" && ! -f "${EXPLORER_STATE}/${SITE_MARKER}" ]]; then
+    die "${EXPLORER_STATE} was not created by this harness (no ${SITE_MARKER} in it); nothing was changed"
+  fi
   if [[ -x "${EXPLORER_STATE}/bin/bitcoin-cli" ]] && as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest \
     -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
     log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
@@ -376,6 +401,8 @@ bare_node_up() {
       "${tool}" -C OUTPUT -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT 2>/dev/null ||
         "${tool}" -I OUTPUT 1 -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT
     done
+    mkdir -p "${EXPLORER_STATE}"
+    : >"${EXPLORER_STATE}/${SITE_MARKER}"
     mkdir -p "${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"
     install -m 0755 "${CORE_BUILD_BIN}/bitcoind" "${CORE_BUILD_BIN}/bitcoin-cli" "${EXPLORER_STATE}/bin/"
     chown -R "${EXPLORER_USER}" "${EXPLORER_STATE}"
@@ -749,7 +776,13 @@ down() {
   log "live harness stopped; ${STATE} deleted (evidence kept in ${EVIDENCE})"
 }
 
+# Every command works in the state directory: a foreign one is refused before anything else.
 case "${1:-}" in
+  up | contract | site-smoke | test | down | status | check | node | sync | switch | vanilla) require_own_state ;;
+  *) usage ;;
+esac
+
+case "$1" in
   up) up "${2:-}" ;;
   contract) run_contract ;;
   site-smoke) site_smoke ;;
@@ -761,5 +794,4 @@ case "${1:-}" in
   sync) sync_control "${2:-}" ;;
   switch) switch_control "${2:-}" ;;
   vanilla) vanilla_control "${2:-}" ;;
-  *) usage ;;
 esac

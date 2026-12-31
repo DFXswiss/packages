@@ -1,6 +1,6 @@
 // EXPERIMENTAL Waystone live harness: the contract the live end-to-end spec drives, taken from the code of the branch
-// (wallet-api src/waystone/live/, app src/components/home/wallet/passkey-waystone-live.tsx). Every name the spec relies
-// on is here, so that a change of the app or of wallet-api is one change in this file (README.md, "Contract").
+// (wallet-api src/waystone/live/; the UI names are those of the app's former live section, README.md, "The spec"). Every
+// name the spec relies on is here, so that a change of the app or of wallet-api is one change in this file (README.md, "Contract").
 
 /** The fixed loopback addresses of the harness. Nothing listens on another interface. */
 export const PORTS = Object.freeze({
@@ -21,7 +21,7 @@ export const EXPLORER_ORIGIN = `http://127.0.0.1:${PORTS.explorer}`;
 /** wallet-api itself, for the checks that a caller without a session gets nothing there either. */
 export const WALLET_API_ORIGIN = `http://127.0.0.1:${PORTS.walletApi}`;
 
-/** wallet-api's live routes below front-api (DFXswiss/wallet-api#210, src/waystone/live/live.controller.ts). */
+/** wallet-api's live routes below front-api (DFXswiss/wallet-api, src/waystone/live/live.controller.ts). */
 export const LIVE_BASE = '/v1/wallet/waystone/regtest/live';
 export const ROUTES = Object.freeze({
   address: `${LIVE_BASE}/address`,
@@ -31,21 +31,20 @@ export const ROUTES = Object.freeze({
   account: `${LIVE_BASE}/account`,
 });
 
-/** The key types of the live wallet (wallet-api LIVE_KEY_TYPES, the demo leaf types of @dfx.swiss/waystone). */
-export const KEY_TYPES = Object.freeze(['secp521r1', 'secp256k1+secp521r1']);
+/** The one key type of the live wallet and the rules generation of its requests and of every answer. */
+export { KEY_TYPE, RULES_VERSION } from './account-shape.mjs';
 
-/** wallet-api's fee of every live payment (LIVE_FEE_SATS). */
-export const LIVE_FEE_SATS = 1000;
+/** wallet-api's highest fee of a live payment: eight inputs at 1 sat/vB of the signed size (one input costs 1670). */
+export const LIVE_MAX_FEE_SATS = 12_685;
 
 /**
- * The live section of /wallet/waystone (DFXswiss/app#2231), by `data-testid`. A payment row carries the paymentId of
+ * The live section of /wallet/waystone of DFXswiss/app, by `data-testid`. A payment row carries the paymentId of
  * its submit in `data-id` and its state in `data-status` (queued, confirmed, rejected); its status text reads
  * "Confirmed in block <height>". The balance reads "<sats> sats".
  */
 export const UI = Object.freeze({
   settingsEntry: 'Waystone experiment (regtest)',
   section: 'waystone-live',
-  keyType: (keyType) => `input[type="radio"][name="waystone-live-key-type"][value="${keyType}"]`,
   address: 'waystone-live-address',
   balance: 'waystone-live-balance',
   faucet: 'waystone-live-faucet',
@@ -73,8 +72,8 @@ export const EXPECT = Object.freeze({
   faucetLimit: { status: 429, code: 'WaystoneFaucetLimited' },
   switchOff: { status: 403, code: 'WalletFeatureDisabled' },
   notPatched: { status: 503, code: 'WaystoneNodeUnavailable' },
-  /** Core's ScriptErrorString for a bad Schnorr signature, inside block-script-verify-flag-failed (...). */
-  consensusReason: /script-verify-flag-failed \(Invalid Schnorr signature\)/,
+  /** wallet-api checks every witness itself and refuses a bad signature before it reaches the node. */
+  tampered: { status: 400, code: 'WaystoneWitnessInvalid' },
 });
 
 /** A P2MR address on regtest: witness version 2 (`z`), 32-byte program. */

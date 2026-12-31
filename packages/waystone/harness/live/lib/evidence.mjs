@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const LABEL =
-  'EXPERIMENTAL Waystone demo rules on an isolated regtest node; not Bitcoin consensus, not interoperable';
+  'EXPERIMENTAL: the published Waystone BIP drafts on an isolated regtest node; not active on Bitcoin, coins without value';
 
 /** A recorder that writes `file` after each change. `now` is injectable for the tests. */
 export function createEvidence(file, meta = {}, now = () => new Date().toISOString()) {

@@ -7,7 +7,15 @@ import { dirname, join } from 'node:path';
 import { BURN_ADDRESS, PORTS } from './network.mjs';
 import { brandExplorerIndex, renderSite } from './pages.mjs';
 import { createProducer, createProducerServer } from './producer.mjs';
-import { COINBASE_MATURITY, createQueue, writeFundRequest } from './queue.mjs';
+import { nextSubsidySats, requireNetworkNode } from './node-check.mjs';
+import {
+  COINBASE_MATURITY,
+  assertChainAddress,
+  bindProducerDir,
+  createQueue,
+  requireProducerDir,
+  writeFundRequest,
+} from './queue.mjs';
 import { createSubmitServer, newSubmitToken, readSubmitToken } from './submit.mjs';
 import { createRpc, newRpcLogin } from './rpc.mjs';
 import { createStatusServer } from './status.mjs';
@@ -66,6 +74,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
     }
     case 'producer': {
       const rpc = nodeRpc(env.PRODUCER_DIR, env);
+      bindProducerDir(env.PRODUCER_DIR);
       // The private submission queue only when its token file is configured (off in run-site.sh and the live harness).
       const tokenFile = env.WAYSTONE_SUBMIT_TOKEN_FILE;
       const token = tokenFile ? readSubmitToken(tokenFile) : null;
@@ -112,16 +121,25 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
       return 0;
     }
     case 'fund': {
-      // The operator's one-shot request: the producer's next tick mines exactly one coinbase to this address.
+      // The operator's one-shot request: the producer's next tick mines exactly one coinbase to this address. Refused
+      // when that coinbase would pay nothing (the subsidy is used up) or when the directory or the node is not one of
+      // this network.
+      let sats;
       try {
+        assertChainAddress(rest[0]);
+        requireProducerDir(env.PRODUCER_DIR);
+        const rpc = nodeRpc(env.PRODUCER_DIR, env);
+        const { blocks } = await requireNetworkNode(rpc);
+        sats = await nextSubsidySats(rpc, rest[0]);
+        if (sats === 0) throw new Error(`the coinbase of block ${blocks + 1} pays 0 sats (no subsidy left)`);
         writeFundRequest(env.PRODUCER_DIR, rest[0]);
       } catch (error) {
         io.error(`fund: ${error.message}`);
         return 1;
       }
       io.log(
-        `funding request for ${rest[0]}: the next producer block pays its coinbase there; spendable after ` +
-          `${COINBASE_MATURITY} confirmations (about ${Math.ceil((COINBASE_MATURITY * blockIntervalS(env)) / 60)} min ` +
+        `funding request for ${rest[0]}: the next producer block pays its coinbase of ${sats} sats there; ` +
+          `spendable after ${COINBASE_MATURITY} confirmations (about ${Math.ceil((COINBASE_MATURITY * blockIntervalS(env)) / 60)} min ` +
           `at ${blockIntervalS(env)} s per block); see ${join(env.PRODUCER_DIR, 'fund-last.json')}`,
       );
       return 0;
@@ -140,7 +158,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
         blockIntervalS: blockIntervalS(env),
         corePatchSha256: env.CORE_PATCH_SHA256,
         brandingPatchSha256: env.BRANDING_PATCH_SHA256,
-        sourceRef: env.WAYSTONE_SOURCE_REF || 'feat/waystone-regtest-01a286a3',
+        sourceRef: env.WAYSTONE_SOURCE_REF || 'develop',
       });
       for (const [path, content] of Object.entries(files)) {
         mkdirSync(dirname(join(rest[0], path)), { recursive: true });

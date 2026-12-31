@@ -24,11 +24,12 @@ import {
   EXPECT,
   EXPLORER_ORIGIN,
   heightOfStatus,
-  KEY_TYPES,
+  KEY_TYPE,
   LIVE_BASE,
-  LIVE_FEE_SATS,
+  LIVE_MAX_FEE_SATS,
   P2MR_REGTEST_ADDRESS,
   ROUTES,
+  RULES_VERSION,
   satsOfBalance,
   TXID,
   UI,
@@ -39,7 +40,6 @@ import { tamperSubmitBody } from './lib/tamper.mjs';
 
 const CONTROL = process.env.WAYSTONE_LIVE_CONTROL ?? '';
 const EVIDENCE_DIR = process.env.WAYSTONE_EVIDENCE_DIR ?? '';
-const KEY_TYPE = process.env.WAYSTONE_LIVE_KEY_TYPE ?? 'secp521r1';
 const NO_EXPLORER = process.env.WAYSTONE_LIVE_NO_EXPLORER === '1';
 const AMOUNT_SATS = Number(process.env.WAYSTONE_LIVE_AMOUNT_SATS ?? '100000');
 // @dfx.swiss/waystone as built by run-live.sh (dist), for the tampered signature only.
@@ -47,7 +47,6 @@ const AMOUNT_SATS = Number(process.env.WAYSTONE_LIVE_AMOUNT_SATS ?? '100000');
 const waystone = require(process.env.WAYSTONE_DIST ?? '@dfx.swiss/waystone');
 
 if (!CONTROL || !EVIDENCE_DIR) throw new Error('run this spec through run-live.sh test (WAYSTONE_LIVE_CONTROL)');
-if (!KEY_TYPES.includes(KEY_TYPE)) throw new Error(`unknown key type ${KEY_TYPE}`);
 
 const evidence = createEvidence(join(EVIDENCE_DIR, 'live.json'), {
   keyType: KEY_TYPE,
@@ -137,12 +136,11 @@ async function newWallet(page: Page, name: string): Promise<void> {
   await registerWallet(page, name);
 }
 
-/** Opens the live section of /wallet/waystone through Settings, chooses the key type and returns the address. */
+/** Opens the live section of /wallet/waystone through Settings and returns the address. */
 async function openLiveWallet(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: UI.settingsEntry }).click();
   await expect(section(page)).toBeVisible({ timeout: 60_000 });
-  await section(page).locator(UI.keyType(KEY_TYPE)).check();
   await expect(part(page, UI.address)).toHaveText(P2MR_REGTEST_ADDRESS, { timeout: 120_000 });
   return ((await part(page, UI.address).textContent()) ?? '').trim();
 }
@@ -262,7 +260,7 @@ test('two passkey wallets, the live section, P2MR receive addresses, the faucet 
     await part(a, UI.faucet).click();
     const request = section(a).getByTestId(UI.faucetRequest).first();
     await expect(request).toHaveAttribute('data-status', 'paid', { timeout: 180_000 });
-    await expect.poll(() => balance(a), { timeout: 120_000 }).toBeGreaterThan(AMOUNT_SATS + LIVE_FEE_SATS);
+    await expect.poll(() => balance(a), { timeout: 120_000 }).toBeGreaterThan(AMOUNT_SATS + LIVE_MAX_FEE_SATS);
     facts.faucet = {
       txid: (await request.getByTestId(`${UI.faucetRequest}-txid`).textContent())?.trim(),
       blockHash: (await request.getByTestId(`${UI.faucetRequest}-block-hash`).textContent())?.trim(),
@@ -272,7 +270,7 @@ test('two passkey wallets, the live section, P2MR receive addresses, the faucet 
   });
 });
 
-test('tampered signature: the patched node rejects the block by consensus', async () => {
+test('tampered signature: wallet-api refuses the payment before the node', async () => {
   await evidenceCase('tampered-signature', async (facts) => {
     await a.route(
       `**${ROUTES.submit}`,
@@ -284,18 +282,10 @@ test('tampered signature: the patched node rejects the block by consensus', asyn
       { times: 1 },
     );
     const submitted = await send(secondAddress);
-    Object.assign(facts, {
-      submitStatus: submitted.status,
-      paymentId: submitted.body.paymentId,
-      txid: submitted.body.txid,
-    });
-    expect(submitted.status).toBe(200);
-    const row = await waitPayment(submitted.body.paymentId, 'rejected', 180_000);
-    const reason = ((await row.getByTestId(UI.paymentReason).textContent()) ?? '').trim();
-    facts.status = 'rejected';
-    facts.reason = reason;
-    expect(reason).toMatch(EXPECT.consensusReason);
-    facts.screenshot = await shot('03-tampered-rejected');
+    Object.assign(facts, { status: submitted.status, code: submitted.body.code });
+    expect(submitted.status).toBe(EXPECT.tampered.status);
+    expect(submitted.body.code).toBe(EXPECT.tampered.code);
+    facts.screenshot = await shot('03-tampered-refused');
   });
 });
 
@@ -404,7 +394,11 @@ test('double spend: a second payment over the coins of a prepared one is refused
       const account = await api(ROUTES.account, undefined, 'GET');
       const total = Number(account.body.balanceSats);
       facts.balanceSats = total;
-      second = await api(ROUTES.prepare, { destination: ownAddress, amountSats: total - LIVE_FEE_SATS });
+      second = await api(ROUTES.prepare, {
+        rulesVersion: RULES_VERSION,
+        destination: ownAddress,
+        amountSats: total - LIVE_MAX_FEE_SATS,
+      });
     } finally {
       release();
     }

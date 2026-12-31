@@ -1,59 +1,1600 @@
-diff -ruN -x build pristine/bitcoin-31.3/CMakeLists.txt patched/bitcoin-31.3/CMakeLists.txt
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
-@@ -619,6 +619,15 @@
- add_subdirectory(test)
- add_subdirectory(doc)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ad18115bbc5f50b67592e3820a6cbc7c2524d38e..523560dc82f9cc238e5d732d6f6d0b144c290079 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -53,6 +53,7 @@ target_link_libraries(bitcoin_clientversion
+ add_dependencies(bitcoin_clientversion generate_build_info)
  
-+# EXPERIMENTAL Waystone demo (regtest harness build only): OpenSSL provides secp521r1 and SHAKE256.
-+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
-+link_libraries(OpenSSL::Crypto)
-+# EXPERIMENTAL Waystone v2 (regtest harness build only): SHRINCS (draft BIP 363 0.2.0), the unchanged shrincs-c
-+# sources that @dfx.swiss/waystone compiles to WebAssembly (21Fruits/shrincs-c@34992dc, MIT).
-+enable_language(C)
-+add_library(waystone_shrincs STATIC src/crypto/shrincs/shrincs.c src/crypto/shrincs/sha256.c)
-+set_target_properties(waystone_shrincs PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
-+link_libraries(waystone_shrincs)
- add_subdirectory(src)
+ add_subdirectory(crypto)
++add_subdirectory(waystone)
+ add_subdirectory(util)
+ if(ENABLE_IPC)
+   add_subdirectory(ipc)
+@@ -76,6 +77,7 @@ target_link_libraries(bitcoin_consensus
+     core_interface
+     bitcoin_crypto
+     secp256k1
++    waystone_crypto
+ )
  
- include(Maintenance)
-diff -ruN -x build pristine/bitcoin-31.3/src/chainparams.cpp patched/bitcoin-31.3/src/chainparams.cpp
+ if(WITH_ZMQ)
+diff --git a/src/chainparams.cpp b/src/chainparams.cpp
+index 32c3bff734820bd24bde2b3fa640b99e22328fe9..cc668ccf82d28faf721912f3541b9e0140f5e983 100644
 --- a/src/chainparams.cpp
 +++ b/src/chainparams.cpp
-@@ -45,6 +45,7 @@
+@@ -13,6 +13,7 @@
+ #include <tinyformat.h>
+ #include <util/chaintype.h>
+ #include <util/strencodings.h>
++#include <waystone/rules.h>
+ #include <util/string.h>
+ 
+ #include <cassert>
+@@ -45,6 +46,7 @@ void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& opti
  {
      if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
      if (HasTestOption(args, "bip94")) options.enforce_bip94 = true;
-+    if (auto value = args.GetBoolArg("-waystoneexperimental")) options.waystone_experimental = *value;
++    if (args.GetBoolArg("-waystoneexperimental", false)) options.waystone_rules_version = waystone::RULES_VERSION;
  
      for (const std::string& arg : args.GetArgs("-testactivationheight")) {
          const auto found{arg.find('@')};
-diff -ruN -x build pristine/bitcoin-31.3/src/chainparamsbase.cpp patched/bitcoin-31.3/src/chainparamsbase.cpp
+diff --git a/src/chainparamsbase.cpp b/src/chainparamsbase.cpp
+index d816d1af91c35437fd7b47f46b27983c0e553fb7..eae2e38cee5b5ca15aa6b7bb81c27cac0dcd75db 100644
 --- a/src/chainparamsbase.cpp
 +++ b/src/chainparamsbase.cpp
-@@ -17,6 +17,7 @@
+@@ -17,6 +17,7 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
      argsman.AddArg("-regtest", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
                   "This is intended for regression testing tools and app development. Equivalent to -chain=regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-testactivationheight=name@height.", "Set the activation height of 'name' (segwit, bip34, dersig, cltv, csv). (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
-+    argsman.AddArg("-waystoneexperimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: enforce the DFX Waystone rules for witness v2 (BIP 360 P2MR; leaf 0xc2 with the demo keys 0xa1/0xa3 and the DFX test network v2 key 0xa7, secp256k1 + secp521r1 + SHRINCS). (regtest-only, default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-waystoneexperimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: run the chain of the DFX test network v3, which enforces the BIP drafts for Waystone (P2MR, witness v2), Wayscript (leaf version 0xc2), Schnorr signatures for secp521r1 and SHRINCS (BIP 363). Its coins have no value. Needs a data directory of its own. (regtest-only, default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
      argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
-diff -ruN -x build pristine/bitcoin-31.3/src/consensus/params.h patched/bitcoin-31.3/src/consensus/params.h
+diff --git a/src/common/init.cpp b/src/common/init.cpp
+index 7a1d664c659012fac3eb2b8381248826e084a08e..a248b955b4365d7a17c002ce5001d0c0feeed4c6 100644
+--- a/src/common/init.cpp
++++ b/src/common/init.cpp
+@@ -7,14 +7,69 @@
+ #include <common/init.h>
+ #include <logging.h>
+ #include <tinyformat.h>
++#include <util/chaintype.h>
+ #include <util/fs.h>
++#include <util/string.h>
+ #include <util/translation.h>
+ 
+ #include <algorithm>
+ #include <exception>
++#include <fstream>
+ #include <optional>
++#include <string>
++#include <vector>
++
++using util::ToString;
+ 
+ namespace common {
++namespace {
++/** Marks a directory with chain data of the Waystone rules; holds waystone::RULES_VERSION. */
++constexpr const char* WAYSTONE_MARKER{"waystone_rules_version"};
++
++/**
++ * EXPERIMENTAL Waystone rules: chain data of another chain, or of another generation of the rules, is neither read nor
++ * changed. Runs before this start writes anything to a directory that exists. Returns the reason for a refusal.
++ */
++std::optional<std::string> CheckWaystoneDirectories(const ArgsManager& args, const fs::path& net_path)
++{
++    if (args.GetChainType() != ChainType::REGTEST) return std::nullopt;
++    const int rules_version{Params().GetConsensus().waystone_rules_version};
++    std::vector<fs::path> dirs{net_path};
++    if (args.IsArgSet("-blocksdir")) {
++        const fs::path blocks_path{args.GetBlocksDirPath()};
++        if (blocks_path.empty()) return std::nullopt; // reported by AppInitBasicSetup and AppInitParameterInteraction
++        dirs.push_back(blocks_path.parent_path());
++    }
++    for (const fs::path& dir : dirs) {
++        const fs::path marker{dir / WAYSTONE_MARKER};
++        if (fs::exists(marker)) {
++            std::string content;
++            std::ifstream{marker.std_path()} >> content;
++            if (rules_version != 0 && content == ToString(rules_version)) continue;
++            return strprintf("Directory %s holds a chain of version '%s' of the experimental Waystone rules, but this node was started %s. Nothing was changed. Use another -datadir.",
++                             fs::quoted(fs::PathToString(dir)), content,
++                             rules_version ? strprintf("with version %d", rules_version) : "without -waystoneexperimental");
++        }
++        if (rules_version == 0) continue;
++        const fs::path blocks{dir / "blocks"};
++        if (fs::exists(dir / "chainstate") || (fs::exists(blocks) && !fs::is_empty(blocks))) {
++            return strprintf("Directory %s holds a chain without version %d of the experimental Waystone rules. Nothing was changed. Start -waystoneexperimental with a new, empty -datadir.",
++                             fs::quoted(fs::PathToString(dir)), rules_version);
++        }
++    }
++    if (rules_version != 0) {
++        for (const fs::path& dir : dirs) {
++            const fs::path marker{dir / WAYSTONE_MARKER};
++            if (fs::exists(marker)) continue;
++            std::ofstream file{marker.std_path()};
++            file << rules_version << std::endl;
++            if (!file) return strprintf("Cannot write %s.", fs::quoted(fs::PathToString(marker)));
++        }
++    }
++    return std::nullopt;
++}
++} // namespace
++
+ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn)
+ {
+     try {
+@@ -95,6 +150,8 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
+             }
+         }
+ 
++        if (const auto error{CheckWaystoneDirectories(args, net_path)}) return ConfigError{ConfigStatus::FAILED, Untranslated(*error)};
++
+         // Create settings.json if -nosettings was not specified.
+         if (args.GetSettingsPath()) {
+             std::vector<std::string> details;
+diff --git a/src/consensus/params.h b/src/consensus/params.h
+index 93ee071fdc16adc70e020bd6dafaadf4988174ec..04a7d073a89fdf0c756867c98b921ec6b5b7c694 100644
 --- a/src/consensus/params.h
 +++ b/src/consensus/params.h
-@@ -83,6 +83,8 @@
+@@ -83,6 +83,8 @@ struct BIP9Deployment {
   */
  struct Params {
      uint256 hashGenesisBlock;
-+    /** EXPERIMENTAL, regtest only: enforce the DFX Waystone demo rules (SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL). */
-+    bool waystone_experimental{false};
++    /** EXPERIMENTAL, regtest only: generation of the enforced Waystone draft rules (waystone::RULES_VERSION), or 0. */
++    int waystone_rules_version{0};
      int nSubsidyHalvingInterval;
      /**
       * Hashes of blocks that
-diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/LICENSE patched/bitcoin-31.3/src/crypto/shrincs/LICENSE
---- a/src/crypto/shrincs/LICENSE
-+++ b/src/crypto/shrincs/LICENSE
+diff --git a/src/kernel/chainparams.cpp b/src/kernel/chainparams.cpp
+index b5aa24c329fcd7212da45526e955bebd1b2e1ce9..ddb2caff4acc3e8d53e3bcdf5919fcab1426af37 100644
+--- a/src/kernel/chainparams.cpp
++++ b/src/kernel/chainparams.cpp
+@@ -665,6 +665,22 @@ public:
+             },
+         };
+ 
++        if (opts.waystone_rules_version != 0) {
++            // EXPERIMENTAL, NOT BITCOIN CONSENSUS: the chain of the DFX test network v3. Its own genesis block and message
++            // start keep it apart from every other regtest chain.
++            consensus.waystone_rules_version = opts.waystone_rules_version;
++            consensus.nSubsidyHalvingInterval = 210000;
++            pchMessageStart[0] = 0xd7;
++            pchMessageStart[1] = 0xc1;
++            pchMessageStart[2] = 0xd9;
++            pchMessageStart[3] = 0xb3;
++            genesis = CreateGenesisBlock(1798675200, 1, 0x207fffff, 1, 50 * COIN);
++            consensus.hashGenesisBlock = genesis.GetHash();
++            assert(consensus.hashGenesisBlock == uint256{"4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a"});
++            assert(genesis.hashMerkleRoot == uint256{"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"});
++            m_assumeutxo_data.clear();
++        }
++
+         chainTxData = ChainTxData{
+             .nTime = 0,
+             .tx_count = 0,
+diff --git a/src/kernel/chainparams.h b/src/kernel/chainparams.h
+index f7209bee1b068ac9956e41f19cbd1d14da57086e..1a5d09d36db8f76605236f6747b5d7ab3bc591eb 100644
+--- a/src/kernel/chainparams.h
++++ b/src/kernel/chainparams.h
+@@ -152,6 +152,7 @@ public:
+         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
+         bool fastprune{false};
+         bool enforce_bip94{false};
++        int waystone_rules_version{0};
+     };
+ 
+     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
+diff --git a/src/rpc/blockchain.cpp b/src/rpc/blockchain.cpp
+index c631a93674aa296f74871ff7c3db3b1aa12ea741..e80dda84e7e51292967fd7089502d32dacefcc44 100644
+--- a/src/rpc/blockchain.cpp
++++ b/src/rpc/blockchain.cpp
+@@ -53,6 +53,7 @@
+ #include <validation.h>
+ #include <validationinterface.h>
+ #include <versionbits.h>
++#include <waystone/rules.h>
+ 
+ #include <cstdint>
+ 
+@@ -1387,6 +1388,14 @@ RPCHelpMan getblockchaininfo()
+                 {RPCResult::Type::BOOL, "automatic_pruning", /*optional=*/true, "whether automatic pruning is enabled (only present if pruning is enabled)"},
+                 {RPCResult::Type::NUM, "prune_target_size", /*optional=*/true, "the target size used by pruning (only present if automatic pruning is enabled)"},
+                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "the block challenge (aka. block script), in hexadecimal (only present if the current network is a signet)"},
++                {RPCResult::Type::NUM, "waystone_rules_version", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: version of the Waystone draft rules this node enforces; 0 unless it runs regtest with -waystoneexperimental=1"},
++                {RPCResult::Type::OBJ, "waystone_drafts", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: the commits of the drafts that -waystoneexperimental implements",
++                {
++                    {RPCResult::Type::STR_HEX, "waystone", "Waystone (P2MR), BitcoinWaystone/bips"},
++                    {RPCResult::Type::STR_HEX, "wayscript", "Wayscript, BitcoinWaystone/bips"},
++                    {RPCResult::Type::STR_HEX, "secp521r1_schnorr", "Schnorr signatures for secp521r1, BitcoinWaystone/bips"},
++                    {RPCResult::Type::STR_HEX, "shrincs", "SHRINCS (BIP 363), bitcoin/bips"},
++                }},
+                 (IsDeprecatedRPCEnabled("warnings") ?
+                     RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
+                     RPCResult{RPCResult::Type::ARR, "warnings", "any network and blockchain warnings (run with `-deprecatedrpc=warnings` to return the latest warning as a single string)",
+@@ -1438,6 +1447,10 @@ RPCHelpMan getblockchaininfo()
+             chainman.GetParams().GetConsensus().signet_challenge;
+         obj.pushKV("signet_challenge", HexStr(signet_challenge));
+     }
++    obj.pushKV("waystone_rules_version", chainman.GetConsensus().waystone_rules_version);
++    UniValue waystone_drafts(UniValue::VOBJ);
++    for (const auto& draft : waystone::DRAFTS) waystone_drafts.pushKV(draft.name, draft.commit);
++    obj.pushKV("waystone_drafts", std::move(waystone_drafts));
+ 
+     NodeContext& node = EnsureAnyNodeContext(request.context);
+     obj.pushKV("warnings", node::GetWarningsForRpc(*CHECK_NONFATAL(node.warnings), IsDeprecatedRPCEnabled("warnings")));
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 443714ceedaf6b0cc695316882080f79fb50316e..0d62a6927592387dc3dc1acb5e9cc35f5e4b1e9b 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -12,6 +12,9 @@
+ #include <script/script.h>
+ #include <tinyformat.h>
+ #include <uint256.h>
++#include <waystone/rules.h>
++#include <waystone/schnorr_secp521r1.h>
++#include <waystone/shrincs_verify.h>
+ 
+ typedef std::vector<unsigned char> valtype;
+ 
+@@ -384,6 +387,87 @@ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, Scr
+     return true;
+ }
+ 
++/** Whether the rules of BIP 342 for opcodes apply. EXPERIMENTAL Wayscript is Tapscript with changes. */
++static bool IsTapscriptBased(SigVersion sigversion)
++{
++    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::WAYSCRIPT;
++}
++
++/** EXPERIMENTAL: steps 1 to 4 of "Signature opcodes" in the Wayscript draft, in their order. */
++static bool EvalChecksigWayscript(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror, bool& success)
++{
++    if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
++    // An empty signature is a failed check for every key type, also with key data of a wrong length.
++    success = !sig.empty();
++    const auto key_type{waystone::GetKeyType(pubkey[0])};
++    if (!key_type) {
++        if ((flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) != 0) {
++            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
++        }
++        return true; // An unknown key type costs nothing, and every signature that is not empty passes.
++    }
++    if (!success) return true;
++
++    int64_t cost{key_type->fixed_cost};
++    // What remains for the SHRINCS component after the hash type and the other components. This can be negative for a
++    // signature that is too short, which fails below whatever the budget is.
++    if (key_type->has_shrincs) cost += int64_t(sig.size()) - 1 - int64_t(key_type->fixed_sig_size);
++    assert(execdata.m_validation_weight_left_init);
++    execdata.m_validation_weight_left -= cost;
++    if (execdata.m_validation_weight_left < 0) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
++
++    if (pubkey.size() - 1 != key_type->key_data_size) return set_error(serror, SCRIPT_ERR_WAYSCRIPT_KEY_SIZE);
++    return checker.CheckWayscriptSignature(sig, pubkey, execdata, serror);
++}
++
++/**
++ * EXPERIMENTAL Wayscript: whether an opcode that is about to be executed reads or copies a large element (more than 520
++ * bytes, which only the initial stack can hold). OP_PICK also checks the element it copies. With fewer elements than the
++ * opcode needs this is false, and the opcode itself fails.
++ */
++static bool TouchesLargeElement(opcodetype opcode, const std::vector<valtype>& stack)
++{
++    // Whether one of the elements first..last, counted from 1 at the top, is large, in a stack of at least `needed`.
++    const auto large{[&](size_t needed, size_t first, size_t last) {
++        if (stack.size() < needed) return false;
++        for (size_t i{first}; i <= last; ++i) {
++            if (stack[stack.size() - i].size() > MAX_SCRIPT_ELEMENT_SIZE) return true;
++        }
++        return false;
++    }};
++    switch (opcode) {
++    // Reads its result from the length alone, or consumes a signature.
++    case OP_SIZE: case OP_CHECKSIG: case OP_CHECKSIGVERIFY: case OP_CHECKSIGADD:
++    // Only move or remove elements.
++    case OP_DROP: case OP_2DROP: case OP_NIP: case OP_SWAP: case OP_2SWAP: case OP_ROT: case OP_2ROT:
++    case OP_TOALTSTACK: case OP_FROMALTSTACK: case OP_DEPTH:
++        return false;
++    case OP_TUCK: case OP_PICK: case OP_ROLL:
++        return large(2, 1, 1);
++    case OP_OVER:
++        return large(2, 2, 2);
++    case OP_2OVER:
++        return large(4, 3, 4);
++    // One operand.
++    case OP_IF: case OP_NOTIF: case OP_VERIFY: case OP_IFDUP: case OP_DUP:
++    case OP_1ADD: case OP_1SUB: case OP_NEGATE: case OP_ABS: case OP_NOT: case OP_0NOTEQUAL:
++    case OP_RIPEMD160: case OP_SHA1: case OP_SHA256: case OP_HASH160: case OP_HASH256:
++    case OP_CHECKLOCKTIMEVERIFY: case OP_CHECKSEQUENCEVERIFY:
++        return large(1, 1, 1);
++    // Two operands.
++    case OP_2DUP: case OP_EQUAL: case OP_EQUALVERIFY:
++    case OP_ADD: case OP_SUB: case OP_BOOLAND: case OP_BOOLOR: case OP_NUMEQUAL: case OP_NUMEQUALVERIFY: case OP_NUMNOTEQUAL:
++    case OP_LESSTHAN: case OP_GREATERTHAN: case OP_LESSTHANOREQUAL: case OP_GREATERTHANOREQUAL: case OP_MIN: case OP_MAX:
++        return large(2, 1, 2);
++    // Three operands.
++    case OP_3DUP: case OP_WITHIN:
++        return large(3, 1, 3);
++    // No operand, or an opcode that fails in every BIP 342 script it is executed in.
++    default:
++        return false;
++    }
++}
++
+ /** Helper for OP_CHECKSIG, OP_CHECKSIGVERIFY, and (in Tapscript) OP_CHECKSIGADD.
+  *
+  * A return value of false means the script fails entirely. When true is returned, the
+@@ -397,6 +481,8 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+         return EvalChecksigPreTapscript(sig, pubkey, pbegincodehash, pend, flags, checker, sigversion, serror, success);
+     case SigVersion::TAPSCRIPT:
+         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
++    case SigVersion::WAYSCRIPT:
++        return EvalChecksigWayscript(sig, pubkey, execdata, flags, checker, serror, success);
+     case SigVersion::TAPROOT:
+         // Key path spending in Taproot has no script, so this is unreachable.
+         break;
+@@ -415,7 +501,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+     static const valtype vchTrue(1, 1);
+ 
+     // sigversion cannot be TAPROOT here, as it admits no script execution.
+-    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || sigversion == SigVersion::TAPSCRIPT);
++    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || IsTapscriptBased(sigversion));
+ 
+     CScript::const_iterator pc = script.begin();
+     CScript::const_iterator pend = script.end();
+@@ -480,6 +566,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                     return set_error(serror, SCRIPT_ERR_MINIMALDATA);
+                 }
+                 stack.push_back(vchPushValue);
++            } else if (sigversion == SigVersion::WAYSCRIPT && fExec && TouchesLargeElement(opcode, stack)) {
++                return set_error(serror, SCRIPT_ERR_WAYSCRIPT_LARGE_ELEMENT);
+             } else if (fExec || (OP_IF <= opcode && opcode <= OP_ENDIF))
+             switch (opcode)
+             {
+@@ -611,7 +699,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                             return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                         valtype& vch = stacktop(-1);
+                         // Tapscript requires minimal IF/NOTIF inputs as a consensus rule.
+-                        if (sigversion == SigVersion::TAPSCRIPT) {
++                        if (IsTapscriptBased(sigversion)) {
+                             // The input argument to the OP_IF and OP_NOTIF opcodes must be either
+                             // exactly 0 (the empty vector) or exactly 1 (the one-byte vector with value 1).
+                             if (vch.size() > 1 || (vch.size() == 1 && vch[0] != 1)) {
+@@ -678,7 +766,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 {
+                     if (stack.size() < 1)
+                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+-                    altstack.push_back(stacktop(-1));
++                    altstack.push_back(std::move(stacktop(-1)));
+                     popstack(stack);
+                 }
+                 break;
+@@ -687,7 +775,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 {
+                     if (altstack.size() < 1)
+                         return set_error(serror, SCRIPT_ERR_INVALID_ALTSTACK_OPERATION);
+-                    stack.push_back(altstacktop(-1));
++                    stack.push_back(std::move(altstacktop(-1)));
+                     popstack(altstack);
+                 }
+                 break;
+@@ -745,11 +833,11 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                     // (x1 x2 x3 x4 x5 x6 -- x3 x4 x5 x6 x1 x2)
+                     if (stack.size() < 6)
+                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+-                    valtype vch1 = stacktop(-6);
+-                    valtype vch2 = stacktop(-5);
++                    valtype vch1 = std::move(stacktop(-6));
++                    valtype vch2 = std::move(stacktop(-5));
+                     stack.erase(stack.end()-6, stack.end()-4);
+-                    stack.push_back(vch1);
+-                    stack.push_back(vch2);
++                    stack.push_back(std::move(vch1));
++                    stack.push_back(std::move(vch2));
+                 }
+                 break;
+ 
+@@ -831,10 +919,12 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                     popstack(stack);
+                     if (n < 0 || n >= (int)stack.size())
+                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+-                    valtype vch = stacktop(-n-1);
++                    if (opcode == OP_PICK && sigversion == SigVersion::WAYSCRIPT && stacktop(-n-1).size() > MAX_SCRIPT_ELEMENT_SIZE)
++                        return set_error(serror, SCRIPT_ERR_WAYSCRIPT_LARGE_ELEMENT);
++                    valtype vch = opcode == OP_ROLL ? std::move(stacktop(-n-1)) : stacktop(-n-1);
+                     if (opcode == OP_ROLL)
+                         stack.erase(stack.end()-n-1);
+-                    stack.push_back(vch);
++                    stack.push_back(std::move(vch));
+                 }
+                 break;
+ 
+@@ -1105,7 +1195,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 case OP_CHECKMULTISIG:
+                 case OP_CHECKMULTISIGVERIFY:
+                 {
+-                    if (sigversion == SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
++                    if (IsTapscriptBased(sigversion)) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
+ 
+                     // ([sig ...] num_of_signatures [pubkey ...] num_of_pubkeys -- bool)
+ 
+@@ -1396,6 +1486,31 @@ uint256 GetSpentScriptsSHA256(const std::vector<CTxOut>& outputs_spent)
+     return ss.GetSHA256();
+ }
+ 
++/** EXPERIMENTAL Waystone: whether a scriptPubKey is a P2MR output, OP_2 and a push of 32 bytes. */
++bool IsPayToMerkleRoot(const CScript& script)
++{
++    return script.size() == 2 + waystone::P2MR_PROGRAM_SIZE && script[0] == OP_2 && script[1] == waystone::P2MR_PROGRAM_SIZE;
++}
++
++/** EXPERIMENTAL Waystone: whether the witness of an input that spends a P2MR output has an annex, its last element. */
++bool HasP2MRAnnex(std::span<const valtype> stack)
++{
++    return stack.size() >= 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG;
++}
++
++/** EXPERIMENTAL Wayscript: sha_annexes. An input of another output type, or without an annex, counts as an empty string. */
++template <class T>
++uint256 GetP2MRAnnexesSHA256(const T& txTo, const std::vector<CTxOut>& outputs_spent)
++{
++    static const valtype NO_ANNEX;
++    HashWriter ss{};
++    for (size_t i = 0; i < txTo.vin.size(); ++i) {
++        const auto& stack{txTo.vin[i].scriptWitness.stack};
++        ss << (IsPayToMerkleRoot(outputs_spent[i].scriptPubKey) && HasP2MRAnnex(stack) ? stack.back() : NO_ANNEX);
++    }
++    return ss.GetSHA256();
++}
++
+ 
+ } // namespace
+ 
+@@ -1415,6 +1530,8 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+     bool uses_bip341_taproot = force;
+     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
+         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
++            // EXPERIMENTAL Wayscript hashes the same data over all inputs and outputs as BIP 341.
++            if (m_spent_outputs_ready && IsPayToMerkleRoot(m_spent_outputs[inpos].scriptPubKey)) uses_bip341_taproot = true;
+             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
+                 m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
+                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
+@@ -1447,6 +1564,7 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+     if (uses_bip341_taproot && m_spent_outputs_ready) {
+         m_spent_amounts_single_hash = GetSpentAmountsSHA256(m_spent_outputs);
+         m_spent_scripts_single_hash = GetSpentScriptsSHA256(m_spent_outputs);
++        m_p2mr_annexes_single_hash = GetP2MRAnnexesSHA256(txTo, m_spent_outputs);
+         m_bip341_taproot_ready = true;
+     }
+ }
+@@ -1467,6 +1585,10 @@ const HashWriter HASHER_TAPSIGHASH{TaggedHash("TapSighash")};
+ const HashWriter HASHER_TAPLEAF{TaggedHash("TapLeaf")};
+ const HashWriter HASHER_TAPBRANCH{TaggedHash("TapBranch")};
+ 
++// EXPERIMENTAL Wayscript
++static const HashWriter HASHER_TAPLEAFPATH{TaggedHash("TapLeafPath")};
++static const HashWriter HASHER_TAPCOMBINE{TaggedHash("TapCombine")};
++
+ static bool HandleMissingData(MissingDataBehavior mdb)
+ {
+     switch (mdb) {
+@@ -1688,6 +1810,71 @@ bool GenericTransactionSignatureChecker<T>::VerifySchnorrSignature(std::span<con
+     return pubkey.VerifySchnorr(sighash, sig);
+ }
+ 
++template<typename T>
++bool SignatureHashWayscript(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, std::span<const unsigned char> pubkey, const PrecomputedTransactionData& cache, MissingDataBehavior mdb)
++{
++    assert(in_pos < tx_to.vin.size());
++    if (!(cache.m_bip341_taproot_ready && cache.m_spent_outputs_ready)) {
++        return HandleMissingData(mdb);
++    }
++    if (!((hash_type >= 0x01 && hash_type <= 0x03) || (hash_type >= 0x81 && hash_type <= 0x83))) return false;
++    const uint8_t output_type = hash_type & SIGHASH_OUTPUT_MASK;
++    const bool anyone_can_pay = (hash_type & SIGHASH_INPUT_MASK) == SIGHASH_ANYONECANPAY;
++    if (output_type == SIGHASH_SINGLE && in_pos >= tx_to.vout.size()) return false;
++
++    HashWriter ss{HASHER_TAPSIGHASH};
++    static constexpr uint8_t EPOCH = 1;
++    ss << EPOCH;
++    ss << hash_type;
++
++    // Transaction data
++    ss << tx_to.version;
++    ss << tx_to.nLockTime;
++    if (!anyone_can_pay) {
++        ss << cache.m_prevouts_single_hash;
++        ss << cache.m_spent_amounts_single_hash;
++        ss << cache.m_spent_scripts_single_hash;
++        ss << cache.m_sequences_single_hash;
++        ss << cache.m_p2mr_annexes_single_hash;
++    }
++    if (output_type == SIGHASH_ALL) {
++        ss << cache.m_outputs_single_hash;
++    }
++
++    // Data about this input
++    assert(execdata.m_annex_init);
++    const uint8_t spend_type = 2 + (execdata.m_annex_present ? 1 : 0);
++    ss << spend_type;
++    if (anyone_can_pay) {
++        ss << tx_to.vin[in_pos].prevout;
++        ss << cache.m_spent_outputs[in_pos];
++        ss << tx_to.vin[in_pos].nSequence;
++        if (execdata.m_annex_present) ss << execdata.m_annex_hash;
++    } else {
++        ss << in_pos;
++    }
++
++    // Data about this output
++    if (output_type == SIGHASH_SINGLE) {
++        if (!execdata.m_output_hash) {
++            HashWriter sha_single_output{};
++            sha_single_output << tx_to.vout[in_pos];
++            execdata.m_output_hash = sha_single_output.GetSHA256();
++        }
++        ss << execdata.m_output_hash.value();
++    }
++
++    // Extension
++    assert(execdata.m_leaf_path_hash_init);
++    ss << execdata.m_leaf_path_hash;
++    ss << pubkey; // without a length prefix
++    assert(execdata.m_codeseparator_pos_init);
++    ss << execdata.m_codeseparator_pos;
++
++    hash_out = ss.GetSHA256();
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vector<unsigned char>& vchSigIn, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const
+ {
+@@ -1741,6 +1928,52 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckWayscriptSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
++{
++    assert(!sig.empty() && !pubkey.empty());
++    const uint8_t t{pubkey[0]};
++    const auto key_type{waystone::GetKeyType(t)};
++    assert(key_type && pubkey.size() - 1 == key_type->key_data_size);
++
++    const uint8_t hash_type = SpanPopBack(sig);
++    uint256 msg;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashWayscript(msg, execdata, *txTo, nIn, hash_type, pubkey, *this->txdata, m_mdb)) {
++        return set_error(serror, SCRIPT_ERR_WAYSCRIPT_SIG_HASHTYPE);
++    }
++    if (sig.size() < key_type->fixed_sig_size || (!key_type->has_shrincs && sig.size() > key_type->fixed_sig_size)) {
++        return set_error(serror, SCRIPT_ERR_WAYSCRIPT_SIG_SIZE);
++    }
++
++    // The components in their order. Each one after the first signs a hash of the message and the signature before it.
++    std::span<const unsigned char> key_data{pubkey.subspan(1)};
++    const auto take{[](std::span<const unsigned char>& data, size_t size) {
++        const auto out{data.first(size)};
++        data = data.subspan(size);
++        return out;
++    }};
++    const auto combine{[&msg](std::span<const unsigned char> component_sig) {
++        msg = (HashWriter{HASHER_TAPCOMBINE} << msg << component_sig).GetSHA256();
++    }};
++    if (t & waystone::KEY_TYPE_SECP256K1) {
++        const auto component_key{take(key_data, 32)};
++        const auto component_sig{take(sig, 64)};
++        if (!VerifySchnorrSignature(component_sig, XOnlyPubKey{component_key}, msg)) return set_error(serror, SCRIPT_ERR_WAYSCRIPT_SIG_SECP256K1);
++        combine(component_sig);
++    }
++    if (t & waystone::KEY_TYPE_SECP521R1) {
++        const auto component_key{take(key_data, waystone::secp521r1::KEY_SIZE)};
++        const auto component_sig{take(sig, waystone::secp521r1::SIG_SIZE)};
++        if (!waystone::secp521r1::Verify(component_key, msg, component_sig)) return set_error(serror, SCRIPT_ERR_WAYSCRIPT_SIG_SECP521R1);
++        combine(component_sig);
++    }
++    if (t & waystone::KEY_TYPE_SHRINCS) {
++        if (!waystone::WayscriptShrincsVerify(key_data, msg, sig)) return set_error(serror, SCRIPT_ERR_WAYSCRIPT_SIG_SHRINCS);
++    }
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1833,7 +2066,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+ {
+     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
+ 
+-    if (sigversion == SigVersion::TAPSCRIPT) {
++    if (IsTapscriptBased(sigversion)) {
+         // OP_SUCCESSx processing overrides everything, including stack element size limits
+         CScript::const_iterator pc = exec_script.begin();
+         while (pc < exec_script.end()) {
+@@ -1855,9 +2088,10 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+         if (stack.size() > MAX_STACK_SIZE) return set_error(serror, SCRIPT_ERR_STACK_SIZE);
+     }
+ 
+-    // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
++    // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack (EXPERIMENTAL Wayscript has a limit of its own)
++    const size_t max_element_size{sigversion == SigVersion::WAYSCRIPT ? waystone::WAYSCRIPT_MAX_INITIAL_ELEMENT_SIZE : size_t{MAX_SCRIPT_ELEMENT_SIZE}};
+     for (const valtype& elem : stack) {
+-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
++        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+     }
+ 
+     // Run the script interpreter.
+@@ -1987,6 +2221,41 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
+             }
+             return set_success(serror);
+         }
++    } else if (witversion == 2 && program.size() == waystone::P2MR_PROGRAM_SIZE && !is_p2sh && (flags & SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL)) {
++        // EXPERIMENTAL, NOT BITCOIN CONSENSUS: P2MR (Waystone draft), a non-P2SH witness v2 program that is a Merkle root
++        if (stack.size() == 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
++        execdata.m_annex_present = HasP2MRAnnex(stack);
++        if (execdata.m_annex_present) execdata.m_annex_hash = (HashWriter{} << SpanPopBack(stack)).GetSHA256();
++        execdata.m_annex_init = true;
++        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        const valtype& control = SpanPopBack(stack);
++        const valtype& script = SpanPopBack(stack);
++        if (control.size() % waystone::P2MR_NODE_SIZE != 1 || control.size() > 1 + waystone::P2MR_NODE_SIZE * waystone::P2MR_MAX_NODE_COUNT) {
++            return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
++        }
++        const uint8_t leaf_version{control[0]}; // the whole byte
++        const auto merkle_path{std::span{control}.subspan(1)};
++        const uint256 tapleaf_hash{ComputeTapleafHash(leaf_version, script)};
++        uint256 k{tapleaf_hash};
++        for (size_t i = 0; i < merkle_path.size(); i += waystone::P2MR_NODE_SIZE) {
++            k = ComputeTapbranchHash(k, merkle_path.subspan(i, waystone::P2MR_NODE_SIZE));
++        }
++        if (!std::equal(k.begin(), k.end(), program.begin(), program.end())) {
++            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        }
++        if (leaf_version != waystone::WAYSCRIPT_LEAF_VERSION) {
++            if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
++                return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
++            }
++            return set_success(serror);
++        }
++        execdata.m_leaf_path_hash = (HashWriter{HASHER_TAPLEAFPATH} << tapleaf_hash << merkle_path).GetSHA256();
++        execdata.m_leaf_path_hash_init = true;
++        exec_script = CScript(script.begin(), script.end());
++        // The serialized witness of the input, without the 50 that BIP 342 adds.
++        execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack);
++        execdata.m_validation_weight_left_init = true;
++        return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::WAYSCRIPT, checker, execdata, serror);
+     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
+         return true;
+     } else {
+@@ -2190,6 +2459,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
+         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
++        FLAG_NAME(WAYSTONE_EXPERIMENTAL),
+     };
+ #undef FLAG_NAME
+     return g_names_to_enum;
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index cbb137e09efb1f41d2780733d1c4f7808a22a69e..f6f10924fbc2e1561e2c9c300f886e52324e224b 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -145,6 +145,11 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // EXPERIMENTAL, NOT BITCOIN CONSENSUS (regtest with -waystoneexperimental only): the Waystone (P2MR, witness v2) and
++    // Wayscript (leaf version 0xc2) drafts, see waystone/rules.h.
++    //
++    SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -172,6 +177,10 @@ struct PrecomputedTransactionData
+     //! Whether the 5 fields above are initialized.
+     bool m_bip341_taproot_ready = false;
+ 
++    //! EXPERIMENTAL Wayscript: sha_annexes, over the annexes of the inputs that spend P2MR outputs. Set together with
++    //! m_bip341_taproot_ready.
++    uint256 m_p2mr_annexes_single_hash;
++
+     // BIP143 precomputed data (double-SHA256).
+     uint256 hashPrevouts, hashSequence, hashOutputs;
+     //! Whether the 3 fields above are initialized.
+@@ -203,6 +212,7 @@ enum class SigVersion
+     WITNESS_V0 = 1,  //!< Witness v0 (P2WPKH and P2WSH); see BIP 141
+     TAPROOT = 2,     //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, key path spending; see BIP 341
+     TAPSCRIPT = 3,   //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, script path spending, leaf version 0xc0; see BIP 342
++    WAYSCRIPT = 4,   //!< EXPERIMENTAL: P2MR (witness v2 with 32-byte program, not BIP16 P2SH-wrapped), leaf version 0xc2; see the Wayscript draft
+ };
+ 
+ struct ScriptExecutionData
+@@ -212,6 +222,11 @@ struct ScriptExecutionData
+     //! The tapleaf hash.
+     uint256 m_tapleaf_hash;
+ 
++    //! EXPERIMENTAL Wayscript: whether m_leaf_path_hash is initialized.
++    bool m_leaf_path_hash_init = false;
++    //! EXPERIMENTAL Wayscript: the hash of the tapleaf hash and the Merkle path.
++    uint256 m_leaf_path_hash;
++
+     //! Whether m_codeseparator_pos is initialized.
+     bool m_codeseparator_pos_init = false;
+     //! Opcode position of the last executed OP_CODESEPARATOR (or 0xFFFFFFFF if none executed).
+@@ -284,6 +299,12 @@ public:
+         return false;
+     }
+ 
++    //! EXPERIMENTAL Wayscript: `sig` is not empty, and `pubkey` has a defined key type and the length of that type.
++    virtual bool CheckWayscriptSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -309,6 +330,10 @@ enum class MissingDataBehavior
+ template<typename T>
+ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
+ 
++/** EXPERIMENTAL: the signature message of the Wayscript draft. Fails for a hash type or an output index without a message. */
++template<typename T>
++bool SignatureHashWayscript(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, std::span<const unsigned char> pubkey, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
++
+ template <class T>
+ class GenericTransactionSignatureChecker : public BaseSignatureChecker
+ {
+@@ -329,6 +354,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckWayscriptSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -354,6 +380,11 @@ public:
+         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+     }
+ 
++    bool CheckWayscriptSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
++    {
++        return m_checker.CheckWayscriptSignature(sig, pubkey, execdata, serror);
++    }
++
+     bool CheckLockTime(const CScriptNum& nLockTime) const override
+     {
+         return m_checker.CheckLockTime(nLockTime);
+diff --git a/src/script/script_error.cpp b/src/script/script_error.cpp
+index b0e7a6e10ec6217413477a4518617c0e1751afcc..94441b5d3fcdeb9c1d7aa8a8fd1fb4aff2623cf6 100644
+--- a/src/script/script_error.cpp
++++ b/src/script/script_error.cpp
+@@ -119,6 +119,20 @@ std::string ScriptErrorString(const ScriptError serror)
+             return "Signature is found in scriptCode";
+         case SCRIPT_ERR_SCRIPTNUM:
+             return "Script number overflowed or is non-minimally encoded";
++        case SCRIPT_ERR_WAYSCRIPT_KEY_SIZE:
++            return "Wayscript public key has a wrong length for its key type";
++        case SCRIPT_ERR_WAYSCRIPT_SIG_HASHTYPE:
++            return "Invalid Wayscript signature hash type";
++        case SCRIPT_ERR_WAYSCRIPT_SIG_SIZE:
++            return "Wayscript signature has a wrong length for its key type";
++        case SCRIPT_ERR_WAYSCRIPT_SIG_SECP256K1:
++            return "Invalid secp256k1 component signature";
++        case SCRIPT_ERR_WAYSCRIPT_SIG_SECP521R1:
++            return "Invalid secp521r1 component signature";
++        case SCRIPT_ERR_WAYSCRIPT_SIG_SHRINCS:
++            return "Invalid SHRINCS component signature";
++        case SCRIPT_ERR_WAYSCRIPT_LARGE_ELEMENT:
++            return "Opcode reads or copies an element larger than 520 bytes in Wayscript";
+         case SCRIPT_ERR_UNKNOWN_ERROR:
+         case SCRIPT_ERR_ERROR_COUNT:
+         default: break;
+diff --git a/src/script/script_error.h b/src/script/script_error.h
+index 60ab3e51bfe61e3a36cc38fc5c1a60be9c607b9b..76a5a86f55941480b9f6dfc22de98f383f89a84f 100644
+--- a/src/script/script_error.h
++++ b/src/script/script_error.h
+@@ -84,6 +84,15 @@ typedef enum ScriptError_t
+     SCRIPT_ERR_OP_CODESEPARATOR,
+     SCRIPT_ERR_SIG_FINDANDDELETE,
+ 
++    /* EXPERIMENTAL Wayscript (draft) */
++    SCRIPT_ERR_WAYSCRIPT_KEY_SIZE,
++    SCRIPT_ERR_WAYSCRIPT_SIG_HASHTYPE,
++    SCRIPT_ERR_WAYSCRIPT_SIG_SIZE,
++    SCRIPT_ERR_WAYSCRIPT_SIG_SECP256K1,
++    SCRIPT_ERR_WAYSCRIPT_SIG_SECP521R1,
++    SCRIPT_ERR_WAYSCRIPT_SIG_SHRINCS,
++    SCRIPT_ERR_WAYSCRIPT_LARGE_ELEMENT,
++
+     SCRIPT_ERR_ERROR_COUNT
+ } ScriptError;
+ 
+diff --git a/src/validation.cpp b/src/validation.cpp
+index d3cabe4464790ef84348df10aef05f268e02488c..76ea7d529a159e1ddc63580e1d17c8b14b31693b 100644
+--- a/src/validation.cpp
++++ b/src/validation.cpp
+@@ -2289,6 +2289,11 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+         flags |= SCRIPT_VERIFY_NULLDUMMY;
+     }
+ 
++    // EXPERIMENTAL Waystone draft rules: only a regtest chain started with -waystoneexperimental sets this parameter.
++    if (consensusparams.waystone_rules_version != 0) {
++        flags |= SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL;
++    }
++
+     return flags;
+ }
+ 
+diff --git a/src/waystone/CMakeLists.txt b/src/waystone/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d3b4000dd7a337fc6cb7fd1494890a1254fab92
+--- /dev/null
++++ b/src/waystone/CMakeLists.txt
+@@ -0,0 +1,33 @@
++# EXPERIMENTAL, NOT BITCOIN CONSENSUS: the signature schemes of the Waystone drafts, for the regtest harness build.
++
++find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
++enable_language(C)
++
++# SHRINCS (BIP 363): the unchanged sources that @dfx.swiss/waystone compiles to WebAssembly (21Fruits/shrincs-c, MIT).
++add_library(waystone_shrincs STATIC EXCLUDE_FROM_ALL
++  shrincs/sha256.c
++  shrincs/shrincs.c
++)
++set_target_properties(waystone_shrincs PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
++
++add_library(waystone_crypto STATIC EXCLUDE_FROM_ALL
++  schnorr_secp521r1.cpp
++  shrincs_verify.cpp
++)
++target_link_libraries(waystone_crypto
++  PRIVATE
++    core_interface
++    bitcoin_crypto
++    waystone_shrincs
++    OpenSSL::Crypto
++)
++
++# Checks the published test vectors with the code the node links. Not part of the default target.
++add_executable(waystone-draft-vectors EXCLUDE_FROM_ALL draft_vectors.cpp)
++target_link_libraries(waystone-draft-vectors
++  PRIVATE
++    core_interface
++    waystone_crypto
++    bitcoin_crypto
++    OpenSSL::Crypto
++)
+diff --git a/src/waystone/draft_vectors.cpp b/src/waystone/draft_vectors.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6608221b03d344d5c8a8b450ce80f1ee96e7e615
+--- /dev/null
++++ b/src/waystone/draft_vectors.cpp
+@@ -0,0 +1,230 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++/**
++ * Runs the test vectors of the drafts through the code that the node links:
++ *
++ *   waystone-draft-vectors schnorr test-vectors.csv         PubKey, Sign with the named cXOF, and Verify
++ *   waystone-draft-vectors points point-test-vectors.csv    point_from_bytes and point_to_bytes
++ *   waystone-draft-vectors shrincs shrincs-vectors.csv      shrincs_verify
++ *   waystone-draft-vectors faults test-vectors.csv          Verify while OpenSSL runs out of memory
++ *
++ * The file for shrincs is not published: ../reference makes it with the reference code of BIP 363. Its columns are index,
++ * public key, context, message, signature, verification result and comment. Exits with 1 if any row fails.
++ *
++ * faults takes the first valid and the first invalid signature. It lets each single allocation of OpenSSL fail, and each
++ * one with all that follow. Verify must then return the right result or end the process, and never return a wrong one or
++ * throw.
++ */
++
++#include <crypto/hex_base.h>
++#include <waystone/schnorr_secp521r1.h>
++#include <waystone/shrincs_verify.h>
++
++#include <openssl/crypto.h>
++
++#include <sys/resource.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <csignal>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace {
++
++namespace p521 = waystone::secp521r1;
++using Bytes = std::vector<unsigned char>;
++
++Bytes Hex(std::string_view text)
++{
++    if (text.size() % 2) throw std::runtime_error{"odd number of hex digits"};
++    Bytes out;
++    for (size_t i = 0; i < text.size(); i += 2) {
++        const int high{HexDigit(text[i])}, low{HexDigit(text[i + 1])};
++        if (high < 0 || low < 0) throw std::runtime_error{"not a hex digit"};
++        out.push_back(high << 4 | low);
++    }
++    return out;
++}
++
++/** Splits off the first `count` columns; the rest is the comment, the only column that may hold quotes or commas. */
++std::vector<std::string> Columns(std::string line, size_t count)
++{
++    if (!line.empty() && line.back() == '\r') line.pop_back();
++    std::vector<std::string> out;
++    size_t pos{0};
++    while (out.size() < count) {
++        const size_t comma{line.find(',', pos)};
++        if (comma == std::string::npos) throw std::runtime_error{"missing column"};
++        out.push_back(line.substr(pos, comma - pos));
++        pos = comma + 1;
++    }
++    out.push_back(line.substr(pos));
++    return out;
++}
++
++template <typename A, typename B>
++bool Same(const A& a, const B& b) { return std::equal(a.begin(), a.end(), b.begin(), b.end()); }
++
++bool Result(const std::string& text)
++{
++    if (text != "TRUE" && text != "FALSE") throw std::runtime_error{"unknown verification result"};
++    return text == "TRUE";
++}
++
++const char* Schnorr(const std::string& line)
++{
++    constexpr p521::Cxof ALL[]{p521::Cxof::XSHA256, p521::Cxof::CSHAKE128, p521::Cxof::SHAKE128};
++    const auto c{Columns(line, 8)};
++    const Bytes seckey{Hex(c[1])}, pubkey{Hex(c[2])}, aux{Hex(c[4])}, msg{Hex(c[5])}, sig{Hex(c[6])};
++    if (c[2].empty()) {
++        // An invalid secret key: PubKey fails, and Sign fails with every cXOF.
++        if (seckey.empty()) throw std::runtime_error{"neither key"};
++        if (p521::PubKey(seckey)) return "PubKey accepts an invalid secret key";
++        for (const auto cxof : ALL) {
++            if (p521::Sign(seckey, msg, aux, cxof)) return "Sign accepts an invalid secret key";
++        }
++        return nullptr;
++    }
++    if (!seckey.empty()) {
++        const auto cxof{c[3] == "xSHA256"   ? p521::Cxof::XSHA256 :
++                        c[3] == "cSHAKE128" ? p521::Cxof::CSHAKE128 :
++                        c[3] == "SHAKE128"  ? p521::Cxof::SHAKE128 :
++                                              throw std::runtime_error{"unknown cXOF"}};
++        const auto key{p521::PubKey(seckey)};
++        if (!key || !Same(*key, pubkey)) return "PubKey";
++        const auto made{p521::Sign(seckey, msg, aux, cxof)};
++        if (!made || !Same(*made, sig)) return "Sign";
++    }
++    if (p521::Verify(pubkey, msg, sig) != Result(c[7])) return "Verify";
++    return nullptr;
++}
++
++const char* Points(const std::string& line)
++{
++    const auto c{Columns(line, 4)};
++    const Bytes encoded{Hex(c[1])};
++    const auto point{p521::DecodePoint(encoded)};
++    if (c[2].empty()) return point ? "an invalid encoding is accepted" : nullptr;
++    if (!point || !Same(point->x, Hex(c[2])) || !Same(point->y, Hex(c[3]))) return "point_from_bytes";
++    if (!Same(p521::EncodePoint(*point), encoded)) return "point_to_bytes";
++    return nullptr;
++}
++
++const char* Shrincs(const std::string& line)
++{
++    const auto c{Columns(line, 6)};
++    return waystone::ShrincsVerify(Hex(c[1]), Hex(c[3]), Hex(c[4]), Hex(c[2])) == Result(c[5]) ? nullptr : "shrincs_verify";
++}
++
++/** Allocations of OpenSSL so far, the first one that fails (0: none), and whether all later ones fail as well. */
++long g_allocations{0}, g_fail_at{0};
++bool g_fail_rest{false};
++
++bool Fails()
++{
++    ++g_allocations;
++    return g_fail_at > 0 && (g_allocations == g_fail_at || (g_fail_rest && g_allocations > g_fail_at));
++}
++void* FaultyMalloc(size_t size, const char*, int) { return Fails() ? nullptr : std::malloc(size); }
++void* FaultyRealloc(void* p, size_t size, const char*, int) { return Fails() ? nullptr : std::realloc(p, size); }
++void Free(void* p, const char*, int) { std::free(p); }
++
++int Faults(const char* path)
++{
++    if (!CRYPTO_set_mem_functions(FaultyMalloc, FaultyRealloc, Free)) {
++        std::fprintf(stderr, "OpenSSL has allocated memory already\n");
++        return 2;
++    }
++    std::ifstream file{path};
++    std::string line;
++    std::getline(file, line);
++    bool seen[2]{};
++    bool good{true};
++    while (std::getline(file, line)) {
++        const auto c{Columns(line, 8)};
++        if (c[2].empty()) continue;
++        const Bytes pubkey{Hex(c[2])}, msg{Hex(c[5])}, sig{Hex(c[6])};
++        const bool valid{Result(c[7])};
++        if (seen[valid]) continue;
++        seen[valid] = true;
++        // Every try is a process of its own, in which OpenSSL has not been used before.
++        enum { RIGHT = 0, WRONG = 1, THROWN = 2, NO_FAULT = 3 };
++        long right{0}, aborted{0}, crashed{0}, wrong{0}, thrown{0};
++        for (const bool rest : {false, true}) {
++            for (long n{1};; ++n) {
++                std::fflush(nullptr);
++                const pid_t child{fork()};
++                if (child < 0) throw std::runtime_error{"fork"};
++                if (child == 0) {
++                    const rlimit no_core{0, 0};
++                    setrlimit(RLIMIT_CORE, &no_core);
++                    if (!std::freopen("/dev/null", "w", stderr)) _exit(WRONG);
++                    g_fail_at = n;
++                    g_fail_rest = rest;
++                    int code{THROWN};
++                    try {
++                        code = p521::Verify(pubkey, msg, sig) != valid ? WRONG : g_allocations < n ? NO_FAULT : RIGHT;
++                    } catch (...) {
++                    }
++                    _exit(code);
++                }
++                int status;
++                if (waitpid(child, &status, 0) != child) throw std::runtime_error{"waitpid"};
++                if (WIFSIGNALED(status)) {
++                    ++(WTERMSIG(status) == SIGABRT ? aborted : crashed);
++                } else if (WEXITSTATUS(status) == NO_FAULT) {
++                    break;
++                } else {
++                    ++(WEXITSTATUS(status) == RIGHT ? right : WEXITSTATUS(status) == THROWN ? thrown : wrong);
++                }
++            }
++        }
++        std::printf("faults: %s signature: %ld ended the process, %ld crashed in OpenSSL, %ld gave the right result, %ld a wrong one, %ld an exception\n",
++                    valid ? "valid" : "invalid", aborted, crashed, right, wrong, thrown);
++        good = good && wrong == 0 && thrown == 0 && aborted > 0;
++    }
++    return good && seen[0] && seen[1] ? 0 : 1;
++}
++
++} // namespace
++
++int main(int argc, char* argv[])
++{
++    const std::string mode{argc == 3 ? argv[1] : ""};
++    if (mode == "faults") return Faults(argv[2]);
++    const auto check{mode == "schnorr" ? Schnorr : mode == "points" ? Points : mode == "shrincs" ? Shrincs : nullptr};
++    if (!check) {
++        std::fprintf(stderr, "Usage: %s schnorr|points|shrincs|faults FILE.csv\n", argv[0]);
++        return 2;
++    }
++    std::ifstream file{argv[2]};
++    std::string line;
++    if (!std::getline(file, line)) {
++        std::fprintf(stderr, "%s: cannot read the header\n", argv[2]);
++        return 2;
++    }
++    int rows{0}, failed{0};
++    while (std::getline(file, line)) {
++        ++rows;
++        std::string error;
++        try {
++            if (const char* text{check(line)}) error = text;
++        } catch (const std::exception& e) {
++            error = e.what();
++        }
++        if (!error.empty()) {
++            ++failed;
++            std::printf("%s %.40s...: FAILED: %s\n", mode.c_str(), line.c_str(), error.c_str());
++        }
++    }
++    std::printf("%s: %d of %d vectors passed\n", mode.c_str(), rows - failed, rows);
++    return rows > 0 && failed == 0 ? 0 : 1;
++}
+diff --git a/src/waystone/rules.h b/src/waystone/rules.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..47727504df2a12d3354ecf1ab192c66ed4e6b31b
+--- /dev/null
++++ b/src/waystone/rules.h
+@@ -0,0 +1,80 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#ifndef BITCOIN_WAYSTONE_RULES_H
++#define BITCOIN_WAYSTONE_RULES_H
++
++#include <array>
++#include <bit>
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++
++/** The constants of the Waystone and Wayscript drafts, and which revisions of the drafts this node implements. */
++namespace waystone {
++
++/** Generation of the rules that -waystoneexperimental=1 enforces on regtest ("DFX test network v3"). */
++inline constexpr int RULES_VERSION{3};
++
++struct Draft {
++    const char* name;
++    const char* title;
++    const char* commit;
++};
++
++inline constexpr std::array<Draft, 4> DRAFTS{{
++    {"waystone", "Waystone (Pay to Merkle Root)", "e656aaba7c9838165a531de302e754f3c4307cac"},
++    {"wayscript", "Wayscript", "411ae09456b249a0410ce0a06d2600cd4137f228"},
++    {"secp521r1_schnorr", "Schnorr Signatures for secp521r1", "32ad551193791e36c4aad572d3f42951129798d9"},
++    {"shrincs", "SHRINCS (BIP 363)", "19e39029f73ff8a1b096ec67798d8d9675955406"},
++}};
++
++/** P2MR: witness version 2 with a 32-byte program, the Merkle root. The control block is a leaf version and the path. */
++inline constexpr size_t P2MR_PROGRAM_SIZE{32};
++inline constexpr size_t P2MR_NODE_SIZE{32};
++inline constexpr size_t P2MR_MAX_NODE_COUNT{128};
++
++inline constexpr uint8_t WAYSCRIPT_LEAF_VERSION{0xc2};
++/** Limit for elements of the initial stack. Pushes in the script keep MAX_SCRIPT_ELEMENT_SIZE. */
++inline constexpr size_t WAYSCRIPT_MAX_INITIAL_ELEMENT_SIZE{6000};
++
++inline constexpr uint8_t KEY_TYPE_SECP256K1{0x01};
++inline constexpr uint8_t KEY_TYPE_SECP521R1{0x02};
++inline constexpr uint8_t KEY_TYPE_SHRINCS{0x40};
++inline constexpr uint8_t KEY_TYPE_MASK{KEY_TYPE_SECP256K1 | KEY_TYPE_SECP521R1 | KEY_TYPE_SHRINCS};
++
++/** The sums over the components of a defined key type. */
++struct KeyType {
++    size_t key_data_size{0};
++    //! Signature sizes of the components other than SHRINCS.
++    size_t fixed_sig_size{0};
++    //! Cost of the components other than SHRINCS, which costs the size of its signature.
++    int64_t fixed_cost{0};
++    bool has_shrincs{false};
++};
++
++/** Nothing for an unknown key type. */
++constexpr std::optional<KeyType> GetKeyType(uint8_t t)
++{
++    if (t == 0 || (t & ~KEY_TYPE_MASK) != 0) return std::nullopt;
++    KeyType out;
++    if (t & KEY_TYPE_SECP256K1) {
++        out.key_data_size += 32;
++        out.fixed_sig_size += 64;
++        out.fixed_cost += 50;
++    }
++    if (t & KEY_TYPE_SECP521R1) {
++        out.key_data_size += 66;
++        out.fixed_sig_size += 131;
++        out.fixed_cost += 131;
++    }
++    if (t & KEY_TYPE_SHRINCS) {
++        out.key_data_size += 48;
++        out.has_shrincs = true;
++    }
++    return out;
++}
++
++} // namespace waystone
++
++#endif // BITCOIN_WAYSTONE_RULES_H
+diff --git a/src/waystone/schnorr_secp521r1.cpp b/src/waystone/schnorr_secp521r1.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e53f0e630cc3691de5fcc13b4785982bc0f68b9
+--- /dev/null
++++ b/src/waystone/schnorr_secp521r1.cpp
+@@ -0,0 +1,331 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#include <waystone/schnorr_secp521r1.h>
++
++#include <crypto/sha256.h>
++#include <crypto/sha3.h>
++
++#include <openssl/bn.h>
++#include <openssl/ec.h>
++#include <openssl/obj_mac.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
++
++namespace waystone::secp521r1 {
++namespace {
++
++template <auto F>
++struct Deleter {
++    template <typename T>
++    void operator()(T* p) const { F(p); }
++};
++using Bn = std::unique_ptr<BIGNUM, Deleter<BN_clear_free>>;
++using BnCtx = std::unique_ptr<BN_CTX, Deleter<BN_CTX_free>>;
++using Group = std::unique_ptr<EC_GROUP, Deleter<EC_GROUP_free>>;
++using Point = std::unique_ptr<EC_POINT, Deleter<EC_POINT_free>>;
++
++/**
++ * Every call of OpenSSL below succeeds for every input, so a failure is exhausted memory or an internal error. It must
++ * become neither a verdict about a signature nor an exception, which a caller could catch and go on: this node might then
++ * reject a block that all others accept. It ends the process, as Core's new-handler does when memory is exhausted; that
++ * handler does not see the allocations of OpenSSL, which uses malloc.
++ */
++template <typename T>
++T Must(T result)
++{
++    if (!result) {
++        std::fputs("Error: OpenSSL failed while checking a secp521r1 signature. Terminating.\n", stderr);
++        std::abort();
++    }
++    return result;
++}
++
++/** The curve and the workspace of one call. Nothing is shared between the script check threads. */
++class Curve
++{
++public:
++    BnCtx ctx{Must(BN_CTX_new())};
++    Group group{Must(EC_GROUP_new_by_curve_name(NID_secp521r1))};
++    Bn p{Must(BN_new())}, coeff_a{Must(BN_new())}, coeff_b{Must(BN_new())};
++    const BIGNUM* n{Must(EC_GROUP_get0_order(group.get()))};
++
++    Curve() { Must(EC_GROUP_get_curve(group.get(), p.get(), coeff_a.get(), coeff_b.get(), ctx.get())); }
++
++    Point NewPoint() const { return Point{Must(EC_POINT_new(group.get()))}; }
++
++    /** k * G */
++    Point MulG(const BIGNUM* k) const
++    {
++        Point out{NewPoint()};
++        Must(EC_POINT_mul(group.get(), out.get(), k, nullptr, nullptr, ctx.get()));
++        return out;
++    }
++
++    /** k * A */
++    Point Mul(const Point& a, const BIGNUM* k) const
++    {
++        Point out{NewPoint()};
++        Must(EC_POINT_mul(group.get(), out.get(), nullptr, a.get(), k, ctx.get()));
++        return out;
++    }
++
++    AffinePoint Affine(const Point& a) const
++    {
++        Bn x{Must(BN_new())}, y{Must(BN_new())};
++        Must(EC_POINT_get_affine_coordinates(group.get(), a.get(), x.get(), y.get(), ctx.get()));
++        AffinePoint out;
++        Must(BN_bn2binpad(x.get(), out.x.data(), out.x.size()) == int(out.x.size()));
++        Must(BN_bn2binpad(y.get(), out.y.data(), out.y.size()) == int(out.y.size()));
++        return out;
++    }
++};
++
++Bn FromBytes(std::span<const unsigned char> bytes) { return Bn{Must(BN_bin2bn(bytes.data(), bytes.size(), nullptr))}; }
++
++/** The integer whose bit 520 is `top` and whose lower 520 bits are the 65 bytes `low`. */
++Bn Join(bool top, std::span<const unsigned char> low)
++{
++    Bytes66 bytes;
++    bytes[0] = top;
++    std::copy_n(low.begin(), 65, bytes.begin() + 1);
++    return FromBytes(bytes);
++}
++
++/**
++ * point_from_bytes in the steps of the draft; null means that the bytes encode no point, and nothing else.
++ * EC_POINT_set_compressed_coordinates is no replacement: it reports "not on the curve" and an internal error alike.
++ */
++Point PointFromBytes(const Curve& curve, uint8_t header, std::span<const unsigned char> low)
++{
++    if (header < 8 || header > 11) return nullptr;
++    const BIGNUM* p{curve.p.get()};
++    BN_CTX* ctx{curve.ctx.get()};
++    const Bn u{Join(header & 1, low)};
++    if (BN_cmp(u.get(), p) >= 0) return nullptr;
++
++    // c = u^3 + a * u + b = (u^2 + a) * u + b, with a = -3
++    Bn c{Must(BN_new())};
++    Must(BN_mod_sqr(c.get(), u.get(), p, ctx));
++    Must(BN_mod_add(c.get(), c.get(), curve.coeff_a.get(), p, ctx));
++    Must(BN_mod_mul(c.get(), c.get(), u.get(), p, ctx));
++    Must(BN_mod_add(c.get(), c.get(), curve.coeff_b.get(), p, ctx));
++
++    // y = c^((p + 1) / 4) is a square root of c if there is one. The exponent is 2^519, as p = 2^521 - 1.
++    Bn exponent{Must(BN_new())}, y{Must(BN_new())}, square{Must(BN_new())};
++    Must(BN_set_bit(exponent.get(), 519));
++    Must(BN_mod_exp(y.get(), c.get(), exponent.get(), p, ctx));
++    Must(BN_mod_sqr(square.get(), y.get(), p, ctx));
++    if (BN_cmp(square.get(), c.get()) != 0) return nullptr;
++
++    // y is not 0: the order of the curve is an odd prime, so there is no point of order 2.
++    if (BN_is_odd(y.get()) != ((header >> 1) & 1)) Must(BN_sub(y.get(), p, y.get()));
++    Point out{curve.NewPoint()};
++    Must(EC_POINT_set_affine_coordinates(curve.group.get(), out.get(), u.get(), y.get(), ctx));
++    return out;
++}
++
++Bn ScalarFromBytes(const Curve& curve, uint8_t header, std::span<const unsigned char> low)
++{
++    if (header != 16 && header != 20) return nullptr;
++    Bn s{Join((header >> 2) & 1, low)};
++    if (BN_cmp(s.get(), curve.n) >= 0) return nullptr;
++    return s;
++}
++
++class TaggedHasher
++{
++    CSHA256 m_hasher;
++
++public:
++    explicit TaggedHasher(const std::string& tag)
++    {
++        unsigned char hash[CSHA256::OUTPUT_SIZE];
++        CSHA256().Write(reinterpret_cast<const unsigned char*>(tag.data()), tag.size()).Finalize(hash);
++        m_hasher.Write(hash, sizeof(hash)).Write(hash, sizeof(hash));
++    }
++    TaggedHasher& Write(std::span<const unsigned char> data)
++    {
++        m_hasher.Write(data.data(), data.size());
++        return *this;
++    }
++    std::array<unsigned char, 32> Finalize()
++    {
++        std::array<unsigned char, 32> out;
++        m_hasher.Finalize(out.data());
++        return out;
++    }
++};
++
++Bn Challenge(std::span<const unsigned char> r, std::span<const unsigned char> pubkey, std::span<const unsigned char> msg)
++{
++    return FromBytes(TaggedHasher{"secp521r1-schnorr/challenge"}.Write(r).Write(pubkey).Write(msg).Finalize());
++}
++
++using Buffer = std::vector<unsigned char>;
++
++void Append(Buffer& buffer, std::span<const unsigned char> data) { buffer.insert(buffer.end(), data.begin(), data.end()); }
++
++std::array<unsigned char, 4> BigEndian32(uint32_t n)
++{
++    return {uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n)};
++}
++
++Bytes66 XSha256(const std::string& tag, const Buffer& msg)
++{
++    Bytes66 out;
++    for (uint32_t i = 0; i * 32 < out.size(); ++i) {
++        const auto block{TaggedHasher{tag}.Write(BigEndian32(msg.size())).Write(msg).Write(BigEndian32(i)).Finalize()};
++        std::copy_n(block.begin(), std::min<size_t>(32, out.size() - i * 32), out.begin() + i * 32);
++    }
++    return out;
++}
++
++/** The sponge of SHAKE128 and cSHAKE128 for outputs of at most one block; `suffix` holds the domain bits and the first padding bit. */
++Bytes66 Sponge128(Buffer data, unsigned char suffix)
++{
++    constexpr size_t RATE{168};
++    data.push_back(suffix);
++    data.resize((data.size() + RATE - 1) / RATE * RATE);
++    data.back() |= 0x80;
++    uint64_t state[25]{};
++    for (size_t offset = 0; offset < data.size(); offset += RATE) {
++        for (size_t i = 0; i < RATE; ++i) state[i / 8] ^= uint64_t{data[offset + i]} << (8 * (i % 8));
++        KeccakF(state);
++    }
++    Bytes66 out;
++    for (size_t i = 0; i < out.size(); ++i) out[i] = state[i / 8] >> (8 * (i % 8));
++    return out;
++}
++
++Bytes66 CShake128(const std::string& tag, const Buffer& msg)
++{
++    // bytepad(encode_string("") || encode_string(tag), 168); both tags of the draft are shorter than 32 bytes.
++    Buffer data{1, 168, 1, 0, 1, uint8_t(8 * tag.size())};
++    data.insert(data.end(), tag.begin(), tag.end());
++    data.resize(168);
++    Append(data, msg);
++    return Sponge128(std::move(data), 0x04);
++}
++
++Bytes66 Shake128(const std::string& tag, const Buffer& msg)
++{
++    Buffer data{uint8_t(tag.size())};
++    data.insert(data.end(), tag.begin(), tag.end());
++    data.resize(168);
++    Append(data, msg);
++    return Sponge128(std::move(data), 0x1f);
++}
++
++Bytes66 Expand(Cxof cxof, const std::string& tag, const Buffer& msg)
++{
++    switch (cxof) {
++    case Cxof::XSHA256: return XSha256(tag, msg);
++    case Cxof::CSHAKE128: return CShake128(tag, msg);
++    case Cxof::SHAKE128: return Shake128(tag, msg);
++    }
++    std::abort(); // unreachable
++}
++
++Bn SecretKey(const Curve& curve, std::span<const unsigned char> seckey)
++{
++    if (seckey.size() != KEY_SIZE) return nullptr;
++    Bn d{ScalarFromBytes(curve, seckey[0], seckey.subspan(1))};
++    if (!d || BN_is_zero(d.get())) return nullptr;
++    return d;
++}
++
++} // namespace
++
++std::optional<AffinePoint> DecodePoint(std::span<const unsigned char> encoded)
++{
++    if (encoded.size() != KEY_SIZE) return std::nullopt;
++    const Curve curve;
++    const Point point{PointFromBytes(curve, encoded[0], encoded.subspan(1))};
++    if (!point) return std::nullopt;
++    return curve.Affine(point);
++}
++
++Bytes66 EncodePoint(const AffinePoint& point)
++{
++    Bytes66 out{point.x};
++    out[0] = 8 | ((point.y.back() & 1) << 1) | point.x[0];
++    return out;
++}
++
++bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept
++{
++    if (pubkey.size() != KEY_SIZE || sig.size() != SIG_SIZE) return false;
++    const Curve curve;
++    const Point P{PointFromBytes(curve, pubkey[0], pubkey.subspan(1))};
++    if (!P) return false;
++    const uint8_t header{sig[0]};
++    if (header < 24 || header > 31) return false;
++    Bytes66 r_bytes;
++    r_bytes[0] = header & 11;
++    std::copy_n(sig.begin() + 1, 65, r_bytes.begin() + 1);
++    const Point R{PointFromBytes(curve, r_bytes[0], std::span{r_bytes}.subspan(1))};
++    if (!R) return false;
++    const Bn s{ScalarFromBytes(curve, header & 20, sig.subspan(66))};
++    if (!s) return false;
++    const Bn e{Challenge(r_bytes, pubkey, msg)};
++    // s * G = R + e * P
++    const Point left{curve.MulG(s.get())};
++    const Point right{curve.Mul(P, e.get())};
++    Must(EC_POINT_add(curve.group.get(), right.get(), right.get(), R.get(), curve.ctx.get()));
++    const int differ{EC_POINT_cmp(curve.group.get(), left.get(), right.get(), curve.ctx.get())};
++    Must(differ >= 0);
++    return differ == 0;
++}
++
++std::optional<Bytes66> PubKey(std::span<const unsigned char> seckey)
++{
++    const Curve curve;
++    const Bn d{SecretKey(curve, seckey)};
++    if (!d) return std::nullopt;
++    return EncodePoint(curve.Affine(curve.MulG(d.get())));
++}
++
++std::optional<std::array<unsigned char, SIG_SIZE>> Sign(std::span<const unsigned char> seckey, std::span<const unsigned char> msg,
++                                                        std::span<const unsigned char> aux_rand, Cxof cxof)
++{
++    const Curve curve;
++    const Bn d{SecretKey(curve, seckey)};
++    if (!d || aux_rand.size() != 32) return std::nullopt;
++    const Bytes66 pubkey{EncodePoint(curve.Affine(curve.MulG(d.get())))};
++
++    Buffer input{aux_rand.begin(), aux_rand.end()};
++    Append(input, pubkey);
++    const Bytes66 mask{Expand(cxof, "secp521r1-schnorr/aux", input)};
++    Bytes66 t;
++    Must(BN_bn2binpad(d.get(), t.data(), t.size()) == int(t.size()));
++    for (size_t i = 0; i < t.size(); ++i) t[i] ^= mask[i];
++
++    input.assign(t.begin(), t.end());
++    Append(input, pubkey);
++    Append(input, msg);
++    Bytes66 rand{Expand(cxof, "secp521r1-schnorr/nonce", input)};
++    rand[0] &= 1; // modulo 2^521
++    const Bn k{FromBytes(rand)};
++    if (BN_is_zero(k.get()) || BN_cmp(k.get(), curve.n) >= 0) return std::nullopt;
++
++    const Bytes66 r{EncodePoint(curve.Affine(curve.MulG(k.get())))};
++    const Bn e{Challenge(r, pubkey, msg)};
++    Bn s{Must(BN_new())};
++    Must(BN_mod_mul(s.get(), e.get(), d.get(), curve.n, curve.ctx.get()));
++    Must(BN_mod_add(s.get(), s.get(), k.get(), curve.n, curve.ctx.get()));
++    Bytes66 s_bytes;
++    Must(BN_bn2binpad(s.get(), s_bytes.data(), s_bytes.size()) == int(s_bytes.size()));
++
++    std::array<unsigned char, SIG_SIZE> sig;
++    sig[0] = r[0] | 16 | (s_bytes[0] << 2);
++    std::copy_n(r.begin() + 1, 65, sig.begin() + 1);
++    std::copy_n(s_bytes.begin() + 1, 65, sig.begin() + 66);
++    if (!Verify(pubkey, msg, sig)) return std::nullopt;
++    return sig;
++}
++
++} // namespace waystone::secp521r1
+diff --git a/src/waystone/schnorr_secp521r1.h b/src/waystone/schnorr_secp521r1.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..373a50972adf0505ec4384abe5ce2ab6d92a2789
+--- /dev/null
++++ b/src/waystone/schnorr_secp521r1.h
+@@ -0,0 +1,58 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#ifndef BITCOIN_WAYSTONE_SCHNORR_SECP521R1_H
++#define BITCOIN_WAYSTONE_SCHNORR_SECP521R1_H
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <span>
++#include <string>
++#include <vector>
++
++/**
++ * "Schnorr Signatures for secp521r1" (draft), on OpenSSL's curve arithmetic.
++ *
++ * A node only calls Verify. PubKey and Sign are not constant time; they exist so that the program
++ * waystone-draft-vectors can check every published vector, and nothing else calls them.
++ */
++namespace waystone::secp521r1 {
++
++inline constexpr size_t KEY_SIZE{66};
++inline constexpr size_t SIG_SIZE{131};
++inline constexpr size_t COORDINATE_SIZE{66};
++
++using Bytes66 = std::array<unsigned char, 66>;
++
++struct AffinePoint {
++    Bytes66 x;
++    Bytes66 y;
++};
++
++/** The customizable extendable-output functions of the draft for the derivation of the nonce. */
++enum class Cxof { XSHA256, CSHAKE128, SHAKE128 };
++
++/** point_from_bytes: the affine coordinates, or nothing if the array encodes no point. */
++std::optional<AffinePoint> DecodePoint(std::span<const unsigned char> encoded);
++
++/** point_to_bytes for the coordinates of a point of the curve. */
++Bytes66 EncodePoint(const AffinePoint& point);
++
++/**
++ * Verify(pk, m, sig). False also for a key or a signature of a wrong length, but never for an internal error or exhausted
++ * memory: both end the process.
++ */
++bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept;
++
++/** PubKey(sk), or nothing for an invalid secret key. For test vectors only. */
++std::optional<Bytes66> PubKey(std::span<const unsigned char> seckey);
++
++/** Sign(sk, m, a), or nothing on failure. For test vectors only. */
++std::optional<std::array<unsigned char, SIG_SIZE>> Sign(std::span<const unsigned char> seckey, std::span<const unsigned char> msg,
++                                                        std::span<const unsigned char> aux_rand, Cxof cxof);
++
++} // namespace waystone::secp521r1
++
++#endif // BITCOIN_WAYSTONE_SCHNORR_SECP521R1_H
+diff --git a/src/waystone/shrincs/LICENSE b/src/waystone/shrincs/LICENSE
+new file mode 100644
+index 0000000000000000000000000000000000000000..d82abda1c3bdea136f73b7b906dddac8151cd8f1
+--- /dev/null
++++ b/src/waystone/shrincs/LICENSE
 @@ -0,0 +1,21 @@
 +MIT License
 +
@@ -76,9 +1617,11 @@ diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/LICENSE patched/bitc
 +LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
-diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.c patched/bitcoin-31.3/src/crypto/shrincs/sha256.c
---- a/src/crypto/shrincs/sha256.c
-+++ b/src/crypto/shrincs/sha256.c
+diff --git a/src/waystone/shrincs/sha256.c b/src/waystone/shrincs/sha256.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..012852ad07d75014ff3b3452fd02934b4ea283cd
+--- /dev/null
++++ b/src/waystone/shrincs/sha256.c
 @@ -0,0 +1,211 @@
 +/* SHA-256 (FIPS 180-4), own implementation. See sha256.h.
 + * Copyright (c) 2026 21 Fruits. MIT License.
@@ -291,9 +1834,11 @@ diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.c patched/bit
 +    shr_sha256_update(&c, data, len);
 +    shr_sha256_final(&c, out);
 +}
-diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.h patched/bitcoin-31.3/src/crypto/shrincs/sha256.h
---- a/src/crypto/shrincs/sha256.h
-+++ b/src/crypto/shrincs/sha256.h
+diff --git a/src/waystone/shrincs/sha256.h b/src/waystone/shrincs/sha256.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..42304acd647c9781caea71f52c4d5973ede81682
+--- /dev/null
++++ b/src/waystone/shrincs/sha256.h
 @@ -0,0 +1,72 @@
 +/* SHA-256 (FIPS 180-4), own implementation for the SHRINCS port (HMAC-SHA256 is in shrincs.c).
 + * Portable C99, no dependencies. Not constant-time with respect to message length (lengths are public).
@@ -367,9 +1912,11 @@ diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/sha256.h patched/bit
 +#endif
 +
 +#endif
-diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.c patched/bitcoin-31.3/src/crypto/shrincs/shrincs.c
---- a/src/crypto/shrincs/shrincs.c
-+++ b/src/crypto/shrincs/shrincs.c
+diff --git a/src/waystone/shrincs/shrincs.c b/src/waystone/shrincs/shrincs.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..63c0c1ca33c88e0d1a7969a0cbe849bc745473f6
+--- /dev/null
++++ b/src/waystone/shrincs/shrincs.c
 @@ -0,0 +1,1469 @@
 +/* SHRINCS, own C implementation. See shrincs.h for scope and source.
 + * Structure follows the specification's algorithm list (impl/shrincs.py at commit 4a01ad5); names in comments refer
@@ -1840,9 +3387,11 @@ diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.c patched/bi
 +    return slh_dsa_verify(&m, sig, siglen, &k, pk + N);
 +}
 +#endif
-diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.h patched/bitcoin-31.3/src/crypto/shrincs/shrincs.h
---- a/src/crypto/shrincs/shrincs.h
-+++ b/src/crypto/shrincs/shrincs.h
+diff --git a/src/waystone/shrincs/shrincs.h b/src/waystone/shrincs/shrincs.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..16ae3a82f59053df0a5eaa1b2c640a3550b23d83
+--- /dev/null
++++ b/src/waystone/shrincs/shrincs.h
 @@ -0,0 +1,182 @@
 +/* SHRINCS (stateful FXMSS/WOTS+C + stateless SLH-DSA-style hypertree), own C implementation of the draft
 + * specification github.com/SHRINCS/shrincs-bip, commit f6ec72bce4835a4b881a759c464c34c1aeb6d7a8
@@ -2026,384 +3575,65 @@ diff -ruN -x build pristine/bitcoin-31.3/src/crypto/shrincs/shrincs.h patched/bi
 +#endif
 +
 +#endif
-diff -ruN -x build pristine/bitcoin-31.3/src/kernel/chainparams.cpp patched/bitcoin-31.3/src/kernel/chainparams.cpp
---- a/src/kernel/chainparams.cpp
-+++ b/src/kernel/chainparams.cpp
-@@ -561,6 +561,7 @@
-     explicit CRegTestParams(const RegTestOptions& opts)
-     {
-         m_chain_type = ChainType::REGTEST;
-+        consensus.waystone_experimental = opts.waystone_experimental;
-         consensus.signet_blocks = false;
-         consensus.signet_challenge.clear();
-         consensus.nSubsidyHalvingInterval = 150;
-diff -ruN -x build pristine/bitcoin-31.3/src/kernel/chainparams.h patched/bitcoin-31.3/src/kernel/chainparams.h
---- a/src/kernel/chainparams.h
-+++ b/src/kernel/chainparams.h
-@@ -152,6 +152,7 @@
-         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
-         bool fastprune{false};
-         bool enforce_bip94{false};
-+        bool waystone_experimental{false};
-     };
- 
-     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
-diff -ruN -x build pristine/bitcoin-31.3/src/rpc/blockchain.cpp patched/bitcoin-31.3/src/rpc/blockchain.cpp
---- a/src/rpc/blockchain.cpp
-+++ b/src/rpc/blockchain.cpp
-@@ -1387,6 +1387,8 @@
-                 {RPCResult::Type::BOOL, "automatic_pruning", /*optional=*/true, "whether automatic pruning is enabled (only present if pruning is enabled)"},
-                 {RPCResult::Type::NUM, "prune_target_size", /*optional=*/true, "the target size used by pruning (only present if automatic pruning is enabled)"},
-                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "the block challenge (aka. block script), in hexadecimal (only present if the current network is a signet)"},
-+                {RPCResult::Type::BOOL, "waystone_experimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: whether this node enforces the DFX Waystone demo rules (true only on a regtest chain started with -waystoneexperimental=1)"},
-+                {RPCResult::Type::BOOL, "waystone_triple", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: whether this node enforces the DFX test network v2 key 0xa7 (secp256k1 + secp521r1 + SHRINCS, all three required); true exactly when waystone_experimental is true"},
-                 (IsDeprecatedRPCEnabled("warnings") ?
-                     RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
-                     RPCResult{RPCResult::Type::ARR, "warnings", "any network and blockchain warnings (run with `-deprecatedrpc=warnings` to return the latest warning as a single string)",
-@@ -1438,6 +1440,8 @@
-             chainman.GetParams().GetConsensus().signet_challenge;
-         obj.pushKV("signet_challenge", HexStr(signet_challenge));
-     }
-+    obj.pushKV("waystone_experimental", chainman.GetConsensus().waystone_experimental);
-+    obj.pushKV("waystone_triple", chainman.GetConsensus().waystone_experimental);
- 
-     NodeContext& node = EnsureAnyNodeContext(request.context);
-     obj.pushKV("warnings", node::GetWarningsForRpc(*CHECK_NONFATAL(node.warnings), IsDeprecatedRPCEnabled("warnings")));
-diff -ruN -x build pristine/bitcoin-31.3/src/script/interpreter.cpp patched/bitcoin-31.3/src/script/interpreter.cpp
---- a/src/script/interpreter.cpp
-+++ b/src/script/interpreter.cpp
-@@ -5,6 +5,15 @@
- 
- #include <script/interpreter.h>
- 
-+#include <openssl/bn.h>
-+#include <openssl/ec.h>
-+#include <openssl/evp.h>
-+#include <openssl/obj_mac.h>
+diff --git a/src/waystone/shrincs_verify.cpp b/src/waystone/shrincs_verify.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..53758ad74c69808cef29f8162ba127082fb93fe5
+--- /dev/null
++++ b/src/waystone/shrincs_verify.cpp
+@@ -0,0 +1,30 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
-+#include <crypto/shrincs/shrincs.h>
++#include <waystone/shrincs_verify.h>
++
++#include <waystone/shrincs/shrincs.h>
 +
 +#include <mutex>
 +
- #include <crypto/ripemd160.h>
- #include <crypto/sha1.h>
- #include <crypto/sha256.h>
-@@ -1416,7 +1425,8 @@
-     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
-         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
-             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
--                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
-+                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
-+                // OP_2: EXPERIMENTAL P2MR (BIP 360) uses the BIP 341 signature message as well.
-                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
-                 // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
-                 // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
-@@ -1494,7 +1504,8 @@
-         // 32-byte public keys in the tapscript signature opcode execution.
-         // An upgradable public key version (with a size not 32-byte) may
-         // request a different key_version with a new sigversion.
--        key_version = 0;
-+        // EXPERIMENTAL Waystone demo (regtest only): the demo leaf sets the key's prefix byte here; 0 otherwise.
-+        key_version = execdata.m_key_version;
-         break;
-     default:
-         assert(false);
-@@ -1741,6 +1752,121 @@
-     return true;
- }
- 
-+namespace {
-+/**
-+ * EXPERIMENTAL, NOT A STANDARD: the secp521r1 Schnorr verification of the DFX Waystone demo (@dfx.swiss/waystone,
-+ * p521DemoVerify): x-only 66-byte keys with even y, r || s packed big-endian into 131 bytes, challenge
-+ * SHAKE256(SHA256(tag) || SHA256(tag) || r || P.x || m) with 98 bytes reduced modulo n, tag
-+ * "WaystoneDemo/P521/challenge", accept iff R = s*G - e*P is finite, has even y and x(R) = r.
-+ */
-+bool WaystoneDemoP521Verify(std::span<const unsigned char> sig, const uint256& msg, std::span<const unsigned char> key)
-+{
-+    if (sig.size() != 131 || key.size() != 66) return false;
-+    using BnPtr = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
-+    using PointPtr = std::unique_ptr<EC_POINT, decltype(&EC_POINT_free)>;
-+    std::unique_ptr<BN_CTX, decltype(&BN_CTX_free)> ctx{BN_CTX_new(), BN_CTX_free};
-+    std::unique_ptr<EC_GROUP, decltype(&EC_GROUP_free)> group{EC_GROUP_new_by_curve_name(NID_secp521r1), EC_GROUP_free};
-+    BnPtr packed{BN_bin2bn(sig.data(), sig.size(), nullptr), BN_free};
-+    BnPtr r{BN_new(), BN_free}, s{BN_new(), BN_free}, p{BN_new(), BN_free}, px{BN_bin2bn(key.data(), key.size(), nullptr), BN_free};
-+    BnPtr e{BN_new(), BN_free}, ne{BN_new(), BN_free}, x{BN_new(), BN_free}, y{BN_new(), BN_free};
-+    if (!ctx || !group || !packed || !r || !s || !p || !px || !e || !ne || !x || !y) return false;
-+    if (BN_num_bits(packed.get()) > 1042) return false;
-+    if (!BN_rshift(r.get(), packed.get(), 521) || !BN_copy(s.get(), packed.get()) || !BN_mask_bits(s.get(), 521)) return false;
-+    const BIGNUM* n = EC_GROUP_get0_order(group.get());
-+    if (!EC_GROUP_get_curve(group.get(), p.get(), nullptr, nullptr, ctx.get())) return false;
-+    if (BN_cmp(px.get(), p.get()) >= 0 || BN_cmp(r.get(), p.get()) >= 0 || BN_cmp(s.get(), n) >= 0) return false;
-+    PointPtr P{EC_POINT_new(group.get()), EC_POINT_free}, R{EC_POINT_new(group.get()), EC_POINT_free};
-+    if (!P || !R) return false;
-+    if (!EC_POINT_set_compressed_coordinates(group.get(), P.get(), px.get(), 0, ctx.get())) return false;
++namespace waystone {
 +
-+    unsigned char tag[32];
-+    static const std::string TAG{"WaystoneDemo/P521/challenge"};
-+    CSHA256().Write(reinterpret_cast<const unsigned char*>(TAG.data()), TAG.size()).Finalize(tag);
-+    unsigned char r66[66];
-+    if (BN_bn2binpad(r.get(), r66, sizeof(r66)) != 66) return false;
-+    unsigned char digest[98];
-+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> md{EVP_MD_CTX_new(), EVP_MD_CTX_free};
-+    if (!md || !EVP_DigestInit_ex(md.get(), EVP_shake256(), nullptr) || !EVP_DigestUpdate(md.get(), tag, 32) ||
-+        !EVP_DigestUpdate(md.get(), tag, 32) || !EVP_DigestUpdate(md.get(), r66, 66) ||
-+        !EVP_DigestUpdate(md.get(), key.data(), key.size()) || !EVP_DigestUpdate(md.get(), msg.begin(), 32) ||
-+        !EVP_DigestFinalXOF(md.get(), digest, sizeof(digest))) {
-+        return false;
-+    }
-+    if (!BN_bin2bn(digest, sizeof(digest), e.get()) || !BN_nnmod(e.get(), e.get(), n, ctx.get())) return false;
-+    if (!BN_sub(ne.get(), n, e.get()) || !BN_nnmod(ne.get(), ne.get(), n, ctx.get())) return false;
-+    // R = s*G + (n - e)*P
-+    if (!EC_POINT_mul(group.get(), R.get(), s.get(), P.get(), ne.get(), ctx.get())) return false;
-+    if (EC_POINT_is_at_infinity(group.get(), R.get())) return false;
-+    if (!EC_POINT_get_affine_coordinates(group.get(), R.get(), x.get(), y.get(), ctx.get())) return false;
-+    return !BN_is_odd(y.get()) && BN_cmp(x.get(), r.get()) == 0;
-+}
-+
-+/**
-+ * EXPERIMENTAL, DFX test network v2: SHRINCS (draft BIP 363 0.2.0) verification of a stateless signature with the
-+ * context "DFX/Waystone/v2", through the vendored shrincs-c. shrincs-c keeps global state (a compression counter and
-+ * hook pointers) and is not thread-safe, so the script check threads call it one at a time.
-+ */
-+bool WaystoneV2ShrincsVerify(std::span<const unsigned char> sig, std::span<const unsigned char> msg, std::span<const unsigned char> key)
++bool ShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig,
++                   std::span<const unsigned char> ctx) noexcept
 +{
++    // shrincs-c counts compressions and keeps hooks in global variables, so the script check threads take turns.
++    // shrincs_verify allocates nothing and has no result for an internal error: 0 is a verdict. Only the lock could throw,
++    // which ends the process here.
 +    static std::mutex shrincs_mutex;
-+    static const std::string CONTEXT{"DFX/Waystone/v2"};
-+    if (sig.size() != WAYSTONE_V2_SHRINCS_SIG_SIZE || key.size() != SHRINCS_PUBKEY_BYTES) return false;
-+    // The stateless path only: indicator byte 255 (FXMSS_HEIGHT).
-+    if (sig[0] != 0xff) return false;
++    if (pubkey.size() != SHRINCS_PUBKEY_BYTES) return false;
 +    std::lock_guard<std::mutex> lock{shrincs_mutex};
-+    return shrincs_verify(msg.data(), msg.size(), sig.data(), sig.size(), reinterpret_cast<const uint8_t*>(CONTEXT.data()),
-+                          CONTEXT.size(), key.data()) == 1;
++    return shrincs_verify(msg.data(), msg.size(), sig.data(), sig.size(), ctx.data(), ctx.size(), pubkey.data()) == 1;
 +}
-+} // namespace
 +
-+template <class T>
-+bool GenericTransactionSignatureChecker<T>::CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
++bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept
 +{
-+    // EXPERIMENTAL Waystone demo (regtest only), the rules of @dfx.swiss/waystone executeWaystoneDemoLeaf.
-+    if (flagged_pubkey.empty()) return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
-+    const uint8_t flag = flagged_pubkey[0];
-+    const auto key = flagged_pubkey.subspan(1);
-+    size_t sig_data_size;
-+    if (flag == WAYSTONE_DEMO_FLAG_P521 && key.size() == 66) {
-+        sig_data_size = 131;
-+    } else if (flag == WAYSTONE_DEMO_FLAG_K1_P521 && key.size() == 32 + 66) {
-+        sig_data_size = 64 + 131;
-+    } else if (flag == WAYSTONE_V2_FLAG_TRIPLE && key.size() == WAYSTONE_V2_KEY_SIZE) {
-+        sig_data_size = WAYSTONE_V2_SIG_SIZE - 1;
-+    } else {
-+        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
-+    }
-+    if (sig.size() != sig_data_size + 1) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_SIZE);
-+    const uint8_t hashtype = sig.back();
-+    if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
-+    // DFX test network v2: SIGHASH_ALL only.
-+    if (flag == WAYSTONE_V2_FLAG_TRIPLE && hashtype != SIGHASH_ALL) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
-+    execdata.m_key_version = flag;
-+    uint256 sighash;
-+    if (!this->txdata) return HandleMissingData(m_mdb);
-+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb)) {
-+        return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
-+    }
-+    const auto data = sig.first(sig_data_size);
-+    bool valid;
-+    if (flag == WAYSTONE_DEMO_FLAG_P521) {
-+        valid = WaystoneDemoP521Verify(data, sighash, key);
-+    } else if (flag == WAYSTONE_V2_FLAG_TRIPLE) {
-+        // All three, no alternative: BIP-340 and secp521r1 over the signature hash (key_version 0xa7), then SHRINCS over
-+        // sighash || both signatures, which binds them.
-+        std::vector<unsigned char> shrincs_msg(sighash.begin(), sighash.end());
-+        shrincs_msg.insert(shrincs_msg.end(), data.begin(), data.begin() + 64 + 131);
-+        valid = XOnlyPubKey{key.first(32)}.VerifySchnorr(sighash, data.first(64)) &&
-+                WaystoneDemoP521Verify(data.subspan(64, 131), sighash, key.subspan(32, 66)) &&
-+                WaystoneV2ShrincsVerify(data.subspan(64 + 131), shrincs_msg, key.subspan(32 + 66));
-+    } else {
-+        valid = XOnlyPubKey{key.first(32)}.VerifySchnorr(sighash, data.first(64)) &&
-+                WaystoneDemoP521Verify(data.subspan(64), sighash, key.subspan(32));
-+    }
-+    if (!valid) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
-+    return true;
++    static constexpr unsigned char CTX[8]{'b', 'i', 't', 'c', 'o', 'i', 'n', '0'};
++    return ShrincsVerify(pubkey, msg, sig, CTX);
 +}
 +
- template <class T>
- bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
- {
-@@ -1987,6 +2113,71 @@
-             }
-             return set_success(serror);
-         }
-+    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh && (flags & SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL)) {
-+        // EXPERIMENTAL, regtest only (-waystoneexperimental): BIP 360 P2MR "Script Validation", then leaf 0xc0 as
-+        // BIP 342 tapscript, leaf 0xc2 as the DFX Waystone demo leaf `<prefix || key> OP_CHECKSIG`; every other leaf
-+        // version is refused (BIP 360 would leave it unencumbered; the experiment does not).
-+        if (stack.size() == 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
-+        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-+        if (!stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
-+            if (stack.size() == 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-+            const valtype& annex = SpanPopBack(stack);
-+            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
-+            execdata.m_annex_present = true;
-+        } else {
-+            execdata.m_annex_present = false;
-+        }
-+        execdata.m_annex_init = true;
-+        const valtype& control = SpanPopBack(stack);
-+        const valtype& script = SpanPopBack(stack);
-+        if (control.empty() || control.size() > P2MR_CONTROL_MAX_SIZE || (control.size() - 1) % TAPROOT_CONTROL_NODE_SIZE != 0) {
-+            return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
-+        }
-+        // BIP 360: the low bit of the control byte is unused and must be 1.
-+        if ((control[0] & 1) != 1) return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
-+        const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
-+        execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, script);
-+        uint256 k = execdata.m_tapleaf_hash;
-+        for (size_t i = 1; i < control.size(); i += TAPROOT_CONTROL_NODE_SIZE) {
-+            k = ComputeTapbranchHash(std::span<const unsigned char>{k.begin(), k.end()}, std::span{control}.subspan(i, TAPROOT_CONTROL_NODE_SIZE));
-+        }
-+        if (memcmp(k.begin(), program.data(), WITNESS_V2_P2MR_SIZE) != 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-+        execdata.m_tapleaf_hash_init = true;
-+        if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
-+            exec_script = CScript(script.begin(), script.end());
-+            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
-+            execdata.m_validation_weight_left_init = true;
-+            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::TAPSCRIPT, checker, execdata, serror);
-+        }
-+        if (leaf_version == WAYSTONE_DEMO_LEAF_VERSION) {
-+            // The one demo template: a single push of prefix || key (direct push or OP_PUSHDATA1), then OP_CHECKSIG.
-+            size_t offset, length;
-+            if (script.size() > 1 && script[0] >= 1 && script[0] <= 75) {
-+                offset = 1;
-+                length = script[0];
-+            } else if (script.size() > 2 && script[0] == OP_PUSHDATA1) {
-+                offset = 2;
-+                length = script[1];
-+            } else {
-+                return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
-+            }
-+            if (script.size() != offset + length + 1 || script.back() != OP_CHECKSIG) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
-+            // DFX test network v2 (key 0xa7): exactly the 150-byte script with OP_PUSHDATA1, the single-leaf control block
-+            // c3 and no annex; the witness is then exactly [signature, script, c3].
-+            if (length > 0 && script[offset] == WAYSTONE_V2_FLAG_TRIPLE) {
-+                if (script.size() != WAYSTONE_V2_SCRIPT_SIZE || script[0] != OP_PUSHDATA1) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
-+                if (control.size() != 1 || execdata.m_annex_present) return set_error(serror, SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE);
-+            }
-+            if (stack.size() != 1) return set_error(serror, SCRIPT_ERR_CLEANSTACK);
-+            if (stack.front().empty()) return set_error(serror, SCRIPT_ERR_EVAL_FALSE);
-+            execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
-+            execdata.m_codeseparator_pos_init = true;
-+            if (!checker.CheckWaystoneDemoSignature(stack.front(), std::span{script}.subspan(offset, length), execdata, serror)) {
-+                return false; // serror is set
-+            }
-+            return set_success(serror);
-+        }
-+        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
-     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
-         return true;
-     } else {
-@@ -2190,6 +2381,7 @@
-         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
-         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
-         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
-+        FLAG_NAME(WAYSTONE_EXPERIMENTAL),
-     };
- #undef FLAG_NAME
-     return g_names_to_enum;
-diff -ruN -x build pristine/bitcoin-31.3/src/script/interpreter.h patched/bitcoin-31.3/src/script/interpreter.h
---- a/src/script/interpreter.h
-+++ b/src/script/interpreter.h
-@@ -145,6 +145,10 @@
-     // Making unknown public key versions (in BIP 342 scripts) non-standard
-     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
- 
-+    // EXPERIMENTAL, regtest only (-waystoneexperimental): BIP-360 P2MR outputs (witness v2) with the DFX Waystone
-+    // demo leaf 0xc2. Not a Bitcoin consensus rule; never set outside a regtest chain that asked for it.
-+    SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL,
++} // namespace waystone
+diff --git a/src/waystone/shrincs_verify.h b/src/waystone/shrincs_verify.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..87118ce3ffda0f13430546cbacf9a152d0a6f20f
+--- /dev/null
++++ b/src/waystone/shrincs_verify.h
+@@ -0,0 +1,20 @@
++// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
++// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
-     // Constants to point to the highest flag in use. Add new flags above this line.
-     //
-     SCRIPT_VERIFY_END_MARKER
-@@ -231,6 +235,10 @@
- 
-     //! The hash of the corresponding output
-     std::optional<uint256> m_output_hash;
++#ifndef BITCOIN_WAYSTONE_SHRINCS_VERIFY_H
++#define BITCOIN_WAYSTONE_SHRINCS_VERIFY_H
 +
-+    //! key_version of the BIP 342 signature message extension (0 for BIP 342; the prefix byte of an EXPERIMENTAL
-+    //! Waystone demo key).
-+    uint8_t m_key_version = 0;
- };
- 
- /** Signature hash sizes */
-@@ -245,6 +253,22 @@
- static constexpr size_t TAPROOT_CONTROL_MAX_NODE_COUNT = 128;
- static constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
- 
-+// EXPERIMENTAL Waystone demo (regtest only): P2MR (BIP 360) program size, control block bounds, the assumed demo leaf
-+// version and the assumed key-type prefix bytes of @dfx.swiss/waystone (WAYSTONE_DEMO_ASSUMPTIONS).
-+static constexpr size_t WITNESS_V2_P2MR_SIZE = 32;
-+static constexpr size_t P2MR_CONTROL_MAX_SIZE = 1 + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
-+static constexpr uint8_t WAYSTONE_DEMO_LEAF_VERSION = 0xc2;
-+static constexpr uint8_t WAYSTONE_DEMO_FLAG_P521 = 0xa1;
-+static constexpr uint8_t WAYSTONE_DEMO_FLAG_K1_P521 = 0xa3;
-+// DFX test network v2 (Waystone v2, experimental encoding, not Bitcoin consensus): one leaf 0xc2 of exactly
-+// `4c 93 a7 || x-only secp256k1 (32) || x-only secp521r1 (66) || SHRINCS (48) || ac`, control block c3, no annex; the
-+// signature is BIP-340 (64) || secp521r1 Schnorr (131) || SHRINCS stateless (5777) || SIGHASH_ALL, all three required.
-+static constexpr uint8_t WAYSTONE_V2_FLAG_TRIPLE = 0xa7;
-+static constexpr size_t WAYSTONE_V2_KEY_SIZE = 32 + 66 + 48;
-+static constexpr size_t WAYSTONE_V2_SCRIPT_SIZE = 3 + WAYSTONE_V2_KEY_SIZE + 1;
-+static constexpr size_t WAYSTONE_V2_SHRINCS_SIG_SIZE = 5777;
-+static constexpr size_t WAYSTONE_V2_SIG_SIZE = 64 + 131 + WAYSTONE_V2_SHRINCS_SIG_SIZE + 1;
++#include <span>
 +
- extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
- extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
- extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
-@@ -284,6 +308,13 @@
-         return false;
-     }
- 
-+    //! EXPERIMENTAL Waystone demo signature (regtest only): `sig` is sig_data || hash_type, `flagged_pubkey` the prefix
-+    //! byte followed by the key data.
-+    virtual bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
-+    {
-+        return false;
-+    }
++namespace waystone {
 +
-     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
-     {
-          return false;
-@@ -329,6 +360,7 @@
-     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
-     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
-     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
-+    bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
-     bool CheckLockTime(const CScriptNum& nLockTime) const override;
-     bool CheckSequence(const CScriptNum& nSequence) const override;
- };
-@@ -354,6 +386,11 @@
-         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
-     }
- 
-+    bool CheckWaystoneDemoSignature(std::span<const unsigned char> sig, std::span<const unsigned char> flagged_pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
-+    {
-+        return m_checker.CheckWaystoneDemoSignature(sig, flagged_pubkey, execdata, serror);
-+    }
++/** shrincs_verify of BIP 363 for stateful and stateless signatures, through the vendored shrincs-c. */
++bool ShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig,
++                   std::span<const unsigned char> ctx) noexcept;
 +
-     bool CheckLockTime(const CScriptNum& nLockTime) const override
-     {
-         return m_checker.CheckLockTime(nLockTime);
-diff -ruN -x build pristine/bitcoin-31.3/src/validation.cpp patched/bitcoin-31.3/src/validation.cpp
---- a/src/validation.cpp
-+++ b/src/validation.cpp
-@@ -2289,6 +2289,11 @@
-         flags |= SCRIPT_VERIFY_NULLDUMMY;
-     }
- 
-+    // EXPERIMENTAL Waystone demo rules: only a regtest chain started with -waystoneexperimental sets this parameter.
-+    if (consensusparams.waystone_experimental) {
-+        flags |= SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL;
-+    }
++/** The same with the context "bitcoin0" of Wayscript. */
++bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept;
 +
-     return flags;
- }
- 
++}// namespace waystone
++
++#endif // BITCOIN_WAYSTONE_SHRINCS_VERIFY_H

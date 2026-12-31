@@ -1,28 +1,30 @@
 // Rendering test of the patched transaction list (run through test/render.sh): the built explorer of
 // WAYSTONE_EXPLORER_DIST in Chromium (Playwright from WAYSTONE_PLAYWRIGHT), every API request answered from
-// test/fixtures (public waystone.info transactions); five cases change a fixture inside the test browser only (a
-// malformed Waystone witness in one or two inputs, an input without witness, the grant signed SIGHASH_SINGLE |
-// ANYONECANPAY, a coinbase input). It checks the signature column and the
-// signature icons inline in the witness rows of the details view. Nothing leaves this machine.
+// the transactions of spends.mjs, some of them changed for one case (another key type or leaf version, a malformed
+// witness, an input without witness, the grant signed SIGHASH_SINGLE | ANYONECANPAY, a coinbase input). It checks the
+// signature column, the signature icons inline in the witness rows of the details view and the panel of the revealed
+// leaves. Nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import * as spends from './spends.mjs';
 
 const DIST = process.env.WAYSTONE_EXPLORER_DIST;
 const PLAYWRIGHT = process.env.WAYSTONE_PLAYWRIGHT;
 if (!DIST || !PLAYWRIGHT) throw new Error('run through test/render.sh (WAYSTONE_EXPLORER_DIST, WAYSTONE_PLAYWRIGHT)');
 const { chromium } = createRequire(join(PLAYWRIGHT, 'package.json'))('playwright');
 
-const fixture = (txid) =>
-  JSON.parse(readFileSync(fileURLToPath(new URL(`fixtures/${txid}.json`, import.meta.url)), 'utf8'));
-const ONE = 'fceddd544f9237fad3476d07bce9b2b7ad777ad69a9d5ac4dbf8ce62923c4781';
-const TWO = 'd781c6136808bd55ce965a0cb55fc31ec0b5ad503a9f15d58685b6bbb9ca5dea';
-const GRANT = '2f3761a67e01f094532365d5c329116380722720d731cdf38d7837696eab17f8';
-const LABEL = 'SIGHASH_ALL (Waystone v2: secp256k1 + P-521 + SHRINCS; not verified by the explorer)';
+const { keyInput, p2mrInput, checksig, filler, transaction } = spends;
+const ONE = spends.ONE.txid;
+const TWO = spends.TWO.txid;
+const GRANT = spends.GRANT.txid;
+const TRANSACTIONS = Object.fromEntries([spends.ONE, spends.TWO, spends.ZERO, spends.GRANT].map((tx) => [tx.txid, tx]));
+const fixture = (txid) => structuredClone(TRANSACTIONS[txid]);
+const LABEL =
+  'SIGHASH_ALL (Wayscript 0x43: secp256k1 + secp521r1 + SHRINCS stateless; not verified by the explorer)';
 
 const TYPES = {
   '.html': 'text/html',
@@ -46,7 +48,7 @@ test.after(async () => {
   server.close();
 });
 
-/** Answers the explorer's API for `tx` from the fixtures (a case may have changed `tx` beforehand). */
+/** Answers the explorer's API for `tx` from spends.mjs (a case may have changed `tx` beforehand). */
 async function routeApi(page, tx) {
   await page.routeWebSocket(/\/api\/v1\/ws/, () => {});
   await page.route(/\/api\//, (route) => {
@@ -54,7 +56,7 @@ async function routeApi(page, tx) {
     if (path === `/api/tx/${tx.txid}`) return route.fulfill({ json: tx });
     if (path === `/api/tx/${tx.txid}/outspends`) return route.fulfill({ json: tx.vout.map(() => ({ spent: false })) });
     if (path === '/api/blocks/tip/height') return route.fulfill({ body: String(tx.status.block_height + 1) });
-    return route.fulfill({ status: 404, body: 'not in the fixtures' });
+    return route.fulfill({ status: 404, body: 'not in spends.mjs' });
   });
 }
 
@@ -139,17 +141,26 @@ async function render(size, tx, mode) {
 }
 
 const withWitness = (txid, change) => {
-  const tx = structuredClone(fixture(txid));
+  const tx = fixture(txid);
   change(tx);
   return tx;
 };
+/** A transaction that spends `vin` alone. */
+const spending = (vin) => transaction([vin], [spends.ONE.vout[0]]);
+const PATH = [filler('step 1', 32), filler('step 2', 32)];
+const SINGLE = spending(keyInput(0x01, { path: PATH, annex: '50aabb' }));
+const STATEFUL = spending(keyInput(0x42, { depth: 20, hashType: 0x83 }));
+const UNDEFINED = spending(keyInput(0x43, { version: 0xc0 }));
+const UNKNOWN = spending(p2mrInput(checksig('04aa'), ['01']));
+const DEEP = spending(keyInput(0x02, { path: Array.from({ length: 128 }, (_, i) => filler(`deep ${i}`, 32)) }));
+const NOTE = (tooltip) => ({ kind: 'unrecognized', tooltip });
 const KEY = { kind: 'sighash-1', tooltip: LABEL };
 const INLINE = { kind: 'inline key', tooltip: LABEL };
 const ACP = { kind: 'sighash-131', tooltip: 'SIGHASH_SINGLE | ACP' };
 const CASES = [
   // [name, tx, column in the default mode, column with ?sigs=all, inline icons of the details view]
-  ['one-input Waystone v2 transfer', fixture(ONE), [], [KEY], [INLINE]],
-  ['two-input Waystone v2 transfer', fixture(TWO), [], [KEY, KEY], [INLINE, INLINE]],
+  ['one-input transfer', fixture(ONE), [], [KEY], [INLINE]],
+  ['two-input transfer', fixture(TWO), [], [KEY, KEY], [INLINE, INLINE]],
   [
     'P2WPKH grant',
     fixture(GRANT),
@@ -161,18 +172,57 @@ const CASES = [
     ],
   ],
   [
-    'malformed Waystone witness (control block c2)',
-    withWitness(ONE, (tx) => (tx.vin[0].witness[2] = 'c2')),
+    'malformed witness (control block c3)',
+    withWitness(ONE, (tx) => (tx.vin[0].witness[2] = 'c3')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }],
     [],
   ],
   [
     'two inputs, the first malformed',
-    withWitness(TWO, (tx) => (tx.vin[0].witness[2] = 'c2')),
+    withWitness(TWO, (tx) => (tx.vin[0].witness[2] = 'c3')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }, KEY],
     [INLINE],
+  ],
+  [
+    'key type 0x42, stateful SHRINCS, SIGHASH_SINGLE | ANYONECANPAY',
+    STATEFUL,
+    [
+      {
+        kind: 'sighash-131',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+    [
+      {
+        kind: 'sighash-131',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+    [
+      {
+        kind: 'inline key',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+  ],
+  [
+    'undefined leaf version 0xc0',
+    UNDEFINED,
+    [],
+    [NOTE('undefined leaf version 0xc0: the script does not run')],
+    [],
+  ],
+  [
+    'unknown key type 0x04',
+    UNKNOWN,
+    [],
+    [NOTE('unknown key type 0x04: every non-empty signature succeeds')],
+    [],
   ],
   [
     'an input without witness',
@@ -193,7 +243,7 @@ const CASES = [
     ],
   ],
   [
-    // A coinbase input: upstream reads no signature data at all (no _sigs, no _sigUnrecognized), as before the patch.
+    // A coinbase input: upstream reads no signature data at all (no _sigs, no _sigNotes), as before the patch.
     'coinbase input',
     withWitness(GRANT, (tx) => {
       tx.vin[0] = {
@@ -226,3 +276,201 @@ for (const size of Object.keys(VIEWPORTS)) {
     });
   }
 }
+
+for (const [name, viewport] of Object.entries(VIEWPORTS)) {
+  test(name + ': signature diagram directly below the Details table even when native Flow is hidden', async () => {
+    const context = await browser.newContext(viewport);
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(7000);
+      const errors = [];
+      page.on('pageerror', err => errors.push(err.message));
+      await routeApi(page, fixture(TWO));
+      const url = BASE + '/tx/' + TWO + '?mode=details&showFlow=false';
+      await page.goto(url);
+      const panel = page.locator('#waystone');
+      await panel.waitFor();
+      const trees = panel.locator('app-taproot-address-scripts .echarts svg');
+      await trees.nth(1).waitFor();
+      assert.equal(await trees.count(), 2);
+      for (const tree of await trees.all()) {
+        for (const label of ['secp256k1', 'secp521r1', 'SHRINCS']) await tree.getByText(label, { exact: false }).first().waitFor();
+      }
+      assert.equal(await page.locator('tx-bowtie-graph').count(), 0);
+      assert.ok(await panel.evaluate(el => el.previousElementSibling.innerText.includes('Transaction hex')));
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const visible = () => page.waitForFunction(() => {
+        const r = document.querySelector('#waystone .proof .echarts')?.getBoundingClientRect();
+        return r && r.top >= 55 && r.bottom <= innerHeight;
+      });
+      await page.locator('a[href$="#waystone"]').click();
+      await visible();
+      assert.equal(new URL(page.url()).hash, '#waystone');
+      await page.reload();
+      await visible();
+      // Same URL navigation also triggers Angular's scroll restoration.
+      await page.locator('a[href$="#waystone"]').click();
+      await visible();
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  test(name + ': native flow, proof, working Transaction hex link and first receipt', async () => {
+    const context = await browser.newContext(viewport);
+    try {
+      const page = await context.newPage();
+      const one = fixture(ONE);
+      const grant = fixture(GRANT);
+      const address = grant.vout[0].scriptpubkey_address;
+      await routeApi(page, one);
+      const path = '/api/address/' + address;
+      const zero = { funded_txo_count: 0, funded_txo_sum: 0, spent_txo_count: 0, spent_txo_sum: 0, tx_count: 0 };
+      await page.route('**' + path + '**', route => {
+        const url = new URL(route.request().url()).pathname;
+        if (url === path) return route.fulfill({json: {address, mempool_stats: zero,
+          chain_stats: {...zero, funded_txo_count: 1, funded_txo_sum: 10000, tx_count: 1}}});
+        if (url.endsWith('/utxo')) return route.fulfill({json: [{txid: GRANT, vout: 0, value: 10000, status: grant.status}]});
+        return route.fulfill({json: [grant]});
+      });
+      page.setDefaultTimeout(9000);
+      const hexPath = '/api/tx/' + ONE + '/hex';
+      // Only the actual API route may return this payload. Wrong paths fall back to the SPA.
+      const hex = '020000000001';
+      await context.route(BASE + hexPath, route => route.fulfill({contentType: 'text/plain', body: hex}));
+      await page.goto(BASE + '/tx/' + ONE + '?mode=details&showFlow=true');
+      const graph = page.locator('tx-bowtie-graph');
+      await graph.locator('svg').first().waitFor();
+      assert.equal(await graph.count(), 1);
+      assert.ok(await graph.locator('svg').first().evaluate(svg => svg.getBoundingClientRect().width > 100));
+      await page.locator('#waystone .proof').waitFor();
+      assert.match(await page.locator('#waystone').innerText(), /SHRINCS/);
+      const amounts = page.locator('.amounts');
+      assert.match(await amounts.innerText(), /Returned/);
+      assert.equal(await amounts.locator('app-amount').count(), 4);
+      assert.ok(await amounts.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const link = page.getByRole('link', {name: 'Transaction hex', exact: true});
+      assert.equal(await link.getAttribute('href'), hexPath);
+      const [tab] = await Promise.all([context.waitForEvent('page'), link.click()]);
+      await tab.waitForLoadState('domcontentloaded');
+      assert.equal(tab.url(), BASE + hexPath);
+      assert.equal(await tab.locator('body').innerText(), hex);
+      await tab.close();
+      for (const path of ['/docs/', '/network/', '/node/', '/status']) {
+        assert.ok(await page.locator(`.link-tree a[href="${path}"]`).count());
+      }
+      if (name === 'mobile') {
+        await page.goto(BASE + '/tx/' + ONE + '?mode=tracker');
+        const actions = page.locator('app-tracker a[href$="/hex"]');
+        await actions.waitFor();
+        assert.equal(await actions.getAttribute('href'), hexPath);
+        const row = actions.locator('..');
+        const boxes = await row.locator('a').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()));
+        assert.equal(boxes.length, 3);
+        assert.ok(boxes.slice(1).every((box, i) => box.left > boxes[i].right + 4));
+        const [raw] = await Promise.all([context.waitForEvent('page'), actions.click()]);
+        await raw.waitForLoadState('domcontentloaded');
+        assert.equal(await raw.locator('body').innerText(), hex);
+        await raw.close();
+      }
+      await page.goto(BASE + '/address/' + address);
+      const card = page.locator('app-waystone-overview');
+      await card.locator('.move').first().waitFor();
+      assert.equal(await card.locator('.move app-amount').count(), 1);
+      assert.equal(await card.locator('.unspent a[href$="#vout=0"]').count(), 1);
+      assert.equal(await card.locator('.proof').count(), 0);
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    } finally { await context.close(); }
+  });
+}
+
+test('the panel of a revealed leaf: Merkle path, control block, annex, key type, signature parts and the recommendation', async () => {
+  const context = await browser.newContext(VIEWPORTS.desktop);
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    const open = async (tx) => {
+      await page.unrouteAll();
+      await routeApi(page, tx);
+      await page.goto(`${BASE}/tx/${tx.txid}?mode=details`);
+      const panel = page.locator('#waystone .proof').first();
+      await panel.locator('.echarts svg').waitFor();
+      await panel.locator('summary').click();
+      return { panel, text: (await panel.innerText()).replace(/\s+/g, ' '), chart: panel.locator('.echarts svg') };
+    };
+    const single = await open(SINGLE);
+    assert.match(single.text, /One signature is required/);
+    assert.match(single.text, /recommend that every spending path requires at least one secp521r1 or SHRINCS signature/);
+    assert.match(single.text, /65 bytes · leaf version 0xc2 · 2 Merkle path hashes/);
+    assert.match(single.text, /3 bytes · 50aabb/);
+    assert.match(single.text, /0x01 · secp256k1/);
+    assert.equal(await single.panel.locator('tr.path').count(), 2);
+    assert.equal(await single.chart.getByText('Hidden path', { exact: false }).count(), 2);
+    const stateful = await open(STATEFUL);
+    assert.match(stateful.text, /secp521r1 131 bytes/);
+    assert.match(stateful.text, /SHRINCS 854 bytes · stateful, depth 20/);
+    assert.match(stateful.text, /SIGHASH_SINGLE \| ACP \(0x83\)/);
+    const triple = await open(spends.ONE);
+    assert.match(triple.text, /5,973 bytes · SIGHASH_ALL \(0x01\)/);
+    assert.match(triple.text, /1 byte · leaf version 0xc2 · 0 Merkle path hashes/);
+    assert.match(triple.text, /SHRINCS 5,777 bytes · stateless/);
+    assert.equal(await triple.panel.locator('tr.annex').count(), 0);
+    const undefinedLeaf = await open(UNDEFINED);
+    assert.match(undefinedLeaf.text, /Undefined leaf version 0xc0/);
+    assert.equal(await undefinedLeaf.panel.locator('tr.key').count(), 0);
+    assert.match((await open(UNKNOWN)).text, /Unknown key type 0x04/);
+    const deep = await open(DEEP);
+    assert.equal(await deep.panel.locator('tr.path').count(), 128);
+    await deep.chart.getByText('123 more levels', { exact: false }).waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
+test('small screens keep address changes, fees and expanded script hashes within the content area', async () => {
+  const context = await browser.newContext({ ...VIEWPORTS.mobile, viewport: { width: 360, height: 800 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const one = fixture(ONE);
+    const grant = fixture(GRANT);
+    const address = grant.vout[0].scriptpubkey_address;
+    const path = '/api/address/' + address;
+    await routeApi(page, one);
+    const zero = { funded_txo_count: 0, funded_txo_sum: 0, spent_txo_count: 0, spent_txo_sum: 0, tx_count: 0 };
+    await page.route('**' + path + '**', route => {
+      const url = new URL(route.request().url()).pathname;
+      if (url === path) return route.fulfill({ json: { address, mempool_stats: zero,
+        chain_stats: { funded_txo_count: 2, funded_txo_sum: 14330, spent_txo_count: 1, spent_txo_sum: 10000, tx_count: 2 } } });
+      if (url.endsWith('/utxo')) return route.fulfill({ json: [{ txid: ONE, vout: 1, value: 4330, status: one.status }] });
+      return route.fulfill({ json: [one, grant] });
+    });
+    await page.goto(BASE + '/address/' + address);
+    const overview = page.locator('app-waystone-overview');
+    await overview.locator('.proof summary').click();
+    await overview.locator('.hash').first().waitFor();
+    assert.equal(await overview.locator('.move').count(), 2);
+    assert.equal(await overview.locator('.move small app-amount').count(), 1);
+    assert.ok(await overview.evaluate(el => [...el.querySelectorAll('table,td,app-amount')].every(item =>
+      item.getBoundingClientRect().right <= Math.min(innerWidth, el.getBoundingClientRect().right) + 1)));
+  } finally { await context.close(); }
+});
+
+test('search sends a zero-prefixed transaction and nonzero block to the correct routes', async () => {
+  const id = spends.ZERO.txid;
+  const context = await browser.newContext(VIEWPORTS.desktop);
+  try {
+    const page = await context.newPage();
+    const tx = fixture(id);
+    await routeApi(page, tx);
+    const hash = tx.status.block_hash;
+    await page.route('**/api/block/' + hash, route => route.fulfill({json: {id: hash, height: tx.status.block_height}}));
+    await page.goto(BASE + '/tx/' + ONE);
+    const field = page.locator('input[formcontrolname=searchText]:visible').first();
+    await field.fill(id);
+    await field.press('Enter');
+    await page.waitForURL(BASE + '/tx/' + id);
+    await field.fill(hash.toUpperCase());
+    await page.locator('button.dropdown-item:visible').filter({hasText:'Block'}).first().click();
+    await page.waitForURL(BASE + '/block/' + hash);
+  } finally { await context.close(); }
+});

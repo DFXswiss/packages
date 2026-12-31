@@ -1156,7 +1156,7 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     });
     expect(walletSettingsBody({ currency: 'EUR', expertMode: undefined })).toEqual({ currency: 'EUR' });
 
-    const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
+    const prepareRequest: import('../index').WalletWaystonePrepareRequest = { publicKey: `01${'ab'.repeat(32)}` };
     await api.waystoneRegtestPrepare(prepareRequest);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/prepare$/, 'POST', 'Bearer wallet-session', prepareRequest);
     const verifyRequest: import('../index').WalletWaystoneVerifyRequest = {
@@ -1170,23 +1170,33 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await expect(api.waystoneRegtestVerify(verifyRequest)).resolves.toEqual(verified);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/verify$/, 'POST', 'Bearer wallet-session', verifyRequest);
 
-    const keyType: import('../index').WalletWaystoneKeyType = 'secp256k1+secp521r1';
+    const keyType: import('../index').WalletWaystoneKeyType = 'secp256k1+secp521r1+shrincs';
     const liveAccount: import('../index').WalletWaystoneLiveAccount = {
+      rulesVersion: 3,
       address: 'bcrt1z',
       keyType,
       balanceSats: 0,
       utxos: [] as import('../index').WalletWaystoneLiveUtxo[],
-      faucet: { remaining: 3, nextAt: null, requests: [] as import('../index').WalletWaystoneLiveFaucetEntry[] },
+      mode: 'shared' as import('../index').WalletWaystoneLiveMode,
+      faucet: {
+        available: false,
+        remaining: 0,
+        nextAt: null,
+        requests: [] as import('../index').WalletWaystoneLiveFaucetEntry[],
+      },
       payments: [] as import('../index').WalletWaystoneLivePayment[],
+      incoming: [] as import('../index').WalletWaystoneLiveIncoming[],
       node: { status: 'unavailable', height: null },
       explorerUrl: null,
     };
     const addressRequest: import('../index').WalletWaystoneLiveAddressRequest = {
+      rulesVersion: 3,
       keyType,
-      publicKey: 'ab'.repeat(98),
+      publicKey: `43${'ab'.repeat(146)}`,
       address: 'bcrt1z',
     };
     const registered: import('../index').WalletWaystoneLiveAddress = {
+      rulesVersion: 3,
       address: 'bcrt1z',
       scriptPubKey: '5220',
       keyType,
@@ -1194,7 +1204,11 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => registered });
     await expect(api.waystoneLiveAddress(addressRequest)).resolves.toEqual(registered);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/address$/, 'POST', 'Bearer wallet-session', addressRequest);
-    const queued: import('../index').WalletWaystoneLiveFaucet = { requestId: 'f1', status: 'queued' };
+    const queued: import('../index').WalletWaystoneLiveFaucet = {
+      rulesVersion: 3,
+      requestId: 'f1',
+      status: 'queued',
+    };
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => queued });
     await expect(api.waystoneLiveFaucet()).resolves.toEqual(queued);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/faucet$/, 'POST', 'Bearer wallet-session');
@@ -1202,16 +1216,18 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     await expect(api.waystoneLiveAccount()).resolves.toEqual(liveAccount);
     expectCall(/\/v1\/wallet\/waystone\/regtest\/live\/account$/, 'GET', 'Bearer wallet-session');
     const livePrepareRequest: import('../index').WalletWaystoneLivePrepareRequest = {
-      destination: 'bcrt1q',
+      rulesVersion: 3,
+      destination: 'bcrt1z',
       amountSats: 1000,
     };
     const livePrepared: import('../index').WalletWaystoneLivePrepare = {
+      rulesVersion: 3,
       prepareId: 'prep-1',
       unsignedTx: '02',
       prevouts: [{ amountSats: 5000, scriptPubKey: '5220' }],
-      inputs: [{ index: 0, leafScript: '4c63a3', controlBlock: 'c3' } as import('../index').WalletWaystoneLiveInput],
+      inputs: [{ index: 0, leafScript: '4c9343', controlBlock: 'c2' } as import('../index').WalletWaystoneLiveInput],
       hashType: 1,
-      keyVersion: 0xa3,
+      keyVersion: 0x43,
       feeSats: 1000,
       changeSats: 3000,
       expiresAt: '2026-12-18T00:05:00.000Z',
@@ -1224,6 +1240,7 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
       signedTx: '02',
     };
     const liveSubmitted: import('../index').WalletWaystoneLiveSubmit = {
+      rulesVersion: 3,
       paymentId: 'p1',
       txid: 'cc',
       status: 'queued',

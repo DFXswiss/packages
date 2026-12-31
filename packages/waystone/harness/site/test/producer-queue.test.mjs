@@ -12,7 +12,7 @@ import {
   scriptHexOf,
   writeFundRequest,
 } from '../lib/queue.mjs';
-import { BURN_ADDRESS } from '../lib/network.mjs';
+import { BURN_ADDRESS, GENESIS_HASH } from '../lib/network.mjs';
 import { RpcError } from '../lib/rpc.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-producer-'));
@@ -25,8 +25,9 @@ const lastFund = (dir) => JSON.parse(readFileSync(join(dir, FUND_LAST_FILE), 'ut
  * answers `fail` for every call, `failOn[method]` for one method, and with `lose[method]` mines and then loses the answer.
  */
 function fakeNode() {
-  const node = { calls: [], bad: new Set(), fail: null, failOn: {}, lose: {}, blocks: [] };
+  const node = { calls: [], bad: new Set(), fail: null, failOn: {}, lose: {}, blocks: [], subsidy: 50 };
   for (let h = 0; h <= 100; h++) node.blocks.push({ hash: `hash${h}`, tx: [{ txid: `cb${h}`, vout: [] }] });
+  node.blocks[0].hash = GENESIS_HASH;
   const mine = (script, txids) => {
     const height = node.blocks.length;
     node.blocks.push({
@@ -39,9 +40,13 @@ function fakeNode() {
     node.calls.push([method, params]);
     if (node.fail) throw node.fail;
     if (node.failOn[method]) throw node.failOn[method];
-    if (method === 'getblockchaininfo') return { blocks: node.blocks.length - 1 };
+    if (method === 'getblockchaininfo') {
+      return { chain: 'regtest', waystone_rules_version: 3, blocks: node.blocks.length - 1 };
+    }
     if (method === 'getblockhash') return node.blocks[params[0]].hash;
     if (method === 'getblock') return node.blocks.find((b) => b.hash === params[0]);
+    if (isDraft([method, params])) return { hash: 'draft', hex: `${'00'.repeat(80)}01cb` };
+    if (method === 'decoderawtransaction') return { vout: [{ value: node.subsidy }, { value: 0 }] };
     let hash;
     if (method === 'generatetoaddress') hash = mine(params[1] === 'burn' ? 'burn' : scriptHexOf(params[1]), []);
     else {
@@ -61,7 +66,10 @@ function fakeNode() {
   };
   return node;
 }
-const generated = (node) => node.calls.filter(([m]) => m === 'generatetoaddress' || m === 'generateblock');
+/** A generateblock that is only assembled (submit false: the subsidy check), not mined. */
+const isDraft = ([method, params]) => method === 'generateblock' && params[2] === false;
+const generated = (node) =>
+  node.calls.filter((call) => ['generatetoaddress', 'generateblock'].includes(call[0]) && !isDraft(call));
 
 test('producer with the queue: one block per tick; batch, isolation, rejection, cadence kept', async () => {
   assert.deepEqual(REFUSAL_CODES, [-25, -26, -22, -8, -5]);
@@ -79,8 +87,9 @@ test('producer with the queue: one block per tick; batch, isolation, rejection, 
   });
   // empty queue: the burn block, recorded at the tip before + 1 without a further call
   await producer.tick();
-  assert.deepEqual(node.calls.slice(-2), [
+  assert.deepEqual(node.calls, [
     ['getblockchaininfo', undefined],
+    ['getblockhash', [0]],
     ['generatetoaddress', [1, 'burn']],
   ]);
   assert.equal(producer.health().lastHeight, 101);
@@ -248,7 +257,8 @@ test('producer: the search reads at most SCAN_LIMIT blocks and stops when everyt
   queue.markFailed([entry], 'lost', true);
   const producer = createProducer({ rpc: node.rpc, address: 'burn', intervalMs: 0, queue });
   await producer.tick();
-  const hashes = node.calls.filter(([m]) => m === 'getblockhash').map(([, [h]]) => h);
+  // (without the node check's getblockhash 0)
+  const hashes = node.calls.filter(([m, p]) => m === 'getblockhash' && p[0] > 0).map(([, [h]]) => h);
   assert.deepEqual([hashes[0], hashes.at(-1), hashes.length], [201, 1200, 1000]);
   assert.equal(queue.get('a'.repeat(64)).status, 'mined'); // not found, sent again and mined
 });
@@ -343,4 +353,13 @@ test('producer: the operator funding request, one coinbase at the next tick, the
   assert.deepEqual(node.calls.at(-1), ['generatetoaddress', [1, 'burn']]);
   assert.ok(logs.some((m) => /funding request refused/.test(m)));
   assert.equal(lastFund(dir).height, 104);
+  // the subsidy ran out after the request: dropped and logged, no coinbase of 0 sats, the tick mines the burn block
+  writeFundRequest(dir, BURN_ADDRESS);
+  node.subsidy = 0;
+  const before = generated(node).length;
+  await producer.tick();
+  assert.deepEqual(generated(node).slice(before), [['generatetoaddress', [1, 'burn']]]);
+  assert.equal(existsSync(join(dir, FUND_REQUEST_FILE)), false);
+  assert.equal(lastFund(dir).height, 104);
+  assert.ok(logs.some((m) => /funding request for bcrt1\S+ dropped: the coinbase of block \d+ pays 0 sats/.test(m)));
 });

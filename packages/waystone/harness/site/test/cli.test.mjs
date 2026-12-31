@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { intEnv, main } from '../lib/cli.mjs';
-import { EXPLORER_SNIPPET } from '../lib/pages.mjs';
+import { BRANDED } from '../lib/pages.mjs';
 import { listenLoopback } from '../lib/http.mjs';
-import { BURN_ADDRESS } from '../lib/network.mjs';
+import { BURN_ADDRESS, GENESIS_HASH } from '../lib/network.mjs';
+import { bindProducerDir } from '../lib/queue.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/site.mjs', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-site-'));
@@ -62,9 +63,9 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
   assert.equal(await main(['brand', html], {}, io), 0);
   await main(['brand', html], { WAYSTONE_SITE_URL: 'http://other/' }, io);
   const branded = readFileSync(html, 'utf8');
-  assert.ok(branded.includes(`x${EXPLORER_SNIPPET}`));
+  assert.ok(branded.includes(`x${BRANDED}`));
   assert.ok(branded.includes('href="http://127.0.0.1:4080/"'));
-  assert.equal(branded.split(EXPLORER_SNIPPET).length, 2);
+  assert.equal(branded.split(BRANDED).length, 2);
 
   const cookie = join(dir, 'electrs', '.cookie');
   assert.equal(await main(['rpcauth', 'electrs', cookie, 'cookie'], {}, io), 0);
@@ -80,9 +81,10 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
   }
 });
 
-/** A fake node RPC on loopback that answers like the patched node for the two services. */
+/** A fake node RPC on loopback that answers like the patched node for the two services; `state.subsidy` in coins. */
 async function fakeNode() {
   const calls = [];
+  const state = { subsidy: 50, rules: 3 };
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -92,9 +94,21 @@ async function fakeNode() {
       const result = {
         getblockcount: 300,
         generatetoaddress: ['blockhash'],
-        generateblock: { hash: 'blockhash2' },
-        decoderawtransaction: { txid: 't'.repeat(64), hash: 'w'.repeat(64), vin: [{}] },
-        getblockchaininfo: { chain: 'regtest', waystone_experimental: true, blocks: 300, bestblockhash: 'h', time: 1 },
+        generateblock: { hash: 'blockhash2', hex: `${'00'.repeat(80)}01cb` },
+        decoderawtransaction: {
+          txid: 't'.repeat(64),
+          hash: 'w'.repeat(64),
+          vin: [{}],
+          vout: [{ value: state.subsidy }, { value: 0 }],
+        },
+        getblockhash: GENESIS_HASH,
+        getblockchaininfo: {
+          chain: 'regtest',
+          waystone_rules_version: state.rules,
+          blocks: 300,
+          bestblockhash: 'h',
+          time: 1,
+        },
         getnetworkinfo: { subversion: 's', connections: 0 },
         getmempoolinfo: { size: 0 },
       }[method];
@@ -102,7 +116,7 @@ async function fakeNode() {
     });
   });
   const port = await listenLoopback(server, 0);
-  return { server, port, calls };
+  return { server, port, calls, state };
 }
 
 test('producer and status services against a node RPC on loopback, each with its own login', async () => {
@@ -130,6 +144,15 @@ test('producer and status services against a node RPC on loopback, each with its
   for (const h of handles) h.server.close();
   node.server.close();
   assert.ok(io.lines.some((line) => /^producer on 127\.0\.0\.1:\d+$/.test(line)));
+  // the first start bound the directory to the chain; without a token file, too, one of another chain is refused
+  const marker = join(dir, 'producer', 'genesis');
+  assert.equal(readFileSync(marker, 'utf8'), `${GENESIS_HASH}\n`);
+  writeFileSync(marker, `${'0'.repeat(64)}\n`);
+  await assert.rejects(
+    main(['producer'], { ...base, PRODUCER_DIR: join(dir, 'producer'), PRODUCER_PORT: '0' }, io, started),
+    /the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR/,
+  );
+  assert.equal(handles.length, 2);
 });
 
 test('submit-token (0600, never printed), fund (one pending request), producer with the submission queue', async () => {
@@ -144,15 +167,35 @@ test('submit-token (0600, never printed), fund (one pending request), producer w
 
   const producerDir = join(dir, 'producer');
   await main(['rpcauth', 'producer', join(producerDir, 'rpc.json')], {}, io);
-  assert.equal(await main(['fund', 'nope'], { PRODUCER_DIR: producerDir }, io), 1);
-  assert.match(io.lines.at(-1), /^E fund: not a bcrt1… address: nope$/);
-  assert.equal(await main(['fund', BURN_ADDRESS], { PRODUCER_DIR: producerDir }, io), 0);
-  assert.match(io.lines.at(-1), /spendable after 100 confirmations \(about 50 min at 30 s per block\)/);
-  assert.equal(await main(['fund', BURN_ADDRESS], { PRODUCER_DIR: producerDir }, io), 1);
-  assert.match(io.lines.at(-1), /already pending/);
-  assert.equal(await main(['fund', BURN_ADDRESS], {}, io), 1);
-
   const node = await fakeNode();
+  const fundEnv = { PRODUCER_DIR: producerDir, WAYSTONE_RPC_PORT: String(node.port) };
+  const request = join(producerDir, 'fund-request.json');
+  const fund = (address, env = fundEnv) => main(['fund', address], env, io);
+  assert.equal(await fund('nope'), 1);
+  assert.match(io.lines.at(-1), /^E fund: not a bcrt1… address: nope$/);
+  // before the first start of the producer
+  assert.equal(await fund(BURN_ADDRESS), 1);
+  assert.match(io.lines.at(-1), /^E fund: .*: no producer of this network has started with it; start it first$/);
+  bindProducerDir(producerDir);
+  // a coinbase that pays nothing, a node of another network, no node: refused, no request is left behind
+  node.state.subsidy = 0;
+  assert.equal(await fund(BURN_ADDRESS), 1);
+  assert.equal(io.lines.at(-1), 'E fund: the coinbase of block 301 pays 0 sats (no subsidy left)');
+  Object.assign(node.state, { subsidy: 50, rules: 0 });
+  assert.equal(await fund(BURN_ADDRESS), 1);
+  assert.match(io.lines.at(-1), /^E fund: wrong node: waystone_rules_version 0 instead of 3$/);
+  assert.equal(await fund(BURN_ADDRESS, { ...fundEnv, WAYSTONE_RPC_PORT: '1' }), 1);
+  assert.equal(existsSync(request), false);
+  node.state.rules = 3;
+  assert.equal(await fund(BURN_ADDRESS), 0);
+  assert.match(io.lines.at(-1), /pays its coinbase of 5000000000 sats there/);
+  assert.match(io.lines.at(-1), /spendable after 100 confirmations \(about 50 min at 30 s per block\)/);
+  assert.equal(existsSync(request), true);
+  assert.ok(!node.calls.some((call) => call.method === 'generatetoaddress'), 'fund itself mines nothing');
+  assert.equal(await fund(BURN_ADDRESS), 1);
+  assert.match(io.lines.at(-1), /already pending/);
+  assert.equal(await fund(BURN_ADDRESS, {}), 1);
+
   const handles = [];
   const env = {
     WAYSTONE_RPC_PORT: String(node.port),

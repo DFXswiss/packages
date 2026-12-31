@@ -1741,141 +1741,142 @@ prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:block
 `Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no regtest at
 all.
 
-## Waystone / P2MR regtest experiment
+## Waystone test network
 
-An experiment with the output type of the Waystone proposal
-([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
-BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
-wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
-environment that admits regtest; PRD is refused in code whatever the lists say.
+The wallet glue for the three published Waystone BIP drafts (P2MR outputs, Wayscript, Schnorr signatures for secp521r1)
+with SHRINCS (BIP 363, draft). The rules, their vectors and the pinned commits (`WAYSTONE_SPECS`) are in
+`@dfx.swiss/waystone` ([its README](../waystone/README.md)); this package re-exports what an app shows
+(`WAYSTONE_SPECS`, `WAYSTONE_PROPOSAL_URL`, `WAYSTONE_UNSUPPORTED`). The drafts are not active on any Bitcoin network, and
+the coins of the test network have no value: never send bitcoin to one of these addresses.
 
-What it does (`WaystoneRegtestExperiment.run()`):
+Everything here runs only while wallet-api reports its switch `waystoneRegtest` on (`features.waystoneRegtest` of
+`GET /v1/wallet/config`) and only in an environment that admits regtest; PRD is refused in code whatever the lists say.
 
-1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
-   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
-   a PRF session run it alike.
-2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
-   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
-   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
-3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
-   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
-4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
-   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
-   it.
+### Rules generation
 
-`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
-demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
-consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
-reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
-in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
-makes no request.
+`WAYSTONE_RULES_VERSION` is 3: the published drafts, on the network called "DFX test network v3". Generations 1 and 2 were
+experiments with key types of their own, and their chain has ended. The two wallets below name the generation in every
+registration and prepare, and read it from every answer of wallet-api (`rulesVersion`). A wallet-api that does not
+answer 3 has no Waystone for them: the call fails with `waystone-node-unavailable`, the same code as for 503
+`WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()` reads the account before
+it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. A submit whose
+answer does not name generation 3 is an open outcome (below). `WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
+generation in `payments`, `faucet.requests` and `welcomeGrant` carry `rulesVersion` 2 and are history.
 
-`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
-(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
-`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
-regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
-CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
-wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
-`/v1/wallet/waystone/regtest/live/*`):
+A submit has three outcomes, and none is guessed:
 
-- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
-  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
-  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
-  `waystone-live-address-mismatch`;
-- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
-  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
-  node's state; amounts in sats);
-- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
-  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
-  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
-  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
-  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
-  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
-  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
-  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+- **sent**: the answer names rules generation 3, a `paymentId`, `status` `queued` and exactly the txid the device signed;
+- **refused, nothing sent**: wallet-api itself refused it, a 4xx with its error code or 503 `WaystoneNodeUnavailable`;
+- **open**, `waystone-live-submit-unknown`: everything else, such as a lost connection, another 5xx, 408, an error without
+  a code of wallet-api, an incomplete answer or another txid. 409 `WaystonePrepareUsed` belongs here as well: a payment of
+  this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
+  `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 
-`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
-`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
-`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
-`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
-`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
-`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
-`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
-also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
-`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
-`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
-The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
-`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
-`WaystoneLiveErrorCode` are exported from the package root. It never sends `stableAddress`, so a disposable address
-gets no welcome grant.
+Both wallets use one key only, Wayscript key type 0x43: secp256k1, secp521r1 and SHRINCS, all three signatures required.
+The public key has 147 bytes (`43`, then the three keys), the address is P2MR with the single leaf
+`<public key> OP_CHECKSIG` (leaf version 0xc2, control block `c2`), and the hash type is SIGHASH_ALL. SHRINCS signs
+statelessly only: the counter of its stateful form must never be used twice, which a wallet on several devices cannot
+guarantee. A key of secp256k1 alone (0x01) is supported by `@dfx.swiss/waystone` and never used by a wallet.
 
-`WaystoneSharedWallet({ api, keys, env, regtestEnvs, config, confirmPayment, keyType })` is the wallet's own, stable
-identity on the same shared DEV network (version `WAYSTONE_SHARED_VERSION`, `waystone-shared/v1`): one key type
-(`secp521r1`) and one P2MR address per wallet. Its key comes from the unlocked `KeyRing`'s BIP-39 seed by
-`WAYSTONE_SHARED_V1` (HKDF-SHA-512 with salt `dfx.swiss/waystone-shared/hkdf/v1` and info `regtest|secp521r1|0`, 128
-bytes, reduced to a P-521 scalar with `mapHashToField` of `@noble/curves`; vectors in
-`src/__tests__/fixtures/waystone-shared-v1.json`, frozen like the other derivations), so the address is the same after a
-lock and unlock, a reload and a recovery of the same wallet, differs from wallet to wallet, and is independent of every
-key of the ring's chains. The secret key exists only while a payment is signed and is wiped right after; the object keeps
-the public key, the address and the ring. It refuses to be made outside `WAYSTONE_SHARED_ENVS` (`dev` only) or where
-regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the switch `waystoneRegtest` is off
-(`waystone-feature-disabled`), for another key type (`waystone-shared-key-type`), without `api` or `confirmPayment`
-(`waystone-request-failed`) and for a wiped ring (`waystone-shared-locked`). Once the ring is wiped (the lock) or after
-`dispose()` every call fails with `waystone-shared-locked`.
+### `WaystoneTripleWallet`
+
+`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
+identity on the shared DEV network: one address per wallet, the same after a lock and unlock, a reload and a recovery.
+There is no key-type option (another type given anyway is `waystone-triple-key-type`).
+
+Its three keys come from the ring's BIP-39 seed by the frozen derivation `WAYSTONE_TRIPLE_V2` (`WAYSTONE_TRIPLE_VERSION`,
+`waystone-triple/v2`): HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2` and one info per key
+(`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the first two reduced to
+scalars with `mapHashToField`, the third the 48-byte SHRINCS seed. `scripts/waystone-triple-v2-kat.py` computes the vectors
+independently (`src/__tests__/fixtures/waystone-triple-v2.json`). No key of a real chain is used.
+
+What changed for an existing wallet: its seed and its three secret keys are the same as in generation 2; the drafts encode
+the public key in another way, so its address changed once. An address of an earlier generation belongs to the ended
+chain, and its coins stay there.
+
+`open()` is asynchronous because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`. It refuses
+outside `WAYSTONE_TRIPLE_ENVS` (`dev` only) or where regtest is not allowed (`waystone-triple-unavailable`), while the
+switch is off (`waystone-feature-disabled`), without `api` or `confirmPayment` (`waystone-request-failed`), for a wiped
+ring, also one wiped meanwhile (`waystone-triple-locked`), when the module does not instantiate
+(`waystone-triple-shrincs-unavailable`) and when `signal` aborts (`waystone-triple-aborted`); nothing is derived then.
+Every secret exists only during one synchronous call and is wiped right after; the object keeps the public key, the
+address, the module and the ring. Once the ring is wiped (the lock) or after `dispose()` every call fails with
+`waystone-triple-locked`.
 
 - `address()` registers the address with `stableAddress: true` (wallet-api creates a new account's once-only welcome
   grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
   on every open of the wallet;
-- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
-- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
-  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
-  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
-  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address or
+  key type;
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`). It has wallet-api prepare the
+  payment and checks it before anything is signed: at most 8 inputs, only coins of the own address that the account
+  lists, exactly the destination and the change to the own address, a fee of at most max(1000 sats, 2 sat/vB
+  (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size, `waystoneTripleSignedVsize`), the own leaf and control
+  block, key type 0x43 and SIGHASH_ALL, and every amount a whole, not negative and exact number of sats that adds up;
+  otherwise `waystone-live-prepare-mismatch`. Then it asks the established payment
+  confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain` `BitcoinRegtest`
+  (`WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus `version`,
+  `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
   `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
-  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
-  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
-  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
-  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
-  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
-confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
-  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
-  `waystone-shared-txid-mismatch`. There is no faucet call.
+  gate unchanged. It answers the standard confirmation, which goes with the submit, or `undefined` only while `config`
+  reports `transactionPasskeyConfirmation` off; a rejection, a cancelled ceremony, `undefined` while the switch is on, or
+  an answer that is no confirmation is `waystone-triple-confirmation-refused`, and nothing is signed. It then signs every
+  input with all three keys, checks every witness by the rules of the drafts and that the txid is unchanged, submits, and
+  answers `{ paymentId, txid, status, confirmedTxid }`. wallet-api's refusal of the confirmation is
+  `waystone-triple-confirmation-rejected`.
 
-Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
-`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
+A PRF session and a password session open the same ring and get the same identity; no key of the secrets slot is needed.
+Its codes are `WaystoneTripleErrorCode`: those above and the codes of `WaystoneLiveWallet` except
+`waystone-faucet-limited` and `waystone-live-disposed`.
 
-`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
-identity of the DFX test network v2 on the shared DEV network (version `WAYSTONE_TRIPLE_VERSION`, `waystone-triple/v2`),
-the one the app uses in place of `WaystoneSharedWallet`: one key type only, `secp256k1+secp521r1+shrincs` (flag 0xa7 of
-`@dfx.swiss/waystone`, all three signatures required), one P2MR address of a single leaf per wallet. There is no
-key-type option (another type given anyway is `waystone-triple-key-type`) and no path to the keys of version 1, whatever
-wallet-api holds for the account; coins of the version 1 address stay there. Its three keys come from the ring's BIP-39
-seed by `WAYSTONE_TRIPLE_V2`, beside the frozen version 1: HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2`
-and one info per key (`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the
-first two reduced to scalars with `mapHashToField`, the third the 48-byte SHRINCS seed (vectors computed independently
-by `scripts/waystone-triple-v2-kat.py` in `src/__tests__/fixtures/waystone-triple-v2.json`). `open()` is asynchronous
-because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`; it refuses as the constructor of
-`WaystoneSharedWallet` does (codes `waystone-triple-*`), `waystone-triple-shrincs-unavailable` when the module does not
-instantiate, `waystone-triple-locked` when the ring is wiped meanwhile and `waystone-triple-aborted` when `signal`
-aborts; nothing is derived then. Every secret (the three keys, the SHRINCS seed and secret key) exists only during one
-synchronous call and is wiped right after; the object keeps the public keys, the address, the module and the ring.
+### `WaystoneLiveWallet`
 
-`address()`, `account()` and `send()` work as for `WaystoneSharedWallet`, with these differences: `address()` registers
-the key type `secp256k1+secp521r1+shrincs` and the 146-byte public key (secp256k1 || secp521r1 || SHRINCS);
-`account()` also refuses an account of another key type; `send()` accepts a prepare of at most 8 inputs whose fee is
-at most max(1000 sats, 2 sat/vB (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size,
-`waystoneTripleSignedVsize`), signs every input with all three keys, checks every witness with the node's rules and
-that the txid is unchanged, and only then submits. The payment confirmation is the same gate, with `version`
-`waystone-triple/v2`. A PRF session and a password session open the same ring and get the same identity; no key of the
-secrets slot is needed. Its codes are `WaystoneTripleErrorCode`.
+`WaystoneLiveWallet.open({ api, env, regtestEnvs, config })` is the same path with disposable keys on wallet-api's
+isolated regtest node, with a faucet. It refuses while the switch is off (`waystone-feature-disabled`) or the environment
+admits no regtest (`waystone-regtest-unavailable`), before it makes a key. It then makes the three keys from the CSPRNG
+(never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the wallet, so a
+password session and a PRF session use it alike.
 
-All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
-([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
-(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
+- `address()` registers its address (`ownAddress`) and answers `{ address, scriptPubKey, keyType }`; it never sends
+  `stableAddress`, so a disposable address gets no welcome grant;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`);
+- `send({ destination, amountSats })` checks and signs as `WaystoneTripleWallet` does, without a confirmation, and
+  answers `{ paymentId, txid, status: 'queued' }`.
 
-Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
-`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
-`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503 `WaystoneNodeUnavailable`,
+or an answer without rules generation 3), `waystone-faucet-limited` (429; `cause` is the `ApiException` with
+`retryAfter`), `waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410, also
+404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`),
+`waystone-live-submit-refused` (400 `WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`),
+`waystone-live-submit-unknown` (the outcome of a submit is open, also 409 `WaystonePrepareUsed`),
+`waystone-live-prepare-mismatch`, `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a
+SHRINCS module that does not load).
+
+### `WaystoneRegtestExperiment`
+
+One synthetic spend with a disposable secp256k1 key (Wayscript key type 0x01); nothing is broadcast, and there is no route
+for it. `run()`:
+
+1. makes the key from the CSPRNG; it is never derived from the wallet seed, never stored and never sent, and it is zeroed
+   when the run ends. The experiment needs no key of the wallet, so a password session and a PRF session run it alike;
+2. has wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answer the P2MR output of a two-leaf tree over the public
+   key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version 0xc2) and an
+   unsigned spend of a synthetic output that is not on any chain;
+3. computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when wallet-api's answer is
+   exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`);
+4. checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and has
+   wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`).
+
+Its errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-node-unavailable` (wallet-api follows another rules
+generation: its prepare names no generation 3, or it refuses the form of the key with 400; an app shows "not available"),
+`waystone-prepare-mismatch` and `waystone-request-failed`.
 
 ## Passkey wallet on wallet-api
 

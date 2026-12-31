@@ -16,11 +16,15 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { decodeSegwitAddress, segwitScript } from './bech32.mjs';
-import { HRP } from './network.mjs';
+import { GENESIS_HASH, HRP } from './network.mjs';
 
 export const QUEUE_FILE = 'queue.json';
+/** Format 2 names the genesis block of its chain; format 1 belonged to the earlier network. */
+const QUEUE_FORMAT = 2;
 export const FUND_REQUEST_FILE = 'fund-request.json';
 export const FUND_LAST_FILE = 'fund-last.json';
+/** Names the genesis block of the chain a producer directory belongs to. */
+export const GENESIS_FILE = 'genesis';
 /** Finished (mined or rejected) records kept for GET /v1/submit/<txid>; older ones are dropped, oldest first. */
 export const FINISHED_KEEP = 1000;
 /** Coinbase maturity of regtest: a coinbase output is spendable once its block has 100 confirmations. */
@@ -39,6 +43,35 @@ export function writeAtomic(file, text) {
   renameSync(temporary, file);
 }
 
+const anotherChain = (dir) =>
+  new Error(`${dir}: the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR`);
+
+/** The genesis block the producer directory `dir` is bound to, null when it is not bound. */
+function boundGenesis(dir) {
+  const file = join(dir, GENESIS_FILE);
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : null;
+}
+
+/**
+ * Binds the producer directory to this chain: the first start writes the genesis hash into it, every later start
+ * requires it. A directory without the hash that holds a queue or a funding record is the one of an earlier network.
+ * The producer calls it at every start, with and without the submission queue.
+ */
+export function bindProducerDir(dir) {
+  const genesis = boundGenesis(dir);
+  if (genesis === GENESIS_HASH) return;
+  const used = [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE].some((name) => existsSync(join(dir, name)));
+  if (genesis !== null || used) throw anotherChain(dir);
+  writeAtomic(join(dir, GENESIS_FILE), `${GENESIS_HASH}\n`);
+}
+
+/** Requires a directory that a producer of this chain has bound; writes nothing (the caller may be root). */
+export function requireProducerDir(dir) {
+  const genesis = boundGenesis(dir);
+  if (genesis === null) throw new Error(`${dir}: no producer of this network has started with it; start it first`);
+  if (genesis !== GENESIS_HASH) throw anotherChain(dir);
+}
+
 /** The answer of the API for a record: everything but the raw transaction and the internal isolation mark. */
 export function publicRecord(entry) {
   return {
@@ -53,31 +86,30 @@ export function publicRecord(entry) {
   };
 }
 
+/** The entries of a queue file; refuses the queue of another chain, whose transactions spend nothing on this one. */
+function loadEntries(file) {
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  if (saved.version === 1 || (saved.version === QUEUE_FORMAT && saved.genesis !== GENESIS_HASH)) {
+    throw new Error(`${file}: the queue of another chain; start the producer with a new, empty PRODUCER_DIR`);
+  }
+  if (saved.version !== QUEUE_FORMAT || !Array.isArray(saved.entries)) throw new Error(`${file}: unknown format`);
+  return saved.entries;
+}
+
 /**
  * The queue. `max` bounds the transactions waiting (status queued), `keep` the finished records. Every change is
  * persisted to `<dir>/queue.json` before the call returns.
  */
 export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.now }) {
   const file = join(dir, QUEUE_FILE);
-  let entries = [];
-  if (existsSync(file)) {
-    const saved = JSON.parse(readFileSync(file, 'utf8'));
-    if (saved.version !== 1 || !Array.isArray(saved.entries)) throw new Error(`${file}: unknown format`);
-    entries = saved.entries.map((entry) => ({
-      triedFrom: null,
-      uncertain: false,
-      attempts: 0,
-      lastError: null,
-      ...entry,
-    }));
-  }
+  let entries = existsSync(file) ? loadEntries(file) : [];
   const byTxid = new Map(entries.map((entry) => [entry.txid, entry]));
 
   function persist() {
     const finished = entries.filter((entry) => entry.status !== 'queued');
     for (const old of finished.slice(0, Math.max(0, finished.length - keep))) byTxid.delete(old.txid);
     entries = entries.filter((entry) => byTxid.has(entry.txid));
-    writeAtomic(file, JSON.stringify({ version: 1, entries }));
+    writeAtomic(file, JSON.stringify({ version: QUEUE_FORMAT, genesis: GENESIS_HASH, entries }));
   }
 
   const waiting = () => entries.filter((entry) => entry.status === 'queued');
@@ -191,12 +223,16 @@ export function createQueue({ dir, max = 100, keep = FINISHED_KEEP, now = Date.n
 /** Whether `address` is a segwit address of this chain (bcrt1…). */
 export const isChainAddress = (address) => decodeSegwitAddress(address, HRP) !== undefined;
 
+export function assertChainAddress(address) {
+  if (!isChainAddress(address)) throw new Error(`not a ${HRP}1… address: ${address}`);
+}
+
 /**
  * The operator's request to fund `address` with the next block's coinbase (site.mjs fund, root). Refuses a second
  * request while one is pending. The file belongs to the owner of `dir` (the producer's user), which reads and removes it.
  */
 export function writeFundRequest(dir, address, now = Date.now) {
-  if (!isChainAddress(address)) throw new Error(`not a ${HRP}1… address: ${address}`);
+  assertChainAddress(address);
   const file = join(dir, FUND_REQUEST_FILE);
   let fd;
   try {

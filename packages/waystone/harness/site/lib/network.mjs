@@ -1,16 +1,52 @@
-// EXPERIMENTAL, LOCALHOST ONLY: the facts of the Waystone network that the site, its services and its tests share.
-// run-site.sh repeats the pins and ports as shell variables; test/run-site.test.mjs checks that both agree.
+// EXPERIMENTAL: the facts of the test network that the site, its services and its tests share. run-site.sh repeats the
+// pins and ports as shell variables; test/run-site.test.mjs checks that both agree, also with ../sources.json.
 import { sha256 } from '@noble/hashes/sha2';
 import { encodeSegwitAddress } from './bech32.mjs';
 
-export const NETWORK_NAME = 'Waystone';
+export const NETWORK_NAME = 'DFX test network v3';
 export const SITE_NAME = 'waystone.info';
 /** The chain the node runs: Bitcoin Core's regtest with the experimental Waystone rules (-waystoneexperimental=1). */
 export const CHAIN = 'regtest';
+/** The generation of the rules (getblockchaininfo waystone_rules_version): 3 is the published BIP drafts. */
+export const RULES_VERSION = 3;
+/** The genesis block of this network. An earlier generation has the genesis block of standard regtest. */
+export const GENESIS_HASH = '4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a';
 /** Bech32 human-readable part of regtest addresses. */
 export const HRP = 'bcrt';
-/** P2P message start of regtest (pchMessageStart, hex as on the wire). */
-export const MAGIC = 'fabfb5da';
+/** P2P message start of this network (pchMessageStart, hex as on the wire). */
+export const MAGIC = 'd7c1d9b3';
+export const HALVING_INTERVAL = 210_000;
+
+const draft = (title, repository, commit, file) =>
+  Object.freeze({ title, commit, url: `https://github.com/${repository}/blob/${commit}/${file}` });
+/** The drafts the node enforces, by the names of getblockchaininfo waystone_drafts (../sources.json pins the commits). */
+export const DRAFTS = Object.freeze({
+  waystone: draft(
+    'Waystone (Pay to Merkle Root)',
+    'BitcoinWaystone/bips',
+    'e656aaba7c9838165a531de302e754f3c4307cac',
+    'bip-waystone.md',
+  ),
+  wayscript: draft(
+    'Wayscript',
+    'BitcoinWaystone/bips',
+    '411ae09456b249a0410ce0a06d2600cd4137f228',
+    'bip-wayscript.md',
+  ),
+  secp521r1_schnorr: draft(
+    'Schnorr Signatures for secp521r1',
+    'BitcoinWaystone/bips',
+    '32ad551193791e36c4aad572d3f42951129798d9',
+    'bip-schnorr-secp521r1.md',
+  ),
+  shrincs: draft(
+    'SHRINCS: A Compact Hash-Based Signature Scheme (BIP 363)',
+    'bitcoin/bips',
+    '19e39029f73ff8a1b096ec67798d8d9675955406',
+    'bip-0363.md',
+  ),
+});
+
 /** Every listener of the site: all on 127.0.0.1. The site has no faucet: test coins come only from the harness's
  * private loopback RPC (mining to a test address) and from the authenticated DFX wallet-api live faucet. */
 export const PORTS = Object.freeze({
@@ -37,7 +73,7 @@ export const SOURCES = Object.freeze({
     url: 'https://bitcoincore.org/bin/bitcoin-core-31.3/bitcoin-31.3.tar.gz',
     sha256: 'f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550',
     license: 'MIT',
-    patch: 'packages/waystone/harness/regtest-node/waystone-experimental-v31.3.patch',
+    patch: 'harness/regtest-node/waystone-experimental-v31.3.patch',
   },
   mempool: {
     name: 'The Mempool Open Source Project (mempool/mempool)',
@@ -45,7 +81,7 @@ export const SOURCES = Object.freeze({
     tag: 'v3.3.2',
     commit: '9b75f724f8002fdb78d6e6e5ba004cc75b06bf51',
     license: 'AGPL-3.0',
-    patch: 'packages/waystone/harness/explorer/waystone-branding-v3.3.2.patch',
+    patch: 'harness/explorer/waystone-branding-v3.3.2.patch',
   },
   electrs: {
     name: 'mempool/electrs',
@@ -55,9 +91,9 @@ export const SOURCES = Object.freeze({
     license: 'MIT',
   },
   repository: {
-    name: 'DFXswiss/packages',
-    url: 'https://github.com/DFXswiss/packages',
-    path: 'packages/waystone/harness/site',
+    name: 'waystoneinfo/waystone.info',
+    url: 'https://github.com/waystoneinfo/waystone.info',
+    path: 'harness/site',
     license: 'MIT',
   },
 });
@@ -157,7 +193,8 @@ export const RPC_WHITELIST = Object.freeze({
   ],
   // generateblock mines the private submission queue's transactions (the burn address takes the coinbase),
   // decoderawtransaction checks a submission; generatetoaddress mines the burn block and the operator's one funding block;
-  // getblockhash and getblock look for a block whose answer was lost before anything is mined again.
+  // getblockhash and getblock look for a block whose answer was lost before anything is mined again; getblockhash 0 is
+  // the node check, generateblock without submit and decoderawtransaction give the subsidy of a funding block.
   producer: [
     'getblockchaininfo',
     'getblockhash',
@@ -166,7 +203,7 @@ export const RPC_WHITELIST = Object.freeze({
     'generateblock',
     'decoderawtransaction',
   ],
-  status: ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo'],
+  status: ['getblockchaininfo', 'getblockhash', 'getnetworkinfo', 'getmempoolinfo'],
   // The sync service of the live harness (DFX wallet-api, private regtest workflow behind a passkey session): exactly
   // wallet-api's allow-list. Its login is readable only by WAYSTONE_SYNC_USER (default root); the site never uses it.
   walletsync: [

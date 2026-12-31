@@ -11,18 +11,15 @@
 // - bounds (401, 400, 413, queue full, rate) and restart persistence.
 // Every expectation is asserted; evidence goes to $EVIDENCE (JSON). Keys are synthetic CSPRNG keys of this run.
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RPC_WHITELIST } from '../lib/network.mjs';
-import { createRpc, newRpcLogin } from '../lib/rpc.mjs';
-
-const require = createRequire(import.meta.url);
-const w = require('../../../dist/index.js'); // @dfx.swiss/waystone, built before
-const { schnorr } = require('@noble/curves/secp256k1');
+import { BURN_ADDRESS, RPC_WHITELIST } from '../lib/network.mjs';
+import { requireNetworkNode } from '../lib/node-check.mjs';
+import { createRpc } from '../lib/rpc.mjs';
+import { bytesToHex, serializeTx, txidOf } from '../lib/tx.mjs';
+import { secp256k1Output } from './p2mr.mjs';
 
 const BIN = process.env.CORE_BIN;
 const EVIDENCE = process.env.EVIDENCE ?? join(tmpdir(), 'waystone-queue-proof.json');
@@ -102,12 +99,12 @@ for (let i = 0; i < 120 && !admin; i++) {
   }
 }
 must(admin !== undefined, 'the patched node answers');
-const chain = await admin('getblockchaininfo');
-must(chain.chain === 'regtest' && chain.waystone_experimental === true, 'regtest with the experimental rules');
+await requireNetworkNode(admin);
+must(true, 'a node of the DFX test network v3');
 const login = JSON.parse(readFileSync(join(producerDir, 'rpc.json'), 'utf8'));
 const producerRpc = createRpc({ url: `http://127.0.0.1:${rpcPort}/`, user: login.user, password: login.password });
 
-// The producer's login: its four methods only.
+// The producer's login: its whitelisted methods only.
 try {
   await producerRpc('sendrawtransaction', ['00']);
   must(false, 'the producer login cannot relay');
@@ -115,10 +112,7 @@ try {
   evidence.producerLoginSendrawtransaction = error.message;
   must(/HTTP 403/.test(error.message), 'the producer login cannot call sendrawtransaction (403)');
 }
-await admin('generatetoaddress', [
-  1,
-  w.p2mrAddress(w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 }).merkleRoot, 'regtest'),
-]);
+await admin('generatetoaddress', [1, BURN_ADDRESS]);
 
 // The producer service.
 const tokenFile = join(root, 'submit.token');
@@ -166,59 +160,39 @@ async function waitFor(what, test, seconds = 60) {
 }
 const statusOf = async (txid) => (await api('GET', `/v1/submit/${txid}`)).json;
 
-// A P2MR (BIP-360) key: a leaf `<key> OP_CHECKSIG`, leaf version 0xc0.
-const secret = schnorr.utils.randomPrivateKey();
-const leafScript = w.checksigLeafScript(schnorr.getPublicKey(secret));
-const tree = w.p2mrTree([
-  { script: leafScript, leafVersion: 0xc0 },
-  { script: Uint8Array.of(0x51), leafVersion: 0xc4 },
-]);
-const spk = w.p2mrScriptPubKey(tree.merkleRoot);
-const address = w.p2mrAddress(tree.merkleRoot, 'regtest');
-const hex = w.bytesToHex;
-const sha256d = (bytes) => createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest();
-const txidOf = (tx) => hex(Uint8Array.from(sha256d(w.serializeRawTx(tx, false))).reverse());
+// The operator's P2MR key: one Wayscript leaf `<0x01 || secp256k1 key> OP_CHECKSIG`.
+const operator = secp256k1Output();
+const { script: spk, address } = operator;
+const hex = bytesToHex;
 
 /** A spend of `coin` paying `amount` back to the same P2MR script, signed (or with a flipped signature byte). */
 function spend(coin, amount, { tamper = false } = {}) {
   const tx = {
     version: 2,
-    inputs: [
-      {
-        txid: w.hexToBytes(coin.txid).reverse(),
-        vout: coin.vout,
-        scriptSig: new Uint8Array(0),
-        sequence: 0xfffffffd,
-        witness: [],
-      },
-    ],
+    inputs: [{ txid: coin.txid, vout: coin.vout, sequence: 0xfffffffd, witness: [] }],
     outputs: [{ amount, script: spk }],
     lockTime: 0,
   };
-  const leaf = tree.leaves[0];
-  const sighash = w.p2mrSigHash({
-    tx,
-    inputIndex: 0,
-    prevouts: [{ amount: coin.amount, script: spk }],
-    hashType: 0x00,
-    keyVersion: 0x00,
-    leafHash: leaf.leafHash,
-  });
-  const signature = schnorr.sign(sighash, secret);
-  if (tamper) signature[63] ^= 0x01;
-  tx.inputs[0].witness = [signature, leaf.script, leaf.controlBlock];
-  return { hex: hex(w.serializeRawTx(tx)), txid: txidOf(tx) };
+  const witness = operator.sign(tx, 0, [{ amount: coin.amount, script: spk }]);
+  if (tamper) witness[0][63] ^= 0x01;
+  tx.inputs[0].witness = witness;
+  return { hex: hex(serializeTx(tx)), txid: txidOf(tx) };
 }
 
 try {
   // 1. Operator funding: one pending request at a time, one coinbase at the next tick.
   await startProducer({ WAYSTONE_BLOCK_INTERVAL_S: '0' });
   const fund = spawnSync(process.execPath, [SITE, 'fund', address], {
-    env: { ...process.env, PRODUCER_DIR: producerDir, WAYSTONE_BLOCK_INTERVAL_S: '30' },
+    env: {
+      ...process.env,
+      PRODUCER_DIR: producerDir,
+      WAYSTONE_RPC_PORT: String(rpcPort),
+      WAYSTONE_BLOCK_INTERVAL_S: '30',
+    },
     encoding: 'utf8',
   });
   const again = spawnSync(process.execPath, [SITE, 'fund', address], {
-    env: { ...process.env, PRODUCER_DIR: producerDir },
+    env: { ...process.env, PRODUCER_DIR: producerDir, WAYSTONE_RPC_PORT: String(rpcPort) },
     encoding: 'utf8',
   });
   evidence.fund = { stdout: fund.stdout.trim(), secondExit: again.status, secondStderr: again.stderr.trim() };

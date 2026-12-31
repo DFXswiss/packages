@@ -1,12 +1,12 @@
 /*
  * The WebAssembly interface of @dfx.swiss/waystone to SHRINCS (draft BIP 363, version 0.2.0): a thin wrapper around
- * the unchanged shrincs-c sources in vendor/shrincs-c. It adds no cryptography; it fixes what Waystone v2 uses.
+ * the unchanged shrincs-c sources in vendor/shrincs-c. It adds no cryptography; it fixes what the package uses.
  *
- * - Key generation, by default with the FXMSS structure {0x00, 0x01} (unbalanced, depth 1). Waystone v2 signs only
+ * - Key generation, by default with the FXMSS structure {0x00, 0x01} (unbalanced, depth 1). The package signs only
  *   on the stateless path, so the stateful tree is never used; the smallest structure keeps key generation cheap.
  *   Another structure is accepted only so that the tests can reproduce the authors' key generation vectors.
  * - Stateless signing only: shrincs_sign with state_ctr NULL, so no signing state exists anywhere.
- * - Verification of any SHRINCS signature (the caller checks the length it expects).
+ * - Verification of any SHRINCS signature, stateless or stateful.
  *
  * The caller (src/shrincs/shrincs.ts) passes every input through `ws_io`, a fixed buffer, and wipes that buffer and
  * the whole stack region (`ws_stack_bytes`, the linker places the stack first) after each call. Nothing is allocated.
@@ -33,7 +33,7 @@ WS_EXPORT("ws_io") uint8_t *ws_io(void) { return ws_io_buffer; }
 WS_EXPORT("ws_io_bytes") uint32_t ws_io_bytes(void) { return WS_IO_BYTES; }
 WS_EXPORT("ws_stack_bytes") uint32_t ws_stack_bytes(void) { return WS_STACK_BYTES; }
 
-/* seckey (82) and pubkey (48) from a 48-byte seed and a 2-byte structure (NULL: Waystone's {0x00, 0x01}; the
+/* seckey (82) and pubkey (48) from a 48-byte seed and a 2-byte structure (NULL: {0x00, 0x01}; the
  * caller limits other structures to the published test vectors). Returns SHRINCS_OK or an error code. */
 WS_EXPORT("ws_keygen")
 int32_t ws_keygen(uint8_t *seckey, uint8_t *pubkey, const uint8_t *seed, const uint8_t *structure)
