@@ -909,11 +909,14 @@ export abstract class PaymentRuns<
    *
    * The wait is bounded (`checkTimeoutMs`), so a request that never settles blocks no signature. That is the time limit
    * of one request, counted by a timer, and no decision about the payment by the clock of the device: once it is over
-   * the check counts as without an answer. An answer that comes later changes nothing.
+   * the check counts as without an answer. An answer that comes later changes nothing. The request is aborted at that
+   * limit, also for a run that ended before. One that reached wallet-api by then still counts against its limit of
+   * checks (429).
    */
   protected async checkSendable(run: PaymentRun<P, S>): Promise<void> {
     const { api, token, checkTimeoutMs = 0 } = this.options;
     const { prepareId } = run.facts as PaymentFacts;
+    const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unanswered = new Promise<boolean>((resolve) => {
       const wait = checkTimeoutMs > 0 ? Math.min(checkTimeoutMs, MAX_TIMER_MS) : CHECK_TIMEOUT_MS;
@@ -925,7 +928,7 @@ export abstract class PaymentRuns<
       const { bitcoinCheckPrepare } = api;
       // Reading it may have ended the run.
       this.start(run, 'step');
-      await bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token);
+      await bitcoinCheckPrepare.call(api, this.blockchain, prepareId, token, request.signal);
       return true;
     };
     let allowed = false;
@@ -941,6 +944,8 @@ export abstract class PaymentRuns<
       }
     } finally {
       clearTimeout(timer);
+      // Without effect on a request that has its answer.
+      request.abort();
     }
     if (allowed) run.unresolved = undefined;
     else if (run.unresolved) throw run.unresolved;

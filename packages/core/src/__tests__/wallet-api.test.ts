@@ -250,6 +250,9 @@ describe('WalletApi release of a prepared Bitcoin payment (through the package r
     api.setSessionToken('stored');
     await api.bitcoinCheckPrepare('BitcoinRegtest', 'p-1');
     expect(lastCall(mock)).toEqual({ url, method: 'POST', token: 'stored' });
+    const { signal } = new AbortController();
+    await api.bitcoinCheckPrepare('BitcoinRegtest', 'p-1', 'explicit', signal);
+    expect(lastCall(mock)).toEqual({ url, method: 'POST', token: 'explicit', signal });
   });
 });
 

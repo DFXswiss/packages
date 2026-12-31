@@ -2024,7 +2024,8 @@ a new payment and shows it for a new confirmation. The app gets it as
   app keeps the `prepared` object its `confirm` was called with; `MultisigSend` keeps a first signature
   ([Multisig wallets of own keys](#multisig-wallets-of-own-keys)). No answer, a 5xx or 429, and a wallet-api without
   the route stop nothing: the submit checks the same again. The package waits at most `checkTimeoutMs` (option, default
-  10 s) for an answer; that limits the one request, not the payment. `signAsync` called by itself asks as well, with
+  10 s) for an answer; that limits the one request, not the payment. It then aborts the request, which still counts
+  against wallet-api's limit of checks when it arrived there. `signAsync` called by itself asks as well, with
   `keys` as with a `signer`; `sign` answers at once and cannot ask;
 - `BitcoinSubmitError` or `MultisigSubmitError` `submit-refused` at the submit, with `refusal` (`refusal.reason`).
 
@@ -2263,7 +2264,7 @@ prepared payment and signs nothing (409 `PaymentUnresolved` of the begin signs n
 payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
 txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
 exactly those bytes, so a `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key
-or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs: a success that comes only after `signAsync` was called does not count for that call. `cancel()` drops an unused success. A run of the gate whose
+or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs: a success that comes only after `signAsync` was called does not count for that call, also when the one it saw was used meanwhile. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
 its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A run that was replaced releases nothing

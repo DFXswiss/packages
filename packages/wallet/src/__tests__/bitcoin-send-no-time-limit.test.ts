@@ -168,7 +168,7 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
         return true;
       });
       expect(context.gate).toHaveBeenCalledTimes(confirmed ? 1 : 0);
-      const asked = ['BitcoinRegtest', context.prepare.prepareId, undefined];
+      const asked = ['BitcoinRegtest', context.prepare.prepareId, undefined, expect.any(AbortSignal)];
       expect(context.bitcoinCheckPrepare.mock.calls).toEqual([asked]);
     }
   });
@@ -272,6 +272,28 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     expect(context.signPsbt).toHaveBeenCalledTimes(by === 'keys' ? 0 : 1);
   });
 
+  it.each(['used', 'voided'])('is signed only by the confirmation the call saw, not a later one: %s', async (how) => {
+    const context = setup(by);
+    const { send, bitcoinCheckPrepare } = context;
+    const payment = await context.prepared();
+    await send.transactionConfirmation(payment);
+    let answer!: () => void;
+    bitcoinCheckPrepare.mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)));
+    // Both see the first confirmation, and the older call waits for its check.
+    const older = caught(send.signAsync(payment));
+    if (how === 'used') await expect(send.signAsync(payment)).resolves.toMatchObject({ txid: context.prepare.txid });
+    // The gate succeeds again before the check of the older call is answered.
+    await send.transactionConfirmation(payment);
+    answer();
+    expect(await older).toMatchObject({ code: 'confirmation-required' });
+
+    // The second confirmation was left for a call that saw it, and signs once.
+    await expect(send.signAsync(payment)).resolves.toMatchObject({ txid: context.prepare.txid });
+    expect(await caught(send.signAsync(payment))).toMatchObject({ code: 'confirmation-required' });
+    expect(context.gate).toHaveBeenCalledTimes(2);
+    expect(context.signPsbt).toHaveBeenCalledTimes(by === 'keys' ? 0 : how === 'used' ? 2 : 1);
+  });
+
   describe('when the check never answers', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
@@ -285,7 +307,11 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
           answer = (error) => (error ? reject(error) : resolve());
         }),
       );
-      return { ...context, answer };
+      const aborted = () => {
+        const calls = context.bitcoinCheckPrepare.mock.calls as unknown as [string, string, string, AbortSignal][];
+        return calls.map(([, , , signal]) => signal.aborted);
+      };
+      return { ...context, answer, aborted };
     }
 
     it.each([
@@ -301,8 +327,10 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
         expect(context.bitcoinCheckPrepare).toHaveBeenCalledTimes(1);
         await jest.advanceTimersByTimeAsync(wait - 1);
         expect(context.sign).not.toHaveBeenCalled();
+        expect(context.aborted()).toEqual([false]);
         await jest.advanceTimersByTimeAsync(1);
         await expect(paid).resolves.toMatchObject({ txid: context.prepare.txid });
+        expect(context.aborted()).toEqual([true]);
         context.answer(late);
         await jest.advanceTimersByTimeAsync(0);
         expect(context.sign).toHaveBeenCalledTimes(1);
@@ -320,6 +348,7 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
         if (act === 'end') context.send.end();
         else await context.send.cancel(context.prepare.prepareId);
         await jest.advanceTimersByTimeAsync(10_000);
+        expect(context.aborted()).toEqual([true]);
         expect(await error).toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
         expect(context.sign).not.toHaveBeenCalled();
         expect(context.bitcoinCancelPrepare).toHaveBeenCalledTimes(1);

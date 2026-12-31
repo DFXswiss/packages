@@ -491,7 +491,8 @@ describe('the end of the quote of an OpenCryptoPay payment', () => {
     const api = server(prepared(ring));
     clock.mockReturnValue(AFTER_QUOTE - 1);
     const paid = await sender(api, ring).send(openCryptoPaySendParams(payment(), params(ring)), YES);
-    expect(api.bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
+    const asked = ['BitcoinRegtest', 'prepare-1', TOKEN, expect.any(AbortSignal)];
+    expect(api.bitcoinCheckPrepare).toHaveBeenCalledWith(...asked);
     expect(api.openCryptoPaySubmit).toHaveBeenCalledTimes(1);
 
     clock.mockReturnValue(AFTER_QUOTE);

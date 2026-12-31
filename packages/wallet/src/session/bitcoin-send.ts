@@ -418,9 +418,12 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   readonly blockchain: WalletBitcoinBlockchain;
   /**
    * With a passkey gate (`confirmTransaction`): the prepared payments the gate confirmed and that are not signed yet,
-   * `prepareId` → `txid`. `sign` and `signAsync` sign only such a payment, once.
+   * by `prepareId`. `sign` and `signAsync` sign only such a payment, once. Every success is an object of its own, so that
+   * two of the same payment are told apart.
    */
-  private readonly confirmedPayments = new Map<string, string>();
+  private readonly confirmedPayments = new Map<string, { txid: string }>();
+  /** The success of the gate a call of {@link signAsync} saw when it was called: the only one it may use. */
+  private readonly seenConfirmations = new WeakMap<BitcoinSendRun, { txid: string }>();
   /** The ring of `keys`, or with a `signer` the watch-only view of its account, which every check treats strictly. */
   private readonly accountKeys: BitcoinAccountKeys;
 
@@ -647,7 +650,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
         const confirmation = await this.gated(run, () => gate({ blockchain, prepareId, txid }));
         // Given up, or taken over by a later call, while the gate was open: its success is never recorded.
         this.start(run, 'step');
-        this.confirmedPayments.set(prepareId, txid);
+        this.confirmedPayments.set(prepareId, { txid });
         return confirmation;
       } catch (error) {
         // Before the error, also as a step of a flow: whoever catches it cannot go on with this payment.
@@ -683,19 +686,26 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * With a passkey gate, requires the gate's success for exactly this prepared payment, and leaves it unused: the
    * recorded txid must be the prepared `txid` and the txid of these PSBT bytes, so a `prepared` object whose PSBT
    * changed after the gate is `confirmation-required` before any key or signer sees it. A PSBT that is no string (bytes
-   * a caller could still change) is `confirmation-required` as well. Without a gate nothing is checked.
+   * a caller could still change) is `confirmation-required` as well. So is any success but the one `run` saw when it was
+   * required first: a later one is for a later call. Without a gate nothing is checked.
    */
-  private requireConfirmation({ prepareId, txid, psbt }: PaymentFacts): void {
+  private requireConfirmation(run: BitcoinSendRun): void {
     if (!this.options.confirmTransaction) return;
-    const recorded = this.confirmedPayments.get(prepareId);
+    const { prepareId, txid, psbt } = run.facts as PaymentFacts;
+    const success = this.confirmedPayments.get(prepareId);
+    const seen = this.seenConfirmations.get(run) ?? success;
+    const recorded = success?.txid;
     // Only an immutable string: bytes (which the PSBT helpers also take) could be changed by a caller while a hardware
     // signer waits, after this check.
-    if (typeof psbt !== 'string' || recorded !== txid.toLowerCase() || recorded !== psbtTxidOrUndefined(psbt)) {
+    const confirmed =
+      typeof psbt === 'string' && recorded === txid.toLowerCase() && recorded === psbtTxidOrUndefined(psbt);
+    if (!success || success !== seen || !confirmed) {
       throw new WalletError(
         'confirmation-required',
         'This payment was not confirmed with the passkey: run transactionConfirmation() first',
       );
     }
+    this.seenConfirmations.set(run, success);
   }
 
   /**
@@ -705,7 +715,7 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
   private toSign(run: BitcoinSendRun): { psbt: string; txid: string } {
     const facts = run.facts as PaymentFacts;
     this.start(run, 'step');
-    this.requireConfirmation(facts);
+    this.requireConfirmation(run);
     this.confirmedPayments.delete(facts.prepareId);
     return { psbt: facts.psbt, txid: facts.txid };
   }
@@ -742,15 +752,16 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
    * `prepare-expired` with the refusal as `cause` when it can not, any other refusal as wallet-api's `ApiException`. No
    * key signs and no signer is asked then, and an unused success of the gate stays for the next call. The gate must have
    * succeeded before the call, else it is `confirmation-required` at once, without a request. The same when that success
-   * was used or voided while wallet-api was asked and no new one is there.
+   * was used or voided while wallet-api was asked, also when the gate succeeded again meanwhile: that success stays for
+   * the next call.
    */
   signAsync(prepared: SubmittableBitcoinPayment): Promise<SignedBitcoinTransaction> {
     return this.withPayment('signAsync', prepared, async (run, own) => {
       // As a step of a flow it was asked already.
       if (own) {
-        // At the call, before anything is waited for; `toSign` requires it again after the wait.
+        // At the call, before anything is waited for; `toSign` requires the same one again after the wait.
         this.start(run, 'step');
-        this.requireConfirmation(run.facts as PaymentFacts);
+        this.requireConfirmation(run);
         await this.checkSendable(run);
       }
       const { keys, scan } = this.options;

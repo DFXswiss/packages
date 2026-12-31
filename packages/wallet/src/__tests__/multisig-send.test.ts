@@ -151,7 +151,7 @@ describe('a payment of a multisig wallet', () => {
       ...[...turns('b'), 'beforeSign', 'bitcoinCheckPrepare', 'b.signPsbt', 'ultraCombine'],
       'ultraSubmit',
     ]);
-    expect(bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', ID, 'token');
+    expect(bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', ID, 'token', expect.any(AbortSignal));
     expect(ultraPrepare).toHaveBeenCalledWith(
       'BitcoinRegtest',
       { id: VIEW.id, destination: PARAMS.destination, feeRate: 2, amount: '50000' },
