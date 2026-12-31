@@ -730,22 +730,30 @@ describe('BitcoinSend', () => {
     expect(unknownApi.bitcoinSubmit).toHaveBeenCalledTimes(2);
   });
 
-  it('goes by the HTTP status of an answer, not by the one its body names', async () => {
-    const prepare = serverPrepare();
-    const api = fakeApi(prepare);
-    // A gateway that passed the payment on and answers 502 with a 4xx body: repeated, not taken for a refusal.
-    api.bitcoinSubmit.mockRejectedValueOnce(await httpError(502, { statusCode: 400, message: 'Bad', code: 'Bad' }));
-    await expect(sender(api).send(PARAMS, CONFIRM)).resolves.toMatchObject({ txid: prepare.txid });
-    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(2);
-
-    const down = fakeApi(prepare);
-    down.bitcoinSubmit.mockRejectedValue(await httpError(502, { statusCode: 400, message: 'Bad', code: 'Bad' }));
-    expect((await submitError(sender(down).send(PARAMS, CONFIRM))).code).toBe('submit-unknown');
-
-    const refused = fakeApi(prepare);
-    refused.bitcoinSubmit.mockRejectedValue(await httpError(400, { statusCode: 502, message: 'Bad' }));
-    expect((await submitError(sender(refused).send(PARAMS, CONFIRM))).code).toBe('submit-refused');
-    expect(refused.bitcoinSubmit).toHaveBeenCalledTimes(1);
+  it.each<[string, number, Record<string, unknown>]>([
+    ['a 502 with the body of a 400', 502, { statusCode: 400, code: 'Bad' }],
+    ['a 400 with the body of a 502', 400, { statusCode: 502 }],
+    ['a 400 with a malformed status', 400, { statusCode: '400' }],
+    ['a final refusal', 502, { statusCode: 410, code: 'PrepareExpired', userMessage: 'Expired.', retryable: false }],
+    [
+      'a refused confirmation',
+      502,
+      { statusCode: 400, code: 'TransactionConfirmationInvalid', userMessage: 'Nothing was sent.', retryable: false },
+    ],
+    ['a retryable refusal', 409, { statusCode: 503, code: 'SpendLockBusy', userMessage: 'Busy.', retryable: true }],
+  ])('leaves the outcome open and repeats nothing when status and body differ: %s', async (_name, status, body) => {
+    const api = fakeApi(serverPrepare());
+    const cause = await httpError(status, { message: 'x', ...body });
+    api.bitcoinSubmit.mockRejectedValueOnce(cause);
+    const send = sender(api);
+    const error = await submitError(send.send(PARAMS, CONFIRM));
+    expect(error).toMatchObject({ code: 'submit-unknown', cause, refusal: undefined });
+    expect(error.message).not.toMatch(/nothing was sent/i);
+    expect(api.bitcoinSubmit).toHaveBeenCalledTimes(1);
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+    // The open outcome is remembered: a later 4xx does not prove that nothing was sent.
+    api.bitcoinSubmit.mockRejectedValueOnce(new ApiException(404, 'Prepare not found', 'PrepareNotFound'));
+    expect((await submitError(send.submit(error.prepared, error.signed))).code).toBe('submit-unknown');
   });
 
   it('reports a 4xx on a resume after submit-unknown as unknown, not refused', async () => {

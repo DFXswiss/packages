@@ -702,17 +702,24 @@ describe('EvmSend', () => {
       }
     });
 
-    it('goes by the HTTP status of an answer, not by the one its body names', async () => {
-      const { evm, send, confirm } = setup({ submitAttempts: 2 });
-      // A gateway that passed the payment on and answers 502 with a 4xx body: repeated, not taken for a refusal.
-      const gateway = { status: 502, code: 'BadRequest', statusCode: 400 };
-      evm.failures.submit = [gateway];
-      expect((await send.send(TOKEN, confirm)).payment.state).toBe('queued');
-      evm.failures.submit = [gateway, gateway];
-      expect((await refusalOf(send.send(TOKEN, confirm))).code).toBe('submit-unknown');
-      evm.failures.submit = [{ status: 400, code: 'BadRequest', statusCode: 502 }];
-      expect((await refusalOf(send.send(TOKEN, confirm))).code).toBe('submit-refused');
-      expect(evm.released).toEqual([]);
+    it('leaves the outcome open and repeats nothing when status and body of an answer differ', async () => {
+      for (const failure of [
+        { status: 502, code: 'BadRequest', statusCode: 400 },
+        { status: 400, code: 'BadRequest', statusCode: 502 },
+        { status: 400, code: 'BadRequest', statusCode: '400' },
+        { ...REFUSED, statusCode: 502 },
+        { ...REFUSED, retryable: true, statusCode: 503 },
+        { ...INVALID, statusCode: 502 },
+      ]) {
+        const { evm, send, confirm } = setup();
+        evm.failures.submit = [failure];
+        const error = (await refusalOf(send.send(TOKEN, confirm))) as EvmSubmitError;
+        expect(error).toMatchObject({ code: 'submit-unknown', refusal: undefined, signed: { prepareId: FIRST } });
+        expect(error.cause).toMatchObject({ statusCode: failure.status, statusConflict: true });
+        expect(error.message).not.toMatch(/nothing was sent/i);
+        expect(evm.log.filter((entry) => entry === 'submit')).toHaveLength(1);
+        expect(evm.released).toEqual([]);
+      }
     });
 
     it('takes a final refusal for the outcome also after a lost answer, but no other one', async () => {

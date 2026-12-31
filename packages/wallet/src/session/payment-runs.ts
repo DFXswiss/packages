@@ -120,6 +120,14 @@ export function retryableStatus(status: number | undefined): boolean {
 }
 
 /**
+ * Whether the body of a failed answer names another status than the answer has. After a submit such an answer proves
+ * nothing, whatever its code: the outcome is unknown, and the submit is not repeated by itself.
+ */
+export function contradictsItself(error: unknown): boolean {
+  return error instanceof ApiException && error.statusConflict === true;
+}
+
+/**
  * One call of a public method, from before it reads its arguments until the last of its work is done. `end()` and
  * `cancel()` find it here, and it holds what the call knows of its payment.
  */
@@ -630,6 +638,17 @@ export abstract class PaymentRuns<
         try {
           result = submitAnswer(await post(prepareId, body, detached(sent)));
         } catch (error) {
+          // Neither a refusal, final or not, nor a reason to repeat; its sentence is only in the `cause`.
+          if (contradictsItself(error)) {
+            proved(record, 'unknown');
+            throw this.failed(
+              'submit-unknown',
+              'The transaction may have been broadcast; ask for its outcome, do not prepare a new one',
+              prepared,
+              signed,
+              { cause: error, ...kept },
+            );
+          }
           const status = error instanceof ApiException ? error.statusCode : undefined;
           const retryable = retryableStatus(status);
           const refusal = walletApiRefusal(error);

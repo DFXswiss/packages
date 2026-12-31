@@ -808,6 +808,15 @@ describe('the submit', () => {
     expect(released()).toEqual([]);
   });
 
+  it('is an unknown outcome when status and body of the answer differ, and nothing is repeated', async () => {
+    const { pay, ultraSubmit, released } = setup();
+    const said = { statusCode: 410, code: 'PrepareExpired', message: 'x', userMessage: 'Expired.', retryable: false };
+    ultraSubmit.mockRejectedValueOnce(await httpError(502, said));
+    expect((await pay()).error).toMatchObject({ code: 'submit-unknown', refusal: undefined });
+    expect(ultraSubmit).toHaveBeenCalledTimes(1);
+    expect(released()).toEqual([]);
+  });
+
   it('runs through the method of the instance, which an app may replace', async () => {
     const { pay, send, ultraSubmit } = setup({ confirmTransaction: async () => PASSKEY() });
     const submit = send.submit.bind(send);
