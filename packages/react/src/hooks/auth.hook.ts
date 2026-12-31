@@ -32,6 +32,7 @@ export interface AuthInterface {
    * Signs in with the open session, on 409 once more without it. `accountId` adds the address to exactly this account
    * or fails; `token` is the session to send instead of the open one. With either it sends exactly one request, because
    * a repeat without the session would open a separate account, and a 401 leaves the open session alone.
+   * An empty string as `token` counts as given: that one request then sends no session.
    */
   authenticate: (
     address: string,

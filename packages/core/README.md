@@ -29,15 +29,26 @@ const assets = await client.asset.list({ blockchains: [Blockchain.ETHEREUM] });
 const user = await client.user.get();
 ```
 
-A sign-in with an address the API does not know opens a new account. To add the address to an account the customer
-is signed in to instead, ask first and name the account:
+A sign-in with an address the API does not know opens a new account. To add such an address (`newAddress` of
+`newWallet`) to the account signed in above instead, ask first and name the account:
 
 ```typescript
-// the proof is the signature of `message`, not of the challenge; the request leaves the session out
-const { known } = await client.auth.addressStatus(address, await wallet.signMessage(message));
+// The new address needs its own sign information and its own signatures.
+const newInfo = await client.auth.getSignInfo(newAddress);
+
+// The proof is the signature of `message`, not of the challenge; the request leaves the session out.
+const proof = await newWallet.signMessage(newInfo.message);
+const { known } = await client.auth.addressStatus(newAddress, proof);
+
 if (!known) {
-  // one request for exactly this account; it fails instead of opening a separate one
-  await client.auth.authenticate({ address, signature, challenge, accountId, token: signIn.accessToken });
+  // One request for exactly this account; it fails instead of opening a separate one.
+  await client.auth.authenticate({
+    address: newAddress,
+    signature: await newWallet.signMessage(newInfo.challenge ?? newInfo.message),
+    challenge: newInfo.challenge,
+    accountId: user.accountId,
+    token: signIn.accessToken,
+  });
 }
 ```
 
