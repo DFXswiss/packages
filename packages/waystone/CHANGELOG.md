@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.0.0-beta.1](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@1.0.0-beta.0...@dfx.swiss/waystone@1.0.0-beta.1) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** refuse Waystone payments without a node and trust the real HTTP status ([cd2d326](https://github.com/DFXswiss/packages/commit/cd2d3265ccfcffb18a57ef2943b01abebcf27bc6))
+- **waystone:** take the byte arrays of another realm ([0e4d69a](https://github.com/DFXswiss/packages/commit/0e4d69a37a319c1771bb787f4d873a153a3a009e))
+- **waystone:** tell a byte array by its built-in type and refuse every lookalike ([fec52e2](https://github.com/DFXswiss/packages/commit/fec52e2562a4b4e5b3071044295210e9becbc9c4))
+
 # [1.0.0-beta.0](https://github.com/DFXswiss/packages/compare/@dfx.swiss/waystone@0.2.0-beta.4...@dfx.swiss/waystone@1.0.0-beta.0) (2026-12-31)
 
 ### Bug Fixes

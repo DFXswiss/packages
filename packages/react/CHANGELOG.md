@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.53](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.52...@dfx.swiss/react@2.0.0-beta.53) (2026-12-31)
+
+### Bug Fixes
+
+- **core:** keep statusCode as it was and report the HTTP status beside it ([f8fab39](https://github.com/DFXswiss/packages/commit/f8fab3995591dba1860283b1fdac35134461c84f))
+- **wallet:** refuse Waystone payments without a node and trust the real HTTP status ([cd2d326](https://github.com/DFXswiss/packages/commit/cd2d3265ccfcffb18a57ef2943b01abebcf27bc6))
+
 # [2.0.0-beta.52](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.51...@dfx.swiss/react@2.0.0-beta.52) (2026-12-31)
 
 **Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
