@@ -17,6 +17,7 @@ import {
 } from '../index';
 import type { PasskeyCeremonies } from '../passkey/ceremonies';
 import type { PreparedBitcoinCancel, PreparedBitcoinSend, PreparedBitcoinSpeedUp } from '../session/bitcoin-send';
+import { confirmBeginAnswer } from '../session/bitcoin-send-input';
 import * as psbtSigning from '../signing/bitcoin-psbt';
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import { base64UrlEncode } from '../util/bytes';
@@ -667,6 +668,39 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
       },
       'session',
     );
+  });
+
+  it('neither reads nor hands on a field of the begin it does not use, also one whose getter throws', async () => {
+    const throwing = () => {
+      throw new TypeError('secret');
+    };
+    const { api, flow } = auth();
+    const answer = Object.defineProperty(begin(), 'expiresAt', { get: throwing, enumerable: true });
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(answer);
+    await expect(flow.transactionConfirmation('session', PAYMENT, CREDENTIAL)).resolves.toEqual({
+      challengeId: 'challenge-id',
+      response: assertion.assertion,
+    });
+
+    const credential = { id: 'CQkJ', type: 'public-key' as const };
+    const kdf = { name: 'argon2id', version: 19, memoryKiB: 65536, iterations: 3, parallelism: 1, salt: 's' } as const;
+    const listed = {
+      challenge: 'c',
+      challengeId: 'challenge-id',
+      prepareId: PREPARE_ID,
+      txid: TXID,
+      kind: 'passkey' as const,
+      allowCredentials: [credential],
+      keyParameters: { kdf, algorithm: 'Ed25519' as const, keyInfo: 'dfx-wallet-email-confirm-v1' as const },
+    };
+    const given = {
+      ...listed,
+      expiresAt: '2026-11-28T00:05:00.000Z',
+      allowCredentials: [{ ...credential, other: 1 }],
+      keyParameters: { ...listed.keyParameters, kdf: { ...kdf, other: 1 }, other: 1 },
+    };
+    // `toStrictEqual`: a field that is not there is not there as undefined either.
+    expect(confirmBeginAnswer(given as never)).toStrictEqual(listed);
   });
 
   it('reads the begin once: the challenge it checked is the one the passkey signs', async () => {

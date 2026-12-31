@@ -150,6 +150,18 @@ describe('EvmSend', () => {
     expect(kept).toMatchObject({ asset: 'native', amount: String(review.summary.amount) });
   });
 
+  it('lets nobody who is shown the review change the token of the kept payment', async () => {
+    const { send } = setup();
+    let changed: boolean | undefined;
+    const { kept, review } = await send.send(TOKEN, ({ payment }) => {
+      changed = Reflect.set(payment.asset as object, 'token', USDT);
+      return true;
+    });
+    expect(changed).toBe(false);
+    expect(kept.asset).toEqual({ token: ZCHF });
+    expect(review.payment.asset).toEqual({ token: ZCHF });
+  });
+
   it('counts the L1 data fee within the ceiling the user confirms', async () => {
     const { evm, send, confirm } = setup();
     evm.l1DataFee = 7n * 10n ** 12n;
@@ -428,20 +440,30 @@ describe('EvmSend', () => {
       const promise = new Promise<T>((settle) => (resolve = settle));
       return { promise, resolve };
     }
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+    /**
+     * One turn of the event loop. The stand-in answers without a timer, so by then every request that was still under
+     * way has arrived: for a test that nothing more came.
+     */
+    const drained = () => new Promise((resolve) => setImmediate(resolve));
 
     it('ends a payment during its review or its confirmation, signs nothing and releases it', async () => {
       for (const at of ['review', 'gate'] as const) {
         const open = pending<true>();
+        const reached = pending<void>();
+        const wait = () => {
+          reached.resolve();
+          return open.promise;
+        };
         const { evm, send } = setup({
-          confirmTransaction: async () => (at === 'gate' ? (await open.promise) && CONFIRMATION : CONFIRMATION),
+          confirmTransaction: async () => (at === 'gate' ? (await wait()) && CONFIRMATION : CONFIRMATION),
         });
-        const run = refusalOf(send.send(TOKEN, () => (at === 'review' ? open.promise : true)));
-        await settled();
+        const run = refusalOf(send.send(TOKEN, () => (at === 'review' ? wait() : true)));
+        await reached.promise;
         send.end();
         expect((await run).code).toBe('sign-check-refused');
         open.resolve(true);
-        await settled();
+        await evm.arrived(`release:${FIRST}`);
+        await drained();
         expect(evm.submitted).toEqual([]);
         expect(evm.released).toEqual([FIRST]);
       }
@@ -461,26 +483,58 @@ describe('EvmSend', () => {
         });
         expect((await refusalOf(send.send(TOKEN, () => true))).code).toBe('sign-check-refused');
         expect(gate).toHaveBeenCalledTimes(endAt - 1);
+        await evm.arrived(`release:${FIRST}`);
         expect(evm.submitted).toEqual([]);
-        await settled();
         expect(evm.released).toEqual([FIRST]);
       }
+    });
+
+    it('ends a call whose parameters call end() while they are read, and asks nothing', async () => {
+      const gate = jest.fn(async () => CONFIRMATION);
+      const { server, send, confirm } = setup({ confirmTransaction: gate });
+      const ending = <T extends object>(value: T, name: keyof T): T => {
+        const given = value[name];
+        const get = () => {
+          send.end();
+          return given;
+        };
+        return Object.defineProperty({ ...value }, name, { get, enumerable: true });
+      };
+      const target = { network: 'Ethereum' as const, prepareId: FIRST };
+      const kept = { asset: { token: ZCHF }, recipient: RECIPIENT, amount: '1234567', nonce: '9' };
+      for (const run of [
+        () => send.send(ending(TOKEN, 'network'), confirm),
+        () => send.send({ ...TOKEN, asset: ending({ token: ZCHF }, 'token') }, confirm),
+        () => send.speedUp(ending({ ...target, fee: 'fast' as const }, 'fee'), confirm),
+        () => send.speedUp({ ...target, fee: 'fast', kept: ending(kept, 'nonce') }, confirm),
+        () => send.cancelPayment(ending(target, 'prepareId'), confirm),
+        () => send.cancelPayment({ ...target, kept: ending(kept, 'asset') }, confirm),
+      ]) {
+        expect((await refusalOf(run())).code).toBe('sign-check-refused');
+      }
+      expect(server.requests).toEqual([]);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(gate).not.toHaveBeenCalled();
+      // Only the calls that were being read ended.
+      expect((await send.send(TOKEN, confirm)).payment.state).toBe('queued');
     });
 
     it('releases a payment whose prepare answers after the end', async () => {
       const { server, evm, send, confirm } = setup();
       const open = pending<void>();
+      const reached = pending<void>();
       const prepare = server.api.evmPrepare.bind(server.api);
       jest.spyOn(server.api, 'evmPrepare').mockImplementation(async (...args) => {
+        reached.resolve();
         await open.promise;
         return prepare(...args);
       });
       const run = refusalOf(send.send(TOKEN, confirm));
-      await settled();
+      await reached.promise;
       send.end();
       expect((await run).code).toBe('sign-check-refused');
       open.resolve();
-      await settled();
+      await evm.arrived(`release:${FIRST}`);
       expect(confirm).not.toHaveBeenCalled();
       expect(evm.released).toEqual([FIRST]);
     });
@@ -492,20 +546,22 @@ describe('EvmSend', () => {
         return { network: 'Ethereum', address: ADDRESS, chainId: 900_000_001 };
       }) as never);
       expect((await refusalOf(send.send(TOKEN, confirm))).code).toBe('sign-check-refused');
-      await settled();
+      await drained();
       expect(evm.log).toEqual([]);
     });
 
     it('leaves a submit that started to its answer', async () => {
       const { server, evm, send, confirm } = setup();
       const open = pending<void>();
+      const reached = pending<void>();
       const submit = server.api.evmSubmit.bind(server.api);
       jest.spyOn(server.api, 'evmSubmit').mockImplementation(async (...args) => {
+        reached.resolve();
         await open.promise;
         return submit(...args);
       });
       const run = send.send(TOKEN, confirm);
-      await settled();
+      await reached.promise;
       send.end();
       open.resolve();
       expect((await run).payment.state).toBe('queued');
@@ -517,8 +573,13 @@ describe('EvmSend', () => {
     it('releases a prepared payment once, and ends the call that has it', async () => {
       const { evm, send } = setup();
       const open = pending<boolean>();
-      const run = refusalOf(send.send(TOKEN, () => open.promise));
-      await settled();
+      const reached = pending<void>();
+      const review = () => {
+        reached.resolve();
+        return open.promise;
+      };
+      const run = refusalOf(send.send(TOKEN, review));
+      await reached.promise;
       await send.release('Ethereum', SECOND);
       await send.release('Base', FIRST);
       await send.release('Ethereum', FIRST);
@@ -565,6 +626,39 @@ describe('EvmSend', () => {
       expect(evm.submitted[2]).toEqual(evm.submitted[0]);
       expect(await again.outcome(kept)).toMatchObject({ state: 'queued' });
       expect(await again.payment(kept)).toMatchObject({ state: 'queued' });
+    });
+
+    it('hands the signed payment out when the backoff or the clock of the app fails after a lost answer', async () => {
+      const throwing = () => {
+        throw new Error('secret');
+      };
+      const vector = vectorOf('Simulated Ethereum: EIP-1559, ZCHF');
+      let sent = () => 0;
+      for (const options of [
+        { submitBackoffMs: throwing },
+        { submitBackoffMs: () => 1n as never },
+        { submitBackoffMs: () => NaN },
+        { now: () => (sent() > 0 ? throwing() : Date.now()) },
+      ]) {
+        sent = () => 0;
+        const { server, evm, send, confirm } = setup(options);
+        sent = () => evm.submitted.length;
+        const expectOpen = async (run: Promise<unknown>) => {
+          const error = (await refusalOf(run)) as EvmSubmitError;
+          expect(error).toBeInstanceOf(EvmSubmitError);
+          expect(error).toMatchObject({ code: 'submit-unknown', cause: expect.any(ApiException) });
+          expect(error.signed).toMatchObject({ prepareId: FIRST, transaction: vector.rawTransaction, hash: vector.hash });
+          return error.signed;
+        };
+        evm.failures.submit = ['lost', 'lost'];
+        const signed = await expectOpen(send.send(TOKEN, confirm));
+        // The same for a payment that is submitted again.
+        await expectOpen(send.submit(signed, { outcomeUnknown: true }));
+        expect(evm.submitted).toHaveLength(2);
+        expect(evm.released).toEqual([]);
+        const again = new EvmSend({ api: server.api, keys: KEYS, env: 'loc' });
+        expect(await again.outcome(signed)).toMatchObject({ state: 'queued', hash: vector.hash });
+      }
     });
 
     it('stops repeating when the prepared payment runs out', async () => {

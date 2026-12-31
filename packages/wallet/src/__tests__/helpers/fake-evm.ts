@@ -56,6 +56,19 @@ export class FakeEvm {
     server.evm = this;
   }
 
+  private readonly waiting: (() => void)[] = [];
+
+  /** Resolves once the request `entry` of the log was carried out, also when it was before the call. */
+  arrived(entry: string): Promise<void> {
+    return new Promise((resolve) => {
+      const look = () => {
+        if (this.log.includes(entry)) resolve();
+      };
+      this.waiting.push(look);
+      look();
+    });
+  }
+
   async handle(method: string, path: string, data: Json): Promise<{ status: number; body?: unknown }> {
     const [, network, ...rest] = path.split('/');
     const line = `${method} ${rest.join('/')}`;
@@ -63,6 +76,7 @@ export class FakeEvm {
     if (!route) return { status: 404, body: { statusCode: 404, code: 'NotFound', message: line } };
     const prepareId = (pattern.exec(line) as RegExpExecArray)[1];
     this.log.push(prepareId ? `${route}:${prepareId}` : route);
+    this.waiting.forEach((look) => look());
     const failure = this.failures[route]?.shift();
     if (failure === 'offline') throw new TypeError('Failed to fetch');
     if (failure && failure !== 'lost') {

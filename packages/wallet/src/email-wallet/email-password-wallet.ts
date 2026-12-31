@@ -3,6 +3,7 @@ import type { KeyRing } from '../derivation/keyring';
 import type { PassphraseKdf } from '../encrypted-secret/encrypted-secret';
 import { checkNewPassword, newPassphraseKdf } from '../encrypted-secret/passphrase';
 import type { ConfirmableEvmPayment, EvmTransactionConfirmer } from '../evm/evm-confirmation';
+import { readFields } from '../evm/evm-fields';
 import { InvalidWalletNameError } from '../passkey/errors';
 import { normalizeWalletName } from '../passkey/wallet-name';
 import { PasswordWallet, PasswordWalletDeps } from '../password-wallet/password-wallet';
@@ -211,13 +212,23 @@ export class EmailPasswordWallet {
     return emailPasswordConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
   }
 
-  /** The same gate for `EvmSend` (`emailEvmConfirmer` with this instance's `api` and `argon2id`). */
+  /**
+   * The same gate for `EvmSend` (`emailEvmConfirmer` with this instance's `api` and `argon2id`). `askPassword` may be a
+   * method of a class; an input that cannot be read is `evm-unreadable-input`.
+   */
   evmTransactionConfirmer(input: {
     wallet: PasswordWallet;
     token: string;
     askPassword: EmailPasswordPrompt<ConfirmableEvmPayment>;
   }): EvmTransactionConfirmer<WalletEmailTransactionConfirmation> {
-    return emailEvmConfirmer({ ...input, api: this.deps.api, argon2id: this.deps.argon2id });
+    const own = readFields(input, ['wallet', 'token', 'askPassword']) as typeof input;
+    return emailEvmConfirmer({
+      wallet: own.wallet,
+      token: own.token,
+      askPassword: (payment) => own.askPassword.call(input, payment),
+      api: this.deps.api,
+      argon2id: this.deps.argon2id,
+    });
   }
 
   /**
