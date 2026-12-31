@@ -43,7 +43,7 @@ export class FakeEvm {
   /** What the prepared payment turns into instead of `prepared`. */
   refusal?: Json;
   expiresAt = new Date(Date.now() + 600_000).toISOString();
-  /** For an e-mail account: what `confirm/begin` answers besides the challenge. */
+  /** What `confirm/begin` answers besides the challenge, for an e-mail account its `kind` and its key parameters. */
   beginExtra: Json = {};
   challenge = '';
 
@@ -161,6 +161,7 @@ export class FakeEvm {
     const payment = {
       prepareId,
       network,
+      from: this.address,
       state: 'estimating',
       kind,
       replaces: kind === 'payment' ? null : '00000000-0000-4000-8000-000000000001',
@@ -230,7 +231,13 @@ export class FakeEvm {
     const digest = createHash('sha256').update(text, 'utf8').digest();
     this.challenge = base64UrlEncode(new Uint8Array([...new Uint8Array(32).fill(5), ...digest]));
     const { prepareId } = payment;
-    return { challenge: this.challenge, challengeId: 'evm-challenge', prepareId, ...this.beginExtra };
+    return {
+      kind: 'passkey',
+      challenge: this.challenge,
+      challengeId: 'evm-challenge',
+      prepareId,
+      ...this.beginExtra,
+    };
   }
 
   private submit(data: Json): WalletEvmPayment {

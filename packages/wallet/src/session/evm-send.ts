@@ -20,7 +20,7 @@ import type { EvmAddress } from '../derivation/evm-keys';
 import type { KeyRing } from '../derivation/keyring';
 import type { EvmTransactionSummary } from '../evm/evm-check';
 import type { EvmTransactionConfirmer } from '../evm/evm-confirmation';
-import { checkFields, isObject, parseAmount, readFields } from '../evm/evm-fields';
+import { checkFields, isObject, parseAmount, readFields, reading } from '../evm/evm-fields';
 import { readEvmIntent } from '../evm/evm-intent';
 import { evmAssetId, EvmNetwork, evmNetworksOf } from '../evm/evm-networks';
 import {
@@ -191,9 +191,19 @@ const SIGNED: Names<SignedEvmPayment> = {
   hash: true,
   confirmation: true,
 };
+const TARGET = ['network', 'prepareId', 'hash'] as const;
+/** What a signed payment keeps of a confirmation. */
+const CONFIRMATION: Names<WalletSubmitConfirmation> = {
+  challengeId: true,
+  response: true,
+  signature: true,
+  expiresAt: true,
+};
 
+const ACCOUNT: AnswerFields = { network: true, address: true, chainId: true };
 /** Every object of a payment answer is copied before it is looked at: one reading for the check and for everything after. */
 const PAYMENT: AnswerFields = {
+  from: true,
   versionTransactions: {},
   action: {},
   signing: { transaction: {} },
@@ -232,11 +242,14 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
 
   constructor(options: EvmSendOptions<C>) {
     // Read once: what is checked with one environment is not signed with another.
-    this.options = named(options, OPTIONS);
-    for (const name of ['confirmTransaction', 'submitBackoffMs', 'now'] as const) {
-      const run = this.options[name] as unknown;
-      if (typeof run === 'function') this.options[name] = run.bind(options) as never;
-    }
+    this.options = reading(() => {
+      const own = named(options, OPTIONS);
+      for (const name of ['confirmTransaction', 'submitBackoffMs', 'now'] as const) {
+        const run = own[name] as unknown;
+        if (typeof run === 'function') own[name] = run.bind(options) as never;
+      }
+      return own;
+    });
   }
 
   /** The address that pays: EVM account 0 of the wallet, the same on every network. */
@@ -251,7 +264,8 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
   async account(network: WalletEvmNetworkId): Promise<WalletEvmAccount> {
     const { blockchain, chainId } = this.network(network);
     const { api, token } = this.options;
-    const account = await api.evmAccount(blockchain, token);
+    const given = await api.evmAccount(blockchain, token);
+    const account = isObject(given) ? reading(() => answered(given, ACCOUNT)) : undefined;
     if (account?.network !== blockchain || !isSameHex(account.address, this.address)) {
       throw new WalletError('account-mismatch', 'The account is not the EVM account of this wallet');
     }
@@ -261,11 +275,20 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
     return account;
   }
 
-  /** Pays. `confirm` shows the review; anything but `true` declines, and nothing is signed (`send-cancelled`). */
+  /**
+   * Pays. `confirm` shows the review; anything but `true` declines, and nothing is signed (`send-cancelled`).
+   *
+   * Every call is a payment of its own, with a nonce of its own. After `submit-unknown` the first payment may have been
+   * sent, and this object keeps no record of it: it does not stop a second call for the same purpose, which can then pay
+   * twice. The caller first has to find out what became of the payment ({@link submit} of `error.signed`, or
+   * {@link outcome}), and calls this again only when that says that nothing was sent; after 409 `PaymentNotSubmitted` it
+   * calls {@link release} first, for a submit that is still on its way.
+   */
   async send(params: EvmSendParams, confirm: EvmReviewer): Promise<EvmSendResult<C>> {
     const { network, request, expected } = this.readPayment(params);
     return this.run(network, async (run) => {
-      // The prepared payment names no sender: the account of the session has to be the one that signs.
+      // The payment names its sender, and that is checked before the signature. A session of another address is refused
+      // here already, before wallet-api prepares anything.
       await this.step(run, () => this.account(network.blockchain));
       const { api, token } = this.options;
       return this.pay(run, expected, () => api.evmPrepare(network.blockchain, request, token), confirm);
@@ -274,7 +297,8 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
 
   /**
    * Sends a payment that is in no block yet once more with a higher fee. It takes the nonce of the payment, so only one
-   * of the two can happen; the device proves this with the transactions it signed itself.
+   * of the two can happen; the device proves this with the transactions it signed itself. A cancel that wallet-api leaves
+   * out of its answer goes unnoticed, with `kept` as well: the review then shows the payment the user had stopped.
    */
   async speedUp(params: EvmSpeedUpParams, confirm: EvmReviewer): Promise<EvmSendResult<C>> {
     const { network, prepareId, fee, expected } = this.readReplacement(params, 'speedUp');
@@ -303,7 +327,10 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    */
   async submit(signed: SignedEvmPayment<C>, options?: { outcomeUnknown?: boolean }): Promise<WalletEvmPayment> {
     const own = this.readSigned(signed);
-    return this.sendSigned(own, options?.outcomeUnknown === true);
+    return this.sendSigned(
+      own,
+      reading(() => options?.outcomeUnknown === true),
+    );
   }
 
   /**
@@ -311,16 +338,14 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    * of the signed payment also one with another transaction.
    */
   async payment(params: { network: WalletEvmNetworkId; prepareId: string; hash?: string }): Promise<WalletEvmPayment> {
-    const { network, prepareId, hash } = params;
-    const { blockchain } = this.network(network);
+    const { blockchain, prepareId, hash } = this.readTarget(params);
     const { api, token } = this.options;
     return this.samePayment(await api.evmPayment(blockchain, prepareId, token), blockchain, prepareId, hash);
   }
 
   /** What became of a submit without an answer; 409 `PaymentNotSubmitted` when no transaction arrived. */
   async outcome(params: { network: WalletEvmNetworkId; prepareId: string; hash?: string }): Promise<WalletEvmPayment> {
-    const { network, prepareId, hash } = params;
-    const { blockchain } = this.network(network);
+    const { blockchain, prepareId, hash } = this.readTarget(params);
     const { api, token } = this.options;
     return this.samePayment(await api.evmSubmit(blockchain, { prepareId }, token), blockchain, prepareId, hash);
   }
@@ -415,10 +440,22 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
     return { network, prepareId, fee: params.fee, expected };
   }
 
+  /** The payment to look at. A signed payment is one as well, so its other fields are no mistake. */
+  private readTarget(given: object) {
+    if (!isObject(given)) throw new WalletError('evm-invalid-intent', 'There is no payment to look at');
+    const { network, prepareId, hash } = readFields(given, TARGET);
+    const { blockchain } = this.network(network);
+    return { blockchain, prepareId: readText(prepareId), hash: hash === undefined ? undefined : readText(hash) };
+  }
+
   /** A signed payment from outside: its bytes must be a transaction of this wallet on its network, with its hash. */
   private readSigned(given: SignedEvmPayment<C>): SignedEvmPayment<C> {
     if (!isObject(given)) throw new WalletError('evm-signature-invalid', 'There is no signed payment');
-    const signed = Object.freeze(detached(named(given, SIGNED)));
+    const { confirmation, ...rest } = reading(() => detached(named(given, SIGNED)));
+    const signed: SignedEvmPayment<C> = Object.freeze({
+      ...rest,
+      ...(confirmation ? { confirmation: readConfirmation(confirmation) } : {}),
+    });
     const { chainId } = this.network(signed.network);
     const raw = readTransactionBytes(signed.transaction);
     const { sender, transaction } = decodeEvmTransaction(raw);
@@ -449,7 +486,8 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
     this.checkUnexpired(expiresAt);
     const { signingHash } = checked.summary;
     const gate = this.options.confirmTransaction;
-    const confirmation = gate && (await this.step(run, () => gate({ network: blockchain, prepareId, signingHash })));
+    const given = gate && (await this.step(run, () => gate({ network: blockchain, prepareId, signingHash })));
+    const confirmation = given ? readConfirmation(given) : undefined;
 
     // From here to the submit in one tick: nothing can end the payment or change it between its last check, its
     // signature and the moment it is handed off.
@@ -464,7 +502,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
       expiresAt,
       transaction: rawTransaction,
       hash,
-      ...(confirmation ? { confirmation: detached(confirmation) } : {}),
+      ...(confirmation ? { confirmation } : {}),
     });
     run.submitting = true;
     return { payment: await this.sendSigned(signed, false), review, signed, kept: checked.payment };
@@ -672,6 +710,11 @@ function readText(value: unknown): string {
   return value;
 }
 
+/** An own copy of a confirmation, read before anything is signed: nothing reads the given object after that. */
+function readConfirmation<C extends WalletSubmitConfirmation>(given: C): C {
+  return reading(() => detached(named(given, CONFIRMATION)));
+}
+
 /** Whether an answer has this hex text, in any case. */
 function isSameHex(answer: unknown, expected: string): boolean {
   return typeof answer === 'string' && answer.toLowerCase() === expected.toLowerCase();
@@ -679,7 +722,7 @@ function isSameHex(answer: unknown, expected: string): boolean {
 
 function readPaymentAnswer(answer: WalletEvmPayment): WalletEvmPayment {
   if (!isObject(answer)) throw mismatch('The answer is no payment');
-  return answered(answer, PAYMENT);
+  return reading(() => answered(answer, PAYMENT));
 }
 
 function reviewOf(answer: WalletEvmPayment, checked: CheckedEvmPayment): Readonly<EvmPaymentReview> {

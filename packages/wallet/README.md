@@ -2807,6 +2807,7 @@ runs every step in a fixed order: prepare, the device's own check, the review, t
 submit. The app cannot leave one out.
 
 ```typescript
+import { isWalletFeatureEnabled } from '@dfx.swiss/core';
 import { EvmSend, EvmSubmitError } from '@dfx.swiss/wallet';
 
 const send = new EvmSend({
@@ -2814,7 +2815,12 @@ const send = new EvmSend({
   keys, // the ring of a passkey, a password or an e-mail session
   env: 'prd', // the environment the app was built for
   token,
-  confirmTransaction: (payment) => auth.evmTransactionConfirmation(token, payment, credentialId),
+  // Answers undefined while wallet-api's `transactionPasskeyConfirmation` is off: then the payment is signed and
+  // submitted without a confirmation.
+  confirmTransaction: async (payment) =>
+    isWalletFeatureEnabled(await api.wallet.config(), 'transactionPasskeyConfirmation')
+      ? auth.evmTransactionConfirmation(token, payment, credentialId)
+      : undefined,
 });
 
 const params = { network: 'Ethereum', asset: 'native', recipient, amount: 10n ** 17n, fee: 'normal' } as const;
@@ -2832,8 +2838,9 @@ try {
 ```
 
 - **Check.** What is signed is built from what the caller asked for and compared with every part of the answer: network,
-  asset, recipient, amount, the call itself, the chain of `env`, the fee and the signing hash. With `amount: 'max'`
-  wallet-api names the amount, so the review has to show it.
+  asset, recipient, amount, the call itself, the chain of `env`, the fee and the signing hash. `from` of a payment, a
+  speed-up or a cancel has to be the address of the key that signs: another one is `evm-wrong-sender`, a missing or
+  malformed one `evm-invalid-address`. With `amount: 'max'` wallet-api names the amount, so the review has to show it.
 - **Fee.** `review.feeCeiling` is the most the payment costs in wei, and the number the user confirms. Gas and the L1
   data fee (`review.l1DataFee`; Optimism and Base) must fit into it together. The signature bounds the gas only: the L1
   data fee is wallet-api's estimate, and the network charges its own. `maxFee` sets a limit of the app below which the
@@ -2846,19 +2853,33 @@ try {
   to recognise the payment in the review (`review.payment`). A cancel moves nothing: `review.summary` is the zero
   payment to the own address and `review.payment` the one that is stopped. The first payment can still win; the states
   of both say which one did.
+- **Limit of that proof.** The device proves every transaction the answer lists, not that the list is complete. It does
+  not notice a version wallet-api leaves out, such as an earlier cancel, with `kept` or without: `kept` names the payment
+  and none of its versions. A speed-up can then revive a payment the user had stopped, and the fees are compared with the
+  newest listed version only. All versions have one nonce, so still at most one of them gets into a block, and the user
+  confirms the payment again in the review. An app that knows of a cancel does not offer the speed-up.
 - **Confirmation.** `confirmTransaction` runs after the review and before the signature, as for `BitcoinSend`. A passkey
   session, PRF or password wallet, uses `WalletApiAuth.evmTransactionConfirmation`; an e-mail account uses
   `EmailPasswordWallet.evmTransactionConfirmer` (or `emailEvmConfirmer`), which asks for the wallet password. The
-  challenge has to end with `evmConfirmationDigest` of the network, the prepared payment and the signing hash the device
-  computed (`confirmation-mismatch`).
+  answer of the begin has to name the `kind` of the session, `passkey` or `password` (one without a `kind` is refused),
+  and its challenge has to end with `evmConfirmationDigest` of the network, the prepared payment and the signing hash the
+  device computed (`confirmation-mismatch`). A gate that answers `undefined` confirms nothing, and the payment is signed
+  and submitted without a confirmation: that is for the time wallet-api's `transactionPasskeyConfirmation` is off, as in
+  the example. `evmTransactionConfirmation` itself never answers `undefined`: when the feature is switched off after the
+  gate read it as on, it is `confirmation-unavailable` and nothing is signed.
 - **Submit.** A lost answer is repeated with the same bytes and the same confirmation until the prepared payment expires
   or the attempts are used up. `submit-refused`: nothing was sent. `submit-unknown`: it may have been sent. Then
-  `error.signed` (JSON-safe) can be stored and submitted again, also after a reload, or `outcome` asked; no new payment
-  is prepared before that.
+  `error.signed` (JSON-safe) can be stored and submitted again, also after a reload, or `outcome` asked.
+- **No second payment after `submit-unknown`.** This is the duty of the app: `EvmSend` keeps no record of a payment and
+  does not stop a new `send` for the same purpose, which has a nonce of its own and can pay a second time. The app
+  stores `error.signed` and looks the payment up (`submit` with `outcomeUnknown`, or `outcome`) before it sends again,
+  and it sends again only when that says that nothing was sent. After 409 `PaymentNotSubmitted` of `outcome` it calls
+  `release` first, so that a submit still on its way finds no prepared payment any more.
 - **Release.** A payment that ends before its submit is released at wallet-api. `release` does so for one an app has
   lost, and `end()` ends every call that has not started its submit, for the lock of the wallet and the sign-out.
 - **Reading.** `account` answers balances and payments, `payment` the state of one. Both refuse an answer about something
-  else.
+  else. The options, the parameters, the answer of the gate and every answer of wallet-api are read once; one whose
+  getter or proxy throws is `evm-unreadable-input`, and after the submit the cause of `submit-unknown`.
 
 Refusals of wallet-api are passed on as the `ApiException` they are (`WalletFamilyDisabled`, `WalletNetworkDisabled`,
 `PaymentUnresolved`, `ChainSyncStale`, …). The device's own are a `WalletError`, with the codes of

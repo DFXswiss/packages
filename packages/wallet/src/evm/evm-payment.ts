@@ -12,7 +12,15 @@ import { bytesToHex, hexToBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 import { EVM_CALLS } from './evm-calls';
 import { checkEvmTransactionWith, EvmTransactionSummary, PreparedEvmTransaction } from './evm-check';
-import { checkFields, isObject, MAX_CALL_DATA_BYTES, parseAmount, readFields, UINT256_LIMIT } from './evm-fields';
+import {
+  checkFields,
+  isObject,
+  MAX_CALL_DATA_BYTES,
+  parseAmount,
+  parseEvmAddress,
+  readFields,
+  UINT256_LIMIT,
+} from './evm-fields';
 import type { EvmIntent, EvmTransferIntent } from './evm-intent';
 import { evmAssetId, EvmNetwork, findEvmAsset } from './evm-networks';
 import { decodeEvmTransaction, EvmTransactionFields } from './evm-transaction';
@@ -75,8 +83,9 @@ const ALL_FIELDS = [...COMMON_FIELDS, ...FEE_FIELDS.eip1559, ...FEE_FIELDS.legac
 
 /**
  * The unsigned transaction of wallet-api as `checkEvmTransaction` takes it: every number of the answer (decimal text,
- * and a JSON number for the chain id and the nonce) as its one hex spelling. The answer names no sender, so `from` is
- * the address that will sign. A field the device does not know is refused, as is any other spelling of a number.
+ * and a JSON number for the chain id and the nonce) as its one hex spelling. The transaction names no sender, so `from`
+ * is the address that will sign; `checkEvmPayment` compares the one the payment names with it. A field the device does
+ * not know is refused, as is any other spelling of a number.
  */
 export function readUnsignedTransaction(given: WalletEvmUnsignedTransaction, from: EvmAddress): PreparedEvmTransaction {
   if (!isObject(given)) throw new WalletError('evm-unsupported-type', 'There is no unsigned transaction');
@@ -112,7 +121,8 @@ export function readUnsignedTransaction(given: WalletEvmUnsignedTransaction, fro
  * Checks a prepared payment against what was asked for and returns what will be signed. Everything that differs throws a
  * `WalletError`:
  *
- * 1. it is a payment, a speed-up or a cancel, as asked, and names what it does (`action`) as asked;
+ * 1. it is a payment, a speed-up or a cancel, as asked, was prepared for the address of the key that signs (`from`), and
+ *    names what it does (`action`) as asked;
  * 2. the unsigned transaction does exactly that, on the chain of the environment, by the check of `checkEvmTransaction`;
  * 3. the highest gas fee and the L1 data fee together are within the ceiling the user will confirm;
  * 4. the signing hash of the answer is the one this device computes;
@@ -125,6 +135,10 @@ export function checkEvmPayment(
   const { network, env, from, kind } = expected;
   const { chainId } = network;
   if (answer.kind !== kind) throw mismatch(`The answer is no ${kind}`);
+  // The nonce was read for this address; for the key of another one it says nothing.
+  if (parseEvmAddress(answer.from, 'from') !== from) {
+    throw new WalletError('evm-wrong-sender', `The payment was not prepared for ${from}`);
+  }
   const action = readAction(answer.action, expected);
 
   const { feeCeiling, l1DataFee } = readFee(answer.fee, expected);
@@ -201,6 +215,13 @@ function readFee(fee: WalletEvmPaymentFee | null, { network, maxFee }: EvmPaymen
  * Each is signed by the own key for the same chain and nonce. Each does what `payment` says; for a cancel all but the
  * first may be an earlier cancel instead. Returns the newest one. It needs nothing the app kept, so it holds on a second
  * device as well.
+ *
+ * Its limit: it proves what is in the list, not that the list is complete. A version wallet-api leaves out, such as an
+ * earlier cancel, goes unnoticed, and `kept` does not help: it names the payment (asset, recipient, amount, nonce), which
+ * a cancel shares, and no version of it. A speed-up can then revive a payment the user had stopped, and the fees are
+ * compared with the newest listed version only. The nonce is that of the payment all the same, so at most one of all
+ * versions, listed or not, gets into a block, and the user confirms the payment in the review again. The device holds
+ * nothing it could check this with: it stores no version it signed.
  */
 function proveReplaced(
   versions: readonly string[],

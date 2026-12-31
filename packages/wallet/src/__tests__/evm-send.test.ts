@@ -575,11 +575,23 @@ describe('EvmSend', () => {
     });
 
     it('waits longer after each attempt by default', async () => {
-      const { evm, send, confirm } = setup({ submitBackoffMs: undefined });
-      evm.failures.submit = ['offline'];
-      const started = Date.now();
-      await send.send(TOKEN, confirm);
-      expect(Date.now() - started).toBeGreaterThanOrEqual(450);
+      jest.useFakeTimers();
+      try {
+        const { evm, send, confirm } = setup({ submitBackoffMs: undefined });
+        const submits = () => evm.log.filter((entry) => entry === 'submit').length;
+        evm.failures.submit = Array(5).fill('offline');
+        const run = send.send(TOKEN, confirm);
+        await jest.advanceTimersByTimeAsync(0);
+        for (const [before, wait] of [500, 1000, 2000, 4000, 8000].entries()) {
+          await jest.advanceTimersByTimeAsync(wait - 1);
+          expect(submits()).toBe(before + 1);
+          await jest.advanceTimersByTimeAsync(1);
+          expect(submits()).toBe(before + 2);
+        }
+        expect((await run).payment.state).toBe('queued');
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('says that nothing was sent when wallet-api refuses the transaction', async () => {
@@ -705,11 +717,133 @@ describe('EvmSend', () => {
       expect((await refusalOf(send.payment({ network, prepareId }))).code).toBe('prepare-mismatch');
     });
 
+    it('asks for nothing without a payment to look at', async () => {
+      const { evm, send } = setup();
+      const target = { network: 'Ethereum', prepareId: FIRST };
+      for (const [given, code] of [
+        [undefined, 'evm-invalid-intent'],
+        [{ ...target, prepareId: undefined }, 'evm-invalid-intent'],
+        [{ ...target, hash: 5 }, 'evm-invalid-intent'],
+        [{ ...target, network: 'Bitcoin' }, 'evm-unsupported-chain'],
+      ] as const) {
+        expect((await refusalOf(send.payment(given as never))).code).toBe(code);
+        expect((await refusalOf(send.outcome(given as never))).code).toBe(code);
+      }
+      expect(evm.log).toEqual([]);
+    });
+
     it('passes on that nothing was submitted', async () => {
       const { evm, send } = setup();
       evm.failures.submit = [{ status: 409, code: 'PaymentNotSubmitted' }];
       const target = { network: 'Ethereum' as const, prepareId: FIRST };
       await expect(send.outcome(target)).rejects.toMatchObject({ code: 'PaymentNotSubmitted' });
+    });
+  });
+
+  // Getters and proxy traps are foreign code: what they throw becomes a refusal of this package, without its message.
+  describe('objects that cannot be read', () => {
+    const throwing = () => {
+      throw new TypeError('secret');
+    };
+    const broken = <T extends object>(value: T, name: keyof T): T =>
+      Object.defineProperty({ ...value }, name, { get: throwing, enumerable: true });
+    const proxied = <T extends object>(value: T): T => new Proxy(value, { ownKeys: throwing, get: throwing });
+    /** Read by nobody but the package: a promise may hand it on. */
+    const thenable = <T extends object>(value: T): T =>
+      new Proxy(value, { get: (_, name) => (name === 'then' ? undefined : throwing()) });
+
+    async function expectUnreadable(run: Promise<unknown>) {
+      const error = await refusalOf(run);
+      expect(error).toMatchObject({ code: 'evm-unreadable-input', message: 'The given object cannot be read' });
+      expect(error.cause).toBeUndefined();
+    }
+
+    it('refuses the options', async () => {
+      const options = { api: new FakeWalletServer().api, keys: KEYS, env: 'loc' as const, now: Date.now };
+      const unbindable = Object.defineProperty(() => 0, 'bind', { get: throwing });
+      for (const given of [broken(options, 'env'), proxied(options), { ...options, now: unbindable }]) {
+        await expectUnreadable((async () => new EvmSend(given))());
+      }
+    });
+
+    it('refuses the parameters, before anything is asked', async () => {
+      const { evm, send, confirm } = setup();
+      const target = { network: 'Ethereum' as const, prepareId: FIRST };
+      const kept = { asset: 'native' as const, recipient: RECIPIENT, amount: '1', nonce: '9' };
+      const revoked = Proxy.revocable({ ...TOKEN }, {});
+      revoked.revoke();
+      for (const run of [
+        () => send.send(broken(TOKEN, 'recipient'), confirm),
+        () => send.send({ ...TOKEN, asset: broken({ token: ZCHF }, 'token') }, confirm),
+        () => send.send(revoked.proxy, confirm),
+        () => send.speedUp(broken({ ...target, fee: 'fast' as const }, 'fee'), confirm),
+        () => send.cancelPayment({ ...target, kept: broken(kept, 'nonce') }, confirm),
+        () => send.payment(broken(target, 'prepareId')),
+        () => send.outcome(proxied(target)),
+      ]) {
+        await expectUnreadable(run());
+      }
+      expect(evm.log).toEqual([]);
+    });
+
+    it('refuses a signed payment and the options of its submit, and submits nothing', async () => {
+      const { evm, send, confirm } = setup({ confirmTransaction: async () => CONFIRMATION });
+      const { signed } = await send.send(TOKEN, confirm);
+      class Confirmation {
+        readonly challengeId = 'evm-challenge';
+        get signature(): string {
+          return throwing();
+        }
+      }
+      for (const run of [
+        () => send.submit(broken(signed, 'transaction')),
+        () => send.submit(proxied(signed)),
+        () => send.submit({ ...signed, confirmation: broken(CONFIRMATION, 'signature') }),
+        () => send.submit({ ...signed, confirmation: new Confirmation() }),
+        () => send.submit(signed, broken({ outcomeUnknown: true }, 'outcomeUnknown')),
+      ]) {
+        await expectUnreadable(run());
+      }
+      expect(evm.submitted).toHaveLength(1);
+    });
+
+    it('signs nothing and releases the payment when the confirmation cannot be read', async () => {
+      for (const confirmation of [broken(CONFIRMATION, 'signature'), thenable(CONFIRMATION)]) {
+        const { evm, send, confirm } = setup({ confirmTransaction: async () => confirmation });
+        await expectUnreadable(send.send(TOKEN, confirm));
+        expect(evm.submitted).toEqual([]);
+        expect(evm.released).toEqual([FIRST]);
+      }
+    });
+
+    it('refuses the answers of an account, a prepare, an estimate and a payment', async () => {
+      const { evm, send, confirm } = setup();
+      evm.change.account = (answer) => broken(answer, 'address');
+      await expectUnreadable(send.send(TOKEN, confirm));
+      evm.change.account = undefined;
+      for (const change of [
+        (answer: WalletEvmPayment) => broken(answer, 'from'),
+        (answer: WalletEvmPayment) => ({ ...answer, action: broken(answer.action, 'amount') }),
+        thenable,
+      ]) {
+        evm.change.prepare = change;
+        await expectUnreadable(send.send(TOKEN, confirm));
+      }
+      evm.change = { payment: (answer) => broken(answer, 'state') };
+      evm.estimating = 1;
+      await expectUnreadable(send.send(TOKEN, confirm));
+      const { prepareId } = [...evm.payments.values()][0];
+      await expectUnreadable(send.payment({ network: 'Ethereum', prepareId }));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(evm.submitted).toEqual([]);
+    });
+
+    it('leaves the outcome open when the answer to the submit cannot be read', async () => {
+      const { evm, send, confirm } = setup();
+      evm.change.submit = (answer) => broken(answer, 'hash');
+      const error = await refusalOf(send.send(TOKEN, confirm));
+      expect(error).toMatchObject({ code: 'submit-unknown', cause: { code: 'evm-unreadable-input' } });
+      expect(evm.released).toEqual([]);
     });
   });
 });

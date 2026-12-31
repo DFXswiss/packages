@@ -99,7 +99,62 @@ const PAYMENT_CASES: [title: string, code: string, change: Change][] = [
   ['an L1 data fee the gas leaves no room for', 'evm-fee-too-high', fee({ l1DataFee: '1' })],
 ];
 
+const SENDER_CASES: [title: string, code: string, from: unknown][] = [
+  ['the address of another key', 'evm-wrong-sender', FOREIGN_KEYS.evm(0).address],
+  ['no sender', 'evm-invalid-address', undefined],
+  ['null as sender', 'evm-invalid-address', null],
+  ['a sender that is no text', 'evm-invalid-address', [KEYS.evm(0).address]],
+  ['a sender that is too short', 'evm-invalid-address', KEYS.evm(0).address.slice(0, -1)],
+  ['a sender without 0x', 'evm-invalid-address', KEYS.evm(0).address.slice(2)],
+  ['a sender with a wrong checksum', 'evm-invalid-address', `0x${KEYS.evm(0).address.slice(2).toUpperCase()}`],
+];
+
 describe('EvmSend against a dishonest wallet-api', () => {
+  it.each(SENDER_CASES)('refuses to pay, to speed up and to cancel for %s (%s)', async (_title, code, from) => {
+    const target = { network: 'Ethereum' as const, prepareId: FIRST };
+    const change: Change = (answer) => ({ ...answer, from });
+    const payment = setup();
+    payment.evm.change.prepare = change;
+    await expect(payment.send.send(PARAMS, payment.confirm)).rejects.toMatchObject({ name: 'WalletError', code });
+    expect(payment.confirm).not.toHaveBeenCalled();
+    expect(payment.evm.submitted).toEqual([]);
+    expect(payment.evm.released).toEqual([FIRST]);
+
+    for (const kind of ['speedUp', 'cancel'] as const) {
+      const { evm, send, confirm } = setup();
+      await send.send(PARAMS, confirm);
+      confirm.mockClear();
+      evm.change[kind] = change;
+      const run =
+        kind === 'speedUp' ? send.speedUp({ ...target, fee: 'fast' }, confirm) : send.cancelPayment(target, confirm);
+      await expect(run).rejects.toMatchObject({ name: 'WalletError', code });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(evm.submitted).toHaveLength(1);
+      expect(evm.released).toEqual([SECOND]);
+    }
+  });
+
+  it('refuses an estimate that turns into the payment of another sender, and takes the own one in lower case', async () => {
+    const { evm, send, confirm } = setup();
+    evm.estimating = 1;
+    evm.change.payment = (answer: Answer) => ({ ...answer, from: ATTACKER });
+    await expect(send.send(PARAMS, confirm)).rejects.toMatchObject({ code: 'evm-wrong-sender' });
+    expect(confirm).not.toHaveBeenCalled();
+    evm.change = { prepare: (answer: Answer) => ({ ...answer, from: answer.from.toLowerCase() }) };
+    expect((await send.send(PARAMS, confirm)).payment.state).toBe('queued');
+  });
+
+  it('speeds up a payment whose cancel the answer leaves out, with the nonce of both: the limit of the proof', async () => {
+    const { send, confirm } = setup();
+    const { kept } = await send.send(PARAMS, confirm);
+    const target = { network: 'Ethereum' as const, prepareId: FIRST, kept };
+    const cancel = await send.cancelPayment(target, confirm);
+    // Asked for the first version, the stand-in names that one alone and not the cancel.
+    const { review } = await send.speedUp({ ...target, fee: 'fast' }, confirm);
+    expect(review.payment).toEqual(kept);
+    expect(review.summary.nonce).toBe(cancel.review.summary.nonce);
+  });
+
   it.each(PAYMENT_CASES)('refuses a prepared payment with %s (%s)', async (_title, code, change) => {
     const { evm, send, confirm } = setup();
     evm.change.prepare = change;

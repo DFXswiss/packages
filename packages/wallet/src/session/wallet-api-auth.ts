@@ -33,6 +33,7 @@ import { seedCheck } from '../derivation/seed-check';
 import { encodeSparkAddress } from '../derivation/spark-keys';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
 import { ConfirmableEvmPayment, evmConfirmationDigest } from '../evm/evm-confirmation';
+import { isObject, reading } from '../evm/evm-fields';
 import { CredentialCache } from '../passkey/credential-cache';
 import type {
   CreatedPasswordPasskey,
@@ -593,7 +594,8 @@ export class WalletApiAuth {
     // Taken before anything is asked: what is begun is what is checked, for the passkey that was named.
     const pinned = new Uint8Array(credentialId);
     const { blockchain, prepareId, txid } = payment;
-    const options = await begunConfirmation(() => this.deps.api.bitcoinConfirmBegin(blockchain, prepareId, token));
+    const begin = () => this.deps.api.bitcoinConfirmBegin(blockchain, prepareId, token);
+    const options = confirmBeginAnswer(await begunConfirmation(begin));
     checkConfirmationChallenge(options, { blockchain, prepareId, txid });
     return this.paymentAssertion(options, pinned);
   }
@@ -602,7 +604,8 @@ export class WalletApiAuth {
    * The passkey confirmation of one prepared EVM payment, for `EvmSend`'s `confirmTransaction`: the same feature, the
    * same ceremony and the same refusals as {@link transactionConfirmation}, for a PRF and a password session alike.
    * `payment.signingHash` is the one this device computed from the transaction it checked (`EvmSend` passes it); the
-   * challenge must end with `evmConfirmationDigest` of the payment, `confirmation-mismatch` otherwise.
+   * challenge must end with `evmConfirmationDigest` of the payment, `confirmation-mismatch` otherwise. The begin's answer
+   * must name the `kind` `passkey`: one without a `kind` is refused like one of another.
    */
   async evmTransactionConfirmation(
     token: string,
@@ -612,14 +615,16 @@ export class WalletApiAuth {
     requireCredential(credentialId);
     const pinned = new Uint8Array(credentialId);
     const { network, prepareId, signingHash } = payment;
-    const options = await begunConfirmation(() => this.deps.api.evmConfirmBegin(network, prepareId, token));
+    const begin = () => this.deps.api.evmConfirmBegin(network, prepareId, token);
+    const options = evmConfirmBeginAnswer(await begunConfirmation(begin));
+    if (options.kind !== 'passkey') throw otherConfirmationKind('passkey');
     checkEvmConfirmationChallenge(options, { network, prepareId, signingHash });
     return this.paymentAssertion(options, pinned);
   }
 
   /** The ceremony of a payment confirmation whose begin was checked. */
   private async paymentAssertion(
-    options: WalletAuthenticateBeginResponse & { expiresAt?: string },
+    options: WalletAuthenticateBeginResponse,
     pinned: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     const response = await this.stepUpAssertion(options, pinned, true);
@@ -1177,22 +1182,28 @@ export function checkConfirmationChallenge(
 }
 
 /**
- * {@link checkConfirmationChallenge} of an EVM payment: the begin answer names no transaction id (there is none before
- * the signature), so the digest in the challenge alone binds it to what is signed.
+ * {@link checkConfirmationChallenge} of an EVM payment, whose begin answer the caller has narrowed on its `kind`. The
+ * answer names no transaction id (there is none before the signature), so the digest in the challenge alone binds it to
+ * what is signed.
  */
 export function checkEvmConfirmationChallenge(
-  options: { challenge: string; prepareId?: unknown; kind?: unknown },
+  options: WalletEvmConfirmationBeginResponse,
   payment: ConfirmableEvmPayment,
-  expectedKind: 'passkey' | 'password' = 'passkey',
 ): Uint8Array {
-  checkBegunPayment(options, payment.prepareId, expectedKind);
+  checkBegunPrepareId(options.prepareId, payment.prepareId);
   return boundChallenge(options.challenge, evmConfirmationDigest(payment));
 }
 
+/** The answer to `confirm/begin` of a prepared EVM payment, read once. */
+export function evmConfirmBeginAnswer(answer: WalletEvmConfirmationBeginResponse): WalletEvmConfirmationBeginResponse {
+  if (!isObject(answer)) throw confirmationMismatch('The answer begins no confirmation');
+  return reading(() => confirmBeginAnswer(answer));
+}
+
 /** The begin of a passkey confirmation; while wallet-api has the feature off, nothing is confirmed and nothing signed. */
-async function begunConfirmation<T extends WalletEvmConfirmationBeginResponse>(begin: () => Promise<T>): Promise<T> {
+async function begunConfirmation<T>(begin: () => Promise<T>): Promise<T> {
   try {
-    return confirmBeginAnswer(await begin());
+    return await begin();
   } catch (error) {
     if (!isWalletFeatureDisabled(error)) throw error;
     const message = "wallet-api's transaction confirmation is off: nothing is signed";
@@ -1204,7 +1215,12 @@ function confirmationMismatch(message: string): WalletError {
   return new WalletError('confirmation-mismatch', message);
 }
 
-/** The kind of the confirmation and the prepared payment it was begun for. */
+/** The refusal of a begin answer that is not of the kind this session confirms with. */
+export function otherConfirmationKind(expected: 'passkey' | 'password'): WalletError {
+  return confirmationMismatch(`The confirmation was begun for another kind than the ${expected}`);
+}
+
+/** The kind of a Bitcoin confirmation and the prepared payment it was begun for. */
 function checkBegunPayment(
   options: { prepareId?: unknown; kind?: unknown },
   prepareId: string,
@@ -1212,14 +1228,12 @@ function checkBegunPayment(
 ): void {
   // The passkey confirmation (owner decision of 2026-12-15) confirms only kind `passkey`, the e-mail confirmation only
   // kind `password`; an answer without `kind` is an older wallet-api. Any other kind is refused before a ceremony.
-  if (options.kind !== undefined && options.kind !== expectedKind) {
-    throw confirmationMismatch(
-      expectedKind === 'passkey'
-        ? 'The confirmation was begun for another kind than the passkey'
-        : 'The confirmation was begun for another kind than the password',
-    );
-  }
-  if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== prepareId.toLowerCase()) {
+  if (options.kind !== undefined && options.kind !== expectedKind) throw otherConfirmationKind(expectedKind);
+  checkBegunPrepareId(options.prepareId, prepareId);
+}
+
+function checkBegunPrepareId(begun: unknown, prepareId: string): void {
+  if (typeof begun !== 'string' || begun.toLowerCase() !== prepareId.toLowerCase()) {
     throw confirmationMismatch('The confirmation was begun for another prepared payment');
   }
 }

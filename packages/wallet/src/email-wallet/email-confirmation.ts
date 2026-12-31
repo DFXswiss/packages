@@ -10,7 +10,12 @@ import type { ConfirmableEvmPayment, EvmTransactionConfirmer } from '../evm/evm-
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
 import { confirmBeginAnswer } from '../session/bitcoin-send-input';
-import { checkConfirmationChallenge, checkEvmConfirmationChallenge } from '../session/wallet-api-auth';
+import {
+  checkConfirmationChallenge,
+  checkEvmConfirmationChallenge,
+  evmConfirmBeginAnswer,
+  otherConfirmationKind,
+} from '../session/wallet-api-auth';
 import {
   checkSparkSendConfirmationChallenge,
   SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
@@ -117,7 +122,8 @@ export function emailPasswordConfirmer(input: {
 /**
  * The gate of `EvmSend` (`confirmTransaction`) for an e-mail session, in place of
  * `WalletApiAuth.evmTransactionConfirmation`: the same steps and refusals as {@link emailPasswordConfirmer}, with a
- * challenge that is bound to the signing hash this device computed (`evmConfirmationDigest`).
+ * challenge that is bound to the signing hash this device computed (`evmConfirmationDigest`). The begin's answer must name
+ * the `kind` `password`: one without a `kind` is refused like one of another.
  */
 export function emailEvmConfirmer(input: {
   api: WalletApi;
@@ -130,8 +136,9 @@ export function emailEvmConfirmer(input: {
     const { network, prepareId, signingHash } = given;
     const payment = { network, prepareId, signingHash };
     const { api, wallet, token, askPassword, argon2id } = input;
-    const options = confirmBeginAnswer(await api.evmConfirmBegin(network, prepareId, token));
-    const challenge = checkEvmConfirmationChallenge(options, payment, 'password');
+    const options = evmConfirmBeginAnswer(await api.evmConfirmBegin(network, prepareId, token));
+    if (options.kind !== 'password') throw otherConfirmationKind('password');
+    const challenge = checkEvmConfirmationChallenge(options, payment);
     const { kdf } = emailKeyParameters(options);
     const password = await checkedPassword(wallet, askPassword, payment);
     const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });

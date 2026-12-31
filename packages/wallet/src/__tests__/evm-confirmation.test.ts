@@ -101,7 +101,8 @@ describe('a passkey session', () => {
     ['password', { backupEligible: true, backedUp: true }],
   ])('of a %s wallet confirms the payment this device checked, then signs', async (_kind, answer) => {
     const { evm, send, ceremonies } = passkey(answer);
-    evm.beginExtra = { kind: 'passkey', expiresAt: '2099-01-01T00:00:00.000Z' };
+    // wallet-api names no end of the confirmation; one that is there all the same is not handed on.
+    evm.beginExtra = { expiresAt: '2099-01-01T00:00:00.000Z' };
     const { signed } = await send.send(PARAMS, () => true);
     expect(evm.log).toEqual(['account', 'prepare', `begin:${PREPARE_ID}`, 'submit']);
     expect(ceremonies.assert).toHaveBeenCalledWith({
@@ -111,7 +112,7 @@ describe('a passkey session', () => {
       withoutPrf: true,
     });
     expect(evm.submitted[0].confirmation).toEqual({ challengeId: 'evm-challenge', response: assertion });
-    expect(signed.confirmation?.expiresAt).toBe('2099-01-01T00:00:00.000Z');
+    expect(signed.confirmation).toEqual({ challengeId: 'evm-challenge', response: assertion });
   });
 
   it('confirms a speed-up and a cancel each with a ceremony of its own', async () => {
@@ -126,6 +127,8 @@ describe('a passkey session', () => {
     ['another payment', { prepareId: '00000000-0000-4000-8000-000000000002' }],
     ['no payment', { prepareId: undefined }],
     ['the kind of an e-mail account', { kind: 'password' }],
+    ['a kind the device does not know', { kind: 'other' }],
+    ['no kind', { kind: undefined }],
     ['a challenge for another transaction', { challenge: base64UrlEncode(new Uint8Array(64).fill(5)) }],
     ['a challenge that is too short', { challenge: base64UrlEncode(new Uint8Array(32).fill(5)) }],
     ['a challenge that cannot be read', { challenge: '***' }],
@@ -135,6 +138,22 @@ describe('a passkey session', () => {
     await expect(send.send(PARAMS, () => true)).rejects.toMatchObject({ code: 'confirmation-mismatch' });
     expect(ceremonies.assert).not.toHaveBeenCalled();
     expectNothingSent(evm);
+  });
+
+  it('asks for no passkey and signs nothing when the begin has no answer or one that cannot be read', async () => {
+    const throwing = () => {
+      throw new TypeError('secret');
+    };
+    for (const [begin, code] of [
+      [() => null, 'confirmation-mismatch'],
+      [(answer: object) => Object.defineProperty(answer, 'kind', { get: throwing }), 'evm-unreadable-input'],
+    ] as const) {
+      const { evm, send, ceremonies } = passkey();
+      evm.change.begin = begin;
+      await expect(send.send(PARAMS, () => true)).rejects.toMatchObject({ code });
+      expect(ceremonies.assert).not.toHaveBeenCalled();
+      expectNothingSent(evm);
+    }
   });
 
   it('signs nothing while wallet-api has the confirmation off, and passes any other refusal on', async () => {
@@ -205,6 +224,7 @@ describe('an e-mail account', () => {
 
   it.each<[title: string, change: object]>([
     ['a passkey', { kind: 'passkey' }],
+    ['no kind', { kind: undefined }],
     ['no key of the account', { keyParameters: undefined }],
     ['another transaction', { challenge: base64UrlEncode(new Uint8Array(64).fill(5)) }],
   ])('asks for no password when the begin is for %s', async (_title, change) => {
