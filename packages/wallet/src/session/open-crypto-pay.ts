@@ -11,10 +11,12 @@ import type {
 import { parsePsbt } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import type { BitcoinPaymentParams, BitcoinSendParams } from './bitcoin-send';
-import { FEE_RATE_STEPS_PER_SAT, MAX_PREPARE_FEE_RATE, toSats } from './bitcoin-send';
+import { FEE_RATE_STEPS_PER_SAT, MAX_PREPARE_FEE_RATE, requestedFeeRate, toSats } from './bitcoin-send';
 import { addressList, detached } from './bitcoin-send-input';
 import type { QuotedWalletApi } from './quote-end';
 import { QUOTE_END } from './quote-end';
+import type { RecoveringWalletApi } from './recovery-rate';
+import { RECOVERY_RATE } from './recovery-rate';
 
 // An OpenCryptoPay payment on Bitcoin on-chain (wallet-api feature `openCryptoPay`; README, "OpenCryptoPay on Bitcoin").
 // Only two calls differ from every other Bitcoin payment: the prepare and the submit, which go to the routes of the
@@ -28,7 +30,7 @@ const FIRST_FINAL_SEQUENCE = 0xfffffffe;
 export type OpenCryptoPaySendOptions = Pick<BitcoinSendParams, 'addresses' | 'changeAddress'> &
   Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb' | 'includeUnconfirmed' | 'maxFee'>;
 
-/** Where the coins of a recovery go, an address of this wallet, and the fee rate it pays at least. */
+/** Where the coins of a recovery go, an address of this wallet, and the fee rate it pays, `normal` without one. */
 export type OpenCryptoPayRecoveryOptions = Pick<BitcoinSendParams, 'changeAddress'> &
   Pick<BitcoinPaymentParams, 'feeRate' | 'feeRateSatPerVb'>;
 
@@ -118,12 +120,12 @@ function signalsReplacement(psbt: string): boolean {
  * wallet-api's prepared transaction, read once. One that names another payment, or a payment that could be replaced, is
  * released and never shown or signed.
  */
-async function preparedFor(
+async function preparedFor<T extends WalletOpenCryptoPayPrepare>(
   id: string,
-  given: WalletOpenCryptoPayPrepare,
+  given: T,
   release: (prepareId: string) => Promise<void>,
   recovery = false,
-): Promise<WalletOpenCryptoPayPrepare> {
+): Promise<T> {
   const answer = { ...given };
   const other = answer.paymentId !== id;
   if (!other && (recovery || (answer.rbf === false && !signalsReplacement(answer.psbt)))) return answer;
@@ -224,15 +226,17 @@ export function openCryptoPaySendApi(api: WalletApi, given: WalletOpenCryptoPayP
 }
 
 /**
- * `api` for the `BitcoinSend` that takes the coins of `payment` back once its outcome stays unknown, with
+ * `api` for the `BitcoinSend` that takes the coins of `payment` back from its `recoverableAt` on, with
  * `cancelPayment(payment.bitcoin.txid, confirm)`. A recovery spends the same coins as the payment, so only one of the two
  * can ever be in a block; the payment itself signals no replacement, and a node that knows it may refuse the recovery.
- * wallet-api prices it as a cancellation and the device checks it as one (`verifyBitcoinCancelPrepare`): one output, to
- * `changeAddress`, with every coin of this wallet. Refused (`open-crypto-pay-not-ready`) for a payment that was never
- * submitted; an answer of another payment is refused as for {@link openCryptoPaySendApi}.
+ * Refused (`open-crypto-pay-not-ready`) for a payment that was never submitted; an answer of another payment is refused as
+ * for {@link openCryptoPaySendApi}.
  *
- * Its fee can be above the requested rate, as that of a cancellation. While wallet-api does not name the payment's fee, `originalFee` is the most it can be, all its coins: the caller caps the fee of the recovery itself, as
- * for a cancellation. With `originalTransaction` the device proves the payment, its fee and its coins.
+ * The device checks it as a cancellation (`verifyBitcoinCancelPrepare`, `cancel-mismatch`): one output, to `changeAddress`,
+ * an address of this wallet. Unlike a cancellation it is never signed on wallet-api's word: `originalTransaction` must be
+ * the payment `payment.bitcoin.txid`, signed by this wallet, with exactly the coins the recovery spends, and `originalFee`
+ * the fee it proves. The fee of the recovery is bounded by the rate of `options` (`normal` without one) and, where that is
+ * higher, by what replacing the payment costs; `maxFee` of `cancelPayment` caps it further.
  */
 export function openCryptoPayRecoveryApi(
   api: WalletApi,
@@ -243,26 +247,25 @@ export function openCryptoPayRecoveryApi(
   const { txid, amountSats } = bitcoinOf(payment);
   if (txid === null) throw notReady('This payment was not submitted');
   const { changeAddress } = options;
+  const rate = requestedFeeRate(options);
   const own = submittingTo(api, id, (request, token) => api.openCryptoPayRecoverSubmit(id, request, token));
+  const recovering: RecoveringWalletApi = own;
+  recovering[RECOVERY_RATE] = rate;
 
   own.bitcoinPrepareCancel = async (
     blockchain: WalletBitcoinBlockchain,
     _txid,
     token,
   ): Promise<WalletBitcoinCancelPrepare> => {
-    const request = { changeAddress, ...rateOf(options) };
-    const given = await api.openCryptoPayRecoverPrepare(id, request, token);
+    const given = await api.openCryptoPayRecoverPrepare(id, { changeAddress, ...rate }, token);
     const release = (prepareId: string) => api.bitcoinCancelPrepare(blockchain, prepareId, token);
-    const answer = await preparedFor(id, given, release, true);
-    const { amount, originalFee = answer.totalInput, originalTransaction, ...prepared } = answer;
+    const { amount, ...prepared } = await preparedFor(id, given, release, true);
     return {
       ...prepared,
       replacesTxid: txid,
       refundAddress: changeAddress,
       refund: amount,
-      originalFee,
       originalAmount: amountSats,
-      ...(originalTransaction === undefined ? {} : { originalTransaction }),
     };
   };
 

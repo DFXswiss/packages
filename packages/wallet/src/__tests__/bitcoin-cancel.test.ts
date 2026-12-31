@@ -400,6 +400,39 @@ describe('the payment a cancellation replaces', () => {
     ).toBe(1_236n);
   });
 
+  it('bounds the fee by the rate the caller asked for, and by what the replacement costs where that is higher', () => {
+    const payment = signedPayment();
+    const check = (feeRate: number, fee: number, reported: number) =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 282, { fee, feeRate: reported }), {
+        ...EXPECTED,
+        txid: payment.txid,
+        feeRate,
+      }).fee;
+    // ⌈3.6 × 110 vB⌉ = 396 sat, ⌈3.5 × 110 vB⌉ = 385 sat.
+    expect(check(3.6, 396, 3.6)).toBe(396n);
+    expect(() => check(3.5, 392, 3.6)).toThrow('The fee of 392 sat exceeds 385 sat at 3.5 sat/vB for 110 vB');
+    // At 1 sat/vB the payment's fee plus 0.1 sat/vB decides: 293 sat.
+    expect(check(1, 293, 2.7)).toBe(293n);
+    expect(() => check(1, 294, 2.7)).toThrow('exceeds 293 sat');
+    for (const rate of [0, NaN, 1000.1]) expect(() => check(rate, 293, 2.7)).toThrow('Invalid requested fee rate');
+
+    // A payment smaller than its cancellation: 1,000 sat for at least 88 vB, so at most ⌊1,000 × 110 / 88⌋ + 1 sat.
+    const small = signedRaw([FUND_INPUT], [99_000n], new Uint8Array([0x51]));
+    const expected = { ...EXPECTED, txid: small.txid, feeRate: 1 };
+    expect(
+      verifyBitcoinCancelPrepare(ring(), cancelOf(small, 1_000, { fee: 1_251, feeRate: 11.4 }), expected).fee,
+    ).toBe(1_251n);
+    expect(() =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(small, 1_000, { fee: 1_252, feeRate: 11.4 }), expected),
+    ).toThrow('exceeds 1251 sat');
+  });
+
+  it('asks for the payment itself once the caller names a rate', () => {
+    expect(() => verifyBitcoinCancelPrepare(ring(), serverCancel(), { ...EXPECTED, feeRate: 5 })).toThrow(
+      'did not send the payment',
+    );
+  });
+
   it('refuses a reported fee of the payment that differs from the proven one', () => {
     const payment = signedPayment();
     expect(() =>

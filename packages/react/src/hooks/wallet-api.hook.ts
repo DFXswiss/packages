@@ -123,6 +123,7 @@ import {
   WalletOpenCryptoPayPayment,
   WalletOpenCryptoPayPrepare,
   WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverPrepare,
   WalletOpenCryptoPayRecoverRequest,
   WalletOpenCryptoPaySelectRequest,
   WalletOpenCryptoPaySubmitRequest,
@@ -465,7 +466,7 @@ export interface WalletApiInterface {
   prepareOpenCryptoPayRecovery: (
     id: string,
     request: WalletOpenCryptoPayRecoverRequest,
-  ) => Promise<WalletOpenCryptoPayPrepare>;
+  ) => Promise<WalletOpenCryptoPayRecoverPrepare>;
   submitOpenCryptoPayRecovery: (
     id: string,
     request: WalletOpenCryptoPaySubmitRequest,
@@ -1162,7 +1163,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   const prepareOpenCryptoPayRecovery = useCallback(
     (id: string, request: WalletOpenCryptoPayRecoverRequest) =>
-      sessionCall<WalletOpenCryptoPayPrepare>({
+      sessionCall<WalletOpenCryptoPayRecoverPrepare>({
         url: WalletApiUrl.openCryptoPayRecoverPrepare(id),
         method: 'POST',
         data: request,

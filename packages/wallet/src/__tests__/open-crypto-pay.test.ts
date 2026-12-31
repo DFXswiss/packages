@@ -3,6 +3,7 @@ import type {
   WalletBitcoinDevicePrepareRequest,
   WalletOpenCryptoPayPayment,
   WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayRecoverPrepare,
   WalletOpenCryptoPaySubmitResponse,
   WalletSubmitConfirmation,
 } from '@dfx.swiss/core';
@@ -20,7 +21,7 @@ import {
   PRF_OUTPUT_BYTES,
   type OpenCryptoPayRecoveryOptions,
 } from '../index';
-import { bitcoinOutputScript, bitcoinPsbtTxid, btcSignerNetwork } from '../signing/bitcoin-psbt';
+import { bitcoinOutputScript, bitcoinPsbtTxid, btcSignerNetwork, signBitcoinPsbt } from '../signing/bitcoin-psbt';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -32,8 +33,9 @@ const AMOUNT = 40_000;
 /** vB of the payment (one input, the merchant and the change) and of the recovery (one input, one output). */
 const PAYMENT_VSIZE = 153;
 const RECOVERY_VSIZE = 110;
-/** The fee of a recovery that must beat the payment's: 4.6 sat/vB, above every class rate but `fast`. */
-const RECOVERY_FEE = 500;
+/** The fee of the payment at 2 sat/vB, and of a recovery that must replace it: 0.1 sat/vB for its own size on top. */
+const PAYMENT_FEE = 306;
+const RECOVERY_FEE = 317;
 const PAYMENT_TXID = 'ab'.repeat(32);
 const NOW = Date.parse('2026-12-30T12:00:00.000Z');
 const TOKEN = 'wallet-token';
@@ -53,12 +55,13 @@ const PASSWORD_RING = KeyRing.fromMnemonic(ABANDON, OPTIONS);
 const own = (ring: KeyRing) => ring.bitcoinAddress(0, 0).address;
 const change = (ring: KeyRing) => ring.bitcoinAddress(1, 0).address;
 
+/** As wallet-api answers on `loc`: the id of the Bitcoin method stays, its network and asset are those of regtest. */
 function payment(overrides: Partial<WalletOpenCryptoPayPayment> = {}): WalletOpenCryptoPayPayment {
   const method = {
-    id: 'm-btc',
+    id: 'Bitcoin:BTC',
     family: 'bitcoin',
-    network: 'Bitcoin',
-    assetId: 'btc',
+    network: 'BitcoinRegtest',
+    assetId: 'BitcoinRegtest:BTC',
     symbol: 'BTC',
     decimals: 8,
     amount: String(AMOUNT),
@@ -74,8 +77,8 @@ function payment(overrides: Partial<WalletOpenCryptoPayPayment> = {}): WalletOpe
     description: 'Shop - CHF 4.5',
     requested: { currency: 'CHF', amount: '4.50' },
     quote: { id: 'plq_1', expiresAt: '2026-12-30T12:05:00.000Z' },
-    methods: [{ ...method, id: 'm-ln', family: 'spark', network: 'Lightning' }, method],
-    selectedMethodId: 'm-btc',
+    methods: [{ ...method, id: 'Lightning:BTC', family: 'spark', network: 'Lightning', assetId: 'Spark:BTC' }, method],
+    selectedMethodId: 'Bitcoin:BTC',
     amountChanged: false,
     lightning: null,
     bitcoin: {
@@ -99,27 +102,38 @@ const unknown = (txid = PAYMENT_TXID) =>
     bitcoin: { ...payment().bitcoin!, txid, outcomeUnknown: true, recoverableAt: '2026-12-30T11:59:59.000Z' },
   });
 
+interface PreparedOptions {
+  recover?: boolean;
+  rate?: number;
+  /** Of a recovery. */
+  fee?: number;
+  to?: string;
+  amount?: number;
+  sequence?: number;
+  /** Another coin of the ring than the one every transaction here spends. */
+  seed?: number;
+}
+
 /**
  * An honest prepare of wallet-api for the ring's coin; `to` and `amount` are what the transaction really pays. The rate
  * of a recovery is its fee over its size, rounded up to 0.1 (wallet-api's `replacementFee`). Only a recovery signals
  * that it may be replaced.
  */
-function prepared(
-  ring: KeyRing,
-  options: { recover?: boolean; rate?: number; to?: string; amount?: number; sequence?: number } = {},
-): WalletOpenCryptoPayPrepare {
+function prepared(ring: KeyRing, options: PreparedOptions = {}): WalletOpenCryptoPayPrepare {
   const { recover = false } = options;
   const vsize = recover ? RECOVERY_VSIZE : PAYMENT_VSIZE;
-  const rate = options.rate ?? (recover ? Math.ceil((RECOVERY_FEE * 10) / vsize) / 10 : 2);
-  const fee = recover ? RECOVERY_FEE : Math.ceil(rate * vsize);
+  const recoveryFee = options.fee ?? RECOVERY_FEE;
+  const rate = options.rate ?? (recover ? Math.ceil((recoveryFee * 10) / vsize) / 10 : 2);
+  const fee = recover ? recoveryFee : Math.ceil(rate * vsize);
   const to = options.to ?? (recover ? change(ring) : MERCHANT);
   const amount = options.amount ?? (recover ? COIN - fee : AMOUNT);
   const rest = COIN - amount - fee;
   const script = bitcoinOutputScript(own(ring), 'regtest');
-  const coin = fundingTransaction([
+  const funding = [
     { script: FOREIGN_SCRIPT, amount: 1_000n },
     { script, amount: BigInt(COIN) },
-  ]);
+  ];
+  const coin = fundingTransaction(funding, options.seed === undefined ? {} : { seed: options.seed });
   const tx = new Transaction();
   tx.addInput({
     txid: coin.txid,
@@ -154,6 +168,18 @@ function prepared(
       { address: to, value: amount, kind: 'destination' },
       ...(recover ? [] : [{ address: change(ring), value: rest, kind: 'change' as const }]),
     ],
+  };
+}
+
+/** The payment as the ring signed it earlier. */
+const signedBy = (ring: KeyRing, options: PreparedOptions = {}) => signBitcoinPsbt(ring, prepared(ring, options).psbt);
+
+/** wallet-api's answer to `recover/prepare` for the payment {@link signedBy} the ring. */
+function recovery(ring: KeyRing, options: PreparedOptions = {}): WalletOpenCryptoPayRecoverPrepare {
+  return {
+    ...prepared(ring, { ...options, recover: true }),
+    originalFee: PAYMENT_FEE,
+    originalTransaction: signedBy(ring).hex,
   };
 }
 
@@ -236,22 +262,24 @@ describe.each([
     expect(api.bitcoinSubmit).not.toHaveBeenCalled();
   });
 
-  it('takes the coins back to an own address', async () => {
-    const api = server(prepared(ring, { recover: true }));
-    const recovery = { changeAddress: change(ring), feeRate: 'normal' as const };
-    const send = sender(api, ring, { of: unknown(), recovery, gate: async () => confirmation });
-    const result = await send.cancelPayment(PAYMENT_TXID, YES);
+  it('proves the payment whose coins it takes back, and pays them to an own address', async () => {
+    const api = server(recovery(ring));
+    const { txid } = signedBy(ring);
+    const options = { of: unknown(txid), recovery: { changeAddress: change(ring) } };
+    const result = await sender(api, ring, { ...options, gate: async () => confirmation }).cancelPayment(txid, YES);
 
-    expect(api.openCryptoPayRecoverPrepare).toHaveBeenCalledWith('pay-1', recovery, TOKEN);
+    // The rate wallet-api is asked for is the one the device bounds the fee with.
+    const request = { changeAddress: change(ring), feeRate: 'normal' };
+    expect(api.openCryptoPayRecoverPrepare).toHaveBeenCalledWith('pay-1', request, TOKEN);
     expect(result.prepared.summary.outputs).toHaveLength(1);
-    // Without the payment's own fee, the most it can be is named: all its coins.
     expect(result.prepared.prepare).toMatchObject({
+      replacesTxid: txid,
       refund: COIN - RECOVERY_FEE,
       refundAddress: change(ring),
-      originalFee: COIN,
+      originalFee: PAYMENT_FEE,
       originalAmount: AMOUNT,
     });
-    expect(result.prepared.replaced).toBeUndefined();
+    expect(result.prepared.replaced).toMatchObject({ fee: BigInt(PAYMENT_FEE) });
     expect(api.openCryptoPayRecoverSubmit).toHaveBeenCalledWith(
       'pay-1',
       { prepareId: 'prepare-1', transactionHex: result.signed.hex, confirmation },
@@ -259,18 +287,89 @@ describe.each([
     );
     expect(api.openCryptoPaySubmit).not.toHaveBeenCalled();
   });
+});
 
-  it('proves the payment a recovery takes back once wallet-api sends it', async () => {
-    const paid = await sender(server(prepared(ring)), ring).send(openCryptoPaySendParams(payment(), params(ring)), YES);
-    const answer = { ...prepared(ring, { recover: true }), originalTransaction: paid.signed.hex };
-    const recovery = { changeAddress: change(ring), feeRateSatPerVb: 1 };
-    const recover = (originalFee: number, txid = paid.txid) => {
-      const api = server({ ...answer, originalFee });
-      return sender(api, ring, { of: unknown(txid), recovery }).prepareCancel(txid);
-    };
-    await expect(recover(306)).resolves.toMatchObject({ replaced: { fee: 306n } });
-    await expect(recover(305)).rejects.toMatchObject({ code: 'cancel-mismatch' });
-    await expect(recover(306, PAYMENT_TXID)).rejects.toMatchObject({ code: 'cancel-mismatch' });
+describe('the recovery of an OpenCryptoPay payment', () => {
+  const ring = PASSWORD_RING;
+  const MISMATCH = { code: 'cancel-mismatch' };
+
+  /** Refused before the review, the confirmation and the signature, and released. */
+  async function refused(
+    answer: WalletOpenCryptoPayRecoverPrepare,
+    expected: object,
+    { rate = {}, txid = signedBy(ring).txid, fees }: { rate?: object; txid?: string; fees?: () => Promise<never> } = {},
+  ) {
+    const api = server(answer);
+    if (fees) api.bitcoinFees.mockImplementation(fees);
+    const confirm = jest.fn(YES);
+    const gate = jest.fn();
+    const send = sender(api, ring, { of: unknown(txid), recovery: { changeAddress: change(ring), ...rate }, gate });
+    const sign = jest.spyOn(send, 'sign');
+    await expect(send.cancelPayment(txid, confirm)).rejects.toMatchObject(expected);
+    for (const step of [confirm, gate, sign, api.openCryptoPayRecoverSubmit]) expect(step).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
+  }
+
+  it.each([
+    ['no payment', { originalTransaction: undefined }],
+    ['a payment that is null', { originalTransaction: null }],
+    ['a payment that cannot be read', { originalTransaction: '0200' }],
+    ['another payment', { originalTransaction: signedBy(ring, { amount: AMOUNT - 1 }).hex }],
+    ['another fee than the payment has', { originalFee: PAYMENT_FEE - 1 }],
+  ])('is refused when wallet-api names %s', async (_what, other) => {
+    await refused({ ...recovery(ring), ...(other as Partial<WalletOpenCryptoPayRecoverPrepare>) }, MISMATCH);
+  });
+
+  it('is refused when wallet-api names no fee of the payment', async () => {
+    const answer = { ...recovery(ring), originalFee: undefined as unknown as number };
+    await refused(answer, { code: 'invalid-amount' });
+  });
+
+  it('is refused when it spends other coins of this wallet, which would leave the payment valid', async () => {
+    await refused(recovery(ring, { seed: 0x55 }), MISMATCH);
+    const elsewhere = signedBy(ring, { seed: 0x55 });
+    await refused({ ...recovery(ring), originalTransaction: elsewhere.hex }, MISMATCH, { txid: elsewhere.txid });
+  });
+
+  it('pays no less than it takes to replace the payment, and no more than that and the asked rate', async () => {
+    await refused(recovery(ring, { fee: RECOVERY_FEE - 1 }), MISMATCH);
+    // `normal` is 2 sat/vB, less than the replacement costs.
+    await refused(recovery(ring, { fee: RECOVERY_FEE + 1 }), MISMATCH);
+    // 5 sat/vB for 110 vB, as an own rate and as a class rate.
+    const rates = [{ feeRateSatPerVb: 5 }, { feeRate: 'fast' }];
+    for (const rate of rates) {
+      await refused(recovery(ring, { fee: 551 }), MISMATCH, { rate });
+      const { txid } = signedBy(ring);
+      const options = { of: unknown(txid), recovery: { changeAddress: change(ring), ...rate } };
+      const send = sender(server(recovery(ring, { fee: 550 })), ring, options as Parameters<typeof sender>[2]);
+      await expect(send.prepareCancel(txid)).resolves.toMatchObject({ summary: { fee: 550n } });
+      await expect(send.prepareCancel(txid, { maxFee: 549 })).rejects.toMatchObject(MISMATCH);
+    }
+  });
+
+  it('is refused without a class rate of wallet-api, or with one above every rate a payment may ask for', async () => {
+    const rates = (normal?: number) => (async () => ({ rates: { fast: 5, normal, slow: 0.5 } })) as () => Promise<never>;
+    await refused(recovery(ring), MISMATCH, { fees: rates(1000.1) });
+    await refused(recovery(ring), { code: 'invalid-fee-rate' }, { fees: rates() });
+    const offline = new ApiException(0, 'offline');
+    await refused(recovery(ring), offline, { fees: () => Promise.reject(offline) });
+  });
+
+  it('is not asked for with a rate that is none', () => {
+    const recover = (rate: object) => () =>
+      openCryptoPayRecoveryApi({} as WalletApi, unknown(), { changeAddress: change(ring), ...rate });
+    const invalid = expect.objectContaining({ code: 'invalid-fee-rate' });
+    for (const rate of [{ feeRateSatPerVb: 1000.1 }, { feeRate: 'faster' }]) expect(recover(rate)).toThrow(invalid);
+  });
+
+  it('takes the coins of an accepted payment back as well, which is recoverable later', async () => {
+    const { txid } = signedBy(ring);
+    const bitcoin = { ...payment().bitcoin!, txid, outcomeUnknown: false, recoverableAt: '2027-01-13T12:00:00.000Z' };
+    const of = payment({ status: 'accepted', bitcoin });
+    const api = server(recovery(ring));
+    await sender(api, ring, { of, recovery: { changeAddress: change(ring) } }).cancelPayment(txid, YES);
+    // wallet-api alone decides from when on.
+    expect(api.openCryptoPayRecoverSubmit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -295,9 +394,10 @@ describe('what the device refuses of an OpenCryptoPay payment', () => {
     ['another address of this wallet than asked for', change(ring), own(ring)],
     ['an address of somebody else that was asked for', MERCHANT, MERCHANT],
   ])('signs no recovery to %s, and releases it', async (_what, changeAddress, to) => {
-    const api = server(prepared(ring, { recover: true, to }));
-    const recovering = sender(api, ring, { of: unknown(), recovery: { changeAddress } });
-    await expect(recovering.cancelPayment(PAYMENT_TXID, YES)).rejects.toMatchObject({ code: 'cancel-mismatch' });
+    const api = server(recovery(ring, { to }));
+    const { txid } = signedBy(ring);
+    const recovering = sender(api, ring, { of: unknown(txid), recovery: { changeAddress } });
+    await expect(recovering.cancelPayment(txid, YES)).rejects.toMatchObject({ code: 'cancel-mismatch' });
     expect(api.openCryptoPayRecoverSubmit).not.toHaveBeenCalled();
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
   });
@@ -327,7 +427,7 @@ describe('what the device refuses of an OpenCryptoPay payment', () => {
     expect(build({ status: 'expired' })).toThrow(notReady);
     expect(build({ bitcoin: null })).toThrow(notReady);
     expect(build({ selectedMethodId: null })).toThrow(mismatch);
-    expect(build({ selectedMethodId: 'm-ln' })).toThrow(mismatch);
+    expect(build({ selectedMethodId: 'Lightning:BTC' })).toThrow(mismatch);
     const [, method] = payment().methods;
     expect(build({ methods: [{ ...method, amount: '39999' }] })).toThrow(mismatch);
     expect(() => openCryptoPaySendApi({} as WalletApi, payment({ bitcoin: null }))).toThrow(notReady);
@@ -345,6 +445,8 @@ describe('what the device refuses of an OpenCryptoPay payment', () => {
     ['no quote', { quote: null }],
     ['a quote without a readable end', { quote: { id: 'plq_1', expiresAt: 'soon' } }],
     ['another state', { status: 'submitted' }],
+    // Chosen before Bitcoin, and named by the lookup of its send, which may be a renewed one.
+    ['a Lightning send that may still pay', { status: 'submitted', lightning: { lookupId: 'lookup-2' } }],
   ])('prepares no transaction for a payment with %s, also through the api itself', async (_what, overrides) => {
     const of = payment(overrides);
     const notReady = { code: 'open-crypto-pay-not-ready' };
@@ -397,6 +499,15 @@ describe('what the device refuses of an OpenCryptoPay payment', () => {
     await expect(paying).rejects.toMatchObject({ code: 'open-crypto-pay-mismatch' });
     for (const step of [confirm, api.openCryptoPaySubmit]) expect(step).not.toHaveBeenCalled();
     expect(api.bitcoinCancelPrepare).toHaveBeenCalledWith('BitcoinRegtest', 'prepare-1', TOKEN);
+  });
+
+  it('pays on Bitcoin when the offer names no payment for Lightning', async () => {
+    const [lightning, method] = payment().methods;
+    const off = { ...lightning, available: false, reason: 'providerUnavailable' };
+    const of = payment({ methods: [off, method] });
+    const api = server(prepared(ring));
+    await sender(api, ring, { of }).send(openCryptoPaySendParams(of, params(ring)), YES);
+    expect(api.openCryptoPaySubmit).toHaveBeenCalledTimes(1);
   });
 
   it('signs a payment whose inputs only carry a lock time, which signals no replacement', async () => {
@@ -574,9 +685,10 @@ describe('the outcome of an OpenCryptoPay payment', () => {
     ['recovery', { prepareId: 'prepare-2' }],
   ])('is unknown when the answer to a submitted %s names %j', async (what, submitted) => {
     const recover = what === 'recovery';
-    const api = server(prepared(ring, { recover }), submitted);
+    const api = server(recover ? recovery(ring) : prepared(ring), submitted);
+    const { txid } = signedBy(ring);
     const running = recover
-      ? sender(api, ring, { of: unknown(), recovery: { changeAddress: change(ring) } }).cancelPayment(PAYMENT_TXID, YES)
+      ? sender(api, ring, { of: unknown(txid), recovery: { changeAddress: change(ring) } }).cancelPayment(txid, YES)
       : pay(api);
     const error = (await running.catch((caught: unknown) => caught)) as BitcoinSubmitError;
     expect(error).toBeInstanceOf(BitcoinSubmitError);
