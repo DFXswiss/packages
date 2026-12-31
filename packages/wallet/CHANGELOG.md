@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.61](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.60...@dfx.swiss/wallet@2.0.0-beta.61) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** read the fee rates alongside an OpenCryptoPay recovery and refuse one without its rate ([89a54ec](https://github.com/DFXswiss/packages/commit/89a54ec6c3008e58398ea20051ba265f819a8dac))
+
 # [2.0.0-beta.60](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.59...@dfx.swiss/wallet@2.0.0-beta.60) (2026-12-31)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
