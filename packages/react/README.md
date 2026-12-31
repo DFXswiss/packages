@@ -152,7 +152,7 @@ clientRequestId })` takes the same send up again, `followSend(sendId)` follows a
   `openCryptoPay`) are `createOpenCryptoPayPayment`, `getOpenCryptoPayPayment`, `renewOpenCryptoPayPayment`,
   `selectOpenCryptoPayMethod`, `prepareOpenCryptoPayPayment`, `submitOpenCryptoPayPayment`,
   `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`. After a reload `unfinishedOpenCryptoPayIds(account)`
-  names the payments that did not end, for `getOpenCryptoPayPayment`.
+  names the payments still being sent, oldest first, for `getOpenCryptoPayPayment`.
 - **EVM networks:** while `families.evm` and the network are on in `getConfig()`, `useWalletApi(sessionToken)` reads
   them with `getEvmAccount(network)`, `getEvmTransactions(network, query)` and `getEvmFees(network)`. A payment is
   `prepareEvmSend`, then `getEvmPayment` until it is no longer `estimating`, the device's check and signature

@@ -13,7 +13,9 @@ import {
   type WalletOpenCryptoPayErrorCode,
   type WalletOpenCryptoPayMethod,
   type WalletOpenCryptoPayPayment,
+  type WalletOpenCryptoPayPrepare,
   type WalletOpenCryptoPayPrepareRequest,
+  type WalletOpenCryptoPayRecoverPrepare,
   type WalletOpenCryptoPayRecoverRequest,
   type WalletOpenCryptoPaySelectRequest,
   type WalletOpenCryptoPayStatus,
@@ -28,10 +30,10 @@ const ID = '0193002d-0000-7000-8000-0000000000c1';
 const ROUTE = `wallet/open-crypto-pay/payments/${ID}`;
 
 const METHOD: WalletOpenCryptoPayMethod = {
-  id: 'Bitcoin/BTC',
+  id: 'Bitcoin:BTC',
   family: 'bitcoin',
   network: 'Bitcoin',
-  assetId: 'btc',
+  assetId: 'Bitcoin:BTC',
   symbol: 'BTC',
   decimals: 8,
   amount: '5742',
@@ -129,6 +131,65 @@ describe('the payments of an OpenCryptoPay link', () => {
     ]);
   });
 
+  it('answers a recovery with the payment it takes back, which a prepare does not name', async () => {
+    // Every field of wallet-api's OpenCryptoPayRecoverPrepareResponseDto that is always there.
+    const prepare: WalletOpenCryptoPayPrepare = {
+      paymentId: ID,
+      prepareId: 'p-2',
+      expiresAt: '2026-12-30T13:00:00.000Z',
+      blockchain: 'Bitcoin',
+      psbt: 'cHNidP8=',
+      txid: 'cd'.repeat(32),
+      destination: 'bc1qchange',
+      amount: 99683,
+      fee: 317,
+      feeRate: 2.9,
+      change: 0,
+      changeAddress: null,
+      changeAddedToFee: 0,
+      vsize: 110,
+      rbf: true,
+      totalInput: 100000,
+      uneconomicalUtxos: 0,
+      inputs: [{ txid: 'ef'.repeat(32), vout: 1, value: 100000, address: 'bc1qown' }],
+      outputs: [{ address: 'bc1qchange', value: 99683, kind: 'destination' }],
+    };
+    // @ts-expect-error A recovery always names both.
+    const bare: WalletOpenCryptoPayRecoverPrepare = prepare;
+    const answer: WalletOpenCryptoPayRecoverPrepare = { ...bare, originalFee: 306, originalTransaction: '0200' };
+    const { api } = client(answer);
+    const { originalFee, originalTransaction } = await api.openCryptoPayRecoverPrepare(ID, {
+      changeAddress: 'bc1qchange',
+      feeRate: 'normal',
+    });
+    expect([originalFee, originalTransaction]).toEqual([306, '0200']);
+  });
+
+  it('takes the methods of a local stack, a Lightning without a payment to pay and a renewed lookup', async () => {
+    const regtest: WalletOpenCryptoPayMethod = {
+      ...METHOD,
+      network: 'BitcoinRegtest',
+      assetId: 'BitcoinRegtest:BTC',
+    };
+    const lightning: WalletOpenCryptoPayMethod = {
+      ...METHOD,
+      id: 'Lightning:BTC',
+      family: 'spark',
+      network: 'Lightning',
+      assetId: 'Spark:BTC',
+      available: false,
+      reason: 'providerUnavailable',
+    };
+    // The lookup of a signed Spark send stands beside the chosen Bitcoin.
+    const answer: WalletOpenCryptoPayPayment = {
+      ...PAYMENT,
+      status: 'submitted',
+      methods: [lightning, regtest],
+      lightning: { lookupId: '0193002d-0000-7000-8000-0000000000d2' },
+    };
+    await expect(client(answer).api.openCryptoPayPayment(ID)).resolves.toEqual(answer);
+  });
+
   it('keeps an id inside its route', async () => {
     const { api, request } = client(PAYMENT);
     expect(WalletApiUrl.openCryptoPayPayment('a/b')).toBe('wallet/open-crypto-pay/payments/a%2Fb');
@@ -191,6 +252,21 @@ describe('the unfinished payments of an account', () => {
     expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: row('a'), outgoing })).toEqual(['a', 'b', 'c']);
     // An hour after the last hand-over a payment holds back no other one: then only `outgoing` names it.
     expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: null, outgoing: [row('b')] })).toEqual(['b']);
+  });
+
+  it('are ordered by their time, also when a newer one holds back the others', () => {
+    const at = (id: string, time: string) => ({ ...row(id), createdAt: `2026-12-30T${time}:00.000Z` });
+    // `a` was handed over more than an hour ago, so `b` could be sent after it and is the unresolved one.
+    const a = at('a', '09:10');
+    const b = at('b', '11:50');
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: b, outgoing: [b, a] })).toEqual(['a', 'b']);
+    // Also when `outgoing` does not name the unresolved one, and in whichever order it comes; it stays as it was.
+    const outgoing = [a, at('c', '12:30'), b];
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: at('d', '10:00'), outgoing })).toEqual(['a', 'd', 'b', 'c']);
+    expect(outgoing.map(({ openCryptoPayId }) => openCryptoPayId)).toEqual(['a', 'c', 'b']);
+    // The payment and the transaction that takes its coins back are one payment, as old as the first.
+    const back = { ...at('a', '12:00'), replacesTxid: a.txid };
+    expect(unfinishedOpenCryptoPayIds({ unresolvedPayment: back, outgoing: [back, b, a] })).toEqual(['a', 'b']);
   });
 
   it('are none for ordinary payments and an answer without the fields', () => {

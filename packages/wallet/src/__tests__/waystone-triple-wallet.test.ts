@@ -25,6 +25,7 @@ import {
 import { createHash } from 'crypto';
 // Through the package root, as the app imports them: a missing export fails these tests.
 import {
+  ChainRegistry,
   KeyRing,
   PasswordWallet,
   WAYSTONE_RULES_VERSION,
@@ -34,10 +35,16 @@ import {
   WAYSTONE_TRIPLE_KEY_TYPE,
   WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB,
   WAYSTONE_TRIPLE_VERSION,
+  WaystoneLiveWallet,
+  WaystoneRegtestExperiment,
   WaystoneTripleWallet,
+  checkSparkNetwork,
+  isRegtestAllowed,
   mnemonicFromPrfV1,
   waystoneTripleSignedVsize,
   type WalletEnv,
+  type WaystoneLiveApi,
+  type WaystoneRegtestApi,
   type WaystoneTripleAddress,
   type WaystoneTripleApi,
   type WaystoneTripleConfirmer,
@@ -227,7 +234,7 @@ describe('WaystoneTripleWallet: public surface', () => {
     expect(WAYSTONE_TRIPLE_VERSION).toBe('waystone-triple/v2');
     expect(WAYSTONE_RULES_VERSION).toBe(3);
     expect(WAYSTONE_SPECS).toBe(waystone.WAYSTONE_SPECS);
-    expect(WAYSTONE_TRIPLE_ENVS).toEqual(['dev']);
+    expect(WAYSTONE_TRIPLE_ENVS).toEqual(['dev', 'stg', 'prd']);
     expect(Object.isFrozen(WAYSTONE_TRIPLE_ENVS)).toBe(true);
     const keyType: WaystoneTripleKeyType = WAYSTONE_TRIPLE_KEY_TYPE;
     expect(keyType).toBe('secp256k1+secp521r1+shrincs');
@@ -294,11 +301,21 @@ describe('WaystoneTripleWallet: stable identity', () => {
 
 describe('WaystoneTripleWallet: gates', () => {
   it.each<[string, Partial<WaystoneTripleWalletOptions> & { keyType?: string }, WaystoneTripleErrorCode]>([
-    ['PRD', { env: 'prd' }, 'waystone-triple-unavailable'],
-    ['STG', { env: 'stg' }, 'waystone-triple-unavailable'],
-    ['LOC', { env: 'loc' }, 'waystone-triple-unavailable'],
-    ['an unknown environment', { env: 'test' as WalletEnv }, 'waystone-triple-unavailable'],
-    ['DEV without regtest', { regtestEnvs: ['stg'] }, 'waystone-triple-unavailable'],
+    ['PRD the app does not name', { env: 'prd' }, 'waystone-triple-unavailable'],
+    ['STG the app does not name', { env: 'stg' }, 'waystone-triple-unavailable'],
+    ['DEV the app does not name', { regtestEnvs: ['stg', 'prd'] }, 'waystone-triple-unavailable'],
+    ['PRD without a list', { env: 'prd', regtestEnvs: undefined }, 'waystone-triple-unavailable'],
+    [
+      'PRD with a list that is no list',
+      { env: 'prd', regtestEnvs: 'prd' as unknown as WalletEnv[] },
+      'waystone-triple-unavailable',
+    ],
+    ['LOC, named or not', { env: 'loc', regtestEnvs: ['loc'] }, 'waystone-triple-unavailable'],
+    [
+      'an unknown environment',
+      { env: 'test' as WalletEnv, regtestEnvs: ['test' as WalletEnv] },
+      'waystone-triple-unavailable',
+    ],
     ['the switch off', { config: { families, features: { waystoneRegtest: false } } }, 'waystone-feature-disabled'],
     ['no config', { config: undefined }, 'waystone-feature-disabled'],
     [
@@ -314,6 +331,55 @@ describe('WaystoneTripleWallet: gates', () => {
     ['no key ring', { keys: undefined as unknown as KeyRing }, 'waystone-triple-locked'],
   ])('refuses %s before anything is derived', async (_name, extra, code) => {
     expect((await failure(() => WaystoneTripleWallet.open({ ...baseOptions(), ...extra }))).code).toBe(code);
+  });
+
+  it.each<WalletEnv>(['dev', 'stg', 'prd'])(
+    'opens on %s where the app names it: the same address, registered and paying',
+    async (env) => {
+      const { wallet, api } = await registeredSetup({ env, regtestEnvs: [env] });
+      expect(wallet.ownAddress).toBe(VECTOR.address);
+      expect(api.waystoneLiveAddress).toHaveBeenCalledTimes(1);
+      expect((await wallet.send(sendRequest())).status).toBe('queued');
+    },
+  );
+
+  it('opens on PRD with a mainnet ring: the same known-answer address', async () => {
+    const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'mainnet' });
+    expect(keys.bitcoinNetwork).toBe('mainnet');
+    const wallet = await WaystoneTripleWallet.open({ ...baseOptions(), env: 'prd', regtestEnvs: ['prd'], keys });
+    expect(wallet.ownAddress).toBe(VECTOR.address);
+  });
+
+  // The other side of the rule: the list that opens this identity on PRD opens no other regtest path there.
+  it('opens nothing else of regtest on PRD with the same list', async () => {
+    const regtestEnvs: WalletEnv[] = ['dev', 'stg', 'prd'];
+    const gate = { env: 'prd' as const, regtestEnvs };
+    expect((await WaystoneTripleWallet.open({ ...baseOptions(), ...gate })).ownAddress).toBe(VECTOR.address);
+    expect(isRegtestAllowed('prd', regtestEnvs)).toBe(false);
+    const registry = ChainRegistry.fromApi([
+      { blockchain: 'BitcoinRegtest', family: 'Bitcoin', isTestnet: true, walletSupported: true } as never,
+    ]);
+    const refusals: [string, () => unknown, string][] = [
+      [
+        'a regtest ring',
+        () => KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'regtest', ...gate }),
+        'network-not-allowed',
+      ],
+      ['the regtest ring of a ring', () => ring().forBitcoinNetwork('regtest', gate), 'network-not-allowed'],
+      ['the regtest chain', () => registry.bitcoin('prd', 'regtest', regtestEnvs), 'network-not-allowed'],
+      ['Spark regtest', () => checkSparkNetwork('regtest', gate), 'network-not-allowed'],
+      [
+        'the disposable keys',
+        () => WaystoneLiveWallet.open({ api: {} as WaystoneLiveApi, config: ON, ...gate }),
+        'waystone-regtest-unavailable',
+      ],
+      [
+        'the experiment',
+        () => new WaystoneRegtestExperiment({ api: {} as WaystoneRegtestApi, ...gate }).run(),
+        'waystone-regtest-unavailable',
+      ],
+    ];
+    for (const [name, run, code] of refusals) expect([name, (await failure(run)).code]).toEqual([name, code]);
   });
 
   it('refuses missing options and a wiped ring, and accepts its own key type named', async () => {
@@ -890,7 +956,8 @@ describe('WaystoneTripleWallet: send', () => {
     const createdAddress = (await WaystoneTripleWallet.open({ ...baseOptions(), keys: created })).ownAddress;
     created.wipe();
     const unlocked = await passwordWallet().unlock('first password 1');
-    const parts = await registeredSetup({ keys: unlocked });
+    // On PRD as on DEV: the environment changes neither the identity nor the way a password account gets it.
+    const parts = await registeredSetup({ keys: unlocked, env: 'prd', regtestEnvs: ['prd'] });
     expect(parts.wallet.ownAddress).toBe(createdAddress);
     expect(parts.wallet.ownAddress).not.toBe(VECTOR.address);
     expect((await parts.wallet.send(sendRequest())).status).toBe('queued');

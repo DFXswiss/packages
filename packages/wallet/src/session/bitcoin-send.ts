@@ -53,6 +53,8 @@ import type { PaymentFacts, PaymentRun } from './payment-runs';
 import { PaymentRuns, PaymentSubmitError } from './payment-runs';
 import type { QuotedWalletApi } from './quote-end';
 import { QUOTE_END } from './quote-end';
+import type { RecoveringWalletApi } from './recovery-rate';
+import { RECOVERY_RATE } from './recovery-rate';
 
 /** What every payment names, whoever signs it; amounts in integer satoshis. */
 export interface BitcoinPaymentParams {
@@ -998,11 +1000,18 @@ export class BitcoinSend<C extends WalletSubmitConfirmation = WalletTransactionC
       const { bitcoinPrepareCancel } = api;
       this.start(run, 'step');
       const prepare = this.made(run, await bitcoinPrepareCancel.call(api, this.blockchain, txid, token));
+      // Only the recovery of an OpenCryptoPay payment names one; the fee of any other cancellation is the caller's to cap.
+      const { [RECOVERY_RATE]: asked } = api as RecoveringWalletApi;
+      const feeRate =
+        asked?.feeRate === undefined
+          ? asked?.feeRateSatPerVb
+          : feeRateOfChoice(await this.during(run, () => this.fees()), asked.feeRate);
       const summary = verifyBitcoinCancelPrepare(keys, prepare, {
         blockchain: this.blockchain,
         txid,
         scan: this.options.scan,
         maxFee,
+        feeRate,
       });
       // Proven by verifyBitcoinCancelPrepare already, so this cannot throw any more.
       const replaced = replacedBitcoinPayment(prepare, summary);
@@ -1455,12 +1464,19 @@ export function verifyBitcoinPrepare(
  * replacedBitcoinPayment}) and the cancellation must also keep the replacement rules against it: `originalFee` is the
  * proven fee, the fee is at least that fee plus {@link INCREMENTAL_RELAY_FEE_RATE} for the cancellation's largest
  * vsize, and its fee rate is above the payment's. An upper limit of the fee from the proven payment is the caller's
- * (it needs the current fast rate; `PreparedBitcoinCancel.replaced` gives what it needs, `maxFee` applies it).
+ * (it needs the current fast rate; `PreparedBitcoinCancel.replaced` gives what it needs, `maxFee` applies it), unless
+ * `feeRate` is given.
+ *
+ * `feeRate` is the rate the caller asked for (the recovery of an OpenCryptoPay payment). Then the payment must be proven,
+ * so a missing `originalTransaction` is refused, and the fee is at most the highest of what wallet-api prices a
+ * replacement with: `ceil(feeRate × vsize)`, the lowest fee above that pays for the replacement (both as for a speed-up,
+ * {@link verifyBitcoinSpeedUpPrepare}), and one satoshi above the payment's fee rate. A rate above
+ * {@link MAX_PREPARE_FEE_RATE} is refused, also when it is a class rate wallet-api named.
  */
 export function verifyBitcoinCancelPrepare(
   keys: KeyRing,
   prepare: WalletBitcoinCancelPrepare,
-  expected: { blockchain: WalletBitcoinBlockchain; txid: string; scan?: number; maxFee?: bigint },
+  expected: { blockchain: WalletBitcoinBlockchain; txid: string; scan?: number; maxFee?: bigint; feeRate?: number },
 ): BitcoinPsbtSummary {
   const scan = expected.scan ?? BITCOIN_ADDRESS_SCAN;
   const network = keys.bitcoinNetwork;
@@ -1528,7 +1544,9 @@ export function verifyBitcoinCancelPrepare(
   // The payment it replaces, when wallet-api sent its signed transaction: proven here (replacedBitcoinPayment), and the
   // reported `originalFee` must be the proven one.
   const replaced = replacedBitcoinPayment(prepare, summary);
-  if (replaced !== undefined) {
+  if (replaced === undefined) {
+    if (expected.feeRate !== undefined) fail('wallet-api did not send the payment whose coins are taken back');
+  } else {
     if (replaced.fee !== toSats(prepare.originalFee, 'originalFee')) {
       fail(`The reported fee of the payment differs from its proven fee of ${replaced.fee} sat`);
     }
@@ -1546,6 +1564,22 @@ export function verifyBitcoinCancelPrepare(
     // stricter than what wallet-api prices from the payment's real size.
     if (summary.fee * BigInt(replaced.maxVsize) <= replaced.fee * BigInt(vsize.max)) {
       fail('The fee rate is not above the fee rate of the payment');
+    }
+    if (expected.feeRate !== undefined) {
+      const asked = bitcoinFeeRateSteps(expected.feeRate);
+      if (asked === undefined || expected.feeRate > MAX_PREPARE_FEE_RATE) {
+        fail(`Invalid requested fee rate: ${String(expected.feeRate)}`);
+      }
+      // `replaced.vsize` is the lower bound of the payment's size, so the last one is never below wallet-api's price.
+      const bounds = [
+        (BigInt(asked as number) * BigInt(vsize.max) + perSat - 1n) / perSat,
+        required,
+        (replaced.fee * BigInt(vsize.max)) / BigInt(replaced.vsize) + 1n,
+      ];
+      const allowed = bounds.reduce((highest, bound) => (bound > highest ? bound : highest));
+      if (summary.fee > allowed) {
+        fail(`The fee of ${summary.fee} sat exceeds ${allowed} sat at ${expected.feeRate} sat/vB for ${vsize.max} vB`);
+      }
     }
   }
   if (expected.maxFee !== undefined && summary.fee > expected.maxFee) {

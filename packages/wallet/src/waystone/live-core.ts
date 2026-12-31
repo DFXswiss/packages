@@ -28,8 +28,9 @@ import { WalletError } from '../util/errors';
  */
 
 /**
- * The rules generation these wallets follow: the published Waystone BIP drafts (`WAYSTONE_SPECS`). wallet-api names its
- * own in every answer of the live path. The drafts are not active on Bitcoin.
+ * The version of the Waystone rules these wallets follow, a copy of `rulesVersion` in `harness/sources.json` of
+ * waystoneinfo/waystone.info, which alone defines the standard (https://waystone.info/standard/). wallet-api names its
+ * own in every answer of the live path. The rules are drafts, not active on Bitcoin.
  */
 export const WAYSTONE_RULES_VERSION = 3;
 

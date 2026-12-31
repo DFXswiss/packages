@@ -124,6 +124,7 @@ import {
   WalletOpenCryptoPayPayment,
   WalletOpenCryptoPayPrepare,
   WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverPrepare,
   WalletOpenCryptoPayRecoverRequest,
   WalletOpenCryptoPaySelectRequest,
   WalletOpenCryptoPaySubmitRequest,
@@ -838,7 +839,7 @@ export class WalletApi {
 
   /**
    * Registers the device's P2MR address on the live regtest path: of a disposable key, or with `stableAddress: true` the
-   * wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   * wallet's stable address of the shared test network; the answer may carry the account's `welcomeGrant`.
    */
   async waystoneLiveAddress(
     request: WalletWaystoneLiveAddressRequest,
@@ -1120,12 +1121,12 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.openCryptoPaySubmit(id), method: 'POST', data: request }, token);
   }
 
-  /** The unsigned transaction that takes the coins of a payment with an unknown outcome back. */
+  /** The unsigned transaction that takes the coins of a payment back, from its `recoverableAt` on. */
   async openCryptoPayRecoverPrepare(
     id: string,
     request: WalletOpenCryptoPayRecoverRequest,
     token?: string,
-  ): Promise<WalletOpenCryptoPayPrepare> {
+  ): Promise<WalletOpenCryptoPayRecoverPrepare> {
     return this.sessionCall(
       { url: WalletApiUrl.openCryptoPayRecoverPrepare(id), method: 'POST', data: request },
       token,

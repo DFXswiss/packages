@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.58](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.57...@dfx.swiss/core@2.0.0-beta.58) (2026-12-31)
+
+### Features
+
+- **core:** add the support issue type SecurityIssue ([fa2228c](https://github.com/DFXswiss/packages/commit/fa2228cdc82e295c375dde61998d684af1b5ec90))
+
+# [2.0.0-beta.57](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.56...@dfx.swiss/core@2.0.0-beta.57) (2026-12-31)
+
+### Features
+
+- **core,wallet:** prove on the device what an OpenCryptoPay recovery takes back ([9700a5c](https://github.com/DFXswiss/packages/commit/9700a5c3760049992acd0c6e57ff7db553e61a02))
+
 # [2.0.0-beta.56](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.55...@dfx.swiss/core@2.0.0-beta.56) (2026-12-31)
 
 ### Features
