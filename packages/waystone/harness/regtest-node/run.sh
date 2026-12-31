@@ -131,17 +131,17 @@ fresh() { # NAME; sets NEW to a new, empty data directory
 # Uses the directories that the two phases left behind.
 data_directories() {
   local enforced="${WORK}/enforced" vanilla="${WORK}/vanilla" missing="${WORK}/missing" foreign="${WORK}/foreign"
-  local height old flag message written link option own
+  local height old flag message written link option own output
   mkdir "${WORK}/empty" "${foreign}"
   for old in "${enforced}" "${vanilla}" "${foreign}"; do
     echo '# kept' > "${old}/bitcoin.conf"
     echo '{}' > "${old}/existing.json"
   done
   # A directory of regtest for a node with the rules, and one of the rules for a node without them. `written` refuses a path
-  # that the node would write to: with the rules every one outside its directory, without them one in a marked directory.
+  # that the node would write to: with the rules every one but its default, without them one in a marked directory.
   for flag in 1 0; do
     if ((flag)); then
-      old="${vanilla}" message="holds a chain without version 3" written="is outside the data directory" link="is a link"
+      old="${vanilla}" message="holds a chain without version 3" written="is not the default" link="is a link"
     else
       old="${enforced}" message="holds a chain of version '3'" written="holds a chain of version '3'" link="holds a chain of version '3'"
     fi
@@ -251,14 +251,46 @@ data_directories() {
   done
   # With the rules also a directory without any chain is no place to write to, and a new directory holds nothing else.
   fresh refused-1/foreign
-  refused "${NEW}" 1 "is outside the data directory" -blocksdir="${foreign}"
+  refused "${NEW}" 1 "is not the default" -blocksdir="${foreign}"
+  refused "${NEW}" 1 "is not the default" -walletdir="${foreign}"
   for option in settings debuglogfile pid rpccookiefile; do
-    refused "${NEW}" 1 "is outside the data directory" -"${option}"="${foreign}/existing.json"
-    refused "${NEW}" 1 "is outside the data directory" -"${option}"="${foreign}/new-file"
+    refused "${NEW}" 1 "is not the default" -"${option}"="${foreign}/existing.json"
+    refused "${NEW}" 1 "is not the default" -"${option}"="${foreign}/new-file"
   done
   mkdir "${NEW}/regtest"
   echo kept > "${NEW}/regtest/notes"
+  refused "${NEW}" 1 "is nothing that this node creates"
+  rm "${NEW}/regtest/notes"
+  touch "${NEW}/regtest/debug.log"
   refused "${NEW}" 1 "does not belong into a new data directory"
+  # Another chain inside the directory of this one: mainnet, started and stopped there
+  own="${WORK}/nested"
+  cp -a "${enforced}" "${own}"
+  mkdir "${own}/regtest/archive"
+  start_node "${own}/regtest/archive" main 0
+  stop_node
+  [[ -s "${own}/regtest/archive/blocks/blk00000.dat" ]] || fail "no nested chain"
+  refused "${own}" 1 "is nothing that this node creates"
+  refused "${own}" 1 "is nothing that this node creates" -reindex
+  for option in debuglogfile pid rpccookiefile; do
+    refused "${own}" 1 "is not the default" -"${option}"=archive/blocks/blk00000.dat
+    refused "${own}" 1 "is not the default" -"${option}"="${own}/regtest/archive/blocks/blk00000.dat"
+    refused "${own}" 1 "is not the default" -"${option}"=blocks/blk00000.dat
+  done
+  refused "${own}" 1 "is not the default" -settings=archive/settings.json
+  refused "${own}" 1 "is not the default" -settings="${own}/regtest/archive/new-file"
+  mkdir -p "${own}/regtest/indexes"
+  for written in archive {blocks,indexes,wallets,chainstate}/archive; do
+    [[ "${written}" == archive ]] || mv "${own}/regtest/archive" "${own}/regtest/${written}"
+    printf '{"pid": "%s"}\n' "${written}/blocks/blk00000.dat" > "${WORK}/settings.json"
+    refused "${own}" 1 "is nothing that this node creates"
+    cp "${own}/regtest/settings.json" "${WORK}/kept.json"
+    cp "${WORK}/settings.json" "${own}/regtest/settings.json"
+    refused "${own}" 1 "is not the default"
+    cp "${WORK}/kept.json" "${own}/regtest/settings.json"
+    [[ "${written}" == archive ]] || mv "${own}/regtest/${written}" "${own}/regtest/archive"
+  done
+  rm -r "${own}" "${WORK}/settings.json" "${WORK}/kept.json"
   # Options that change consensus rules of regtest
   fresh refused-1/rules
   for option in testactivationheight={cltv,csv,segwit,bip34,dersig}@1000 vbparams=taproot:0:999999999999 test=bip94; do
@@ -266,7 +298,19 @@ data_directories() {
   done
   printf '[regtest]\ntestactivationheight=csv@1000\n' > "${NEW}/bitcoin.conf"
   refused "${NEW}" 1 "cannot be combined with -waystoneexperimental"
-  start_node "${NEW}" regtest 0
+  # -assumevalid, which skips script checks, from each source
+  for option in "$(printf '1%.0s' {1..64})" 1; do
+    fresh "refused-1/assumevalid-${#option}"
+    refused "${NEW}" 1 "-assumevalid skips script checks" -assumevalid="${option}"
+    refused "${enforced}" 1 "-assumevalid skips script checks" -assumevalid="${option}"
+    printf '[regtest]\nassumevalid=%s\n' "${option}" > "${NEW}/bitcoin.conf"
+    refused "${NEW}" 1 "-assumevalid skips script checks"
+    rm "${NEW}/bitcoin.conf"
+    mkdir "${NEW}/regtest"
+    printf '{"assumevalid": "%s"}\n' "${option}" > "${NEW}/regtest/settings.json"
+    refused "${NEW}" 1 "-assumevalid skips script checks"
+  done
+  start_node "${WORK}/refused-1/rules" regtest 0
   [[ "$("${CLI[@]}" getdeploymentinfo)" == *'"height": 1000'* ]] || fail "an ordinary regtest node ignores -testactivationheight"
   stop_node
   mkdir "${WORK}/new"
@@ -280,17 +324,24 @@ data_directories() {
   start_node "${WORK}/new" signet 1
   "${CLI[@]}" getblockchaininfo | grep -q '"waystone_rules_version": 0,' || fail "the option has an effect on signet"
   stop_node
-  # Every path set, in the own directory; the second start resumes the chain.
+  # Every path set to its default, and every index; the second start resumes the chain, so the check knows every file that
+  # the node creates. No snapshot of the chain state, whose blocks would not be checked, can be loaded.
   fresh own-paths
-  for flag in first second; do
-    start_node "${NEW}" regtest 1 -blocksdir="${NEW}" -settings=own.json -debuglogfile=own.log -pid="${NEW}/regtest/own.pid" -txindex
-    [[ -s "${NEW}/regtest/own.pid" && -s "${NEW}/regtest/own.log" && -s "${NEW}/regtest/own.json" ]] || fail "an own path is not used"
-    [[ "${flag}" == second ]] || "${CLI[@]}" generateblock 'raw(51)' '[]' >/dev/null
+  for flag in first second third; do
+    start_node "${NEW}" regtest 1 -blocksdir="${NEW}" -settings=settings.json -debuglogfile=debug.log -assumevalid=0 \
+      -pid="${NEW}/regtest/bitcoind.pid" -rpccookiefile=.cookie -txindex -txospenderindex -coinstatsindex -blockfilterindex
+    [[ -s "${NEW}/regtest/bitcoind.pid" && -s "${NEW}/regtest/debug.log" ]] || fail "an own path is not used"
+    [[ "${flag}" != first ]] || "${CLI[@]}" generateblock 'raw(51)' '[]' >/dev/null
     [[ "$("${CLI[@]}" getblockcount)" == 1 ]] || fail "the chain with own paths is not resumed"
+    if [[ "${flag}" == second ]]; then
+      "${CLI[@]}" dumptxoutset "${WORK}/snapshot.dat" latest >/dev/null
+      if output="$("${CLI[@]}" loadtxoutset "${WORK}/snapshot.dat" 2>&1)"; then fail "the node loads a snapshot"; fi
+      [[ "${output}" == *"not recognized"* ]] || fail "the refusal of a snapshot says: ${output}"
+    fi
     stop_node
-    [[ "$(cat "${NEW}/regtest/waystone_rules_version")" == 3 && ! -e "${NEW}/regtest/own.pid" ]] || fail "marker or PID file after the stop"
+    [[ "$(cat "${NEW}/regtest/waystone_rules_version")" == 3 && ! -e "${NEW}/regtest/bitcoind.pid" ]] || fail "marker or PID file after the stop"
   done
-  echo "== data directories: ${REFUSALS} starts with a path outside the own directory, a link, or options that change its rules, refused and nothing changed; own chain resumed; no effect on signet"
+  echo "== data directories: ${REFUSALS} starts with another path, a link, another chain above or inside, or options that change its rules, refused and nothing changed; own chain resumed; no snapshot loaded; no effect on signet"
 }
 
 build

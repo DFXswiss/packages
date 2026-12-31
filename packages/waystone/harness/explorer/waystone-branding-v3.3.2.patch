@@ -232,7 +232,7 @@ index 5f2896b..6e21a6f 100644
      if (searchText) {
        this.isSearching = true;
 diff --git a/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts b/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
-index 3b2f9bf..24d382a 100644
+index 3b2f9bf..58fe8a4 100644
 --- a/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
 +++ b/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
 @@ -1,9 +1,11 @@
@@ -277,7 +277,7 @@ index 3b2f9bf..24d382a 100644
      if (changes.scripts?.currentValue && changes.scripts.currentValue.size) {
        this.buildTree(Array.from(this.scripts.values()));
        this.prepareTree(this.tree, 0);
-@@ -78,6 +86,75 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -78,6 +86,74 @@ export class TaprootAddressScriptsComponent implements OnChanges {
      }
    }
  
@@ -309,8 +309,7 @@ index 3b2f9bf..24d382a 100644
 +    let children: TaprootTree[];
 +    let title = proof.version === WAYSCRIPT_LEAF_VERSION ? 'Script' : 'Leaf ' + hexByte(proof.version);
 +    if (checks.length > 1) {
-+      const { mandatory, threshold } = proof;
-+      const counted = `${threshold} of ${checks.length - mandatory}`;
++      const { mandatory, threshold, counted } = proof;
 +      const keys = checks.every(check => check.known) ? 'keys' : 'key checks';
 +      title = !threshold ? `All ${mandatory} ${keys}` : mandatory ? `${mandatory} required + ${counted}` : `${counted} ${keys}`;
 +      children = checks.map((check, i) => node(`key ${i}`, 'Key ' + hexByte(check.keyType),
@@ -353,7 +352,7 @@ index 3b2f9bf..24d382a 100644
    buildTree(scripts: ScriptInfo[]): void {
      this.depth = 0;
      this.maybeTapTreeIncomplete = false;
-@@ -202,14 +279,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -202,14 +278,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
      node.depth = depth;
      node.symbol = 'none';
  
@@ -369,7 +368,7 @@ index 3b2f9bf..24d382a 100644
  
      if (depth === 0) {
        node.symbol = 'none';
-@@ -343,11 +413,12 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -343,11 +412,12 @@ export class TaprootAddressScriptsComponent implements OnChanges {
                  </tr>`
            ).join('');
  
@@ -385,7 +384,7 @@ index 3b2f9bf..24d382a 100644
                  <td style="color: #b1b1b1; text-align: right">
                    <a href="${this.relativeUrlPipe.transform('/tx/' + txid)}?mode=details#vin=${vinIndex}">${txid.slice(0, 10) + '…' + txid.slice(-10)}</a>
                  </td>
-@@ -403,7 +474,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -403,7 +473,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
          bottom: '20',
          right: 0,
          left: 0,
@@ -394,7 +393,7 @@ index 3b2f9bf..24d382a 100644
          lineStyle: {
            curveness: 0.9,
            width: 2,
-@@ -435,19 +506,21 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -435,19 +505,21 @@ export class TaprootAddressScriptsComponent implements OnChanges {
        return;
      }
  
@@ -969,7 +968,7 @@ index 0000000..1957015
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.html b/frontend/src/app/shared/waystone/overview.component.html
 new file mode 100644
-index 0000000..e5e147b
+index 0000000..de1cf84
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.html
 @@ -0,0 +1,140 @@
@@ -1097,7 +1096,7 @@ index 0000000..e5e147b
 +          <tr><td>Leaf script</td><td class="hash">{{ proof.script.length / 2 | number }} bytes · {{ cut(proof.script) }} <app-clipboard [text]="proof.script"></app-clipboard></td></tr>
 +          @if (proof.annex) { <tr class="annex"><td>Annex</td><td class="hash">{{ proof.annex.length / 2 | number }} bytes · {{ cut(proof.annex) }} <app-clipboard [text]="proof.annex"></app-clipboard></td></tr> }
 +          @for (check of proof.checks || []; track $index) {
-+            <tr class="key"><td>Key type</td><td>{{ hexByte(check.keyType) }} · {{ check.name }}@if (proof.threshold) { · {{ $index < proof.mandatory ? (check.known ? 'required' : 'check required') : proof.threshold + ' of ' + (proof.checks.length - proof.mandatory) }} }</td></tr>
++            <tr class="key"><td>Key type</td><td>{{ hexByte(check.keyType) }} · {{ check.name }}@if (proof.threshold) { · {{ $index < proof.mandatory ? (check.known ? 'required' : 'check required') : proof.counted }} }</td></tr>
 +            <tr><td>{{ check.known ? 'Signature' : 'Element' }}</td><td>@if (check.signed) {
 +              {{ check.bytes | number }} bytes @if (check.known) { · {{ check.hashTypeLabel }} ({{ hexByte(check.hashType) }}) }
 +            } @else { {{ check.known ? 'None' : 'Empty' }} }</td></tr>
@@ -1262,10 +1261,10 @@ index 0000000..be2857e
 +}
 diff --git a/frontend/src/app/shared/waystone/wayscript.ts b/frontend/src/app/shared/waystone/wayscript.ts
 new file mode 100644
-index 0000000..62ea683
+index 0000000..ca1d4b1
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/wayscript.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,287 @@
 +/*
 + * waystone.info: how the explorer reads a spend of a P2MR output (witness version 2, `OP_2 OP_PUSHBYTES_32 <root>`)
 + * under the published BIP drafts "Waystone" and "Wayscript". The drafts are no active Bitcoin consensus; only the DFX
@@ -1325,6 +1324,8 @@ index 0000000..62ea683
 +  // The first `mandatory` checks must hold, and `threshold` of the others (0: there are no others)
 +  mandatory: number;
 +  threshold: number;
++  // The threshold in words: 'exactly n of m' (NUMEQUAL) or 'at least n of m' (GREATERTHANOREQUAL); empty without others
++  counted: string;
 +}
 +export interface P2mrInput {
 +  kind: 'signed' | 'unsigned' | 'unknown-key' | 'undefined-leaf' | 'unrecognized';
@@ -1382,7 +1383,7 @@ index 0000000..62ea683
 +function tokenize(script: string): { shape: string, pushes: string[] } | null {
 +  // CHECKSIG, CHECKSIGVERIFY, CHECKSIGADD, NUMEQUAL, GREATERTHANOREQUAL, CLTV, CSV, DROP
 +  const letters: Record<number, string> = {
-+    0xac: 'C', 0xad: 'V', 0xba: 'A', 0x9c: '=', 0xa2: '=', 0xb1: 'T', 0xb2: 'T', 0x75: 'D',
++    0xac: 'C', 0xad: 'V', 0xba: 'A', 0x9c: '=', 0xa2: '>', 0xb1: 'T', 0xb2: 'T', 0x75: 'D',
 +  };
 +  const total = script.length / 2;
 +  const pushes: string[] = [];
@@ -1414,26 +1415,30 @@ index 0000000..62ea683
 +
 +/*
 + * The keys a script checks in a fixed order, the first one against the top stack element: `<key> CHECKSIG`, chains of
-+ * CHECKSIGVERIFY, `<key> CHECKSIG <key> CHECKSIGADD … <n> NUMEQUAL` (or GREATERTHANOREQUAL), each also with time locks.
++ * CHECKSIGVERIFY, `<key> CHECKSIG <key> CHECKSIGADD … <n> NUMEQUAL` (exactly n) or GREATERTHANOREQUAL (at least n), each
++ * also with time locks.
 + * The keys of CHECKSIGVERIFY before a threshold are mandatory and do not count for it. null for every other script, and
 + * where the number of keys would not be the number of separate checks (a repeated key) or no witness satisfies the script.
 + */
-+function checkedKeys(script: string): { keys: string[], mandatory: number, threshold: number } | null {
++function checkedKeys(script: string): { keys: string[], mandatory: number, threshold: number, counted: string } | null {
 +  const tokens = tokenize(script);
-+  if (!tokens || !/^(?:KTD|KV)*(?:KC|KT|KC(?:KA)+K=)$/.test(tokens.shape)) { return null; }
++  if (!tokens || !/^(?:KTD|KV)*(?:KC|KT|KC(?:KA)+K[=>])$/.test(tokens.shape)) { return null; }
 +  const { shape, pushes } = tokens;
 +  const keys = pushes.filter((_, i) => 'CVA'.includes(shape[i + 1] || 'x') && shape[i] === 'K');
 +  if (!keys.length || new Set(keys).size !== keys.length) { return null; }
 +  const last = pushes[pushes.length - 2];
 +  // A time lock at the end leaves its number as the result of the script, and zero is false.
 +  if (shape.endsWith('T') && /^(?:00)*(?:80)?$/.test(last)) { return null; }
-+  if (!shape.endsWith('=')) { return { keys, mandatory: keys.length, threshold: 0 }; }
-+  const counted = shape.replace(/^(?:KTD|KV)*/, '').length / 2 - 1;
++  const all = { keys, mandatory: keys.length, threshold: 0, counted: '' };
++  if (!/[=>]$/.test(shape)) { return all; }
++  const others = shape.replace(/^(?:KTD|KV)*/, '').length / 2 - 1;
 +  // A script number of one byte; its high bit is the sign.
 +  const needed = last.length === 2 ? byteAt(last, 0) : 0;
-+  if (needed < 1 || needed > 0x7f || needed > counted) { return null; }
-+  return needed === counted ? { keys, mandatory: keys.length, threshold: 0 }
-+    : { keys, mandatory: keys.length - counted, threshold: needed };
++  if (needed < 1 || needed > 0x7f || needed > others) { return null; }
++  return needed === others ? all : {
++    keys, mandatory: keys.length - others, threshold: needed,
++    counted: `${shape.endsWith('=') ? 'exactly' : 'at least'} ${needed} of ${others}`,
++  };
 +}
 +
 +const unrecognized = (leaf?: RevealedLeaf): P2mrInput => ({ kind: 'unrecognized', signatures: [], leaf });
@@ -1457,7 +1462,7 @@ index 0000000..62ea683
 +  if (computeMerkleRoot(script, version, path) !== root) { return unrecognized(); }
 +  const leaf: RevealedLeaf = {
 +    root, leaf: computeLeafHash(script, version), version, controlBytes: control.length / 2, path, script, annex,
-+    checks: null, mandatory: 0, threshold: 0,
++    checks: null, mandatory: 0, threshold: 0, counted: '',
 +  };
 +  if (version !== WAYSCRIPT_LEAF_VERSION) { return { kind: 'undefined-leaf', signatures: [], leaf }; }
 +  const rule = checkedKeys(script);
@@ -1467,6 +1472,7 @@ index 0000000..62ea683
 +  leaf.checks = checks;
 +  leaf.mandatory = rule.mandatory;
 +  leaf.threshold = rule.threshold;
++  leaf.counted = rule.counted;
 +  const signatures = checks.filter(check => check.known && check.signed).map(check => ({
 +    signature: check.signature, sighash: check.hashType as SighashValue, label: signatureLabel(check),
 +  }));
@@ -1496,7 +1502,7 @@ index 0000000..62ea683
 +
 +// What the revealed leaf requires, in words.
 +export function describeLeaf(leaf: RevealedLeaf): { title: string, text: string } {
-+  const { version, checks, mandatory, threshold } = leaf;
++  const { version, checks, mandatory, threshold, counted } = leaf;
 +  if (version !== WAYSCRIPT_LEAF_VERSION) {
 +    return {
 +      title: `Undefined leaf version ${hexByte(version)}`,
@@ -1519,10 +1525,10 @@ index 0000000..62ea683
 +  if (always.length && others.length) {
 +    title = (always.length > 1 ? `${always.length} ${keys} required`
 +      : unknown.length ? `Check of key ${types(always)} required` : `Key ${types(always)} required`)
-+      + `, and ${threshold} of ${others.length} other ${keys}`;
-+    text = `Key types: ${types(always)} (${unknown.length ? 'check ' : ''}required); ${types(others)} (${threshold} of these ${others.length}).`;
++      + `, and ${counted} other ${keys}`;
++    text = `Key types: ${types(always)} (${unknown.length ? 'check ' : ''}required); ${types(others)} (${counted}).`;
 +  } else if (checks.length > 1) {
-+    title = (others.length ? `${threshold} of ${others.length}` : `All ${always.length}`)
++    title = (others.length ? counted[0].toUpperCase() + counted.slice(1) : `All ${always.length}`)
 +      + ` ${keys} must ${unknown.length ? 'succeed' : 'sign'}`;
 +    text = `Key types: ${types(checks)}.`;
 +  } else if (unknown.length) {

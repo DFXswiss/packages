@@ -161,7 +161,7 @@ const MIXED = spending(
 );
 /** A mandatory check of an unknown key type, then one of a secp256k1 key and another unknown one. */
 const MIXED_UNKNOWN = spending(
-  p2mrInput(`${push('04aa')}ad${checksig(wayscriptKey(0x01, 'b'))}${push('04bb')}ba519c`, [
+  p2mrInput(`${push('04aa')}ad${checksig(wayscriptKey(0x01, 'b'))}${push('04bb')}ba51a2`, [
     '',
     wayscriptSignature(0x01),
     'ff',
@@ -434,15 +434,17 @@ test('the panel of a revealed leaf: Merkle path, control block, annex, key type,
     assert.equal(await undefinedLeaf.panel.locator('tr.key').count(), 0);
     assert.match((await open(UNKNOWN)).text, /Unknown key type 0x04/);
     const mixed = await open(MIXED);
-    assert.match(mixed.text, /Key 0x40 required, and 1 of 2 other keys/);
+    assert.match(mixed.text, /Key 0x40 required, and exactly 1 of 2 other keys/);
     assert.doesNotMatch(mixed.text, /recommend that every spending path/);
     assert.match(mixed.text, /0x40 · SHRINCS · required/);
-    assert.match(mixed.text, /0x01 · secp256k1 · 1 of 2/);
-    await mixed.chart.getByText('1 required + 1 of 2', { exact: false }).waitFor();
+    assert.match(mixed.text, /0x01 · secp256k1 · exactly 1 of 2/);
+    await mixed.chart.getByText('1 required + exactly 1 of 2', { exact: false }).waitFor();
     const mixedUnknown = await open(MIXED_UNKNOWN);
-    assert.match(mixedUnknown.text, /Check of key 0x04 required, and 1 of 2 other key checks/);
+    assert.match(mixedUnknown.text, /Check of key 0x04 required, and at least 1 of 2 other key checks/);
     assert.match(mixedUnknown.text, /its check needs no signature/);
     assert.match(mixedUnknown.text, /0x04 · unknown key type · check required/);
+    assert.match(mixedUnknown.text, /0x01 · secp256k1 · at least 1 of 2/);
+    await mixedUnknown.chart.getByText('1 required + at least 1 of 2', { exact: false }).waitFor();
     assert.match(mixedUnknown.text, /Element 1 bytes/);
     assert.match(mixedUnknown.text, /Element Empty/);
     assert.doesNotMatch(mixedUnknown.text, /must sign/);

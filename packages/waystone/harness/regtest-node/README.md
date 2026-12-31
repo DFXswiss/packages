@@ -9,7 +9,10 @@ active on any Bitcoin network, and each draft may still change.
 
 - **Start option:** `-waystoneexperimental=1`, for regtest only. Without it the consensus rules and the policy of regtest are
   unchanged, but a start can be refused, see "Data directory". On other chains the option has no effect. The options
-  `-testactivationheight`, `-vbparams` and `-test=bip94` change consensus rules, so together with it they are refused.
+  `-testactivationheight`, `-vbparams` and `-test=bip94` change consensus rules, and `-assumevalid` other than 0 skips
+  script checks, so together with it they are refused. `loadtxoutset` refuses every snapshot, because this chain defines
+  none; a snapshot would skip the checks too. `-minimumchainwork` stays allowed: it only delays the end of the initial
+  download, and script checks depend on it only below an assumed valid block.
 - **Chain:** with the option, regtest is the chain of the "DFX test network v3".
 
   | Parameter | Value |
@@ -21,27 +24,32 @@ active on any Bitcoin network, and each draft may still change.
   | subsidy halving interval | 210000 blocks |
 
 - **Data directory:** start the network with a new, empty data directory, not in or below one of another chain such as
-  mainnet's. With the option the node writes only to its network directory, `regtest` in the data directory:
+  mainnet's, and put no other data into it. With the option the node writes only to its network directory, `regtest` in
+  the data directory; beside it, it only creates an empty `wallets` when the data directory does not exist yet:
   - The directory is new, or has the file `waystone_rules_version` with 3 in it, which the node writes first. A directory
     with a chain but without that file, or with another version, is refused. A new one may hold only `settings.json` and an
     empty `wallets`.
   - No data directory or network directory of any other chain is above it or next to it.
-  - `-blocksdir`, `-settings`, `-debuglogfile`, `-pid`, `-rpccookiefile` and `-walletdir`, from any source of settings, must
-    lead into it after links are resolved, and so must the directory they are in, where the temporary files are written.
+  - `-blocksdir`, `-settings`, `-debuglogfile`, `-pid`, `-rpccookiefile` and `-walletdir`, from any source of settings, may
+    only name their default file or directory in it, after links are resolved. Leave them out. `-nosettings`,
+    `-nodebuglogfile`, `-nopid` and `-norpccookiefile` stay allowed.
+  - It has no directory at any depth, and no file directly in it, that the node does not create itself (`IsOwnEntry` in
+    `common/init.cpp`), so no other chain is inside it. Output of `-capturemessages` or of an RPC such as `dumptxoutset`
+    has to go elsewhere, or be moved before the next start.
   - Nothing in it, at any depth, is a link, a special file, or a file with a second name (hard link).
 
   Core forms every other path that it writes at start, in operation, and at shutdown from this directory and fixed names,
-  so none can lead out of it. The check runs after the last source of settings is read and before the node creates or
-  writes anything; what it cannot judge it refuses.
+  so none can lead out of it or into the data of another chain. The check runs after the last source of settings is read
+  and before the node creates or writes anything; what it cannot judge it refuses.
 
   Without the option a regtest start of this binary is refused when one of its paths, a directory above it, or the target
   of a link is a directory marked with `waystone_rules_version`, or when one of these links leads nowhere. This is less
   strict: hard links are not found.
 
   All of this holds for `bitcoind` in the build below, on regtest. It does not hold for other chains, for other programs of
-  Bitcoin Core, for builds with a wallet, IPC or ZMQ, or for an unpatched node. It does not find bind mounts, block files that were
-  copied into a marked directory, or changes that others make after the check, and it does not cover paths given to an RPC
-  or commands such as `-blocknotify`.
+  Bitcoin Core, for builds with a wallet, IPC or ZMQ, or for an unpatched node. It does not find bind mounts, block files
+  that were copied into a marked directory, or changes that others make after the check, and it does not cover paths given
+  to an RPC or commands such as `-blocknotify`.
 - **`getblockchaininfo`:**
   - `waystone_rules_version` (number): 3 while the node enforces the rules, otherwise 0;
   - `waystone_drafts` (object): the pinned commits under `waystone`, `wayscript`, `secp521r1_schnorr` and `shrincs`, equal
@@ -91,9 +99,11 @@ python3 harness/regtest-node/reference/make_cases.py --check # the fixtures are 
    Each invalid one must be refused for its expected reason, by `generateblock` and in a mined block of its own; all valid
    ones are mined.
 3. **`scenario.mjs`, option off:** the same transactions, all valid, because P2MR outputs are open to anyone there.
-4. **Data directories:** starts with a directory of another chain or rules version, with a path outside the own directory
-   from every source of settings, with links at every depth, hard links and links as temporary files, or with options that
-   change the rules, are refused, and no entry or file changes: names, types, sizes, times and hashes are compared.
+4. **Data directories:** starts with a directory of another chain or rules version, with another chain inside the own
+   directory, with a path other than the default from every source of settings, with links at every depth, hard links and
+   links as temporary files, or with options that change the rules or skip script checks, are refused, and no entry or file
+   changes: names, types, sizes, times and hashes are compared. A node with every index starts again on what it created,
+   and refuses a snapshot of its own chain.
 5. **Library**, when `WAYSTONE_LIBRARY` names the built `packages/waystone` of DFXswiss/packages: `@dfx.swiss/waystone`
    gives the expected verdict and rule for every case (`library.mjs`), and the node does for every known-answer vector of
    the library (`scenario.mjs`).
@@ -123,7 +133,7 @@ cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli waystone-draft-ve
 | File | SHA-256 |
 | --- | --- |
 | `bitcoin-31.3.tar.gz` | `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` |
-| `waystone-experimental-v31.3.patch` | `a3fa1094479670f937de2129e9cf2c5c5d72d3d3b60e2fb1e71e415d4d3396cc` |
+| `waystone-experimental-v31.3.patch` | `ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438` |
 | `src/waystone/shrincs/LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
 | `src/waystone/shrincs/sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
 | `src/waystone/shrincs/sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |

@@ -237,7 +237,17 @@ test('scripts with several keys: the first key takes the top element, empty sign
   assert.equal(some.kind, 'signed');
   assert.deepEqual(some.leaf.checks.map((check) => check.signed), [true, false, true]);
   assert.deepEqual([some.leaf.mandatory, some.leaf.threshold], [0, 2]);
-  assert.equal(describeLeaf(some.leaf).title, '2 of 3 keys must sign');
+  assert.equal(describeLeaf(some.leaf).title, 'Exactly 2 of 3 keys must sign');
+  assert.equal(some.leaf.counted, 'exactly 2 of 3');
+  const least = parseP2mrInput(p2mrInput(threshold.replace(/9c$/, 'a2'), [sc, '', sa]));
+  assert.equal(least.leaf.counted, 'at least 2 of 3');
+  assert.equal(describeLeaf(least.leaf).title, 'At least 2 of 3 keys must sign');
+  // Every key is needed: the same with both opcodes
+  for (const equal of ['9c', 'a2']) {
+    const every = parseP2mrInput(p2mrInput(threshold.replace(/529c$/, `53${equal}`), [sc, sb, sa]));
+    assert.equal(every.leaf.counted, '');
+    assert.equal(describeLeaf(every.leaf).title, 'All 3 keys must sign');
+  }
   assert.equal(kindOf(p2mrInput(threshold, ['', '', ''])), 'unsigned');
   assertUnrecognized(p2mrInput(threshold.replace(/529c$/, '549c'), [sc, sb, sa]), '4 of 3');
 
@@ -309,16 +319,16 @@ test('mandatory checks before a threshold stay apart from it, and only what ever
     return { rule: [leaf.mandatory, leaf.threshold], title, text, advised: advice.test(text) };
   };
 
-  for (const equal of ['9c', 'a2']) {
+  for (const [equal, words] of [['9c', 'exactly'], ['a2', 'at least']]) {
     // a mandatory SHRINCS key and one of two secp256k1 keys: every spend has a SHRINCS signature
     const strongFirst = read([0x40], [0x01, 0x01], 1, { equal });
     assert.deepEqual(strongFirst.rule, [1, 1]);
-    assert.equal(strongFirst.title, 'Key 0x40 required, and 1 of 2 other keys');
-    assert.match(strongFirst.text, /^Key types: 0x40 \(required\); 0x01, 0x01 \(1 of these 2\)\./);
+    assert.equal(strongFirst.title, `Key 0x40 required, and ${words} 1 of 2 other keys`);
+    assert.ok(strongFirst.text.startsWith(`Key types: 0x40 (required); 0x01, 0x01 (${words} 1 of 2).`), strongFirst.text);
     assert.equal(strongFirst.advised, false);
     // a mandatory secp256k1 key and one of two strong keys: the threshold requires a strong one
     const weakFirst = read([0x01], [0x02, 0x40], 1, { equal });
-    assert.equal(weakFirst.title, 'Key 0x01 required, and 1 of 2 other keys');
+    assert.equal(weakFirst.title, `Key 0x01 required, and ${words} 1 of 2 other keys`);
     assert.equal(weakFirst.advised, false);
   }
   // [mandatory key types, threshold key types, n, advice of the drafts]
@@ -339,8 +349,8 @@ test('mandatory checks before a threshold stay apart from it, and only what ever
     assert.deepEqual(rule, every ? [verified.length + n, 0] : [verified.length, n], name);
     assert.equal(shown, advised, name);
     if (every) assert.equal(title, `All ${verified.length + n} keys must sign`, name);
-    else if (!verified.length) assert.equal(title, `${n} of ${counted.length} keys must sign`, name);
-    else if (verified.length > 1) assert.equal(title, `2 keys required, and ${n} of 3 other keys`, name);
+    else if (!verified.length) assert.equal(title, `Exactly ${n} of ${counted.length} keys must sign`, name);
+    else if (verified.length > 1) assert.equal(title, `2 keys required, and exactly ${n} of 3 other keys`, name);
   }
   // the words describe the rule, not the keys that happened to sign
   assert.equal(read([0x01], [0x01, 0x40], 1, { equal: 'a2', signing: 2 }).advised, true);
@@ -379,7 +389,7 @@ test('an unknown key type in any place of any decoded form: checks that succeed,
   const strong = (type) => known(type) && (type & 0x42) !== 0;
   const types = (list) => list.map((type) => `0x${byte(type)}`).join(', ');
   const key = (type, i) => (known(type) ? wayscriptKey(type, `key ${i}`) : `${byte(type)}${byte(i)}`);
-  // Every form of checkedKeys: [mandatory checks, counted checks, needed, script of the keys]
+  // Every form of checkedKeys: [mandatory checks, counted checks, needed, script of the keys, words of the threshold]
   const verify = (keys) => keys.map((k) => `${push(k)}ad`).join('');
   const count = (keys) => keys.map((k, i) => `${push(k)}${i ? 'ba' : 'ac'}`).join('');
   const forms = { 'one CHECKSIG': [1, 0, 0, (keys) => checksig(keys[0])] };
@@ -389,18 +399,18 @@ test('an unknown key type in any place of any decoded form: checks that succeed,
     forms[`${n} keys, CHECKSIGVERIFY and CHECKSIG`] = [n, 0, 0, (keys) => verify(keys.slice(0, -1)) + checksig(keys.at(-1))];
     forms[`${n} keys, CHECKSIGVERIFY and a time lock`] = [n, 0, 0, (keys) => `${verify(keys)}5ab2`];
   }
-  for (const [name, equal] of [['NUMEQUAL', '9c'], ['GREATERTHANOREQUAL', 'a2']]) {
+  for (const [name, equal, words] of [['NUMEQUAL', '9c', 'exactly'], ['GREATERTHANOREQUAL', 'a2', 'at least']]) {
     for (const mandatory of [0, 1, 2]) {
       for (const [n, counted] of [[1, 2], [2, 2], [2, 3]]) {
         const script = (keys) =>
           verify(keys.slice(0, mandatory)) + count(keys.slice(mandatory)) + byte(0x50 + n) + equal;
         forms[`${mandatory} mandatory, ${n} of ${counted}, ${name}`] =
-          n === counted ? [mandatory + n, 0, 0, script] : [mandatory, counted, n, script];
+          n === counted ? [mandatory + n, 0, 0, script] : [mandatory, counted, n, script, words];
       }
     }
   }
   let read = 0;
-  for (const [form, [mandatory, counted, needed, script]] of Object.entries(forms)) {
+  for (const [form, [mandatory, counted, needed, script, bound]] of Object.entries(forms)) {
     const size = mandatory + counted;
     // Every choice of a weak, a strong and an unknown key type for every key
     for (let choice = 0; choice < 3 ** size; choice++) {
@@ -413,11 +423,19 @@ test('an unknown key type in any place of any decoded form: checks that succeed,
         .reverse();
       const { kind, leaf } = parseP2mrInput(p2mrInput(script(chosen.map(key)), stack));
       assert.deepEqual([leaf.mandatory, leaf.threshold], [mandatory, needed], name);
+      const rule = counted ? `${bound} ${needed} of ${counted}` : '';
+      assert.equal(leaf.counted, rule, name);
       const met = chosen.slice(0, mandatory + needed);
       assert.equal(kind, met.some(known) ? 'signed' : 'unknown-key', name);
       const { title, text } = describeLeaf(leaf);
       read++;
 
+      if (counted) {
+        assert.ok(title.toLowerCase().includes(rule), name);
+        if (mandatory) assert.ok(text.includes(`${types(others)} (${rule}).`), name);
+      } else {
+        assert.doesNotMatch(title + text, /exactly|at least \d/i, name);
+      }
       const unknown = chosen.some((type) => !known(type));
       assert.equal(needsNone.test(text), unknown, name);
       if (unknown) {
@@ -430,9 +448,9 @@ test('an unknown key type in any place of any decoded form: checks that succeed,
             : !counted
               ? `All ${mandatory} key checks must succeed`
               : !mandatory
-                ? `${needed} of ${counted} key checks must succeed`
+                ? `${rule[0].toUpperCase()}${rule.slice(1)} key checks must succeed`
                 : `${mandatory > 1 ? `${mandatory} key checks` : `Check of key ${types(first)}`} required, and ` +
-                  `${needed} of ${counted} other key checks`;
+                  `${rule} other key checks`;
         assert.equal(title, words, name);
         if (mandatory && counted) {
           assert.ok(text.startsWith(`Key types: ${types(first)} (check required); ${types(others)} (`), name);

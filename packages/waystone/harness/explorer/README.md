@@ -30,7 +30,8 @@ What the explorer proves and what it only shows:
 - A leaf version other than `0xc2` is undefined: its script does not run and the spend succeeds.
 - Under `0xc2` it reads the scripts that check keys in a fixed order (`<key> CHECKSIG`, `CHECKSIGVERIFY` chains,
   `CHECKSIGADD` thresholds, with time locks). Keys checked with `CHECKSIGVERIFY` before a threshold are shown as required
-  next to it, not counted in it. Any other script, also one that repeats a key, shows its leaf without a decoded rule.
+  next to it, not counted in it. A threshold below the number of its keys reads "exactly n of m" with `NUMEQUAL` and
+  "at least n of m" with `GREATERTHANOREQUAL`. Any other script, also one that repeats a key, shows its leaf without a decoded rule.
 - Each key is one of the seven defined key types or an unknown one, whose check needs no signature: every non-empty
   element succeeds. With an unknown key type in a script the panel counts checks that must succeed, not keys that must
   sign. The signature of a defined key type is split by the fixed sizes into secp256k1 (64), secp521r1 (131) and SHRINCS (the
