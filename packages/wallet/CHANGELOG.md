@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.49](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.48...@dfx.swiss/wallet@2.0.0-beta.49) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** keep the recovery data and the end of an EVM payment ([4ec393d](https://github.com/DFXswiss/packages/commit/4ec393d0c2768c4291fabf29950ed708caf985a3))
+
 # [2.0.0-beta.48](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.47...@dfx.swiss/wallet@2.0.0-beta.48) (2026-12-31)
 
 ### Bug Fixes
