@@ -294,6 +294,29 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
     expect(context.signPsbt).toHaveBeenCalledTimes(by === 'keys' ? 0 : how === 'used' ? 2 : 1);
   });
 
+  it('is signed once per confirmation, also when a txid that is no string signs again while it is read', async () => {
+    const context = setup(by);
+    const { send } = context;
+    const payment = await context.prepared();
+    await send.transactionConfirmation(payment);
+    const signAgain = () => (by === 'keys' ? send.sign(payment) : send.signAsync(payment));
+    const toLowerCase = jest.fn(() => {
+      void signAgain();
+      return context.prepare.txid;
+    });
+    const txid = { toLowerCase } as unknown as string;
+    const crafted = { ...payment, prepare: { ...payment.prepare, txid } } as SubmittableBitcoinPayment;
+    const required = { code: 'confirmation-required' };
+    if (by === 'keys') expect(() => send.sign(crafted)).toThrow(expect.objectContaining(required));
+    expect(await caught(send.signAsync(crafted))).toMatchObject(required);
+    expect(toLowerCase).not.toHaveBeenCalled();
+    expect(context.signPsbt).not.toHaveBeenCalled();
+
+    // The confirmation is still there, for one signature of the payment it was given for.
+    expect(await signAgain()).toMatchObject({ txid: context.prepare.txid });
+    expect(await caught(send.signAsync(payment))).toMatchObject(required);
+  });
+
   describe('when the check never answers', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
@@ -347,6 +370,9 @@ describe.each(BY)('a prepared payment signed by the %s has no time limit', (by) 
         await jest.advanceTimersByTimeAsync(0);
         if (act === 'end') context.send.end();
         else await context.send.cancel(context.prepare.prepareId);
+        await jest.advanceTimersByTimeAsync(0);
+        // An end stops the wait at once; a cancelled payment is only refused at the next step.
+        expect(context.aborted()).toEqual([act === 'end']);
         await jest.advanceTimersByTimeAsync(10_000);
         expect(context.aborted()).toEqual([true]);
         expect(await error).toMatchObject({ code: act === 'end' ? 'sign-check-refused' : 'send-cancelled' });
