@@ -55,8 +55,8 @@ jobs:
       # required for npm OIDC (Trusted Publisher) — replaces NODE_AUTH_TOKEN
       id-token: write
     steps:
-      # Keeps the persisted credentials: lerna version pushes the release commit and tags, and the main run pushes
-      # the sync commit to develop.
+      # Keeps the persisted credentials: scripts/shared-version.mjs (lerna version) pushes the release commit and tags,
+      # and the main run pushes the sync commit to develop.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,10 +95,13 @@ jobs:
             exit 1
           fi
 
-          npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes
-          # from-package (not from-git) so a re-run/dispatch publishes any package.json version missing from
-          # the registry, even when no tag sits on the checked-out commit (recovers a partially-failed publish)
-          npx lerna publish from-package --yes --dist-tag beta
+          # lerna version, with one shared version for the packages the script names; it fails before the push when they
+          # differ, and in a re-run it goes on from the version commit the first attempt pushed
+          node scripts/shared-version.mjs beta
+          # lerna publish from-package --dist-tag beta: a re-run/dispatch publishes any package.json version missing from
+          # the registry (recovers a partially-failed publish). Nothing when develop moved on: an old run would take the
+          # dist-tag back
+          node scripts/shared-version.mjs publish-beta
 
       # only a dispatch by a person on main (see the owner rule at the top)
       - name: "Version and publish (stable)"
@@ -111,7 +114,7 @@ jobs:
 
           # Version main, sync it into develop and push both branches with the tags in one atomic push: a run that is
           # cancelled or fails leaves both branches updated or none. npm comes last; a new dispatch publishes the rest.
-          npx lerna version --conventional-commits --conventional-graduate --yes --no-push
+          node scripts/shared-version.mjs stable --no-push
 
           git fetch origin develop
           git checkout -B develop origin/develop
@@ -173,13 +176,17 @@ jobs:
               '
               git diff --quiet || git commit -q --amend --no-edit -a
               git tag --no-merged main | xargs -r git tag -d
-              npx lerna version --conventional-commits --conventional-prerelease --preid beta --yes --no-push
+              node scripts/shared-version.mjs beta --no-push
             fi
           fi
           # keeps develop -> staging at one merge base when staging took a newer release before this one was published
           bash scripts/record-staging-in-develop.sh
+          # develop as it is pushed, also when it needed no recount; main was checked when it was versioned
+          node scripts/shared-version.mjs check
           git push --atomic --follow-tags origin main develop
 
           git checkout main
-          # from-package so a re-run/dispatch can recover a partially-failed publish (see beta step)
+          node scripts/shared-version.mjs check
+          # from-package so a re-run/dispatch can recover a partially-failed publish (see beta step). An old run never
+          # gets here: the push above is rejected when main moved on
           npx lerna publish from-package --yes

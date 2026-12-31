@@ -384,10 +384,11 @@ export class WalletApi {
 
   /**
    * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
-   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
-   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
-   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
-   * speed-up is in a block instead.
+   * when the prepared payment can no longer be sent, with the `reason` (`WalletPrepareExpiredReason`): it was released,
+   * a newer prepare ended it, a coin of it is spent, or, on every kind of submit, an input is an unconfirmed output of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued,
+   * broadcast or in a block). Nothing was sent, start a new payment. Never because time passed (an older wallet-api
+   * also answers it 10 minutes after the prepare). 404 `PrepareNotFound` when wallet-api does not hold the prepare any
+   * more. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose speed-up is in a block instead.
    */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,
@@ -398,12 +399,30 @@ export class WalletApi {
   }
 
   /**
-   * Releases a prepared payment that will not be submitted (`POST prepare/:prepareId/cancel`, 204): its coins are free
-   * for the next prepare at once. Repeating it answers the same; 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`,
-   * 503 `SpendLockBusy` (try again).
+   * Releases a prepared payment that will not be submitted (`POST prepare/:prepareId/cancel`, 204): a later submit
+   * of it is 410 `PrepareExpired` with the `reason` `released`. Repeating it answers the same; 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted`, 503 `SpendLockBusy` (try again).
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Asks whether a prepared payment of any kind can be sent now (`POST prepare/:prepareId/check`, 204), before a device
+   * signs it. It changes nothing; `bitcoinSubmit` checks the same again. 404 `PrepareNotFound`; 409
+   * `PrepareAlreadySubmitted`, `PaymentUnresolved`; 410 `PrepareExpired` with `reason`; for a cancellation or a speed-up
+   * also the codes their submit answers; 429 `SubmitRateLimited`. An older wallet-api has no such route: a 404 that is no
+   * refusal (`walletApiRefusal`), which says nothing about the payment. `BitcoinSend` and `MultisigSend` of
+   * `@dfx.swiss/wallet` ask by themselves. `signal` ends the request; one that reached wallet-api still counts there.
+   */
+  async bitcoinCheckPrepare(
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId);
+    return this.sessionCall({ url, method: 'POST', ...(signal ? { signal } : {}) }, token);
   }
 
   /**
@@ -448,10 +467,10 @@ export class WalletApi {
    * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`, `PsbtTooLarge` (outgoing: the previous
    * transaction of a coin does not fit the size budget of the PSBT; incoming: not even one copy of the parent fits);
    * 429 `PrepareRateLimited`; 503 `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`.
-   * `PaymentSpentOnward` also while a payment of the account that is prepared and not submitted yet spends an output
-   * of any version of the payment (its change): submit or release that payment first. The submit of the speed-up
-   * checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out
-   * of date).
+   * An older wallet-api answers `PaymentSpentOnward` also while a payment of the account that is prepared and not
+   * submitted yet spends an output of any version of the payment (its change): release that payment first. The submit of
+   * the speed-up checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version
+   * that is out of date).
    */
   async bitcoinPrepareSpeedUp(
     blockchain: WalletBitcoinBlockchain,
@@ -469,8 +488,8 @@ export class WalletApi {
    * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
    * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
    * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
-   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent, or reserved by
-   * a live prepared payment of the account); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
+   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent; for an older
+   * wallet-api also by a payment that is only prepared); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
    * `ParentFeeSufficient`; and the answers common to both speed-up routes (see {@link bitcoinPrepareSpeedUp}).
    */
   async bitcoinPrepareChildPaysForParent(

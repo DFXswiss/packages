@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.44](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.43...@dfx.swiss/core@2.0.0-beta.44) (2026-12-31)
+
+### Bug Fixes
+
+- **core,wallet:** sign only with the confirmation the call saw, abort a check given up ([0468142](https://github.com/DFXswiss/packages/commit/0468142df83b98fd702971e10634266db8820ec4))
+
+# [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.26...@dfx.swiss/core@2.0.0-beta.43) (2026-12-30)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.25...@dfx.swiss/core@2.0.0-beta.26) (2026-12-30)
+
+### Bug Fixes
+
+- **core,wallet:** give a prepared Bitcoin payment no time limit ([ddbcafa](https://github.com/DFXswiss/packages/commit/ddbcafa139e1ba67d6a1d7ebfc4329915cf8cb22))
+
+### Features
+
+- **core,react,wallet:** ask wallet-api before a signature whether a prepared payment can be sent ([32b32e8](https://github.com/DFXswiss/packages/commit/32b32e83351471518fa893e8c278a3f65eff89d1))
+
 # [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.24...@dfx.swiss/core@2.0.0-beta.25) (2026-12-30)
 
 ### Features

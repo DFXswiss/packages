@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.44](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.43...@dfx.swiss/wallet@2.0.0-beta.44) (2026-12-31)
+
+### Bug Fixes
+
+- **core,wallet:** sign only with the confirmation the call saw, abort a check given up ([0468142](https://github.com/DFXswiss/packages/commit/0468142df83b98fd702971e10634266db8820ec4))
+
+# [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.42...@dfx.swiss/wallet@2.0.0-beta.43) (2026-12-30)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.42](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.41...@dfx.swiss/wallet@2.0.0-beta.42) (2026-12-30)
+
+### Bug Fixes
+
+- **core,wallet:** give a prepared Bitcoin payment no time limit ([ddbcafa](https://github.com/DFXswiss/packages/commit/ddbcafa139e1ba67d6a1d7ebfc4329915cf8cb22))
+- **wallet:** bound the check before a signature and ask it before every signature ([cca6d77](https://github.com/DFXswiss/packages/commit/cca6d77b94bff97613edadba2aad34187ab2b7be))
+- **wallet:** check the quote end and the confirmation around the check before a signature ([36b0882](https://github.com/DFXswiss/packages/commit/36b0882ad2aba7850f7e8be94f37b218be84ec61))
+
+### Features
+
+- **core,react,wallet:** ask wallet-api before a signature whether a prepared payment can be sent ([32b32e8](https://github.com/DFXswiss/packages/commit/32b32e83351471518fa893e8c278a3f65eff89d1))
+
 # [2.0.0-beta.41](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.40...@dfx.swiss/wallet@2.0.0-beta.41) (2026-12-30)
 
 **Note:** Version bump only for package @dfx.swiss/wallet

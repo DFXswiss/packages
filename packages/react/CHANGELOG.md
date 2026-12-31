@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.44](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.43...@dfx.swiss/react@2.0.0-beta.44) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.29...@dfx.swiss/react@2.0.0-beta.43) (2026-12-30)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.29](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.28...@dfx.swiss/react@2.0.0-beta.29) (2026-12-30)
+
+### Features
+
+- **core,react,wallet:** ask wallet-api before a signature whether a prepared payment can be sent ([32b32e8](https://github.com/DFXswiss/packages/commit/32b32e83351471518fa893e8c278a3f65eff89d1))
+
 # [2.0.0-beta.28](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.27...@dfx.swiss/react@2.0.0-beta.28) (2026-12-30)
 
 ### Features

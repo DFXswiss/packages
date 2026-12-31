@@ -600,7 +600,7 @@ export class WalletApiAuth {
     checkConfirmationChallenge(options, { blockchain, prepareId, txid });
     const response = await this.stepUpAssertion(options, pinned, true);
     const { challengeId, expiresAt } = options;
-    // For this device: `BitcoinSend` asks again when it passed before the submit.
+    // As wallet-api named it, for the caller to know: nothing here compares it with a clock or sends it.
     return { challengeId, response, ...(expiresAt !== undefined ? { expiresAt } : {}) };
   }
 
