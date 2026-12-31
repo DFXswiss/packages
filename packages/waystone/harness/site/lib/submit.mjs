@@ -9,6 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
+import { WrongNodeError, requireNetworkNode } from './node-check.mjs';
 import { publicRecord } from './queue.mjs';
 
 export const MAX_BODY_BYTES = 102_400;
@@ -83,7 +84,8 @@ function parseSubmission(text) {
 }
 
 /**
- * The listener. `queue` is lib/queue.mjs, `rpc` the producer's node login (decoderawtransaction). One token per
+ * The listener. `queue` is lib/queue.mjs, `rpc` the producer's node login (the node check, decoderawtransaction). It
+ * does not judge witnesses: the outputs a transaction spends are not in it, and the node does when it mines. One token per
  * install, so the buckets are per token: POST `rate` (default 1/s, burst 10), GET `readRate` (10/s, burst 50).
  */
 export function createSubmitServer({
@@ -132,9 +134,11 @@ export function createSubmitServer({
     }
     let decoded;
     try {
+      await requireNetworkNode(rpc);
       decoded = await rpc('decoderawtransaction', [parsed.hex]);
     } catch (error) {
-      if (error.code === -22) sendJson(res, 400, { error: 'not-a-transaction', reason: error.message });
+      if (error instanceof WrongNodeError) sendJson(res, 503, { error: 'node-unavailable', reason: error.message });
+      else if (error.code === -22) sendJson(res, 400, { error: 'not-a-transaction', reason: error.message });
       else sendJson(res, 503, { error: 'node-unavailable' });
       return;
     }

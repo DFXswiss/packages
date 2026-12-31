@@ -3,8 +3,8 @@
   "branding": {
     "name": "waystone",
     "title": "waystone.info",
-    "header_img": "/resources/waystone-logo.svg",
-    "footer_img": "/resources/waystone-logo.svg",
+    "header_img": "/resources/waystone-logo.svg?v=70bb86459cb4",
+    "footer_img": "/resources/waystone-logo.svg?v=70bb86459cb4",
     "rounded_corner": false
   },
   "dashboard": {

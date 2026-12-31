@@ -30,7 +30,7 @@ echo "patch applies: $(sha256sum "${PATCH}" | cut -d' ' -f1)"
 lock="${SRC}/frontend/package-lock.json"
 locked() { node -e 'console.log(require(process.argv[1]).packages["node_modules/" + process.argv[2]].version)' "${lock}" "$1"; }
 npm install --prefix "${WORK}/deps" --no-save --no-audit --no-fund --ignore-scripts --loglevel=error \
-  "@noble/secp256k1@$(locked @noble/secp256k1)" "esbuild@$(locked esbuild)" >/dev/null
+  "@noble/secp256k1@$(locked @noble/secp256k1)" "rxjs@$(locked rxjs)" "esbuild@$(locked esbuild)" >/dev/null
 
 app="${SRC}/frontend/src/app"
 # The browser globals the module reads when it loads: an empty `window` (no __env, so no optional flags) and a
@@ -38,8 +38,15 @@ app="${SRC}/frontend/src/app"
 echo 'export {};' >"${WORK}/empty.mjs"
 # shellcheck disable=SC2016 # JavaScript, not shell: $localize and the template are literal
 globals='globalThis.window = {}; globalThis.$localize = (s, ...v) => String.raw({ raw: s.map((p) => p.replace(/^:[^:]*:/, "")) }, ...v);'
+cat >"${app}/shared/waystone-test.ts" <<'EXPORTS'
+export * from './transaction.utils';
+export * from './waystone/model';
+export * from './waystone/wayscript';
+export * from './waystone/search';
+export { firstValueFrom, of, throwError } from 'rxjs';
+EXPORTS
 NODE_PATH="${WORK}/deps/node_modules" node "${WORK}/deps/node_modules/esbuild/bin/esbuild" \
-  "${app}/shared/transaction.utils.ts" --bundle --platform=node --format=esm --log-level=warning \
+  "${app}/shared/waystone-test.ts" --bundle --platform=node --format=esm --log-level=warning \
   --banner:js="${globals}" \
   --alias:@app="${app}" --alias:@interfaces="${app}/interfaces" --alias:@angular/localize/init="${WORK}/empty.mjs" \
   --outfile="${WORK}/transaction.utils.mjs"

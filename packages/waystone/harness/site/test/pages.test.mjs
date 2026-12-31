@@ -1,9 +1,20 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { DOCS_ADDRESS, examples } from '../lib/examples.mjs';
-import { EXPLORER_SNIPPET, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
+import { BRANDED, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
 import { decodeSegwitAddress } from '../lib/bech32.mjs';
-import { BURN_ADDRESS, NODE_FLAGS, PEER_FLAGS, PORTS, SOURCES } from '../lib/network.mjs';
+import {
+  BURN_ADDRESS,
+  DRAFTS,
+  GENESIS_HASH,
+  NODE_FLAGS,
+  PEER_FLAGS,
+  PORTS,
+  SOURCES,
+} from '../lib/network.mjs';
+import { KEY_TYPES } from '../lib/wayscript.mjs';
 
 const values = {
   siteUrl: 'http://127.0.0.1:4080/',
@@ -42,7 +53,6 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     'licenses/index.html',
     'network/index.html',
     'node/index.html',
-    'site-assets/nav.js',
     'site-assets/site.css',
     'site-assets/site.js',
     'status/index.html',
@@ -63,6 +73,10 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     );
   }
   const licenses = files['licenses/index.html'];
+  assert.ok(licenses.includes(`href="${SOURCES.repository.url}"`));
+  const sourceRef = 'a'.repeat(40);
+  const release = renderSite({ ...values, sourceRef });
+  assert.ok(release['licenses/index.html'].includes(`href="${SOURCES.repository.url}/tree/${sourceRef}"`));
   for (const s of [
     SOURCES.mempool.commit,
     SOURCES.mempool.tag,
@@ -78,9 +92,20 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   const node = files['node/index.html'];
   for (const flag of PEER_FLAGS) assert.ok(node.includes(esc(flag)), flag);
   assert.ok(node.includes(SOURCES.core.sha256) && node.includes('c'.repeat(64)));
-  assert.ok(files['network/index.html'].includes(`127.0.0.1:${PORTS.p2p}`));
-  assert.ok(files['site-assets/nav.js'].includes('"/docs/"'));
-  assert.equal(EXPLORER_SNIPPET, '<script src="/site-assets/nav.js" defer></script>');
+  assert.ok(node.includes('&quot;waystone_rules_version&quot;: 3') && node.includes(GENESIS_HASH));
+  const network = files['network/index.html'];
+  assert.ok(network.includes(`127.0.0.1:${PORTS.p2p}`));
+  for (const fact of ['The DFX test network v3', GENESIS_HASH, 'd7c1d9b3', 'every 210000 blocks']) {
+    assert.ok(network.includes(fact), fact);
+  }
+  for (const key of KEY_TYPES) assert.ok(network.includes(`<td><code>${key.type}</code></td>`), key.type);
+  for (const draft of Object.values(DRAFTS)) {
+    for (const page of [network, node]) assert.ok(page.includes(`href="${draft.url}"`), draft.title);
+  }
+  // nothing of the earlier rules generations is left on a page
+  for (const [path, content] of Object.entries(files)) {
+    assert.ok(!/0xa[137]\b|Waystone v2|waystone_experimental|fabfb5da/.test(content), path);
+  }
   assert.match(docs, /no public faucet and no endpoint that mines, generates or pays/);
 });
 
@@ -111,21 +136,26 @@ test('brandExplorerIndex: own title and descriptions, no upstream meta or icons,
   <link rel="apple-touch-icon" sizes="180x180" href="/resources/favicons/apple-touch-icon.png">
   <link rel="shortcut icon" href="/resources/favicons/favicon.ico">
   <link id="canonical" rel="canonical" href="https://mempool.space">
+  <script src="/resources/customize.js"></script>
   <meta name="msapplication-config" content="/resources/favicons/browserconfig.xml">
 </head><body><app-root></app-root></body></html>`;
   const branded = brandExplorerIndex(upstream, 'http://127.0.0.1:4080/');
   assert.equal(brandExplorerIndex(upstream, 'http://127.0.0.1:4080'), branded);
-  assert.match(branded, /<title>waystone\.info - EXPERIMENTAL regtest explorer<\/title>/);
+  assert.match(branded, /<title>waystone\.info - Public test network explorer<\/title>/);
   assert.ok(!/mempool\.space|@mempool|favicons|og:image:|Mempool Open Source Project®/.test(branded), branded);
+  const config = readFileSync(new URL('../../explorer/waystone-customize.json', import.meta.url));
+  const revision = createHash('sha256').update(config).digest('hex').slice(0, 12);
+  assert.ok(branded.includes(`src="/resources/customize.js?v=${revision}"`));
   assert.deepEqual(
     [...branded.matchAll(/<meta property="og:image" content="([^"]*)">/g)].map((m) => m[1]),
-    ['http://127.0.0.1:4080/resources/waystone-logo.svg'],
+    ['http://127.0.0.1:4080' + JSON.parse(config).branding.header_img],
   );
-  assert.match(branded, /<meta name="description" content="Local EXPERIMENTAL Waystone/);
+  assert.match(branded, /<meta name="description" content="Waystone public test network/);
   assert.match(branded, /<meta name="twitter:title" content="waystone\.info">/);
   assert.match(branded, /<link id="canonical" rel="canonical" href="http:\/\/127\.0\.0\.1:4080\/">/);
   assert.match(branded, /<link rel="icon" type="image\/svg\+xml" href="\/resources\/waystone-icon\.svg">/);
-  assert.ok(branded.includes(`${EXPLORER_SNIPPET}<!-- waystone.info --></body>`));
+  assert.ok(branded.includes('<link rel="stylesheet" href="/resources/waystone-network.css">'));
+  assert.ok(branded.includes(`${BRANDED}</body>`));
   assert.equal(brandExplorerIndex(branded, 'http://other/'), branded);
 });
 

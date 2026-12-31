@@ -7,7 +7,9 @@ import {
   FINISHED_KEEP,
   FUND_LAST_FILE,
   FUND_REQUEST_FILE,
+  GENESIS_FILE,
   QUEUE_FILE,
+  bindProducerDir,
   createQueue,
   finishFundRequest,
   isChainAddress,
@@ -15,10 +17,11 @@ import {
   publicRecord,
   scriptHexOf,
   readFundRequest,
+  requireProducerDir,
   writeAtomic,
   writeFundRequest,
 } from '../lib/queue.mjs';
-import { BURN_ADDRESS } from '../lib/network.mjs';
+import { BURN_ADDRESS, GENESIS_HASH } from '../lib/network.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-queue-'));
 const tx = (n, bytes = 100) => ({ txid: n.repeat(64).slice(0, 64), wtxid: `w${n}`, hex: 'ab'.repeat(bytes) });
@@ -80,7 +83,8 @@ test('queue: add, bound, FIFO batches within the limits, mined, persisted and re
   // a restart keeps the state
   const again = createQueue({ dir });
   assert.equal(again.get('a'.repeat(64)).status, 'mined');
-  assert.equal(JSON.parse(readFileSync(join(dir, QUEUE_FILE), 'utf8')).version, 1);
+  const saved = JSON.parse(readFileSync(join(dir, QUEUE_FILE), 'utf8'));
+  assert.deepEqual([saved.version, saved.genesis], [2, GENESIS_HASH]);
 });
 
 test('queue: a refused batch is isolated one transaction per block; a refused single is rejected for good', () => {
@@ -117,13 +121,45 @@ test('queue: finished records are bounded (oldest dropped); an unknown file form
   assert.equal(queue.get('c'.repeat(64)).status, 'mined');
   assert.equal(queue.get('d'.repeat(64)).status, 'queued');
   assert.equal(createQueue({ dir }).get('a'.repeat(64)), undefined);
-  writeFileSync(join(dir, QUEUE_FILE), JSON.stringify({ version: 2, entries: [] }));
-  assert.throws(() => createQueue({ dir }), /unknown format/);
-  writeFileSync(join(dir, QUEUE_FILE), JSON.stringify({ version: 1, entries: {} }));
-  assert.throws(() => createQueue({ dir }), /unknown format/);
+  const refused = (saved, message) => {
+    writeFileSync(join(dir, QUEUE_FILE), JSON.stringify(saved));
+    assert.throws(() => createQueue({ dir }), message);
+  };
+  refused({ version: 3, genesis: GENESIS_HASH, entries: [] }, /unknown format/);
+  refused({ version: 2, genesis: GENESIS_HASH, entries: {} }, /unknown format/);
+  // the queue of the earlier network (format 1) or of any other chain
+  refused({ version: 1, entries: [] }, /the queue of another chain; start the producer with a new, empty PRODUCER_DIR/);
+  refused({ version: 2, genesis: '0'.repeat(64), entries: [] }, /the queue of another chain/);
 });
 
-test('queue: attempts, lost answers, and state files of the first version', () => {
+test('producer directory: bound to the genesis block at the first start, any other directory with state is refused', () => {
+  const dir = tmp();
+  const marker = join(dir, GENESIS_FILE);
+  writeFileSync(join(dir, 'rpc.json'), '{}'); // the login is there before the first start
+  assert.throws(() => requireProducerDir(dir), /no producer of this network has started with it; start it first/);
+  assert.equal(existsSync(marker), false);
+  bindProducerDir(dir);
+  assert.equal(readFileSync(marker, 'utf8'), `${GENESIS_HASH}\n`);
+  requireProducerDir(dir);
+  // later starts, with state of this chain
+  for (const name of [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE]) writeFileSync(join(dir, name), '{}');
+  bindProducerDir(dir);
+  // another chain
+  const refusal = /the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR/;
+  writeFileSync(marker, `${'0'.repeat(64)}\n`);
+  assert.throws(() => bindProducerDir(dir), refusal);
+  assert.throws(() => requireProducerDir(dir), refusal);
+  assert.equal(readFileSync(marker, 'utf8'), `${'0'.repeat(64)}\n`);
+  // state of the earlier network, which wrote no marker
+  for (const name of [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE]) {
+    const old = tmp();
+    writeFileSync(join(old, name), '{}');
+    assert.throws(() => bindProducerDir(old), refusal, name);
+    assert.equal(existsSync(join(old, GENESIS_FILE)), false);
+  }
+});
+
+test('queue: attempts and lost answers', () => {
   const dir = tmp();
   const queue = createQueue({ dir });
   const a = queue.add(tx('a'));
@@ -137,14 +173,6 @@ test('queue: attempts, lost answers, and state files of the first version', () =
   queue.clearUncertain([a]);
   assert.deepEqual(queue.uncertain(), []);
   assert.equal(createQueue({ dir }).get(a.txid).attempts, 1);
-  // an entry written before these fields existed gets their defaults
-  const old = tmp();
-  writeFileSync(
-    join(old, QUEUE_FILE),
-    JSON.stringify({ version: 1, entries: [{ txid: 'b'.repeat(64), status: 'queued', isolate: false, hex: 'bb' }] }),
-  );
-  const loaded = createQueue({ dir: old }).get('b'.repeat(64));
-  assert.deepEqual([loaded.triedFrom, loaded.uncertain, loaded.attempts, loaded.lastError], [null, false, 0, null]);
 });
 
 test('funding request: the attempt is recorded in the request; the script of an address', () => {

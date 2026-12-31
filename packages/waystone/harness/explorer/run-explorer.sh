@@ -5,7 +5,7 @@
 # (explorer, Esplora API, docs, block producer, status, P2P for compatible nodes; no public funding endpoint). This script stays for the
 # callers that know it and runs ../site/run-site.sh with the same command:
 #
-#   WAYSTONE_HARNESS=1 bash packages/waystone/harness/explorer/run-explorer.sh up|status|down
+#   WAYSTONE_HARNESS=1 bash harness/explorer/run-explorer.sh up|status|down
 #
 # The branding patch (waystone-branding-v3.3.2.patch) and the frontend configuration (mempool-frontend-config.json)
 # stay in this directory; run-site.sh applies them.

@@ -12,27 +12,30 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { schnorr } from '@noble/curves/secp256k1';
 import { encodeSegwitAddress } from '../lib/bech32.mjs';
 import {
   BURN_ADDRESS,
   CLOSED_PATHS,
   DFX_LIVE_FAUCET,
+  DRAFTS,
   FUNDING_PATHS,
   FUNDING_RPC_METHODS,
+  GENESIS_HASH,
   HRP,
+  NETWORK_NAME,
   PORTS,
+  RULES_VERSION,
 } from '../lib/network.mjs';
 import { unesc } from '../lib/pages.mjs';
 import { createRpc } from '../lib/rpc.mjs';
 import { bytesToHex, keyPathSigHash, p2trKey, randomSecret, serializeTx, txidOf } from '../lib/tx.mjs';
+import { p2mrOutput, secp256k1Output } from './p2mr.mjs';
 
-const { EVIDENCE, PLAYWRIGHT_DIR, WAYSTONE_PACKAGE, NODE_COOKIE } = process.env;
+const { EVIDENCE, PLAYWRIGHT_DIR, NODE_COOKIE } = process.env;
 const SITE = new URL(process.env.WAYSTONE_SITE_URL ?? 'http://127.0.0.1:4080/');
 const BASE = SITE.href;
 const FRONT_API = process.env.WAYSTONE_FRONT_API_URL ?? 'http://127.0.0.1:3000';
 const REQUIRE_FRONT_API = process.env.WAYSTONE_REQUIRE_FRONT_API === '1';
-const w = createRequire(join(WAYSTONE_PACKAGE, 'package.json'))('./dist/index.js');
 const { chromium } = createRequire(join(PLAYWRIGHT_DIR, 'package.json'))('playwright');
 const shots = join(EVIDENCE, 'screenshots');
 mkdirSync(shots, { recursive: true });
@@ -157,7 +160,11 @@ await check(
 await check('status.json: every service ok, Waystone network, experimental rules on, no faucet', async () => {
   const status = await json('/status.json');
   must(status.ok === true, `not ok: ${JSON.stringify(status.services)}`);
-  must(status.network.name === 'Waystone' && status.services.node.waystoneExperimental === true, 'network facts');
+  must(status.network.name === NETWORK_NAME && status.network.genesis === GENESIS_HASH, 'network facts');
+  must(status.services.node.rulesVersion === RULES_VERSION, 'the rules version of the node');
+  for (const [name, { commit }] of Object.entries(DRAFTS)) {
+    must(status.services.node.drafts?.[name] === commit, `the node enforces another version of the draft ${name}`);
+  }
   must(!('faucet' in status.services), 'a faucet service');
   facts.statusAtStart = status;
   producerOff = status.services.producer.intervalS === 0;
@@ -299,6 +306,13 @@ const owner = p2trKey(randomSecret(), HRP);
 const coinbaseOf = async (hash) => (await nodeRpc('getblock', [hash, 2])).tx[0];
 const [ownerBlock] = await nodeRpc('generatetoaddress', [1, owner.address]);
 const ownerCoinbase = await coinbaseOf(ownerBlock);
+const loose = p2mrOutput(Uint8Array.of(0x51), 0xc0);
+const looseCoinbase = await coinbaseOf((await nodeRpc('generatetoaddress', [1, loose.address]))[0]);
+const looseCoin = {
+  txid: looseCoinbase.txid,
+  vout: 0,
+  amount: BigInt(Math.round(looseCoinbase.vout[0].value * 1e8)),
+};
 await nodeRpc('generatetoaddress', [100, BURN_ADDRESS]);
 const ownerCoin = {
   txid: ownerCoinbase.txid,
@@ -344,21 +358,17 @@ await check(
       owner.sign(keyPathSigHash(inflating, 0, [{ amount: ownerCoin.amount, script: owner.script }])),
     ];
     answers.outputsAboveInputs = await relay(inflating);
-    // The scenario's P2MR coins under an OP_TRUE leaf are anyone-can-spend in consensus; the mempool refuses the spend
-    // (P2MR spends are non-standard), and the producer mines only what the mempool holds.
-    const opTrue = w.p2mrTree({ script: Uint8Array.of(0x51), leafVersion: 0xc0 });
-    const opTrueAddress = w.p2mrAddress(opTrue.merkleRoot, 'regtest');
-    const [loose] = await json(`/api/address/${opTrueAddress}/utxo`);
-    if (loose) {
-      const leaf = opTrue.leaves[0];
-      answers.anyoneCanSpendP2mr = await relay(
-        spendOf(
-          { txid: loose.txid, vout: loose.vout },
-          [{ amount: BigInt(loose.value) - 1_000n, script: attacker.script }],
-          [leaf.script, leaf.controlBlock],
-        ),
-      );
-    }
+    // A P2MR coin under an undefined leaf version is anyone-can-spend in consensus; the mempool refuses the spend (P2MR
+    // spends are non-standard), and the producer mines only what the mempool holds.
+    const answered = await relay(
+      spendOf(
+        looseCoin,
+        [{ amount: looseCoin.amount - 1_000n, script: attacker.script }],
+        [loose.leafScript, loose.controlBlock],
+      ),
+    );
+    must(!/premature|missing/i.test(answered.text), `the coin is spendable: ${answered.text}`);
+    answers.anyoneCanSpendP2mr = answered;
     for (const [name, response] of Object.entries(answers)) {
       must(response.status >= 400, `${name}: HTTP ${response.status} ${response.text.slice(0, 200)}`);
     }
@@ -382,9 +392,7 @@ await check('the DFX wallet-api faucet answers 401 without a session (through fr
 });
 
 // 4. Relay: the owner spends its own coin to a P2MR address through POST /api/tx; the producer mines it.
-const leafKey = schnorr.utils.randomPrivateKey();
-const tree = w.p2mrTree({ script: w.checksigLeafScript(schnorr.getPublicKey(leafKey)), leafVersion: 0xc0 });
-const p2mr = { address: w.p2mrAddress(tree.merkleRoot, 'regtest'), script: w.p2mrScriptPubKey(tree.merkleRoot) };
+const p2mr = secp256k1Output();
 let relayed;
 await check('relay: POST /api/tx relays a transaction its sender signed', async () => {
   const tx = spendOf(ownerCoin, [{ amount: ownerCoin.amount - 1_000n, script: p2mr.script }], []);
@@ -423,29 +431,15 @@ await check('relay: the producer mines it; the API shows it in its block and in 
 });
 await check('policy: a valid P2MR spend is refused by the mempool (non-standard), as /network/ states', async () => {
   must(relayed?.blockHash, 'no confirmed P2MR coin');
-  const leaf = tree.leaves[0];
-  const tx = {
-    version: 2,
-    inputs: [
-      {
-        txid: w.hexToBytes(relayed.txid).reverse(),
-        vout: 0,
-        scriptSig: new Uint8Array(0),
-        sequence: 0xfffffffd,
-        witness: [],
-      },
-    ],
-    outputs: [{ amount: relayed.amount - 1_000n, script: owner.script }],
-    lockTime: 0,
-  };
-  const prevouts = [{ amount: relayed.amount, script: p2mr.script }];
-  const sighash = w.p2mrSigHash({ tx, inputIndex: 0, prevouts, hashType: 0, leafHash: leaf.leafHash });
-  const spend = {
-    ...tx,
-    inputs: [{ ...tx.inputs[0], witness: [schnorr.sign(sighash, leafKey), leaf.script, leaf.controlBlock] }],
-  };
-  must(w.checkP2mrInput(spend, 0, prevouts).valid === true, 'the package accepts the spend');
-  const response = await call('POST', '/api/tx', { body: w.bytesToHex(w.serializeRawTx(spend)) });
+  const spend = spendOf(
+    { txid: relayed.txid, vout: 0 },
+    [{ amount: relayed.amount - 1_000n, script: owner.script }],
+    [],
+  );
+  spend.inputs[0].witness = p2mr.sign(spend, 0, [{ amount: relayed.amount, script: p2mr.script }]);
+  // Valid in consensus: the node takes a block with it (assembled, not submitted).
+  await nodeRpc('generateblock', [BURN_ADDRESS, [bytesToHex(serializeTx(spend))], false]);
+  const response = await relay(spend);
   must(response.status !== 200, `the mempool took it: ${response.text}`);
   must(
     /nonstandard|non-standard|reserved for soft-fork upgrades|script-verify-flag/i.test(response.text),
@@ -504,7 +498,10 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
   const tx = await shot('01-explorer-tx');
   await showing('address', `address/${relayed.address}`, [relayed.address, relayed.txid]);
   const address = await shot('02-explorer-address');
-  const links = await page.locator('#waystone-site-links a').allTextContents();
+  const links = await page.locator('.link-tree a').allTextContents();
+  for (const path of ['/docs/', '/network/', '/node/', '/status']) {
+    must(await page.locator(`.link-tree a[href="${path}"]`).count(), `missing footer link to ${path}`);
+  }
   must(links.length >= 4, `the site's links on the explorer page: ${links}`);
   must(!links.some((l) => /faucet/i.test(l)), 'a faucet link');
   // The block page shortens the block hash; its transaction list shows the relayed txid.
@@ -560,7 +557,7 @@ await check(
 );
 await check('explorer branding: own title, logo and icon; no upstream logo, meta or statistics script', async () => {
   await page.goto(BASE);
-  await page.waitForSelector('img[src="/resources/waystone-logo.svg"]', { timeout: 60_000 });
+  await page.waitForSelector('img[src^="/resources/waystone-logo.svg?v="]', { timeout: 60_000 });
   const html = await page.content();
   must(/<title>[^<]*waystone\.info/i.test(html), 'title');
   must(!/mempool\.space|stats\.mempool|matomo|twitter:site/i.test(html), 'upstream meta or statistics in the page');

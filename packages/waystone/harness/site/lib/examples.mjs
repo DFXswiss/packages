@@ -2,7 +2,7 @@
 // with node as an ES module); `expect` is a regular expression its output must match.
 import { sha256 } from '@noble/hashes/sha2';
 import { encodeSegwitAddress } from './bech32.mjs';
-import { BURN_ADDRESS, HRP } from './network.mjs';
+import { BURN_ADDRESS, HRP, NETWORK_NAME } from './network.mjs';
 
 /** A P2MR (witness v2) address for the docs: a Merkle root nobody knows a leaf of. */
 export const DOCS_ADDRESS = encodeSegwitAddress(HRP, 2, sha256(new TextEncoder().encode('waystone.info docs example')));
@@ -58,7 +58,7 @@ export function examples(siteUrl) {
       lang: 'sh',
       title: 'Network status',
       code: `curl -fsS ${base}status.json`,
-      expect: '"name":"Waystone"',
+      expect: `"name":"${NETWORK_NAME}"`,
     },
     {
       id: 'fetch',

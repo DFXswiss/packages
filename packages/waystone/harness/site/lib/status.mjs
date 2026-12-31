@@ -1,8 +1,10 @@
-// /status.json of waystone.info: the health and tip of the node, electrs, the explorer backend and the producer. Read-only: the node login may call only getblockchaininfo, getnetworkinfo and getmempoolinfo; the other
-// services are asked over their loopback health endpoints.
+// /status.json of waystone.info: the health and tip of the node, electrs, the explorer backend and the producer.
+// Read-only: the node login may call only getblockchaininfo, getblockhash, getnetworkinfo and getmempoolinfo; the other
+// services are asked over their loopback health endpoints. A node of another network is reported as down.
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
-import { CHAIN, MAGIC, NETWORK_NAME, PORTS } from './network.mjs';
+import { CHAIN, GENESIS_HASH, MAGIC, NETWORK_NAME, PORTS, RULES_VERSION } from './network.mjs';
+import { requireNetworkNode } from './node-check.mjs';
 
 async function probe(fn) {
   try {
@@ -22,15 +24,13 @@ export async function collectStatus({ rpc, fetchImpl = fetch, blockIntervalS, no
   const local = (port, path) => `http://127.0.0.1:${port}${path}`;
   const [node, electrs, backend, producer] = await Promise.all([
     probe(async () => {
-      const chain = await rpc('getblockchaininfo');
+      const chain = await requireNetworkNode(rpc);
       const net = await rpc('getnetworkinfo');
       const mempool = await rpc('getmempoolinfo');
-      if (chain.chain !== CHAIN || chain.waystone_experimental !== true) {
-        throw new Error(`unexpected node: chain ${chain.chain}, waystone_experimental ${chain.waystone_experimental}`);
-      }
       return {
         chain: chain.chain,
-        waystoneExperimental: chain.waystone_experimental,
+        rulesVersion: chain.waystone_rules_version,
+        drafts: chain.waystone_drafts,
         height: chain.blocks,
         hash: chain.bestblockhash,
         time: chain.time,
@@ -56,7 +56,16 @@ export async function collectStatus({ rpc, fetchImpl = fetch, blockIntervalS, no
   const services = { node, electrs, backend, producer };
   return {
     ok: Object.values(services).every((service) => service.ok),
-    network: { name: NETWORK_NAME, chain: CHAIN, magic: MAGIC, p2pPort: PORTS.p2p, blockIntervalS, experimental: true },
+    network: {
+      name: NETWORK_NAME,
+      chain: CHAIN,
+      rulesVersion: RULES_VERSION,
+      genesis: GENESIS_HASH,
+      magic: MAGIC,
+      p2pPort: PORTS.p2p,
+      blockIntervalS,
+      experimental: true,
+    },
     tip: node.ok ? { height: node.height, hash: node.hash, time: node.time } : null,
     services,
     checkedAt: new Date(now()).toISOString(),
