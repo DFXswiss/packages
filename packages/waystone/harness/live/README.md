@@ -158,3 +158,6 @@ exclusion. c8 measures every Node process of the run, so the CLI entry points co
 start (the static server ends normally on SIGTERM for that). `run-live.sh` is checked by
 `shellcheck` and by `test/run-live.test.mjs` (opt-in, usage, ports against the contract, node flags against
 the site's `run-site.sh`, for which `run.sh` fetches waystone.info as `up` does); its service commands run only in the harness itself, and the spec only against the running stack.
+`test/run.sh` fetches the pinned waystone.info checkout and installs its dependencies, so it is the one test runner of
+this package that needs the network for its subject (`npx` may load the pinned c8 for any harness runner), while the
+package's comparison tests (`src/__tests__/waystone-info.test.ts`) are offline.
