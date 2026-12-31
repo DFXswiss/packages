@@ -1,0 +1,245 @@
+import { createHash } from 'crypto';
+import { readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
+import {
+  ANNEX_TAG,
+  BITCOIN_HRP,
+  P2MR_MAX_DEPTH,
+  P2MR_WITNESS_VERSION,
+  SHRINCS_C_SOURCE,
+  SHRINCS_STATELESS_SIGNATURE_BYTES,
+  WAYSCRIPT_COMPONENTS,
+  WAYSCRIPT_HASH_TYPES,
+  WAYSCRIPT_KEY_TYPES,
+  WAYSCRIPT_LEAF_VERSION,
+  WAYSCRIPT_MAX_INITIAL_ELEMENT_BYTES,
+  WAYSCRIPT_MAX_PUSH_BYTES,
+  WAYSCRIPT_SHRINCS_CONTEXT,
+  WAYSTONE_REGTEST_HASH_TYPE,
+  WAYSTONE_SPECS,
+  WAYSTONE_TRIPLE_CONTROL_BLOCK_HEX,
+  WAYSTONE_TRIPLE_HASH_TYPE,
+  WAYSTONE_TRIPLE_KEY_TYPE_BYTE,
+  WAYSTONE_TRIPLE_PUBLIC_KEY_BYTES,
+  WAYSTONE_TRIPLE_SCRIPT_BYTES,
+  WAYSTONE_TRIPLE_SIGNATURE_BYTES,
+  bytesToHex,
+  checkP2mrInput,
+  hexToBytes,
+  loadShrincs,
+  p2mrAddress,
+  p2mrScriptPubKey,
+  p2mrTree,
+  parseRawTx,
+  secp521r1Verify,
+  serializeRawTx,
+  taggedHash,
+  waystoneTripleLeafScript,
+  waystoneTripleOutput,
+  wayscriptSigHash,
+  wayscriptSigMsg,
+  wayscriptSignatureCost,
+  type P2mrSpendError,
+  type Shrincs,
+} from '../index';
+import kat from './fixtures/wayscript-kat.json';
+import { FIXTURES, cases, manifest, standard } from './helpers/waystone-info';
+
+/**
+ * waystoneinfo/waystone.info defines the standard; this package follows it. Every value of the definition that the code
+ * holds is compared with the pinned copy here, and every transaction of the network's own scenario is checked.
+ */
+
+const byte = (value: number) => `0x${value.toString(16).padStart(2, '0')}`;
+const definition = standard();
+const signing = (keyType: number) => kat.signing.find((entry) => entry.keyType === keyType);
+
+describe('the copies of waystone.info', () => {
+  it('are the files the manifest names, each with its SHA-256', () => {
+    const { repository, commit, files } = manifest();
+    expect(repository).toBe('waystoneinfo/waystone.info');
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    for (const { copy, sha256 } of files) {
+      const digest = createHash('sha256').update(readFileSync(join(FIXTURES, copy)));
+      expect([copy, digest.digest('hex')]).toEqual([copy, sha256]);
+    }
+    const copied = files.map(({ copy }) => copy);
+    const present = ['waystone.info', 'secp521r1'].flatMap((directory) =>
+      readdirSync(join(FIXTURES, directory)).map((name) => `${directory}/${name}`),
+    );
+    expect(present.sort()).toEqual([...copied, 'waystone.info/manifest.json'].sort());
+  });
+});
+
+describe('the package follows the definition of the standard', () => {
+  it('knows every part of the definition: compared below, or not held by this package', () => {
+    const compared = ['annexPrefix', 'budget', 'components', 'controlBlock', 'drafts', 'hashTypes', 'keyTypes'];
+    compared.push('leafVersion', 'limits', 'node', 'output', 'shrincs', 'signatureMessage', 'walletProfile');
+    // The chain, its blocks and its policy are the node's; the rules version is compared in @dfx.swiss/wallet.
+    const notHeld = ['chain', 'comparedBip', 'definition', 'formatVersion', 'network', 'policy', 'production'];
+    notHeld.push('requiredBips', 'rulesVersion', 'verification', 'verifiedAt');
+    expect(Object.keys(definition).sort()).toEqual([...compared, ...notHeld].sort());
+  });
+
+  it('drafts and SHRINCS sources', () => {
+    const { waystone, wayscript, secp521r1, shrincs } = WAYSTONE_SPECS;
+    const held = Object.entries({ waystone, wayscript, secp521r1_schnorr: secp521r1, shrincs });
+    expect(Object.keys(definition.drafts).sort()).toEqual(held.map(([name]) => name).sort());
+    for (const [name, { repository, commit, path }] of held)
+      expect(definition.drafts[name]).toMatchObject({ repository, commit, file: path });
+    const { shrincsRepository, shrincsCommit } = definition.node;
+    expect(SHRINCS_C_SOURCE).toMatchObject({ repository: shrincsRepository, commit: shrincsCommit });
+  });
+
+  it('output, address and control block', () => {
+    const { output, controlBlock, leafVersion, annexPrefix } = definition;
+    expect(P2MR_WITNESS_VERSION).toBe(output.witnessVersion);
+    expect(BITCOIN_HRP.regtest).toBe(output.hrp);
+    expect(byte(WAYSCRIPT_LEAF_VERSION)).toBe(leafVersion);
+    expect(byte(ANNEX_TAG)).toBe(annexPrefix);
+    expect(P2MR_MAX_DEPTH).toBe(controlBlock.maxPathHashes);
+
+    const leaf = { script: Uint8Array.of(0x51), leafVersion: WAYSCRIPT_LEAF_VERSION };
+    const { merkleRoot, leaves } = p2mrTree([leaf, leaf]);
+    expect(leaves[0].controlBlock).toHaveLength(controlBlock.leafVersionBytes + controlBlock.pathHashBytes);
+    expect(merkleRoot).toHaveLength(output.programBytes);
+    expect(bytesToHex(p2mrScriptPubKey(merkleRoot))).toBe(output.scriptPubKeyPrefix + bytesToHex(merkleRoot));
+    expect(p2mrAddress(merkleRoot, 'regtest').startsWith(output.addressPrefix)).toBe(true);
+  });
+
+  it('components, key types and their costs', () => {
+    expect(
+      WAYSCRIPT_COMPONENTS.map(({ bit, scheme, keyBytes, signatureBytes = null, cost = null }) => ({
+        bit: byte(bit),
+        name: scheme,
+        publicKeyBytes: keyBytes,
+        signatureBytes,
+        cost,
+      })),
+    ).toEqual(definition.components.map((entry) => ({ ...entry, name: entry.name.replace('SHRINCS', 'shrincs') })));
+
+    const stateless = definition.shrincs.statelessSignatureBytes;
+    expect(SHRINCS_STATELESS_SIGNATURE_BYTES).toBe(stateless);
+    expect(WAYSCRIPT_SHRINCS_CONTEXT).toBe(definition.shrincs.context);
+    expect(
+      WAYSCRIPT_KEY_TYPES.map(({ type, name, publicKeyBytes, fixedSignatureBytes, hasShrincs }) => {
+        const signatureBytes = fixedSignatureBytes + (hasShrincs ? stateless : 0) + 1;
+        const cost = wayscriptSignatureCost(type, signatureBytes);
+        return { id: byte(type), name, publicKeyBytes, signatureBytes, cost };
+      }),
+    ).toEqual(
+      definition.keyTypes.map((entry) => ({
+        ...entry,
+        name: entry.name.replace('SHRINCS', 'shrincs').replaceAll(' + ', '+'),
+      })),
+    );
+  });
+
+  it('limits, hash types and budget', () => {
+    expect(WAYSCRIPT_MAX_INITIAL_ELEMENT_BYTES).toBe(definition.limits.initialElementBytes);
+    expect(WAYSCRIPT_MAX_PUSH_BYTES).toBe(definition.limits.scriptPushBytes);
+    expect(WAYSCRIPT_HASH_TYPES.map(byte)).toEqual(definition.hashTypes);
+    // The interpreter starts at the size of the witness and adds nothing; the cases of the group "budget" run it.
+    expect(definition.budget.added).toBe(0);
+    expect(wayscriptSignatureCost(0x04, 1000)).toBe(definition.budget.unknownKeyTypeCost);
+  });
+
+  it('signature message', () => {
+    const { tag, epoch, leafPathTag, combineTag } = definition.signatureMessage;
+    const entry = signing(0x03);
+    const script = hexToBytes(entry.script);
+    const leaf = { script, leafVersion: WAYSCRIPT_LEAF_VERSION };
+    const { merkleRoot, leaves } = p2mrTree([leaf, { ...leaf, script: Uint8Array.of(0x51) }]);
+    const { leafHash, controlBlock } = leaves[0];
+    const tx = parseRawTx(hexToBytes(entry.tx));
+    const prevouts = [{ amount: 100_000n, script: p2mrScriptPubKey(merkleRoot) }];
+    const publicKey = hexToBytes(entry.publicKey);
+    const input = { tx, inputIndex: 0, prevouts, hashType: 0x01, leafHash, controlBlock, publicKey };
+    const message = wayscriptSigMsg(input);
+    expect(byte(message[0])).toBe(epoch);
+    expect(bytesToHex(wayscriptSigHash(input))).toBe(bytesToHex(taggedHash(tag, message)));
+    expect(bytesToHex(message)).toContain(bytesToHex(taggedHash(leafPathTag, leafHash, controlBlock.subarray(1))));
+
+    // The second component signs the first message combined with the first signature.
+    const signature = hexToBytes(entry.signature);
+    const combined = taggedHash(combineTag, hexToBytes(entry.sigHash), signature.subarray(0, 64));
+    expect(secp521r1Verify(signature.slice(64, 195), combined, publicKey.slice(33))).toBe(true);
+  });
+
+  it('the output of a wallet', () => {
+    const profile = definition.walletProfile;
+    const keyType = definition.keyTypes.find(({ id }) => id === profile.keyType);
+    expect(byte(WAYSTONE_TRIPLE_KEY_TYPE_BYTE)).toBe(profile.keyType);
+    expect(WAYSTONE_TRIPLE_PUBLIC_KEY_BYTES).toBe(keyType.publicKeyBytes);
+    // `signatureBytes` counts a stateless SHRINCS signature, the only form this package makes.
+    expect(WAYSTONE_TRIPLE_SIGNATURE_BYTES).toBe(keyType.signatureBytes);
+    expect(profile.shrincsSignatures).toBe('stateless');
+    expect(WAYSTONE_TRIPLE_SCRIPT_BYTES).toBe(profile.scriptBytes);
+    expect(WAYSTONE_TRIPLE_CONTROL_BLOCK_HEX).toBe(profile.controlBlock);
+    expect(byte(WAYSTONE_TRIPLE_HASH_TYPE)).toBe(profile.hashType);
+    expect(byte(WAYSTONE_REGTEST_HASH_TYPE)).toBe(profile.hashType);
+
+    const { publicKey } = signing(WAYSTONE_TRIPLE_KEY_TYPE_BYTE);
+    const script = waystoneTripleLeafScript(hexToBytes(publicKey));
+    expect(bytesToHex(script)).toBe(profile.scriptPrefix + publicKey + profile.scriptSuffix);
+    expect(script).toHaveLength(profile.scriptBytes);
+    // A single leaf: no Merkle path in the control block.
+    expect(profile.leaves).toBe(1);
+    expect(bytesToHex(waystoneTripleOutput(hexToBytes(publicKey)).leaf.controlBlock)).toBe(profile.controlBlock);
+  });
+});
+
+/** The ids of the scenario (`nodeErrors`) for the rules a case of it breaks, by the names of this package. */
+const NODE_ERRORS: Partial<Record<P2mrSpendError, string[]>> = {
+  'fewer-than-two-witness-elements': ['witness_empty', 'program_mismatch'],
+  'invalid-control-block-size': ['control_size'],
+  'witness-program-mismatch': ['program_mismatch'],
+  'bad-opcode': ['bad_opcode'],
+  'stack-size': ['stack_size'],
+  'element-size': ['push_size'],
+  'push-size': ['push_size'],
+  'large-element': ['large_element'],
+  'minimal-if': ['minimalif'],
+  'number-size': ['scriptnum'],
+  'verify-failed': ['checksigverify'],
+  'op-return': ['op_return'],
+  'disabled-multisig': ['checkmultisig'],
+  'clean-stack': ['cleanstack'],
+  'eval-false': ['eval_false'],
+  'empty-public-key': ['pubkey_empty'],
+  'signature-budget': ['budget'],
+  'key-data-size': ['key_data_size'],
+  'invalid-hash-type': ['hash_type'],
+  'signature-size': ['sig_size'],
+  'invalid-signature': ['sig_secp256k1', 'sig_secp521r1', 'sig_shrincs'],
+};
+
+describe("the transactions of the network's own scenario", () => {
+  const scenario = cases();
+  let shrincs: Shrincs;
+  beforeAll(async () => {
+    shrincs = await loadShrincs();
+  });
+
+  it('are of the network and the rules version of the definition, with a name and an expected answer each', () => {
+    expect(scenario).toMatchObject({ network: definition.network, rulesVersion: definition.rulesVersion });
+    const { valid, total } = definition.verification.transactionsRulesOn;
+    expect(scenario.cases).toHaveLength(total);
+    expect(scenario.cases.filter((entry) => entry.expect === 'valid')).toHaveLength(valid);
+  });
+
+  it.each(scenario.cases)('$id: $rule', (entry) => {
+    const tx = parseRawTx(hexToBytes(entry.tx));
+    expect(bytesToHex(serializeRawTx(tx))).toBe(entry.tx);
+    const prevouts = entry.prevouts.map(({ amountSats, scriptPubKey }) => ({
+      amount: BigInt(amountSats),
+      script: hexToBytes(scriptPubKey),
+    }));
+    prevouts.forEach((_, index) => {
+      const check = checkP2mrInput(tx, index, prevouts, shrincs);
+      // An output of another type is no matter of these rules: this package says so, the node lets it pass.
+      const answer = check.valid || check.error === 'not-p2mr-output' ? ['valid'] : NODE_ERRORS[check.error];
+      expect(answer).toContain(index === entry.input ? entry.expect : 'valid');
+    });
+  });
+});

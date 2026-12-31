@@ -1,0 +1,26 @@
+{
+  "repository": "waystoneinfo/waystone.info",
+  "commit": "bec485a630b800072c077d7c2a0867c74d353ba9",
+  "files": [
+    {
+      "source": "harness/sources.json",
+      "copy": "waystone.info/sources.json",
+      "sha256": "ebb8b8359a15107e9a2f396e40e8ccf7ef7bcb1fbf348ab380bf30f50c285f4a"
+    },
+    {
+      "source": "harness/fixtures/wayscript-cases.json",
+      "copy": "waystone.info/wayscript-cases.json",
+      "sha256": "e1b42adddfafc9f7dddb110462dfecd61c58d4103d1f937a799eb9e3a43adb1d"
+    },
+    {
+      "source": "harness/regtest-node/reference/drafts/test-vectors.csv",
+      "copy": "secp521r1/test-vectors.csv",
+      "sha256": "267485e0d764665fefdad9537921c5f97eefc82226266f02aa3417e874b0f2ae"
+    },
+    {
+      "source": "harness/regtest-node/reference/drafts/point-test-vectors.csv",
+      "copy": "secp521r1/point-test-vectors.csv",
+      "sha256": "dbaa44680b2885bdead66eca6523fb558846c9c3dc2f733807a969ba90b227be"
+    }
+  ]
+}

@@ -6,27 +6,16 @@ import { SHRINCS_C_SOURCE, SHRINCS_SPEC, WAYSTONE_SPECS, WAYSTONE_UNSUPPORTED } 
 const VENDOR = join(__dirname, '../../shrincs/vendor/shrincs-c');
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
-describe('pinned sources', () => {
-  it('names a full commit for every draft', () => {
-    for (const spec of Object.values(WAYSTONE_SPECS)) expect(spec.commit).toMatch(/^[0-9a-f]{40}$/);
-  });
-
-  it('follows the same drafts as the copied node, explorer and site', () => {
-    const { drafts, rulesVersion } = JSON.parse(readFileSync(join(__dirname, '../../harness/sources.json'), 'utf8'));
-    expect(rulesVersion).toBe(3);
-    const { waystone, wayscript, secp521r1, shrincs } = WAYSTONE_SPECS;
-    for (const [name, spec] of Object.entries({ waystone, wayscript, secp521r1_schnorr: secp521r1, shrincs }))
-      expect(drafts[name]).toMatchObject({ repository: spec.repository, commit: spec.commit, file: spec.path });
-    expect(Object.keys(drafts)).toHaveLength(4);
-  });
-
-  it('names the same commits in the README and in the links of SHRINCS_SPEC', () => {
+// waystone-info.test.ts compares the commits with the definition of the standard.
+describe('sources', () => {
+  it('links to the definition of the standard in the README, which names no commit of its own', () => {
     const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8');
-    const rows = [...readme.matchAll(/^\|[^|]+\| `([^`]+)@([^`]+)` +\| `([^`]+)` +\|$/gm)].map((row) => row.slice(1));
-    const pinned = Object.values(WAYSTONE_SPECS).map((spec) => [spec.repository, spec.commit, spec.path]);
-    expect(rows.sort()).toEqual(pinned.sort());
+    expect(readme).toContain('https://waystone.info/standard/');
+    expect(readme).not.toMatch(/\b[0-9a-f]{40}\b/);
+  });
+
+  it('names the same commits in the links of SHRINCS_SPEC', () => {
     const { repository, commit } = SHRINCS_C_SOURCE;
-    expect(readme).toContain(`shrincs-c of 21 Fruits at\n\`${commit}\``);
     const bip = WAYSTONE_SPECS.shrincs;
     expect(SHRINCS_SPEC.implementation).toBe(`https://github.com/${repository}/tree/${commit}`);
     expect(SHRINCS_SPEC.reference).toContain(`/${bip.repository}/blob/${bip.commit}/`);

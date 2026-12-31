@@ -1,21 +1,22 @@
 /**
- * The primary sources this package follows, pinned to the exact commits that were read, and what it does not do. Nothing
- * here claims consensus, relay or broadcast support: the drafts are not active on any Bitcoin network, and the coins of
- * the DFX test network, whose patched node enforces them, have no value.
+ * The sources this package implements, and what it does not do. waystoneinfo/waystone.info alone defines the Waystone
+ * standard (https://waystone.info/standard/, for machines `harness/sources.json` of that repository); the commits here
+ * are a copy. `__tests__/fixtures/waystone.info/manifest.json` names the commit of waystone.info they were copied from,
+ * and `__tests__/waystone-info.test.ts` compares them. Nothing here claims consensus, relay or broadcast support: the
+ * drafts are not active on any Bitcoin network, and the coins of the test network have no value.
  */
 
 /**
- * The drafts that define Waystone, each pinned to the exact commit this package implements. They are drafts: none of them
- * is active on any Bitcoin network. `SHA-256` values are those of the files at that commit.
+ * The drafts of the standard at the commits this package implements: a copy of `drafts` in `harness/sources.json` of
+ * waystoneinfo/waystone.info. None of them is active on any Bitcoin network. The SHA-256 values are those of the files
+ * at that commit.
  */
 export const WAYSTONE_SPECS = Object.freeze({
-  /** Leaf version 0xc2: execution, key types, signature message, signature budget, large stack elements. */
   wayscript: Object.freeze({
     repository: 'BitcoinWaystone/bips',
     commit: '411ae09456b249a0410ce0a06d2600cd4137f228',
     path: 'bip-wayscript.md',
   }),
-  /** Pay-to-Merkle-Root: SegWit version 2 outputs, control blocks, leaf versions, annex. */
   waystone: Object.freeze({
     repository: 'BitcoinWaystone/bips',
     commit: 'e656aaba7c9838165a531de302e754f3c4307cac',
@@ -41,10 +42,11 @@ export const WAYSTONE_SPECS = Object.freeze({
 });
 
 /**
- * The SHRINCS implementation, vendored unchanged in `shrincs/vendor/shrincs-c`; a node that runs these rules embeds the
- * same files. Compared with `bip-0363/impl/shrincs.py` at the commit pinned above on 2026-12-30: keys, stateful signatures
- * (structures of depth 1 to 5) and stateless signatures are byte-identical, and both accept and refuse the same
- * signatures, valid and altered, also of unbalanced structures up to depth 255.
+ * The SHRINCS implementation, vendored unchanged in `shrincs/vendor/shrincs-c`: the one the node of waystone.info embeds
+ * (`node.shrincsCommit` in `harness/sources.json`, compared by the same test). Compared with `bip-0363/impl/shrincs.py` at
+ * the commit above on 2026-12-30: keys, stateful signatures (structures of depth 1 to 5) and stateless signatures are
+ * byte-identical, and both accept and refuse the same signatures, valid and altered, also of unbalanced structures up to
+ * depth 255.
  *
  * `shrincs.h` names 64 as the greatest balanced depth (`SHRINCS_BXMSS_MAX_DEPTH` and the comment of
  * `SHRINCS_ERR_STRUCTURE`). That constant is stale and unused: `shrincs.c` enforces the 32 of BIP 363
