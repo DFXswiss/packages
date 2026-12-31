@@ -287,8 +287,24 @@ describe('the beta release', () => {
     expect([published(), distTags(), git('ls-remote', 'origin')]).toEqual([have, tags, refs]);
   });
 
-  it('gives all three the largest bump after a stable release, and never a tag or an npm version again', () => {
-    workspace(shared('2.0.0'));
+  it('releases none of the three after a stable release until one changes, then all with the largest bump', () => {
+    workspace(shared('2.0.0-beta.31'));
+    git('checkout', '--quiet', 'main');
+    expect(stable().code).toBe(0);
+    git('checkout', '--quiet', 'develop');
+    // develop was not ahead: its sync commit is the stable release, whose tags are not on its first parent
+    const synced = { waystone: '0.2.0', 'bip322-multisig': '0.2.2', 'react-components': '1.3.6', ...shared('2.0.0') };
+    expect([versions(), git('diff', '--name-only', 'main', 'develop')]).toEqual([synced, '']);
+    write('README.md', 'a\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'docs: a');
+    git('push', '--quiet', 'origin', 'develop');
+    expect(script('beta').code).toBe(0);
+    expect([versions(), git('log', '-1', '--format=%s')]).toEqual([synced, 'docs: a']);
+    change('bip322-multisig', 'fix(bip322-multisig): a');
+    expect(script('beta').code).toBe(0);
+    expect(versions()).toEqual({ ...synced, 'bip322-multisig': '0.2.3-beta.0' });
+
     // taken: beta.0 on npm by wallet, beta.1 by a tag that only origin has
     writeFileSync(npm, JSON.stringify({ ...published(), [full('wallet')]: ['2.0.0', '2.1.0-beta.0'] }));
     git('tag', `${full('core')}@2.1.0-beta.1`, '-m', 'x');
@@ -318,15 +334,14 @@ describe('the stable release', () => {
     expectReleased('develop', '2.1.0-beta.0');
     const heads = git('rev-parse', 'origin/main', 'origin/develop');
 
-    // the re-run of a dispatch at 2.0.0 after main moved on: its push is rejected, and it publishes nothing
+    // the re-run of the dispatch after main moved on: it versions again in its checkout only, and publishes nothing
     const release200 = git('rev-parse', 'main');
     git('commit', '--quiet', '--allow-empty', '-m', 'newer');
     git('push', '--quiet', 'origin', 'main');
-    git('checkout', '--quiet', '-B', 'main', release200);
+    git('checkout', '--quiet', '-B', 'main', dispatched);
     const state = () => [published(), distTags(), git('ls-remote', 'origin')];
     const before = state();
-    const old = stable();
-    expect([old.code, old.output]).toEqual([1, expect.stringContaining('[rejected]')]);
+    expect(stable().code).toBe(1);
     expect(state()).toEqual(before);
     git('push', '--quiet', '--force', 'origin', `${release200}:main`);
 
