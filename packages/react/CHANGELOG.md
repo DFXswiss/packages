@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.46](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.45...@dfx.swiss/react@2.0.0-beta.46) (2026-12-31)
+
+### Bug Fixes
+
+- **core:** correct the EVM types of the wallet API against wallet-api ([8b5d5ee](https://github.com/DFXswiss/packages/commit/8b5d5ee56f18a508a3f1e604cc76381a2d5a11c2))
+
 # [2.0.0-beta.45](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.44...@dfx.swiss/react@2.0.0-beta.45) (2026-12-31)
 
 **Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
