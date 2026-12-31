@@ -348,7 +348,7 @@ describe('the recovery of an OpenCryptoPay payment', () => {
   });
 
   it('is refused without a class rate of wallet-api, or with one above every rate a payment may ask for', async () => {
-    const rates = (normal?: number) => (async () => ({ rates: { fast: 5, normal, slow: 0.5 } })) as () => Promise<never>;
+    const rates = (normal?: number) => () => Promise.resolve({ rates: { fast: 5, normal, slow: 0.5 } } as never);
     await refused(recovery(ring), MISMATCH, { fees: rates(1000.1) });
     await refused(recovery(ring), { code: 'invalid-fee-rate' }, { fees: rates() });
     const offline = new ApiException(0, 'offline');
