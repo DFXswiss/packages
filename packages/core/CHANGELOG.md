@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.50](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.49...@dfx.swiss/core@2.0.0-beta.50) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** check the payment of an EVM gate before any request ([4f1a6df](https://github.com/DFXswiss/packages/commit/4f1a6df8d5531d96c7f0766353cd3ef26b9175b1))
+
 # [2.0.0-beta.49](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.48...@dfx.swiss/core@2.0.0-beta.49) (2026-12-31)
 
 ### Bug Fixes
