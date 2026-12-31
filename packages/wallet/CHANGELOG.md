@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.52](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.51...@dfx.swiss/wallet@2.0.0-beta.52) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** require a string txid before a confirmation is used ([0915f7c](https://github.com/DFXswiss/packages/commit/0915f7cce73568455535f28b04c665b189105d8c))
+
 # [2.0.0-beta.51](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.50...@dfx.swiss/wallet@2.0.0-beta.51) (2026-12-31)
 
 ### Bug Fixes

@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.52](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.51...@dfx.swiss/core@2.0.0-beta.52) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
 # [2.0.0-beta.51](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.50...@dfx.swiss/core@2.0.0-beta.51) (2026-12-31)
 
 - feat(core)!: type the live Waystone path of rules generation 3 ([7078a42](https://github.com/DFXswiss/packages/commit/7078a42e467afcee3d28b4e7eaf3525016a30a74))
