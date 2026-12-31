@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.54](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.53...@dfx.swiss/react@2.0.0-beta.54) (2026-12-31)
+
+### Features
+
+- **core:** ask whether a login address is known and add it to exactly one account ([9c04f93](https://github.com/DFXswiss/packages/commit/9c04f93e9edc399fe467a18347c86d1416a634b7))
+
 # [2.0.0-beta.53](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.52...@dfx.swiss/react@2.0.0-beta.53) (2026-12-31)
 
 ### Bug Fixes
