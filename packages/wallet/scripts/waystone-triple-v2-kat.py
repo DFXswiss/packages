@@ -142,7 +142,7 @@ for mnemonic in MNEMONICS:
     })
 
 print(json.dumps({
-    "comment": "Known-answer vectors of WAYSTONE_TRIPLE_V2 (DEV shared Waystone keys). Computed independently of the "
+    "comment": "Known-answer vectors of WAYSTONE_TRIPLE_V2 (stable Waystone test keys). Computed independently of the "
                "package by packages/wallet/scripts/waystone-triple-v2-kat.py (Python hashlib/hmac, plain curve "
                "arithmetic, the pinned BIP 363 reference bitcoin/bips@19e39029 for SHRINCS). Test keys of public BIP-39 "
                "test mnemonics only. Never change a secret: a new version of the derivation comes beside this one. "

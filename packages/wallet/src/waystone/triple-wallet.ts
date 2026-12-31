@@ -306,6 +306,9 @@ export class WaystoneTripleWallet {
    * the account it reads first shows that wallet-api follows the same rules (`waystone-node-unavailable` otherwise);
    * again after every unlock is fine. `waystone-live-address-mismatch` when wallet-api answers another address. A
    * refusal keeps wallet-api's error as `cause` (e.g. 409 `WaystoneStableAddressLocked` with its `retryAfter`).
+   *
+   * wallet-api alone decides the mode of its path (`mode` of the account, `isolated` or `shared`). The identity reads it
+   * in no call and refuses none: its keys belong to a test network in both, and every payment gets the same checks.
    */
   async address(): Promise<WaystoneTripleAddress> {
     this.unlocked();
@@ -332,7 +335,10 @@ export class WaystoneTripleWallet {
     return { ...own, welcomeGrant: answer.welcomeGrant ?? null };
   }
 
-  /** wallet-api's account answer, unchanged; `waystone-live-address-mismatch` when it lists another address or type. */
+  /**
+   * wallet-api's account answer, unchanged, also its `mode`; `waystone-live-address-mismatch` when it lists another
+   * address or type.
+   */
   async account(): Promise<WaystoneLiveAccount> {
     this.unlocked();
     const account = await call(() => this.api.waystoneLiveAccount());

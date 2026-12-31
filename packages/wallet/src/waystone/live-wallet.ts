@@ -44,13 +44,14 @@ import { isWaystoneOffered } from './availability';
 
 /**
  * The live Waystone path of the passkey wallet with disposable keys (wallet-api switch `waystoneRegtest`): a P2MR address
- * of key type 0x43 (secp256k1, secp521r1 and SHRINCS) by the published BIP drafts, funded by wallet-api's faucet on its
- * isolated regtest node and spent from the device. The drafts are not active on Bitcoin; the coins have no value.
+ * of the key type `WAYSTONE_TRIPLE_KEY_TYPE` by the standard of https://waystone.info/standard/, funded by wallet-api's
+ * faucet on its isolated regtest node and spent from the device. The rules are drafts, not active on Bitcoin; the coins
+ * have no value.
  *
  * The keys come from the CSPRNG when the object is made, never from the wallet seed; they stay only in this object's
  * memory, are never stored or sent, and `dispose()` zeroes them. The device talks only to wallet-api (`WalletApi`), and
- * only to one whose answers name rules generation 3 (`waystone-node-unavailable` otherwise). Before it signs a prepared
- * payment it checks it as `WaystoneTripleWallet` does; otherwise it signs nothing (`waystone-live-prepare-mismatch`). It
+ * only to one whose answers name `WAYSTONE_RULES_VERSION` (`waystone-node-unavailable` otherwise). Before it signs a
+ * prepared payment it checks it as `WaystoneTripleWallet` does; otherwise it signs nothing (`waystone-live-prepare-mismatch`). It
  * then checks its own witnesses and submits. It needs no key of the wallet, so a password session and a PRF session use
  * it alike.
  */
@@ -79,7 +80,7 @@ export type WaystoneLiveErrorCode =
   | 'waystone-regtest-unavailable'
   /**
    * wallet-api's node does not answer (also when only the account says so at a payment, which signs nothing then), or
-   * wallet-api does not follow rules generation 3: Waystone is not available.
+   * wallet-api does not name `WAYSTONE_RULES_VERSION`: Waystone is not available.
    */
   | 'waystone-node-unavailable'
   | 'waystone-faucet-limited'

@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.60](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.59...@dfx.swiss/wallet@2.0.0-beta.60) (2026-12-31)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
+# [2.0.0-beta.59](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.58...@dfx.swiss/wallet@2.0.0-beta.59) (2026-12-31)
+
+### Features
+
+- **wallet:** open the stable Waystone wallet on Staging and Production ([9f71a60](https://github.com/DFXswiss/packages/commit/9f71a600c3f5adf22a72e3df650942863eb9f300))
+
 # [2.0.0-beta.58](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.57...@dfx.swiss/wallet@2.0.0-beta.58) (2026-12-31)
 
 **Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version

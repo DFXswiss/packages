@@ -24,14 +24,14 @@ import { WAYSTONE_RULES_VERSION } from './live-core';
 
 /**
  * The regtest-only Waystone experiment of the passkey wallet (wallet-api switch `waystoneRegtest`): one P2MR spend by the
- * published BIP drafts with Wayscript key type 0x01 (secp256k1 alone). The wallet's own key is never of that type
- * (`WaystoneTripleWallet`). The drafts are not active on Bitcoin.
+ * standard of https://waystone.info/standard/ with a key of secp256k1 alone. The wallet's own key is never of that type
+ * (`WaystoneTripleWallet`). The rules are drafts, not active on Bitcoin.
  *
  * The device makes a disposable secp256k1 key from the CSPRNG for one run. It is never derived from the wallet seed,
  * never stored and never sent; it is zeroed when the run ends. wallet-api builds the P2MR output of a two-leaf tree over
  * that key and an unsigned spend of a synthetic prevout (never on chain). The device recomputes all of it itself and
  * signs only when wallet-api's answer is byte for byte what it computed (`waystone-prepare-mismatch` otherwise). A
- * wallet-api of another rules generation has no Waystone for it (`waystone-node-unavailable`, no error for the user). It
+ * wallet-api with another `rulesVersion` has no Waystone for it (`waystone-node-unavailable`, no error for the user). It
  * then checks its own witness and one with a tampered signature, and lets wallet-api check both with its own
  * implementation. Nothing is broadcast: there is no route for it. The experiment needs no key of the wallet, so a
  * password session and a PRF session run it alike.
@@ -77,7 +77,7 @@ export interface WaystoneRegtestReport {
 }
 
 const SPENT_LEAF = 0;
-/** The Wayscript key type of the disposable key: secp256k1 alone. */
+/** The key type of the disposable key, a copy of the standard's value for secp256k1 alone. */
 const KEY_TYPE = 0x01;
 
 /** The fields of a prepare answer the device signs on; a malformed answer throws. */
@@ -147,8 +147,8 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
 }
 
 /**
- * A refusal of wallet-api. Under rules generation 3 both requests are always well-formed, so 400 comes from a wallet-api
- * of another generation (an earlier one takes another form of public key): Waystone is not available there.
+ * A refusal of wallet-api. Under `WAYSTONE_RULES_VERSION` both requests are always well-formed, so 400 comes from a
+ * wallet-api with another `rulesVersion` (a lower one takes another form of public key): Waystone is not available there.
  */
 function apiError(error: unknown): WalletError {
   const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
