@@ -242,9 +242,9 @@ export function submitAnswer(answer: WalletBitcoinSubmitResponse): WalletBitcoin
 }
 
 /**
- * The answer to `confirm/begin` of a prepared payment; that of an EVM payment has no `txid`. Only the fields the
- * confirmation uses: any other one (an `expiresAt`, which has no meaning) is not read, so it can neither stop a valid
- * confirmation nor get into it.
+ * The answer to `confirm/begin` of a prepared payment; that of an EVM payment has no `txid`. Only the listed
+ * fields: any other one (an `expiresAt`, which has no meaning) is not read, so it can neither stop a valid confirmation
+ * nor get into it.
  */
 export function confirmBeginAnswer<T extends Omit<WalletTransactionConfirmationBeginResponse, 'txid'>>(answer: T): T {
   return answered(answer, CONFIRM_BEGIN_ANSWER, true);

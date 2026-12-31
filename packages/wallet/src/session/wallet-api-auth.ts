@@ -605,7 +605,8 @@ export class WalletApiAuth {
    * same ceremony and the same refusals as {@link transactionConfirmation}, for a PRF and a password session alike.
    * `payment.signingHash` is the one this device computed from the transaction it checked (`EvmSend` passes it); the
    * challenge must end with `evmConfirmationDigest` of the payment, `confirmation-mismatch` otherwise. The begin's answer
-   * must name the `kind` `passkey`: one without a `kind` is refused like one of another.
+   * must name the `kind` `passkey`: one without a `kind` is refused like one of another. A payment that cannot be read
+   * is `evm-unreadable-input`, one with a field that is no text `evm-invalid-intent`, before anything is sent.
    */
   async evmTransactionConfirmation(
     token: string,

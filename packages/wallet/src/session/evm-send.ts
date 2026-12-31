@@ -20,7 +20,7 @@ import type { EvmAddress } from '../derivation/evm-keys';
 import type { KeyRing } from '../derivation/keyring';
 import type { EvmTransactionSummary } from '../evm/evm-check';
 import type { EvmTransactionConfirmer } from '../evm/evm-confirmation';
-import { checkFields, isObject, parseAmount, readFields, reading } from '../evm/evm-fields';
+import { checkFields, isObject, parseAmount, readFields, reading, readText } from '../evm/evm-fields';
 import { readEvmIntent } from '../evm/evm-intent';
 import { evmAssetId, EvmNetwork, evmNetworksOf } from '../evm/evm-networks';
 import {
@@ -725,11 +725,6 @@ function readKept(given: unknown): EvmKeptPayment {
     amount: readText(amount),
     nonce: readText(nonce),
   };
-}
-
-function readText(value: unknown): string {
-  if (typeof value !== 'string') throw new WalletError('evm-invalid-intent', 'A field that has to be a text is none');
-  return value;
 }
 
 /** An own copy of a confirmation, read before anything is signed: nothing reads the given object after that. */

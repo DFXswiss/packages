@@ -222,8 +222,9 @@ seed, and only as ciphertext (section "Imported seeds").
   a leaf whose every transaction the device built itself and found to stay with the wallet's own key
   ([Renewal rule](#renewal-rule)). `signLeafRefundSpend` is always refused.
   **A send is bound at the user's confirmation, not at its creation:** from `POST send` until `confirm` answered
-  `true` (and the passkey answered, where it is required) the device knows the send but answers only public keys in
-  its job; `prepareTransfer`, `prepareClaim`, `signFrost` and `signMessage` are refused with
+  `true` (and the passkey answered, where it is required) the device knows the send but answers in its job only public
+  keys and the renewal of a leaf, which moves nothing ([Renewal rule](#renewal-rule)); `prepareTransfer`,
+  `prepareClaim`, `signMessage` and every `signFrost` without a renewal context are refused with
   `policy` (reason `unconfirmed-send`), at once and without holding the request back. The same holds while the user
   asked for a current package with `'renew'`, and after a decline the send is unknown again. So a leaf swap with the
   SSP is signed only inside a send the user confirmed with it ("A send that needs a leaf swap" below): a sync
@@ -1077,9 +1078,9 @@ signer was asked for does, whatever became of it. No other job moves leaves away
 - **A timelock renewal the device cannot rebuild.** The SDK renews a leaf whose refund timelock runs low, or which
   came back from a failed Lightning payment (`timelock_manager.rs`), with `signFrost` jobs over new node
   transactions and refunds. The device signs the four kinds of SDK 0.28.3 under the
-  [Renewal rule](#renewal-rule); a renewal without its context, of another kind or shape, or in a send the user has
-  not confirmed is refused, and such a leaf stays unspendable (not lost) until it is renewed. The list is in that
-  section ("What stays refused").
+  [Renewal rule](#renewal-rule); a renewal without its context, of another kind or shape, or in a job that gets none is
+  refused, and such a leaf stays unspendable (not lost) until it is renewed. A send of this device gets its renewals
+  also before the user confirmed it. The list is in that section ("What stays refused").
 - **The refund fee ladder** (`sign_refund_ladder`): `signLeafRefundSpend` is refused; the SDK keeps the anchored
   refund then. The ladder of a renewed direct node transaction stays off as well ([Renewal rule](#renewal-rule)).
 - **An update of the SDK or of the operators that changes a refund by one byte.** The device then computes other
@@ -1224,9 +1225,9 @@ forgotten. Within one request no hash comes twice.
 - A kind the SDK does not take for the timelocks of the leaf, and any kind a later SDK adds.
 - A leaf whose node transaction does not spend output 0 of the parent it names, a parent or node with more than one
   input, a parent of another value than the leaf, and timelocks that are no Spark sequences.
-- A renewal in the job `session`, in a receive, and in a send the user has not confirmed. The SDK renews the leaves
-  it reserves for a payment before the user is asked; when the sync before did not renew them already, that send
-  fails and works after the next sync.
+- A renewal in the job `session`, in a receive, in a send this device does not know (also one the user declined), and
+  in a send the user cancelled before the yes ([Cancel before the yes](#cancel-before-the-yes)). A send that only
+  waits for the user's confirmation gets it (`renew-job` above).
 - A share with an adaptor, with another derivation than the leaf's signing key, or for another verifying key.
 - A hash its signer has signed five times, until the signer is opened anew.
 - **The fee ladder.** With the ladder on, the SDK signs further versions of the renewed direct node transaction
@@ -2866,7 +2867,9 @@ try {
 - **Reading.** `account` answers balances and payments, `payment` the state of one. Both refuse an answer about something
   else. The options, the parameters, the input and the answer of the gate and every answer of wallet-api are read once;
   one whose getter or proxy throws is `evm-unreadable-input`, and after the submit the cause of `submit-unknown`. Of the
-  begin of a confirmation only the fields the device uses are read.
+  begin of a confirmation only the listed fields are read: those of `WalletTransactionConfirmationBeginResponse` of
+  `@dfx.swiss/core`, also the ones the device does not use. A gate that is given a payment whose `network`, `prepareId`
+  or `signingHash` is no text refuses it with `evm-invalid-intent` before it asks wallet-api anything.
 
 Refusals of wallet-api are passed on as the `ApiException` they are (`WalletFamilyDisabled`, `WalletNetworkDisabled`,
 `PaymentUnresolved`, `ChainSyncStale`, …). The device's own are a `WalletError`, with the codes of
