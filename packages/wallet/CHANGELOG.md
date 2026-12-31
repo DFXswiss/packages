@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.48](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.47...@dfx.swiss/wallet@2.0.0-beta.48) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** check the sender of an EVM payment and narrow its confirmation on kind ([e37911a](https://github.com/DFXswiss/packages/commit/e37911a9160d35659df7c70e5d178621225bc1c3))
+- **wallet:** read the fiat values of an EVM payment by their own names ([8447979](https://github.com/DFXswiss/packages/commit/84479790fd2e64c1e0678683fc81b00a9b81ad10))
+
+### Features
+
+- **wallet:** the EVM send flow with device checks and simulated chains ([9135cdc](https://github.com/DFXswiss/packages/commit/9135cdc0c732b28a14391493aa03763d4e4c6c3d))
+
 # [2.0.0-beta.47](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.46...@dfx.swiss/wallet@2.0.0-beta.47) (2026-12-31)
 
 ### Bug Fixes
