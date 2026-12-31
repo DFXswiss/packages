@@ -1698,8 +1698,9 @@ A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`,
 `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
 is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
 build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
-regtest experiment of its own (the Waystone wallets below run on DEV's regtest node and need `regtestEnvs` naming
-`dev`); the network of the wallet-api wallet is never regtest in a hosted environment.
+regtest experiment of its own; the network of the wallet-api wallet is never regtest in a hosted environment. The one
+exception on PRD is no Bitcoin regtest ring: `WaystoneTripleWallet` below, which derives keys of the Waystone test network
+only, has a gate of its own and opens on DEV, STG and PRD where `regtestEnvs` names the environment.
 
 The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
 through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
@@ -1738,8 +1739,8 @@ history and broadcasts through the backend Esplora forward (`walletData/esplora/
 DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
-`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no regtest at
-all.
+`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no Bitcoin
+regtest at all.
 
 ## Waystone test network
 
@@ -1750,7 +1751,9 @@ with SHRINCS (BIP 363, draft). The rules, their vectors and the pinned commits (
 the coins of the test network have no value: never send bitcoin to one of these addresses.
 
 Everything here runs only while wallet-api reports its switch `waystoneRegtest` on (`features.waystoneRegtest` of
-`GET /v1/wallet/config`) and only in an environment that admits regtest; PRD is refused in code whatever the lists say.
+`GET /v1/wallet/config`) and only in an environment the app names in `regtestEnvs`. `WaystoneTripleWallet` opens on DEV,
+STG and PRD; `WaystoneLiveWallet` and `WaystoneRegtestExperiment` follow the regtest rule above and are refused on PRD in
+code whatever the list says.
 
 ### Rules generation
 
@@ -1783,7 +1786,7 @@ guarantee. A key of secp256k1 alone (0x01) is supported by `@dfx.swiss/waystone`
 ### `WaystoneTripleWallet`
 
 `WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
-identity on the shared DEV network: one address per wallet, the same after a lock and unlock, a reload and a recovery.
+identity on the shared test network: one address per wallet, the same after a lock and unlock, a reload and a recovery.
 There is no key-type option (another type given anyway is `waystone-triple-key-type`).
 
 Its three keys come from the ring's BIP-39 seed by the frozen derivation `WAYSTONE_TRIPLE_V2` (`WAYSTONE_TRIPLE_VERSION`,
@@ -1797,8 +1800,8 @@ the public key in another way, so its address changed once. An address of an ear
 chain, and its coins stay there.
 
 `open()` is asynchronous because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`. It refuses
-outside `WAYSTONE_TRIPLE_ENVS` (`dev` only) or where regtest is not allowed (`waystone-triple-unavailable`), while the
-switch is off (`waystone-feature-disabled`), without `api` or `confirmPayment` (`waystone-request-failed`), for a wiped
+outside `WAYSTONE_TRIPLE_ENVS` (`dev`, `stg`, `prd`) or where `regtestEnvs` does not name `env`
+(`waystone-triple-unavailable`), while the switch is off (`waystone-feature-disabled`), without `api` or `confirmPayment` (`waystone-request-failed`), for a wiped
 ring, also one wiped meanwhile (`waystone-triple-locked`), when the module does not instantiate
 (`waystone-triple-shrincs-unavailable`) and when `signal` aborts (`waystone-triple-aborted`); nothing is derived then.
 Every secret exists only during one synchronous call and is wiped right after; the object keeps the public key, the

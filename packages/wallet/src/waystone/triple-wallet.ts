@@ -22,7 +22,7 @@ import {
   type WaystoneTripleSecretKeys,
 } from '@dfx.swiss/waystone';
 import type { ConfirmableBitcoinPayment } from '../session/bitcoin-send';
-import { isRegtestAllowed, isWalletEnv, type WalletEnv } from '../config/environment';
+import { isWalletEnv, type WalletEnv } from '../config/environment';
 import { withWaystoneTripleSecrets, type KeyRing } from '../derivation/keyring';
 import { WAYSTONE_TRIPLE_V2 } from '../derivation/waystone-triple-key';
 import { bytesToHex, wipeBytes } from '../util/bytes';
@@ -42,7 +42,7 @@ import type { WaystoneLiveAccount, WaystoneLiveErrorCode, WaystoneLiveSendReques
 import { isWaystoneOffered } from './availability';
 
 /**
- * The wallet's stable Waystone identity on the shared DEV network, DFX test network v3: one key only, key type 0x43 of
+ * The wallet's stable Waystone identity on the shared test network, DFX test network v3: one key only, key type 0x43 of
  * Wayscript (secp256k1, secp521r1 and SHRINCS, all three required; `@dfx.swiss/waystone`), one P2MR address of a single
  * leaf. There is no other key type, no option for one and no fallback to an earlier one, whatever wallet-api holds for
  * the account. The rules are published BIP drafts, not active on Bitcoin; the coins have no value.
@@ -58,8 +58,9 @@ import { isWaystoneOffered } from './availability';
  *   right after.
  * - The object keeps only the public key, the address, the loaded SHRINCS module and the unlocked `KeyRing` it was
  *   given. When the ring is wiped (lock) or the object disposed, every call fails with `waystone-triple-locked`.
- * - DEV only: any other environment, and one where regtest is not allowed, is refused before anything is derived
- *   (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest` must be on.
+ * - DEV, STG and PRD, each only when the app names it in `regtestEnvs`: any other environment, and one the app does not
+ *   name, is refused before anything is derived (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest`
+ *   must be on. No other regtest path opens on PRD through it.
  * - A wallet-api whose answers do not name rules generation 3 has no Waystone for this wallet: every call fails with
  *   `waystone-node-unavailable`, and nothing is registered, signed or submitted there (`address()` reads the account
  *   first, which changes nothing). A payment fails with the same code while the account names its node as anything but
@@ -78,8 +79,11 @@ import { isWaystoneOffered } from './availability';
 
 /** The version of the key derivation; the app may show it and must not branch on anything but equality. */
 export const WAYSTONE_TRIPLE_VERSION = WAYSTONE_TRIPLE_V2.version;
-/** The environments the identity runs in. A fixed safety rule, no feature switch. */
-export const WAYSTONE_TRIPLE_ENVS: readonly WalletEnv[] = Object.freeze(['dev'] as const);
+/**
+ * The environments the identity runs in, each only when the app names it in `regtestEnvs` as well. A fixed safety rule,
+ * no feature switch, and a rule of this class alone: `isRegtestAllowed` still refuses every other regtest path on PRD.
+ */
+export const WAYSTONE_TRIPLE_ENVS: readonly WalletEnv[] = Object.freeze(['dev', 'stg', 'prd'] as const);
 /** The confirmation target of a payment, as the established payment confirmation names the chain. */
 export const WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN = 'BitcoinRegtest' as const;
 export { WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB, waystoneTripleSignedVsize } from './live-core';
@@ -134,9 +138,9 @@ export interface WaystoneTripleWalletOptions {
   api: WaystoneTripleApi;
   /** The unlocked key ring of the wallet; the identity follows its seed. */
   keys: KeyRing;
-  /** Environment of the app build; only `dev` (`WAYSTONE_TRIPLE_ENVS`). */
+  /** Environment of the app build; one of `WAYSTONE_TRIPLE_ENVS`. */
   env: WalletEnv;
-  /** As for every regtest path; PRD is refused whatever it says. */
+  /** The environments the app opens Waystone in, PRD included; without `env` in it the identity is refused. */
   regtestEnvs?: readonly WalletEnv[];
   /** `GET /v1/wallet/config` as the caller loaded it; the identity runs only while `features.waystoneRegtest` is true. */
   config: WalletConfig | undefined;
@@ -182,12 +186,21 @@ function isSubmitConfirmation(value: unknown): value is WalletSubmitConfirmation
   );
 }
 
+/**
+ * Whether the identity may open in `env`: an environment of `WAYSTONE_TRIPLE_ENVS` the app names itself. Its own check
+ * and not `isRegtestAllowed`, which refuses PRD whatever the app says and stays the gate of every other regtest path
+ * (Bitcoin, Spark, chain clients, the disposable keys of `WaystoneLiveWallet`). This identity derives keys of the test
+ * network only, so opening it on PRD opens no regtest address of a real chain's key.
+ */
+function isTripleAllowed(env: unknown, regtestEnvs: readonly WalletEnv[] | undefined): boolean {
+  return (
+    isWalletEnv(env) && WAYSTONE_TRIPLE_ENVS.includes(env) && Array.isArray(regtestEnvs) && regtestEnvs.includes(env)
+  );
+}
+
 /** Refuses before anything is derived. */
 function checkOptions(options: WaystoneTripleWalletOptions): void {
-  const env = options?.env;
-  if (!isWalletEnv(env) || !WAYSTONE_TRIPLE_ENVS.includes(env) || !isRegtestAllowed(env, options.regtestEnvs)) {
-    throw tripleError('waystone-triple-unavailable');
-  }
+  if (!isTripleAllowed(options?.env, options?.regtestEnvs)) throw tripleError('waystone-triple-unavailable');
   if (!isWaystoneOffered(options.config)) throw tripleError('waystone-feature-disabled');
   // No other key type, not even through an untyped option.
   const keyType = (options as { keyType?: unknown }).keyType;
@@ -219,7 +232,7 @@ function withTripleKeys<T>(
 export class WaystoneTripleWallet {
   readonly version = WAYSTONE_TRIPLE_VERSION;
   readonly keyType: WaystoneTripleKeyType = WAYSTONE_TRIPLE_KEY_TYPE;
-  /** The wallet's regtest P2MR address on the shared DEV network (`bcrt1z...`). */
+  /** The wallet's regtest P2MR address on the shared test network (`bcrt1z...`). */
   readonly ownAddress: string;
   private readonly publicKey: Uint8Array;
   private readonly scriptPubKey: Uint8Array;

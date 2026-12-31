@@ -752,8 +752,9 @@ export type {
   WaystoneLiveUtxo,
   WaystoneLiveWalletOptions,
 } from './waystone/live-wallet';
-// The wallet's stable Waystone identity on the shared DEV network, DFX test network v3: the one key type secp256k1 +
-// secp521r1 + SHRINCS (0x43), no other type and no fallback (DEV only, switch `waystoneRegtest`).
+// The wallet's stable Waystone identity on the shared test network, DFX test network v3: the one key type secp256k1 +
+// secp521r1 + SHRINCS (0x43), no other type and no fallback (DEV, STG and PRD, each where the app names it; switch
+// `waystoneRegtest`).
 export {
   WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_TRIPLE_ENVS,
