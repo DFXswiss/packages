@@ -1764,8 +1764,15 @@ experiments with key types of their own, and their chain has ended. The two wall
 registration and prepare, and read it from every answer of wallet-api (`rulesVersion`). A wallet-api that does not
 answer 3 has no Waystone for them: the call fails with `waystone-node-unavailable`, the same code as for 503
 `WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()` reads the account before
-it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. Entries of an
-earlier generation in `payments`, `faucet.requests` and `welcomeGrant` carry `rulesVersion` 2 and are history.
+it registers, so nothing is registered, signed or submitted at a wallet-api of an earlier generation. The answer of a
+submit is the one exception: the prepare named the generation, and from the submit on only the outcome counts (below).
+`WaystoneRegtestExperiment` reads the generation from the prepare answer in the same way. Entries of an earlier
+generation in `payments`, `faucet.requests` and `welcomeGrant` carry `rulesVersion` 2 and are history.
+
+A submitted payment is never reported as not sent while that is open. An answer with the txid the device signed is a sent
+payment. A code of the live path or any other 4xx is a definite refusal. Everything else, a lost connection, an
+unexplained 5xx or an answer without a txid, is `waystone-live-submit-unknown`: the payment may be queued, so an app says
+that its state is unknown and has the user check `payments` of `account()` before paying again.
 
 Both wallets use one key only, Wayscript key type 0x43: secp256k1, secp521r1 and SHRINCS, all three signatures required.
 The public key has 147 bytes (`43`, then the three keys), the address is P2MR with the single leaf
@@ -1848,6 +1855,7 @@ or an answer without rules generation 3), `waystone-faucet-limited` (429; `cause
 `waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410, also
 404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`), `waystone-live-prepare-used` (409),
 `waystone-live-submit-refused` (400 `WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`),
+`waystone-live-submit-unknown` (the outcome of a submit is open, or it answers another txid),
 `waystone-live-prepare-mismatch`, `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a
 SHRINCS module that does not load).
 
@@ -1867,7 +1875,9 @@ for it. `run()`:
    wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`).
 
 Its errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
-`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch` and `waystone-request-failed`.
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-node-unavailable` (wallet-api follows another rules
+generation: its prepare names no generation 3, or it refuses the form of the key with 400; an app shows "not available"),
+`waystone-prepare-mismatch` and `waystone-request-failed`.
 
 ## Passkey wallet on wallet-api
 

@@ -35,7 +35,9 @@ import {
   checkPrepare,
   destinationScript,
   liveError as coreError,
+  rawTxid,
   signChecked,
+  submitPayment,
   WAYSTONE_RULES_VERSION,
 } from './live-core';
 import { isWaystoneOffered } from './availability';
@@ -87,6 +89,8 @@ export type WaystoneLiveErrorCode =
   | 'waystone-live-prepare-expired'
   | 'waystone-live-prepare-used'
   | 'waystone-live-submit-refused'
+  /** The payment was handed over and its outcome is open: it may be queued. Check the payments before paying again. */
+  | 'waystone-live-submit-unknown'
   | 'waystone-live-prepare-mismatch'
   | 'waystone-live-disposed'
   | 'waystone-request-failed';
@@ -240,6 +244,10 @@ export class WaystoneLiveWallet {
     const own = { address: this.ownAddress, scriptPubKey: this.scriptPubKey, leaf: this.leaf };
     const checked = checkPrepare(own, prepared, account, destinationHex, amountSats);
     const signedTx = signChecked(checked, this.leaf, this.keys, this.shrincs);
-    return call(() => this.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }));
+    const submitted = await submitPayment(() =>
+      this.api.waystoneLiveSubmit({ prepareId: prepared.prepareId, signedTx }),
+    );
+    if (submitted.txid !== rawTxid(checked.tx)) throw liveError('waystone-live-submit-unknown');
+    return submitted;
   }
 }

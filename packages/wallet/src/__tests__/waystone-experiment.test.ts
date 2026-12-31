@@ -175,6 +175,8 @@ describe('WaystoneRegtestExperiment', () => {
   it.each([
     [{ statusCode: 403, code: 'WalletFeatureDisabled' }, 'waystone-feature-disabled'],
     [{ statusCode: 403, code: 'WaystoneRegtestUnavailable' }, 'waystone-regtest-unavailable'],
+    // A wallet-api of an earlier generation refuses the form of the key.
+    [{ statusCode: 400, code: 'WaystonePublicKeyInvalid' }, 'waystone-node-unavailable'],
     [{ statusCode: 429, code: 'WaystoneRateLimited' }, 'waystone-request-failed'],
     [new Error('network'), 'waystone-request-failed'],
     [undefined, 'waystone-request-failed'],
@@ -251,7 +253,6 @@ describe('WaystoneRegtestExperiment', () => {
       'no spend',
       (answer: WalletWaystonePrepare) => ({ ...answer, spend: undefined }) as unknown as WalletWaystonePrepare,
     ],
-    ['no answer', () => undefined as unknown as WalletWaystonePrepare],
   ])('signs nothing when wallet-api answers %s', async (_name, change) => {
     const privateKey = hexToBytes(kat.secretKey);
     const api = mockApi(async () => change(katAnswer()));
@@ -259,6 +260,22 @@ describe('WaystoneRegtestExperiment', () => {
       new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
     );
     expect(error.code).toBe('waystone-prepare-mismatch');
+    expect(api.waystoneRegtestVerify).not.toHaveBeenCalled();
+    expect(privateKey.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it.each([
+    ['no rules generation', { ...katAnswer(), rulesVersion: undefined }],
+    ['generation 2', { ...katAnswer(), rulesVersion: 2 }],
+    ['nothing', undefined as unknown as WalletWaystonePrepare],
+  ])('has no Waystone at a wallet-api that answers %s: nothing is signed', async (_name, answer) => {
+    const privateKey = hexToBytes(kat.secretKey);
+    const api = mockApi(async () => answer);
+    const error = await runError(
+      new WaystoneRegtestExperiment({ api, env: 'dev', regtestEnvs: ['dev'], randomPrivateKey: () => privateKey }),
+    );
+    expect(error.code).toBe('waystone-node-unavailable');
+    expect(error.cause).toBeUndefined();
     expect(api.waystoneRegtestVerify).not.toHaveBeenCalled();
     expect(privateKey.every((byte) => byte === 0)).toBe(true);
   });

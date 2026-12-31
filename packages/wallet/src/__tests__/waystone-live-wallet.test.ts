@@ -23,6 +23,7 @@ import {
   type RawTx,
   type WaystoneTripleSecretKeys,
 } from '@dfx.swiss/waystone';
+import { sha256 } from '@noble/hashes/sha2';
 // Through the package root, as the app imports them: a missing export fails these tests.
 import {
   WAYSTONE_LIVE_MIN_AMOUNT_SATS,
@@ -74,6 +75,10 @@ interface PrepareParts {
   feeSats: number;
 }
 
+/** The txid of a raw transaction (hex): double SHA-256 without the witnesses, reversed. */
+const txidOf = (hex: string) =>
+  bytesToHex(sha256(sha256(serializeRawTx(parseRawTx(hexToBytes(hex)), false))).reverse());
+
 /** The wallet over its own fresh keys and a wallet-api stand-in with real prepares. */
 async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
   const api = {
@@ -81,7 +86,10 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
     waystoneLiveFaucet: jest.fn(async () => queued),
     waystoneLiveAccount: jest.fn(async () => account),
     waystoneLivePrepare: jest.fn(async (_request: WalletWaystoneLivePrepareRequest) => prepared),
-    waystoneLiveSubmit: jest.fn(async (_request: WalletWaystoneLiveSubmitRequest) => submitted),
+    waystoneLiveSubmit: jest.fn(async ({ signedTx }: WalletWaystoneLiveSubmitRequest) => {
+      submitted.txid = txidOf(signedTx);
+      return submitted;
+    }),
   } satisfies WaystoneLiveApi;
   const wallet = await WaystoneLiveWallet.open({ api, env: 'dev', regtestEnvs: ['dev'], config: ON, ...extra });
   const { keys, publicKey } = wallet as unknown as { keys: WaystoneTripleSecretKeys; publicKey: Uint8Array };
@@ -270,6 +278,20 @@ describe('WaystoneLiveWallet', () => {
     });
   });
 
+  it('reports a payment as sent only with its own txid, and an open outcome as open', async () => {
+    const s = await ready();
+    s.api.waystoneLiveSubmit.mockImplementationOnce(async ({ signedTx }) => ({
+      paymentId: 'pay-1',
+      txid: txidOf(signedTx),
+      status: 'queued',
+    }));
+    await expect(s.wallet.send(PAYMENT)).resolves.toMatchObject({ paymentId: 'pay-1' });
+    s.api.waystoneLiveSubmit.mockResolvedValueOnce({ ...s.submitted, txid: 'cc'.repeat(32) });
+    expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-live-submit-unknown');
+    s.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(0, 'Network error: reset'));
+    expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-live-submit-unknown');
+  });
+
   it('submits nothing when its own witness check refuses a signature', async () => {
     const s = await ready();
     const spy = jest.spyOn(waystone, 'checkWaystoneTripleInput').mockReturnValueOnce({
@@ -444,7 +466,7 @@ describe('WaystoneLiveWallet', () => {
     [42, 'waystone-request-failed'],
   ] as [unknown, WaystoneLiveErrorCode][])('maps the wallet-api error %s to %s', async (apiCode, walletCode) => {
     const s = await ready();
-    const refusal = Object.assign(new Error('refused'), { code: apiCode });
+    const refusal = Object.assign(new Error('refused'), { code: apiCode, statusCode: 409 });
     const runs = {
       waystoneLiveAddress: () => s.wallet.address(),
       waystoneLiveFaucet: () => s.wallet.faucet(),

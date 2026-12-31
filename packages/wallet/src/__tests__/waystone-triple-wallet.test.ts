@@ -507,15 +507,23 @@ describe('WaystoneTripleWallet: a wallet-api of another rules generation', () =>
     expect(api.waystoneLiveSubmit).not.toHaveBeenCalled();
   });
 
-  it('is the same code as a node that does not answer, and shows no result of a submit without the generation', async () => {
+  it('is the same code as a node that does not answer', async () => {
     const { wallet, api } = await registeredSetup();
     const refusal = new ApiException(503, 'no node', 'WaystoneNodeUnavailable');
     api.waystoneLivePrepare.mockRejectedValueOnce(refusal);
     const error = await failure(() => wallet.send(sendRequest()));
     expect(error.code).toBe('waystone-node-unavailable');
     expect(error.cause).toBe(refusal);
-    api.waystoneLiveSubmit.mockResolvedValueOnce(undefined as unknown as WalletWaystoneLiveSubmit);
-    expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-node-unavailable');
+  });
+
+  it('reports a payment as sent when the submit answers its txid, whatever generation the answer names', async () => {
+    for (const rulesVersion of [undefined, 2]) {
+      const { wallet, api } = await registeredSetup();
+      const submit = api.waystoneLiveSubmit.getMockImplementation() as typeof api.waystoneLiveSubmit;
+      api.waystoneLiveSubmit.mockImplementationOnce(async (request) => ({ ...(await submit(request)), rulesVersion }));
+      const result = await wallet.send(sendRequest());
+      expect(result).toMatchObject({ paymentId: 'pay-1', status: 'queued', txid: result.confirmedTxid });
+    }
   });
 
   it('registers nothing when the wallet is locked while the account is read', async () => {
@@ -774,9 +782,30 @@ describe('WaystoneTripleWallet: send', () => {
     const witness = await registeredSetup();
     witness.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(400, 'bad', 'WaystoneWitnessInvalid'));
     expect((await failure(() => witness.wallet.send(sendRequest()))).code).toBe('waystone-live-submit-refused');
-    const none = await registeredSetup();
-    none.api.waystoneLiveSubmit.mockRejectedValueOnce(undefined);
-    expect((await failure(() => none.wallet.send(sendRequest()))).code).toBe('waystone-request-failed');
+    const session = await registeredSetup();
+    session.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(401, 'session', 'SessionInvalid'));
+    expect((await failure(() => session.wallet.send(sendRequest()))).code).toBe('waystone-request-failed');
+  });
+
+  it.each([
+    ['a lost connection', new ApiException(0, 'Network error: reset')],
+    ['a 500', new ApiException(500, 'Internal server error')],
+    ['a 502 of a proxy', new ApiException(502, 'Bad gateway')],
+    ['a rejection without a reason', undefined],
+  ])('never reports a payment as not sent after %s', async (_name, cause) => {
+    const { wallet, api } = await registeredSetup();
+    api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
+    const error = await failure(() => wallet.send(sendRequest()));
+    expect(error.code).toBe('waystone-live-submit-unknown');
+    expect(error.cause).toBe(cause);
+  });
+
+  it('never reports a payment as not sent when the answer cannot be read', async () => {
+    for (const answer of [undefined, {}]) {
+      const { wallet, api } = await registeredSetup();
+      api.waystoneLiveSubmit.mockResolvedValueOnce(answer as unknown as WalletWaystoneLiveSubmit);
+      expect((await failure(() => wallet.send(sendRequest()))).code).toBe('waystone-live-submit-unknown');
+    }
   });
 
   it('reports another txid of wallet-api as a mismatch', async () => {

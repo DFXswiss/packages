@@ -20,6 +20,7 @@ import { schnorr } from '@noble/curves/secp256k1';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
 import { bytesToHex, concatBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { WAYSTONE_RULES_VERSION } from './live-core';
 
 /**
  * The regtest-only Waystone experiment of the passkey wallet (wallet-api switch `waystoneRegtest`): one P2MR spend by the
@@ -29,7 +30,8 @@ import { WalletError } from '../util/errors';
  * The device makes a disposable secp256k1 key from the CSPRNG for one run. It is never derived from the wallet seed,
  * never stored and never sent; it is zeroed when the run ends. wallet-api builds the P2MR output of a two-leaf tree over
  * that key and an unsigned spend of a synthetic prevout (never on chain). The device recomputes all of it itself and
- * signs only when wallet-api's answer is byte for byte what it computed (`waystone-prepare-mismatch` otherwise). It
+ * signs only when wallet-api's answer is byte for byte what it computed (`waystone-prepare-mismatch` otherwise). A
+ * wallet-api of another rules generation has no Waystone for it (`waystone-node-unavailable`, no error for the user). It
  * then checks its own witness and one with a tampered signature, and lets wallet-api check both with its own
  * implementation. Nothing is broadcast: there is no route for it. The experiment needs no key of the wallet, so a
  * password session and a PRF session run it alike.
@@ -144,8 +146,13 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
   }
 }
 
+/**
+ * A refusal of wallet-api. Under rules generation 3 both requests are always well-formed, so 400 comes from a wallet-api
+ * of another generation (an earlier one takes another form of public key): Waystone is not available there.
+ */
 function apiError(error: unknown): WalletError {
-  const code = (error as { code?: unknown } | undefined)?.code;
+  const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+  if (statusCode === 400) return new WalletError('waystone-node-unavailable', undefined, { cause: error });
   if (code === 'WalletFeatureDisabled')
     return new WalletError('waystone-feature-disabled', undefined, { cause: error });
   if (code === 'WaystoneRegtestUnavailable') {
@@ -179,6 +186,7 @@ export class WaystoneRegtestExperiment {
       const prepared = await api.waystoneRegtestPrepare({ publicKey: bytesToHex(publicKey) }).catch((error) => {
         throw apiError(error);
       });
+      if (prepared?.rulesVersion !== WAYSTONE_RULES_VERSION) throw new WalletError('waystone-node-unavailable');
       if (!sameAnswer(prepared, expected)) throw new WalletError('waystone-prepare-mismatch');
 
       const leaf = expected.tree.leaves[SPENT_LEAF];

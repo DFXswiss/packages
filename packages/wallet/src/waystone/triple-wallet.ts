@@ -35,6 +35,7 @@ import {
   liveError,
   rawTxid,
   signChecked,
+  submitPayment,
   WAYSTONE_RULES_VERSION,
 } from './live-core';
 import type { WaystoneLiveAccount, WaystoneLiveErrorCode, WaystoneLiveSendRequest } from './live-wallet';
@@ -66,7 +67,9 @@ import { isWaystoneOffered } from './availability';
  *   destination and the own change, own leaf and key type 0x43, SIGHASH_ALL, a fee of at most
  *   max(1000 sats, 2 sat/vB of the exact signed size)); the user confirms the payment the device computed
  *   (`confirmPayment`, a refusal signs nothing); then all three signatures of every input are made, the device checks
- *   every witness by the rules of the drafts and that the txid is unchanged, and submits with the confirmation.
+ *   every witness by the rules of the drafts and that the txid is unchanged, and submits with the confirmation. From
+ *   then on an open outcome is never reported as not sent (`waystone-live-submit-unknown`); an answer with the confirmed
+ *   txid is a sent payment, whatever rules generation it names.
  *
  * It needs no key of the secrets slot: a PRF session and a password session open the same `KeyRing` and use it alike;
  * the gate is the app's confirmation (passkey, or the password of an e-mail account).
@@ -362,7 +365,7 @@ export class WaystoneTripleWallet {
     );
     let submitted: WalletWaystoneLiveSubmit;
     try {
-      submitted = await call(() =>
+      submitted = await submitPayment(() =>
         this.api.waystoneLiveSubmit({
           prepareId: prepared.prepareId,
           signedTx,

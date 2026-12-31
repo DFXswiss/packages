@@ -80,6 +80,25 @@ export async function call<T extends { rulesVersion?: number }>(request: () => P
   return answer;
 }
 
+/**
+ * Submits a signed payment. Once it is on its way to wallet-api, only a definite refusal says that nothing was sent: a
+ * code of the live path or another 4xx. A lost connection, an unexplained 5xx or an answer without a txid leaves open
+ * whether the payment was queued (`waystone-live-submit-unknown`: read the account before paying again). The rules
+ * generation of the answer decides nothing here: the prepare named it, and the caller compares the txid.
+ */
+export async function submitPayment<T extends { txid: string }>(request: () => Promise<T>): Promise<T> {
+  let answer: T;
+  try {
+    answer = await request();
+  } catch (error) {
+    const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+    const refused = Number(statusCode) >= 400 && Number(statusCode) < 500 ? 'waystone-request-failed' : undefined;
+    throw liveError(API_ERRORS.get(code as string) ?? refused ?? 'waystone-live-submit-unknown', error);
+  }
+  if (typeof answer?.txid !== 'string') throw liveError('waystone-live-submit-unknown');
+  return answer;
+}
+
 /** The scriptPubKey of a regtest P2MR address; `waystone-live-destination-invalid` for anything else. */
 export function destinationScript(destination: string): Uint8Array {
   let decoded: ReturnType<typeof decodeP2mrAddress>;
