@@ -110,7 +110,7 @@ describe('Waystone triple spends', () => {
   });
 
   it('refuses what consensus refuses', () => {
-    const { tx, prevouts } = caseNamed('wallet', 'the signatures of the two inputs exchanged');
+    const { tx, prevouts } = caseNamed('wallet', 'input 0 with the signature of input 1');
     expect(checkWaystoneTripleInput(tx, 0, prevouts, shrincs)).toMatchObject({ error: 'invalid-signature' });
   });
 

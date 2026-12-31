@@ -834,9 +834,9 @@ def wallet_cases(c):
         tx.inputs[index].witness[0] = signatures[index]
     for index in (0, 1):
         c.add("wallet", f"input {index} of a payment with change", tx, None, index)
-    for index in (0, 1):
-        tx.inputs[index].witness[0] = signatures[1 - index]
-    c.add("wallet", "the signatures of the two inputs exchanged", tx, "invalid-signature")
+    # Input 1 stays valid: a node names whichever failing input it checks first.
+    tx.inputs[0].witness[0] = signatures[1]
+    c.add("wallet", "input 0 with the signature of input 1", tx, "invalid-signature")
 
 
 GROUPS = (key_type_cases, unknown_key_type_cases, hash_type_cases, hybrid_cases, merkle_path_cases, annex_cases, output_cases,
