@@ -237,6 +237,10 @@ export function openCryptoPaySendApi(api: WalletApi, given: WalletOpenCryptoPayP
  * the payment `payment.bitcoin.txid`, signed by this wallet, with exactly the coins the recovery spends, and `originalFee`
  * the fee it proves. The fee of the recovery is bounded by the rate of `options` (`normal` without one) and, where that is
  * higher, by what replacing the payment costs; `maxFee` of `cancelPayment` caps it further.
+ *
+ * Accepted limit: `payment.bitcoin.txid` is the txid of wallet-api's answer, none this device stored. Which of the
+ * transactions this wallet signed counts as the payment stays wallet-api's word; no coins can leave the wallet this way,
+ * and the fee stays bounded.
  */
 export function openCryptoPayRecoveryApi(
   api: WalletApi,
