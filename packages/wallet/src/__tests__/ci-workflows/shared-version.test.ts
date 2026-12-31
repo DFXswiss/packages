@@ -290,7 +290,7 @@ describe('the beta release', () => {
   it('releases none of the three after a stable release until one changes, then all with the largest bump', () => {
     workspace(shared('2.0.0-beta.31'));
     git('checkout', '--quiet', 'main');
-    expect(stable().code).toBe(0);
+    expect(stable({ PUBLISH_LIMIT: '1' }).code).toBe(1);
     git('checkout', '--quiet', 'develop');
     // develop was not ahead: its sync commit is the stable release, whose tags are not on its first parent
     const synced = { waystone: '0.2.0', 'bip322-multisig': '0.2.2', 'react-components': '1.3.6', ...shared('2.0.0') };
@@ -299,11 +299,24 @@ describe('the beta release', () => {
     git('add', '.');
     git('commit', '--quiet', '-m', 'docs: a');
     git('push', '--quiet', 'origin', 'develop');
-    expect(script('beta').code).toBe(0);
+    // npm has only one of the stable versions: a beta run would publish the others under beta, so it publishes nothing
+    const before = [published(), distTags()];
+    const incomplete = beta();
+    const reason = /npm lacks stable versions.*core@2\.0\.0.*Dispatch Publish packages on main/;
+    expect([incomplete.code, incomplete.output]).toEqual([1, expect.stringMatching(reason)]);
+    expect([published(), distTags()]).toEqual(before);
     expect([versions(), git('log', '-1', '--format=%s')]).toEqual([synced, 'docs: a']);
+    git('checkout', '--quiet', 'main');
+    expect(stable().code).toBe(0);
+    const latest = () => Object.keys(PACKAGES).map((name) => [name, distTags()[full(name)].latest]);
+    expect(Object.fromEntries(latest())).toEqual(synced);
+
+    git('checkout', '--quiet', 'develop');
     change('bip322-multisig', 'fix(bip322-multisig): a');
-    expect(script('beta').code).toBe(0);
+    expect(beta().code).toBe(0);
     expect(versions()).toEqual({ ...synced, 'bip322-multisig': '0.2.3-beta.0' });
+    expect(Object.fromEntries(latest())).toEqual(synced);
+    expect(distTags()[full('bip322-multisig')].beta).toBe('0.2.3-beta.0');
 
     // taken: beta.0 on npm by wallet, beta.1 by a tag that only origin has
     writeFileSync(npm, JSON.stringify({ ...published(), [full('wallet')]: ['2.0.0', '2.1.0-beta.0'] }));
@@ -334,15 +347,22 @@ describe('the stable release', () => {
     expectReleased('develop', '2.1.0-beta.0');
     const heads = git('rev-parse', 'origin/main', 'origin/develop');
 
-    // the re-run of the dispatch after main moved on: it versions again in its checkout only, and publishes nothing
+    // after main moved on an old run publishes nothing: at the release commit its push is rejected, and the re-run of the
+    // dispatch versions again in its checkout and meets the existing tags
     const release200 = git('rev-parse', 'main');
     git('commit', '--quiet', '--allow-empty', '-m', 'newer');
     git('push', '--quiet', 'origin', 'main');
-    git('checkout', '--quiet', '-B', 'main', dispatched);
     const state = () => [published(), distTags(), git('ls-remote', 'origin')];
     const before = state();
-    expect(stable().code).toBe(1);
-    expect(state()).toEqual(before);
+    for (const [start, reason] of [
+      [release200, '[rejected]'],
+      [dispatched, 'already exists'],
+    ]) {
+      git('checkout', '--quiet', '-B', 'main', start);
+      const old = stable();
+      expect([old.code, old.output]).toEqual([1, expect.stringContaining(reason)]);
+      expect(state()).toEqual(before);
+    }
     git('push', '--quiet', '--force', 'origin', `${release200}:main`);
 
     git('checkout', '--quiet', '-B', 'main', dispatched);
@@ -394,7 +414,7 @@ require('fs').writeFileSync(file, JSON.stringify({ ...require(file), version: '9
     // every member is on npm, so a 404 is no answer either
     writeFileSync(npm, JSON.stringify({ ...published(), [full('wallet')]: undefined }));
     const unknown = beta();
-    const reason = `npm did not answer for ${full('wallet')}, so no version is taken: HTTP 404`;
+    const reason = `npm did not answer for ${full('wallet')}, so nothing is released: HTTP 404`;
     expect([unknown.code, unknown.output]).toEqual([1, expect.stringContaining(reason)]);
     expect([pushed(), git('rev-parse', 'HEAD')]).toEqual([before, head]);
   });

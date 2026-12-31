@@ -818,7 +818,13 @@ to an older version:
   GitHub right before the publish. When they differ, the run ends green with a notice, and the run of the newer commit
   publishes what is missing. When there is no such run, dispatch on `develop`. While the versions of core, react and
   wallet differ, the guard fails such a run instead.
-- **Stable:** the push of `main` right before the publish is rejected, and the run fails. Dispatch on `main` instead.
+- **Stable:** the run fails before the publish. When its first attempt already pushed the release, the re-run versions the
+  dispatched commit again and stops at the existing tags; otherwise the push of `main` right before the publish is
+  rejected. Dispatch on `main` instead.
+
+A beta run on `develop` fails and publishes nothing while npm lacks a stable version that `develop` carries, as after a
+stable release whose publish failed: it would publish that version under `beta` instead of `latest`. Dispatch on `main`
+first, then on `develop`.
 
 The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
 and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both

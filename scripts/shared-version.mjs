@@ -5,7 +5,8 @@
 // Usage, in the root of a checkout with its node_modules:
 //   node scripts/shared-version.mjs beta [--no-push|--no-commit]    # next prerelease (--conventional-prerelease)
 //   node scripts/shared-version.mjs stable [--no-push|--no-commit]  # stable versions (--conventional-graduate)
-//   node scripts/shared-version.mjs publish-beta   # npm publish under beta, unless the branch moved on
+//   node scripts/shared-version.mjs publish-beta   # npm publish under beta, unless the branch moved on; exit 1 when npm
+//                                                  # lacks a stable version, which only the stable release may publish
 //   node scripts/shared-version.mjs check   # the guard: exit 1 unless manifests, package-lock.json and tags agree
 //   node scripts/shared-version.mjs group   # the names of GROUP, one per line
 //
@@ -107,7 +108,7 @@ function check({ tagged = false } = {}) {
   return version;
 }
 
-// Every version of a member that npm has or ever had (an unpublished one stays in `time` and cannot be used again).
+// Every version of a package that npm has or ever had (an unpublished one stays in `time` and cannot be used again).
 async function published(name) {
   const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}`;
   for (let attempt = 1; ; attempt++) {
@@ -120,7 +121,7 @@ async function published(name) {
       const { versions = {}, time = {} } = await answer.json();
       return [...Object.keys(versions), ...Object.keys(time)];
     } catch (error) {
-      if (attempt === 3) throw new Error(`npm did not answer for ${name}, so no version is taken: ${error.message}`);
+      if (attempt === 3) throw new Error(`npm did not answer for ${name}, so nothing is released: ${error.message}`);
       await sleep(1000);
     }
   }
@@ -271,10 +272,17 @@ async function version(mode, flag) {
 // The npm publish of a beta run, only while HEAD is the head of its branch on origin, read there right before: npm moves
 // the dist-tag to whatever is published last, so an old run that finds one of its versions missing would take it back.
 // from-package (not from-git) publishes every version of a package.json that npm lacks, also without a tag on HEAD, so a
-// re-run or a dispatch recovers a partly failed publish. The stable release needs no such check: its atomic push of main
-// right before the publish is rejected when main moved on.
-function publishBeta() {
+// re-run or a dispatch recovers a partly failed publish. It would also publish a stable version that the stable release
+// did not bring to npm, under beta, and the next dispatch on main would find nothing to put under latest: so then this
+// run fails. The stable release needs no such checks. When main moved on, an old run fails before the publish: at the
+// existing tags when it versions the dispatched commit again, else at the atomic push of main, which is rejected.
+async function publishBeta() {
   check();
+  const { prerelease } = require('semver');
+  const stable = workspaces().filter(({ manifest }) => !manifest.private && !prerelease(manifest.version));
+  const onNpm = await Promise.all(stable.map(({ manifest }) => published(manifest.name)));
+  const missing = stable.filter(({ manifest }, i) => !onNpm[i].includes(manifest.version));
+
   const branch = git('symbolic-ref', '--short', 'HEAD');
   const head = git('rev-parse', 'HEAD');
   const [tip] = git('ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`).split('\t');
@@ -285,6 +293,13 @@ function publishBeta() {
     );
     return;
   }
+  if (missing.length > 0) {
+    const names = missing.map(({ manifest }) => `${manifest.name}@${manifest.version}`).join(', ');
+    throw new Error(
+      `npm lacks stable versions, so this run publishes nothing: ${names}. Dispatch Publish packages on main, which ` +
+        `publishes them under latest, then on ${branch}.`,
+    );
+  }
   execFileSync('npx', ['lerna', 'publish', 'from-package', '--yes', '--dist-tag', 'beta'], { stdio: 'inherit' });
 }
 
@@ -292,7 +307,7 @@ const [mode, flag, ...rest] = process.argv.slice(2);
 try {
   if (mode === 'group' && flag === undefined) console.log(GROUP.join('\n'));
   else if (mode === 'check' && flag === undefined) console.log(`${GROUP.join(', ')}: ${check()}`);
-  else if (mode === 'publish-beta' && flag === undefined) publishBeta();
+  else if (mode === 'publish-beta' && flag === undefined) await publishBeta();
   else if (Object.hasOwn(MODES, mode ?? '') && [undefined, '--no-push', '--no-commit'].includes(flag) && !rest.length) {
     await version(mode, flag);
   } else {
