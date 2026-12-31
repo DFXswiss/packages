@@ -1,7 +1,7 @@
 # waystone.info SNAPSHOT (EXPERIMENTAL, static, offline)
 
 A frozen, self-contained copy of the blocks and transactions of one run of the experimental Waystone regtest chain, as
-the local explorer of [`../explorer`](../explorer/README.md) showed them. The chain's node enforced the
+the local explorer of [waystoneinfo/waystone.info](https://github.com/waystoneinfo/waystone.info/blob/develop/harness/explorer/README.md) showed them. The chain's node enforced the
 published Waystone BIP drafts (a patched regtest node; not active on Bitcoin, synthetic keys, coins without value).
 
 No capture is committed now: the one of rules generation 1 showed a chain that has ended, with key types the drafts do not
@@ -28,7 +28,8 @@ script is not described. Search by txid, block hash or height.
 
 ## Capture
 
-With waystone.info running (`../site/run-site.sh up`, or `../live/run-live.sh up` and `test`):
+With waystone.info running (`harness/site/run-site.sh up` in a checkout of that repository, or `../live/run-live.sh up`
+and `test`):
 
 ```bash
 node packages/waystone/harness/explorer-snapshot/capture.mjs --evidence ~/waystone-live-evidence/live.json

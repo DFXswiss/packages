@@ -10,7 +10,7 @@ export const PORTS = Object.freeze({
   syncHealth: 3101,
   backendStub: 3104, // front-api's own local backend stub (scripts/local-backend.js)
   postgres: 55432,
-  explorer: 4080, // waystone.info (../explorer)
+  explorer: 4080, // waystone.info
   node: 18443, // the patched node of the explorer, -waystoneexperimental=1
   vanillaNode: 18543, // the same binary with -waystoneexperimental=0 (negative case "not a patched node")
 });

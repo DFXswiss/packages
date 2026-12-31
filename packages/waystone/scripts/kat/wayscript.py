@@ -16,8 +16,8 @@ run the C implementation, so the two are independent.
 
 `regtest` writes the synthetic spend of the wallet's regtest experiment for one test key of type 0x01.
 
-`judge` runs the interpreter of waystoneinfo/waystone.info (REFERENCE is harness/regtest-node/reference, the unchanged
-copy of it in this package) over every case of a finished file and compares the verdicts.
+`judge` runs the interpreter of waystoneinfo/waystone.info (REFERENCE is harness/regtest-node/reference of a checkout of
+that repository) over every case of a finished file and compares the verdicts.
 
 The keys are public and hold nothing. NOT FOR PRODUCTION: slow and not constant time.
 """

@@ -2,9 +2,9 @@
 # agent-resources: cpus=2
 #
 # EXPERIMENTAL, LOCALHOST ONLY: the live end-to-end harness of the Waystone regtest experiment (README.md). It runs the
-# whole path on one disposable machine: the patched regtest node and waystone.info (../explorer), Postgres, wallet-api
-# and its sync service, front-api and the app, every one at the same branch, every listener on 127.0.0.1,
-# and drives it with Playwright in Chromium (waystone-live.spec.ts).
+# whole path on one disposable machine: the patched regtest node and the site of waystoneinfo/waystone.info at the
+# commit this package pins (waystone-info.sh), Postgres, wallet-api and its sync service, front-api and the app, these at
+# the same branch, every listener on 127.0.0.1, and drives it with Playwright in Chromium (waystone-live.spec.ts).
 #
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up      # build and start everything
 #   WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh test    # the spec; evidence and a summary
@@ -29,11 +29,13 @@ EVIDENCE="${WAYSTONE_EVIDENCE_DIR:-${HOME}/waystone-live-evidence}"
 BRANCH="${WAYSTONE_LIVE_BRANCH:-develop}"
 EXPLORER_STATE="${WAYSTONE_EXPLORER_DIR:-/var/lib/waystone-explorer}"
 SITE_STATE="${WAYSTONE_SITE_DIR:-/var/lib/waystone-site}"
-SITE_SCRIPT="${PACKAGE}/harness/site/run-site.sh"
 EXPLORER_USER=waystone-explorer
 RUN="${STATE}/run"
 LOGS="${STATE}/logs"
 SRC="${STATE}/src"
+# The checkout of waystoneinfo/waystone.info, the repository of the network's own code (waystone_info).
+WAYSTONE_INFO="${SRC}/waystone.info"
+SITE_SCRIPT="${WAYSTONE_INFO}/harness/site/run-site.sh"
 # Per machine architecture (work VMs are x86_64 or arm64):
 # - postgres:16, the image manifest of the architecture as Docker Hub served it on 2026-12-18 (registry API, manifest
 #   list of tag 16);
@@ -73,7 +75,7 @@ EXPLORER_PORT=4080
 NODE_PORT=18443
 VANILLA_PORT=18543
 
-# The node of the site (../site/run-site.sh start_node, which ../explorer/run-explorer.sh runs), with exactly its flags:
+# The node of the site (start_node of its run-site.sh), with exactly its flags:
 # P2P only on 127.0.0.1:18444 for compatible local nodes, no outbound peer (test/run-live.test.mjs compares them).
 NODE_FLAGS=(-regtest -waystoneexperimental=1 -txindex=1 -listen=1 -bind=127.0.0.1:18444 -listenonion=0 -discover=0
   -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1)
@@ -274,6 +276,13 @@ fetch_source() {
   log "${repo}: $(cat "${RUN}/${name}.commit")"
 }
 
+# The network's own code at the pinned commit, or a copy of WAYSTONE_INFO_DIR (a local checkout).
+waystone_info() {
+  create_state
+  mkdir -p "${RUN}" "${SRC}"
+  bounded 900 "waystone.info checkout" bash "${HERE}/waystone-info.sh" "${WAYSTONE_INFO}" "${RUN}/waystone.info.commit"
+}
+
 build_packages() {
   log "packages: build core, react, wallet, waystone and pack them (npm pack, nothing is published)"
   git -C "${REPO}" rev-parse HEAD >"${RUN}/packages.commit" 2>/dev/null || echo "local checkout ${REPO}" >"${RUN}/packages.commit"
@@ -288,8 +297,8 @@ build_packages() {
   ls "${STATE}/packs"
 }
 
-# The site (../site/run-site.sh, harness/site/README.md "Interface for the live harness"): explorer, node and its
-# services. The site's `up` is idempotent. Its block producer stays off during the live tests (every block halves the
+# The site (run-site.sh, harness/site/README.md of waystone.info, "Interface for the live harness"): explorer, node and
+# its services. The site's `up` is idempotent. Its block producer stays off during the live tests (every block halves the
 # regtest subsidy sooner) unless WAYSTONE_BLOCK_INTERVAL_S says otherwise. The wallet-api sync reads the site's own
 # login for it (`walletsync`, owned by the user the sync runs as, root here), named by the site's node-target, never the
 # node's cookie.
@@ -306,17 +315,17 @@ NODE_BUILD_LIMIT_S=7200
 
 # The login of wallet-api and its sync service at a node the harness starts itself (the services-only node, the vanilla
 # node): the same as the site's `walletsync` login, an rpcauth user limited by rpcwhitelist to exactly wallet-api's
-# allow-list (../site/lib/network.mjs RPC_WHITELIST.walletsync), its password in a cookie-form file (0600, root, the user
+# allow-list (the site's lib/network.mjs, RPC_WHITELIST.walletsync), its password in a cookie-form file (0600, root, the user
 # the sync runs as) and only its hash in the node's bitcoin.conf. The node's own cookie (full rights) keeps its rights
 # (rpcwhitelistdefault=0) for the harness's node controls and is never given to wallet-api or the sync.
 # walletsync_login <data directory> <login file>; before the node starts.
 walletsync_login() {
   local datadir="$1" file="$2" methods rpcauth
-  methods="$(cd "${PACKAGE}/harness/site" &&
+  methods="$(cd "${WAYSTONE_INFO}/harness/site" &&
     node --input-type=module -e "console.log((await import('./lib/network.mjs')).RPC_WHITELIST.walletsync.join(','))")"
   [[ "${methods}" =~ ^[a-z,]+$ ]] || die "no walletsync allow-list of the site (${methods})"
   install -d -m 0700 "$(dirname "${file}")"
-  rpcauth="$(cd "${PACKAGE}/harness/site" && node bin/site.mjs rpcauth walletsync "${file}" cookie)"
+  rpcauth="$(cd "${WAYSTONE_INFO}/harness/site" && node bin/site.mjs rpcauth walletsync "${file}" cookie)"
   [[ "${rpcauth}" =~ ^walletsync:[0-9a-f]+\$[0-9a-f]{64}$ ]] || die "no walletsync login"
   chmod 0600 "${file}"
   mkdir -p "${datadir}"
@@ -380,7 +389,7 @@ site_smoke() {
 
 # `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
 # (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
-# the node controls and ../site/run-site.sh down work on it unchanged. The site only touches a state directory that holds
+# the node controls and the site's down work on it unchanged. The site only touches a state directory that holds
 # its marker file, so this one gets the marker when it is created, and one without the marker is refused here as well.
 SITE_MARKER=.created-by-run-site
 bare_node_up() {
@@ -393,7 +402,7 @@ bare_node_up() {
     log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
     [[ -s "${login}" ]] || die "the running node has no walletsync login of this harness (${login}); run down first"
   else
-    WAYSTONE_HARNESS=1 bounded "${NODE_BUILD_LIMIT_S}" "node build" bash "${PACKAGE}/harness/regtest-node/run.sh" build
+    WAYSTONE_HARNESS=1 bounded "${NODE_BUILD_LIMIT_S}" "node build" bash "${WAYSTONE_INFO}/harness/regtest-node/run.sh" build
     id "${EXPLORER_USER}" >/dev/null 2>&1 ||
       useradd --system --home-dir "${EXPLORER_STATE}" --shell /usr/sbin/nologin "${EXPLORER_USER}"
     command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null
@@ -554,7 +563,7 @@ commits_json() {
   # shellcheck disable=SC2016 # JavaScript, not shell: the ${...} belong to its template string.
   node -e '
     const fs = require("fs"); const out = {};
-    for (const name of ["packages", "wallet-api", "front-api", "app"]) {
+    for (const name of ["packages", "waystone.info", "wallet-api", "front-api", "app"]) {
       try { out[name] = fs.readFileSync(`${process.argv[1]}/${name}.commit`, "utf8").trim(); } catch {}
     }
     console.log(JSON.stringify(out));' "${RUN}"
@@ -576,6 +585,7 @@ up() {
   secrets
   echo "${mode}" >"${RUN}/mode"
   build_packages
+  waystone_info
   if [[ "${mode}" == "full" ]]; then explorer_up; else bare_node_up; fi
   fetch_source wallet-api DFXswiss/wallet-api "${WAYSTONE_WALLET_API_DIR:-}"
   database_up
@@ -770,6 +780,8 @@ down() {
   vanilla_stop
   docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
   if [[ -d "${EXPLORER_STATE}" ]]; then
+    # Without the checkout (its state directory is gone) the site is fetched again: only its own script removes it.
+    [[ -f "${SITE_SCRIPT}" ]] || waystone_info
     site bash "${SITE_SCRIPT}" down
   fi
   rm -rf "${STATE}"

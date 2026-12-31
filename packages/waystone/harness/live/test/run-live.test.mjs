@@ -1,6 +1,6 @@
 // node:test of run-live.sh where it needs no machine: the opt-in, the usage, its ports against lib/contract.mjs, its
-// node flags against the site's (../site/run-site.sh, which ../explorer/run-explorer.sh runs), and shellcheck. The commands that build and start services run only
-// in the harness itself (README.md, "Tests").
+// node flags against the site's, and shellcheck. The site is the checkout of waystoneinfo/waystone.info in WAYSTONE_INFO
+// (run.sh makes it). The commands that build and start services run only in the harness itself (README.md, "Tests").
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,10 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { PORTS } from '../lib/contract.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../run-live.sh', import.meta.url));
-const EXPLORER = fileURLToPath(new URL('../../explorer/run-explorer.sh', import.meta.url));
-const SITE = fileURLToPath(new URL('../../site/run-site.sh', import.meta.url));
+const CHECKOUT_SCRIPT = fileURLToPath(new URL('../waystone-info.sh', import.meta.url));
+const WAYSTONE_INFO = process.env.WAYSTONE_INFO;
+assert.ok(WAYSTONE_INFO, 'WAYSTONE_INFO names no checkout of waystone.info: run test/run.sh');
+const EXPLORER = join(WAYSTONE_INFO, 'harness/explorer/run-explorer.sh');
+const SITE = join(WAYSTONE_INFO, 'harness/site/run-site.sh');
 const source = readFileSync(SCRIPT, 'utf8');
-// Every program of this repository's harness; ../site, ../explorer and ../regtest-node are copies with their own tests.
+// Every program of this repository's harness; the network's own code has its tests in waystone.info.
 const SCRIPTS = ['..', '../lib', '../../explorer-snapshot'].flatMap((directory) => {
   const path = fileURLToPath(new URL(directory, import.meta.url));
   const names = readdirSync(path).filter((name) => /\.(sh|mjs|cjs|ts)$/.test(name));
@@ -71,8 +74,8 @@ test('the ports of the script are the ports of the contract', () => {
 const flagsOf = (text) => text.replace(/\\\n/g, ' ').match(/-[a-z]+(=[^\s)"]+)?/g) ?? [];
 
 test('the patched node restarts with exactly the flags of the site, the vanilla node without the rules or P2P', () => {
-  // run-live.sh starts and stops the site itself (../site/run-site.sh), whose start_node starts the node.
-  assert.match(source, /^SITE_SCRIPT="\$\{PACKAGE\}\/harness\/site\/run-site\.sh"$/m);
+  // run-live.sh starts and stops the site itself (its run-site.sh), whose start_node starts the node.
+  assert.match(source, /^SITE_SCRIPT="\$\{WAYSTONE_INFO\}\/harness\/site\/run-site\.sh"$/m);
   assert.doesNotMatch(source, /run-explorer\.sh" (up|down)/);
   assert.match(readFileSync(EXPLORER, 'utf8'), /site\/run-site\.sh/);
   const site = readFileSync(SITE, 'utf8');
@@ -103,7 +106,7 @@ test('the patched node restarts with exactly the flags of the site, the vanilla 
 });
 
 test('no node gets a setting the patch refuses: a path outside its data directory or other rules of regtest', () => {
-  // ../regtest-node/README.md, "Data directory": the node writes only to its own directory, on the command line and in
+  // harness/regtest-node/README.md of waystone.info, "Data directory": the node writes only to its own directory, on the command line and in
   // the bitcoin.conf that walletsync_login writes before the first start.
   const refused = ['blocksdir', 'settings', 'debuglogfile', 'pid', 'rpccookiefile', 'walletdir', 'includeconf'];
   // Other rules, or script checks skipped below an assumed valid block.
@@ -140,7 +143,7 @@ test('nothing of the harness is put into the network directory of a node, which 
   const datadir = join(base, 'node');
   const env = {
     PATH: process.env.PATH,
-    PACKAGE: fileURLToPath(new URL('../../..', import.meta.url)),
+    WAYSTONE_INFO,
     EXPLORER_USER: userInfo().username,
   };
   try {
@@ -233,6 +236,18 @@ test('wallet-api and the sync get only the walletsync login, never a node cookie
   assert.match(/^check\(\) \{[\s\S]*?^\}/m.exec(source)[0], /sync_login_check/);
 });
 
+test('the network code comes from the pinned commit of waystone.info, before the site or the node is built', () => {
+  const up = /^up\(\) \{[\s\S]*?^\}/m.exec(source)[0];
+  assert.ok(up.indexOf('  waystone_info\n') > 0);
+  assert.ok(up.indexOf('  waystone_info\n') < up.indexOf('explorer_up'));
+  assert.match(source, /\[\[ -f "\$\{SITE_SCRIPT\}" \]\] \|\| waystone_info\n {4}site bash "\$\{SITE_SCRIPT\}" down/);
+  // Nothing of the harness reads a copy of that code in this repository.
+  assert.doesNotMatch(source, /\$\{(PACKAGE|HERE)\}\/(harness|\.\.)\/(site|explorer|regtest-node|fixtures)/);
+  const fetch = readFileSync(CHECKOUT_SCRIPT, 'utf8');
+  assert.match(fetch, /fixtures\/waystone\.info\/manifest\.json"$/m);
+  assert.match(fetch, /fetch -q --depth 1 https:\/\/github\.com\/waystoneinfo\/waystone\.info\.git "\$\{commit\}"/);
+});
+
 test('the long build steps have limits that cover a cold build on 2 cores', () => {
   assert.match(source, /^SITE_UP_LIMIT_S=10800$/m);
   assert.match(source, /^NODE_BUILD_LIMIT_S=7200$/m);
@@ -250,6 +265,6 @@ test('every published port of Docker and every listener in the script names 127.
 
 const shellcheck = spawnSync('shellcheck', ['--version']);
 test('shellcheck is clean', { skip: shellcheck.error ? 'shellcheck is not installed' : false }, () => {
-  const result = spawnSync('shellcheck', ['-x', SCRIPT], { encoding: 'utf8' });
+  const result = spawnSync('shellcheck', ['-x', SCRIPT, CHECKOUT_SCRIPT], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stdout);
 });
