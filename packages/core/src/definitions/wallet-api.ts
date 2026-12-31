@@ -227,7 +227,7 @@ export const WalletApiUrl = {
   // The regtest-only Waystone/P2MR experiment (`waystoneRegtest`): no broadcast, synthetic keys and prevouts only.
   waystoneRegtestPrepare: 'wallet/waystone/regtest/prepare',
   waystoneRegtestVerify: 'wallet/waystone/regtest/verify',
-  // The live Waystone path (`waystoneRegtest`): coins of the DFX test network, which have no value.
+  // The live Waystone path (`waystoneRegtest`): coins of a test network, which have no value.
   waystoneLiveAddress: 'wallet/waystone/regtest/live/address',
   waystoneLiveFaucet: 'wallet/waystone/regtest/live/faucet',
   waystoneLiveAccount: 'wallet/waystone/regtest/live/account',
@@ -1088,15 +1088,15 @@ export function walletSettingsBody(update: WalletSettingsUpdate): Partial<Wallet
 // --- Waystone regtest experiment (switch `waystoneRegtest`) -----------------------------------------------------
 
 /**
- * `POST /wallet/waystone/regtest/prepare` (bearer): the whole Wayscript public key (lower-case hex, key type byte
- * first; 66 characters for secp256k1, `01` and the x-only key) of a disposable key the device made for this one run. It
- * is never derived from the wallet seed. 400 `WaystonePublicKeyInvalid`.
+ * `POST /wallet/waystone/regtest/prepare` (bearer): the whole public key (lower-case hex) of a disposable key the device
+ * made for this one run, in the form of the Waystone standard (https://waystone.info/standard/). It is never derived from
+ * the wallet seed. 400 `WaystonePublicKeyInvalid`.
  */
 export interface WalletWaystonePrepareRequest {
   publicKey: string;
 }
 
-/** One leaf of the P2MR script tree: leaf version 194 (0xc2, Wayscript), all hex. */
+/** One leaf of the script tree; the script, its hash and its control block in hex. */
 export interface WalletWaystoneLeaf {
   leafVersion: number;
   script: string;
@@ -1123,7 +1123,7 @@ export interface WalletWaystoneUnsupported {
  * `BitcoinRegtest`; 429 `WaystoneRateLimited` (with `Retry-After`); never cached.
  */
 export interface WalletWaystonePrepare {
-  /** 3 for the published BIP drafts; absent from a wallet-api of an earlier rules generation. */
+  /** As on the live path (`WalletWaystoneKeyType` says how a client reads it); absent from an older wallet-api. */
   rulesVersion?: number;
   network: 'regtest';
   blockchain: 'BitcoinRegtest';
@@ -1166,18 +1166,20 @@ export interface WalletWaystoneVerify {
 // --- Live Waystone regtest path (switch `waystoneRegtest`) -------------------------------------------------------
 
 /**
- * Every answer of this path carries `rulesVersion`: 3 for the published Waystone BIP drafts ("DFX test network v3"). A
- * wallet-api of an earlier generation sends none, and a client that signs by the drafts must treat Waystone as not
- * available then. The drafts are not active on Bitcoin, and the coins of the test network have no value.
+ * The Waystone standard is defined by waystone.info alone: https://waystone.info/standard/. Its rules are drafts, not
+ * active on Bitcoin, and the coins of the test network have no value.
  *
- * The key types: `secp256k1+secp521r1+shrincs` (Wayscript key type 0x43) is the only one a registration takes. The other
- * two belong to earlier generations and only name history.
+ * Every answer of this path carries `rulesVersion`, a field of wallet-api: the requests below name the one a client works
+ * with. An older wallet-api sends none, and a client must treat Waystone as not available where the answer names another
+ * one or none.
+ *
+ * The key types: `secp256k1+secp521r1+shrincs` is the only one a registration takes. The other two only name history.
  */
 export type WalletWaystoneKeyType = 'secp521r1' | 'secp256k1+secp521r1' | 'secp256k1+secp521r1+shrincs';
 
 /**
  * `POST /wallet/waystone/regtest/live/address` (bearer): registers the device's P2MR address for the account.
- * `publicKey` is the whole Wayscript public key, 147 bytes in lower-case hex that begin with `43`. wallet-api recomputes
+ * `publicKey` is the whole public key of the standard in lower-case hex. wallet-api recomputes
  * the address from it and answers 400 `WaystoneAddressMismatch` when it differs, 400 `WaystoneKeyTypeRetired` for a key
  * type of an earlier generation and 503 `WaystoneNodeUnavailable` for another `rulesVersion`.
  */
@@ -1348,7 +1350,7 @@ export interface WalletWaystoneLiveInput {
 
 /**
  * Answer of `POST /wallet/waystone/regtest/live/prepare`: the unsigned transaction (hex), one prevout per input, the leaf
- * each input reveals, hash type 1 (SIGHASH_ALL), `keyVersion` (the key type byte of the public key, 0x43), the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
+ * each input reveals, the hash type, `keyVersion` (the key type byte of the public key), the fee and the change back to the address. The UTXOs stay locked until `expiresAt` (ISO 8601).
  */
 export interface WalletWaystoneLivePrepare {
   rulesVersion?: number;

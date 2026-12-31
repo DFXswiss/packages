@@ -42,10 +42,11 @@ import type { WaystoneLiveAccount, WaystoneLiveErrorCode, WaystoneLiveSendReques
 import { isWaystoneOffered } from './availability';
 
 /**
- * The wallet's stable Waystone identity on the shared test network, DFX test network v3: one key only, key type 0x43 of
- * Wayscript (secp256k1, secp521r1 and SHRINCS, all three required; `@dfx.swiss/waystone`), one P2MR address of a single
- * leaf. There is no other key type, no option for one and no fallback to an earlier one, whatever wallet-api holds for
- * the account. The rules are published BIP drafts, not active on Bitcoin; the coins have no value.
+ * The wallet's stable Waystone identity on the shared test network. The standard is defined by waystone.info alone
+ * (https://waystone.info/standard/); `@dfx.swiss/waystone` applies it. The wallet uses one key only, the type that needs
+ * the signatures of secp256k1, secp521r1 and SHRINCS (`WAYSTONE_TRIPLE_KEY_TYPE`), and one address of a single leaf.
+ * There is no other key type, no option for one and no fallback to an earlier one, whatever wallet-api holds for the
+ * account. The rules are drafts, not active on Bitcoin; the coins have no value.
  *
  * - The keys come from the unlocked wallet's seed (`WAYSTONE_TRIPLE_V2`, three independent HKDF outputs), so the address
  *   is the same after a lock and unlock, a reload and a recovery of the same wallet. No key of a real chain is used.
@@ -61,12 +62,12 @@ import { isWaystoneOffered } from './availability';
  * - DEV, STG and PRD, each only when the app names it in `regtestEnvs`: any other environment, and one the app does not
  *   name, is refused before anything is derived (`waystone-triple-unavailable`); wallet-api's switch `waystoneRegtest`
  *   must be on. No other regtest path opens on PRD through it.
- * - A wallet-api whose answers do not name rules generation 3 has no Waystone for this wallet: every call fails with
+ * - A wallet-api whose answers do not name `WAYSTONE_RULES_VERSION` has no Waystone for this wallet: every call fails with
  *   `waystone-node-unavailable`, and nothing is registered, signed or submitted there (`address()` reads the account
  *   first, which changes nothing). A payment fails with the same code while the account names its node as anything but
  *   `ok`, before the user is asked.
  * - A payment: wallet-api prepares it; the device checks it (only own listed coins, at most 8 inputs, exactly the
- *   destination and the own change, own leaf and key type 0x43, SIGHASH_ALL, a fee of at most
+ *   destination and the own change, own leaf, key type and hash type, a fee of at most
  *   max(1000 sats, 2 sat/vB of the exact signed size)); the user confirms the payment the device computed
  *   (`confirmPayment`, a refusal signs nothing); then all three signatures of every input are made, the device checks
  *   every witness by the rules of the drafts and that the txid is unchanged, and submits with the confirmation. From
@@ -301,7 +302,7 @@ export class WaystoneTripleWallet {
   }
 
   /**
-   * Registers the stable address (key type, the 147-byte public key, address; `stableAddress: true`) at wallet-api, once
+   * Registers the stable address (key type, public key, address; `stableAddress: true`) at wallet-api, once
    * the account it reads first shows that wallet-api follows the same rules (`waystone-node-unavailable` otherwise);
    * again after every unlock is fine. `waystone-live-address-mismatch` when wallet-api answers another address. A
    * refusal keeps wallet-api's error as `cause` (e.g. 409 `WaystoneStableAddressLocked` with its `retryAfter`).

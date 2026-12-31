@@ -8,8 +8,9 @@ packages to npm:
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
 - `@dfx.swiss/wallet`
-- `@dfx.swiss/waystone` (the Waystone BIP drafts: P2MR, Wayscript, secp521r1 Schnorr signatures and SHRINCS; depends on
-  no other package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
+- `@dfx.swiss/waystone` (follows the Waystone standard, which waystone.info alone defines:
+  <https://waystone.info/standard/>; no package here defines a rule, version or chain parameter of its own; depends on no
+  other package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
   depends on it)
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
