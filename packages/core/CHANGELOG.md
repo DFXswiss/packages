@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.51](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.50...@dfx.swiss/core@2.0.0-beta.51) (2026-12-31)
+
+- feat(core)!: type the live Waystone path of rules generation 3 ([7078a42](https://github.com/DFXswiss/packages/commit/7078a42e467afcee3d28b4e7eaf3525016a30a74))
+
+### BREAKING CHANGES
+
+- WalletWaystoneLiveAddressRequest and WalletWaystoneLivePrepareRequest require rulesVersion 3, and
+  sources of WalletWaystonePrepare names the drafts instead of BIP 360.
+
 # [2.0.0-beta.50](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.49...@dfx.swiss/core@2.0.0-beta.50) (2026-12-31)
 
 ### Bug Fixes

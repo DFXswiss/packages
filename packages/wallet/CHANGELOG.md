@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.51](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.50...@dfx.swiss/wallet@2.0.0-beta.51) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** never report a submitted Waystone payment as not sent ([96242c1](https://github.com/DFXswiss/packages/commit/96242c1cdb7ce340d45e9c1ea7384c416e643493))
+- **waystone:** fit the live harness and the documents to the copied harness ([1996b75](https://github.com/DFXswiss/packages/commit/1996b757ec550222eb0d07c82c731ad7367f83b7))
+
+- feat(wallet)!: keep the Waystone key as the Wayscript triple key 0x43 ([68758e0](https://github.com/DFXswiss/packages/commit/68758e0957fb95e32608a265945aa8b36fe0fbcc))
+
+### BREAKING CHANGES
+
+- the Waystone address of an existing wallet changes once,
+  because the public key is encoded as the drafts say; the derived secrets stay
+  the same. WaystoneSharedWallet, runWaystoneOfflineDemo and
+  WAYSTONE_LIVE_MAX_FEE_SATS are removed, WaystoneLiveWallet is opened with the
+  asynchronous open().
+
 # [2.0.0-beta.50](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.49...@dfx.swiss/wallet@2.0.0-beta.50) (2026-12-31)
 
 ### Bug Fixes
