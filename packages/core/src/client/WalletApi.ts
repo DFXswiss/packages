@@ -413,10 +413,16 @@ export class WalletApi {
    * `PrepareAlreadySubmitted`, `PaymentUnresolved`; 410 `PrepareExpired` with `reason`; for a cancellation or a speed-up
    * also the codes their submit answers; 429 `SubmitRateLimited`. An older wallet-api has no such route: a 404 that is no
    * refusal (`walletApiRefusal`), which says nothing about the payment. `BitcoinSend` and `MultisigSend` of
-   * `@dfx.swiss/wallet` ask by themselves.
+   * `@dfx.swiss/wallet` ask by themselves. `signal` ends the request; one that reached wallet-api still counts there.
    */
-  async bitcoinCheckPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
-    return this.sessionCall({ url: WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId), method: 'POST' }, token);
+  async bitcoinCheckPrepare(
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId);
+    return this.sessionCall({ url, method: 'POST', ...(signal ? { signal } : {}) }, token);
   }
 
   /**

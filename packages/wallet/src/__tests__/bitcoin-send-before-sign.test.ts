@@ -154,7 +154,9 @@ describe('BitcoinSend checks the transaction again between the passkey confirmat
       await context.run(flow);
       const gated = gate === 'none' ? [] : ['gate'];
       expect(context.order).toEqual(['review', ...gated, 'check', 'wallet-api', 'sign']);
-      expect(bitcoinCheckPrepare.mock.calls).toEqual([['BitcoinRegtest', PREPARE_ID, 'session']]);
+      expect(bitcoinCheckPrepare.mock.calls).toEqual([
+        ['BitcoinRegtest', PREPARE_ID, 'session', expect.any(AbortSignal)],
+      ]);
 
       // After a long review a newer version of the payment, or another device, ended this one.
       const ended = new ApiException(410, 'x', 'PrepareExpired', undefined, false, undefined, 'It ended.');
