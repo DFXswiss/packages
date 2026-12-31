@@ -6,6 +6,7 @@ import { spawnSync } from 'child_process';
 import {
   appendFileSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -36,13 +37,17 @@ const full = (name: string) => `@dfx.swiss/${name}`;
 const shared = (version: string) => ({ core: version, react: version, wallet: version });
 
 // npm: a file of name -> versions, 404 for another name, and one of name -> unpublished versions, which only `time` has;
-// no answer without these files; no wait of a second before a retry
-const FAKE_FETCH = `import { readFileSync } from 'node:fs';
+// no answer without these files; no wait of a second before a retry. ON_FETCH: a command to run at the first request
+const FAKE_FETCH = `import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+let onFetch = process.env.ON_FETCH;
 const read = (file, name) => JSON.parse(readFileSync(file, 'utf8'))[name];
 const keys = (versions, value) => Object.fromEntries(versions.map((version) => [version, value]));
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 1000 ? 0 : ms, ...args);
 globalThis.fetch = async (url) => {
+  if (onFetch) execSync(onFetch);
+  onFetch = undefined;
   const name = decodeURIComponent(url.replace(/^https:\\/\\/registry\\.npmjs\\.org\\//, ''));
   const versions = read(process.env.FAKE_NPM, name);
   if (!versions) return new Response('{}', { status: 404 });
@@ -333,12 +338,18 @@ describe('the beta release', () => {
       expect([published(), distTags()]).toEqual([have, tags]);
     }
     writeFileSync(npm, JSON.stringify(complete));
-    // npm does not answer: the head of develop fails, a run that develop overtook ends with its notice
+    // npm does not answer: the head of develop fails, a run that develop overtakes during the lookup ends with its notice,
+    // and one overtaken before does not ask npm at all
     const silent = { FAKE_NPM: join(dir, 'none') };
     expect(publishBeta(silent)).toMatchObject({ code: 1, output: expect.stringContaining('npm did not answer for') });
-    git('reset', '--quiet', '--hard', 'HEAD~1');
     const notice = expect.stringContaining('::notice::develop moved on from');
-    expect(publishBeta(silent)).toMatchObject({ code: 0, output: notice });
+    const move = 'git push --quiet --force origin HEAD~1:develop';
+    expect(publishBeta({ ...silent, ON_FETCH: move })).toMatchObject({ code: 0, output: notice });
+    git('push', '--quiet', '--force', 'origin', 'HEAD:develop');
+    git('reset', '--quiet', '--hard', 'HEAD~1');
+    const asked = join(dir, 'asked');
+    expect(publishBeta({ ...silent, ON_FETCH: `touch '${asked}'` })).toMatchObject({ code: 0, output: notice });
+    expect(existsSync(asked)).toBe(false);
     git('reset', '--quiet', '--hard', 'origin/develop');
 
     change('bip322-multisig', 'fix(bip322-multisig): a');
@@ -403,15 +414,30 @@ describe('the stable release', () => {
     }
   });
 
-  it('keeps one version on develop when its betas are above the new stable version', () => {
-    workspace(shared('2.0.1-beta.0'));
+  it('keeps one version on develop when its betas are above the new stable version, and an old run pushes nothing', () => {
+    const others = { waystone: '0.2.0', 'bip322-multisig': '0.2.2', 'react-components': '1.3.6' };
+    workspace({ ...others, ...shared('2.0.1-beta.0') });
+    const dispatched = git('rev-parse', 'main');
     change('core', 'feat(core): a');
-    release({ ...OTHERS, ...shared('2.1.0-beta.0') });
+    release({ ...others, ...shared('2.1.0-beta.0') });
     git('push', '--quiet', '--follow-tags', 'origin', 'develop');
     git('checkout', '--quiet', 'main');
     expect(stable().code).toBe(0);
     expectReleased('main', '2.0.1');
     expectReleased('develop', '2.1.0-beta.1');
+    expect(versions('main')).toEqual({ ...others, ...shared('2.0.1') });
+
+    // main moved on, and the dispatched commit is versioned again: only the three were prereleases and they skip the taken
+    // 2.0.1, so no tag collides, and the push of main is rejected
+    git('commit', '--quiet', '--allow-empty', '-m', 'newer');
+    git('push', '--quiet', 'origin', 'main');
+    const state = () => [published(), distTags(), git('ls-remote', 'origin')];
+    const before = state();
+    git('checkout', '--quiet', '-B', 'main', dispatched);
+    const old = stable();
+    expect([old.code, old.output]).toEqual([1, expect.stringMatching(/\[rejected\] +main -> main/)]);
+    expect(versions('main')).toEqual({ ...others, ...shared('2.0.2') });
+    expect(state()).toEqual(before);
   });
 });
 

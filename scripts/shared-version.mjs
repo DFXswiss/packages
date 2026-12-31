@@ -168,8 +168,8 @@ function resume() {
 // commit (undefined) Lerna decides.
 function lastReleased() {
   const { valid } = require('semver');
-  // annotated tags only, as Lerna, and only those named <package name>@<version>: another one marks no release, and the
-  // changes before it would be left out
+  // annotated tags only, as Lerna, and only those named <name>@<version>: another one marks no release, and the changes
+  // before it would be left out
   const released = new Set(
     lines(git('for-each-ref', '--format=%(refname:strip=2) %(*tree)', 'refs/tags'))
       .map((line) => line.split(' '))
@@ -290,10 +290,23 @@ async function version(mode, flag) {
 // is rejected; else always at that push.
 async function publishBeta() {
   check();
+  const branch = git('symbolic-ref', '--short', 'HEAD');
+  const head = git('rev-parse', 'HEAD');
+  const overtaken = () => {
+    const [tip] = git('ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`).split('\t');
+    if (tip === head) return false;
+    console.log(
+      `::notice::${branch} moved on from ${head} to ${tip}, so this run publishes nothing: the run of the newer commit ` +
+        `publishes what is missing. If there is none, dispatch Publish packages on ${branch}.`,
+    );
+    return true;
+  };
+  if (overtaken()) return; // without the wait for npm
+
   const { prerelease } = require('semver');
   const stable = workspaces().filter(({ manifest }) => !manifest.private && !prerelease(manifest.version));
   let missing = [];
-  let failure; // thrown only after the comparison below: a run that the branch overtook needs no answer of npm
+  let failure; // thrown only after the second comparison: a run overtaken during the lookup needs no answer of npm
   try {
     const onNpm = await Promise.all(stable.map(({ manifest }) => published(manifest.name, { unknownIsEmpty: true })));
     missing = stable.filter(({ manifest }, i) => !onNpm[i].offered.includes(manifest.version));
@@ -301,16 +314,7 @@ async function publishBeta() {
     failure = error;
   }
 
-  const branch = git('symbolic-ref', '--short', 'HEAD');
-  const head = git('rev-parse', 'HEAD');
-  const [tip] = git('ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`).split('\t');
-  if (tip !== head) {
-    console.log(
-      `::notice::${branch} moved on from ${head} to ${tip}, so this run publishes nothing: the run of the newer commit ` +
-        `publishes what is missing. If there is none, dispatch Publish packages on ${branch}.`,
-    );
-    return;
-  }
+  if (overtaken()) return;
   if (failure) throw failure;
   if (missing.length > 0) {
     const names = missing.map(({ manifest }) => `${manifest.name}@${manifest.version}`).join(', ');
