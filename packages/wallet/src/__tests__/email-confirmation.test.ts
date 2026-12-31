@@ -260,6 +260,17 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
     await expect(gate(PAYMENT)).resolves.toEqual(expected);
   });
 
+  it('does not read a field of the begin it does not use, also one whose getter throws', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, api } = await gateOver({ kind: 'password', keyParameters });
+    const get = () => {
+      throw new TypeError('secret');
+    };
+    const answer = Object.defineProperty(await api.bitcoinConfirmBegin(), 'expiresAt', { get, enumerable: true });
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(answer);
+    await expect(gate(PAYMENT)).resolves.toMatchObject({ challengeId: 'c' });
+  });
+
   it('reads the payment once, and shows its three fields alone', async () => {
     const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
     const { gate, askPassword } = await gateOver({ keyParameters });

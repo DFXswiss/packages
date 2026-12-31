@@ -166,8 +166,9 @@ export function checkEvmPayment(
     throw new WalletError('evm-wrong-signing-hash', 'The signing hash of the answer is not that of its transaction');
   }
   if (replaced) checkRaised(replaced, transaction);
+  // The review shows it and the app keeps it: frozen as a whole, and its token is an object of its own.
   const payment = Object.freeze({
-    asset: action.asset,
+    asset: action.asset === 'native' ? action.asset : Object.freeze({ ...action.asset }),
     recipient: action.recipient,
     amount: action.amount.toString(),
     nonce: summary.nonce.toString(),

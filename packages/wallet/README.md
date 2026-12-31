@@ -231,10 +231,11 @@ seed, and only as ciphertext (section "Imported seeds").
   does one that asks for a swap in a send whose confirmation named none.
   Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. The complete list of what the identity
   key signs, and the table of every method the device answers, are in
-  [What the device signs](#what-the-device-signs). `signMessage` signs one message only: the
-  claim message the device built itself, once, in the job the claim was prepared in; every other message, and so
-  every DFX login text, is refused. The rule with the format of the message is its own section,
-  [Claim signature rule](#claim-signature-rule). It always
+  [What the device signs](#what-the-device-signs). `signMessage` signs two messages only: the
+  claim message the device built itself, once, in the job the claim was prepared in, and in the job `address` the
+  register message of the wallet's own Lightning address ("Lightning address" below); every other message, and so
+  every DFX login text, is refused. The rule with the format of the claim message is its own section,
+  [Claim signature rule](#claim-signature-rule). The device always
   refuses the static-deposit methods (`getStaticDepositPublicKey`,
   `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
   watchtower recovery, the token methods and `signSparkInvoice` (a signature of the identity key over 32 bytes of the
@@ -294,21 +295,12 @@ seed, and only as ciphertext (section "Imported seeds").
   `claim-answer-too-large` until a later sync claims (`sparkStateSizeError(state)`). The types are
   `WalletSparkSendSizeErrorCode` and `WalletSparkStateSizeErrorCode`. Paying the same amount again as it is does not
   help in either case; a smaller amount may.
-  `signAuthenticationChallenge` only for job `session`, `prepareClaim` only for `claim`, `prepareLightningReceive`
-  (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
-  `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
-  `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
-  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. `signMessage` is signed only in the job
-  `address`, for the Lightning address below; it refuses every other message. It always refuses the static-deposit
-  methods (`getStaticDepositPublicKey`, `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds:
-  they would reveal the deposit secret), watchtower recovery and token methods, and every call of the Breez signer
-  (its allow-list of derivation paths is empty and never contains `m`, the identity key). On every call that signs
-  bytes the caller chooses with the identity key (`signMessage`, `signAuthenticationChallenge` and the `userStatement`
-  of `prepareStaticDepositClaim`, `startStaticDepositRefund` and `startWatchtowerExitRecovery`) it refuses, under every
-  job, bytes with the title of wallet-api's Spark identity proof and a DFX login text, and on all of them but
+- **Bytes the caller chooses:** on every call that signs given bytes with the identity key (`signMessage`,
+  `signAuthenticationChallenge` and the `userStatement` of `prepareStaticDepositClaim`, `startStaticDepositRefund` and
+  `startWatchtowerExitRecovery`) the device refuses, under every job, a DFX login text, and on all of them but
   `signMessage` every message form of the LNURL server (`isLnurlServerMessage`: bytes that start with `breez-lnurl:`,
-  and the forms from before `v2`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`. A refusal
-  never signs.
+  and the forms from before `v2`). This comes before the rule of the method itself
+  ([What the device signs](#what-the-device-signs)).
 - **Lightning address (wallet-api `docs/lightning-address.md`):** the wallet's own address `<name>@<domain>`. The
   domain is pinned per environment in the client (`LIGHTNING_ADDRESS_DOMAINS`, chosen by the `env` option of
   `SparkDeviceSession`); an environment without one signs no register message and shows no address. The name is the
@@ -1291,7 +1283,7 @@ through. What the forged claim yields then goes to the pinned operators only, en
 
 ### What the device signs
 
-**The identity key** signs exactly four things, and nothing else:
+**The identity key** signs exactly five things, and nothing else:
 
 | #   | What                                                                    | Where                                                                                            | Rule                                                                                                       |
 | --- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -1299,6 +1291,7 @@ through. What the forged claim yields then goes to the pinned operators only, en
 | b   | a validated login challenge of an operator or the SSP, of this identity | sign request `signAuthenticationChallenge`, job `session`                                        | [Login challenge rule](#login-challenge-rule)                                                              |
 | c   | the device's own identity proof                                         | the device's foreground flow (`signSparkIdentityProof`), never a sign request                    | "Identity proof" above                                                                                     |
 | d   | the signatures inside the transfer packages it built                    | inside `prepareTransfer`: the SDK's signer signs the package it builds (`transferUserSignature`) | only inside a confirmed send: its package, or the leaf swap with the pinned SSP the user confirmed with it |
+| e   | the register message of the wallet's own Lightning address              | sign request `signMessage`, job `address`                                                        | "Lightning address" above                                                                                  |
 
 In (d) the signed bytes are built by the SDK's signer itself (`prepare_transfer`,
 `crates/spark/src/signer/spark_signer_adapter.rs` of SDK 0.28.3): per leaf the leaf id, the transfer id and the
@@ -1329,7 +1322,7 @@ yet, only the two public-key methods and the renewal of a leaf (`signFrost` with
 | `getIdentityPublicKey`        | all                              | no argument                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
 | `getPublicKeyForLeaf`         | all                              | one leaf id                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
 | `signAuthenticationChallenge` | `session`                        | the bytes are a login challenge in its one encoding, issued to this session's identity key, with a timestamp within 300 s of the device clock; no identity-proof title                                                                                                                                                                                                                                                                                                                                               | who issued the challenge                                                     |
-| `signMessage`                 | `claim`, `send`                  | the bytes equal the open claim the device built itself, in the job it was prepared in, once                                                                                                                                                                                                                                                                                                                                                                                                                          | whether the transfer exists                                                  |
+| `signMessage`                 | `claim`, `send`, `address`       | the bytes equal the open claim the device built itself, in the job it was prepared in, once; in `address` the register message of the own Lightning address                                                                                                                                                                                                                                                                                                                                                          | whether the transfer exists                                                  |
 | `prepareClaim`                | `claim`, `send`                  | the shape of the request; exactly the pinned operators and threshold; no leaf the device knows the wallet to hold ([Held leaf rule](#held-leaf-rule)); a sign context for exactly its leaves, from which the device builds refunds to the wallet's own keys                                                                                                                                                                                                                                                          | the transfer id, leaves held before this `connect`, that the leaves exist    |
 | `prepareTransfer`             | `send`                           | the receiver is the pinned SSP of the session's network; exactly the pinned operators and threshold; a confirmation of the user that named a swap, and one swap per confirmation; a sign context for exactly its leaves; leaves worth exactly the confirmed swap value, a minimal set of at most `SPARK_SWAP_MAX_SATS` ([FROST rule](#frost-rule))                                                                                                                                                                   | that the SSP returns the value                                               |
 | `prepareLightningReceive`     | `receive` (BOLT11, started here) | exactly the pinned operators and threshold; at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) calls of the signer per receive                                                                                                                                                                                                                                                                                                                                                                                             | nothing is signed; a preimage is split                                       |
@@ -2293,26 +2286,15 @@ The ceremony is the same for a PRF session and a password session: it asks no pa
 own here: its client confirms after the review with
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
 where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
-checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirmation: while wallet-api's
-`transactionPasskeyConfirmation` is on, wallet-api refuses every Spark send, `POST spark/send` and
-`POST spark/send/:id/signature` answer 403 `TransactionConfirmationRequired` and store nothing, so `send()` throws that
-refusal (wallet-api README, "Transaction confirmation"). When the feature is switched on after the send was prepared,
-`send()` has already signed the transfer on this device when the signature route answers 403: the signed transfer is
-only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
-publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
+checks like a Bitcoin submit. A Spark or Lightning send is confirmed the same way through the `confirmTransaction` of
+`SparkDeviceSession`, before the device signs
+([Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send)).
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
 `src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
-`address`), and
-runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
-`prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
-started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
-`receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
-wallet-api answers `pending`, and it signs only the register message of the device's own Lightning address.
-Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
-for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
-jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
-that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
-the send and stores nothing), not by being exempt.
+`address`), and asks for no confirmation of their own. None of them pays anyone without the user's confirmation: in the
+job of a send the user has not confirmed yet the device answers only public keys and the renewal of a leaf, which stays
+with the wallet's own key, and `signFrost` signs only hashes the device computed itself. Every method with its jobs and
+checks is in [What the device signs](#what-the-device-signs).
 `LoginAutoSigner` signs the DFX login text only and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
@@ -2804,7 +2786,9 @@ if (destination.kind === 'erc681') {
 
 `EvmSend` pays, speeds up and cancels through wallet-api (`docs/evm-foundation.md` of DFXswiss/wallet-api). One call
 runs every step in a fixed order: prepare, the device's own check, the review, the confirmation, the signature, the
-submit. The app cannot leave one out.
+submit. The check and the review always run. The confirmation does not: an app that passes no `confirmTransaction` skips
+it, and so does a gate that answers `undefined`. The payment is then signed and submitted without a confirmation, and
+wallet-api refuses it while its `transactionPasskeyConfirmation` is on.
 
 ```typescript
 import { isWalletFeatureEnabled } from '@dfx.swiss/core';
@@ -2868,7 +2852,8 @@ try {
   the example. `evmTransactionConfirmation` itself never answers `undefined`: when the feature is switched off after the
   gate read it as on, it is `confirmation-unavailable` and nothing is signed.
 - **Submit.** A lost answer is repeated with the same bytes and the same confirmation until the prepared payment expires
-  or the attempts are used up. `submit-refused`: nothing was sent. `submit-unknown`: it may have been sent. Then
+  or the attempts are used up; a `submitBackoffMs` or `now` that throws ends the attempts, and its error is not passed
+  on. `submit-refused`: nothing was sent. `submit-unknown`: it may have been sent. Then
   `error.signed` (JSON-safe) can be stored and submitted again, also after a reload, or `outcome` asked.
 - **No second payment after `submit-unknown`.** This is the duty of the app: `EvmSend` keeps no record of a payment and
   does not stop a new `send` for the same purpose, which has a nonce of its own and can pay a second time. The app
@@ -2876,10 +2861,12 @@ try {
   and it sends again only when that says that nothing was sent. After 409 `PaymentNotSubmitted` of `outcome` it calls
   `release` first, so that a submit still on its way finds no prepared payment any more.
 - **Release.** A payment that ends before its submit is released at wallet-api. `release` does so for one an app has
-  lost, and `end()` ends every call that has not started its submit, for the lock of the wallet and the sign-out.
+  lost, and `end()` ends every call that has not started its submit, also one whose parameters are just being read, for
+  the lock of the wallet and the sign-out.
 - **Reading.** `account` answers balances and payments, `payment` the state of one. Both refuse an answer about something
-  else. The options, the parameters, the answer of the gate and every answer of wallet-api are read once; one whose
-  getter or proxy throws is `evm-unreadable-input`, and after the submit the cause of `submit-unknown`.
+  else. The options, the parameters, the input and the answer of the gate and every answer of wallet-api are read once;
+  one whose getter or proxy throws is `evm-unreadable-input`, and after the submit the cause of `submit-unknown`. Of the
+  begin of a confirmation only the fields the device uses are read.
 
 Refusals of wallet-api are passed on as the `ApiException` they are (`WalletFamilyDisabled`, `WalletNetworkDisabled`,
 `PaymentUnresolved`, `ChainSyncStale`, …). The device's own are a `WalletError`, with the codes of

@@ -377,10 +377,12 @@ describe('the answers of the EVM payment routes', () => {
     const keyed = { ...bound, kind: 'passkey' as const, keyParameters: password.keyParameters };
     // @ts-expect-error A passkey's answer has no key parameters.
     const mixed: WalletEvmConfirmationBeginResponse = keyed;
-    // @ts-expect-error The answer names no end.
-    const end: unknown = [passkey.expiresAt, password.expiresAt];
+    // @ts-expect-error A passkey's answer names no end.
+    const passkeyEnd: unknown = passkey.expiresAt;
+    // @ts-expect-error An e-mail account's answer names no end.
+    const passwordEnd: unknown = password.expiresAt;
     expect([unnamed, mixed]).toHaveLength(2);
-    expect(end).toEqual([undefined, undefined]);
+    expect([passkeyEnd, passwordEnd]).toEqual([undefined, undefined]);
   });
 });
 
@@ -397,7 +399,7 @@ describe('an EVM destination', () => {
   });
 
   it('keeps the reason of a refusal', () => {
-    // `hostNotAllowed`: a scan-to-pay host that is not listed; the others: EVM texts.
+    // `hostNotAllowed`: a scan-to-pay host that is not listed; the others: EVM texts, in wallet-api's design only.
     const all: Record<WalletDestinationUnsupportedReason, true> = {
       hostNotAllowed: true,
       notAPayment: true,
