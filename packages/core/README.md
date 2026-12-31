@@ -29,6 +29,18 @@ const assets = await client.asset.list({ blockchains: [Blockchain.ETHEREUM] });
 const user = await client.user.get();
 ```
 
+A sign-in with an address the API does not know opens a new account. To add the address to an account the customer
+is signed in to instead, ask first and name the account:
+
+```typescript
+// the proof is the signature of `message`, not of the challenge; the request leaves the session out
+const { known } = await client.auth.addressStatus(address, await wallet.signMessage(message));
+if (!known) {
+  // one request for exactly this account; it fails instead of opening a separate one
+  await client.auth.authenticate({ address, signature, challenge, accountId, token: signIn.accessToken });
+}
+```
+
 ## API Client
 
 `DfxApiClient` provides typed access to all DFX API endpoints:

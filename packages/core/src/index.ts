@@ -3,7 +3,7 @@ export { AuthApi, DfxApiClient, KycClientApi } from './client';
 export type { DfxApiClientConfig } from './client';
 export { DfxHttpClient, ResponseType } from './client';
 export type { DfxHttpClientConfig, RequestConfig, SpecialHandling } from './client';
-export type { AuthenticateParams } from './client';
+export type { AuthenticateAccount, AuthenticateParams } from './client';
 export type { AssetListParams } from './client';
 export type { CreateBankAccount, UpdateBankAccount } from './client';
 
@@ -179,6 +179,7 @@ export type {
   MailLoginCode,
   KeyPairChallenge,
   InviteConfig,
+  AddressStatus,
   AccountMergePreview,
   AccountMergeConfirmation,
   // Bank
