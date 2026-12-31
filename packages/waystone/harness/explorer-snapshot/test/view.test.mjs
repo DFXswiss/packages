@@ -185,6 +185,12 @@ test('a block page shows its facts and transactions', () => {
     textOf(render(`#/block/${ids.b1}`, { ...data, txs: plainTxs, highlights: undefined })),
     /P2MR|live run/,
   );
+  // A block whose only transaction spends P2MR and pays none is marked.
+  const [input] = txs[ids.spend].vin;
+  const spendTxs = { ...txs, [ids.cb1]: { ...plainTxs[ids.cb1], vin: [input] } };
+  const spending = textOf(render(`#/block/${ids.b1}`, { ...data, txs: spendTxs }));
+  assert.match(spending, /1 in \/ 1 out/);
+  assert.match(spending, /P2MR/);
 });
 
 test('a transaction page shows status, inputs with their spend details and outputs', () => {

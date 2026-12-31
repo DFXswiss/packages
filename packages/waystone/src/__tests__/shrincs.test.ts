@@ -129,7 +129,6 @@ describe('SHRINCS module', () => {
     ['another sf_root', (key) => (key[81] ^= 1)],
     ['sf_root zeroed (the stateful component disabled)', (key) => key.fill(0, 66)],
     ['another sk_seed', (key) => (key[0] ^= 1)],
-    ['another sk_prf', (key) => (key[16] ^= 1)],
     ['another pk_seed', (key) => (key[32] ^= 1)],
     ['another structure', (key) => (key[65] = 2)],
     ['a structure that does not exist', (key) => (key[64] = 2)],
@@ -144,6 +143,18 @@ describe('SHRINCS module', () => {
     expect(() => shrincs.signStateless(new Uint8Array(32), CONTEXT, secretKey)).toThrow(
       expect.objectContaining({ code: 'shrincs-invalid-key' }),
     );
+  });
+
+  it('signs with a key that differs in sk_prf only: it is what key generation makes for that seed', () => {
+    const seed = new Uint8Array(48).fill(3);
+    const { secretKey, publicKey } = shrincs.keygen(seed);
+    seed[16] ^= 1;
+    secretKey[16] ^= 1;
+    // sk_prf enters no root and no public key, only the randomizer of a signature.
+    expect(shrincs.keygen(seed)).toEqual({ secretKey, publicKey });
+    const message = new Uint8Array(32);
+    const signature = shrincs.signStateless(message, CONTEXT, secretKey);
+    expect(shrincs.verify(message, signature, CONTEXT, publicKey)).toBe(true);
   });
 
   it('answers false for malformed input to verification, never throws', () => {

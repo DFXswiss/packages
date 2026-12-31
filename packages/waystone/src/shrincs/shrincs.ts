@@ -49,7 +49,8 @@ export interface Shrincs {
    * A 5777-byte stateless signature; `optRand` (16 bytes) or deterministic without it. BIP 363 lets only a secret key
    * sign that equals the output of key generation for the seed and the structure it holds (signing uses the roots in it
    * without recomputing them), so every call generates the key again and compares all 82 bytes: `shrincs-invalid-key`
-   * for any difference, and for a structure `keygen` refuses.
+   * for any difference, and for a structure `keygen` refuses. Another `sk_prf` alone is no difference: no root depends on
+   * it, so such a key is the genuine key of another seed, with the same public key.
    */
   signStateless(message: Uint8Array, context: Uint8Array, secretKey: Uint8Array, optRand?: Uint8Array): Uint8Array;
   /** Never throws: false for any malformed input. */
