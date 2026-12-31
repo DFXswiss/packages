@@ -623,9 +623,9 @@ export class WalletApiAuth {
     pinned: Uint8Array,
   ): Promise<WalletTransactionConfirmation> {
     const response = await this.stepUpAssertion(options, pinned, true);
-    const { challengeId, expiresAt } = options;
-    // For this device: `BitcoinSend` asks again when it passed before the submit.
-    return { challengeId, response, ...(expiresAt !== undefined ? { expiresAt } : {}) };
+    // wallet-api's answer names no end, so none is handed on: whether the confirmation still counts is its answer to the
+    // submit.
+    return { challengeId: options.challengeId, response };
   }
 
   /**

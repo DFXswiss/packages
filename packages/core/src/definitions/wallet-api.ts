@@ -114,7 +114,7 @@ export const WalletApiUrl = {
   diagnostics: 'wallet/diagnostics',
   esplora: (blockchain: WalletBitcoinBlockchain, path: string) =>
     `wallet/esplora/${walletSegment(blockchain)}/${walletEsploraPath(path)}`,
-  // Outdated: a wallet-api with the EVM routes below has no JSON-RPC route and answers 404.
+  // Outdated: wallet-api has removed its JSON-RPC route and answers 404; the EVM routes below take its place.
   evmRpc: (chainId: number | string) => `wallet/evm/${walletSegment(String(chainId))}/rpc`,
   // The EVM networks (family `evm`): the account of the session, its payments and their fees.
   evmAccount: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/account`,
@@ -145,6 +145,8 @@ export const WalletApiUrl = {
   bitcoinSubmit: (blockchain: WalletBitcoinBlockchain) => `wallet/bitcoin/${walletSegment(blockchain)}/submit`,
   bitcoinCancelPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/cancel`,
+  bitcoinCheckPrepare: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+    `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/check`,
   // The passkey confirmation of one prepared payment (`transactionPasskeyConfirmation`).
   bitcoinConfirmBegin: (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
     `wallet/bitcoin/${walletSegment(blockchain)}/prepare/${walletSegment(prepareId)}/confirm/begin`,
@@ -300,9 +302,10 @@ export type WalletApiErrorCode =
   | 'TransactionInvalid'
   | 'TransactionNotSigned'
   | 'PrepareNotFound'
-  // 410 on every submit (a payment, a cancellation, a speed-up) also when an input is an unconfirmed output of a
-  // version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
-  // block, or it was replaced): nothing was sent, start a new payment.
+  // 410: this prepared payment (a payment, a cancellation, a speed-up) can no longer be sent, prepare a new one. The
+  // refusal names why in `reason` (`WalletPrepareExpiredReason`). For Bitcoin never because time passed; an older
+  // wallet-api names no `reason` and also answers it once 10 minutes (DFX Ultra: 60) are over. An EVM payment has an end
+  // (`expiresAt` of `WalletEvmPayment`).
   | 'PrepareExpired'
   // `POST prepare/:prepareId/cancel` of a payment that was submitted: it is never released.
   | 'PrepareAlreadySubmitted'
@@ -572,6 +575,15 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
 }
 
 /**
+ * Why a prepared payment can no longer be sent (`reason` of 410 `PrepareExpired`): `released`, given up by a cancel, by a
+ * submit without a signed transaction, or with its imported wallet; `superseded`, a newer prepare of the account ended it
+ * (also the oldest one when 20 are open); `inputsSpent`, a coin it spends is spent or no longer exists; `feeTooLow`, its
+ * fee rate is below what the network accepts now. An older wallet-api names none, and a newer one can add values: treat
+ * both as the general case and show the refusal's `userMessage`.
+ */
+export type WalletPrepareExpiredReason = 'released' | 'superseded' | 'inputsSpent' | 'feeTooLow';
+
+/**
  * A refusal of a wallet-api payment route (`POST account`, `prepare`, `submit` of `/wallet/bitcoin/:blockchain/`),
  * read from the `ApiException` the client throws. `userMessage` is a sentence meant for the user (show it, never the
  * code); `retryable` says whether the same request can succeed when it is sent again; `prepareId` names the
@@ -581,7 +593,9 @@ export function isConfirmationKeyMissing(error: unknown): boolean {
  * highest amount in satoshis one payment of the Ultra wallet can send. `sendId` is the Spark send that holds an invoice (`SparkInvoiceSendOpen`).
  * `openCryptoPayId` is the OpenCryptoPay payment that is still being sent (`PaymentUnresolved`): read it with
  * `openCryptoPayPayment`.
- * `reason` says why a destination cannot be paid (`DestinationUnsupported`; {@link WalletDestinationUnsupportedReason}).
+ * `reason` says why a destination cannot be paid (`DestinationUnsupported`; {@link WalletDestinationUnsupportedReason})
+ * or why a prepared payment can no longer be sent (`PrepareExpired`; {@link WalletPrepareExpiredReason}, an older
+ * wallet-api names none), and the cause of another refusal that names one.
  */
 export interface WalletApiRefusal {
   statusCode: number;
@@ -594,20 +608,19 @@ export interface WalletApiRefusal {
   replacedBy?: string;
   sendId?: string;
   openCryptoPayId?: string;
-  reason?: string;
+  reason?: WalletDestinationUnsupportedReason | WalletPrepareExpiredReason | string;
 }
 
 /**
  * The refusal of a wallet-api payment route, or `undefined` when `error` is none: another error, a network error,
  * a code outside wallet-api's catalog (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`,
- * `WalletFamilyDisabled` come without `userMessage` and `retryable`), or an answer of a wallet-api that does not send
- * them yet. Then nothing about a retry is known.
+ * `WalletFamilyDisabled`, `WalletNetworkDisabled` come without `userMessage` and `retryable`), or an answer of a
+ * wallet-api that does not send them yet. Then nothing about a retry is known.
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
-  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, openCryptoPayId } =
+  const { statusCode, code, userMessage, retryable, prepareId, min, max, replacedBy, sendId, openCryptoPayId, reason } =
     error as Partial<WalletApiRefusal>;
-  const { reason } = error as Partial<WalletApiRefusal>;
   if (
     typeof retryable !== 'boolean' ||
     typeof userMessage !== 'string' ||
@@ -1338,10 +1351,16 @@ export interface WalletDestinationRequest {
 export type WalletDestinationKind = 'bolt11' | 'sparkAddress' | 'bitcoinAddress' | 'evmAddress';
 
 /**
- * `reason` of a `DestinationUnsupported` for EVM texts: a request that is no payment, or without a valid target; an ENS
- * name in place of the address; a contract that is not in the registry of the network.
+ * `reason` of a `DestinationUnsupported`. `hostNotAllowed` is for scan to pay: an LNURL-pay or a Lightning address of a
+ * host that is not on the environment's list. The others are for EVM texts: `notAPayment`, a request that is no payment
+ * or has no valid target; `nameNotSupported`, an ENS name in place of the address; `assetNotListed`, a contract that is
+ * not in the registry of the network.
  */
-export type WalletDestinationUnsupportedReason = 'notAPayment' | 'nameNotSupported' | 'assetNotListed';
+export type WalletDestinationUnsupportedReason =
+  | 'hostNotAllowed'
+  | 'notAPayment'
+  | 'nameNotSupported'
+  | 'assetNotListed';
 
 /** Where the amount of a destination answer comes from: the BOLT11 invoice, or the `amount` of a BIP-21 URI. */
 export type WalletDestinationAmountSource = 'invoice' | 'uri';
@@ -1355,7 +1374,8 @@ export type WalletDestinationFamily = 'spark' | 'bitcoin' | 'evm';
 /**
  * Answer of `POST /wallet/destination` (200; the route stores nothing). Refusals: 403 `WalletFeatureDisabled`, 401
  * `SessionRequired`/`SessionInvalid`, 400 `BadRequest`, 429 `DestinationRateLimited`, 400 `DestinationUnrecognized`,
- * `DestinationUnsupported` (for an EVM text with a `reason`), `DestinationOtherNetwork`, `DestinationExpired`,
+ * `DestinationUnsupported` (for a host that is not listed and for an EVM text with a `reason`,
+ * {@link WalletDestinationUnsupportedReason}), `DestinationOtherNetwork`, `DestinationExpired`,
  * `DestinationInvalid` (an EVM address with a wrong checksum) (these carry `userMessage` and `retryable`, see
  * {@link walletApiRefusal}), 404 `EsploraNotConfigured` for a blockchain the Bitcoin routes do not
  * answer for.
@@ -1895,8 +1915,8 @@ export interface WalletBitcoinHistoryEntry {
    * Feature `bitcoinSpeedUp` (only while it is on): whether this unconfirmed transaction can be sped up now, a payment
    * of the account by `bitcoinPrepareSpeedUp`, another one by `bitcoinPrepareChildPaysForParent`; else the code the
    * route answers. It reads what the route reads: an incoming row whose unconfirmed outputs of this wallet are all
-   * spent, or reserved by a live prepared payment of the account, says `OutputAlreadySpent`. Absent from a wallet-api
-   * without the feature or while it is off.
+   * spent (for an older wallet-api also by a payment that is only prepared) says `OutputAlreadySpent`. Absent from a
+   * wallet-api without the feature or while it is off.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: what a replacement the account sent does to its payment; null for any other. */
@@ -1993,8 +2013,8 @@ export interface WalletBitcoinOutgoing {
   cancellation?: WalletBitcoinCancellation | null;
   /**
    * Feature `bitcoinSpeedUp` (only while it is on): whether `bitcoinPrepareSpeedUp` would prepare a speed-up of this
-   * row now, else the code it answers; always not possible on a replacement. `PaymentSpentOnward` also while a
-   * payment of the account that is prepared and not submitted yet spends an output of any version of this payment.
+   * row now, else the code it answers; always not possible on a replacement. An older wallet-api
+   * says `PaymentSpentOnward` also while a payment that is only prepared spends an output of any version of this one.
    */
   speedUp?: WalletBitcoinSpeedUpState;
   /** Feature `bitcoinSpeedUp`: with `replacesTxid`, whether this row cancels its payment or speeds it up; null else. */
@@ -2049,6 +2069,7 @@ export interface WalletBitcoinChildPaysForParentRequest {
 /** What both speed-up routes answer (feature `bitcoinSpeedUp`); sign `psbt` and submit it like a payment. */
 export interface WalletBitcoinSpeedUpPrepareBase {
   prepareId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** Unsigned PSBT v0, base64; every input carries `witnessUtxo` and `nonWitnessUtxo`. */
@@ -2146,6 +2167,7 @@ export interface WalletBitcoinChildPaysForParentPrepare extends WalletBitcoinSpe
  */
 export interface WalletBitcoinCancelPrepare {
   prepareId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** The payment it cancels. */
@@ -2369,8 +2391,13 @@ export interface WalletBitcoinPrepareOutput {
 }
 
 export interface WalletBitcoinPrepare {
-  /** UUID; valid for 10 minutes. */
+  /** UUID; it can be submitted until wallet-api answers that the payment can no longer be sent (`PrepareExpired`). */
   prepareId: string;
+  /**
+   * @deprecated Without meaning: a prepared payment has no time limit, and wallet-api alone says when it can no longer
+   * be sent. Never compare it with the clock of a device. It is still sent for released apps, as a date in the far
+   * future; an older wallet-api names 10 minutes after the prepare.
+   */
   expiresAt: string;
   blockchain: WalletBitcoinBlockchain;
   /** Unsigned PSBT v0, base64; every input has `witnessUtxo`, no BIP-32 paths. */
@@ -2465,7 +2492,8 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
  * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
  * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
  * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
- * while the account has no confirmation key yet.
+ * while the account has no confirmation key yet. The answer names no end: the challenge lives 5 minutes and is used
+ * once, and the payment ends at the `expiresAt` of its prepare.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
@@ -2479,8 +2507,6 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
    * confirmation (`emailPasswordConfirmer`) confirms only `password` (or no kind, with `keyParameters`).
    */
   kind?: 'passkey' | 'password';
-  /** Until when wallet-api takes the confirmation. Absent from an older wallet-api. */
-  expiresAt?: string;
   /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
   keyParameters?: WalletEmailConfirmationKeyParameters;
 }
@@ -2509,8 +2535,10 @@ export interface WalletTransactionConfirmation {
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
   /**
-   * `expiresAt` of the `confirm/begin` answer, for the device alone: `BitcoinSend` of `@dfx.swiss/wallet` asks for a new
-   * confirmation once it has passed and does not send it. No part of the request; wallet-api ignores it.
+   * Not from wallet-api, whose `confirm/begin` answer names no end (the challenge lives 5 minutes): an end a gate of the
+   * device (`confirmTransaction`) may note, for information alone. `BitcoinSend` of `@dfx.swiss/wallet` neither compares
+   * it with a clock nor sends it; whether a confirmation still counts is wallet-api's answer to the submit
+   * (`TransactionConfirmationInvalid`). No part of the request; wallet-api ignores it.
    */
   expiresAt?: string;
 }
@@ -2767,6 +2795,8 @@ export type WalletEvmFiat = Partial<Record<WalletFiatCurrency, WalletEvmFiatValu
 export interface WalletEvmPayment {
   prepareId: string;
   network: WalletEvmNetworkId;
+  /** The address the nonce was read for and that has to sign. A device signs only when it is the address of its own key. */
+  from: WalletHex;
   state: WalletEvmPaymentState;
   kind: WalletEvmPaymentKind;
   /** For a `speedUp` and a `cancel`: the `prepareId` of the payment itself, its first version. */
@@ -2805,16 +2835,22 @@ export interface WalletEvmSpeedUpRequest {
  * another digest and without a `txid` (the transaction hash covers the signature). The last 32 bytes of the challenge are
  * SHA-256 of the UTF-8 text `dfx-wallet-evm-confirmation:v1` + `\n` + network id + `\n` + lower-case `prepareId` + `\n` +
  * lower-case signing hash with `0x` (no trailing newline). A device confirms only that digest of the payment it signs.
+ * The answer names no end: the challenge lives 5 minutes and is used once, and the payment ends at its own `expiresAt`
+ * ({@link WalletEvmPayment}). `kind` is always there and tells the two forms apart: `passkey`, with the WebAuthn request
+ * options for the active passkeys of the account beside the other fields; `password`, an e-mail account, without them.
  */
-export interface WalletEvmConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
-  prepareId: string;
-  /** `passkey` or `password`, as {@link WalletTransactionConfirmationBeginResponse.kind}. */
-  kind?: 'passkey' | 'password';
-  /** Until when wallet-api takes the confirmation. */
-  expiresAt?: string;
-  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
-  keyParameters?: WalletEmailConfirmationKeyParameters;
-}
+export type WalletEvmConfirmationBeginResponse = { prepareId: string } & (
+  | (WalletAuthenticateBeginResponse & { kind: 'passkey'; keyParameters?: never })
+  | {
+      kind: 'password';
+      /** base64url of 64 bytes: 32 random ones, then the digest. */
+      challenge: string;
+      /** Goes into `confirmation.challengeId` of the submit, as for a passkey. */
+      challengeId: string;
+      /** How the device derives the confirmation key from the wallet password. */
+      keyParameters?: WalletEmailConfirmationKeyParameters;
+    }
+);
 
 /**
  * `POST /wallet/evm/:network/submit` (bearer). Without `transaction` the answer is the outcome of an earlier submit (409
@@ -3777,6 +3813,7 @@ export interface WalletUltraAddress extends WalletBitcoinAddressSummary {
 /** A prepared payment of an Ultra account that can still be submitted; `bitcoinCancelPrepare` releases it. */
 export interface WalletUltraPreparedPayment {
   preparedId: string;
+  /** @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}. */
   expiresAt: string;
   destination: string;
   /** Sats reaching the destination. */
@@ -3855,7 +3892,10 @@ export interface WalletUltraPrepare {
   psbt: string;
   /** The txid the signed transaction will have. */
   txid: string;
-  /** 60 minutes after the prepare by default: two signers take their time. */
+  /**
+   * @deprecated Without meaning, as `expiresAt` of {@link WalletBitcoinPrepare}: two signers take the time they need. An
+   * older wallet-api names 60 minutes after the prepare.
+   */
   expiresAt: string;
   destination: string;
   /** Sats reaching the destination. */

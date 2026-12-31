@@ -12,7 +12,7 @@ import type { MultisigSendOptions, MultisigSigner, MultisigSignProgress, Prepare
 import { KeyRing } from '../derivation/keyring';
 import { mnemonicFromPrfV1, PRF_OUTPUT_BYTES } from '../derivation/v1';
 import { signedMultisigPsbtFault } from '../signing/multisig-psbt';
-import { GATE, NOW, ring } from './hardware/fixtures';
+import { GATE, ring } from './hardware/fixtures';
 import {
   DESCRIPTOR,
   DEVICE_A,
@@ -77,7 +77,6 @@ function setup(options: Options = {}, prepare: WalletUltraPrepare = PREPARE) {
     token: 'token',
     bitcoinNetwork: 'regtest',
     gate: GATE,
-    now: NOW,
     submitBackoffMs: () => 0,
     ...options,
   });
@@ -126,11 +125,9 @@ describe('a payment of a multisig wallet', () => {
       };
     const gate = jest.fn(note('gate', confirmation()));
     const beforeSign = jest.fn(note('beforeSign', true));
-    const { pay, a, b, progress, released, ultraPrepare, ultraCombine, ultraSubmit } = setup({
-      confirmTransaction: gate,
-      beforeSign,
-    });
-    for (const [name, call] of Object.entries({ ultraPrepare, ultraCombine, ultraSubmit })) {
+    const context = setup({ confirmTransaction: gate, beforeSign });
+    const { pay, a, b, progress, released, ultraPrepare, ultraCombine, ultraSubmit, bitcoinCheckPrepare } = context;
+    for (const [name, call] of Object.entries({ ultraPrepare, bitcoinCheckPrepare, ultraCombine, ultraSubmit })) {
       const answer = call.getMockImplementation() as (...args: unknown[]) => Promise<never>;
       (call as jest.Mock).mockImplementation((...args) => (log.push(name), answer(...args)));
     }
@@ -150,10 +147,11 @@ describe('a payment of a multisig wallet', () => {
     const turns = (name: string) => ['multisigKey', 'register'].map((step) => `${name}.${step}`);
     expect(log).toEqual([
       ...['ultraPrepare', 'confirm', 'gate'],
-      ...[...turns('a'), 'beforeSign', 'a.signPsbt', 'ultraCombine'],
-      ...[...turns('b'), 'beforeSign', 'b.signPsbt', 'ultraCombine'],
+      ...[...turns('a'), 'beforeSign', 'bitcoinCheckPrepare', 'a.signPsbt', 'ultraCombine'],
+      ...[...turns('b'), 'beforeSign', 'bitcoinCheckPrepare', 'b.signPsbt', 'ultraCombine'],
       'ultraSubmit',
     ]);
+    expect(bitcoinCheckPrepare).toHaveBeenCalledWith('BitcoinRegtest', ID, 'token', expect.any(AbortSignal));
     expect(ultraPrepare).toHaveBeenCalledWith(
       'BitcoinRegtest',
       { id: VIEW.id, destination: PARAMS.destination, feeRate: 2, amount: '50000' },
@@ -252,6 +250,115 @@ describe('a payment of a multisig wallet', () => {
     expect(ultraPrepare).not.toHaveBeenCalled();
     expect(released()).toEqual([]);
     expect(() => new MultisigSend({ api: {} as never, bitcoinNetwork: 'regtest' })).toThrow();
+  });
+});
+
+describe('wallet-api is asked before each signer whether the payment can still be sent', () => {
+  const NONE = [undefined, undefined, undefined, undefined, undefined, undefined] as const;
+  // Another device prepared a payment of the same wallet meanwhile.
+  const SUPERSEDED = new ApiException(
+    410,
+    'PrepareExpired',
+    'PrepareExpired',
+    undefined,
+    false,
+    undefined,
+    'It can no longer be sent.',
+    ...NONE,
+    'superseded',
+  );
+  const UNRESOLVED = new ApiException(409, 'x', 'PaymentUnresolved', undefined, true, 'other', 'Another one is open.');
+
+  it('no signer gets a payment that ended', async () => {
+    const { pay, a, bitcoinCheckPrepare, ultraPrepare, ultraSubmit, released } = setup();
+    bitcoinCheckPrepare.mockRejectedValueOnce(SUPERSEDED);
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(a.signPsbt).not.toHaveBeenCalled();
+    expect(ultraSubmit).not.toHaveBeenCalled();
+    expect(ultraPrepare).toHaveBeenCalledTimes(1);
+    expect(released()).toEqual([ID]);
+  });
+
+  it('the second signer does not get one that ended after the first signature', async () => {
+    const { pay, a, b, bitcoinCheckPrepare, ultraSubmit } = setup();
+    bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(SUPERSEDED);
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(a.signPsbt).toHaveBeenCalledTimes(1);
+    expect(b.signPsbt).not.toHaveBeenCalled();
+    expect(ultraSubmit).not.toHaveBeenCalled();
+  });
+
+  it('nor when the begin of its confirmation says so', async () => {
+    const { pay, signers } = setup({ confirmTransaction: async () => Promise.reject(SUPERSEDED) });
+    expect((await pay()).error).toMatchObject({ code: 'prepare-expired', cause: SUPERSEDED });
+    expect(signers).not.toHaveBeenCalled();
+  });
+
+  it('a refusal that can pass ends it before the first signature', async () => {
+    const { pay, a, bitcoinCheckPrepare, released } = setup();
+    bitcoinCheckPrepare.mockRejectedValueOnce(UNRESOLVED);
+    expect((await pay()).error).toBe(UNRESOLVED);
+    expect(a.signPsbt).not.toHaveBeenCalled();
+    // Nothing signed, and no way to go on with this prepared payment.
+    expect(released()).toEqual([ID]);
+  });
+
+  it('a refusal that can pass keeps the first signature, and nobody signs until a check allows it', async () => {
+    const { pay, a, b, queue, progress, bitcoinCheckPrepare, ultraPrepare, ultraSubmit, released } = setup();
+    queue.push(b, b);
+    // No answer to the next check does not lift the refusal.
+    bitcoinCheckPrepare
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(UNRESOLVED)
+      .mockRejectedValueOnce(LOST())
+      .mockImplementationOnce(async () => {
+        expect(b.signPsbt).not.toHaveBeenCalled();
+        expect(ultraSubmit).not.toHaveBeenCalled();
+      });
+    const { value } = await pay();
+    expect(value).toMatchObject({ txid, signed: { signedBy: [DEVICE_A, DEVICE_B] } });
+    const first = { signatures: 1, signedBy: [DEVICE_A] };
+    expect(progress).toEqual([
+      { signatures: 0, signedBy: [] },
+      first,
+      { ...first, failure: UNRESOLVED },
+      { ...first, failure: UNRESOLVED },
+    ]);
+    expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(4);
+    for (const once of [a.signPsbt, b.signPsbt, ultraPrepare, ultraSubmit]) expect(once).toHaveBeenCalledTimes(1);
+    expect(released()).toEqual([]);
+
+    // An app that answers no further signer ends the send: nothing is submitted, and the payment stays prepared.
+    const left = setup();
+    left.bitcoinCheckPrepare.mockResolvedValueOnce(undefined).mockRejectedValueOnce(UNRESOLVED);
+    expect((await left.pay()).error).toMatchObject({ code: 'send-cancelled' });
+    expect(left.b.signPsbt).not.toHaveBeenCalled();
+    expect(left.ultraSubmit).not.toHaveBeenCalled();
+    expect(left.released()).toEqual([]);
+  });
+
+  it('a check that never answers blocks no signer', async () => {
+    const { pay, bitcoinCheckPrepare } = setup({ checkTimeoutMs: 1 });
+    bitcoinCheckPrepare.mockImplementation(() => new Promise<void>(() => undefined));
+    expect((await pay()).value).toMatchObject({ txid });
+    expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('no answer, and a wallet-api without the route, leave it to the submit', async () => {
+    for (const answer of [LOST(), new ApiException(404, 'Cannot POST')]) {
+      const { pay, bitcoinCheckPrepare } = setup();
+      bitcoinCheckPrepare.mockRejectedValue(answer);
+      expect((await pay()).value).toMatchObject({ txid });
+      expect(bitcoinCheckPrepare).toHaveBeenCalledTimes(2);
+    }
+    // A wallet-api without the route, once its own time limit has passed: no `reason`, and nothing is sent.
+    const { pay, bitcoinCheckPrepare, ultraSubmit, ultraPrepare } = setup();
+    bitcoinCheckPrepare.mockRejectedValue(new ApiException(404, 'Cannot POST'));
+    ultraSubmit.mockRejectedValueOnce(refusal('PrepareExpired', 410));
+    const { error } = await pay();
+    expect(error).toMatchObject({ code: 'submit-refused', refusal: { code: 'PrepareExpired', retryable: false } });
+    expect(ultraSubmit).toHaveBeenCalledTimes(1);
+    expect(ultraPrepare).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -405,21 +512,34 @@ describe('a signer that gives no signature', () => {
 });
 
 describe('the prepared payment is checked again before every signer', () => {
-  it.each([0, 1])('expired before signer %i', async (at) => {
-    let now = NOW();
-    const { pay, signers, released, a, b } = setup({ now: () => now });
-    const next = signers.getMockImplementation() as (asked: MultisigSignProgress) => MultisigSigner;
-    signers.mockImplementation((asked) => {
-      if (asked.signatures === at) now = Date.parse(PREPARE.expiresAt);
-      return next(asked);
-    });
-    expect((await pay()).error).toMatchObject({ code: 'prepare-expired' });
-    expect([a, b][at].signPsbt).not.toHaveBeenCalled();
-    expect(released()).toEqual(at === 0 ? [ID] : []);
+  it('and signed however long it waited, whatever the clock of the device says', async () => {
+    const clock = jest.spyOn(Date, 'now');
+    const now = jest.fn();
+    try {
+      for (const expiresAt of [undefined, '2000-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']) {
+        for (const hours of [-12, 12, 2_000]) {
+          const gate = jest.fn(async () => PASSKEY());
+          const prepare = { ...PREPARE, expiresAt } as WalletUltraPrepare;
+          const { pay, signers, released, ultraSubmit } = setup({ now, confirmTransaction: gate }, prepare);
+          const next = signers.getMockImplementation() as (asked: MultisigSignProgress) => MultisigSigner;
+          signers.mockImplementation((asked) => {
+            clock.mockReturnValue(Date.parse(PREPARE.expiresAt) + hours * 3_600_000);
+            return next(asked);
+          });
+          expect((await pay()).value).toMatchObject({ txid });
+          expect(gate).toHaveBeenCalledTimes(1);
+          expect(ultraSubmit).toHaveBeenCalledTimes(1);
+          expect(released()).toEqual([]);
+        }
+      }
+      expect(now).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each([0, 1])('changed before signer %i', async (at) => {
-    for (const change of [{ psbt: 'x' }, { psbt: undefined }, { preparedId: 'x' }, { txid: 'x' }, { expiresAt: 'x' }]) {
+    for (const change of [{ psbt: 'x' }, { psbt: undefined }, { preparedId: 'x' }, { txid: 'x' }]) {
       let shown: PreparedMultisigSend | undefined;
       let turns = 0;
       const beforeSign = () => {
@@ -472,17 +592,6 @@ describe('combine', () => {
       expect(ultraCombine).toHaveBeenCalledTimes(calls);
       expect(released()).toEqual([]);
     }
-  });
-
-  it('is not repeated once the payment expires', async () => {
-    let now = NOW();
-    const { pay, ultraCombine } = setup({ now: () => now });
-    ultraCombine.mockImplementation(async () => {
-      now = Date.parse(PREPARE.expiresAt);
-      throw LOST();
-    });
-    expect((await pay()).error).toMatchObject({ statusCode: 0 });
-    expect(ultraCombine).toHaveBeenCalledTimes(1);
   });
 
   it('answers the prepared transaction with the signatures counted here, or ends the send', async () => {
@@ -589,26 +698,6 @@ describe('the second confirmation', () => {
       expect(released()).toEqual([]);
     },
   );
-
-  it('is asked for when the first one expired while the devices signed, and only then', async () => {
-    for (const [confirmation, late, gates] of [
-      [PASSKEY, true, 2],
-      [PASSKEY, false, 1],
-      [EMAIL, true, 1],
-    ] as const) {
-      let now = NOW();
-      const gate = jest.fn(async () => confirmation());
-      const { pay, b, ultraSubmit } = setup({ confirmTransaction: gate, now: () => now });
-      const sign = b.signPsbt.getMockImplementation() as typeof b.signPsbt;
-      b.signPsbt.mockImplementation(async (...args) => {
-        if (late) now = Date.parse(EXPIRY);
-        return sign(...args);
-      });
-      expect((await pay()).value).toMatchObject({ txid });
-      expect(gate).toHaveBeenCalledTimes(gates);
-      expect(ultraSubmit).toHaveBeenCalledTimes(1);
-    }
-  });
 
   it('that is declined keeps the signed payment: it is confirmed again, or given up', async () => {
     const gate = jest.fn().mockResolvedValueOnce(PASSKEY()).mockRejectedValue(DECLINED);

@@ -132,7 +132,8 @@ export function useApi(): ApiInterface {
                 retryAfterSeconds(body?.retryAfter),
                 typeof body?.sendId === 'string' ? body.sendId : undefined,
                 typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
-                // Why wallet-api cannot pay a destination (`DestinationUnsupported`).
+                // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared
+                // payment (`PrepareExpired`).
                 typeof body?.reason === 'string' ? body.reason : undefined,
               );
             });

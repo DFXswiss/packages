@@ -202,10 +202,15 @@ export interface WalletApiInterface {
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
   /**
-   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
-   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   * Releases a prepared payment that will not be submitted; a later submit of it is refused. 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Asks whether a prepared payment can be sent now (`POST prepare/:prepareId/check`), before it is signed. 410
+   * `PrepareExpired` with `reason` and 404 `PrepareNotFound`: prepare again. A 404 that is no `walletApiRefusal` comes from
+   * an older wallet-api without the route and says nothing about the payment.
+   */
+  checkBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /**
    * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
    * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
@@ -605,6 +610,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const checkBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
   const beginBitcoinConfirmation = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<WalletTransactionConfirmationBeginResponse>({
@@ -653,36 +664,39 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  // Async, like every EVM function below: whatever building the URL throws (a refused path segment of
+  // `walletSegment`, an amount whose conversion to text throws) rejects instead of throwing while a screen renders,
+  // as the methods of `WalletApi` do.
   const getAssetValue = useCallback(
-    (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
+    async (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
       publicCall<WalletAssetValue>({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' }),
     [publicCall],
   );
 
   const getEvmAccount = useCallback(
-    (network: WalletEvmNetworkId) =>
+    async (network: WalletEvmNetworkId) =>
       sessionCall<WalletEvmAccount>({ url: WalletApiUrl.evmAccount(network), method: 'GET' }),
     [sessionCall],
   );
 
   const getEvmTransactions = useCallback(
-    (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
+    async (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
       sessionCall<WalletEvmTransactionPage>({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }),
     [sessionCall],
   );
 
   const getEvmFees = useCallback(
-    (network: WalletEvmNetworkId) => sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
+    async (network: WalletEvmNetworkId) =>
+      sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
     [sessionCall],
   );
 
   const prepareEvmSend = useCallback(
-    (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
+    async (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }),
     [sessionCall],
   );
 
-  // Async, as below: a refused path segment (`walletSegment`) rejects instead of throwing while a screen renders.
   const getEvmPayment = useCallback(
     async (network: WalletEvmNetworkId, prepareId: string) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }),
@@ -705,7 +719,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const submitEvmSend = useCallback(
-    (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
+    async (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
       sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }),
     [sessionCall],
   );
@@ -1251,6 +1265,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,
@@ -1352,6 +1367,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,

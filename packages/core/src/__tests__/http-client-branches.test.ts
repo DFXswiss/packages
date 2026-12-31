@@ -295,6 +295,19 @@ describe('DfxHttpClient', () => {
     expect(odd.sendId).toBeUndefined();
     expect(odd.openCryptoPayId).toBeUndefined();
 
+    // PrepareExpired names why the prepared payment can no longer be sent.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 410,
+        json: async () => ({ statusCode: 410, message: 'x', code: 'PrepareExpired', reason: 'inputsSpent' }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'PrepareExpired',
+      reason: 'inputsSpent',
+    });
+
     // SparkInvoiceSendOpen names the send that holds the invoice.
     fetchFn.mockResolvedValueOnce(
       response({

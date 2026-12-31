@@ -309,6 +309,7 @@ export function fakeUltraApi(prepare: WalletUltraPrepare) {
   }));
   const bitcoinCancelPrepare = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
   const bitcoinFees = jest.fn(async (..._args: unknown[]) => ({ rates: { fast: 5, normal: 2, slow: 1 } }));
-  const api = { ultraPrepare, ultraCombine, ultraSubmit, bitcoinCancelPrepare, bitcoinFees } as unknown as WalletApi;
-  return { api, ultraPrepare, ultraCombine, ultraSubmit, bitcoinCancelPrepare, bitcoinFees };
+  const bitcoinCheckPrepare = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
+  const calls = { ultraPrepare, ultraCombine, ultraSubmit, bitcoinCancelPrepare, bitcoinCheckPrepare, bitcoinFees };
+  return { api: { ...calls } as unknown as WalletApi, ...calls };
 }
