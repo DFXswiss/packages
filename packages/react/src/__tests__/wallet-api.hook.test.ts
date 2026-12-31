@@ -788,6 +788,80 @@ describe('useWalletApi: assets, portfolio, receipts, password wallet and wallet 
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it('rejects a refused network of every EVM function instead of throwing while a screen renders', async () => {
+    const api = await rootApi('wallet-session');
+    const outside = '..' as import('../index').WalletEvmNetworkId;
+    const prepare: import('../index').WalletEvmPrepareRequest = {
+      assetId: 'Polygon:POL',
+      recipient: '0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0',
+      fee: 'normal',
+      amount: '1000',
+    };
+    // Each call answers a promise: a synchronous throw would fail here, before `rejects` reads anything.
+    const calls: (() => Promise<unknown>)[] = [
+      () => api.getEvmAccount(outside),
+      () => api.getEvmTransactions(outside),
+      () => api.getEvmTransactions(outside, { limit: 20 }),
+      () => api.getEvmFees(outside),
+      () => api.prepareEvmSend(outside, prepare),
+      () => api.submitEvmSend(outside, { prepareId: 'p-1' }),
+      // No path segment here: an amount whose conversion to text throws.
+      () => api.getAssetValue('Polygon:POL', { toString: noText } as unknown as string, 'chf'),
+    ];
+    function noText(): never {
+      throw new Error('no text');
+    }
+    for (const call of calls) {
+      let pending: Promise<unknown> | undefined;
+      expect(() => (pending = call())).not.toThrow();
+      await expect(pending).rejects.toThrow(/Path segment leaves wallet-api|no text/);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('answers the sender of an EVM payment and the kind of a begun confirmation', async () => {
+    const api = await rootApi('wallet-session');
+    const own: import('../index').WalletHex = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
+    const possible: import('../index').WalletEvmPossible = { possible: false, reason: 'PaymentNotBroadcast' };
+    const payment: import('../index').WalletEvmPayment = {
+      prepareId: 'p-1',
+      network: 'Polygon',
+      from: own,
+      state: 'estimating',
+      kind: 'payment',
+      replaces: null,
+      versionTransactions: [],
+      action: { type: 'transfer', assetId: 'Polygon:POL', recipient: own, amount: null },
+      signing: null,
+      fee: null,
+      speedUp: possible,
+      cancel: possible,
+      refusal: null,
+      expiresAt: '2026-12-31T12:10:00.000Z',
+      hash: null,
+      confirmations: 0,
+    };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => payment });
+    const read = await api.getEvmPayment('Polygon', 'p-1');
+    expectCall(/\/v1\/wallet\/evm\/Polygon\/payments\/p-1$/, 'GET', 'Bearer wallet-session');
+    expect(read.from).toBe(own);
+
+    const begun: import('../index').WalletEvmConfirmationBeginResponse[] = [
+      { kind: 'passkey', challenge: 'c', challengeId: 'c-1', prepareId: 'p-1', rpId: 'app.dfx.swiss' },
+      { kind: 'password', challenge: 'c', challengeId: 'c-2', prepareId: 'p-1' },
+    ];
+    for (const begin of begun) {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => begin });
+      const answer = await api.beginEvmConfirmation('Polygon', 'p-1');
+      expectCall(/\/v1\/wallet\/evm\/Polygon\/prepare\/p-1\/confirm\/begin$/, 'POST', 'Bearer wallet-session');
+      expect(answer).toEqual(begin);
+      // Only a passkey's answer has WebAuthn options.
+      expect(answer.kind === 'passkey' ? answer.rpId : answer.keyParameters).toBe(
+        begin.kind === 'passkey' ? 'app.dfx.swiss' : undefined,
+      );
+    }
+  });
+
   it('re-exports the EVM types through the package root', () => {
     // Type-only names: a missing re-export fails the type check of this file.
     type Names = [

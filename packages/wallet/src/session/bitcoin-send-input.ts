@@ -211,7 +211,6 @@ const CONFIRM_BEGIN_ANSWER: Record<keyof WalletTransactionConfirmationBeginRespo
   prepareId: true,
   txid: true,
   kind: true,
-  expiresAt: true,
   keyParameters: KEY_PARAMETERS,
 };
 

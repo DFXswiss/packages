@@ -66,6 +66,7 @@ const possible: WalletEvmPossible = { possible: false, reason: 'PaymentNotBroadc
 const payment: WalletEvmPayment = {
   prepareId: 'p-1',
   network: 'Polygon',
+  from: OWN,
   state: 'prepared',
   kind: 'payment',
   replaces: null,
@@ -288,7 +289,6 @@ describe('the types of the EVM answers', () => {
         missing: '6',
       },
     ];
-    const begin: WalletEvmConfirmationBeginResponse = { challenge: 'c', challengeId: 'c-1', prepareId: 'p-1' };
     const own: WalletHistoryEvmPayment = { network: 'Polygon', prepareId: 'p-1', outcome: null };
     const history: Partial<WalletHistoryEntry> = { kind: 'adjustment', evm: own };
     const codes: WalletApiErrorCode[] = [
@@ -305,9 +305,82 @@ describe('the types of the EVM answers', () => {
     expect(Object.keys(states)).toHaveLength(10);
     expect(paymentKinds).toHaveLength(3);
     expect(refusals).toHaveLength(2);
-    expect(begin.prepareId).toBe('p-1');
     expect(history.evm?.outcome).toBeNull();
     expect(codes).toHaveLength(6);
+  });
+});
+
+describe('the answers of the EVM payment routes', () => {
+  it('name the address that has to sign', async () => {
+    const { api, request } = setup(payment);
+    const answer = await api.evmPayment('Polygon', 'p-1');
+    expect(request).toHaveBeenLastCalledWith({
+      url: 'wallet/evm/Polygon/payments/p-1',
+      method: 'GET',
+      token: 'stored',
+    });
+    // Required: a payment without it is no `WalletEvmPayment`.
+    const from: WalletHex = answer.from;
+    expect(from).toBe(OWN);
+    const { from: _from, ...without } = payment;
+    // @ts-expect-error `from` is required.
+    const incomplete: WalletEvmPayment = without;
+    expect(incomplete).not.toHaveProperty('from');
+  });
+
+  it('tell the two forms of a begun confirmation apart by their kind', async () => {
+    const passkey: WalletEvmConfirmationBeginResponse = {
+      kind: 'passkey',
+      challenge: 'c',
+      challengeId: 'c-1',
+      prepareId: 'p-1',
+      rpId: 'app.dfx.swiss',
+      timeout: 60000,
+      userVerification: 'required',
+      allowCredentials: [{ id: 'k', type: 'public-key' }],
+    };
+    const password: WalletEvmConfirmationBeginResponse = {
+      kind: 'password',
+      challenge: 'c',
+      challengeId: 'c-2',
+      prepareId: 'p-1',
+      keyParameters: {
+        kdf: { name: 'argon2id', version: 19, memoryKiB: 65536, iterations: 3, parallelism: 1, salt: 's' },
+        algorithm: 'Ed25519',
+        keyInfo: 'dfx-wallet-email-confirm-v1',
+      },
+    };
+    for (const begun of [passkey, password]) {
+      const { api, request } = setup(begun);
+      const answer = await api.evmConfirmBegin('Polygon', 'p-1');
+      expect(request).toHaveBeenLastCalledWith({
+        url: 'wallet/evm/Polygon/prepare/p-1/confirm/begin',
+        method: 'POST',
+        token: 'stored',
+      });
+      // Only an e-mail account's answer carries the key parameters, only a passkey's the WebAuthn options.
+      const read =
+        answer.kind === 'password'
+          ? { key: answer.keyParameters?.keyInfo, rpId: undefined }
+          : { key: answer.keyParameters, rpId: answer.rpId };
+      expect(read).toEqual(
+        begun.kind === 'password'
+          ? { key: 'dfx-wallet-email-confirm-v1', rpId: undefined }
+          : { key: undefined, rpId: 'app.dfx.swiss' },
+      );
+      expect(answer.challengeId).toBe(begun.challengeId);
+    }
+
+    const bound = { challenge: 'c', challengeId: 'c-1', prepareId: 'p-1' };
+    // @ts-expect-error `kind` is required: wallet-api always sends it.
+    const unnamed: WalletEvmConfirmationBeginResponse = bound;
+    const keyed = { ...bound, kind: 'passkey' as const, keyParameters: password.keyParameters };
+    // @ts-expect-error A passkey's answer has no key parameters.
+    const mixed: WalletEvmConfirmationBeginResponse = keyed;
+    // @ts-expect-error The answer names no end.
+    const end: unknown = [passkey.expiresAt, password.expiresAt];
+    expect([unnamed, mixed]).toHaveLength(2);
+    expect(end).toEqual([undefined, undefined]);
   });
 });
 
@@ -324,7 +397,15 @@ describe('an EVM destination', () => {
   });
 
   it('keeps the reason of a refusal', () => {
-    const reasons: WalletDestinationUnsupportedReason[] = ['notAPayment', 'nameNotSupported', 'assetNotListed'];
+    // `hostNotAllowed`: a scan-to-pay host that is not listed; the others: EVM texts.
+    const all: Record<WalletDestinationUnsupportedReason, true> = {
+      hostNotAllowed: true,
+      notAPayment: true,
+      nameNotSupported: true,
+      assetNotListed: true,
+    };
+    const reasons = Object.keys(all) as WalletDestinationUnsupportedReason[];
+    expect(reasons).toHaveLength(4);
     for (const reason of reasons) {
       const error = Object.assign(
         new ApiException(400, 'x', 'DestinationUnsupported', undefined, false, undefined, 'Not possible.'),

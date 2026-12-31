@@ -114,10 +114,26 @@ describe('WalletApi device accounts', () => {
     expect(answer.items[0].addresses[0].used).toBe(true);
     expect(answer.items.slice(1).map((wallet) => wallet.receiveMissing)).toEqual(reasons);
 
-    const expiresAt = '2026-12-29T00:05:00.000Z';
-    const begin = client({ challengeId: 'c-1', expiresAt } as WalletTransactionConfirmationBeginResponse);
+    // `confirm/begin` names no end. A gate that wants one sets it from its own clock; it is never sent.
+    const begun: WalletTransactionConfirmationBeginResponse = {
+      kind: 'passkey',
+      challenge: 'c',
+      challengeId: 'c-1',
+      prepareId: 'p-1',
+      txid: 't',
+    };
+    const begin = client(begun);
     const options = await begin.api.bitcoinConfirmBegin('Bitcoin', 'p-1');
-    const confirmation: Pick<WalletTransactionConfirmation, 'challengeId' | 'expiresAt'> = options;
-    expect(confirmation.expiresAt).toBe(expiresAt);
+    expect(begin.http.request).toHaveBeenLastCalledWith({
+      url: 'wallet/bitcoin/Bitcoin/prepare/p-1/confirm/begin',
+      method: 'POST',
+      token: TOKEN,
+    });
+    // @ts-expect-error The answer names no end.
+    const end: unknown = options.expiresAt;
+    expect(end).toBeUndefined();
+    const expiresAt = '2026-12-29T00:05:00.000Z';
+    const confirmation: WalletTransactionConfirmation = { challengeId: options.challengeId, response: {}, expiresAt };
+    expect(confirmation).toEqual({ challengeId: 'c-1', response: {}, expiresAt });
   });
 });

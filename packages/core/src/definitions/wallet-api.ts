@@ -114,7 +114,7 @@ export const WalletApiUrl = {
   diagnostics: 'wallet/diagnostics',
   esplora: (blockchain: WalletBitcoinBlockchain, path: string) =>
     `wallet/esplora/${walletSegment(blockchain)}/${walletEsploraPath(path)}`,
-  // Outdated: a wallet-api with the EVM routes below has no JSON-RPC route and answers 404.
+  // Outdated: wallet-api has removed its JSON-RPC route and answers 404; the EVM routes below take its place.
   evmRpc: (chainId: number | string) => `wallet/evm/${walletSegment(String(chainId))}/rpc`,
   // The EVM networks (family `evm`): the account of the session, its payments and their fees.
   evmAccount: (network: WalletEvmNetworkId) => `wallet/evm/${walletSegment(network)}/account`,
@@ -614,8 +614,8 @@ export interface WalletApiRefusal {
 /**
  * The refusal of a wallet-api payment route, or `undefined` when `error` is none: another error, a network error,
  * a code outside wallet-api's catalog (`BadRequest`, `PayloadTooLarge`, `SessionRequired`, `SessionInvalid`,
- * `WalletFamilyDisabled` come without `userMessage` and `retryable`), or an answer of a wallet-api that does not send
- * them yet. Then nothing about a retry is known.
+ * `WalletFamilyDisabled`, `WalletNetworkDisabled` come without `userMessage` and `retryable`), or an answer of a
+ * wallet-api that does not send them yet. Then nothing about a retry is known.
  */
 export function walletApiRefusal(error: unknown): WalletApiRefusal | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
@@ -1351,10 +1351,16 @@ export interface WalletDestinationRequest {
 export type WalletDestinationKind = 'bolt11' | 'sparkAddress' | 'bitcoinAddress' | 'evmAddress';
 
 /**
- * `reason` of a `DestinationUnsupported` for EVM texts: a request that is no payment, or without a valid target; an ENS
- * name in place of the address; a contract that is not in the registry of the network.
+ * `reason` of a `DestinationUnsupported`. `hostNotAllowed` is for scan to pay: an LNURL-pay or a Lightning address of a
+ * host that is not on the environment's list. The others are for EVM texts: `notAPayment`, a request that is no payment
+ * or has no valid target; `nameNotSupported`, an ENS name in place of the address; `assetNotListed`, a contract that is
+ * not in the registry of the network.
  */
-export type WalletDestinationUnsupportedReason = 'notAPayment' | 'nameNotSupported' | 'assetNotListed';
+export type WalletDestinationUnsupportedReason =
+  | 'hostNotAllowed'
+  | 'notAPayment'
+  | 'nameNotSupported'
+  | 'assetNotListed';
 
 /** Where the amount of a destination answer comes from: the BOLT11 invoice, or the `amount` of a BIP-21 URI. */
 export type WalletDestinationAmountSource = 'invoice' | 'uri';
@@ -1368,7 +1374,8 @@ export type WalletDestinationFamily = 'spark' | 'bitcoin' | 'evm';
 /**
  * Answer of `POST /wallet/destination` (200; the route stores nothing). Refusals: 403 `WalletFeatureDisabled`, 401
  * `SessionRequired`/`SessionInvalid`, 400 `BadRequest`, 429 `DestinationRateLimited`, 400 `DestinationUnrecognized`,
- * `DestinationUnsupported` (for an EVM text with a `reason`), `DestinationOtherNetwork`, `DestinationExpired`,
+ * `DestinationUnsupported` (for a host that is not listed and for an EVM text with a `reason`,
+ * {@link WalletDestinationUnsupportedReason}), `DestinationOtherNetwork`, `DestinationExpired`,
  * `DestinationInvalid` (an EVM address with a wrong checksum) (these carry `userMessage` and `retryable`, see
  * {@link walletApiRefusal}), 404 `EsploraNotConfigured` for a blockchain the Bitcoin routes do not
  * answer for.
@@ -2485,7 +2492,8 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
  * `PasskeyCredentialNotFound`; 409 `PrepareAlreadySubmitted`; 410 `PrepareExpired`; 429 `PrepareRateLimited`,
  * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
  * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
- * while the account has no confirmation key yet.
+ * while the account has no confirmation key yet. The answer names no end: the challenge lives 5 minutes and is used
+ * once, and the payment ends at the `expiresAt` of its prepare.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
@@ -2499,8 +2507,6 @@ export interface WalletTransactionConfirmationBeginResponse extends WalletAuthen
    * confirmation (`emailPasswordConfirmer`) confirms only `password` (or no kind, with `keyParameters`).
    */
   kind?: 'passkey' | 'password';
-  /** Until when wallet-api takes the confirmation. Absent from an older wallet-api. */
-  expiresAt?: string;
   /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
   keyParameters?: WalletEmailConfirmationKeyParameters;
 }
@@ -2529,8 +2535,9 @@ export interface WalletTransactionConfirmation {
   /** `AuthenticationResponseJSON`, PRF results stripped. */
   response: WalletWebAuthnResponseJSON;
   /**
-   * `expiresAt` of the `confirm/begin` answer, for information alone: `BitcoinSend` of `@dfx.swiss/wallet` neither
-   * compares it with a clock nor sends it; whether a confirmation still counts is wallet-api's answer to the submit
+   * Not from wallet-api, whose `confirm/begin` answer names no end (the challenge lives 5 minutes): an end a gate of the
+   * device (`confirmTransaction`) may note, for information alone. `BitcoinSend` of `@dfx.swiss/wallet` neither compares
+   * it with a clock nor sends it; whether a confirmation still counts is wallet-api's answer to the submit
    * (`TransactionConfirmationInvalid`). No part of the request; wallet-api ignores it.
    */
   expiresAt?: string;
@@ -2788,6 +2795,8 @@ export type WalletEvmFiat = Partial<Record<WalletFiatCurrency, WalletEvmFiatValu
 export interface WalletEvmPayment {
   prepareId: string;
   network: WalletEvmNetworkId;
+  /** The address the nonce was read for and that has to sign. A device signs only when it is the address of its own key. */
+  from: WalletHex;
   state: WalletEvmPaymentState;
   kind: WalletEvmPaymentKind;
   /** For a `speedUp` and a `cancel`: the `prepareId` of the payment itself, its first version. */
@@ -2826,16 +2835,22 @@ export interface WalletEvmSpeedUpRequest {
  * another digest and without a `txid` (the transaction hash covers the signature). The last 32 bytes of the challenge are
  * SHA-256 of the UTF-8 text `dfx-wallet-evm-confirmation:v1` + `\n` + network id + `\n` + lower-case `prepareId` + `\n` +
  * lower-case signing hash with `0x` (no trailing newline). A device confirms only that digest of the payment it signs.
+ * The answer names no end: the challenge lives 5 minutes and is used once, and the payment ends at its own `expiresAt`
+ * ({@link WalletEvmPayment}). `kind` is always there and tells the two forms apart: `passkey`, with the WebAuthn request
+ * options for the active passkeys of the account beside the other fields; `password`, an e-mail account, without them.
  */
-export interface WalletEvmConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
-  prepareId: string;
-  /** `passkey` or `password`, as {@link WalletTransactionConfirmationBeginResponse.kind}. */
-  kind?: 'passkey' | 'password';
-  /** Until when wallet-api takes the confirmation. */
-  expiresAt?: string;
-  /** For an e-mail account only: how its device derives the confirmation key from the wallet password. */
-  keyParameters?: WalletEmailConfirmationKeyParameters;
-}
+export type WalletEvmConfirmationBeginResponse = { prepareId: string } & (
+  | (WalletAuthenticateBeginResponse & { kind: 'passkey'; keyParameters?: never })
+  | {
+      kind: 'password';
+      /** base64url of 64 bytes: 32 random ones, then the digest. */
+      challenge: string;
+      /** Goes into `confirmation.challengeId` of the submit, as for a passkey. */
+      challengeId: string;
+      /** How the device derives the confirmation key from the wallet password. */
+      keyParameters?: WalletEmailConfirmationKeyParameters;
+    }
+);
 
 /**
  * `POST /wallet/evm/:network/submit` (bearer). Without `transaction` the answer is the outcome of an earlier submit (409
