@@ -1744,8 +1744,8 @@ all.
 ## Waystone test network
 
 The wallet glue for the three published Waystone BIP drafts (P2MR outputs, Wayscript, Schnorr signatures for secp521r1)
-with SHRINCS (BIP 363, draft). The rules, their vectors and the pinned commits (`WAYSTONE_SPECS`) are in
-`@dfx.swiss/waystone` ([its README](../waystone/README.md)); this package re-exports what an app shows
+with SHRINCS (BIP 363, draft). waystone.info defines the standard (<https://waystone.info/standard/>);
+`@dfx.swiss/waystone` implements it ([its README](../waystone/README.md)); this package re-exports what an app shows
 (`WAYSTONE_SPECS`, `WAYSTONE_PROPOSAL_URL`, `WAYSTONE_UNSUPPORTED`). The drafts are not active on any Bitcoin network, and
 the coins of the test network have no value: never send bitcoin to one of these addresses.
 
