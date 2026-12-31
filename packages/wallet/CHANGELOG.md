@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.47](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.46...@dfx.swiss/wallet@2.0.0-beta.47) (2026-12-31)
+
+### Bug Fixes
+
+- **release:** end an overtaken beta run before it asks npm ([5280d30](https://github.com/DFXswiss/packages/commit/5280d304ad865437a34073f02a26db4e25afdd9d))
+- **release:** refuse a beta publish of an unpublished stable version ([00c2a46](https://github.com/DFXswiss/packages/commit/00c2a46c77ff046e9db4566ef6f42d2c3dba4b80))
+
 # [2.0.0-beta.46](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.45...@dfx.swiss/wallet@2.0.0-beta.46) (2026-12-31)
 
 ### Bug Fixes
