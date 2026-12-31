@@ -25,9 +25,12 @@ import {
   WAYSTONE_TRIPLE_SIGNATURE_BYTES,
   bytesToHex,
   checkP2mrInput,
+  checkWaystoneTripleInput,
   hexToBytes,
   loadShrincs,
   p2mrAddress,
+  p2mrBranchHash,
+  p2mrLeafHash,
   p2mrScriptPubKey,
   p2mrTree,
   parseRawTx,
@@ -75,10 +78,25 @@ describe('the package follows the definition of the standard', () => {
   it('knows every part of the definition: compared below, or not held by this package', () => {
     const compared = ['annexPrefix', 'budget', 'components', 'controlBlock', 'drafts', 'hashTypes', 'keyTypes'];
     compared.push('leafVersion', 'limits', 'node', 'output', 'shrincs', 'signatureMessage', 'walletProfile');
+    // Newer versions of the definition state it; the test below compares it wherever it is stated.
+    const comparedIfStated = ['merkle'];
     // The chain, its blocks and its policy are the node's; the rules version is compared in @dfx.swiss/wallet.
     const notHeld = ['chain', 'comparedBip', 'definition', 'formatVersion', 'network', 'policy', 'production'];
     notHeld.push('requiredBips', 'rulesVersion', 'verification', 'verifiedAt');
-    expect(Object.keys(definition).sort()).toEqual([...compared, ...notHeld].sort());
+    const parts = Object.keys(definition);
+    expect(parts).toEqual(expect.arrayContaining(compared));
+    expect(parts.filter((part) => ![...compared, ...comparedIfStated, ...notHeld].includes(part))).toEqual([]);
+  });
+
+  it('hashes of the Merkle tree', () => {
+    const { leafTag, branchTag } = { leafTag: 'TapLeaf', branchTag: 'TapBranch', ...definition.merkle };
+    const [a, b] = [Uint8Array.of(0x51), Uint8Array.of(0x52)].map((script) => {
+      const hash = taggedHash(leafTag, Uint8Array.of(WAYSCRIPT_LEAF_VERSION, script.length), script);
+      expect(bytesToHex(p2mrLeafHash(WAYSCRIPT_LEAF_VERSION, script))).toBe(bytesToHex(hash));
+      return hash;
+    });
+    const [low, high] = bytesToHex(a) < bytesToHex(b) ? [a, b] : [b, a];
+    expect(bytesToHex(p2mrBranchHash(a, b))).toBe(bytesToHex(taggedHash(branchTag, low, high)));
   });
 
   it('drafts and SHRINCS sources', () => {
@@ -186,6 +204,19 @@ describe('the package follows the definition of the standard', () => {
     // A single leaf: no Merkle path in the control block.
     expect(profile.leaves).toBe(1);
     expect(bytesToHex(waystoneTripleOutput(hexToBytes(publicKey)).leaf.controlBlock)).toBe(profile.controlBlock);
+  });
+
+  it('the witness of a wallet', async () => {
+    const form = { witness: ['signature', 'script', 'controlBlock'], annex: 'none', ...definition.walletProfile };
+    const entry = kat.cases.find(({ name }) => name === 'input 0 of a payment with change');
+    const tx = parseRawTx(hexToBytes(entry.tx));
+    const prevouts = entry.prevouts.map((p) => ({ amount: BigInt(p.amountSats), script: hexToBytes(p.scriptPubKey) }));
+    const { leaf } = waystoneTripleOutput(hexToBytes(signing(WAYSTONE_TRIPLE_KEY_TYPE_BYTE).publicKey));
+    const elements: Record<string, Uint8Array> = { ...leaf, signature: tx.inputs[0].witness[0] };
+    tx.inputs[0].witness = form.witness.map((element: string) => elements[element]);
+    expect(checkWaystoneTripleInput(tx, 0, prevouts, await loadShrincs())).toMatchObject({ valid: true });
+    // triple.test.ts: the check of the wallet refuses an annex.
+    expect(form.annex).toBe('none');
   });
 });
 
