@@ -878,7 +878,7 @@ export type WalletFeatureName =
   | 'walletSettings'
   // The regtest-only Waystone/P2MR experiment for passkey wallets (`/wallet/waystone/regtest/*`).
   | 'waystoneRegtest'
-  // The once-only welcome grant of a new account's stable Waystone address in the shared DEV mode
+  // The once-only welcome grant of a new account's stable Waystone address on the shared test network
   // (`stableAddress: true` of `POST /wallet/waystone/regtest/live/address`, `welcomeGrant` of its answers).
   | 'waystoneWelcomeGrant';
 
@@ -1187,7 +1187,7 @@ export interface WalletWaystoneLiveAddressRequest {
   publicKey: string;
   address: string;
   /**
-   * `true` only for the wallet's stable address of the shared DEV network (`WaystoneTripleWallet` of
+   * `true` only for the wallet's stable address of the shared test network (`WaystoneTripleWallet` of
    * `@dfx.swiss/wallet`), which that network requires; without it no welcome grant is created. With `true`
    * wallet-api may create the account's once-only welcome grant (`welcomeGrant`); a failing condition of the grant
    * never fails the registration.
@@ -1195,11 +1195,11 @@ export interface WalletWaystoneLiveAddressRequest {
   stableAddress?: boolean;
 }
 
-/** The states of the once-only welcome grant of the shared DEV network. */
+/** The states of the once-only welcome grant of the shared test network. */
 export type WalletWaystoneWelcomeGrantStatus = 'pending' | 'queued' | 'confirmed' | 'failed';
 
 /**
- * The account's once-only welcome grant of the shared DEV network (wallet-api switch `waystoneWelcomeGrant`): created
+ * The account's once-only welcome grant of the shared test network (wallet-api switch `waystoneWelcomeGrant`): created
  * at the first `stableAddress: true` registration of a new account, paid on-chain by wallet-api's sync service. No
  * client action claims it.
  */
@@ -1295,7 +1295,7 @@ export interface WalletWaystoneLiveIncoming {
   kind: 'received' | 'change' | 'welcomeGrant';
 }
 
-/** `isolated`: wallet-api's own node with a faucet. `shared`: the shared DEV network, without a faucet. */
+/** `isolated`: wallet-api's own node with a faucet. `shared`: the shared test network, without a faucet. */
 export type WalletWaystoneLiveMode = 'isolated' | 'shared';
 
 /**
@@ -1378,7 +1378,7 @@ export interface WalletWaystoneLiveSubmitRequest {
   prepareId: string;
   signedTx: string;
   /**
-   * The payment confirmation of a prepare of the stable address (`stableAddress: true`, DEV shared mode), as on the
+   * The payment confirmation of a prepare of the stable address (`stableAddress: true`, `shared` mode), as on the
    * Bitcoin submit (feature `transactionPasskeyConfirmation`): the passkey assertion or the e-mail account's signature
    * of the challenge that `POST /wallet/bitcoin/BitcoinRegtest/prepare/:prepareId/confirm/begin` answers for this
    * Waystone `prepareId` (same route and answer as for a Bitcoin prepare; the challenge digest names `BitcoinRegtest`,

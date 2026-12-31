@@ -7,7 +7,7 @@ import { isBytes, utf8ToBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
 
 /**
- * Version 2 of the wallet's stable Waystone test keys (DEV shared network, `WaystoneTripleWallet`): three independent
+ * Version 2 of the wallet's stable Waystone test keys (shared test network, `WaystoneTripleWallet`): three independent
  * keys, secp256k1, secp521r1 and a SHRINCS seed. Frozen: changing any value gives every wallet another Waystone address.
  * Known-answer vectors: `__tests__/fixtures/waystone-triple-v2.json`. The DFX test networks v2 and v3 use the same keys;
  * only their public encoding, and with it the address, differs. Version 1, a single secp521r1 key of the first test

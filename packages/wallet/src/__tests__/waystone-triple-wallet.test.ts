@@ -343,6 +343,13 @@ describe('WaystoneTripleWallet: gates', () => {
     },
   );
 
+  it('opens on PRD with a mainnet ring: the same known-answer address', async () => {
+    const keys = KeyRing.fromMnemonic(VECTOR.mnemonic, { bitcoinNetwork: 'mainnet' });
+    expect(keys.bitcoinNetwork).toBe('mainnet');
+    const wallet = await WaystoneTripleWallet.open({ ...baseOptions(), env: 'prd', regtestEnvs: ['prd'], keys });
+    expect(wallet.ownAddress).toBe(VECTOR.address);
+  });
+
   // The other side of the rule: the list that opens this identity on PRD opens no other regtest path there.
   it('opens nothing else of regtest on PRD with the same list', async () => {
     const regtestEnvs: WalletEnv[] = ['dev', 'stg', 'prd'];

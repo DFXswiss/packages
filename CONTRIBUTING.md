@@ -373,8 +373,8 @@ safety rule (decision D28: regtest is never offered in production and is refused
 says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
 override the list), so it stays outside this rule. So is `WAYSTONE_TRIPLE_ENVS`
 (`packages/wallet/src/waystone/triple-wallet.ts`): the stable Waystone identity, which derives keys of a test network
-only, opens on DEV, STG and PRD where the app names the environment; it is the one test network code admits on PRD, and
-its gate opens no other regtest path. The switches the packages follow are
+only, opens on DEV, STG and PRD where the app names the environment; it is the sole exception to the refusal of regtest
+on PRD, and its gate opens no other regtest path. The switches the packages follow are
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed

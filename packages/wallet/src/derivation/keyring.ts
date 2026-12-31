@@ -347,7 +347,7 @@ export function withPrivateKey<T>(keys: KeyRing, path: KeyPath, use: (privateKey
 }
 
 /**
- * Package-internal access to the ring's Waystone secrets (`WAYSTONE_TRIPLE_V2`, DEV shared network only, see
+ * Package-internal access to the ring's Waystone secrets (`WAYSTONE_TRIPLE_V2`, shared test network only, see
  * `WaystoneTripleWallet`): derives them from the ring's seed, passes them to the synchronous `use` and wipes all three
  * afterwards, also when `use` throws. No key of the ring's chains is used for them. Not exported from the package index.
  */

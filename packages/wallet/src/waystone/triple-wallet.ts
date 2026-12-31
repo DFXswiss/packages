@@ -81,7 +81,8 @@ import { isWaystoneOffered } from './availability';
 export const WAYSTONE_TRIPLE_VERSION = WAYSTONE_TRIPLE_V2.version;
 /**
  * The environments the identity runs in, each only when the app names it in `regtestEnvs` as well. A fixed safety rule,
- * no feature switch, and a rule of this class alone: `isRegtestAllowed` still refuses every other regtest path on PRD.
+ * no feature switch, and a rule of this class alone: `isRegtestAllowed` still refuses the package's other regtest paths
+ * on PRD.
  */
 export const WAYSTONE_TRIPLE_ENVS: readonly WalletEnv[] = Object.freeze(['dev', 'stg', 'prd'] as const);
 /** The confirmation target of a payment, as the established payment confirmation names the chain. */
@@ -188,9 +189,9 @@ function isSubmitConfirmation(value: unknown): value is WalletSubmitConfirmation
 
 /**
  * Whether the identity may open in `env`: an environment of `WAYSTONE_TRIPLE_ENVS` the app names itself. Its own check
- * and not `isRegtestAllowed`, which refuses PRD whatever the app says and stays the gate of every other regtest path
- * (Bitcoin, Spark, chain clients, the disposable keys of `WaystoneLiveWallet`). This identity derives keys of the test
- * network only, so opening it on PRD opens no regtest address of a real chain's key.
+ * and not `isRegtestAllowed`, which refuses PRD whatever the app says and stays the gate of the other regtest paths of
+ * this package (Bitcoin, Spark, chain clients, `WaystoneLiveWallet`, `WaystoneRegtestExperiment`). This identity derives
+ * keys of the test network only, so opening it on PRD puts no key of a real chain on regtest.
  */
 function isTripleAllowed(env: unknown, regtestEnvs: readonly WalletEnv[] | undefined): boolean {
   return (

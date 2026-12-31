@@ -1698,9 +1698,10 @@ A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`,
 `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
 is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
 build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
-regtest experiment of its own; the network of the wallet-api wallet is never regtest in a hosted environment. The one
-exception on PRD is no Bitcoin regtest ring: `WaystoneTripleWallet` below, which derives keys of the Waystone test network
-only, has a gate of its own and opens on DEV, STG and PRD where `regtestEnvs` names the environment.
+regtest experiment of its own; the network of the wallet-api wallet is never regtest in a hosted environment. The sole
+exception to the refusal of regtest on PRD is no Bitcoin regtest ring: `WaystoneTripleWallet` below, which derives keys of
+the Waystone test network only, has a gate of its own and opens on DEV, STG and PRD where `regtestEnvs` names the
+environment. The rule is about regtest alone: rings of testnet4 and Mutinynet pass no such gate in any environment.
 
 The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
 through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
@@ -1739,8 +1740,8 @@ history and broadcasts through the backend Esplora forward (`walletData/esplora/
 DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
-`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no Bitcoin
-regtest at all.
+`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. On PRD these
+endpoints never answer for `BitcoinRegtest`.
 
 ## Waystone test network
 
@@ -1751,9 +1752,10 @@ with SHRINCS (BIP 363, draft). The rules, their vectors and the pinned commits (
 the coins of the test network have no value: never send bitcoin to one of these addresses.
 
 Everything here runs only while wallet-api reports its switch `waystoneRegtest` on (`features.waystoneRegtest` of
-`GET /v1/wallet/config`) and only in an environment the app names in `regtestEnvs`. `WaystoneTripleWallet` opens on DEV,
-STG and PRD; `WaystoneLiveWallet` and `WaystoneRegtestExperiment` follow the regtest rule above and are refused on PRD in
-code whatever the list says.
+`GET /v1/wallet/config`), and each only in its environments. `WaystoneTripleWallet` opens on DEV, STG and PRD, and only
+where the app names the environment in `regtestEnvs`; without a list it opens nowhere. `WaystoneLiveWallet` and
+`WaystoneRegtestExperiment` follow the regtest rule above: without a list they run on LOC alone (`DEFAULT_REGTEST_ENVS`),
+with one in the environments it names, and on PRD they are refused in code whatever the list says.
 
 ### Rules generation
 
