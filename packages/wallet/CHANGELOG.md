@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.44](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.43...@dfx.swiss/wallet@2.0.0-beta.44) (2026-12-31)
+
+### Bug Fixes
+
+- **core,wallet:** sign only with the confirmation the call saw, abort a check given up ([0468142](https://github.com/DFXswiss/packages/commit/0468142df83b98fd702971e10634266db8820ec4))
+
 # [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.42...@dfx.swiss/wallet@2.0.0-beta.43) (2026-12-30)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
