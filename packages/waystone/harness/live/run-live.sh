@@ -360,9 +360,14 @@ site_smoke() {
 
 # `up --services-only`: the patched node alone, without the explorer, set up exactly where and as the explorer runs it
 # (user waystone-explorer behind the same loopback-only owner rule, data in EXPLORER_STATE/node, the same flags), so that
-# the node controls and ../site/run-site.sh down work on it unchanged.
+# the node controls and ../site/run-site.sh down work on it unchanged. The site only touches a state directory that holds
+# its marker file, so this one gets the marker when it is created, and one without the marker is refused here as well.
+SITE_MARKER=.created-by-run-site
 bare_node_up() {
   local login="${STATE}/walletsync/.cookie"
+  if [[ -e "${EXPLORER_STATE}" && ! -f "${EXPLORER_STATE}/${SITE_MARKER}" ]]; then
+    die "${EXPLORER_STATE} was not created by this harness (no ${SITE_MARKER} in it); nothing was changed"
+  fi
   if [[ -x "${EXPLORER_STATE}/bin/bitcoin-cli" ]] && as_explorer "${EXPLORER_STATE}/bin/bitcoin-cli" -regtest \
     -datadir="${EXPLORER_STATE}/node" -rpcport="${NODE_PORT}" getblockcount >/dev/null 2>&1; then
     log "the patched node already runs on 127.0.0.1:${NODE_PORT}"
@@ -376,6 +381,8 @@ bare_node_up() {
       "${tool}" -C OUTPUT -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT 2>/dev/null ||
         "${tool}" -I OUTPUT 1 -m owner --uid-owner "${EXPLORER_USER}" ! -o lo -j REJECT
     done
+    mkdir -p "${EXPLORER_STATE}"
+    : >"${EXPLORER_STATE}/${SITE_MARKER}"
     mkdir -p "${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"
     install -m 0755 "${CORE_BUILD_BIN}/bitcoind" "${CORE_BUILD_BIN}/bitcoin-cli" "${EXPLORER_STATE}/bin/"
     chown -R "${EXPLORER_USER}" "${EXPLORER_STATE}"

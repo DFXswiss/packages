@@ -11,6 +11,15 @@ describe('pinned sources', () => {
     for (const spec of Object.values(WAYSTONE_SPECS)) expect(spec.commit).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('follows the same drafts as the copied node, explorer and site', () => {
+    const { drafts, rulesVersion } = JSON.parse(readFileSync(join(__dirname, '../../harness/sources.json'), 'utf8'));
+    expect(rulesVersion).toBe(3);
+    const { waystone, wayscript, secp521r1, shrincs } = WAYSTONE_SPECS;
+    for (const [name, spec] of Object.entries({ waystone, wayscript, secp521r1_schnorr: secp521r1, shrincs }))
+      expect(drafts[name]).toMatchObject({ repository: spec.repository, commit: spec.commit, file: spec.path });
+    expect(Object.keys(drafts)).toHaveLength(4);
+  });
+
   it('says what it does not do', () => {
     expect(WAYSTONE_UNSUPPORTED.map(({ part }) => part)).toEqual(['consensus', 'statefulSigning']);
     expect(WAYSTONE_UNSUPPORTED[0].reason).toContain('not active on any Bitcoin network');

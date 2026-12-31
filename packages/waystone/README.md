@@ -117,19 +117,20 @@ What is independent of what:
   references, each checked against its SHA-256; transactions, trees, messages and hybrids are written from the text of
   the drafts. A verdict is stated where a case is built, never computed.
 - SHRINCS is Python there and C (WebAssembly) here. The elliptic curves are Python there and `@noble/curves` here.
-- `judge` runs a third implementation over the file, the Python interpreter of waystoneinfo/waystone.info, which has
+- `judge` runs a third implementation over the file, the Python interpreter in `harness/regtest-node/reference`, which has
   the same Python references for secp521r1 and SHRINCS but its own BIP 340. It agrees on all 431 cases it can judge; it
   leaves out the scriptSig case, OP_RIPEMD160 with OP_HASH160, and OP_CHECKSEQUENCEVERIFY.
 - The patched node replayed the whole file and agreed on all 440 cases, and this package agreed on all 314 cases of the
-  node's own scenario (node patch of waystoneinfo/waystone.info at `3c5477a3`, this file at `95c0adbb`). The node runs
-  the same SHRINCS C sources as this package, so for SHRINCS it is no independent check.
+  node's own scenario, 125 of them valid and mined (waystoneinfo/waystone.info at `1e9568f5`, this package at
+  `3c29cfb9`). In the same run the node's code passed every published secp521r1 vector: 103 of 103 signatures and 13 of
+  13 points. The node runs the same SHRINCS C sources as this package, so for SHRINCS it is no independent check.
 
 ```bash
 BIPS=...        # bitcoin/bips at the commit above
 SECP521R1=...   # bip-schnorr-secp521r1/ of the draft
 python3 -I scripts/kat/wayscript.py generate $BIPS $SECP521R1 > src/__tests__/fixtures/wayscript-kat.json
 python3 -I scripts/kat/wayscript.py regtest $BIPS $SECP521R1 > src/__tests__/fixtures/waystone-regtest-kat.json
-python3 -I scripts/kat/wayscript.py judge src/__tests__/fixtures/wayscript-kat.json $REFERENCE
+python3 -I scripts/kat/wayscript.py judge src/__tests__/fixtures/wayscript-kat.json harness/regtest-node/reference
 ```
 
 The tests (`npm test`) have a 100 % coverage gate.
@@ -143,3 +144,17 @@ service, front-api and the app, driven by Playwright in Chromium; its [operator 
 setup, health checks, use, reset and teardown. [`harness/explorer-snapshot/`](harness/explorer-snapshot/README.md) makes
 a static, offline copy of the blocks and transactions of one run. None of them is part of `npm test` or published (`files`
 holds only `dist`).
+
+**Copied, never edited here.** `harness/regtest-node`, `harness/fixtures`, `harness/explorer`, `harness/site` and
+`harness/sources.json` are written in [waystoneinfo/waystone.info](https://github.com/waystoneinfo/waystone.info) and are
+an unchanged copy of its commit `d3433d189ae8fee24c6a007c383a591c503d4f4d`, file modes included. A change is made there
+and copied here as a whole, with the new commit named in this line. Commands in these files start at the directory that
+holds `harness/`, which is `packages/waystone` here; `npm ci` belongs to the root of this repository.
+
+```bash
+npm ci && npx lerna run build --scope @dfx.swiss/waystone   # at the root; the site's tests load the built package
+bash packages/waystone/harness/site/test/run.sh             # the site's code, 100 % coverage
+bash packages/waystone/harness/explorer/test/run.sh         # the explorer patch on the pinned mempool source
+cd packages/waystone
+WAYSTONE_HARNESS=1 WAYSTONE_LIBRARY=$PWD bash harness/regtest-node/run.sh   # node and package, both directions
+```

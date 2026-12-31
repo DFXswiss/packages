@@ -678,7 +678,7 @@ describe('WaystoneTripleWallet: send', () => {
         ),
     ],
     [
-      'the key version of the generation before',
+      'the key version of another key type',
       (p) => ({
         ...p.build(
           [
@@ -687,7 +687,7 @@ describe('WaystoneTripleWallet: send', () => {
           ],
           p.change,
         ),
-        keyVersion: 0xa7,
+        keyVersion: 0x03,
       }),
     ],
     [

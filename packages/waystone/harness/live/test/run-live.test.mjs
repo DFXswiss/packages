@@ -94,6 +94,18 @@ test('the patched node restarts with exactly the flags of the site, the vanilla 
   );
 });
 
+test('the services-only node directory carries the marker without which the site refuses to stop or delete it', () => {
+  const marker = /^MARKER=(\S+)$/m.exec(readFileSync(SITE, 'utf8'));
+  assert.ok(marker, 'the marker of run-site.sh');
+  assert.equal(/^SITE_MARKER=(\S+)$/m.exec(source)[1], marker[1]);
+  const body = /^bare_node_up\(\) \{[\s\S]*?^\}/m.exec(source)[0];
+  // A directory without the marker is refused before anything else; a new one is marked before anything is put into it.
+  const refusal = body.indexOf('! -f "${EXPLORER_STATE}/${SITE_MARKER}"');
+  const mark = body.indexOf(': >"${EXPLORER_STATE}/${SITE_MARKER}"');
+  assert.ok(refusal > 0 && refusal < body.indexOf('regtest-node/run.sh'));
+  assert.ok(mark > refusal && mark < body.indexOf('"${EXPLORER_STATE}/bin" "${EXPLORER_STATE}/node"'));
+});
+
 test('wallet-api and the sync get only the walletsync login, never a node cookie', () => {
   // Every write of node-target names the site's node-target, the harness's walletsync login or a copy of the default.
   const writes = source.split('\n').filter((line) => /node-target(\.default)?"?$/.test(line) && /(>|cp )/.test(line));
