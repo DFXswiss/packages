@@ -96,6 +96,24 @@ test('the patched node restarts with exactly the flags of the site, the vanilla 
   );
 });
 
+test('no node gets a setting the patch refuses: a path outside its data directory or other rules of regtest', () => {
+  // ../regtest-node/README.md, "Data directory": the node writes only to its own directory, on the command line and in
+  // the bitcoin.conf that walletsync_login writes before the first start.
+  const refused = ['blocksdir', 'settings', 'debuglogfile', 'pid', 'rpccookiefile', 'walletdir', 'includeconf'];
+  const rules = ['testactivationheight', 'vbparams', 'test'];
+  for (const option of [...refused, ...rules]) {
+    assert.doesNotMatch(source, new RegExp(`(^|[\\s"'(])-?-${option}=`, 'm'), option);
+    assert.doesNotMatch(source, new RegExp(`echo "${option}=`), option);
+  }
+  // Two chains, two directories: neither is in the other.
+  const defaults = ['STATE', 'EXPLORER_STATE'].map(
+    (name) => new RegExp(`^${name}=".*:-(\\S+)\\}"$`, 'm').exec(source)[1],
+  );
+  assert.deepEqual(defaults, ['/var/lib/waystone-live', '/var/lib/waystone-explorer']);
+  assert.match(source, /-datadir="\$\{EXPLORER_STATE\}\/node"/);
+  assert.match(source, /^ {2}local dir="\$\{STATE\}\/vanilla"$/m);
+});
+
 test('the services-only node directory carries the marker without which the site refuses to stop or delete it', () => {
   const marker = /^MARKER=(\S+)$/m.exec(readFileSync(SITE, 'utf8'));
   assert.ok(marker, 'the marker of run-site.sh');

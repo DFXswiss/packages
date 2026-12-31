@@ -148,7 +148,7 @@ test('a defined key type with key data of the wrong length, and an empty key, ar
   assertUnrecognized(p2mrInput('00ac', [wayscriptSignature(1)]), 'empty key');
 });
 
-test('every other first byte is an unknown key type whose non-empty signature succeeds', () => {
+test('every other first byte is an unknown key type whose check every non-empty element passes', () => {
   for (let type = 0; type < 256; type++) {
     if (COMPONENTS[type]) continue;
     const script = checksig(byte(type) + filler('key', 32));
@@ -156,7 +156,7 @@ test('every other first byte is an unknown key type whose non-empty signature su
     assert.equal(kindOf(vin), 'unknown-key');
     assert.equal(
       inputSignatureNote(vin),
-      `unknown key type 0x${byte(type)}: every non-empty signature succeeds`,
+      `unknown key type 0x${byte(type)}: every non-empty element succeeds, no signature is needed`,
     );
     assert.deepEqual(processInputSignatures(vin), []);
     assert.equal(kindOf(p2mrInput(script, [''])), 'unsigned');
@@ -227,7 +227,7 @@ test('scripts with several keys: the first key takes the top element, empty sign
   const both = `${push(a)}ad${push(b)}ac`;
   const two = parseP2mrInput(p2mrInput(both, [sb, sa]));
   assert.deepEqual(two.signatures.map((s) => s.signature), [sa, sb]);
-  assert.equal(two.leaf.required, 2);
+  assert.deepEqual([two.leaf.mandatory, two.leaf.threshold], [2, 0]);
   assert.equal(describeLeaf(two.leaf).title, 'All 2 keys must sign');
   assertUnrecognized(p2mrInput(both, [sa, sb]), 'swapped');
   assertUnrecognized(p2mrInput(both, [sa]), 'one element for two keys');
@@ -236,7 +236,7 @@ test('scripts with several keys: the first key takes the top element, empty sign
   const some = parseP2mrInput(p2mrInput(threshold, [sc, '', sa]));
   assert.equal(some.kind, 'signed');
   assert.deepEqual(some.leaf.checks.map((check) => check.signed), [true, false, true]);
-  assert.equal(some.leaf.required, 2);
+  assert.deepEqual([some.leaf.mandatory, some.leaf.threshold], [0, 2]);
   assert.equal(describeLeaf(some.leaf).title, '2 of 3 keys must sign');
   assert.equal(kindOf(p2mrInput(threshold, ['', '', ''])), 'unsigned');
   assertUnrecognized(p2mrInput(threshold.replace(/529c$/, '549c'), [sc, sb, sa]), '4 of 3');
@@ -248,7 +248,12 @@ test('scripts with several keys: the first key takes the top element, empty sign
   // Signatures of a known and of an unknown key type in one script show the known one.
   const mixed = p2mrInput(`${push('04aa')}ad${push(b)}ac`, [sb, 'ff']);
   assert.equal(processInputSignatures(mixed).length, 1);
-  assert.match(describeLeaf(parseP2mrInput(mixed).leaf).text, /unknown key type; every non-empty signature succeeds/);
+  assert.deepEqual(describeLeaf(parseP2mrInput(mixed).leaf), {
+    title: 'All 2 key checks must succeed',
+    text:
+      'Key types: 0x04, 0x02. No rule is defined for an unknown key type: its check needs no signature, every ' +
+      'non-empty element succeeds. The network node checks the signatures of the other keys.',
+  });
   // Scripts the explorer does not decode keep their proven leaf.
   for (const [script, stack] of [
     ['51', []],
@@ -283,6 +288,163 @@ test('the words of a revealed leaf, with the recommendation of the drafts where 
   assert.doesNotMatch(text(`${push(k1)}ad${push(k2)}ac`, [s2, s1]), advice);
   assert.match(text(`${push(k1)}ac${push(k2)}ba519c`, ['', s1]), advice);
   assert.match(text(checksig('04aa'), ['01']), advice);
+});
+
+test('mandatory checks before a threshold stay apart from it, and only what every combination contains is required', () => {
+  const advice = /recommend that every spending path requires at least one secp521r1 or SHRINCS signature/;
+  const key = (type, n) => wayscriptKey(type, `key ${n}`);
+  const signature = (type, n) => wayscriptSignature(type, { label: `signature ${n}` });
+  /** `verified` keys with CHECKSIGVERIFY, then `counted` keys with `n` of them needed; the first `signing` counted keys sign. */
+  const read = (verified, counted, n, { equal = '9c', signing = n } = {}) => {
+    const all = [...verified, ...counted];
+    const script =
+      verified.map((type, i) => `${push(key(type, i))}ad`).join('') +
+      counted.map((type, i) => `${push(key(type, verified.length + i))}${i ? 'ba' : 'ac'}`).join('') +
+      byte(0x50 + n) +
+      equal;
+    const stack = all.map((type, i) => (i < verified.length + signing ? signature(type, i) : '')).reverse();
+    const { kind, leaf } = parseP2mrInput(p2mrInput(script, stack));
+    assert.equal(kind, 'signed');
+    const { title, text } = describeLeaf(leaf);
+    return { rule: [leaf.mandatory, leaf.threshold], title, text, advised: advice.test(text) };
+  };
+
+  for (const equal of ['9c', 'a2']) {
+    // a mandatory SHRINCS key and one of two secp256k1 keys: every spend has a SHRINCS signature
+    const strongFirst = read([0x40], [0x01, 0x01], 1, { equal });
+    assert.deepEqual(strongFirst.rule, [1, 1]);
+    assert.equal(strongFirst.title, 'Key 0x40 required, and 1 of 2 other keys');
+    assert.match(strongFirst.text, /^Key types: 0x40 \(required\); 0x01, 0x01 \(1 of these 2\)\./);
+    assert.equal(strongFirst.advised, false);
+    // a mandatory secp256k1 key and one of two strong keys: the threshold requires a strong one
+    const weakFirst = read([0x01], [0x02, 0x40], 1, { equal });
+    assert.equal(weakFirst.title, 'Key 0x01 required, and 1 of 2 other keys');
+    assert.equal(weakFirst.advised, false);
+  }
+  // [mandatory key types, threshold key types, n, advice of the drafts]
+  for (const [verified, counted, n, advised] of [
+    [[0x01], [0x01, 0x40], 1, true], // the weak one of the two is enough
+    [[0x01], [0x01, 0x40], 2, false],
+    [[0x01, 0x01], [0x01, 0x01, 0x43], 2, true],
+    [[0x01, 0x42], [0x01, 0x01, 0x01], 2, false],
+    [[0x01], [0x01, 0x02, 0x40], 2, false], // at most one of two is weak
+    [[], [0x01, 0x40], 1, true],
+    [[], [0x02, 0x40], 1, false],
+    [[], [0x01, 0x01, 0x40], 2, true],
+    [[], [0x01, 0x40, 0x42], 2, false],
+  ]) {
+    const name = JSON.stringify([verified, counted, n]);
+    const { rule, title, advised: shown } = read(verified, counted, n);
+    const every = n === counted.length;
+    assert.deepEqual(rule, every ? [verified.length + n, 0] : [verified.length, n], name);
+    assert.equal(shown, advised, name);
+    if (every) assert.equal(title, `All ${verified.length + n} keys must sign`, name);
+    else if (!verified.length) assert.equal(title, `${n} of ${counted.length} keys must sign`, name);
+    else if (verified.length > 1) assert.equal(title, `2 keys required, and ${n} of 3 other keys`, name);
+  }
+  // the words describe the rule, not the keys that happened to sign
+  assert.equal(read([0x01], [0x01, 0x40], 1, { equal: 'a2', signing: 2 }).advised, true);
+
+  // Forms whose rule is not certain are shown without one.
+  const [k, a, b] = [key(0x40, 0), key(0x01, 1), key(0x01, 2)];
+  const [sk, sa, sb] = [signature(0x40, 0), signature(0x01, 1), signature(0x01, 2)];
+  const oneOfTwo = `${push(a)}ac${push(b)}ba519c`;
+  for (const [name, script, stack] of [
+    ['a threshold inside IF', `${push(k)}ad63${oneOfTwo}67${push(a)}ac68`, ['', sa, '01', sk]],
+    ['a mandatory check inside IF', `63${push(k)}ad68${oneOfTwo}`, ['', sa, sk, '01']],
+    ['a threshold before another check', `${oneOfTwo}69${push(k)}ac`, [sk, '', sa]],
+    ['a threshold whose result is added to', `${oneOfTwo}${push(k)}ba529c`, [sk, '', sa]],
+    ['a threshold with its result inverted', `${push(k)}ad${oneOfTwo}91`, ['', sa, sk]],
+    ['two alternatives joined with BOOLOR', `${push(k)}ac7c${push(a)}ac9b`, [sa, sk]],
+    ['a mandatory key repeated in the threshold', `${push(a)}ad${oneOfTwo}`, ['', sa, sa]],
+    ['a key repeated in the threshold', `${push(a)}ac${push(a)}ba${push(b)}ba529c`, ['', sa, sa]],
+    ['a threshold of zero', `${push(k)}ad${push(a)}ac${push(b)}ba009c`, ['', '', sk]],
+    ['a threshold above the counted keys', `${push(k)}ad${push(a)}ac${push(b)}ba539c`, [sb, sa, sk]],
+    ['a time lock of zero as the result', `${push(k)}ad00b2`, [sk]],
+  ]) {
+    const vin = p2mrInput(script, stack);
+    assertUnrecognized(vin, name);
+    const { leaf } = parseP2mrInput(vin);
+    assert.equal(leaf.checks, null, name);
+    const words = describeLeaf(leaf);
+    assert.equal(words.title, 'Script revealed', name);
+    assert.doesNotMatch(words.text, advice, name);
+  }
+});
+
+test('an unknown key type in any place of any decoded form: checks that succeed, never signatures that are required', () => {
+  const advice = /recommend that every spending path requires at least one secp521r1 or SHRINCS signature/;
+  const needsNone = /No rule is defined for an unknown key type: its check needs no signature, every non-empty element succeeds\./;
+  const known = (type) => TYPES.includes(type);
+  const strong = (type) => known(type) && (type & 0x42) !== 0;
+  const types = (list) => list.map((type) => `0x${byte(type)}`).join(', ');
+  const key = (type, i) => (known(type) ? wayscriptKey(type, `key ${i}`) : `${byte(type)}${byte(i)}`);
+  // Every form of checkedKeys: [mandatory checks, counted checks, needed, script of the keys]
+  const verify = (keys) => keys.map((k) => `${push(k)}ad`).join('');
+  const count = (keys) => keys.map((k, i) => `${push(k)}${i ? 'ba' : 'ac'}`).join('');
+  const forms = { 'one CHECKSIG': [1, 0, 0, (keys) => checksig(keys[0])] };
+  forms['a time lock, then CHECKSIG'] = [1, 0, 0, (keys) => `5ab275${checksig(keys[0])}`];
+  forms['CHECKSIGVERIFY, then a time lock'] = [1, 0, 0, (keys) => `${verify(keys)}5ab2`];
+  for (const n of [2, 3]) {
+    forms[`${n} keys, CHECKSIGVERIFY and CHECKSIG`] = [n, 0, 0, (keys) => verify(keys.slice(0, -1)) + checksig(keys.at(-1))];
+    forms[`${n} keys, CHECKSIGVERIFY and a time lock`] = [n, 0, 0, (keys) => `${verify(keys)}5ab2`];
+  }
+  for (const [name, equal] of [['NUMEQUAL', '9c'], ['GREATERTHANOREQUAL', 'a2']]) {
+    for (const mandatory of [0, 1, 2]) {
+      for (const [n, counted] of [[1, 2], [2, 2], [2, 3]]) {
+        const script = (keys) =>
+          verify(keys.slice(0, mandatory)) + count(keys.slice(mandatory)) + byte(0x50 + n) + equal;
+        forms[`${mandatory} mandatory, ${n} of ${counted}, ${name}`] =
+          n === counted ? [mandatory + n, 0, 0, script] : [mandatory, counted, n, script];
+      }
+    }
+  }
+  let read = 0;
+  for (const [form, [mandatory, counted, needed, script]] of Object.entries(forms)) {
+    const size = mandatory + counted;
+    // Every choice of a weak, a strong and an unknown key type for every key
+    for (let choice = 0; choice < 3 ** size; choice++) {
+      const chosen = Array.from({ length: size }, (_, i) => [0x01, 0x42, 0x04][Math.floor(choice / 3 ** i) % 3]);
+      const name = `${form}: ${types(chosen)}`;
+      const first = chosen.slice(0, mandatory);
+      const others = chosen.slice(mandatory);
+      const stack = chosen
+        .map((type, i) => (i >= mandatory + needed ? '' : known(type) ? wayscriptSignature(type) : 'ff'))
+        .reverse();
+      const { kind, leaf } = parseP2mrInput(p2mrInput(script(chosen.map(key)), stack));
+      assert.deepEqual([leaf.mandatory, leaf.threshold], [mandatory, needed], name);
+      const met = chosen.slice(0, mandatory + needed);
+      assert.equal(kind, met.some(known) ? 'signed' : 'unknown-key', name);
+      const { title, text } = describeLeaf(leaf);
+      read++;
+
+      const unknown = chosen.some((type) => !known(type));
+      assert.equal(needsNone.test(text), unknown, name);
+      if (unknown) {
+        assert.doesNotMatch(title, /sign/i, name);
+        const rest = text.replace(needsNone, '').replace(advice, '');
+        assert.doesNotMatch(rest, /must sign|signatures? (?:is|are) required|requires/, name);
+        const words =
+          size === 1
+            ? 'Unknown key type 0x04'
+            : !counted
+              ? `All ${mandatory} key checks must succeed`
+              : !mandatory
+                ? `${needed} of ${counted} key checks must succeed`
+                : `${mandatory > 1 ? `${mandatory} key checks` : `Check of key ${types(first)}`} required, and ` +
+                  `${needed} of ${counted} other key checks`;
+        assert.equal(title, words, name);
+        if (mandatory && counted) {
+          assert.ok(text.startsWith(`Key types: ${types(first)} (check required); ${types(others)} (`), name);
+        }
+        assert.equal(/checks the signatures of the other keys\./.test(text), chosen.some(known), name);
+      }
+      // The advice appears exactly when some satisfying choice of checks has no strong signature.
+      const weakest = others.filter((type) => !strong(type)).length >= needed && !first.some(strong);
+      assert.equal(advice.test(text), weakest, name);
+    }
+  }
+  assert.ok(read > 500, `${read} scripts`);
 });
 
 test('transfers of one and two inputs read as signed on every input', () => {
@@ -511,7 +673,7 @@ test('known-answer cases of the node: the explorer agrees wherever the witness a
       const signing = [1, 2, 3].map((key) => threshold.slice(1).map(Number).includes(key));
       assert.equal(parsed.kind, 'signed', c.id);
       assert.deepEqual(parsed.leaf.checks.map((check) => check.signed), signing, c.id);
-      assert.equal(parsed.leaf.required, 2, c.id);
+      assert.deepEqual([parsed.leaf.mandatory, parsed.leaf.threshold], [0, 2], c.id);
     }
   }
   // The file has every kind of case this test reads.

@@ -17,7 +17,7 @@ import { RpcError } from '../lib/rpc.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-producer-'));
 const tx = (n) => ({ txid: n.repeat(64), wtxid: `w${n}`, hex: `${n}${n}` });
-const BAD = 'block-script-verify-flag-failed (Invalid Schnorr signature)';
+const BAD = 'block-script-verify-flag-failed (Invalid secp256k1 component signature)';
 const lastFund = (dir) => JSON.parse(readFileSync(join(dir, FUND_LAST_FILE), 'utf8'));
 
 /**

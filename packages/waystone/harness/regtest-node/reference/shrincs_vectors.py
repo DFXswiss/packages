@@ -1,8 +1,8 @@
 """Writes SHRINCS test vectors, made and judged by the reference code of BIP 363 (drafts/shrincs.py), to a CSV file.
 
 BIP 363 publishes no test vectors. The program waystone-draft-vectors of the node patch reads the file, so that the C code
-the node links and the reference code must agree on every row: valid signatures of every kind and size, each of them with
-every field changed, cut and extended, and random input. The keys are published test keys.
+the node links and the reference code must agree on every row: valid signatures of every size (255 stateful ones and the
+stateless one), selected ones with every field changed, cut and extended, and random input. The keys are published test keys.
 """
 
 import csv
@@ -67,10 +67,12 @@ short = shrincs.shrincs_keygen(data('short', 48), bytes([0, 9]))
 balanced = shrincs.shrincs_keygen(data('balanced', 48), bytes([1, 4]))
 message = data('message', 32)
 
-# Leaf depths around every change of the size of the leaf index, and both ends of the trees.
-for depth in (1, 2, 8, 9, 16, 17, 24, 25, 31, 32, 33, 254, 255):
+# Every leaf depth, so every size of a stateful signature. The changes only around every change of the size of the leaf index
+# and at both ends of the tree.
+for depth in range(1, 256):
     signature = shrincs.shrincs_sign(message, CTX, unbalanced[0], depth - 1, None)
-    attack(unbalanced[1], CTX, message, signature, f'unbalanced tree of depth 255, leaf at depth {depth}')
+    test = attack if depth in (1, 2, 8, 9, 16, 17, 24, 25, 31, 32, 33, 254, 255) else lambda *args: row(*args, True)
+    test(unbalanced[1], CTX, message, signature, f'unbalanced tree of depth 255, leaf at depth {depth}')
 attack(unbalanced[1], CTX, message, shrincs.shrincs_sign(message, CTX, unbalanced[0], 255, None), 'unbalanced tree of depth 255, last leaf')
 attack(short[1], CTX, message, shrincs.shrincs_sign(message, CTX, short[0], 9, None), 'unbalanced tree of depth 9, last leaf')
 for leaf in (0, 5, 15):
