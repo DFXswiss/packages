@@ -23,20 +23,34 @@ const UINT256_HEX_LENGTH = 66;
 // hidden (non-enumerable) property therefore counts like any other, and what is checked is what is signed, whatever the
 // object answers later.
 
+/**
+ * Runs code that touches a given object. Its getters and proxy traps are foreign code: whatever they throw becomes
+ * `evm-unreadable-input`, and neither their error nor its message goes on, for it may show a value of the object.
+ */
+export function reading<T>(read: () => T): T {
+  try {
+    return read();
+  } catch {
+    throw new WalletError('evm-unreadable-input', 'The given object cannot be read');
+  }
+}
+
 /** An object with fields: neither null nor a list, a text or any other value. */
 export function isObject(given: unknown): given is object {
-  return typeof given === 'object' && given !== null && !Array.isArray(given);
+  return typeof given === 'object' && given !== null && !reading(() => Array.isArray(given));
 }
 
 /** Reads each of `names` once. */
 export function readFields<Name extends string>(given: object, names: readonly Name[]): Record<Name, unknown> {
   const source = given as Record<Name, unknown>;
-  return Object.fromEntries(names.map((name) => [name, source[name]])) as Record<Name, unknown>;
+  return reading(() => Object.fromEntries(names.map((name) => [name, source[name]]))) as Record<Name, unknown>;
 }
 
 /**
  * Refuses a field that does not belong to `what`: one of the fields that were `read` but is not `allowed` here, and any
- * other own enumerable one with a value. The message never shows a name the package does not know.
+ * other own enumerable one with a text as its name and a value other than undefined. An unknown field that is inherited,
+ * hidden or named by a symbol is not looked for; nothing ever reads it. The message never shows a name the package does
+ * not know.
  */
 export function checkFields(
   given: object,
@@ -48,7 +62,7 @@ export function checkFields(
   const misplaced = known.find((name) => read[name] !== undefined && !allowed.includes(name));
   if (misplaced) throw new WalletError('evm-unexpected-field', `${misplaced} is no field of ${what}`);
   const others = given as Record<string, unknown>;
-  if (Object.keys(given).some((name) => !known.includes(name) && others[name] !== undefined)) {
+  if (reading(() => Object.keys(given).some((name) => !known.includes(name) && others[name] !== undefined))) {
     throw new WalletError('evm-unexpected-field', `There is an unknown field in ${what}`);
   }
 }

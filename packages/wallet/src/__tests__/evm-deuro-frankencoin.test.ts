@@ -183,6 +183,17 @@ describe('the calls of the exchange and of savings', () => {
     }
   });
 
+  it('are signed on the simulated Ethereum outside Production, and in Production on Ethereum alone', () => {
+    const chainId = 900_000_001;
+    for (const name of [APPROVE_INVEST, INVEST, SAVE, WITHDRAW_V2]) {
+      const { intent, prepared } = request(name, { chainId }, { chainId: `0x${chainId.toString(16)}` });
+      const { call, token } = checkEvmTransaction(intent, prepared, { env: 'loc' });
+      expect(call).toBe(checkEvmTransaction(request(name).intent, request(name).prepared).call);
+      expect(token?.chainId).toBe(chainId);
+      expect(refusal(name, { chainId }, { chainId: prepared.chainId })).toBe('evm-unsupported-chain');
+    }
+  });
+
   it('cancels a pending call with the cancel every transaction has', () => {
     const { prepared } = request(INVEST);
     const { nonce } = checkEvmTransaction(request(INVEST).intent, prepared);
@@ -470,7 +481,12 @@ describe('an ordinary payment to a contract of the exchange or of savings', () =
       expect(() => checkEvmTransaction(speedUp, prepared)).toThrow(refused);
       const lowerCase = pay(asset, recipient.toLowerCase());
       expect(() => checkEvmTransaction(lowerCase.intent, lowerCase.prepared)).toThrow(refused);
+      // The simulated Ethereum has the same contracts.
+      const onSimulated = { ...intent, chainId: 900_000_001 } as EvmIntent;
+      const transaction = { ...prepared, chainId: `0x${(900_000_001).toString(16)}` };
+      expect(() => checkEvmTransaction(onSimulated, transaction, { env: 'dev' })).toThrow(refused);
     }
+    expect(() => readEvmDestination(`ethereum:${recipient}?value=1`, { env: 'dev' })).toThrow(refused);
     expect(() => readEvmDestination(`ethereum:${recipient}?value=1`)).toThrow(refused);
     expect(() => readEvmDestination(`ethereum:${DEURO}/transfer?address=${recipient}`)).toThrow(refused);
   });

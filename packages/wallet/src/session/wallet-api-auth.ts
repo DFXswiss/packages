@@ -1,8 +1,10 @@
 import type {
   WalletAddress,
   WalletApi,
+  WalletAuthenticateBeginResponse,
   WalletChainId,
   WalletCredential,
+  WalletEvmConfirmationBeginResponse,
   WalletFamilies,
   WalletNetworkAvailability,
   WalletRevokeFinishRequest,
@@ -12,11 +14,16 @@ import type {
   WalletSessionResponse,
   WalletSparkSendConfirmationBeginResponse,
   WalletTransactionConfirmation,
-  WalletTransactionConfirmationBeginResponse,
   WalletUpsertAddressRequest,
   WalletWebAuthnResponseJSON,
 } from '@dfx.swiss/core';
-import { ApiException, hasWalletNetworks, isWalletFeatureDisabled, walletNetworkAvailability } from '@dfx.swiss/core';
+import {
+  ApiException,
+  hasWalletNetworks,
+  isWalletFeatureDisabled,
+  WALLET_EVM_NETWORK_IDS,
+  walletNetworkAvailability,
+} from '@dfx.swiss/core';
 import { sha256 } from '@noble/hashes/sha2';
 import type { BitcoinNetwork, SparkNetwork, WalletEnv } from '../config/environment';
 import { checkSparkNetwork, sparkNetworkOfAddress } from '../config/spark-network';
@@ -25,6 +32,8 @@ import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { encodeSparkAddress } from '../derivation/spark-keys';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
+import { ConfirmableEvmPayment, evmConfirmationDigest } from '../evm/evm-confirmation';
+import { isObject, reading } from '../evm/evm-fields';
 import { CredentialCache } from '../passkey/credential-cache';
 import type {
   CreatedPasswordPasskey,
@@ -126,8 +135,9 @@ export interface RecoveryExport {
  * When `GET /wallet/config` carries a `networks` table, an address is registered only while the network it belongs to
  * is exactly `true` there, besides its family: the Bitcoin address of a ring only on the wallet-api network of that
  * ring's own `bitcoinNetwork` (`Bitcoin`, `BitcoinMutinynet`, `BitcoinTestnet4` or `BitcoinRegtest`; another network of
- * the family being on does not count), the EVM address only on `Ethereum`, the Spark identity on `Spark` or
- * `Lightning` (the Lightning address of the wallet lives on that identity). Nothing falls back to another network. With
+ * the family being on does not count), the EVM address while any EVM network is on (`WALLET_EVM_NETWORK_IDS`: the wallet
+ * has the same address on all of them), the Spark identity on `Spark` or `Lightning` (the Lightning address of the
+ * wallet lives on that identity). Nothing falls back to another network. With
  * only `Waystone` on, no address is written and the sign-in still opens the wallet. Without the table (an older
  * wallet-api) the families alone decide, as before.
  */
@@ -584,20 +594,39 @@ export class WalletApiAuth {
     // Taken before anything is asked: what is begun is what is checked, for the passkey that was named.
     const pinned = new Uint8Array(credentialId);
     const { blockchain, prepareId, txid } = payment;
-    let options: WalletTransactionConfirmationBeginResponse;
-    try {
-      options = confirmBeginAnswer(await this.deps.api.bitcoinConfirmBegin(blockchain, prepareId, token));
-    } catch (error) {
-      if (isWalletFeatureDisabled(error)) {
-        throw new WalletError(
-          'confirmation-unavailable',
-          "wallet-api's transaction confirmation is off: nothing is signed",
-          { cause: error },
-        );
-      }
-      throw error;
-    }
+    const begin = () => this.deps.api.bitcoinConfirmBegin(blockchain, prepareId, token);
+    const options = confirmBeginAnswer(await begunConfirmation(begin));
     checkConfirmationChallenge(options, { blockchain, prepareId, txid });
+    return this.paymentAssertion(options, pinned);
+  }
+
+  /**
+   * The passkey confirmation of one prepared EVM payment, for `EvmSend`'s `confirmTransaction`: the same feature, the
+   * same ceremony and the same refusals as {@link transactionConfirmation}, for a PRF and a password session alike.
+   * `payment.signingHash` is the one this device computed from the transaction it checked (`EvmSend` passes it); the
+   * challenge must end with `evmConfirmationDigest` of the payment, `confirmation-mismatch` otherwise. The begin's answer
+   * must name the `kind` `passkey`: one without a `kind` is refused like one of another.
+   */
+  async evmTransactionConfirmation(
+    token: string,
+    payment: ConfirmableEvmPayment,
+    credentialId: Uint8Array,
+  ): Promise<WalletTransactionConfirmation> {
+    requireCredential(credentialId);
+    const pinned = new Uint8Array(credentialId);
+    const { network, prepareId, signingHash } = payment;
+    const begin = () => this.deps.api.evmConfirmBegin(network, prepareId, token);
+    const options = evmConfirmBeginAnswer(await begunConfirmation(begin));
+    if (options.kind !== 'passkey') throw otherConfirmationKind('passkey');
+    checkEvmConfirmationChallenge(options, { network, prepareId, signingHash });
+    return this.paymentAssertion(options, pinned);
+  }
+
+  /** The ceremony of a payment confirmation whose begin was checked. */
+  private async paymentAssertion(
+    options: WalletAuthenticateBeginResponse,
+    pinned: Uint8Array,
+  ): Promise<WalletTransactionConfirmation> {
     const response = await this.stepUpAssertion(options, pinned, true);
     // wallet-api's answer names no end, so none is handed on: whether the confirmation still counts is its answer to the
     // submit.
@@ -1074,7 +1103,8 @@ function normalizeFamilies(families: Partial<WalletFamilies> | undefined): Walle
 /**
  * The families whose address of a ring on `bitcoinNetwork` may be registered: `families` as they are without a networks
  * table; with one, each family also needs the network of its address to be on (Bitcoin: the wallet-api network of
- * exactly `bitcoinNetwork`; EVM: `Ethereum`; Spark: `Spark` or `Lightning`, which both use the Spark identity).
+ * exactly `bitcoinNetwork`; EVM: any EVM network, the address is the same on all of them; Spark: `Spark` or
+ * `Lightning`, which both use the Spark identity).
  */
 function registrableFamilies(
   families: WalletFamilies,
@@ -1085,7 +1115,7 @@ function registrableFamilies(
   return {
     bitcoin: families.bitcoin && networks[WALLET_API_BITCOIN_BLOCKCHAINS[bitcoinNetwork]] === true,
     spark: families.spark && (networks.Spark === true || networks.Lightning === true),
-    evm: families.evm && networks.Ethereum === true,
+    evm: families.evm && WALLET_EVM_NETWORK_IDS.some((id) => networks[id] === true),
   };
 }
 
@@ -1144,31 +1174,81 @@ export function checkConfirmationChallenge(
   payment: { blockchain: string; prepareId: string; txid: string },
   expectedKind: 'passkey' | 'password' = 'passkey',
 ): Uint8Array {
-  const mismatch = (message: string) => new WalletError('confirmation-mismatch', message);
+  checkBegunPayment(options, payment.prepareId, expectedKind);
+  if (typeof options.txid !== 'string' || options.txid.toLowerCase() !== payment.txid.toLowerCase()) {
+    throw confirmationMismatch('The confirmation was begun for another transaction');
+  }
+  return boundChallenge(options.challenge, transactionConfirmationDigest(payment));
+}
+
+/**
+ * {@link checkConfirmationChallenge} of an EVM payment, whose begin answer the caller has narrowed on its `kind`. The
+ * answer names no transaction id (there is none before the signature), so the digest in the challenge alone binds it to
+ * what is signed.
+ */
+export function checkEvmConfirmationChallenge(
+  options: WalletEvmConfirmationBeginResponse,
+  payment: ConfirmableEvmPayment,
+): Uint8Array {
+  checkBegunPrepareId(options.prepareId, payment.prepareId);
+  return boundChallenge(options.challenge, evmConfirmationDigest(payment));
+}
+
+/** The answer to `confirm/begin` of a prepared EVM payment, read once. */
+export function evmConfirmBeginAnswer(answer: WalletEvmConfirmationBeginResponse): WalletEvmConfirmationBeginResponse {
+  if (!isObject(answer)) throw confirmationMismatch('The answer begins no confirmation');
+  return reading(() => confirmBeginAnswer(answer));
+}
+
+/** The begin of a passkey confirmation; while wallet-api has the feature off, nothing is confirmed and nothing signed. */
+async function begunConfirmation<T>(begin: () => Promise<T>): Promise<T> {
+  try {
+    return await begin();
+  } catch (error) {
+    if (!isWalletFeatureDisabled(error)) throw error;
+    const message = "wallet-api's transaction confirmation is off: nothing is signed";
+    throw new WalletError('confirmation-unavailable', message, { cause: error });
+  }
+}
+
+function confirmationMismatch(message: string): WalletError {
+  return new WalletError('confirmation-mismatch', message);
+}
+
+/** The refusal of a begin answer that is not of the kind this session confirms with. */
+export function otherConfirmationKind(expected: 'passkey' | 'password'): WalletError {
+  return confirmationMismatch(`The confirmation was begun for another kind than the ${expected}`);
+}
+
+/** The kind of a Bitcoin confirmation and the prepared payment it was begun for. */
+function checkBegunPayment(
+  options: { prepareId?: unknown; kind?: unknown },
+  prepareId: string,
+  expectedKind: 'passkey' | 'password',
+): void {
   // The passkey confirmation (owner decision of 2026-12-15) confirms only kind `passkey`, the e-mail confirmation only
   // kind `password`; an answer without `kind` is an older wallet-api. Any other kind is refused before a ceremony.
-  if (options.kind !== undefined && options.kind !== expectedKind) {
-    throw mismatch(
-      expectedKind === 'passkey'
-        ? 'The confirmation was begun for another kind than the passkey'
-        : 'The confirmation was begun for another kind than the password',
-    );
+  if (options.kind !== undefined && options.kind !== expectedKind) throw otherConfirmationKind(expectedKind);
+  checkBegunPrepareId(options.prepareId, prepareId);
+}
+
+function checkBegunPrepareId(begun: unknown, prepareId: string): void {
+  if (typeof begun !== 'string' || begun.toLowerCase() !== prepareId.toLowerCase()) {
+    throw confirmationMismatch('The confirmation was begun for another prepared payment');
   }
-  if (typeof options.prepareId !== 'string' || options.prepareId.toLowerCase() !== payment.prepareId.toLowerCase()) {
-    throw mismatch('The confirmation was begun for another prepared payment');
-  }
-  if (typeof options.txid !== 'string' || options.txid.toLowerCase() !== payment.txid.toLowerCase()) {
-    throw mismatch('The confirmation was begun for another transaction');
-  }
+}
+
+/** The 64 bytes of a challenge: 32 random ones, then `digest`, which names the payment. */
+function boundChallenge(text: string, digest: Uint8Array): Uint8Array {
   let challenge: Uint8Array;
   try {
-    challenge = base64UrlDecode(options.challenge);
+    challenge = base64UrlDecode(text);
   } catch {
-    throw mismatch('The confirmation challenge cannot be read');
+    throw confirmationMismatch('The confirmation challenge cannot be read');
   }
-  if (challenge.length !== 64) throw mismatch('The confirmation challenge has not 64 bytes');
-  if (!equalBytes(challenge.subarray(-32), transactionConfirmationDigest(payment))) {
-    throw mismatch('The confirmation challenge is not bound to this payment');
+  if (challenge.length !== 64) throw confirmationMismatch('The confirmation challenge has not 64 bytes');
+  if (!equalBytes(challenge.subarray(-32), digest)) {
+    throw confirmationMismatch('The confirmation challenge is not bound to this payment');
   }
   return challenge;
 }

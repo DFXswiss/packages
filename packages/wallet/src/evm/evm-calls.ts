@@ -4,6 +4,7 @@ import { WalletError } from '../util/errors';
 import { DEURO_FRANKENCOIN_CALLS, DeuroFrankencoinCall, ETHEREUM_CHAIN_ID } from './evm-deuro-frankencoin';
 import { bytesInteger } from './evm-fields';
 import type { CheckedEvmIntent } from './evm-intent';
+import { mainnetChainId } from './evm-networks';
 import { EVM_TOKENS } from './evm-tokens';
 
 const SELECTOR_BYTES = 4;
@@ -19,7 +20,7 @@ export interface EvmCallDescriptor<Arguments> {
   name: string;
   /** The kind of intent the call carries out. */
   action: CheckedEvmIntent['action'];
-  /** The contracts it is allowed on, addresses in EIP-55 spelling. */
+  /** The contracts it is allowed on, by mainnet chain id (also for a simulated chain), addresses in EIP-55 spelling. */
   contracts: readonly Readonly<{ chainId: number; address: EvmAddress }>[];
   /** Solidity signature, e.g. `transfer(address,uint256)`; documents `selector`, which the tests derive from it. */
   signature: string;
@@ -186,10 +187,12 @@ export function checkEvmCall(
   if (to !== contract) throw new WalletError('evm-wrong-contract', `The transaction calls ${to}, not ${contract}`);
 
   const { chainId } = intent.network;
+  // A simulated chain has the contracts of its mainnet.
+  const mainnet = mainnetChainId(chainId);
   const allowed = calls.filter(
     (entry) =>
       entry.action === intent.action &&
-      entry.contracts.some((pinned) => pinned.chainId === chainId && pinned.address === contract),
+      entry.contracts.some((pinned) => pinned.chainId === mainnet && pinned.address === contract),
   );
   if (allowed.length === 0) {
     throw new WalletError('evm-contract-not-pinned', `${contract} is not a pinned contract of chain ${chainId}`);

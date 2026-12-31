@@ -197,6 +197,30 @@ for (const replacement of [
   vectors.push(await vector(replacement));
 }
 
+// The simulated chains of dev, stg and loc: the chain id of the mainnet plus 900000000, and its token contracts.
+const simulated = [];
+for (const { chain, chainId: mainnet, symbol, token } of TOKENS) {
+  const chainId = 900_000_000 + mainnet;
+  simulated.push(
+    await vector({ name: `Simulated ${chain}: EIP-1559, native`, chainId, ...native, nonce: 0 }),
+    await vector({
+      name: `Simulated ${chain}: EIP-1559, ${symbol}`,
+      chainId,
+      token,
+      ...call,
+      amount: 1_234_567n,
+      nonce: 9,
+    }),
+  );
+}
+const zchf = { chainId: 900_000_001, token: ethereum.token, ...call, ...raised, amount: 1_234_567n, nonce: 9 };
+const usdt = { ...bnbPayment, chainId: 900_000_056 };
+simulated.push(
+  await vector({ name: 'Simulated Ethereum: speed-up, ZCHF', action: 'speedUp', ...zchf }),
+  await vector({ name: 'Simulated Ethereum: cancel', ...cancel, chainId: 900_000_001, ...raised, nonce: 9 }),
+  await vector({ name: 'Simulated BNB Smart Chain: legacy, USDT', ...usdt }),
+);
+
 // The native exchange between ZCHF, FPS and WFPS and the dEURO savings: every step of every route and action.
 const FPS = '0x1bA26788dfDe592fec8bcB0Eaff472a42BE341B2';
 const WFPS = '0x5052D3Cc819f53116641e89b96Ff4cD1EE80B182';
@@ -275,6 +299,7 @@ const fixture = {
   libraries: { ethers: dependencies.ethers, viem: dependencies.viem },
   eip155,
   vectors,
+  simulated,
 };
 writeFileSync(join(FIXTURES, 'evm-transactions.json'), `${JSON.stringify(fixture, null, 2)}\n`);
-console.log(`${vectors.length} vectors`);
+console.log(`${vectors.length} vectors, ${simulated.length} for simulated chains`);

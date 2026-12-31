@@ -647,10 +647,12 @@ describe('WalletApiAuth passkey confirmation of a payment', () => {
   });
 
   it('hands on no end, which wallet-api does not name, and the submit neither reads nor sends one', async () => {
-    const { flow } = auth();
-    // wallet-api's `confirm/begin` names no end: the confirmation of the passkey has none.
+    const { api, flow } = auth();
+    // wallet-api's `confirm/begin` names no end. One that is there all the same does not get into the confirmation.
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(begin({ expiresAt: '2026-11-28T00:05:00.000Z' }));
     const confirmation = await flow.transactionConfirmation('session', PAYMENT, CREDENTIAL);
     expect(confirmation).toEqual({ challengeId: 'challenge-id', response: assertion.assertion });
+    expect(confirmation).not.toHaveProperty('expiresAt');
 
     // A gate that sets an end from its own clock: it stays on this device.
     const timed = { ...confirmation, expiresAt: '2026-11-28T00:01:00.000Z' };

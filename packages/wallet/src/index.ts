@@ -124,7 +124,14 @@ export type {
 export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
 export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';
 // EVM transactions (README "EVM transactions"): checked against the confirmed intent, then signed; no other EVM signer.
-export { EVM_NETWORKS, findEvmNetwork, findEvmToken } from './evm/evm-networks';
+export {
+  EVM_NETWORKS,
+  EVM_SIMULATED_NETWORKS,
+  EVM_SIMULATED_TOKENS,
+  evmNetworksOf,
+  findEvmNetwork,
+  findEvmToken,
+} from './evm/evm-networks';
 export type { EvmNetwork, EvmToken, EvmTransactionType } from './evm/evm-networks';
 export { EVM_TOKENS } from './evm/evm-tokens';
 export type { EvmCancelIntent, EvmIntent, EvmSpeedUpIntent, EvmTransferIntent } from './evm/evm-intent';
@@ -153,6 +160,21 @@ export type {
   EvmDestinationMismatch,
   EvmPaymentDestination,
 } from './evm/evm-destination';
+// Payments on the EVM networks through wallet-api (README "EVM send flow").
+export { EvmPaymentRefusedError, EvmSend, EvmSubmitError } from './session/evm-send';
+export type {
+  EvmPaymentReview,
+  EvmReplaceParams,
+  EvmReviewer,
+  EvmSendOptions,
+  EvmSendParams,
+  EvmSendResult,
+  EvmSpeedUpParams,
+  SignedEvmPayment,
+} from './session/evm-send';
+export type { EvmKeptPayment } from './evm/evm-payment';
+export { EVM_CONFIRMATION_DOMAIN, evmConfirmationDigest } from './evm/evm-confirmation';
+export type { ConfirmableEvmPayment, EvmTransactionConfirmer } from './evm/evm-confirmation';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -380,6 +402,7 @@ export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
 export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
 export {
   confirmWithPassword,
+  emailEvmConfirmer,
   emailPasswordConfirmer,
   emailSparkSendConfirmer,
 } from './email-wallet/email-confirmation';

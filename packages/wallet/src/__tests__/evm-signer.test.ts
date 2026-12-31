@@ -4,8 +4,11 @@ import * as wallet from '../index';
 import {
   checkEvmTransaction,
   EVM_NETWORKS,
+  EVM_SIMULATED_NETWORKS,
+  EVM_SIMULATED_TOKENS,
   EVM_TOKENS,
   EvmCancelIntent,
+  evmNetworksOf,
   EvmSpeedUpIntent,
   EvmTransferIntent,
   findEvmNetwork,
@@ -256,13 +259,22 @@ describe('signEvmTransaction', () => {
   it('is the only EVM signer the package exports', () => {
     const names = Object.keys(wallet).filter((name) => /evm|eip|typed|personal/i.test(name));
     expect(names.sort()).toEqual([
+      'EVM_CONFIRMATION_DOMAIN',
       'EVM_NETWORKS',
+      'EVM_SIMULATED_NETWORKS',
+      'EVM_SIMULATED_TOKENS',
       'EVM_TOKENS',
       'EVM_WITHDRAW_ALL',
       'EvmDestinationMismatchError',
+      'EvmPaymentRefusedError',
+      'EvmSend',
+      'EvmSubmitError',
       'bindEvmDestination',
       'checkEvmTransaction',
       'eip191MessageHash',
+      'emailEvmConfirmer',
+      'evmConfirmationDigest',
+      'evmNetworksOf',
       'findEvmNetwork',
       'findEvmToken',
       'readEvmDestination',
@@ -553,6 +565,57 @@ describe('checkEvmTransaction', () => {
     }
   });
 
+  it('turns an object that cannot be read into its own refusal, without the foreign message', () => {
+    const { keys, intent, prepared } = request(TOKEN);
+    const throwing = () => {
+      throw new TypeError('secret');
+    };
+    const getter = <T extends object>(source: T, name: string): T =>
+      Object.defineProperty({ ...source }, name, { get: throwing, enumerable: true });
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const gone = revoked.proxy as never;
+    for (const given of [
+      { intent: getter(intent, 'amount'), prepared },
+      { intent: getter(intent, 'memo'), prepared },
+      { intent: new Proxy(intent, { ownKeys: throwing }), prepared },
+      { intent: { ...intent, asset: getter({ token: ZCHF }, 'token') }, prepared },
+      { intent: { ...intent, asset: gone }, prepared },
+      { intent: gone, prepared },
+      { intent, prepared: getter(prepared, 'to') },
+      { intent, prepared: new Proxy(prepared, { get: throwing }) },
+      { intent, prepared: { ...prepared, accessList: gone } },
+      { intent, prepared: { ...prepared, accessList: new Proxy([], { get: throwing }) } },
+      getter({ prepared }, 'intent') as never,
+      gone,
+    ]) {
+      let refusal: unknown;
+      try {
+        signEvmTransaction(keys, given);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(WalletError);
+      expect(refusal).toMatchObject({ code: 'evm-unreadable-input', message: 'The given object cannot be read' });
+      expect((refusal as WalletError).cause).toBeUndefined();
+    }
+    expect(codeOf(() => checkEvmTransaction(intent, prepared, gone))).toBe('evm-unreadable-input');
+  });
+
+  it('refuses an unknown field by the rule of the README: own, enumerable, named by a text, with a value', () => {
+    const { intent, prepared } = request(NATIVE);
+    const passes = [
+      { ...intent, memo: undefined },
+      { ...intent, [Symbol('memo')]: 1 },
+      Object.defineProperty({ ...intent }, 'memo', { value: 1 }),
+      Object.assign(Object.create({ memo: 1 }), intent),
+    ];
+    for (const given of passes) expect(checkEvmTransaction(given, prepared).recipient).toBe(RECIPIENT);
+    for (const memo of [null, 0, '']) {
+      expect(codeOf(() => checkEvmTransaction({ ...intent, memo } as never, prepared))).toBe('evm-unexpected-field');
+    }
+  });
+
   it('refuses missing objects with a code', () => {
     const { intent, prepared } = request(NATIVE);
     expect(codeOf(() => checkEvmTransaction(undefined as never, prepared))).toBe('evm-invalid-intent');
@@ -598,6 +661,69 @@ describe('networks and pinned tokens', () => {
     expect(chainsOf('FPS')).toEqual([1]);
     expect(chainsOf('WFPS')).toEqual([1, 137]);
     expect(chainsOf('ZCHF')).toEqual([1, 10, 56, 137, 8453, 42161]);
+  });
+});
+
+describe('the chains of an environment', () => {
+  const OTHERS = ['dev', 'stg', 'loc'] as const;
+  const simulated = fixture.simulated.map((vector) => ({
+    ...vector,
+    intent: vector.intent as unknown as EvmTransferIntent,
+    prepared: vector.prepared as unknown as PreparedEvmTransaction,
+  }));
+
+  it('are the simulated ones outside Production, with the coins, the types and the contracts of the mainnets', () => {
+    for (const env of OTHERS) {
+      const networks = evmNetworksOf(env);
+      expect(networks).toBe(EVM_SIMULATED_NETWORKS);
+      expect(networks.map((n) => ({ ...n, chainId: n.chainId - 900_000_000 }))).toEqual(EVM_NETWORKS);
+    }
+    expect(evmNetworksOf('prd')).toBe(EVM_NETWORKS);
+    expect(evmNetworksOf('test' as never)).toEqual([]);
+    expect(EVM_SIMULATED_TOKENS.map((t) => ({ ...t, chainId: t.chainId - 900_000_000 }))).toEqual(EVM_TOKENS);
+    expect(findEvmToken(900_000_001, ZCHF)).toMatchObject({ chainId: 900_000_001, symbol: 'ZCHF', decimals: 18 });
+    expect(findEvmToken(900_000_056, ZCHF)).toBeUndefined();
+    expect(findEvmNetwork(900_000_056, 'dev')?.blockchain).toBe('BinanceSmartChain');
+    for (const list of [EVM_SIMULATED_NETWORKS, EVM_SIMULATED_TOKENS]) {
+      expect([list, ...list].every((entry) => Object.isFrozen(entry))).toBe(true);
+    }
+  });
+
+  it.each(simulated.map((vector) => [vector.name, vector] as const))(
+    'signs as ethers and viem do, and never in Production: %s',
+    (_name, { mnemonic, intent, prepared, rawTransaction, hash, signingHash }) => {
+      const keys = rings[mnemonic];
+      for (const env of OTHERS) {
+        const { from } = intent;
+        expect(signEvmTransaction(keys, { intent, prepared, env })).toEqual({ rawTransaction, hash, from });
+        expect(checkEvmTransaction(intent, prepared, { env }).signingHash).toBe(signingHash);
+      }
+      for (const env of ['prd', undefined, 'test'] as never[]) {
+        expect(codeOf(() => signEvmTransaction(keys, { intent, prepared, env }))).toBe('evm-unsupported-chain');
+        expect(codeOf(() => checkEvmTransaction(intent, prepared, { env }))).toBe('evm-unsupported-chain');
+      }
+    },
+  );
+
+  it.each(OTHERS)('are never a mainnet in %s', (env) => {
+    for (const { name } of fixture.vectors) {
+      const { keys, intent, prepared } = request(name);
+      expect(codeOf(() => signEvmTransaction(keys, { intent, prepared, env }))).toBe('evm-unsupported-chain');
+    }
+  });
+
+  it('do not mix: the transaction must be for the chain of the intent, whatever the environment', () => {
+    const { intent, prepared } = simulated.find(({ name }) => name.endsWith('ZCHF')) as (typeof simulated)[number];
+    const mainnet = { ...prepared, chainId: '0x1' };
+    expect(codeOf(() => checkEvmTransaction(intent, mainnet, { env: 'dev' }))).toBe('evm-wrong-chain');
+    const onMainnet = request(TOKEN);
+    expect(codeOf(() => checkEvmTransaction(onMainnet.intent, prepared, { env: 'prd' }))).toBe('evm-wrong-chain');
+    // A token of another mainnet is no contract of the simulated one either.
+    const usdt = { ...intent, asset: { token: '0x55d398326f99059fF775485246999027B3197955' } };
+    const call = { ...prepared, to: usdt.asset.token };
+    expect(codeOf(() => checkEvmTransaction(usdt, call, { env: 'dev' }))).toBe('evm-contract-not-pinned');
+    const toToken = { ...intent, asset: 'native' as const, recipient: ZCHF };
+    expect(codeOf(() => checkEvmTransaction(toToken, prepared, { env: 'dev' }))).toBe('evm-invalid-recipient');
   });
 });
 

@@ -247,15 +247,51 @@ describe('bindEvmDestination', () => {
   });
 
   it('refuses a very long text as an answer without taking it apart', () => {
+    // 67 million characters as properties of an object would need all the memory.
     const answer = 'x'.repeat(64 * 1024 * 1024) as unknown as EvmDestinationAnswer;
-    const started = Date.now();
     expect(refusalOf(() => bindEvmDestination(LOWER, answer))).toMatchObject({ mismatch: 'kind' });
-    // 67 million characters as properties of an object would take far longer than this, or all the memory.
-    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('turns an answer that cannot be read into its own refusal, without the foreign message', () => {
+    const throwing = () => {
+      throw new TypeError('secret');
+    };
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    for (const answer of [
+      Object.defineProperty({ ...plain }, 'amount', { get: throwing }),
+      new Proxy(plain, { get: throwing }),
+      revoked.proxy,
+    ]) {
+      const refusal = refusalOf(() => bindEvmDestination(LOWER, answer as EvmDestinationAnswer));
+      expect(refusal).toMatchObject({ code: 'evm-unreadable-input', message: 'The given object cannot be read' });
+      expect(refusal.cause).toBeUndefined();
+    }
   });
 
   it('refuses a text the device cannot read, whatever the answer says', () => {
     expect(refusalOf(() => bindEvmDestination('example.eth', plain)).code).toBe('evm-invalid-destination');
+  });
+
+  it.each(['dev', 'stg', 'loc'] as const)('reads a text in %s for the simulated chain of its mainnet', (env) => {
+    expect(readEvmDestination(LOWER, { env })).toEqual({ kind: 'address', recipient: ADDRESS });
+    expect(readEvmDestination(NATIVE, { env })).toMatchObject({ chainId: 900_000_001, chainNamed: false });
+    expect(bindEvmDestination(NATIVE_TEXT, native, { env })).toMatchObject({ chainId: 900_000_137, amount: 5n });
+    expect(bindEvmDestination(TOKEN_TEXT, token, { env })).toMatchObject({
+      chainId: 900_000_001,
+      asset: { token: ZCHF },
+    });
+    // No wallet scans the chain id of a simulator, and none answers about it.
+    const simulated = `${NATIVE}@900000137?value=5`;
+    expect(refusalOf(() => bindEvmDestination(simulated, native, { env })).code).toBe('evm-unsupported-chain');
+  });
+
+  it('reads for the mainnets in Production and without an environment, and for no chain in an unknown one', () => {
+    for (const options of [{ env: 'prd' as const }, {}, undefined, null as never]) {
+      expect(bindEvmDestination(NATIVE_TEXT, native, options)).toMatchObject({ chainId: 137 });
+    }
+    const unknown = { env: 'test' as never };
+    expect(refusalOf(() => readEvmDestination(NATIVE_TEXT, unknown)).code).toBe('evm-unsupported-chain');
   });
 
   it('names every asset of the package by its network and symbol, each once', () => {

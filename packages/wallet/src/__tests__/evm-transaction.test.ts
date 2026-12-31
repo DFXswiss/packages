@@ -3,6 +3,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { evmAddressFromPublicKey } from '../derivation/evm-keys';
 import { bytesInteger, integerBytes } from '../evm/evm-fields';
 import {
+  decodeEvmTransaction,
   evmSigningHash,
   EvmTransactionFields,
   evmTransactionHash,
@@ -14,7 +15,7 @@ import { WalletError } from '../index';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '../util/bytes';
 import fixture from './fixtures/evm-transactions.json';
 
-const { eip155, vectors } = fixture;
+const { eip155, simulated, vectors } = fixture;
 
 function expectWalletError(run: () => unknown, code: string): void {
   try {
@@ -153,6 +154,53 @@ describe('the sender of a signed transaction', () => {
         // No key has this signature for the changed transaction.
       }
       expect(sender).not.toBe(from);
+    }
+  });
+
+  it.each([...vectors, ...simulated].map((vector) => [vector.name, vector] as const))(
+    'and every field are read back from %s',
+    (_name, { intent, prepared, rawTransaction, signingHash }) => {
+      const { sender, transaction } = decodeEvmTransaction(hexToBytes(rawTransaction.slice(2)));
+      expect(sender).toBe(intent.from);
+      expect(transaction).toMatchObject({
+        type: prepared.type === '0x0' ? 'legacy' : 'eip1559',
+        chainId: intent.chainId,
+        nonce: BigInt(prepared.nonce),
+        gasLimit: BigInt(prepared.gasLimit),
+        to: prepared.to,
+        value: BigInt(prepared.value),
+      });
+      expect(`0x${bytesToHex(transaction.data)}`).toBe(prepared.data);
+      // The same fields give the same hash, fees and chain id included.
+      expect(`0x${bytesToHex(evmSigningHash(transaction))}`).toBe(signingHash);
+    },
+  );
+
+  it('are refused for fields this package never signs, though the signature is valid', () => {
+    const key = new Uint8Array(32).fill(7);
+    /** Signs any list of fields, as only another program would. */
+    const signed = (items: RlpItem[]) => {
+      const hash = keccak_256(concatBytes(Uint8Array.of(2), encodeRlp(items)));
+      const { r: sr, s: ss, recovery } = secp256k1.sign(hash, key);
+      const signature = [BigInt(recovery), sr, ss].map(integerBytes);
+      return concatBytes(Uint8Array.of(2), encodeRlp([...items, ...signature]));
+    };
+    const unsigned = typedFields.slice(0, -3);
+    const changed = (index: number, item: RlpItem) => unsigned.map((field, i) => (i === index ? item : field));
+    expect(decodeEvmTransaction(signed(unsigned)).transaction.type).toBe('eip1559');
+    for (const [index, item] of [
+      [0, []],
+      [1, Uint8Array.of(0)],
+      [5, new Uint8Array()],
+      [5, new Uint8Array(21)],
+      [5, []],
+      [7, []],
+      [8, new Uint8Array()],
+      [8, [[new Uint8Array(20), []]]],
+    ] as [number, RlpItem][]) {
+      const raw = signed(changed(index, item));
+      expect(recoverEvmSender(raw)).toBe(evmAddressFromPublicKey(secp256k1.getPublicKey(key)));
+      expectWalletError(() => decodeEvmTransaction(raw), 'invalid-evm-transaction');
     }
   });
 
