@@ -25,6 +25,7 @@ export type {
   MailLoginCode,
   KeyPairChallenge,
   InviteConfig,
+  AddressStatus,
   AccountMergePreview,
   AccountMergeConfirmation,
 } from './auth';

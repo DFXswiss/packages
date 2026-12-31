@@ -8,7 +8,15 @@ import {
   DfxHttpClient,
   TfaLevel,
 } from '../index';
-import type { AccountMergePreview, AuthenticateParams, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
+import type {
+  AccountMergePreview,
+  AddressStatus,
+  AuthenticateAccount,
+  AuthenticateParams,
+  InviteConfig,
+  KeyPairChallenge,
+  SignMessage,
+} from '../index';
 
 // A client built through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
 function createRootClient(responses: unknown[]) {
@@ -81,6 +89,73 @@ describe('AuthApi', () => {
 
       await expect(api.authenticate(params)).rejects.toThrow('Unauthorized');
       expect(mockHttp.request).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the account of a new login address', () => {
+    const params: AuthenticateParams = { address: '0x123', signature: '0xabc', challenge: 'the challenge' };
+
+    it('asks whether an address is known, without the session token', async () => {
+      const status: AddressStatus = { known: false };
+      const { client, requests } = createRootClient([status, { known: true }]);
+      client.setToken('session-token');
+
+      await expect(client.auth.addressStatus('0x123', '0xabc')).resolves.toEqual(status);
+      await expect(client.auth.addressStatus('0x123', '0xabc', 'key')).resolves.toEqual({ known: true });
+      const request = {
+        url: 'https://api.dfx.swiss/v1/auth/addressStatus',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      };
+      expect(requests()).toEqual([
+        { ...request, body: { address: '0x123', signature: '0xabc' } },
+        { ...request, body: { address: '0x123', signature: '0xabc', key: 'key' } },
+      ]);
+    });
+
+    it('adds the address to the given account with the given session', async () => {
+      const account: AuthenticateAccount = { accountId: 7, token: 'account-token' };
+      const { client, requests } = createRootClient([{ accessToken: 'access-token' }]);
+      client.setToken('session-token');
+
+      await expect(client.auth.authenticate({ ...params, ...account })).resolves.toEqual({
+        accessToken: 'access-token',
+      });
+      expect(requests()).toEqual([
+        {
+          url: 'https://api.dfx.swiss/v1/auth',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer account-token' },
+          body: { address: '0x123', signature: '0xabc', challenge: 'the challenge', accountId: 7 },
+        },
+      ]);
+    });
+
+    it('uses the session of the client when no other one is given', async () => {
+      const { client, requests } = createRootClient([{ accessToken: 'access-token' }]);
+      client.setToken('session-token');
+
+      await client.auth.authenticate({ ...params, accountId: 7 });
+      expect(requests()[0].headers.Authorization).toBe('Bearer session-token');
+    });
+
+    it.each<[string, AuthenticateAccount]>([
+      ['an account and its session', { accountId: 7, token: 'account-token' }],
+      ['an account and the session of the client', { accountId: 7 }],
+      ['another session alone', { token: 'account-token' }],
+    ])('sends a sign-in for %s only once, also on 409', async (_, account) => {
+      const error = new ApiException(409, 'Conflict', 'ADDRESS_LINKED_TO_OTHER_ACCOUNT');
+      const mockHttp = createMockHttpClient([{ reject: error }]);
+
+      await expect(new AuthApi(mockHttp).authenticate({ ...params, ...account })).rejects.toBe(error);
+      expect(mockHttp.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('names no account in a sign-in without one', async () => {
+      const { client, requests } = createRootClient([{ accessToken: 'access-token' }]);
+
+      await client.auth.authenticate(params);
+      expect(requests()[0].body).not.toHaveProperty('accountId');
     });
   });
 

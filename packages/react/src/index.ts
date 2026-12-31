@@ -706,6 +706,7 @@ export {
   MailLoginCode,
   KeyPairChallenge,
   InviteConfig,
+  AddressStatus,
   AuthUrl,
   AuthWalletType,
   SignMessage,

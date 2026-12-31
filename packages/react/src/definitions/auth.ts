@@ -8,6 +8,7 @@ export type {
   MailLoginCode,
   KeyPairChallenge,
   InviteConfig,
+  AddressStatus,
   AccountMergePreview,
   AccountMergeConfirmation,
 } from '@dfx.swiss/core';
