@@ -1,5 +1,8 @@
-import type { WalletEvmPayment } from '@dfx.swiss/core';
+import type { WalletEvmPayment, WalletEvmUnsignedTransaction } from '@dfx.swiss/core';
+import type { EvmAddress } from '../derivation/evm-keys';
+import { evmSigningHash } from '../evm/evm-transaction';
 import { EvmSend, EvmSendParams, KeyRing, WalletError } from '../index';
+import { bytesToHex, hexToBytes } from '../util/bytes';
 import derivation from './fixtures/derivation-v1.json';
 import fixture from './fixtures/evm-transactions.json';
 import { FakeEvm } from './helpers/fake-evm';
@@ -297,6 +300,35 @@ describe('EvmSend against a dishonest wallet-api', () => {
       const faster = rawOf('Simulated Ethereum: speed-up, ZCHF');
       expect((await replacement('speedUp', versions(own, faster))).code).toBe('evm-fee-not-raised');
       expect((await replacement('cancel', versions(own, faster))).code).toBe('evm-fee-not-raised');
+    });
+
+    // The payment itself has 30 gwei as maxFeePerGas and 1 gwei as tip.
+    it.each([
+      ['only maxFeePerGas', 40n * GWEI, GWEI],
+      ['only the tip', 30n * GWEI, 2n * GWEI],
+    ])('refuses a replacement that raises %s', async (_title, maxFeePerGas, maxPriorityFeePerGas) => {
+      const change: Change = (answer) => {
+        const given = answer.signing?.transaction as WalletEvmUnsignedTransaction;
+        const signingHash = evmSigningHash({
+          type: 'eip1559',
+          chainId: given.chainId,
+          nonce: BigInt(given.nonce),
+          to: given.to as EvmAddress,
+          value: BigInt(given.value),
+          data: hexToBytes(given.data.slice(2)),
+          gasLimit: BigInt(given.gasLimit),
+          maxFeePerGas,
+          maxPriorityFeePerGas,
+        });
+        const fees = { maxFeePerGas: String(maxFeePerGas), maxPriorityFeePerGas: String(maxPriorityFeePerGas) };
+        return {
+          ...answer,
+          signing: { transaction: { ...given, ...fees }, signingHash: `0x${bytesToHex(signingHash)}` },
+        };
+      };
+      for (const kind of ['speedUp', 'cancel'] as const) {
+        expect((await replacement(kind, change)).code).toBe('evm-fee-not-raised');
+      }
     });
 
     it('refuses a replacement of another payment than the one the app kept', async () => {

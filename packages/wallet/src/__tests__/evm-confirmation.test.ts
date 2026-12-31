@@ -55,6 +55,15 @@ function setup<C extends WalletSubmitConfirmation>(
   return { evm, send };
 }
 
+const throwing = () => {
+  throw new TypeError('secret');
+};
+/** `value` with a getter that throws in place of the field `name`. */
+const broken = <T extends object>(value: T, name: string): T =>
+  Object.defineProperty({ ...value }, name, { get: throwing, enumerable: true });
+const UNREADABLE = { code: 'evm-unreadable-input', message: 'The given object cannot be read' };
+const GIVEN: ConfirmableEvmPayment = { network: 'Ethereum', prepareId: PREPARE_ID, signingHash: '0x' };
+
 function expectNothingSent(evm: FakeEvm) {
   expect(evm.submitted).toEqual([]);
   expect(evm.released).toEqual([PREPARE_ID]);
@@ -141,9 +150,6 @@ describe('a passkey session', () => {
   });
 
   it('asks for no passkey and signs nothing when the begin has no answer or one that cannot be read', async () => {
-    const throwing = () => {
-      throw new TypeError('secret');
-    };
     for (const [begin, code] of [
       [() => null, 'confirmation-mismatch'],
       [(answer: object) => Object.defineProperty(answer, 'kind', { get: throwing }), 'evm-unreadable-input'],
@@ -154,6 +160,23 @@ describe('a passkey session', () => {
       expect(ceremonies.assert).not.toHaveBeenCalled();
       expectNothingSent(evm);
     }
+  });
+
+  it('confirms over a field of the begin it does not use, also one whose getter throws', async () => {
+    const { evm, send } = passkey();
+    evm.change.begin = (answer) => broken(answer, 'expiresAt');
+    const { signed } = await send.send(PARAMS, () => true);
+    expect(signed.confirmation).toEqual({ challengeId: 'evm-challenge', response: assertion });
+  });
+
+  it('begins nothing for a payment that cannot be read', async () => {
+    const { server, auth, ceremonies } = passkey();
+    for (const name of ['network', 'prepareId', 'signingHash']) {
+      const run = auth.evmTransactionConfirmation('session', broken(GIVEN, name), CREDENTIAL);
+      await expect(run).rejects.toMatchObject(UNREADABLE);
+    }
+    expect(server.requests).toEqual([]);
+    expect(ceremonies.assert).not.toHaveBeenCalled();
   });
 
   it('signs nothing while wallet-api has the confirmation off, and passes any other refusal on', async () => {
@@ -193,8 +216,54 @@ describe('an e-mail account', () => {
       kind: 'password',
       keyParameters: { kdf: stored.kdf, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' },
     };
-    return { server, wallet, token, stored, ...flow };
+    return { server, account, wallet, token, stored, ...flow };
   }
+
+  it('asks for the password through a method of a class, on its own object', async () => {
+    const { server, evm, account, wallet, token } = await email(async () => undefined);
+    class Prompt {
+      readonly wallet = wallet;
+      readonly token = token;
+      readonly api = server.api;
+      readonly argon2id = fast;
+      readonly password = PASSWORD;
+      async askPassword(_payment: ConfirmableEvmPayment): Promise<string> {
+        return this.password;
+      }
+    }
+    const gates = [account.evmTransactionConfirmer(new Prompt()), emailEvmConfirmer(new Prompt())];
+    for (const [i, confirmTransaction] of gates.entries()) {
+      const send = new EvmSend({ api: server.api, keys: KEYS, env: 'loc', confirmTransaction });
+      await send.send(PARAMS, () => true);
+      expect(evm.submitted[i].confirmation).toMatchObject({ challengeId: 'evm-challenge' });
+    }
+  });
+
+  it('confirms over a field of the begin it does not use, also one whose getter throws', async () => {
+    const { evm, send } = await email(async () => PASSWORD);
+    evm.change.begin = (answer) => broken(answer, 'expiresAt');
+    await send.send(PARAMS, () => true);
+    expect(evm.submitted[0].confirmation).toMatchObject({ challengeId: 'evm-challenge' });
+  });
+
+  it('asks nothing for an input or a payment that cannot be read', async () => {
+    const askPassword = jest.fn(async () => PASSWORD);
+    const { server, account, wallet, token } = await email(askPassword);
+    const requests = server.requests.length;
+    const input = { wallet, token, askPassword };
+    for (const name of ['wallet', 'token', 'askPassword']) {
+      expect(() => account.evmTransactionConfirmer(broken(input, name))).toThrow(expect.objectContaining(UNREADABLE));
+    }
+    const own = { ...input, api: server.api, argon2id: fast };
+    for (const name of ['api', 'wallet', 'token', 'askPassword', 'argon2id']) {
+      await expect(emailEvmConfirmer(broken(own, name))(GIVEN)).rejects.toMatchObject(UNREADABLE);
+    }
+    for (const name of ['network', 'prepareId', 'signingHash']) {
+      await expect(emailEvmConfirmer(own)(broken(GIVEN, name))).rejects.toMatchObject(UNREADABLE);
+    }
+    expect(askPassword).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(requests);
+  });
 
   it('confirms with the wallet password: the signature of the challenge goes with the submit', async () => {
     const askPassword = jest.fn(async (_payment: ConfirmableEvmPayment) => PASSWORD);

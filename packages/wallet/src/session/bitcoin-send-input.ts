@@ -216,16 +216,17 @@ const CONFIRM_BEGIN_ANSWER: Record<keyof WalletTransactionConfirmationBeginRespo
 
 /**
  * A copy of an answer, in which every field was read once: the ones `fields` lists by their name, and every other one
- * the answer has, so a field this package does not know stays. What is no object goes on as it is.
+ * the answer has, so a field this package does not know stays. With `listedOnly` the other ones are neither read nor
+ * copied. What is no object goes on as it is.
  */
-export function answered<T>(answer: T, fields: AnswerFields): T {
-  if (Array.isArray(answer)) return answer.map((entry) => answered(entry, fields)) as T;
+export function answered<T>(answer: T, fields: AnswerFields, listedOnly = false): T {
+  if (Array.isArray(answer)) return answer.map((entry) => answered(entry, fields, listedOnly)) as T;
   if (typeof answer !== 'object' || answer === null) return answer;
   const entries: [name: string, value: unknown][] = [];
-  for (const name of new Set([...Object.keys(fields), ...Object.keys(answer)])) {
+  for (const name of new Set([...Object.keys(fields), ...(listedOnly ? [] : Object.keys(answer))])) {
     const value = (answer as Record<string, unknown>)[name];
     const inner = Object.prototype.hasOwnProperty.call(fields, name) ? fields[name] : true;
-    if (value !== undefined) entries.push([name, inner === true ? value : answered(value, inner)]);
+    if (value !== undefined) entries.push([name, inner === true ? value : answered(value, inner, listedOnly)]);
   }
   return Object.fromEntries(entries) as T;
 }
@@ -240,9 +241,13 @@ export function submitAnswer(answer: WalletBitcoinSubmitResponse): WalletBitcoin
   return answered(answer, SUBMIT_ANSWER);
 }
 
-/** The answer to `confirm/begin` of a prepared payment; that of an EVM payment has no `txid`. */
+/**
+ * The answer to `confirm/begin` of a prepared payment; that of an EVM payment has no `txid`. Only the fields the
+ * confirmation uses: any other one (an `expiresAt`, which has no meaning) is not read, so it can neither stop a valid
+ * confirmation nor get into it.
+ */
 export function confirmBeginAnswer<T extends Omit<WalletTransactionConfirmationBeginResponse, 'txid'>>(answer: T): T {
-  return answered(answer, CONFIRM_BEGIN_ANSWER);
+  return answered(answer, CONFIRM_BEGIN_ANSWER, true);
 }
 
 /** The options of a send, its functions bound to the caller's object: a method of a class keeps its `this`. */

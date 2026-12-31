@@ -32,7 +32,7 @@ import { KeyRing, seedCheckBitcoinAddress } from '../derivation/keyring';
 import { seedCheck } from '../derivation/seed-check';
 import { encodeSparkAddress } from '../derivation/spark-keys';
 import { mnemonicFromPrfV1 } from '../derivation/v1';
-import { ConfirmableEvmPayment, evmConfirmationDigest } from '../evm/evm-confirmation';
+import { ConfirmableEvmPayment, evmConfirmationDigest, readConfirmablePayment } from '../evm/evm-confirmation';
 import { isObject, reading } from '../evm/evm-fields';
 import { CredentialCache } from '../passkey/credential-cache';
 import type {
@@ -614,7 +614,7 @@ export class WalletApiAuth {
   ): Promise<WalletTransactionConfirmation> {
     requireCredential(credentialId);
     const pinned = new Uint8Array(credentialId);
-    const { network, prepareId, signingHash } = payment;
+    const { network, prepareId, signingHash } = readConfirmablePayment(payment);
     const begin = () => this.deps.api.evmConfirmBegin(network, prepareId, token);
     const options = evmConfirmBeginAnswer(await begunConfirmation(begin));
     if (options.kind !== 'passkey') throw otherConfirmationKind('passkey');

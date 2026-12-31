@@ -52,7 +52,7 @@ export interface EvmSendOptions<C extends WalletSubmitConfirmation = WalletTrans
   confirmTransaction?: EvmTransactionConfirmer<C>;
   /** How often a submit without an answer is sent; default 6. */
   submitAttempts?: number;
-  /** Milliseconds before the next attempt; default 500, doubled each time, at most 8000. */
+  /** Milliseconds before the next attempt; default 500, doubled each time, at most 8000. A throw ends the attempts. */
   submitBackoffMs?: (attempt: number) => number;
   /** Milliseconds between two looks at a payment that is still being estimated, at most 35 of them; default 1000. */
   pollMs?: number;
@@ -230,15 +230,18 @@ const CONFIRMATION_REFUSALS: readonly string[] = ['TransactionConfirmationRequir
 
 /**
  * Payments on the EVM networks through wallet-api: prepare, the device's own check, the review, the confirmation, the
- * signature and the submit, in this order and in one call. The app has no step in between, so nothing is signed that was
- * not checked, shown and confirmed. The steps of a payment follow `docs/evm-foundation.md` of DFXswiss/wallet-api; the
- * README, section "EVM send flow", has the whole of it with every refusal.
+ * signature and the submit, in this order and in one call. Nothing is signed that was not checked and shown. The
+ * confirmation is the app's to pass: without `confirmTransaction`, or when it answers `undefined`, the payment is signed
+ * and submitted without one. The steps of a payment follow `docs/evm-foundation.md` of DFXswiss/wallet-api; the README,
+ * section "EVM send flow", has the whole of it with every refusal.
  *
  * A prepared payment that is not submitted is released. Between the review and the submit only this object has it.
  */
 export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfirmation> {
   private readonly options: EvmSendOptions<C>;
   private readonly runs = new Set<Run>();
+  /** How often {@link end} was called. */
+  private ends = 0;
 
   constructor(options: EvmSendOptions<C>) {
     // Read once: what is checked with one environment is not signed with another.
@@ -285,7 +288,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    * calls {@link release} first, for a submit that is still on its way.
    */
   async send(params: EvmSendParams, confirm: EvmReviewer): Promise<EvmSendResult<C>> {
-    const { network, request, expected } = this.readPayment(params);
+    const { network, request, expected } = this.unlessEnded(() => this.readPayment(params));
     return this.run(network, async (run) => {
       // The payment names its sender, and that is checked before the signature. A session of another address is refused
       // here already, before wallet-api prepares anything.
@@ -301,7 +304,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    * out of its answer goes unnoticed, with `kept` as well: the review then shows the payment the user had stopped.
    */
   async speedUp(params: EvmSpeedUpParams, confirm: EvmReviewer): Promise<EvmSendResult<C>> {
-    const { network, prepareId, fee, expected } = this.readReplacement(params, 'speedUp');
+    const { network, prepareId, fee, expected } = this.unlessEnded(() => this.readReplacement(params, 'speedUp'));
     const body = { fee: readFeeChoice(fee) };
     const { api, token } = this.options;
     const request = () => api.evmPrepareSpeedUp(network.blockchain, prepareId, body, token);
@@ -314,7 +317,7 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    * prepared ({@link release}).
    */
   async cancelPayment(params: EvmReplaceParams, confirm: EvmReviewer): Promise<EvmSendResult<C>> {
-    const { network, prepareId, expected } = this.readReplacement(params, 'cancel');
+    const { network, prepareId, expected } = this.unlessEnded(() => this.readReplacement(params, 'cancel'));
     const { api, token } = this.options;
     const request = () => api.evmPrepareCancel(network.blockchain, prepareId, token);
     return this.run(network, (run) => this.pay(run, expected, request, confirm));
@@ -369,9 +372,8 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
    * submit that started runs to its answer.
    */
   end(): void {
-    for (const run of this.runs) {
-      this.stop(run, new WalletError('sign-check-refused', 'The payment was ended: nothing was sent'));
-    }
+    this.ends++;
+    for (const run of this.runs) this.stop(run, endedError());
   }
 
   // --- What the caller hands over, each value read once -------------------------------------------------------------
@@ -609,14 +611,34 @@ export class EvmSend<C extends WalletSubmitConfirmation = WalletTransactionConfi
     }
   }
 
+  /**
+   * How long to wait before the next attempt; undefined when there is none. The app's `submitBackoffMs` and `now` run
+   * here, after the payment may have been sent: whatever they throw only ends the attempts, so the caller still gets
+   * `submit-unknown` with the signed payment.
+   */
   private retryWait(attempt: number, expiresAt: string): number | undefined {
     const { submitAttempts = 6, submitBackoffMs = (n: number) => Math.min(500 * 2 ** n, 8000) } = this.options;
-    const wait = Math.max(0, submitBackoffMs(attempt));
-    const inTime = this.now() + wait < Date.parse(expiresAt);
-    return inTime && attempt + 1 < submitAttempts ? wait : undefined;
+    try {
+      const wait = Math.max(0, submitBackoffMs(attempt));
+      const inTime = this.now() + wait < Date.parse(expiresAt);
+      return inTime && attempt + 1 < submitAttempts ? wait : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   // --- Calls that can be ended --------------------------------------------------------------------------------------
+
+  /**
+   * Reads the parameters of a call that {@link end} does not know yet. A getter of them is foreign code and can call
+   * `end` as well: the call then ends like any other, before anything is asked.
+   */
+  private unlessEnded<T>(read: () => T): T {
+    const { ends } = this;
+    const params = read();
+    if (this.ends !== ends) throw endedError();
+    return params;
+  }
 
   private async run<T>(network: Readonly<EvmNetwork>, work: (run: Run) => Promise<T>): Promise<T> {
     let stop!: Run['stop'];
@@ -738,6 +760,10 @@ function hashOf(raw: Uint8Array): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function endedError(): WalletError {
+  return new WalletError('sign-check-refused', 'The payment was ended: nothing was sent');
 }
 
 function mismatch(message: string): WalletError {

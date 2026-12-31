@@ -1351,10 +1351,11 @@ export interface WalletDestinationRequest {
 export type WalletDestinationKind = 'bolt11' | 'sparkAddress' | 'bitcoinAddress' | 'evmAddress';
 
 /**
- * `reason` of a `DestinationUnsupported`. `hostNotAllowed` is for scan to pay: an LNURL-pay or a Lightning address of a
- * host that is not on the environment's list. The others are for EVM texts: `notAPayment`, a request that is no payment
- * or has no valid target; `nameNotSupported`, an ENS name in place of the address; `assetNotListed`, a contract that is
- * not in the registry of the network.
+ * `reason` of a `DestinationUnsupported`. wallet-api sends only `hostNotAllowed`, for scan to pay: an LNURL-pay or a
+ * Lightning address of a host that is not on the environment's list. The others exist only in its design
+ * (`docs/evm-foundation.md`), for EVM texts: `notAPayment`, a request that is no payment or has no valid target;
+ * `nameNotSupported`, an ENS name in place of the address; `assetNotListed`, a contract that is not in the registry of
+ * the network.
  */
 export type WalletDestinationUnsupportedReason =
   | 'hostNotAllowed'
@@ -2493,7 +2494,7 @@ export type WalletBitcoinSubmitRequest = { prepareId: string; confirmation?: Wal
  * `ChallengeRateLimited`; 503 `ChallengeLockBusy`. For an e-mail account (feature `emailPasswordLogin`, no passkey)
  * the same bound challenge comes without the WebAuthn options and with `keyParameters`; 409 `ConfirmationKeyMissing`
  * while the account has no confirmation key yet. The answer names no end: the challenge lives 5 minutes and is used
- * once, and the payment ends at the `expiresAt` of its prepare.
+ * once. The payment has no time limit a device could read: wallet-api alone ends it, with 410 `PrepareExpired`.
  */
 export interface WalletTransactionConfirmationBeginResponse extends WalletAuthenticateBeginResponse {
   prepareId: string;
