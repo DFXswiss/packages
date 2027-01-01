@@ -372,7 +372,7 @@ seed, and only as ciphertext (section "Imported seeds").
   device (`parseSparkDestination`: plain Spark address or BOLT11 invoice of the session's network, the two
   destinations wallet-api accepts; a destination of the other network, Lightning addresses, LNURL strings, Bitcoin
   addresses, Spark invoices and BIP-21 URIs are refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
-  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  package with `checkSparkSend` before it is signed: the target equals the confirmed destination; the receiver
   of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
   client for the session's network
   (`SPARK_NETWORKS[network].sspIdentityPublicKey`, from `defaultConfig(network)` of SDK 0.28.3); a BOLT11 amount is read from the
@@ -496,7 +496,7 @@ seed, and only as ciphertext (section "Imported seeds").
 - **Confirmation:** `confirm(prepared, approval)` is the confirmation of a send. It answers `true` (sign),
   `false` (decline) or `'renew'` (ask wallet-api for a current package and confirm that one). The handler of the
   confirming click calls `approval.approve()` first: while wallet-api asks for the passkey
-  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs only after
+  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs the package only after
   wallet-api took the assertion (stage `verifying`), see
   [Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send).
 - **Renewal:** a package that ran out before the signature (before or while the user decided, or when the confirmation
@@ -1165,7 +1165,7 @@ request is refused with `policy`):
 - its own signer answers a public key for the leaf (`renew-own-key`);
 - every FROST job of the request is the hash of one of the transactions the device built, for the leaf id the key
   is derived from and for the leaf's verifying key, without an adaptor, no hash twice (`renew-hash`), and none the
-  device's signer has signed five times already (`renew-replay`; "A bounded repeat" below);
+  device counts as signed five times already (`renew-replay`; "A bounded repeat" below);
 - the request comes in a sync (job `claim`) or in the job of a send this device started or took up (`renew-job`;
   a receive and the session job get none). In a send it is answered also before the user's confirmation, the one
   request besides the public keys that is: SDK 0.28.3 renews the leaves it selects for a package while it prepares
@@ -1229,7 +1229,9 @@ forgotten. Within one request no hash comes twice.
   in a send the user cancelled before the yes ([Cancel before the yes](#cancel-before-the-yes)). A send that only
   waits for the user's confirmation gets it (`renew-job` above).
 - A share with an adaptor, with another derivation than the leaf's signing key, or for another verifying key.
-- A hash its signer has signed five times, until the signer is opened anew.
+- A hash of a leaf its signer has signed five times, as long as the device keeps that count: until the signer is opened
+  anew, or until the hash is the one signed longest ago and a further one exceeds the 4096 the device counts. It can
+  then be signed again ("A bounded repeat" above).
 - **The fee ladder.** With the ladder on, the SDK signs further versions of the renewed direct node transaction
   with higher fees (`DirectNodeLadderRung` jobs of `renew_refund`, `direct_node_ladder_txs`), which pay less than
   955 sats under the leaf's value to the leaf's script; the device builds none of them, and `signLeafRefundSpend`
@@ -2297,7 +2299,7 @@ own here: its client confirms after the review with
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
 where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
 checks like a Bitcoin submit. A Spark or Lightning send is confirmed the same way through the `confirmTransaction` of
-`SparkDeviceSession`, before the device signs
+`SparkDeviceSession`, before the device signs its package
 ([Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send)).
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
 `src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
@@ -2529,7 +2531,8 @@ await spark.send(request, (prepared, approval) => {
   challenge lives 300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link
   the same call then starts the direct check ([Scan to pay](#scan-to-pay)), also when no prompt opens or no passkey is
   asked: call it in every click.
-- **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
+- **No package is signed before wallet-api took the confirmation.** (The renewal of a leaf, which moves nothing, needs
+  none: [Renewal rule](#renewal-rule).) The order is: prepared and checked -> challenge ->
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
   400 `TransactionConfirmationInvalid` (another passkey, a used challenge, another send, a fee that changed) and every

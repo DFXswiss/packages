@@ -154,7 +154,10 @@ export type SparkRefusalReason =
   | 'unknown-job'
   | 'invalid-job-ref'
   | 'unbound-job'
-  /** A request that signs, encrypts key shares or prepares a claim in a `send` job the user has not confirmed. */
+  /**
+   * A request that signs, encrypts key shares or prepares a claim in a `send` job the user has not confirmed; never the
+   * renewal of a leaf ({@link DecodedSignRequest.renewal}), which needs no confirmation.
+   */
   | 'unconfirmed-send'
   | 'method-not-allowed'
   | 'wrong-job'
