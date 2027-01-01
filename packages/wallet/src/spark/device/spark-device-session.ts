@@ -2783,8 +2783,8 @@ export class SparkDeviceSession implements SparkWalletSession {
    * leaf, which it asks its own signer for, and signs only when every FROST job of the request is the hash of one of
    * these transactions, for the leaf id its key is derived from and for the leaf's verifying key, without an
    * adaptor, each once in the request and none counted as signed five times already ({@link renewed}). A renewal comes
-   * only in a sync (`claim`) or in a send of this device, also one the user has not confirmed yet: the SDK renews the leaves of a package
-   * while it prepares it. Throws when anything of this does not hold; the request is refused then.
+   * only in a sync (`claim`) or in a send of this device, also one the user has not confirmed yet: the SDK renews the
+   * leaves of a package while it prepares it. Throws when anything of this does not hold; the request is refused then.
    */
   private async renewalHashes(
     request: WalletSparkSignRequest,

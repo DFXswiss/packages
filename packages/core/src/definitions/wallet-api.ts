@@ -816,6 +816,12 @@ export interface WalletCredential {
  * with a `userMessage` and `retryable: false`; an address that is missing, empty, longer or no text answers 400
  * `BadRequest` without them. An account has one address per chain: the same `ethereum` address in another case answers
  * the stored one, another address 409 `AddressConflict`.
+ *
+ * These answers need the family `evm` on and at least one EVM network `true` in `networks` of `GET /wallet/config`.
+ * wallet-api checks both after the session and before it validates the body: while the family is off, every request for
+ * chain `ethereum` answers 403 `WalletFamilyDisabled`, whatever its address; while the family is on and no EVM network
+ * is, one whose address is a text, also an empty, too long or malformed one, answers 403 `WalletNetworkDisabled`, and
+ * one whose address is missing or no text still 400 `BadRequest`. Both 403 come without `userMessage` and `retryable`.
  */
 export interface WalletUpsertAddressRequest extends Partial<WalletSparkIdentityProof> {
   chain: WalletChainId;
