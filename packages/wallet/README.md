@@ -372,7 +372,7 @@ seed, and only as ciphertext (section "Imported seeds").
   device (`parseSparkDestination`: plain Spark address or BOLT11 invoice of the session's network, the two
   destinations wallet-api accepts; a destination of the other network, Lightning addresses, LNURL strings, Bitcoin
   addresses, Spark invoices and BIP-21 URIs are refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
-  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  package with `checkSparkSend` before it is signed: the target equals the confirmed destination; the receiver
   of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
   client for the session's network
   (`SPARK_NETWORKS[network].sspIdentityPublicKey`, from `defaultConfig(network)` of SDK 0.28.3); a BOLT11 amount is read from the
@@ -496,7 +496,7 @@ seed, and only as ciphertext (section "Imported seeds").
 - **Confirmation:** `confirm(prepared, approval)` is the confirmation of a send. It answers `true` (sign),
   `false` (decline) or `'renew'` (ask wallet-api for a current package and confirm that one). The handler of the
   confirming click calls `approval.approve()` first: while wallet-api asks for the passkey
-  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs only after
+  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs the package only after
   wallet-api took the assertion (stage `verifying`), see
   [Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send).
 - **Renewal:** a package that ran out before the signature (before or while the user decided, or when the confirmation
@@ -1092,7 +1092,8 @@ Owner decision D of 2026-12-15, binding: **the device signs the renewal of a lea
 every transaction of it, with the builder of the refund hashes, and each of them stays with the wallet's own key: no
 other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. No confirmation of the
 user is needed. Everything else stays refused.** No request gets a hash signed twice; across requests one signer signs
-the same hash of a leaf at most five times ("A bounded repeat" below). The code is `buildSparkRenewal` and
+the same hash of a leaf at most five times as long as the device keeps its count: it counts 4096 hashes, and beyond them
+it forgets the one signed longest ago, which can then be signed again ("A bounded repeat" below). The code is `buildSparkRenewal` and
 `sparkRenewalSighashes` (`src/spark/device/spark-renewal.ts`), `buildSparkNodeTxs` (`spark-refund-tx.ts`),
 `decodeWalletSparkRenewContext` of `@dfx.swiss/core`, and `handle` and `renewalHashes` of `SparkDeviceSession`; the
 tests are `src/__tests__/spark/spark-renewal.test.ts` (every byte against the SDK), `spark-renewal-rule.test.ts` and
@@ -1166,7 +1167,7 @@ request is refused with `policy`):
 - its own signer answers a public key for the leaf (`renew-own-key`);
 - every FROST job of the request is the hash of one of the transactions the device built, for the leaf id the key
   is derived from and for the leaf's verifying key, without an adaptor, no hash twice (`renew-hash`), and none the
-  device's signer has signed five times already (`renew-replay`; "A bounded repeat" below);
+  device counts as signed five times already (`renew-replay`; "A bounded repeat" below);
 - the request comes in a sync (job `claim`) or in the job of a send this device started or took up (`renew-job`;
   a receive and the session job get none). In a send it is answered also before the user's confirmation, the one
   request besides the public keys that is: SDK 0.28.3 renews the leaves it selects for a package while it prepares
@@ -1230,7 +1231,9 @@ forgotten. Within one request no hash comes twice.
   in a send the user cancelled before the yes ([Cancel before the yes](#cancel-before-the-yes)). A send that only
   waits for the user's confirmation gets it (`renew-job` above).
 - A share with an adaptor, with another derivation than the leaf's signing key, or for another verifying key.
-- A hash its signer has signed five times, until the signer is opened anew.
+- A hash of a leaf its signer has signed five times, as long as the device keeps that count: until the signer is opened
+  anew, or until the hash is the one signed longest ago and a further one exceeds the 4096 the device counts. It can
+  then be signed again ("A bounded repeat" above).
 - **The fee ladder.** With the ladder on, the SDK signs further versions of the renewed direct node transaction
   with higher fees (`DirectNodeLadderRung` jobs of `renew_refund`, `direct_node_ladder_txs`), which pay less than
   955 sats under the leaf's value to the leaf's script; the device builds none of them, and `signLeafRefundSpend`
@@ -1328,7 +1331,7 @@ yet, only the two public-key methods and the renewal of a leaf (`signFrost` with
 | `prepareClaim`                | `claim`, `send`                  | the shape of the request; exactly the pinned operators and threshold; no leaf the device knows the wallet to hold ([Held leaf rule](#held-leaf-rule)); a sign context for exactly its leaves, from which the device builds refunds to the wallet's own keys                                                                                                                                                                                                                                                          | the transfer id, leaves held before this `connect`, that the leaves exist    |
 | `prepareTransfer`             | `send`                           | the receiver is the pinned SSP of the session's network; exactly the pinned operators and threshold; a confirmation of the user that named a swap, and one swap per confirmation; a sign context for exactly its leaves; leaves worth exactly the confirmed swap value, a minimal set of at most `SPARK_SWAP_MAX_SATS` ([FROST rule](#frost-rule))                                                                                                                                                                   | that the SSP returns the value                                               |
 | `prepareLightningReceive`     | `receive` (BOLT11, started here) | exactly the pinned operators and threshold; at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) calls of the signer per receive                                                                                                                                                                                                                                                                                                                                                                                             | nothing is signed; a preimage is split                                       |
-| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a transaction of the renewal the device built from the context, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it signed 5 times ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
+| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a renewal transaction the device built from it, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it still counts as signed 5 times ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
 
 For `signFrost` the job `receive` is listed because the job is not refused as such; no request of a receive names a
 leaf, so nothing is signed there. The transfer of a send the user confirmed is not a sign request: the device signs
@@ -2298,7 +2301,7 @@ own here: its client confirms after the review with
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
 where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
 checks like a Bitcoin submit. A Spark or Lightning send is confirmed the same way through the `confirmTransaction` of
-`SparkDeviceSession`, before the device signs
+`SparkDeviceSession`, before the device signs its package
 ([Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send)).
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
 `src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
@@ -2530,7 +2533,8 @@ await spark.send(request, (prepared, approval) => {
   challenge lives 300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link
   the same call then starts the direct check ([Scan to pay](#scan-to-pay)), also when no prompt opens or no passkey is
   asked: call it in every click.
-- **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
+- **No package is signed before wallet-api took the confirmation.** (The renewal of a leaf, which moves nothing, needs
+  none: [Renewal rule](#renewal-rule).) The order is: prepared and checked -> challenge ->
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
   400 `TransactionConfirmationInvalid` (another passkey, a used challenge, another send, a fee that changed) and every

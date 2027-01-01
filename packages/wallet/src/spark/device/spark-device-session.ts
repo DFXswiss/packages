@@ -240,9 +240,10 @@ export interface SparkDeviceSessionOptions extends SparkNetworkGate {
    * Spark counterpart of `BitcoinSend`'s `confirmTransaction`: `WalletApiAuth.sparkSendConfirmer` for the passkey of
    * the session. `send` asks it for the challenge of the send it shows before `confirm` is called; the confirming click
    * opens the prompt (`approval.approve()`), the assertion goes to wallet-api with the user's confirmation of the send
-   * (`POST spark/send/:id/confirm`), and the device signs only after wallet-api took it. Without it no passkey is asked:
-   * while wallet-api has the feature on it refuses that confirmation with 403 `TransactionConfirmationRequired`, before
-   * anything is signed, and the send ends refused (`SparkConfirmationRestartError`).
+   * (`POST spark/send/:id/confirm`), and the device signs the package only after wallet-api took it. Without it no
+   * passkey is asked: while wallet-api has the feature on it refuses that confirmation with 403
+   * `TransactionConfirmationRequired`, before a package is signed, and the send ends refused
+   * (`SparkConfirmationRestartError`).
    */
   confirmTransaction?: SparkTransactionConfirmer;
   /** Default: the shared loader of the real SDK. */
@@ -632,10 +633,12 @@ function askedReceiveSats(row: WalletSparkReceive, request: WalletSparkCreateRec
 }
 
 /**
- * What the session keeps of a send it created or took up: whether the user said yes to it on this device. Only then
- * are the signing requests of its job answered (`prepareTransfer`, `prepareClaim`, `signFrost`, `signMessage`), and
- * only then does the device sign a package of it. One yes signs one package, and a send whose package the device
- * signed is never signed again: whatever wallet-api answers to the signature, it is only followed.
+ * What the session keeps of a send it created or took up: whether the user said yes to it on this device. Before that
+ * its job gets at most public keys and the renewal of a leaf, which moves nothing (README "Renewal rule"). Only after
+ * the yes are its other signing requests answered (`prepareTransfer`, `prepareClaim`, `signMessage`, and `signFrost`
+ * without a renewal context), and only then does the device sign a package of it. One yes signs one package, and a send
+ * whose package the device signed is never signed again: whatever wallet-api answers to the signature, it is only
+ * followed.
  */
 type BoundSend =
   | { confirmed: false }
@@ -921,8 +924,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   private held = new SparkHeldLeafRule();
   /**
    * The hashes of renewals the device's signer was asked to sign, by leaf and hash, each with how often: none is
-   * signed more than {@link SPARK_RENEWAL_MAX_SIGNATURES} times (README "Renewal rule"). They belong to one signer: a
-   * new one starts with none.
+   * signed more than {@link SPARK_RENEWAL_MAX_SIGNATURES} times while it is counted here (README "Renewal rule"). Beyond
+   * {@link SPARK_MAX_RENEWED_SIGHASHES} entries the one signed longest ago is dropped, and its hash counts from none
+   * again. They belong to one signer: a new one starts with none.
    */
   private renewed = new Map<string, number>();
   /** Sign requests whose answer wallet-api refused as too large (413) and whose refusal has not arrived yet. */
@@ -988,8 +992,9 @@ export class SparkDeviceSession implements SparkWalletSession {
   }
 
   /**
-   * The send `id` has no yes of the user that stands (any more): it is known, and nothing of it is signed. Never for a
-   * send this session signed a package of: its binding stays as it was signed.
+   * The send `id` has no yes of the user that stands (any more): it is known, and nothing is signed in its job but the
+   * renewal of a leaf (README "Renewal rule"). Never for a send this session signed a package of: its binding stays as
+   * it was signed.
    */
   private unconfirm(id: string): void {
     if (this.signedSends.has(id)) return;
@@ -1576,7 +1581,7 @@ export class SparkDeviceSession implements SparkWalletSession {
    * followed.
    *
    * The result names where the payment ended (`sparkSendResult`): `unknown` and `pending` must not be paid again.
-   * Nothing is signed when a check fails or the user declines; a prepared send that is not signed is refused at
+   * No package is signed when a check fails or the user declines; a prepared send that is not signed is refused at
    * wallet-api (`POST send/:id/refusal`), so it is closed at once. Not when the call notices that the session
    * stopped (while it waits for the preparation or the leaf swap, before it posts a renewal or a confirmation, and
    * after a create, renewal or confirmation that succeeded): the call ends with `spark-session-not-running`, and the
@@ -2267,12 +2272,13 @@ export class SparkDeviceSession implements SparkWalletSession {
             }
             if (decision !== true) throw new WalletError('spark-send-declined', 'The user declined the send');
             confirmed = { amountSat: pkg.amountSat, feeSat: pkg.feeSat };
-            // The order is binding: the key signs only after the authenticator answered and wallet-api took the
+            // The order is binding: the package is signed only after the authenticator answered and wallet-api took the
             // confirmation. A prompt that gives nothing (`passkey-declined`), or one that was not started in the click
             // (`passkey-not-started`), ends the send unsigned; it is refused at wallet-api.
             assertion = await approval.confirmation();
-            // Only now is the send bound: from the user's yes on, the sign requests of its job are answered. The yes
-            // binds it for the wallet it was given for: not when the session was started for another one meanwhile.
+            // Only now is the send bound: from the user's yes on, the sign requests of its job are answered (before it
+            // only public keys and the renewal of a leaf, README "Renewal rule"). The yes binds it for the wallet it was
+            // given for: not when the session was started for another one meanwhile.
             this.requireSameKeys(keys);
             // A send this device signed a package of before is never confirmed again, whichever payment says yes.
             await this.refuseSignedSend(row.id);
@@ -2282,7 +2288,7 @@ export class SparkDeviceSession implements SparkWalletSession {
             endIfStopped();
             remember(this.boundSends, row.id, { confirmed: true, totalSats, swapped: false });
           }
-          // wallet-api takes the user's confirmation of this package before anything is signed: with the assertion
+          // wallet-api takes the user's confirmation of this package before it is signed: with the assertion
           // while it asks for the passkey (403 `TransactionConfirmationRequired` without one, 400
           // `TransactionConfirmationInvalid` for one that is not bound to exactly this send as it is prepared now).
           // The direct check runs beside this request where no click started it: an app that answered yes without
@@ -2661,7 +2667,7 @@ export class SparkDeviceSession implements SparkWalletSession {
 
   /**
    * Tells wallet-api that the user confirmed the send `id` as it is prepared now (`POST send/:id/confirm`), with the
-   * passkey assertion of that confirmation while wallet-api asks for one: before anything of the send is signed. For a
+   * passkey assertion of that confirmation while wallet-api asks for one: before a package of the send is signed. For a
    * send that waits for its leaf swap the sync service then swaps once. Repeating it for a confirmed send changes
    * nothing there, so a lost answer is asked again. 403 `TransactionConfirmationRequired` (wallet-api asks for the
    * passkey and none came) ends the send with {@link SparkConfirmationRestartError}; every other refusal, as 400
@@ -2776,9 +2782,9 @@ export class SparkDeviceSession implements SparkWalletSession {
    * itself, from the context of the request (`request.context`, untrusted) and from the wallet's own key of each
    * leaf, which it asks its own signer for, and signs only when every FROST job of the request is the hash of one of
    * these transactions, for the leaf id its key is derived from and for the leaf's verifying key, without an
-   * adaptor, each once in the request and none its signer has signed five times already. A renewal comes only in a sync (`claim`)
-   * or in a send of this device, also one the user has not confirmed yet: the SDK renews the leaves of a package
-   * while it prepares it. Throws when anything of this does not hold; the request is refused then.
+   * adaptor, each once in the request and none counted as signed five times already ({@link renewed}). A renewal comes
+   * only in a sync (`claim`) or in a send of this device, also one the user has not confirmed yet: the SDK renews the
+   * leaves of a package while it prepares it. Throws when anything of this does not hold; the request is refused then.
    */
   private async renewalHashes(
     request: WalletSparkSignRequest,
