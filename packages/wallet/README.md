@@ -1090,8 +1090,9 @@ signer was asked for does, whatever became of it. No other job moves leaves away
 
 Owner decision D of 2026-12-15, binding: **the device signs the renewal of a leaf only when it has itself built
 every transaction of it, with the builder of the refund hashes, and each of them stays with the wallet's own key: no
-other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. Each hash is signed
-once. No confirmation of the user is needed. Everything else stays refused.** The code is `buildSparkRenewal` and
+other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. No confirmation of the
+user is needed. Everything else stays refused.** No request gets a hash signed twice; across requests one signer signs
+the same hash of a leaf at most five times ("A bounded repeat" below). The code is `buildSparkRenewal` and
 `sparkRenewalSighashes` (`src/spark/device/spark-renewal.ts`), `buildSparkNodeTxs` (`spark-refund-tx.ts`),
 `decodeWalletSparkRenewContext` of `@dfx.swiss/core`, and `handle` and `renewalHashes` of `SparkDeviceSession`; the
 tests are `src/__tests__/spark/spark-renewal.test.ts` (every byte against the SDK), `spark-renewal-rule.test.ts` and
@@ -1327,7 +1328,7 @@ yet, only the two public-key methods and the renewal of a leaf (`signFrost` with
 | `prepareClaim`                | `claim`, `send`                  | the shape of the request; exactly the pinned operators and threshold; no leaf the device knows the wallet to hold ([Held leaf rule](#held-leaf-rule)); a sign context for exactly its leaves, from which the device builds refunds to the wallet's own keys                                                                                                                                                                                                                                                          | the transfer id, leaves held before this `connect`, that the leaves exist    |
 | `prepareTransfer`             | `send`                           | the receiver is the pinned SSP of the session's network; exactly the pinned operators and threshold; a confirmation of the user that named a swap, and one swap per confirmation; a sign context for exactly its leaves; leaves worth exactly the confirmed swap value, a minimal set of at most `SPARK_SWAP_MAX_SATS` ([FROST rule](#frost-rule))                                                                                                                                                                   | that the SSP returns the value                                               |
 | `prepareLightningReceive`     | `receive` (BOLT11, started here) | exactly the pinned operators and threshold; at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) calls of the signer per receive                                                                                                                                                                                                                                                                                                                                                                                             | nothing is signed; a preimage is split                                       |
-| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a transaction of the renewal the device built from that context, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it signed before ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
+| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a transaction of the renewal the device built from the context, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it signed 5 times ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
 
 For `signFrost` the job `receive` is listed because the job is not refused as such; no request of a receive names a
 leaf, so nothing is signed there. The transfer of a send the user confirmed is not a sign request: the device signs
@@ -2644,38 +2645,38 @@ A refusal is a `WalletError` with one of these codes; its message shows neither 
 unknown field. A replacement is a `speedUp`, `speedUpExchange`, `speedUpSavings` or `cancel`, and a step is one of
 [the exchange or of savings](#exchange-and-savings):
 
-| Code                         | Refused                                                                       |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| `evm-invalid-intent`         | no intent, an unknown action or asset, an invalid number, a payment of zero   |
-| `evm-unreadable-input`       | an object whose getter or proxy throws                                        |
-| `evm-missing-replaced-nonce` | a replacement that does not name the nonce it replaces                        |
-| `evm-unsupported-chain`      | a chain id that is none of the environment                                    |
-| `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                |
-| `evm-invalid-recipient`      | the zero address, a pinned token contract or a savings contract as recipient  |
-| `evm-unsupported-type`       | no transaction, or a type other than `0x0` and `0x2` (access list, blob, …)   |
-| `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                    |
-| `evm-unexpected-field`       | a field the device does not know for this action or transaction type          |
-| `evm-access-list`            | an access list that is not empty                                              |
-| `evm-wrong-chain`            | another chain id than the confirmed one                                       |
-| `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to |
-| `evm-missing-nonce`          | no nonce                                                                      |
-| `evm-wrong-nonce`            | a replacement with another nonce than the one it replaces                     |
-| `evm-contract-creation`      | no `to`                                                                       |
-| `evm-invalid-quantity`       | a missing number, another spelling, or a value out of range                   |
-| `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                        |
-| `evm-priority-fee-too-high`  | `maxPriorityFeePerGas` above `maxFeePerGas`                                   |
-| `evm-fee-too-high`           | a possible fee above the confirmed maximum                                    |
-| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes, or longer than 1,028 bytes  |
-| `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                    |
-| `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                        |
-| `evm-wrong-contract`         | another contract than the confirmed token or the one of the confirmed step    |
-| `evm-unknown-call`           | a function that is not on the list, or not the one of the confirmed step      |
-| `evm-call-data-length`       | short or trailing call data                                                   |
-| `evm-dirty-address`          | bytes in the padding of an address argument                                   |
-| `evm-unexpected-value`       | native coins on a contract call: a token transfer or a step                   |
-| `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender  |
-| `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                  |
-| `evm-signature-invalid`      | a signature that names another sender than the confirmed one: no bytes leave  |
+| Code                         | Refused                                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `evm-invalid-intent`         | no intent, an unknown action or asset, an invalid number, a payment of zero; a gate payment whose `network`, `prepareId` or `signingHash` is no text |
+| `evm-unreadable-input`       | an object whose getter or proxy throws                                                                                                               |
+| `evm-missing-replaced-nonce` | a replacement that does not name the nonce it replaces                                                                                               |
+| `evm-unsupported-chain`      | a chain id that is none of the environment                                                                                                           |
+| `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                                                                                       |
+| `evm-invalid-recipient`      | the zero address, a pinned token contract or a savings contract as recipient                                                                         |
+| `evm-unsupported-type`       | no transaction, or a type other than `0x0` and `0x2` (access list, blob, …)                                                                          |
+| `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                                                                                           |
+| `evm-unexpected-field`       | a field the device does not know for this action or transaction type                                                                                 |
+| `evm-access-list`            | an access list that is not empty                                                                                                                     |
+| `evm-wrong-chain`            | another chain id than the confirmed one                                                                                                              |
+| `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to                                                                        |
+| `evm-missing-nonce`          | no nonce                                                                                                                                             |
+| `evm-wrong-nonce`            | a replacement with another nonce than the one it replaces                                                                                            |
+| `evm-contract-creation`      | no `to`                                                                                                                                              |
+| `evm-invalid-quantity`       | a missing number, another spelling, or a value out of range                                                                                          |
+| `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                                                                                               |
+| `evm-priority-fee-too-high`  | `maxPriorityFeePerGas` above `maxFeePerGas`                                                                                                          |
+| `evm-fee-too-high`           | a possible fee above the confirmed maximum                                                                                                           |
+| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes, or longer than 1,028 bytes                                                                         |
+| `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                                                                                           |
+| `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                                                                                               |
+| `evm-wrong-contract`         | another contract than the confirmed token or the one of the confirmed step                                                                           |
+| `evm-unknown-call`           | a function that is not on the list, or not the one of the confirmed step                                                                             |
+| `evm-call-data-length`       | short or trailing call data                                                                                                                          |
+| `evm-dirty-address`          | bytes in the padding of an address argument                                                                                                          |
+| `evm-unexpected-value`       | native coins on a contract call: a token transfer or a step                                                                                          |
+| `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender                                                                         |
+| `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                                                                                         |
+| `evm-signature-invalid`      | a signature that names another sender than the confirmed one: no bytes leave                                                                         |
 
 A wiped ring fails with `keyring-wiped`. An `accountIndex` that is no number, `null` included, fails with
 `evm-invalid-intent`; a number that is no index below 2^31 fails with `invalid-derivation-path` when it is signed. The
