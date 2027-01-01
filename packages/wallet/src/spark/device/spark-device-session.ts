@@ -883,7 +883,8 @@ export class SparkDeviceSession implements SparkWalletSession {
   /**
    * The sends this device created or took up in this session ({@link BoundSend}). A send is bound at the user's
    * confirmation, not at its creation: until `confirm` answered `true` (and the passkey, where it is required), the
-   * sign requests of its job get public keys only.
+   * sign requests of its job get only public keys and the renewal of a leaf, which moves nothing (README "Renewal
+   * rule"), and no renewal either once a cancelled call closes the send ({@link cancelledSends}).
    */
   private readonly boundSends = new Map<string, BoundSend>();
   /** The request ids of the sends this session signed a package of; never taken up again (`spark-send-signed`). */

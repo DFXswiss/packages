@@ -810,6 +810,12 @@ export interface WalletCredential {
  * is stored only with the proof that the device holds its identity key ({@link WalletSparkIdentityProof} for purpose
  * `address`): 400 `SparkIdentityProofRequired` without `challenge` or `signature`, 403 `SparkIdentityProofInvalid` for
  * a proof that does not hold. Other chains take neither field.
+ *
+ * An `ethereum` address is `0x` and 40 hex digits, all in lower case, all in upper case, or in mixed case with the
+ * right EIP-55 checksum, and not the zero address. Any other text of 1 to 512 characters answers 400 `AddressInvalid`
+ * with a `userMessage` and `retryable: false`; an address that is missing, empty, longer or no text answers 400
+ * `BadRequest` without them. An account has one address per chain: the same `ethereum` address in another case answers
+ * the stored one, another address 409 `AddressConflict`.
  */
 export interface WalletUpsertAddressRequest extends Partial<WalletSparkIdentityProof> {
   chain: WalletChainId;
