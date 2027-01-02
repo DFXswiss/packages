@@ -59,10 +59,9 @@ develop PRs run those tasks only for packages changed since the merge base
 `ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
-`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet and checks React 19,
-`scripts/check-react-19.sh`, which is that check, `scripts/ci-install-key.mjs`, the key of the reused packages
-(see "GitHub Actions"),
+`.eslintrc.json`, `.prettierrc`, `.npmrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
+`scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
+`scripts/ci-install-key.mjs`, which gives the key of the reused npm downloads (see "GitHub Actions"),
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
 `scripts/version-commit.mjs`, `scripts/shared-version.mjs`, `scripts/release-ancestry.sh` and
 `scripts/record-staging-in-develop.sh`, which the wallet tests run),
@@ -433,9 +432,8 @@ checks that each workspace directory resolves exactly that React (third-party pa
 resolve the root's React, 17 through Storybook), builds both packages and runs the tests of `@dfx.swiss/react`
 without caches, with exact React 19 versions; at the end it restores the manifests and the lock file and, outside
 GitHub Actions (locally and in the A38 local job), also `node_modules`, and cleans `dist/`. PR CI runs it as its last
-step (`Build and test the React packages on React 19`): always in a full run, and in a reduced run when
-`scripts/pr-ci-selected.sh` selects one of the two packages, that is when it or a package it depends on changed.
-There the runner ends with the job, so the script restores only the files and leaves `node_modules` on React 19. Code in these packages compiles with both majors' types:
+step (`Build and test the React packages on React 19`); there the runner ends with the job, so the script restores
+only the files and leaves `node_modules` on React 19. Code in these packages compiles with both majors' types:
 import `JSX` from `react` instead of the global namespace, and give `useRef` its initial value.
 `src/__tests__/react-major.test.ts` renders a provider through the real React and checks which major ran.
 
@@ -530,11 +528,12 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   `build` (`Lint, build and test`, 1 minute): 6 minutes. In one job the same work took 71-288 s; for the two parts see
   "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
   run, so it never waits.
-- Both parts of `pr.yaml` take over the installed packages (`node_modules`) of an earlier run from the GitHub cache. The
-  key (`scripts/ci-install-key.mjs`) covers Node.js, the runner image and the `packages` of `package-lock.json` without
-  the versions of the packages of this workspace, so a release keeps it and any other change of these `packages` gives a
-  new one; only an exact match counts. `packages` still runs `npm install` and checks the lock file in every run, and it alone saves the
-  packages; `wallet` runs `npm ci` only without a match. `publish.yaml` never uses them.
+- Both parts of `pr.yaml` take over the npm downloads (`~/.npm/_cacache`) of an earlier run from the GitHub cache and
+  still install in full. The key (`scripts/ci-install-key.mjs`) covers the platform and the address and checksum of every
+  package that `package-lock.json` downloads, so a release keeps it; only an exact match counts. `packages` alone saves
+  them, after it has checked the lock file. Never reuse an installed `node_modules`: npm compares a download with its
+  checksum in the lock file, but not files that are already installed. The React 19 check installs packages that are not
+  in the lock file, so it uses an npm cache of its own.
 - Push to `develop`: `pr.yaml` (6, a group per commit, no wait), then `develop-head-ci.yml` (a wait of at most 1, and 1),
   which also runs after `publish.yaml`: 8 minutes. `publish.yaml`: gate 1 and publish 5
   minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
