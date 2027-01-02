@@ -67,6 +67,7 @@ describe('LanguageContextProvider', () => {
   });
 
   it('offers the enabled languages', () => {
+    mockGetLanguages.mockResolvedValue([en, off, de]);
     currentLanguages = [en, off, de];
     expect(mount().value.languages).toEqual([en, de]);
   });

@@ -36,6 +36,9 @@ export function isRetryableLoadError(error: unknown): boolean {
  * Runs a load that a provider makes once (a GET without a body, never a request that changes something) and repeats
  * it after a network error or an answer 5xx: at most `pausesMs.length` more attempts, each after its pause. Returns the
  * cancel for the cleanup of the effect: after it no attempt starts and no answer is written.
+ *
+ * It is the one place of the rule, used by the contexts for their own loads, and not a retry inside `useApi`: there it
+ * would also repeat requests that change something and every call an app makes and handles itself.
  */
 export function retryLoad<T>(
   load: () => Promise<T>,

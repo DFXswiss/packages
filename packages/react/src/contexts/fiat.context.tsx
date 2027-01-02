@@ -1,6 +1,7 @@
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState, type JSX } from 'react';
 import { Fiat } from '../definitions/fiat';
 import { useFiat } from '../hooks/fiat.hook';
+import { retryLoad } from '../load-retry';
 
 interface FiatInterface {
   currencies?: Fiat[];
@@ -17,8 +18,13 @@ export function FiatContextProvider(props: PropsWithChildren): JSX.Element {
   const { getCurrencies } = useFiat();
 
   useEffect(() => {
-    // eslint-disable-next-line no-console
-    getCurrencies().then(setCurrencies).catch(console.error); // TODO: (Krysh) add real error handling
+    // The list is loaded once per mount. An attempt that fails with a network error or a 5xx (a restart of the API)
+    // is repeated a bounded number of times; the error that ends the load is logged, and the unmount ends it.
+    return retryLoad(getCurrencies, {
+      onData: setCurrencies,
+      // eslint-disable-next-line no-console
+      onError: console.error,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

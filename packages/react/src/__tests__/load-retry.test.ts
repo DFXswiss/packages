@@ -1,4 +1,4 @@
-import { isRetryableLoadError, LOAD_RETRY_PAUSES_MS, retryLoad } from '../index';
+import { isRetryableLoadError, LOAD_RETRY_PAUSES_MS, retryLoad } from '../load-retry';
 
 const unavailable = { statusCode: 503, message: 'Service Unavailable' };
 const networkError = { statusCode: 0, message: 'Network error: Failed to fetch' };

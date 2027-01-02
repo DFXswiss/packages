@@ -71,6 +71,7 @@ describe('FiatContextProvider', () => {
   });
 
   it('offers the currencies that can be bought or sold in some way', () => {
+    mockGetCurrencies.mockResolvedValue([none, chf, eur, usd, gbp, sek, nok]);
     currentCurrencies = [none, chf, eur, usd, gbp, sek, nok];
     expect(mount().value.currencies).toEqual([chf, eur, usd, gbp, sek, nok]);
   });
