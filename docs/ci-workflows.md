@@ -1,9 +1,11 @@
-| Workflow                                                         | main | staging       | develop                     | Ø mm:ss |
-| ---------------------------------------------------------------- | ---- | ------------- | --------------------------- | ------- |
-| [Auto Release PR](../.github/workflows/auto-release-pr.yaml)     | —    | push          | push + CI run               | 00:15   |
-| [Develop head CI](../.github/workflows/develop-head-ci.yml)      | —    | —             | schedule + CI run           | 00:05   |
-| [PR CI](../.github/workflows/pr.yaml)                            | —    | push          | push + PR + dispatch        | 03:02   |
-| [Publish packages](../.github/workflows/publish.yaml)            | —    | —             | push                        | 01:40   |
-| [Release gate](../.github/workflows/release-gate.yml)            | PR   | —             | schedule + comment + CI run | —       |
-| [Release source branch](../.github/workflows/release-source.yml) | PR   | PR + dispatch | dispatch                    | —       |
-| [Storybook CI](../.github/workflows/storybook.yml)               | —    | —             | —                           | —       |
+| Workflow | PR | develop | staging | main |
+| --- | --- | --- | --- | --- |
+| [PR CI](../.github/workflows/pr.yaml) | 3.4 min | 4.5 min | not measured | – |
+| [Publish packages](../.github/workflows/publish.yaml) | – | not measured (1.9 min) | – | – |
+| [Auto Release PR](../.github/workflows/auto-release-pr.yaml) | – | not measured | not measured | – |
+| [Develop head CI](../.github/workflows/develop-head-ci.yml) | – | not measured | – | – |
+| [Release source branch](../.github/workflows/release-source.yml) (release PR only) | – | – | not measured | not measured |
+| [Release gate](../.github/workflows/release-gate.yml) (release PR into main only) | – | – | – | not measured |
+| Total | 3.4 min | ≥ 4.5 min | not measured | not measured |
+
+Starts nothing by itself: `storybook.yml`.
