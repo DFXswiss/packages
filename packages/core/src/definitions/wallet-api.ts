@@ -3082,9 +3082,9 @@ export interface WalletPortfolioAsset {
 export interface WalletPortfolioHolding {
   /**
    * Opaque key of the holding: an asset of the registry, e.g. `BTC` or `test:BTC`; `fiat:EUR` / `fiat:CHF` for a fiat
-   * balance; the `assetId` of its one part where the registry states no asset. It can differ from the registry's
-   * `asset` of a part: `Spark:BTC` (registry `BTC`) is in `test:BTC` while Spark runs on a test network. Never match a
-   * holding by the registry's `asset`; `parts` names its entries.
+   * balance; where the registry states no asset, the `assetId` of its parts, for a test value `test:<assetId>`. It can
+   * differ from the registry's `asset` of a part: `Spark:BTC` (registry `BTC`) is in `test:BTC` while Spark runs on a
+   * test network. Never match a holding by the registry's `asset`; only `parts` names its entries.
    */
   asset: WalletPortfolioFiatAssetId | string;
   /** E.g. `BTC`; `EUR` / `CHF` for a fiat balance. */
