@@ -24,5 +24,8 @@ for (const [, entry] of workspaces) {
   }
 }
 // ImageOS: the image of a GitHub-hosted runner, for example ubuntu24; compiled add-ons belong to its system libraries.
-const input = [process.version, process.platform, process.arch, process.env.ImageOS ?? '', JSON.stringify(lock)];
+// Of the lock file only `packages`, from which npm installs: the tree `dependencies` beside it in lockfileVersion 2 says
+// the same for npm 6 and repeats the ranges on workspace packages.
+const installed = JSON.stringify(lock.packages);
+const input = [process.version, process.platform, process.arch, process.env.ImageOS ?? '', installed];
 console.log(createHash('sha256').update(input.join('\n')).digest('hex').slice(0, 32));

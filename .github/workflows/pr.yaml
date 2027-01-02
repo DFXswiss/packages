@@ -107,6 +107,9 @@ jobs:
       # The installed packages of an earlier run with the same lock file, Node.js and platform. Exact key only, no
       # restore-keys: an older tree is never taken over. The npm cache of setup-node is not used beside it: its key is
       # the whole lock file, which every beta release changes.
+      # Restored files are not compared with the checksums of the lock file, so an earlier head of a pull request could
+      # leave a changed tree to its later heads. GitHub keeps what a pull request saves from every other pull request and
+      # from develop, whose push run tests the merged commit without it, and publish.yaml installs from npm.
       - name: Determine the key of the installed packages
         id: install-key
         run: |
@@ -271,8 +274,8 @@ jobs:
           key: ${{ steps.install-key.outputs.key }}
 
       # The part `packages` checks that the lock file matches the manifests; here npm ci installs it as it is, without
-      # resolving the tree again (a lock file that does not match fails here as well). Restored packages are those of
-      # this very lock file, so there is nothing to install.
+      # resolving the tree again (then a lock file that does not match fails here as well). Restored packages are those
+      # of this lock file, so there is nothing to install, and the part `packages` alone finds a mismatch.
       - name: Install packages
         if: steps.installed.outputs.cache-hit != 'true'
         run: |

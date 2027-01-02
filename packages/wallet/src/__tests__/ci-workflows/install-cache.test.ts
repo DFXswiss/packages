@@ -58,6 +58,19 @@ describe('ci-install-key.mjs', () => {
     expect(release).toBe(key());
   });
 
+  it('stays the same for the real lock file after a release, and changes with a package it installs', () => {
+    const text = readFileSync(join(ROOT, 'package-lock.json'), 'utf8');
+    const { packages } = JSON.parse(text);
+    const { version } = packages['packages/core'];
+    const released = text.split(version).join(`${version}9`);
+    expect(JSON.parse(released).packages['packages/wallet'].dependencies['@dfx.swiss/core']).toBe(`^${version}9`);
+    const before = run(JSON.parse(text)).stdout;
+    expect(before).toMatch(/^[0-9a-f]{32}\n$/);
+    expect(run(JSON.parse(released)).stdout).toBe(before);
+    packages['node_modules/lerna'].version += '9';
+    expect(run({ packages }).stdout).not.toBe(before);
+  });
+
   it('changes with everything else an install depends on', () => {
     const changes: Array<(p: Record<string, any>) => void> = [
       (p) => (p['node_modules/lerna'].version = '9.0.1'),
