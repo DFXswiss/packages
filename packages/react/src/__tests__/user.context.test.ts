@@ -13,6 +13,7 @@ jest.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
   useMemo: (factory: () => unknown) => factory(),
   useEffect: () => undefined,
+  useRef: (initial: unknown) => ({ current: initial }),
   useState: (initial: unknown) => [initial, stateSetters.shift()],
 }));
 
