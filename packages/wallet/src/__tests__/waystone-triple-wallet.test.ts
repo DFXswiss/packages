@@ -6,6 +6,7 @@ import {
   type WalletWaystoneLiveAccount,
   type WalletWaystoneLiveAddress,
   type WalletWaystoneLiveAddressRequest,
+  type WalletWaystoneLiveMode,
   type WalletWaystoneLivePrepare,
   type WalletWaystoneLivePrepareRequest,
   type WalletWaystoneLiveSubmit,
@@ -546,6 +547,26 @@ describe('WaystoneTripleWallet: registration and account', () => {
     expect((await failure(() => wallet.account())).code).toBe('waystone-live-address-mismatch');
     api.waystoneLiveAccount.mockResolvedValueOnce({ ...account, keyType: 'secp521r1' });
     expect((await failure(() => wallet.account())).code).toBe('waystone-live-address-mismatch');
+  });
+
+  // wallet-api alone decides the mode of its path: the identity refuses none, in no environment.
+  it.each<[WalletEnv, WalletWaystoneLiveMode]>([
+    ['dev', 'shared'],
+    ['dev', 'isolated'],
+    ['stg', 'shared'],
+    ['stg', 'isolated'],
+    ['prd', 'shared'],
+    ['prd', 'isolated'],
+  ])('registers, answers the account and pays alike on %s in the mode %s', async (env, mode) => {
+    const { wallet, api, account, confirmPayment } = await setup({ env, regtestEnvs: [env] });
+    account.mode = mode;
+    expect((await wallet.address()).address).toBe(VECTOR.address);
+    expect(api.waystoneLiveAddress).toHaveBeenCalledTimes(1);
+    const answer = await wallet.account();
+    expect(answer).toBe(account);
+    expect(answer.mode).toBe(mode);
+    expect((await wallet.send(sendRequest())).status).toBe('queued');
+    expect(confirmPayment).toHaveBeenCalledTimes(1);
   });
 });
 
