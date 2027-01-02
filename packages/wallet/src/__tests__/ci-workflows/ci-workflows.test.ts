@@ -81,9 +81,16 @@ describe('the real repository', () => {
     const right: Cell[] = [
       { runs: [], deploy: { mean: '1.9' } },
       { runs: [run], deploy: { runs: [run] } },
+      { mean: '0.2', deploy: { mean: '1.9' } },
+      { deploy: { runs: [] } },
     ];
-    for (const cell of [...right, { deploy: { runs: [] } }]) expect([cell, complete(cell)]).toEqual([cell, true]);
-    const noChecks: Cell[] = [{ deploy: { mean: '1.9' } }, { deploy: { runs: [run] } }, { deploy: {} }];
+    for (const cell of right) expect([cell, complete(cell)]).toEqual([cell, true]);
+    const noChecks: Cell[] = [
+      { deploy: { mean: '1.9' } },
+      { deploy: { runs: [], mean: '1.9' } },
+      { deploy: { runs: [run] } },
+      { deploy: {} },
+    ];
     const noDeployment = [{}, { runs: [] }, { mean: '0.2' }, { runs: [], deploy: null }] as Cell[];
     for (const cell of [...noChecks, ...noDeployment]) expect([cell, complete(cell)]).toEqual([cell, false]);
   });

@@ -14,11 +14,12 @@ import { remember } from './remember';
 for (const name of ['getPublicKey', 'sign', 'verify']) remember(secp256k1, name);
 for (const name of ['fromPrivateKey', 'fromHex']) remember(secp256k1.ProjectivePoint, name);
 
-// Extended keys and addresses are written and read in Base58Check: every coder made from here on remembers as well.
+// Extended keys and addresses are written and read in Base58Check: every coder made from here on remembers as well, also
+// what it refuses, for the search for a private key inside a text tries every part of the account key for each payment.
 const factory = base as unknown as { createBase58check: (sha256: unknown) => object };
 const createCoder = factory.createBase58check;
 factory.createBase58check = (sha256) => {
   const coder = createCoder(sha256);
-  for (const name of ['encode', 'decode']) remember(coder, name);
+  for (const name of ['encode', 'decode']) remember(coder, name, { failures: true });
   return coder;
 };
