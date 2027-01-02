@@ -69,13 +69,23 @@ describe('the real repository', () => {
   });
 
   it('the publish cell shows the time of its checks and, in brackets, that of its deployment', () => {
-    const shows = (cell: Cell = {}) => [cell.runs !== undefined || cell.mean !== undefined, cell.deploy !== undefined];
+    // ci_workflow_table.py leaves `runs` out where it found no run at all: then nothing shows a deployment without checks
+    const complete = ({ runs, mean, deploy }: Cell = {}) => {
+      if (typeof deploy !== 'object' || deploy === null) return false;
+      return runs !== undefined || mean !== undefined || (deploy.runs?.length === 0 && deploy.mean === undefined);
+    };
     const publish = record.rows.find((row) => row.files.includes('publish.yaml'));
     expect(Object.keys(publish?.cells ?? {})).toEqual(['develop']);
-    const cell = publish?.cells.develop;
-    expect(shows(cell)).toEqual([true, true]);
-    expect(shows({ deploy: cell?.deploy })).toEqual([false, true]);
-    expect(shows({ ...cell, deploy: undefined })).toEqual([true, false]);
+    expect(complete(publish?.cells.develop)).toBe(true);
+    const run: Run = [1, 'push', '2027-01-02T10:00:00Z', '2027-01-02T10:02:00Z'];
+    const right: Cell[] = [
+      { runs: [], deploy: { mean: '1.9' } },
+      { runs: [run], deploy: { runs: [run] } },
+    ];
+    for (const cell of [...right, { deploy: { runs: [] } }]) expect([cell, complete(cell)]).toEqual([cell, true]);
+    const noChecks: Cell[] = [{ deploy: { mean: '1.9' } }, { deploy: { runs: [run] } }, { deploy: {} }];
+    const noDeployment = [{}, { runs: [] }, { mean: '0.2' }, { runs: [], deploy: null }] as Cell[];
+    for (const cell of [...noChecks, ...noDeployment]) expect([cell, complete(cell)]).toEqual([cell, false]);
   });
 
   it('manual-only and disabled workflows start nothing automatically', () => {
@@ -272,6 +282,13 @@ describe('checkTable', () => {
     has(check(row('Gate', { deploy_jobs: ['gone'] })), 'Gate: no job gone');
   });
 
+  it('accepts a deployment without a run, as it is measured, and fails on one that is no record', () => {
+    const deployed = (deploy: unknown) => ({ ...cells('Gate'), develop: { deploy } }) as Row['cells'];
+    expect(check(row('Gate', { cells: deployed({ runs: [] }) }))).toEqual([]);
+    for (const deploy of [null, undefined, '1.9', []])
+      has(check(row('Gate', { cells: deployed(deploy) })), 'Gate, develop: a deployment that is no record');
+  });
+
   it('fails on an invalid mean, a mean beside runs and a mean without its source', () => {
     for (const mean of ['0.0', '1', '1.25', '-1.0', 'x'])
       has(check(row('Cron', { cells: { develop: { mean } } })), `Cron, develop: invalid mean ${mean}`);
@@ -285,6 +302,7 @@ describe('checkTable', () => {
     ['empty', {}],
     ['without a real date', { read_at: '2027-02-30', basis: 'a reading' }],
     ['with a time for a date', { read_at: '2027-01-02T10:00:00Z', basis: 'a reading' }],
+    ['with a date in a list', { read_at: ['2027-01-02'], basis: 'a reading' }],
     ['with a blank basis', { read_at: '2027-01-02', basis: ' ' }],
     ['with a basis that is no text', { read_at: '2027-01-02', basis: 1 }],
   ])('fails on a source of the means that is %s', (_, reading) => {
@@ -309,14 +327,33 @@ describe('checkTable', () => {
   };
   const develop = (runs: Run[]) => check(row('Build', { cells: { ...cells('Build'), develop: { runs } } }));
 
-  it('accepts 20 recorded runs, the newest first, also of a deployment and of every event of a column', () => {
+  it('accepts 20 recorded runs, the newest first, those of the checks and of the deployment counted once', () => {
     const runs = Array.from({ length: 20 }, (_, i) => ran(100 - i, 40 - i, 45));
     expect(develop(runs)).toEqual([]);
     has(develop([...runs, ran(1)]), 'Build, develop: 21 runs, at most 20');
-    const pulls = [ran(2, 5, 6, 'workflow_dispatch'), ran(1, 0, 1, 'pull_request')];
-    expect(check(row('Build', { cells: { ...cells('Build'), PR: { runs: pulls } } }))).toEqual([]);
-    const ships = [ran(1, 0, 1, 'workflow_run'), ran(2, 5, 6, 'workflow_run')];
-    expect(check(row('Gate', { cells: { ...cells('Gate'), develop: { deploy: { runs: ships } } } }))).toEqual([]);
+    const gate = (checks: Run[], ships: Run[]) => {
+      const waits = (list: Run[]) => list.map(([id, , start, end]): Run => [id, 'workflow_run', start, end]);
+      const both = { runs: waits(checks), deploy: { runs: waits(ships) } };
+      return check(row('Gate', { cells: { ...cells('Gate'), develop: both } }));
+    };
+    // the start of a deployment is that of its job, which need not follow the order of the runs
+    expect(gate(runs, [ran(81, 41, 45), ran(100, 42, 45)])).toEqual([]);
+    expect(gate(runs.slice(0, 10), runs.slice(10))).toEqual([]);
+    has(gate(runs, [ran(1)]), 'Gate, develop: 21 runs, at most 20');
+    has(gate(runs.slice(0, 10), [...runs.slice(10), ran(1)]), 'Gate, develop: 21 runs, at most 20');
+  });
+
+  it.each<[string, Row['name'], keyof Row['cells'], boolean, string[]]>([
+    ['a pull request', 'Build', 'PR', false, ['pull_request', 'workflow_dispatch']],
+    ['a comment', 'Gate', 'PR', false, ['issue_comment']],
+    ['a push', 'Build', 'develop', false, ['push']],
+    ['a schedule', 'Cron', 'develop', false, ['schedule']],
+    ['a run of another workflow', 'Gate', 'develop', false, ['workflow_run']],
+    ['a release pull request', 'Build', 'main', true, ['pull_request', 'workflow_dispatch']],
+  ])('accepts recorded runs of %s: %s, %s', (_, name, column, release, events) => {
+    const cell = { runs: events.map((event, i) => ran(9 - i, 9 - i, 20, event)) };
+    const change = release ? { release, cells: { [column]: cell } } : { cells: { ...cells(name), [column]: cell } };
+    expect(check(row(name, change))).toEqual([]);
   });
 
   it('fails on a recorded run that cannot be one', () => {
