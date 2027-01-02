@@ -59,8 +59,9 @@ develop PRs run those tasks only for packages changed since the merge base
 `ci:full` reruns the workflow, any other label does not (see "GitHub Actions"). Pushes to `develop` or `staging`, `workflow_dispatch`, paths
 containing characters outside `A-Za-z0-9._/-`, infrastructure
 (`lerna.json`, root `package.json` / `package-lock.json`, root `tsconfig*.json`,
-`.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
+`.eslintrc.json`, `.prettierrc`, `.npmrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
 `scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
+`scripts/ci-install-key.mjs`, which gives the key of the reused npm downloads (see "GitHub Actions"),
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
 `scripts/version-commit.mjs`, `scripts/shared-version.mjs`, `scripts/release-ancestry.sh` and
 `scripts/record-staging-in-develop.sh`, which the wallet tests run),
@@ -527,6 +528,12 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   `build` (`Lint, build and test`, 1 minute): 6 minutes. In one job the same work took 71-288 s; for the two parts see
   "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
   run, so it never waits.
+- Both parts of `pr.yaml` take over the npm downloads (`~/.npm/_cacache`) of an earlier run from the GitHub cache and
+  still install in full. The key (`scripts/ci-install-key.mjs`) covers the platform and the address and checksum of every
+  package that `package-lock.json` downloads, so a release keeps it; only an exact match counts. `packages` alone saves
+  them, after it has checked the lock file. Never reuse an installed `node_modules`: npm compares a download with its
+  checksum in the lock file, but not files that are already installed. The React 19 check installs packages that are not
+  in the lock file, so it uses an npm cache of its own.
 - Push to `develop`: `pr.yaml` (6, a group per commit, no wait), then `develop-head-ci.yml` (a wait of at most 1, and 1),
   which also runs after `publish.yaml`: 8 minutes. `publish.yaml`: gate 1 and publish 5
   minutes, no concurrency group, then `auto-release-pr.yaml` (a wait of at most 1 behind its run of the
