@@ -1,32 +1,45 @@
 // The CI workflow table (docs/ci-workflows.md) against the workflow files (.github/workflows/*.yml and *.yaml).
 //
-// The file is one table and nothing else, of five columns: the workflow (a short name linked to its YAML; a
-// GitHub-managed workflow without a file is named by its DYNAMIC name), what starts it automatically for each of the
-// branches main, staging and develop, and its mean active runtime. A branch cell names only automatic starts that do
-// work, as labels joined by ` + ` in the order of LABELS, or is `—`:
+// The file is one table and nothing else, in the shape A38 sets for every repository: the workflow (a short name linked
+// to its YAML; a GitHub-managed workflow without a file is named by its DYNAMIC name), then the mean time of a run from
+// its start to its end for a pull request into develop (PR) and for each of the branches develop, staging and main:
+// - `–`: nothing starts there by itself;
+// - `3.4 min`: the measured mean, which counts towards the limits of A38 (3 minutes per run, 10 per column);
+// - `(1.9 min)`: the measured mean of the jobs that carry out a deployment (DEPLOYING), which are exempt from both; a
+//   workflow with checks and a deployment shows both, `0.5 min (1.9 min)`;
+// - `not measured`: a run starts there by itself, and its time is not recorded.
+// The last row `Total` adds the times without brackets of its column: `–` where nothing runs, `not measured` where no
+// time is recorded, and `≥` before a sum that lacks the time of a run.
+//
+// Which cells have a run follows from the automatic starts of each workflow per branch. WORKFLOWS names them as labels
+// joined by ` + ` in the order of LABELS, or `—`, and only starts that do work:
 // - `push`: a push to that branch (push filter `branches` / `branches-ignore`);
 // - `PR`: a pull request into that branch (pull_request or pull_request_target, filtered by the target branch);
 // - `dispatch`: a workflow_dispatch on that branch that another automatically started workflow of the repository
 //   sends itself (`gh workflow run <file> --ref <branch>` in a step);
 // - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
 //   branch's file only, so they belong to the default branch's cell.
+// The column PR takes the label `PR` of develop and the column develop its other labels; a pull request into staging or
+// main is a release pull request and belongs to the column of that branch (runsIn).
 // An event counts only when at least one job can run on it: a job `if` that is false for the event and branch
 // (conditionHolds) removes it, and so does an event whose runs GitHub ends at startup (NOT_STARTING). A branch that
 // does not exist in the repository, a workflow that starts only by hand (workflow_dispatch), and a workflow disabled on
-// GitHub (DISABLED) have `—` in every cell.
-// WORKFLOWS holds the canonical cells of every file and the digest of its triggers and job conditions; the samples of
-// the runtime are in ./measurements. checkTable() fails when
+// GitHub (DISABLED) have `—` for every branch.
+// WORKFLOWS holds the canonical labels of every file and the digest of its triggers and job conditions; the times are
+// in ./measurements. checkTable() fails when
 // - a workflow file is linked by no row or by two, a link names no workflow file, or a row without a link is no
 //   GitHub-managed workflow of DYNAMIC; also a file without a WORKFLOWS entry and an entry without a file;
-// - a branch cell differs from the canonical cell of its file (a swapped, missing or extra branch included);
+// - a cell differs from the one the labels and the times of its file give (cellOf; a swapped column included), or the
+//   last row is not `Total` with the sum of each column (totalCell);
 // - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
 //   event, activity type, branch, path, cron, input or job condition fails until its cells are reviewed and its
 //   digest updated;
-// - the canonical cells contradict the YAML by the rules above (checkEntry), a file has an event outside
+// - the canonical labels contradict the YAML by the rules above (checkEntry), a file has an event outside
 //   KNOWN_EVENTS, or an automatic workflow sends a dispatch whose workflow or ref the checker cannot read;
 // - a workflow cell is not exactly one link (or one DYNAMIC name), or the header is not followed by the delimiter row;
-// - the runtime cell is not the mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or
-//   not `—` for a file without a sample; a file without an entry in MEASUREMENTS or an entry without a file fails;
+// - a time is recorded for a column without a run, as a deployment of a workflow that is not in DEPLOYING, or is no
+//   positive number of tenths of a minute (checkTimes); a file without an entry in MEASUREMENTS or an entry without a
+//   file fails;
 // - anything but the table is in the file.
 //
 // Live settings, no part of the repository, read from the GitHub REST API on 2026-12-17: GET /repos/DFXswiss/packages
@@ -47,7 +60,14 @@ export const NOT_STARTING: Record<string, string[]> = {};
 // agent/approval (ADR-871 section 7 phase 3 of DFXswiss/agent). Neither file may exist, and no workflow_run may list
 // their names (checkRetired).
 export const RETIRED = { files: ['a38-guard.yml', 'a38-pr-event.yml'], names: ['dfx pr guard', 'a38 pr event'] };
-export const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
+export const COLUMNS = ['PR', 'develop', 'staging', 'main'] as const;
+export const HEADER = ['Workflow', ...COLUMNS];
+export const TOTAL = 'Total';
+export const DASH = '–';
+export const NOT_MEASURED = 'not measured';
+// The workflows with a job that carries out a deployment: the release of the packages to npm, and the upload of the
+// storybook. Only their times may stand in brackets.
+export const DEPLOYING = new Set(['publish.yaml', 'storybook.yml']);
 export const LABELS = ['push', 'PR', 'dispatch', 'schedule', 'comment', 'CI run'];
 // The events the rules read; any other event of a workflow file fails until a rule covers it.
 export const KNOWN_EVENTS = new Set([
@@ -64,8 +84,10 @@ export type Branch = (typeof BRANCHES)[number];
 export type Cells = Record<Branch, string>;
 export type Entry = Cells & { digest: string };
 export type Dynamic = Cells & { name: string };
-// [run id, event, active seconds]
-export type Sample = [number, string, number];
+export type Column = (typeof COLUMNS)[number];
+// A mean time in minutes, with the number of runs where it is known.
+export type Mean = { minutes: number; runs?: number };
+export type Times = Partial<Record<Column, { checks?: Mean; deployment?: Mean }>>;
 export type Step = { run?: string; uses?: string; with?: Record<string, unknown> };
 export type Doc = { name?: string; on?: any; jobs?: Record<string, { if?: unknown; steps?: Step[] }> };
 export type Files = Record<string, Doc>;
@@ -86,18 +108,33 @@ export const WORKFLOWS: Record<string, Entry> = {
   'storybook.yml': { ...cells(NONE, NONE, NONE), digest: '3b9c38c5a776e03a' },
 };
 
-export function formatMean(seconds: number): string {
-  const s = Math.round(seconds);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+const minutesText = (minutes: number) => `${minutes.toFixed(1)} min`;
+
+// Whether a workflow with these labels starts by itself in a column.
+export function runsIn(cells: Cells, column: Column): boolean {
+  if (column === 'staging' || column === 'main') return cells[column] !== NONE;
+  const labels = cells.develop === NONE ? [] : cells.develop.split(' + ');
+  return column === 'PR' ? labels.includes('PR') : labels.some((l) => l !== 'PR');
 }
 
-export function meanOf(samples: Sample[]): number {
-  return samples.reduce((sum, [, , s]) => sum + s, 0) / samples.length;
+// The cell of a workflow in a column.
+export function cellOf(cells: Cells, times: Times, column: Column): string {
+  if (!runsIn(cells, column)) return DASH;
+  const { checks, deployment } = times[column] ?? {};
+  const parts = [checks && minutesText(checks.minutes), deployment && `(${minutesText(deployment.minutes)})`];
+  return parts.filter(Boolean).join(' ') || NOT_MEASURED;
 }
 
-// The runtime cell of a file: the mean of its samples as mm:ss, or `—` without a sample.
-export function runtimeCell(samples: Sample[]): string {
-  return samples.length ? formatMean(meanOf(samples)) : NONE;
+// The total of the cells of a column: the sum of their times without brackets.
+export function totalCell(cells: string[]): string {
+  const running = cells.filter((cell) => cell !== DASH);
+  if (running.length === 0) return DASH;
+  const counted = running.map((cell) => /^(\d+\.\d) min/.exec(cell)).filter((m) => m !== null);
+  const missing = running.includes(NOT_MEASURED);
+  if (missing && counted.length === 0) return NOT_MEASURED;
+  // in tenths, so that no rounding error of a sum of decimals shows
+  const tenths = counted.reduce((sum, m) => sum + Math.round(Number(m[1]) * 10), 0);
+  return `${missing ? '≥ ' : ''}${minutesText(tenths / 10)}`;
 }
 
 function canonical(value: unknown): unknown {
@@ -449,27 +486,28 @@ export function checkRetired(files: Files): string[] {
 }
 
 export type Options = {
-  measurements?: Record<string, Sample[]>;
   dynamic?: Record<string, Dynamic>;
   workflows?: Record<string, Entry>;
+  deploying?: Set<string>;
   // The files DISABLED and NOT_STARTING name (default: both lists).
   liveSettings?: string[];
 };
 
 // files: { '<file name>': <parsed YAML> } of every *.yml and *.yaml under .github/workflows.
-export function checkTable(md: string, files: Files, measurements: Record<string, Sample[]>, opts: Options = {}) {
+export function checkTable(md: string, files: Files, measurements: Record<string, Times>, opts: Options = {}) {
   const dynamic = opts.dynamic ?? DYNAMIC;
   const workflows = opts.workflows ?? WORKFLOWS;
   const { rows, errors } = parseTable(md);
   const seen = new Set<string>();
-  for (const { line, cells: row } of rows) {
+  const last = rows[rows.length - 1];
+  if (last?.cells[0] !== TOTAL) errors.push(`the last row must be ${TOTAL}`);
+  for (const { line, cells: row } of last?.cells[0] === TOTAL ? rows.slice(0, -1) : rows) {
     const at = `line ${line}`;
     if (row.length !== HEADER.length) {
       errors.push(`${at}: ${row.length} cells, expected ${HEADER.length}`);
       continue;
     }
     const [wfCell, ...rest] = row;
-    const runtime = rest[BRANCHES.length];
     const linked = filesOf(wfCell, dynamic);
     if (linked.error) {
       errors.push(`${at}: ${linked.error}`);
@@ -488,17 +526,22 @@ export function checkTable(md: string, files: Files, measurements: Record<string
       }
       const entry = isDynamic ? dynamic[file] : workflows[file];
       if (!entry) errors.push(`${at}: WORKFLOWS has no entry for ${file}`);
-      else {
-        BRANCHES.forEach((branch, i) => {
-          if (rest[i] !== entry[branch]) errors.push(`${at}: ${branch} of ${file} must be: ${entry[branch]}`);
-        });
-      }
-      const samples = measurements[file];
-      if (!samples) errors.push(`${at}: no measurement entry for ${file}`);
-      else if (runtime !== runtimeCell(samples)) {
-        errors.push(`${at}: ${file} must show ${runtimeCell(samples)} as measured, not ${runtime}`);
-      }
+      const times = measurements[file];
+      if (!times) errors.push(`${at}: no measurement entry for ${file}`);
+      if (!entry || !times) continue;
+      COLUMNS.forEach((column, i) => {
+        const want = cellOf(entry, times, column);
+        if (rest[i] !== want) errors.push(`${at}: ${column} of ${file} must be: ${want}`);
+      });
     }
+  }
+  if (last?.cells[0] === TOTAL) {
+    if (last.cells.length !== HEADER.length) errors.push(`${TOTAL}: ${last.cells.length} cells`);
+    COLUMNS.forEach((column, i) => {
+      const entries = Object.entries({ ...workflows, ...dynamic }).filter(([file]) => measurements[file]);
+      const want = totalCell(entries.map(([file, entry]) => cellOf(entry, measurements[file], column)));
+      if (last.cells[i + 1] !== want) errors.push(`line ${last.line}: ${TOTAL} of ${column} must be: ${want}`);
+    });
   }
   for (const file of Object.keys(files)) {
     if (!seen.has(file)) errors.push(`missing row for ${file}`);
@@ -509,31 +552,30 @@ export function checkTable(md: string, files: Files, measurements: Record<string
   for (const file of opts.liveSettings ?? [...DISABLED, ...Object.keys(NOT_STARTING)]) {
     if (!(file in files)) errors.push(`DISABLED or NOT_STARTING names ${file}, which is no workflow file`);
   }
-  for (const [file, samples] of Object.entries(measurements)) {
+  for (const [file, times] of Object.entries(measurements)) {
     if (!(file in files) && !(file in dynamic)) errors.push(`measurement for ${file}, which is no workflow`);
-    errors.push(...checkSamples(file, samples));
+    errors.push(...checkTimes(file, times, dynamic[file] ?? workflows[file], opts.deploying));
   }
   return errors;
 }
 
-// A sample list holds at most 20 first-attempt runs, each with a positive active time and a unique run id.
-export function checkSamples(file: string, samples: Sample[]): string[] {
+// The errors of the recorded times of a file: each is for a column in which the file runs, a positive number of tenths
+// of a minute, with a whole number of runs where it names one, and a deployment only for a file of DEPLOYING.
+export function checkTimes(file: string, times: Times, cells: Cells | undefined, deploying = DEPLOYING): string[] {
   const errors: string[] = [];
-  if (!Array.isArray(samples) || samples.length > 20) return [`invalid measurement for ${file}: 0 to 20 samples`];
-  const ids = new Set<number>();
-  for (const s of samples) {
-    const ok =
-      Array.isArray(s) &&
-      s.length === 3 &&
-      Number.isInteger(s[0]) &&
-      s[0] > 0 &&
-      typeof s[1] === 'string' &&
-      s[1] !== '' &&
-      typeof s[2] === 'number' &&
-      s[2] > 0;
-    if (!ok) errors.push(`invalid measurement for ${file}: sample ${JSON.stringify(s)}`);
-    else if (ids.has(s[0])) errors.push(`invalid measurement for ${file}: run ${s[0]} twice`);
-    else ids.add(s[0]);
+  for (const [column, parts] of Object.entries(times)) {
+    const at = `measurement for ${file} ${column}`;
+    if (!COLUMNS.includes(column as Column)) errors.push(`${at}: no such column`);
+    else if (cells && !runsIn(cells, column as Column)) errors.push(`${at}: nothing runs there by itself`);
+    if (!parts.checks && !parts.deployment) errors.push(`${at}: no time`);
+    if (parts.deployment && !deploying.has(file)) errors.push(`${at}: a deployment of a workflow without one`);
+    for (const mean of [parts.checks, parts.deployment]) {
+      if (!mean) continue;
+      const { minutes, runs } = mean;
+      const tenths = minutes * 10;
+      if (!(tenths > 0) || Math.abs(tenths - Math.round(tenths)) > 1e-6) errors.push(`${at}: invalid time ${minutes}`);
+      if (runs !== undefined && !(Number.isInteger(runs) && runs > 0)) errors.push(`${at}: invalid count ${runs}`);
+    }
   }
   return errors;
 }
