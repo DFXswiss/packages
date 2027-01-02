@@ -8,8 +8,8 @@ import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 /**
  * SHRINCS (BIP 363, a draft, version 0.2.0) through one pinned implementation: shrincs-c, compiled to WebAssembly by
  * `shrincs/build-wasm.sh` and embedded in this package (`shrincs-wasm.ts`), so nothing is loaded from the network. The
- * node patch (`harness/regtest-node`) compiles the same vendored sources natively, so browser signing and
- * node verification run the same code. `__tests__/shrincs.test.ts` checks the module against the authors' published
+ * node patch of waystoneinfo/waystone.info compiles the same sources natively, so browser signing and node verification
+ * run the same code. `__tests__/shrincs.test.ts` checks the module against the authors' published
  * vectors, which the pinned reference (`WAYSTONE_SPECS.shrincs`, `bip-0363/impl/shrincs.py`) regenerates byte for byte.
  *
  * What it offers: key generation with the FXMSS structure {0x00, 0x01}, stateless signing (no state, no counter), and
@@ -19,7 +19,7 @@ import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
 const BIP = WAYSTONE_SPECS.shrincs;
 
-/** Both links point to the commits `sources.ts` pins. */
+/** Both links point to the commits in `sources.ts`. */
 export const SHRINCS_SPEC = Object.freeze({
   bip: 'BIP 363 (draft) 0.2.0',
   reference: `https://github.com/${BIP.repository}/blob/${BIP.commit}/bip-0363/impl/shrincs.py`,

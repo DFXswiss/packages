@@ -1,12 +1,13 @@
 # Operator guide: Waystone live regtest harness
 
 > **EXPERIMENTAL. Regtest only. Localhost only.** The node of this harness enforces the published Waystone BIP drafts
-> through a patch (`../regtest-node`). They are not active on Bitcoin and may still change; the coins have no value. Every key is a disposable key of one browser tab, every coin is regtest money of a throwaway chain. Nothing
+> through the patch of [waystoneinfo/waystone.info](https://waystone.info/standard/). They are not active on Bitcoin and may still change; the coins have no value. Every key is a disposable key of one browser tab, every coin is regtest money of a throwaway chain. Nothing
 > listens beyond `127.0.0.1`, nothing is published or deployed, no mainnet, no shared service, no DNS name.
 
 The harness runs the passkey wallet's Waystone path end to end on one disposable machine: the patched Bitcoin Core node
-and the waystone.info explorer, Postgres, wallet-api and its sync service, front-api and the app, all built from
-`develop` (or `WAYSTONE_LIVE_BRANCH`). [`README.md`](README.md) describes the design; this guide is for running it.
+and the waystone.info explorer, Postgres, wallet-api and its sync service, front-api and the app, built from
+`develop` (or `WAYSTONE_LIVE_BRANCH`); the node and the site come from waystoneinfo/waystone.info at the commit this package
+pins. [`README.md`](README.md) describes the design; this guide is for running it.
 
 ## 1. Prerequisites
 
@@ -18,7 +19,7 @@ and the waystone.info explorer, Postgres, wallet-api and its sync service, front
 | Docker         | for Postgres; `run-live.sh` installs `docker.io` from Ubuntu when missing and starts the daemon                                                                                                                                                                                                                                                                                                            |
 | Rust           | for the explorer backend's `rust-gbt`; `up` installs it for root when `cargo` is missing (pinned rustup-init and toolchain, section 2)                                                                                                                                                                                                                                                                     |
 | git, curl, ss  | installed from Ubuntu when missing (`git rsync curl iproute2 python3 util-linux`)                                                                                                                                                                                                                                                                                                                          |
-| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `../regtest-node/run.sh`), `nginx-light iptables clang` (by `../site/run-site.sh`)                                                                                                                                                                                                                                      |
+| Build packages | `build-essential cmake pkgconf libevent-dev libboost-dev libssl-dev` (installed by `run.sh` of the node), `nginx-light iptables clang` (by `run-site.sh`)                                                                                                                                                                                                                                                  |
 | Playwright     | the version the app's `e2e-stack/package.json` pins (1.56.0 at writing), installed without a browser download (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`); the browser is a Chromium already on the machine (`$PLAYWRIGHT_BROWSERS_PATH`, work VMs: `/opt/playwright-browsers`, Chrome for Testing 159 in the acceptance run), only without one `npx playwright install --no-shell chromium` (bounded to 900 s) |
 | Internet       | outbound during `up` only, for the source tarballs, npm and the Docker image; the services themselves talk only to loopback                                                                                                                                                                                                                                                                                |
 
@@ -26,10 +27,7 @@ and the waystone.info explorer, Postgres, wallet-api and its sync service, front
 
 | What                                 | Pin                                                                                                                                                                                                                                                                   |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitcoin Core release tarball         | `bitcoin-31.3.tar.gz`, SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` (checked by `run.sh`)                                                                                                                                               |
-| Node patch                           | `waystone-experimental-v31.3.patch`; its SHA-256 is in `../regtest-node/README.md` (`run.sh` rebuilds when it changes)                                                                                                                                                |
-| mempool/mempool                      | tag `v3.3.2`, commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` (checked by `run-site.sh`)                                                                                                                                                                            |
-| Explorer branding patch              | `waystone-branding-v3.3.2.patch`, SHA-256 `ceae075b8cb9fa3f84e14edc18fa2bfa497388b25c60340bb610b937761a6734`                                                                                                                                                          |
+| Node, explorer and site              | the commit of waystoneinfo/waystone.info in `src/__tests__/fixtures/waystone.info/manifest.json`; that commit pins Bitcoin Core, the node patch, mempool and electrs, and its scripts check them                                                                      |
 | Postgres                             | `postgres:16@sha256:93ae0bbaa24901043cb60b584589bc6b899e162bce714b9a78b2d4db5bbce11a` (linux/amd64 manifest of tag 16 on 2026-12-18); on arm64 `postgres:16@sha256:7229cf5d4a92515ec73652a78deff3f5de4ee54d2b7f304c38a8805fb9b7f579` (linux/arm64/v8 of the same tag) |
 | rustup-init                          | 1.29.4, x86_64-unknown-linux-gnu, SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13`; aarch64-unknown-linux-gnu, SHA-256 `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` (checked by `up`)                                 |
 | Rust toolchain                       | `1.84`, as mempool v3.3.2 names it in `rust/gbt/rust-toolchain`; profile minimal, in `~/.cargo` and `~/.rustup` of root                                                                                                                                               |
@@ -50,13 +48,14 @@ the pinned toolchain), then builds and starts, in this order:
 1. `@dfx.swiss/core`, `react`, `wallet`, `waystone` of the checkout (`npm ci`, Lerna build) and their `npm pack`
    tarballs (never published);
 2. the patched node (Core build about 15 min on 8 cores, about twice that on 4 and four times on 2, cached in `~/.cache/dfx-waystone-core`) and waystone.info
-   (`../site/run-site.sh up`: electrs, the mempool backend and frontend, nginx, the status service and the block
+   (`harness/site/run-site.sh up` of the waystone.info checkout: electrs, the mempool backend and frontend, nginx, the status service and the block
    producer, each as its own system user), and the site fills a fresh chain. `run-live.sh` runs the site with
    `WAYSTONE_BLOCK_INTERVAL_S=0` (no block producer, so the tests see only their own blocks; set it to override) and
    `WAYSTONE_SYNC_USER=root`. The site writes `/var/lib/waystone-site/node-target` (`18443 <path of the walletsync login>`); `run-live.sh` copies it, and the sync service reads the node through that login only, never the node's
    cookie;
 3. clones of wallet-api, front-api and app in `/var/lib/waystone-live/src` (or copies of local checkouts
-   named by `WAYSTONE_WALLET_API_DIR`, `WAYSTONE_FRONT_API_DIR`, `WAYSTONE_APP_DIR`);
+   named by `WAYSTONE_WALLET_API_DIR`, `WAYSTONE_FRONT_API_DIR`, `WAYSTONE_APP_DIR`), next to the checkout of
+   waystone.info (or a copy of `WAYSTONE_INFO_DIR`);
 4. Postgres in Docker with wallet-api's group roles and per-run logins;
 5. wallet-api with its migrations, the switch `waystoneRegtest` on in the harness copy of `loc.ts` only, and its sync
    service;
@@ -127,15 +126,15 @@ docker-proxy) and Chromium, whoever runs it (so also a distro service such as ng
 `info` for everything else (sshd, the platform's guest agent, the resolver); then the proof of the sync's
 least-privilege node login (section 3). Any `FAIL` line, or a port nothing listens on, exits 1.
 
-| Check                        | Command                                                                                                                                                         | Expected                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Patched node                 | `runuser -u waystone-explorer -- /var/lib/waystone-explorer/bin/bitcoin-cli -regtest -datadir=/var/lib/waystone-explorer/node -rpcport=18443 getblockchaininfo` | `"chain": "regtest"`, `"waystone_rules_version": 3` |
-| No peer                      | same with `getnetworkinfo`                                                                                                                                      | `"connections": 0`                                  |
-| wallet-api switch            | `curl -s http://127.0.0.1:3100/v1/wallet/config`                                                                                                                | `"features": {… "waystoneRegtest": true …}`         |
-| front-api forwards to it     | `curl -s http://127.0.0.1:3000/v1/wallet/config`                                                                                                                | the same body as wallet-api's                       |
-| Live routes reach wallet-api | `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/wallet/waystone/regtest/live/account`                                                        | `401` (no session; with the switch off it is `403`) |
-| Sync service                 | `curl -s http://127.0.0.1:3101/health`                                                                                                                          | a JSON health answer                                |
-| Explorer API                 | `curl -s http://127.0.0.1:4080/api/blocks/tip/height`                                                                                                           | the node's height (same as `getblockcount`)         |
+| Check                        | Command                                                                                                                                                         | Expected                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Patched node                 | `runuser -u waystone-explorer -- /var/lib/waystone-explorer/bin/bitcoin-cli -regtest -datadir=/var/lib/waystone-explorer/node -rpcport=18443 getblockchaininfo` | `"chain": "regtest"` and, as `waystone_rules_version`, the rules version of the [standard](https://waystone.info/standard/) |
+| No peer                      | same with `getnetworkinfo`                                                                                                                                      | `"connections": 0`                                                                                                          |
+| wallet-api switch            | `curl -s http://127.0.0.1:3100/v1/wallet/config`                                                                                                                | `"features": {… "waystoneRegtest": true …}`                                                                                 |
+| front-api forwards to it     | `curl -s http://127.0.0.1:3000/v1/wallet/config`                                                                                                                | the same body as wallet-api's                                                                                               |
+| Live routes reach wallet-api | `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/wallet/waystone/regtest/live/account`                                                        | `401` (no session; with the switch off it is `403`)                                                                         |
+| Sync service                 | `curl -s http://127.0.0.1:3101/health`                                                                                                                          | a JSON health answer                                                                                                        |
+| Explorer API                 | `curl -s http://127.0.0.1:4080/api/blocks/tip/height`                                                                                                           | the node's height (same as `getblockcount`)                                                                                 |
 
 ## 5. Reaching it
 
@@ -161,15 +160,15 @@ two ways:
   with `retryAfter`. Limits: 2 faucet payments per account per hour, 20 per hour over all accounts. A payment is one
   coinbase: the sync service mines one block to the live address over the node's private loopback RPC (with its
   `walletsync` login, section 3) and then 100
-  blocks to a burn address, so the coins are spendable at once (101 confirmations, coinbase maturity 100).
+  blocks to a burn address, so the coins are spendable at once.
 - **Harness-internal mining** for the tests only: the site's chain fill mines over the same private loopback RPC with
   the node's cookie, which only root and `waystone-explorer` on this machine can read; its block producer is off during
   the harness's runs (`WAYSTONE_BLOCK_INTERVAL_S=0`), so the site smoke mines the blocks its checks wait for itself,
   and the tests mine through the faucet and payment paths only.
   There is no route to it from outside the machine.
 
-The chain of rules generation 3 halves the block subsidy every 210 000 blocks, so every faucet payment of a run is worth
-50 BTC.
+A run is far too short to reach a halving, so every faucet payment is worth the initial block subsidy of the
+[standard](https://waystone.info/standard/).
 
 - Every payment is mined alone into one block (`generateblock`) to the burn address; the fee is 1 sat/vB of the signed
   size (1670 sats for one input).
@@ -183,11 +182,11 @@ These are the steps of the app's former live section; the present app shows Ways
    the browser creates a passkey (relying party `localhost`) and the wallet desk opens.
 2. **Settings** → **Waystone experiment (regtest)** (shown only while the switch is on). The page states the limits;
    the section **Live regtest wallet** is near the bottom.
-3. The keys (secp256k1, secp521r1 and SHRINCS, key type 0x43) exist only in this tab; another session or leaving the page
+3. The keys (one of each scheme of the wallet profile, [standard](https://waystone.info/standard/)) exist only in this tab; another session or leaving the page
    wipes them and registers a new address.
-4. The test address (`bcrt1z…`, P2MR) appears once wallet-api registered it.
+4. The test address (P2MR) appears once wallet-api registered it.
 5. **Get regtest coins from the faucet** (the wallet's authenticated live faucet, not a public one): the faucet row turns `Paid in block …` and the balance shows the sats.
-6. **Send regtest coins**: a `bcrt1z…` destination and at least 1000 sats. The payment row goes from `Queued` to
+6. **Send regtest coins**: a P2MR address of the test network as destination and at least 1000 sats. The payment row goes from `Queued` to
    `Confirmed in block <height>` (or `Rejected` with the node's reason) and shows the txid and block hash.
 7. **Transaction in the explorer** and **Block in the explorer** open the same tx and block on `http://127.0.0.1:4080/`.
 8. If the node cannot be reached, the section says so and offers **Try again**; queued payments stay queued.
@@ -205,7 +204,7 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh vanilla on   
 ```
 
 Put nothing into `/var/lib/waystone-explorer/node/regtest`, and let no RPC such as `dumptxoutset` write there: the patched
-node refuses to start with a file or directory in it that it does not create itself (`../regtest-node/README.md`, "Data
+node refuses to start with a file or directory in it that it does not create itself ([its README](https://github.com/waystoneinfo/waystone.info/blob/develop/harness/regtest-node/README.md), "Data
 directory").
 
 waystone.info: `http://127.0.0.1:4080/` (blocks, `/tx/<txid>`, `/block/<hash>`); its API under `/api/`
@@ -236,7 +235,7 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh up     # rese
 ```
 
 `down` stops the app, front-api, the sync service and wallet-api (process groups), stops and deletes the vanilla node,
-removes the Postgres container, runs `../site/run-site.sh down` (stops every site service and the
+removes the Postgres container, runs `run-site.sh down` (stops every site service and the
 patched node, removes the iptables/ip6tables owner rules, deletes `/var/lib/waystone-explorer` and `/var/lib/waystone-site`), and deletes
 `/var/lib/waystone-live` with the clones, the per-run credentials and the packed tarballs. It keeps the evidence
 directory, the Core build cache (`~/.cache/dfx-waystone-core`; delete it by hand to rebuild from the tarball) and a
@@ -246,7 +245,7 @@ six system users of the site stay.
 
 `up` marks `/var/lib/waystone-live` with the file `.created-by-run-live`, and `/var/lib/waystone-explorer` (and the site
 its `/var/lib/waystone-site`) with the file `.created-by-run-site`. A directory without its file is never used, stopped or deleted: `up` and `down` end with an error that names it. Remove
-the state of a harness from before rules generation 3 by hand; its chain is another one and cannot be continued.
+the state of a harness with an earlier rules version by hand; its chain is another one and cannot be continued.
 
 ## 11. Contract test and integration suite (`contract`, `test`)
 
@@ -297,7 +296,7 @@ labelled SNAPSHOT and EXPERIMENTAL.
 ## 13. Measurements
 
 From the acceptance run of 2026-12-18 with the rules of generation 1, before the BIP drafts (two starts on one work VM,
-the site through `../site/run-site.sh`, key type `secp521r1`, 100 000 sats). Generation 3 was not measured. "not measured" marks what this run did not time on its own.
+the site through `run-site.sh`, key type `secp521r1`, 100 000 sats). The present rules were not measured. "not measured" marks what this run did not time on its own.
 
 | Measurement                                      | Value                                                                                                             |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |

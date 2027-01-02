@@ -1,4 +1,4 @@
-// waystone.info SNAPSHOT: captures blocks and transactions from the local explorer's API (../explorer, loopback only)
+// waystone.info SNAPSHOT: captures blocks and transactions from the local explorer's API (harness/explorer of waystoneinfo/waystone.info, loopback only)
 // into data.json and renders index.html, one self-contained page with the same data inlined (README.md).
 //
 //   node capture.mjs [--base http://127.0.0.1:4080] [--out <dir>] [--evidence <live.json>] [--max-blocks <n>]
