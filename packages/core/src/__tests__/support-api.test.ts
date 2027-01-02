@@ -1,5 +1,5 @@
 import { SupportApi } from '../client/SupportApi';
-import { DfxHttpClient } from '../client/DfxHttpClient';
+import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
 import { ApiException } from '../definitions/error';
 import { SupportIssueType } from '../index';
 
@@ -35,6 +35,43 @@ describe('SupportIssueType', () => {
 });
 
 describe('SupportApi', () => {
+  describe('tickets', () => {
+    it.each([
+      ['the whole ticket', undefined, 'support/issue/I1'],
+      ['the messages from a given one on', 7, 'support/issue/I1?fromMessageId=7'],
+    ])('loads %s', async (_, fromMessageId, url) => {
+      const response = { uid: 'I1' };
+      const mockHttp = createMockHttpClient({ resolve: response });
+
+      await expect(new SupportApi(mockHttp).getIssue('I1', fromMessageId)).resolves.toBe(response);
+
+      expect(mockHttp.request).toHaveBeenCalledWith({ url, method: 'GET' });
+    });
+
+    it('sends a message to its ticket', async () => {
+      const response = { id: 3 };
+      const data = { author: 'Customer', message: 'Hello' };
+      const mockHttp = createMockHttpClient({ resolve: response });
+
+      await expect(new SupportApi(mockHttp).createMessage('I1', data)).resolves.toBe(response);
+
+      expect(mockHttp.request).toHaveBeenCalledWith({ url: 'support/issue/I1/message', method: 'POST', data });
+    });
+
+    it('loads the file of a message as a blob', async () => {
+      const response = { contentType: 'image/png' };
+      const mockHttp = createMockHttpClient({ resolve: response });
+
+      await expect(new SupportApi(mockHttp).getFileData('I1', 7)).resolves.toBe(response);
+
+      expect(mockHttp.request).toHaveBeenCalledWith({
+        url: 'support/issue/I1/message/7/file',
+        method: 'GET',
+        responseType: ResponseType.BLOB,
+      });
+    });
+  });
+
   describe('setProvisionalApproval', () => {
     it('sends the account-access update and returns its response', async () => {
       const response = {

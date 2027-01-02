@@ -11,7 +11,6 @@ module.exports = [
   'src/client/UserApi.ts',
   'src/client/WalletDataApi.ts',
   'src/definitions/compliance.ts',
-  'src/definitions/support.ts',
   'src/utils.ts',
   'src/validations.ts',
 ];
