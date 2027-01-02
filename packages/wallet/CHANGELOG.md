@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.64](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.63...@dfx.swiss/wallet@2.0.0-beta.64) (2027-01-02)
+
+**Note:** Version bump only for package @dfx.swiss/wallet
+
 # [2.0.0-beta.63](https://github.com/DFXswiss/packages/compare/@dfx.swiss/wallet@2.0.0-beta.62...@dfx.swiss/wallet@2.0.0-beta.63) (2027-01-01)
 
 **Note:** Version bump only for package @dfx.swiss/wallet
